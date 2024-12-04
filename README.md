@@ -1,5 +1,4 @@
-`docker compose up airflow-init`
-`docker-compose pull && docker-compose up --build --remove-orphans -d`
+`docker compose down && docker compose up airflow-init && docker compose pull && docker compose build --no-cache && docker compose up --remove-orphans -d`
 
 It should be available at:
 http://localhost:8080
