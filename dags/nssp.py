@@ -113,14 +113,14 @@ def NSSP():
             offset += limit
         df_ervisits = pd.DataFrame.from_records(results)
 
-        data_path = "/opt/airflow/dags/raw_data_backups/data.csv"
+        data_path = "/opt/airflow/stash/raw_data_backups/data.csv"
         # os.makedirs(os.path.dirname(data_path), exist_ok=True)
 
         df_ervisits.to_csv(data_path, index=False)
 
     @task
     def transform():
-        df_ervisits = pd.read_csv("/opt/airflow/dags/raw_data_backups/data.csv")
+        df_ervisits = pd.read_csv("/opt/airflow/stash/raw_data_backups/data.csv")
         df_ervisits = df_ervisits.rename(columns={"week_end": "timestamp"})
         df_ervisits = df_ervisits.rename(columns=SIGNALS_MAP)
 
@@ -155,7 +155,7 @@ def NSSP():
                 dates = create_export_csv(
                     df_csv,
                     geo_res=geo,
-                    export_dir="/opt/airflow/dags/receiving",
+                    export_dir="/opt/airflow/stash/receiving",
                     sensor=signal,
                     weekly_dates=True,
                 )
@@ -164,7 +164,7 @@ def NSSP():
     @task
     def acquisition():
         logger.info("Acquisition started")
-        receiving = "/opt/airflow/dags/receiving"
+        receiving = "/opt/airflow/stash/receiving"
         logger.info(os.listdir(receiving))
         for filename in os.listdir(receiving):
             if filename.endswith(".csv"):
