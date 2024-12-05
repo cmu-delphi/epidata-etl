@@ -73,9 +73,10 @@ def add_needed_columns(df, col_names=None):
 
 @dag(
     dag_id="nssp",
-    schedule_interval="0 0 * * *",
+    schedule_interval="0 19 * * 5",
     start_date=pendulum.datetime(2021, 1, 1, tz="UTC"),
     catchup=False,
+    tags=["indicator"],
     dagrun_timeout=datetime.timedelta(minutes=120),
 )
 def NSSP():
@@ -102,8 +103,7 @@ def NSSP():
     @task
     def pull():
         '''
-            Pull data from the CDC API
-            Then stash content to stash/raw_data_backups/data.csv
+            b;vbsvgbbv
         '''
         # NOTE: configure this as appropriate for your airflow environment
         client = Socrata("data.cdc.gov", SOCRATA_TOKEN)
