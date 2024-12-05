@@ -9,6 +9,7 @@ import requests
 import logging
 from nancodes import add_default_nancodes
 from export import create_export_csv
+from geomap import GeoMapper
 from sqlalchemy import create_engine
 from airflow.decorators import dag, task
 from airflow.providers.postgres.hooks.postgres import PostgresHook
@@ -100,6 +101,10 @@ def NSSP():
 
     @task
     def pull():
+        '''
+            Pull data from the CDC API
+            Then stash content to stash/raw_data_backups/data.csv
+        '''
         # NOTE: configure this as appropriate for your airflow environment
         client = Socrata("data.cdc.gov", SOCRATA_TOKEN)
         results = []
@@ -120,6 +125,10 @@ def NSSP():
 
     @task
     def transform():
+        '''
+            Transform the data from the CDC API to the format expected by acquisition task.
+        '''
+        geo_mapper = GeoMapper()
         df_ervisits = pd.read_csv("/opt/airflow/stash/raw_data_backups/data.csv")
         df_ervisits = df_ervisits.rename(columns={"week_end": "timestamp"})
         df_ervisits = df_ervisits.rename(columns=SIGNALS_MAP)
@@ -144,6 +153,26 @@ def NSSP():
                     df["geo_id"] = df["geography"].apply(
                         lambda x: us.states.lookup(x).abbr.lower() if us.states.lookup(x) else "dc"
                     )
+                elif geo == "hrr":
+                    df = df[["fips", "val", "timestamp"]]
+                    # fips -> hrr has a weighted version
+                    df = geo_mapper.replace_geocode(df, "fips", "hrr")
+                    df = df.rename(columns={"hrr": "geo_id"})
+                elif geo == "msa":
+                    df = df[["fips", "val", "timestamp"]]
+                    # fips -> msa doesn't have a weighted version, so we need to add columns and sum ourselves
+                    df = geo_mapper.add_population_column(df, geocode_type="fips", geocode_col="fips")
+                    df = geo_mapper.add_geocode(df, "fips", "msa", from_col="fips", new_col="geo_id")
+                    df = geo_mapper.aggregate_by_weighted_sum(df, "geo_id", "val", "timestamp", "population")
+                    df = df.rename(columns={"weighted_val": "val"})
+                elif geo == "hhs":
+                    df = df[(df["county"] == "All") & (df["geography"] != "United States")]
+                    df = df[["geography", "val", "timestamp"]]
+                    df = geo_mapper.add_population_column(df, geocode_type="state_name", geocode_col="geography")
+                    df = geo_mapper.add_geocode(df, "state_name", "state_code", from_col="state_name")
+                    df = geo_mapper.add_geocode(df, "state_code", "hhs", from_col="state_code", new_col="geo_id")
+                    df = geo_mapper.aggregate_by_weighted_sum(df, "geo_id", "val", "timestamp", "population")
+                    df = df.rename(columns={"weighted_val": "val"})
                 else:
                     df = df[df["county"] != "All"]
                     df["geo_id"] = df["fips"]
@@ -163,6 +192,9 @@ def NSSP():
 
     @task
     def acquisition():
+        '''
+            Acquire the data from the transformed CSV files and insert into the database
+        '''
         logger.info("Acquisition started")
         receiving = "/opt/airflow/stash/receiving"
         logger.info(os.listdir(receiving))
