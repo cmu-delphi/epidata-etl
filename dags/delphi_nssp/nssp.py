@@ -82,7 +82,7 @@ def add_needed_columns(df, col_names=None):
 def NSSP():
     create_nssp_table = SQLExecuteQueryOperator(
         task_id="create_nssp_table",
-        conn_id="tutorial_pg_conn",
+        conn_id="postgres_default",
         sql="""
             CREATE TABLE IF NOT EXISTS epimetric_fake (
                 time_value int,
@@ -242,7 +242,7 @@ def NSSP():
 
                 try:
                     # Use PostgresHook to execute the query
-                    postgres_hook = PostgresHook(postgres_conn_id="tutorial_pg_conn")
+                    postgres_hook = PostgresHook(postgres_conn_id="postgres_default")
                     conn = postgres_hook.get_conn()
                     cur = conn.cursor()
                     execute_values(cur, insert_query, data)
