@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 
 from airflow.models import BaseOperator
 from airflow.utils.decorators import apply_defaults
@@ -23,6 +24,17 @@ class SocrataOperator(BaseOperator):
 
         # Ensure the directory exists
         os.makedirs(os.path.dirname(self.data_path), exist_ok=True)
-        df.to_csv(self.data_path, index=False)
-
+        execution_date_str = context['ds_nodash']
+        filename = execution_date_str + ".csv"
+        data_full_path = f"{self.data_path}/{filename}"
+        self.log.info(f"writing into {filename}")
+        df.to_csv(data_full_path, index=False)
+        columns = ", ".join([f"{col}" for col in df.columns])
+        self.log.info(f"pushing columns: {columns} to xcom")
         pg_hook = PostgresHook(self.conn_id)
+        pg_hook.run(f'''
+            COPY {self.table_name}_{execution_date_str} ({columns})
+            FROM '{data_full_path}'
+            WITH (FORMAT csv, HEADER true)
+            ;
+         ''')

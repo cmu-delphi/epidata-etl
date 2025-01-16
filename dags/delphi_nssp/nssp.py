@@ -126,7 +126,7 @@ def NSSP():
     @task
     def transform():
         '''
-            Transform the data from the CDC API to the format expected by acquisition task.
+        Transform the data from the CDC API to the format expected by acquisition task.
         '''
         geo_mapper = GeoMapper()
         df_ervisits = pd.read_csv("/opt/airflow/stash/raw_data_backups/data.csv")

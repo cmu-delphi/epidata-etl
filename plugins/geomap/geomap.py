@@ -153,7 +153,7 @@ class GeoMapper:
         for from_code, to_codes in self.CROSSWALK_FILENAMES.items():
             for to_code, file_path in to_codes.items():
                 self._crosswalks[from_code][to_code] = self._load_crosswalk_from_file(
-                    from_code, to_code, join("data", f"{census_year}", file_path)
+                    from_code, to_code, join("../data", f"{census_year}", file_path)
                 )
 
         for geo_type in self._geos:

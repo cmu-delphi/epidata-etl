@@ -1,21 +1,42 @@
 import os
 from datetime import datetime, timedelta
-from pathlib import Path
-import json
+
+from airflow.operators.python import BranchPythonOperator
+from airflow.providers.postgres.hooks.postgres import PostgresHook
 from dotenv import load_dotenv
 
 from airflow.decorators import dag, task
 from airflow.models import Variable
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
+
+from common.hooks.socrata_hook import SocrataHook
 from common.operators.socrata_operator import SocrataOperator
+from delphi_nssp.preprocess_operator import PreProcessOperator
 
 load_dotenv()
 
 AIRFLOW_HOME = os.environ['AIRFLOW_HOME']
-params_str = Variable.get('delphi_nssp')
-params = json.loads(params_str)
 sql_path = f"{AIRFLOW_HOME}/include/sql/nssp/"
 
+params = Variable.get('delphi_nssp', deserialize_json=True)
+signals_dict = params.get("signals")
+
+
+def check_backfill(**context):
+    """
+    Checks if the current DAG run is a backfill.
+    """
+    # Access the current DAG run and its run type
+    dag_run = context['dag_run']
+
+    # Check the run type (manual, backfill, or scheduled)
+    run_type = dag_run.run_type
+
+    # Determine if it's a backfill based on the run type
+    if run_type != 'backfill':
+        return "pull_nssp_data_from_file"
+    else:
+        return "pull_nssp_data"
 @dag(
     dag_id="nssp_take_2",
     schedule_interval=params["schedule_interval"],
@@ -29,14 +50,71 @@ def nssp_take_2():
     create_nssp_table = SQLExecuteQueryOperator(
         task_id="create_nssp_table",
         conn_id="postgres_default",
-        sql="create_nssp_table.sql",
+        sql="create_nssp_tables.sql",
+        params={
+            "table_name": "nssp.pull_data",
+            "columns": params["columns"]
+        }
     )
 
-    # pull_nssp_data = SocrataOperator(
-    #     task_id="pull_nssp_data",
-    #     conn_id="tutorial_pg_conn",
-    # )
-    create_nssp_table
+
+    determine_pull_method = BranchPythonOperator(
+        task_id='determine_pull_method',
+        python_callable=check_backfill,
+        provide_context=True
+    )
+
+
+    # TODO branch operator for backfill vs regular run
+
+    pull_nssp_data = SocrataOperator(
+        task_id="pull_nssp_data",
+        conn_id="postgres_default",
+        table_name="nssp.pull_data",
+        socrata_token=params["socrata_token"],
+        dataset_id=params["dataset_id"],
+        data_path=params["raw_backup_path"],
+    )
+
+    pull_nssp_data_from_file = SQLExecuteQueryOperator(
+        task_id="pull_nssp_data_from_file",
+        conn_id="postgres_default",
+        sql="pull_nssp_data_from_file.sql",
+        params={"table_name": "nssp.pull_data",
+                "data_path": f"{params["raw_backup_path"]}",
+                "columns": ", ".join(params["columns"].keys())
+                }
+    )
+
+
+
+
+    for geo_res in params.get("geos"):
+        geo_chunk = PreProcessOperator(
+            task_id=f"{geo_res}_chunk",
+            conn_id="postgres_default",
+            geo_res=geo_res,
+            source_table_name="nssp.pull_data",
+            result_table_name=f"nssp.{geo_res}",
+            geo_columns=["geography", "county"],
+            columns=params["columns"].keys(),
+            trigger_rule="one_success"
+            )
+
+        # for col_name, signal_name in params.get("signals").items():
+        #     signal_chunk = SQLExecuteQueryOperator(
+        #         task_id=f"{geo_res}_{signal_name}_data",
+        #         conn_id="postgres_default",
+        #         sql="signal_data.sql",
+        #         params={"result_table_name": f"nssp.{geo_res}_{signal_name}",
+        #                 "col_name": col_name,
+        #                 "source_table": f"nssp.{geo_res}"},
+        #     )
+
+        pull_nssp_data >> geo_chunk
+        pull_nssp_data_from_file >> geo_chunk
+
+    create_nssp_table >> determine_pull_method >> [pull_nssp_data, pull_nssp_data_from_file]
 
 nssp_take_2()
 
