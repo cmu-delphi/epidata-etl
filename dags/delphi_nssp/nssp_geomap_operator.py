@@ -1,0 +1,144 @@
+from typing import List, Union, Dict
+
+import pandas as pd
+import us
+from jinja2 import Template
+from psycopg2.extras import execute_values
+from airflow.models import BaseOperator
+from airflow.providers.postgres.hooks.postgres import PostgresHook
+from airflow.utils.decorators import apply_defaults
+
+from common.utils.geomap import GeoMapper
+
+
+class NSSPGeoMapOperator(BaseOperator):
+    template_ext = (".sql")
+    template_fields = ("ddl_sql")
+    @apply_defaults
+    def __init__(self, geo_res:str,
+                 conn_id: str,
+                 geo_columns: Union[str, List[str]],
+                 source_table_name: str,
+                 source_columns: List[str],
+                 signal_columns: List[str],
+                 ddl_sql: str,
+                 params: dict = None,
+                 *args, **kwargs):
+        super(NSSPGeoMapOperator, self).__init__(*args, **kwargs)
+        self.geo_res = geo_res
+        self.geo_columns = geo_columns
+        self.source_table_name = source_table_name
+        self.signal_columns = signal_columns
+        self.conn_id = conn_id
+        self.source_columns = source_columns
+        self.ddl_sql = ddl_sql
+        self.params = params
+
+    def execute(self, context):
+        self.log.info(f"result_table: {self.params['result_table_name']}")
+        self.log.info(f"result_columns: {list(self.params['result_columns'].keys())}")
+
+        pg_hook = PostgresHook(postgres_conn_id=self.conn_id)
+        filter_sql = self.build_filter_query(context)
+        filtered_df = pg_hook.get_pandas_df(filter_sql)
+        self.log.info(f"filtered df: {len(filtered_df)}")
+        if not filtered_df.empty:
+            geomapped_df = self.geomap(filtered_df)
+            self.insert_into_table(context, pg_hook, geomapped_df)
+
+    def build_filter_query(self, context):
+        base_sql = f"""
+            select { ", ".join(self.source_columns) }
+            from { self.source_table_name }_{ context['ds_nodash'] }
+        """
+        filter_query = ";"
+        if self.geo_res == "nation":
+            filter_query = "where geography = 'United States';"
+
+        elif self.geo_res == "state":
+            filter_query = f"""
+            where  {self.geo_columns[0]} != 'United States' and
+                  {self.geo_columns[2]} = 'All'
+                   ;
+            """
+        elif self.geo_res == "hhs":
+            filter_query = f"""
+            where  {self.geo_columns[0]} != 'United States' and
+                  {self.geo_columns[2]} = 'All'
+                   ;
+            """
+
+        elif self.geo_res == "county":
+            filter_query = f""" where  {self.geo_columns[2]} != 'All';"""
+
+        sql = base_sql + filter_query
+        self.log.info('Filtering query %s', sql)
+
+        return sql
+
+    def geomap(self, df):
+        geo_mapper = GeoMapper()
+        time_col = df.select_dtypes(include=['datetime'])
+        if self.geo_res == "nation":
+            df = df[df[self.geo_columns[0]] == "United States"]
+            df.rename(columns={self.geo_columns[0]: "geo_id"}, inplace=True)
+        elif self.geo_res == "state":
+            df["geo_id"] = df["geography"].apply(
+                lambda x: us.states.lookup(x).abbr.lower() if us.states.lookup(x) else "dc"
+            )
+        elif self.geo_res == "hrr":
+            df = geo_mapper.replace_geocode(df, date_col=time_col, from_col=self.geo_columns[1], new_code="hrr")
+            df = df.rename(columns={"hrr": "geo_id"})
+        # need to be weighted
+        elif self.geo_res == "hhs":
+            source_geo = self.geo_columns[0]
+            df = geo_mapper.add_population_column(df, geocode_type="state_name", geocode_col=source_geo)
+            df = geo_mapper.add_geocode(df, "state_name", "state_code", from_col="state_name", date_col=time_col)
+            df = geo_mapper.add_geocode(df, "state_code", self.geo_res, from_col="state_code", date_col=time_col, new_col="geo_id")
+            columns_to_keep = list(self.params["result_columns"].keys())
+            df = df[columns_to_keep]
+            df_lst = []
+            for signal_column in self.signal_columns:
+                partial_df = geo_mapper.aggregate_by_weighted_sum(df, "geo_id", signal_column, time_col, "population")
+
+                df_lst.append(partial_df)
+            df = pd.concat(df_lst, ignore_index=True)
+
+        # need to be weighted
+        elif self.geo_res == "msa":
+            source_geo = self.geo_columns[1]
+            df = geo_mapper.add_population_column(df, geocode_type="fips", geocode_col=source_geo)
+            df = geo_mapper.add_geocode(df, "fips", self.geo_res,  from_col="fips", new_col="geo_id")
+            df_lst = []
+            columns_to_keep = list(self.params["result_columns"].keys())
+            df = df[columns_to_keep]
+            for signal_column in self.signal_columns:
+                partial_df = geo_mapper.aggregate_by_weighted_sum(df, "geo_id", signal_column, time_col, "population")
+                df_lst.append(partial_df)
+            df = pd.concat(df_lst, ignore_index=True)
+        elif self.geo_res == "county":
+            df["geo_id"] = df["fips"]
+
+        self.log.info('Geomapped dataframe', len(df),)
+        self.log.info('Geomapped dataframe', df.head(4), )
+        return df
+
+    def insert_into_table(self, context, pg_hook, df):
+        pg_hook.run(self.ddl_sql)
+        conn = pg_hook.get_conn()
+        cursor = conn.cursor()
+        columns_to_keep = list(self.params["result_columns"].keys())
+        df = df[columns_to_keep]
+        self.log.info('Inserting into table', len(df),)
+        values = df.values.tolist()
+        sql = f"INSERT INTO {self.params['result_table_name']}_{ context['ds_nodash'] } ({', '.join(columns_to_keep)}) VALUES %s"
+        execute_values(cursor, sql, values)
+        conn.commit()
+        cursor.close()
+        conn.close()
+
+
+
+
+
+

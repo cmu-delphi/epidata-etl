@@ -9,9 +9,9 @@ from airflow.decorators import dag, task
 from airflow.models import Variable
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 
-from common.hooks.socrata_hook import SocrataHook
 from common.operators.socrata_operator import SocrataOperator
-from delphi_nssp.preprocess_operator import PreProcessOperator
+from delphi_nssp.nssp_geomap_operator import NSSPGeoMapOperator
+from delphi_nssp.constants import ALL_COLUMNS, SIGNALS_MAP
 
 load_dotenv()
 
@@ -50,10 +50,11 @@ def nssp_take_2():
     create_nssp_table = SQLExecuteQueryOperator(
         task_id="create_nssp_table",
         conn_id="postgres_default",
-        sql="create_nssp_tables.sql",
+        sql="create_source_tables.sql",
         params={
             "table_name": "nssp.pull_data",
-            "columns": params["columns"]
+            "columns": ALL_COLUMNS,
+            "source": "nssp"
         }
     )
 
@@ -79,37 +80,31 @@ def nssp_take_2():
     pull_nssp_data_from_file = SQLExecuteQueryOperator(
         task_id="pull_nssp_data_from_file",
         conn_id="postgres_default",
-        sql="pull_nssp_data_from_file.sql",
+        sql="pull_source_data_from_file.sql",
         params={"table_name": "nssp.pull_data",
                 "data_path": f"{params["raw_backup_path"]}",
-                "columns": ", ".join(params["columns"].keys())
+                "columns": ", ".join(ALL_COLUMNS.keys())
                 }
     )
 
-
-
-
     for geo_res in params.get("geos"):
-        geo_chunk = PreProcessOperator(
+        geo_chunk = NSSPGeoMapOperator(
             task_id=f"{geo_res}_chunk",
             conn_id="postgres_default",
             geo_res=geo_res,
             source_table_name="nssp.pull_data",
-            result_table_name=f"nssp.{geo_res}",
-            geo_columns=["geography", "county"],
-            columns=params["columns"].keys(),
-            trigger_rule="one_success"
+            geo_columns=["geography", "fips", "county"],
+            source_columns=list(ALL_COLUMNS.keys()),
+            signal_columns=list(SIGNALS_MAP.keys()),
+            ddl_sql=f"create_geomapped_tables.sql",
+            trigger_rule="one_success",
+            params={
+                "result_columns": params["columns_to_keep"],
+                "result_table_name": f"nssp.{geo_res}",
+                }
             )
 
-        # for col_name, signal_name in params.get("signals").items():
-        #     signal_chunk = SQLExecuteQueryOperator(
-        #         task_id=f"{geo_res}_{signal_name}_data",
-        #         conn_id="postgres_default",
-        #         sql="signal_data.sql",
-        #         params={"result_table_name": f"nssp.{geo_res}_{signal_name}",
-        #                 "col_name": col_name,
-        #                 "source_table": f"nssp.{geo_res}"},
-        #     )
+
 
         pull_nssp_data >> geo_chunk
         pull_nssp_data_from_file >> geo_chunk
