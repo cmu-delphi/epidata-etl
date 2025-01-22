@@ -9,6 +9,7 @@ from airflow.providers.postgres.hooks.postgres import PostgresHook
 from airflow.utils.decorators import apply_defaults
 
 from common.utils.geomap import GeoMapper
+from delphi_nssp.constants import ALL_COLUMNS_PANDAS
 
 
 class NSSPGeoMapOperator(BaseOperator):
@@ -35,12 +36,10 @@ class NSSPGeoMapOperator(BaseOperator):
         self.params = params
 
     def execute(self, context):
-        self.log.info(f"result_table: {self.params['result_table_name']}")
-        self.log.info(f"result_columns: {list(self.params['result_columns'].keys())}")
-
         pg_hook = PostgresHook(postgres_conn_id=self.conn_id)
         filter_sql = self.build_filter_query(context)
         filtered_df = pg_hook.get_pandas_df(filter_sql)
+        filtered_df = filtered_df.astype(ALL_COLUMNS_PANDAS)
         self.log.info(f"filtered df: {len(filtered_df)}")
         if not filtered_df.empty:
             geomapped_df = self.geomap(filtered_df)
@@ -78,7 +77,10 @@ class NSSPGeoMapOperator(BaseOperator):
 
     def geomap(self, df):
         geo_mapper = GeoMapper()
-        time_col = df.select_dtypes(include=['datetime'])
+        prev_time_col = df.select_dtypes(include=['datetime']).columns.tolist()[0]
+        df.rename(columns={prev_time_col: 'timestamp'}, inplace=True)
+        time_col = "timestamp"
+
         if self.geo_res == "nation":
             df = df[df[self.geo_columns[0]] == "United States"]
             df.rename(columns={self.geo_columns[0]: "geo_id"}, inplace=True)
@@ -87,22 +89,31 @@ class NSSPGeoMapOperator(BaseOperator):
                 lambda x: us.states.lookup(x).abbr.lower() if us.states.lookup(x) else "dc"
             )
         elif self.geo_res == "hrr":
-            df = geo_mapper.replace_geocode(df, date_col=time_col, from_col=self.geo_columns[1], new_code="hrr")
-            df = df.rename(columns={"hrr": "geo_id"})
+            df_lst = []
+            for signal_column in self.signal_columns:
+
+                partial_df = df[[self.geo_columns[1], time_col, signal_column]]
+                partial_df = geo_mapper.replace_geocode(partial_df, from_code=self.geo_columns[1], new_code="hrr", date_col=time_col)
+                df_lst.append(partial_df)
+            pd.concat(df_lst, axis=0, ignore_index=True)
+            df.rename(columns={"hrr": "geo_id"}, inplace=True)
+
         # need to be weighted
         elif self.geo_res == "hhs":
             source_geo = self.geo_columns[0]
             df = geo_mapper.add_population_column(df, geocode_type="state_name", geocode_col=source_geo)
-            df = geo_mapper.add_geocode(df, "state_name", "state_code", from_col="state_name", date_col=time_col)
-            df = geo_mapper.add_geocode(df, "state_code", self.geo_res, from_col="state_code", date_col=time_col, new_col="geo_id")
-            columns_to_keep = list(self.params["result_columns"].keys())
+            df = geo_mapper.add_geocode(df, "state_name", "state_code", from_col="state_name")
+            df = geo_mapper.add_geocode(df, "state_code", self.geo_res, from_col="state_code", new_col="geo_id")
+            columns_to_keep = list(self.params["result_columns"].keys()) + ["population"]
+            self.log.info(columns_to_keep)
             df = df[columns_to_keep]
             df_lst = []
             for signal_column in self.signal_columns:
                 partial_df = geo_mapper.aggregate_by_weighted_sum(df, "geo_id", signal_column, time_col, "population")
-
+                partial_df.rename(columns={f"weighted_{signal_column}": signal_column}, inplace=True)
                 df_lst.append(partial_df)
             df = pd.concat(df_lst, ignore_index=True)
+            self.log.info(f"geomapped columns: {df.columns}")
 
         # need to be weighted
         elif self.geo_res == "msa":
@@ -110,12 +121,14 @@ class NSSPGeoMapOperator(BaseOperator):
             df = geo_mapper.add_population_column(df, geocode_type="fips", geocode_col=source_geo)
             df = geo_mapper.add_geocode(df, "fips", self.geo_res,  from_col="fips", new_col="geo_id")
             df_lst = []
-            columns_to_keep = list(self.params["result_columns"].keys())
+            columns_to_keep = list(self.params["result_columns"].keys()) + ["population"]
             df = df[columns_to_keep]
             for signal_column in self.signal_columns:
                 partial_df = geo_mapper.aggregate_by_weighted_sum(df, "geo_id", signal_column, time_col, "population")
+                partial_df.rename(columns={f"weighted_{signal_column}": signal_column}, inplace=True)
                 df_lst.append(partial_df)
             df = pd.concat(df_lst, ignore_index=True)
+            self.log.info(f"geomapped columns: {df.columns}")
         elif self.geo_res == "county":
             df["geo_id"] = df["fips"]
 

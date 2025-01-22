@@ -1,5 +1,6 @@
 import os
 from datetime import datetime, timedelta
+from pathlib import Path
 
 from airflow.operators.python import BranchPythonOperator
 from airflow.providers.postgres.hooks.postgres import PostgresHook
@@ -9,6 +10,7 @@ from airflow.decorators import dag, task
 from airflow.models import Variable
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 
+from common.operators.export_operator import ExportOperator
 from common.operators.socrata_operator import SocrataOperator
 from delphi_nssp.nssp_geomap_operator import NSSPGeoMapOperator
 from delphi_nssp.constants import ALL_COLUMNS, SIGNALS_MAP
@@ -33,7 +35,8 @@ def check_backfill(**context):
     run_type = dag_run.run_type
 
     # Determine if it's a backfill based on the run type
-    if run_type != 'backfill':
+    backfill_file =  Path(f"{params['raw_backup_path']}/{context['ds_nodash']}.csv")
+    if run_type != 'backfill' and backfill_file.is_file() and backfill_file.exists():
         return "pull_nssp_data_from_file"
     else:
         return "pull_nssp_data"
@@ -104,7 +107,17 @@ def nssp_take_2():
                 }
             )
 
-
+        for column, signal_name in SIGNALS_MAP.items():
+            export_signal = ExportOperator(
+            task_id=f"export_{geo_res}_{signal_name}",
+            conn_id="postgres_default",
+            sql=f"{sql_path}export_signal.sql",
+            signal_col=column,
+            partial_file_name=f"{geo_res}_{signal_name}.csv",
+            source_table_name=f"nssp.{geo_res}",
+            export_path=params["export_path"],
+            )
+            geo_chunk >> export_signal
 
         pull_nssp_data >> geo_chunk
         pull_nssp_data_from_file >> geo_chunk

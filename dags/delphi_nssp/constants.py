@@ -1,3 +1,19 @@
+type_dict = {
+    'int4': 'int64',
+    'float8': 'float64',
+    'float': 'float64',
+    'text': 'str',
+    'varchar': 'str',
+    'varchar(54)': 'str',
+    'boolean': 'bool',
+    'timestamp': 'datetime64[ns]',
+    'date': 'datetime64[ns]',
+    'uuid': 'object',
+    'numeric': 'float64',
+    'json': 'object'
+}
+
+
 ALL_COLUMNS = {
     "week_end": "date",
     "geography": "varchar(54)",
@@ -19,6 +35,10 @@ ALL_COLUMNS = {
     "percent_visits_smoothed_covid": "float",
     "percent_visits_smoothed_1": "float",
     "percent_visits_smoothed_rsv": "float"
+}
+
+ALL_COLUMNS_PANDAS = {
+    key : type_dict[value] for key, value in ALL_COLUMNS.items()
 }
 
 SIGNALS_MAP = {
