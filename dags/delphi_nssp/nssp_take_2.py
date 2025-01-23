@@ -3,17 +3,16 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from airflow.operators.python import BranchPythonOperator
-from airflow.providers.postgres.hooks.postgres import PostgresHook
 from dotenv import load_dotenv
 
-from airflow.decorators import dag, task
+from airflow.decorators import dag
 from airflow.models import Variable
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 
 from common.operators.export_operator import ExportOperator
 from common.operators.socrata_operator import SocrataOperator
-from delphi_nssp.nssp_geomap_operator import NSSPGeoMapOperator
-from delphi_nssp.constants import ALL_COLUMNS, SIGNALS_MAP
+from delphi_nssp.utils.nssp_geomap_operator import NSSPGeoMapOperator
+from delphi_nssp.utils.constants import ALL_COLUMNS, SIGNALS_MAP
 
 load_dotenv()
 

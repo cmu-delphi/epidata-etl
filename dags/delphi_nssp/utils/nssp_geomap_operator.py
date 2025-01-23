@@ -1,15 +1,14 @@
-from typing import List, Union, Dict
+from typing import List, Union
 
 import pandas as pd
 import us
-from jinja2 import Template
 from psycopg2.extras import execute_values
 from airflow.models import BaseOperator
 from airflow.providers.postgres.hooks.postgres import PostgresHook
 from airflow.utils.decorators import apply_defaults
 
 from common.utils.geomap import GeoMapper
-from delphi_nssp.constants import ALL_COLUMNS_PANDAS
+from delphi_nssp.utils.constants import ALL_COLUMNS_PANDAS
 
 
 class NSSPGeoMapOperator(BaseOperator):

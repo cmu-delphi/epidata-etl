@@ -1,0 +1,42 @@
+{
+    "delphi_nssp": {
+        "columns_to_keep": {
+            "ed_trends_covid": "text",
+            "ed_trends_influenza": "text",
+            "ed_trends_rsv": "text",
+            "geo_id": "varchar(54)",
+            "percent_visits_combined": "float",
+            "percent_visits_covid": "float",
+            "percent_visits_influenza": "float",
+            "percent_visits_rsv": "float",
+            "percent_visits_smoothed": "float",
+            "percent_visits_smoothed_1": "float",
+            "percent_visits_smoothed_covid": "float",
+            "percent_visits_smoothed_rsv": "float",
+            "week_end": "date"
+        },
+        "dataset_id": "test",
+        "geos": [
+            "nation",
+            "state",
+            "hhs",
+            "hrr",
+            "msa",
+            "county"
+        ],
+        "raw_backup_path": "//stash/raw_data_backups",
+        "schedule_interval": "0 19 * * 5",
+        "signals": {
+            "percent_visits_combined": "pct_ed_visits_combined",
+            "percent_visits_covid": "pct_ed_visits_covid",
+            "percent_visits_influenza": "pct_ed_visits_influenza",
+            "percent_visits_rsv": "pct_ed_visits_rsv",
+            "percent_visits_smoothed": "smoothed_pct_ed_visits_combined",
+            "percent_visits_smoothed_1": "smoothed_pct_ed_visits_influenza",
+            "percent_visits_smoothed_covid": "smoothed_pct_ed_visits_covid",
+            "percent_visits_smoothed_rsv": "smoothed_pct_ed_visits_rsv"
+        },
+        "socrata_token": "***REMOVED***",
+        "start_date": "2020-02-01"
+    }
+}
