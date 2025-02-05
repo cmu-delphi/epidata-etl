@@ -30,7 +30,7 @@ class ExportOperator(BaseOperator):
         for ref_date in dates:
             self.log.info(f"Exporting {ref_date}")
 
-            if self.date_type == "weekly":
+            if self.date_type == "week":
                 ref_date_epiweek = Week.fromdate(ref_date)
                 params["export_dir"] = f"{self.export_path}/weekly_{ref_date_epiweek}_{self.partial_file_name}"
             else:
