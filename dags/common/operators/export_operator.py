@@ -9,14 +9,15 @@ from jinja2 import Template
 class ExportOperator(BaseOperator):
 
     @apply_defaults
-    def __init__(self, conn_id, sql, partial_file_name, export_path, signal_col, source_table_name, *args, **kwargs):
-        super(ExportOperator, self).__init__(*args, **kwargs)
+    def __init__(self, conn_id, sql, partial_file_name, export_path, signal_col, source_table_name, date_type="daily", *args, **kwargs):
+        super().__init__(*args, **kwargs)
         self.conn_id = conn_id
         self.sql = sql
         self.partial_file_name = partial_file_name
         self.source_table_name = source_table_name
         self.signal_col = signal_col
         self.export_path = export_path
+        self.date_type = date_type
     def execute(self, context):
         pg_hook = PostgresHook(postgres_conn_id=self.conn_id)
         source_table_name_full = f"{self.source_table_name}_{context['ds_nodash']}"
@@ -28,8 +29,12 @@ class ExportOperator(BaseOperator):
         }
         for ref_date in dates:
             self.log.info(f"Exporting {ref_date}")
-            ref_date_epiweek = Week.fromdate(ref_date)
-            params["export_dir"] = f"{self.export_path}/weekly_{ref_date_epiweek}_{self.partial_file_name}"
+
+            if self.date_type == "weekly":
+                ref_date_epiweek = Week.fromdate(ref_date)
+                params["export_dir"] = f"{self.export_path}/weekly_{ref_date_epiweek}_{self.partial_file_name}"
+            else:
+                params["export_dir"] = f"{self.export_path}/{ref_date}_{self.partial_file_name}"
             params["reference_date"] = ref_date.strftime("%Y-%m-%d")
 
             with open(self.sql) as f:
