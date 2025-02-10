@@ -40,7 +40,7 @@ def check_backfill(**context):
     else:
         return "pull_nssp_data"
 @dag(
-    dag_id="nssp_take_2",
+    dag_id="nssp",
     schedule_interval=params["schedule_interval"],
     start_date=datetime.strptime(params["start_date"], "%Y-%m-%d"),
     catchup=False,
@@ -48,7 +48,7 @@ def check_backfill(**context):
     dagrun_timeout=timedelta(minutes=120),
     template_searchpath=sql_path
 )
-def nssp_take_2():
+def nssp():
     create_nssp_table = SQLExecuteQueryOperator(
         task_id="create_nssp_table",
         conn_id="postgres_default",
@@ -123,5 +123,5 @@ def nssp_take_2():
 
     create_nssp_table >> determine_pull_method >> [pull_nssp_data, pull_nssp_data_from_file]
 
-nssp_take_2()
+nssp()
 
