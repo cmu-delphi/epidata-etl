@@ -86,7 +86,7 @@ def sample_dag():
     pull_data_from_source = EmptyOperator(
         task_id="pull_data_from_source",
         conn_id="postgres_default",
-        table_name="nssp.pull_data",
+        table_name="source.pull_data",
         data_path=params["raw_backup_path"],
     )
 
