@@ -2,10 +2,12 @@ from typing import List, Union
 
 import pandas as pd
 import us
+from airflow.providers.openlineage.extractors import OperatorLineage
 from psycopg2.extras import execute_values
-from airflow.models import BaseOperator
+from airflow.models import BaseOperator, TaskInstance
 from airflow.providers.postgres.hooks.postgres import PostgresHook
 from airflow.utils.decorators import apply_defaults
+from openlineage.client.event_v2 import Dataset
 
 from common.utils.geomap import GeoMapper
 from delphi_nssp.utils.constants import ALL_COLUMNS_PANDAS
@@ -37,7 +39,8 @@ class NSSPGeoMapOperator(BaseOperator):
     def execute(self, context):
         pg_hook = PostgresHook(postgres_conn_id=self.conn_id)
         filter_sql = self.build_filter_query(context)
-        filtered_df = pg_hook.get_pandas_df(filter_sql)
+        results = pg_hook.get_records(filter_sql)
+        filtered_df = pd.DataFrame(results, columns=self.source_columns)
         filtered_df = filtered_df.astype(ALL_COLUMNS_PANDAS)
         self.log.info(f"filtered df: {len(filtered_df)}")
         if not filtered_df.empty:
@@ -149,8 +152,21 @@ class NSSPGeoMapOperator(BaseOperator):
         cursor.close()
         conn.close()
 
+    def get_openlineage_facets_on_complete(self, ti: TaskInstance) -> OperatorLineage:
+        pg_hook = PostgresHook(self.conn_id)
+        namespace = pg_hook.get_uri()
+        input_name = f"airflow.{self.source_table_name}_{ti.execution_date.strftime('%Y%m%d')}"
+        output_name = f"airflow.{self.params['result_table_name']}_{ti.execution_date.strftime('%Y%m%d')}"
 
+        database_info = pg_hook.get_openlineage_database_specific_lineage(ti)
+        return OperatorLineage(
+            inputs=[Dataset(namespace=namespace, name=input_name)] + database_info.inputs,
+            outputs=[Dataset(namespace=namespace, name=output_name)] + database_info.outputs,
+            run_facets=database_info.run_facets,
+            job_facets=database_info.job_facets
+        )
 
+    # def get_openlineage_facets_on_failed(self, ti: TaskInstance) -> OperatorLineage:
 
 
 

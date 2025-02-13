@@ -54,7 +54,7 @@ def nssp():
         conn_id="postgres_default",
         sql="create_source_tables.sql",
         params={
-            "table_name": "nssp.pull_data",
+            "table_name": "pull_data",
             "columns": ALL_COLUMNS,
             "source": "nssp"
         }
@@ -67,8 +67,6 @@ def nssp():
         provide_context=True
     )
 
-
-    # TODO branch operator for backfill vs regular run
 
     pull_nssp_data = SocrataOperator(
         task_id="pull_nssp_data",
