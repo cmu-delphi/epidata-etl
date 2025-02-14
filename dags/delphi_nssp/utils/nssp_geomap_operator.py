@@ -93,11 +93,10 @@ class NSSPGeoMapOperator(BaseOperator):
         elif self.geo_res == "hrr":
             df_lst = []
             for signal_column in self.signal_columns:
-
                 partial_df = df[[self.geo_columns[1], time_col, signal_column]]
-                partial_df = geo_mapper.replace_geocode(partial_df, from_code=self.geo_columns[1], new_code="hrr", date_col=time_col)
+                partial_df = geo_mapper.replace_geocode(partial_df, from_code=self.geo_columns[1], new_code="hrr")
                 df_lst.append(partial_df)
-            pd.concat(df_lst, axis=0, ignore_index=True)
+            df = pd.concat(df_lst, ignore_index=True)
             df.rename(columns={"hrr": "geo_id"}, inplace=True)
 
         # need to be weighted
@@ -115,7 +114,6 @@ class NSSPGeoMapOperator(BaseOperator):
                 partial_df.rename(columns={f"weighted_{signal_column}": signal_column}, inplace=True)
                 df_lst.append(partial_df)
             df = pd.concat(df_lst, ignore_index=True)
-            self.log.info(f"geomapped columns: {df.columns}")
 
         # need to be weighted
         elif self.geo_res == "msa":
@@ -130,12 +128,13 @@ class NSSPGeoMapOperator(BaseOperator):
                 partial_df.rename(columns={f"weighted_{signal_column}": signal_column}, inplace=True)
                 df_lst.append(partial_df)
             df = pd.concat(df_lst, ignore_index=True)
-            self.log.info(f"geomapped columns: {df.columns}")
-        elif self.geo_res == "county":
-            df["geo_id"] = df["fips"]
 
+        elif self.geo_res == "county":
+            df.rename(columns={"fips": "geo_id"}, inplace=True)
+
+
+        df = df[list(self.params["result_columns"].keys())]
         self.log.info('Geomapped dataframe', len(df),)
-        self.log.info('Geomapped dataframe', df.head(4), )
         return df
 
     def insert_into_table(self, context, pg_hook, df):
