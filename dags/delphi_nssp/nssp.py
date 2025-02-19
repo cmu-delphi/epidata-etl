@@ -123,3 +123,5 @@ def nssp():
 
 nssp()
 
+if __name__ == "__main__":
+    nssp().test()

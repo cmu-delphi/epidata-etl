@@ -91,7 +91,7 @@ def sample_dag():
     )
 
     pull_data_from_file = SQLExecuteQueryOperator(
-        task_id="pull_nssp_data_from_file",
+        task_id="pull_source_data_from_file",
         conn_id="postgres_default",
         sql="pull_source_data_from_file.sql",
         params={"table_name": "source.pull_data",
@@ -103,3 +103,6 @@ def sample_dag():
     create_source_table >> determine_pull_method >> [pull_data_from_source, pull_data_from_file]
 
 sample_dag()
+
+if __name__ == "__main__":
+    sample_dag().test()
