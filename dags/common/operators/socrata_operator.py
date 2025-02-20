@@ -28,7 +28,7 @@ class SocrataOperator(BaseOperator):
         filename = execution_date_str + ".csv"
         data_full_path = f"{self.data_path}/{filename}"
         self.log.info(f"writing into {filename}")
-        df.to_csv(data_full_path, index=False)
+        df.to_csv(data_full_path, index=False, na_rep='NULL')
         columns = ", ".join([f"{col}" for col in df.columns])
         self.log.info(f"pushing columns: {columns} to xcom")
         pg_hook = PostgresHook(self.conn_id)
