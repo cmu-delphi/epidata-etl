@@ -18,8 +18,9 @@ http://localhost:8080
 u: airflow
 p: airflow 
 
-Go in the webserver container:
-airflow connections add tutorial_pg_conn \
+Add connection to db:
+```
+docker exec -it airflow-demo-airflow-webserver-1 airflow connections add postgres_default \
     --conn-type postgres \
     --conn-host postgres \
     --conn-schema airflow \
@@ -27,4 +28,4 @@ airflow connections add tutorial_pg_conn \
     --conn-password airflow \
     --conn-port 5432
 
-
+```

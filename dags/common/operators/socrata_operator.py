@@ -25,7 +25,8 @@ class SocrataOperator(BaseOperator):
         # Ensure the directory exists
         os.makedirs(os.path.dirname(self.data_path), exist_ok=True)
         execution_date_str = context['ds_nodash']
-        filename = execution_date_str + ".csv"
+        source_name = self.table_name.split(".")[1]
+        filename = f"{source_name}_{execution_date_str}.csv"
         data_full_path = f"{self.data_path}/{filename}"
         self.log.info(f"writing into {filename}")
         df.to_csv(data_full_path, index=False, na_rep='NULL')
@@ -35,6 +36,7 @@ class SocrataOperator(BaseOperator):
         pg_hook.run(f'''
             COPY {self.table_name}_{execution_date_str} ({columns})
             FROM '{data_full_path}'
-            WITH (FORMAT csv, HEADER true)
+            WITH (FORMAT csv, HEADER true, NULL 'NULL')
+
             ;
          ''')
