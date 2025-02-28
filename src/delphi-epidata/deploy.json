@@ -1,0 +1,241 @@
+{
+  "type": "delphi deploy config",
+  "version": 1,
+  "paths": {
+    "root_web": "/var/www/html/epidata",
+    "auto_web": "/home/automation/public_html/public",
+    "package": "../delphi/epidata",
+    "stasis": "../stasis"
+  },
+  "actions": [
+
+    "// client - API",
+    {
+      "type": "copy",
+      "src": "src/client/delphi_epidata.py",
+      "dst": "[[package]]/client/delphi_epidata.py",
+      "add-header-comment": true
+    },
+
+    "// common",
+    {
+      "type": "move",
+      "src": "src/common/",
+      "dst": "[[package]]/common/",
+      "match": "^.*\\.(py)$",
+      "add-header-comment": true
+    },
+
+    "// server",
+    {
+      "type": "move",
+      "src": "src/server/",
+      "dst": "[[package]]/server/",
+      "match": "^.*\\.(py)$",
+      "add-header-comment": true
+    },
+    {
+      "type": "move",
+      "src": "src/server/utils",
+      "dst": "[[package]]/server/utils/",
+      "match": "^.*\\.(py)$",
+      "add-header-comment": true
+    },
+    {
+      "type": "move",
+      "src": "src/server/endpoints",
+      "dst": "[[package]]/server/endpoints/",
+      "match": "^.*\\.(py)$",
+      "add-header-comment": true
+    },
+    {
+      "type": "move",
+      "src": "src/server/endpoints/covidcast_utils",
+      "dst": "[[package]]/server/endpoints/covidcast_utils/",
+      "match": "^.*\\.(py)$",
+      "add-header-comment": true
+    },
+
+    "// acquisition - fluview",
+    {
+      "type": "move",
+      "src": "src/acquisition/fluview/",
+      "dst": "[[package]]/acquisition/fluview/",
+      "match": "^.*\\.(py)$",
+      "add-header-comment": true
+    },
+
+    "// acquisition - nidss",
+    {
+      "type": "move",
+      "src": "src/acquisition/nidss/",
+      "dst": "[[package]]/acquisition/nidss/",
+      "match": "^.*\\.(py)$",
+      "add-header-comment": true
+    },
+
+    "// acquisition - cdcp",
+    {
+      "type": "move",
+      "src": "src/acquisition/cdcp/",
+      "dst": "[[package]]/acquisition/cdcp/",
+      "match": "^.*\\.(py)$",
+      "add-header-comment": true
+    },
+
+    "// acquisition - ght",
+    {
+      "type": "move",
+      "src": "src/acquisition/ght/",
+      "dst": "[[package]]/acquisition/ght/",
+      "match": "^.*\\.(py)$",
+      "add-header-comment": true
+    },
+
+    "// acquisition - twtr",
+    {
+      "type": "move",
+      "src": "src/acquisition/twtr/",
+      "dst": "[[package]]/acquisition/twtr/",
+      "match": "^.*\\.(py)$",
+      "add-header-comment": true
+    },
+
+    "// acquisition - wiki",
+    {
+      "type": "copy",
+      "src": "src/acquisition/wiki/wiki_download.py",
+      "dst": "[[auto_web]]/wiki/wiki_download.py",
+      "add-header-comment": true
+    },{
+      "type": "copy",
+      "src": "src/acquisition/wiki/wiki_util.py",
+      "dst": "[[auto_web]]/wiki/wiki_util.py",
+      "add-header-comment": true
+    },{
+      "type": "move",
+      "src": "src/acquisition/wiki/",
+      "dst": "[[package]]/acquisition/wiki/",
+      "match": "^.*\\.(py)$",
+      "add-header-comment": true
+    },
+
+    "// acquisition - flusurv",
+    {
+      "type": "move",
+      "src": "src/acquisition/flusurv/",
+      "dst": "[[package]]/acquisition/flusurv/",
+      "match": "^.*\\.(py)$",
+      "add-header-comment": true
+    },
+
+    "// acquisition - quartz",
+    {
+      "type": "move",
+      "src": "src/acquisition/quartz/",
+      "dst": "[[package]]/acquisition/quartz/",
+      "match": "^.*\\.(py)$",
+      "add-header-comment": true
+    },
+
+    "// acquisition - paho",
+    {
+      "type": "move",
+      "src": "src/acquisition/paho/",
+      "dst": "[[package]]/acquisition/paho/",
+      "match": "^.*\\.(py)$",
+      "add-header-comment": true
+    },
+
+    "// acquisition - ecdc",
+    {
+      "type": "move",
+      "src": "src/acquisition/ecdc/",
+      "dst": "[[package]]/acquisition/ecdc/",
+      "match": "^.*\\.(py)$",
+      "add-header-comment": true
+    },
+
+    "// acquisition - kcdc",
+    {
+      "type": "move",
+      "src": "src/acquisition/kcdc/",
+      "dst": "[[package]]/acquisition/kcdc/",
+      "match": "^.*\\.(py)$",
+      "add-header-comment": true
+    },
+
+    "// acquisition - covidcast",
+    {
+      "type": "move",
+      "src": "src/acquisition/covidcast/",
+      "dst": "[[package]]/acquisition/covidcast/",
+      "match": "^.*\\.(py)$",
+      "add-header-comment": true
+    }, {
+      "type": "move",
+      "src": "src/acquisition/covidcast/data_dir_readme.md",
+      "dst": "/common/covidcast/README.md"
+    },
+
+    "// acquisition - covid_hosp",
+    {
+      "type": "move",
+      "src": "src/acquisition/covid_hosp/common/",
+      "dst": "[[package]]/acquisition/covid_hosp/common/",
+      "match": "^.*\\.(py)$",
+      "add-header-comment": true
+    },
+    {
+      "type": "move",
+      "src": "src/acquisition/covid_hosp/facility/",
+      "dst": "[[package]]/acquisition/covid_hosp/facility/",
+      "match": "^.*\\.(py)$",
+      "add-header-comment": true
+    },
+    {
+      "type": "move",
+      "src": "src/acquisition/covid_hosp/state_timeseries/",
+      "dst": "[[package]]/acquisition/covid_hosp/state_timeseries/",
+      "match": "^.*\\.(py)$",
+      "add-header-comment": true
+    },
+    {
+      "type": "move",
+      "src": "src/acquisition/covid_hosp/state_daily/",
+      "dst": "[[package]]/acquisition/covid_hosp/state_daily/",
+      "match": "^.*\\.(py)$",
+      "add-header-comment": true
+    },
+
+    "// maintenance",
+    {
+      "type": "move",
+      "src": "src/maintenance/",
+      "dst": "[[package]]/maintenance/",
+      "match": "^.*\\.(py)$",
+      "recursive": true,
+      "add-header-comment": true
+    },
+
+    "// move flask tests out of the way",
+    {
+      "type": "move",
+      "src": "tests/server/",
+      "dst": "[[stasis]]/tests/",
+      "match": "^.*\\.(py)$",
+      "recursive": true
+    },
+    {
+      "type": "move",
+      "src": "integrations/server/",
+      "dst": "[[stasis]]/integrations/",
+      "match": "^.*\\.(py)$",
+      "recursive": true
+    },
+
+    "// run unit and coverage tests",
+    {"type": "py3test"}
+
+  ]
+}
