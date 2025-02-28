@@ -22,6 +22,7 @@ An evolving environment for running Airflow or Astronomer locally for developmen
 - Keep shareable env vars in `.envrc`. This can be committed to the repo and loaded with `direnv allow`. It should contain useful and common config that everyone can/should use.
 
 - Keep everything else (like secrets and such) in .env/ directory structure and share between friends via non-public channels as necessary.
+  - The multiple .env file is a strategy suggested by Astronomer [here](https://www.astronomer.io/docs/astro/manage-env-vars#use-multiple-env-files).
 - Currently `.env/.dev.env` is configured to be used by Airflow's Docker Compose file.
   - Ex:
 
@@ -92,4 +93,4 @@ Simple usage from Airflow:
 
   - [test_minio_bucket](http://localhost:8080/dags/test_minio_bucket/grid)
 
-  It curls our Covidcast API metadata endpoint, stores the result in the localdev bucket, and then passes the URL to XCom.
+  It curls our Covidcast API metadata endpoint, stores the result in the localdev bucket, and then passes the S3 URL to XCom.
