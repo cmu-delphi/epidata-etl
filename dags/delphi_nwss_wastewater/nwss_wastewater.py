@@ -11,6 +11,7 @@ from airflow.models import Variable
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 
 from common.operators.socrata_operator import SocrataOperator
+from common.operators.BulkPostgresInsertOperator import BulkPostgresInsertOperator
 from delphi_nwss_wastewater.utils.constants import METRIC_ALL_COLUMNS, CONCENTRATION_ALL_COLUMNS
 
 load_dotenv()
@@ -106,26 +107,18 @@ def sample_dag():
         dataset_id = params["dataset_id"]["concentration"],
     )
 
-
-    pull_metric_from_file = SQLExecuteQueryOperator(
+    pull_metric_from_file = BulkPostgresInsertOperator(
         task_id="pull_metric_from_file",
         conn_id="postgres_default",
-        sql="pull_source_data_from_file.sql",
-        params={"table_name": "nwss_wastewater.metric",
-                "data_path": f"{params["raw_backup_path"]}",
-                "columns": ", ".join(METRIC_ALL_COLUMNS.keys())
-                }
+        table_name="nwss_wastewater.metric",
+        data_path=params["raw_backup_path"]
     )
 
-
-    pull_concentration_from_file = SQLExecuteQueryOperator(
+    pull_concentration_from_file = BulkPostgresInsertOperator(
         task_id="pull_concentration_from_file",
         conn_id="postgres_default",
-        sql="pull_source_data_from_file.sql",
-        params={"table_name": "nwss_wastewater.concentration",
-                "data_path": f"{params["raw_backup_path"]}",
-                "columns": ", ".join(CONCENTRATION_ALL_COLUMNS.keys())
-                }
+        table_name="nwss_wastewater.concentration",
+        data_path=params["raw_backup_path"]
     )
 
     [create_concentration_table, create_metric_table] >> determine_pull_method >> [pull_metric_from_api, pull_concentration_from_api,
