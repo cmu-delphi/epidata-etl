@@ -330,22 +330,22 @@ services:
       airflow-init:
         condition: service_completed_successfully
 
-  epidata-db:
-    build:
-      context: ./src/delphi-epidata
-      dockerfile: dev/docker/database/epidata/Dockerfile
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-    ports:
-    - "127.0.0.1:3306:3306" # You may need to bind to a local interface and IP and update host entries to allow Kestra to access this service.
-    restart: always
-    volumes:
-      - epidata-db-data:/var/lib/mysql
-    environment:
-      MYSQL_ROOT_PASSWORD: "root"
-      MYSQL_DATABASE: "epidata"
-      MYSQL_USER: "user"
-      MYSQL_PASSWORD: "pass"
+  # epidata-db:
+  #   build:
+  #     context: ./src/delphi-epidata
+  #     dockerfile: dev/docker/database/epidata/Dockerfile
+  #   extra_hosts:
+  #     - "host.docker.internal:host-gateway"
+  #   ports:
+  #   - "127.0.0.1:3306:3306" # You may need to bind to a local interface and IP and update host entries to allow Kestra to access this service.
+  #   restart: always
+  #   volumes:
+  #     - epidata-db-data:/var/lib/mysql
+  #   environment:
+  #     MYSQL_ROOT_PASSWORD: "root"
+  #     MYSQL_DATABASE: "epidata"
+  #     MYSQL_USER: "user"
+  #     MYSQL_PASSWORD: "pass"
  
   minio:
     image: 'minio/minio:latest'
