@@ -1,2 +1,0 @@
-pandas==1.0.3
-multiprocessing-logging==0.3.1
