@@ -1,0 +1,14 @@
+#
+# https://github.com/apache/airflow/blob/main/.gitignore
+#
+
+# dotenv
+.env
+
+# virtualenv
+.venv*
+venv*
+ENV/
+
+# Work in progress files
+dags/_wip
