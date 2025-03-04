@@ -44,13 +44,27 @@
 #
 # Feel free to modify this file to suit your needs.
 ---
+
+include:
+  - common-services.yaml
+
+networks:
+  airflow:
+    driver: bridge
+
+volumes:
+  postgres-db-volume:
+    driver: local
+
 x-airflow-common:
   &airflow-common
   # In order to add custom dependencies or upgrade provider packages you can use your extended image.
   # Comment the image line, place your Dockerfile in the directory where you placed the docker-compose.yaml
   # and uncomment the "build" line below, Then run `docker-compose build` to build the images.
-  # image: ${AIRFLOW_IMAGE_NAME:-apache/airflow:2.10.3}
-  build: .
+  #image: ${AIRFLOW_IMAGE_NAME:-apache/airflow:2.10.3}
+  build:
+    context: .
+    dockerfile: airflow-dev.Dockerfile
   env_file:
     - .env/.dev.env
   environment:
@@ -94,39 +108,10 @@ x-airflow-common:
       condition: service_healthy
     postgres:
       condition: service_healthy
+  networks:
+    - airflow
 
 services:
-  # marquez_api:
-  #   image: marquezproject/marquez:latest
-  #   ports:
-  #     - "5001:5001"
-  #   environment:
-  #     MARQUEZ_DB_URI: postgres://marquez:marquez@localhost:5432/marquez
-  #     MARQUEZ_HOST: http://localhost:5001
-  #     MARQUEZ_PORT: 5001
-  #     MARQUEZ_ADMIN_PORT: 5002
-  #     MARQUEZ_CONFIG: marquez.yml
-  #   volumes:
-  #     - ${AIRFLOW_PROJ_DIR:-.}/marquez/marquez.yml:/usr/src/app/marquez.yml
-  #   depends_on:
-  #     - postgres
-  # marquez_web:
-  #   image: marquezproject/marquez-web:latest
-  #   ports:
-  #     - "3000:3000"
-  #   environment:
-  #     MARQUEZ_DB_URI: postgres://marquez:marquez@localhost:5432/marquez
-  #     MARQUEZ_HOST: marquez_api
-  #     MARQUEZ_PORT: 5001
-  #     MARQUEZ_ADMIN_PORT: 5002
-  #     MARQUEZ_CONFIG: marquez.yml
-  #     WEB_PORT: 3000
-  #     REACT_APP_ADVANCED_SEARCH: ${SEARCH_ENABLED}
-  #   depends_on:
-  #     - marquez_api
-  #     - postgres
-  #   volumes:
-  #     - ${AIRFLOW_PROJ_DIR:-.}/marquez/marquez.yml:/usr/src/app/marquez.yml
   postgres:
     image: postgres:13
     ports:
@@ -146,6 +131,8 @@ services:
       retries: 5
       start_period: 5s
     restart: always
+    networks:
+      - airflow
 
   redis:
     # Redis is limited to 7.2-bookworm due to licencing change
@@ -160,6 +147,8 @@ services:
       retries: 50
       start_period: 30s
     restart: always
+    networks:
+      - airflow
 
   airflow-webserver:
     <<: *airflow-common
@@ -177,6 +166,8 @@ services:
       <<: *airflow-common-depends-on
       airflow-init:
         condition: service_completed_successfully
+    networks:
+      - airflow
 
   airflow-scheduler:
     <<: *airflow-common
@@ -192,6 +183,8 @@ services:
       <<: *airflow-common-depends-on
       airflow-init:
         condition: service_completed_successfully
+    networks:
+      - airflow
 
   airflow-worker:
     <<: *airflow-common
@@ -215,6 +208,8 @@ services:
       <<: *airflow-common-depends-on
       airflow-init:
         condition: service_completed_successfully
+    networks:
+      - airflow
 
   airflow-triggerer:
     <<: *airflow-common
@@ -230,6 +225,8 @@ services:
       <<: *airflow-common-depends-on
       airflow-init:
         condition: service_completed_successfully
+    networks:
+      - airflow
 
   airflow-init:
     <<: *airflow-common
@@ -294,6 +291,8 @@ services:
     user: "0:0"
     volumes:
       - ${AIRFLOW_PROJ_DIR:-.}:/sources
+    networks:
+      - airflow
 
   airflow-cli:
     <<: *airflow-common
@@ -306,6 +305,8 @@ services:
     command:
       - bash
       - -c
+      - airflow
+    networks:
       - airflow
 
   # You can enable flower by adding "--profile flower" option e.g. docker-compose --profile flower up
@@ -329,53 +330,5 @@ services:
       <<: *airflow-common-depends-on
       airflow-init:
         condition: service_completed_successfully
-
-  # epidata-db:
-  #   build:
-  #     context: ./src/delphi-epidata
-  #     dockerfile: dev/docker/database/epidata/Dockerfile
-  #   extra_hosts:
-  #     - "host.docker.internal:host-gateway"
-  #   ports:
-  #   - "127.0.0.1:3306:3306" # You may need to bind to a local interface and IP and update host entries to allow Kestra to access this service.
-  #   restart: always
-  #   volumes:
-  #     - epidata-db-data:/var/lib/mysql
-  #   environment:
-  #     MYSQL_ROOT_PASSWORD: "root"
-  #     MYSQL_DATABASE: "epidata"
-  #     MYSQL_USER: "user"
-  #     MYSQL_PASSWORD: "pass"
- 
-  minio:
-    image: 'minio/minio:latest'
-    ports:
-      - '127.0.0.1:${FORWARD_MINIO_PORT:-9000}:9000'
-      - '127.0.0.1:${FORWARD_MINIO_CONSOLE_PORT:-9090}:9090'
-    environment:
-      MINIO_ROOT_USER: 'root'
-      MINIO_ROOT_PASSWORD: 'password4321!'
-    volumes:
-      - 'minio:/data/minio'
-    command: minio server /data/minio --console-address ":9090"
-
-  minio-client:
-    image: 'minio/mc'
-    depends_on:
-      - minio
-    entrypoint: /bin/sh -c "/data/minio-init.sh"
-    volumes:
-      - ./minio-init.sh:/data/minio-init.sh
-
-  netdebug:
-    image: jrecord/nettools
-    container_name: netdebug
-    command: /bin/sh -c "sleep infinity"
-
-volumes:
-  postgres-db-volume:
-    driver: local
-  epidata-db-data:
-    driver: local
-  minio:
-    driver: local
+    networks:
+      - airflow
