@@ -27,22 +27,53 @@ An evolving environment for running Airflow or Astronomer locally for developmen
   - Ex:
 
     ```shell
-    tree -a .env
         .env
         └── .dev.env
     ```
 
 ### Starting Airflow
 
-To start Airflow, along with a potentially useful local container registry and everything in `docker-compose.yaml`, do:
+To start Airflow, along with a potentially useful local container registry, and everything in `docker-compose.yaml` and supporting service components from `common-services.yaml`, do:
 
 ```shell
 just start-airflow-all
 ```
 
+Log in at:
+
+- <http://localhost:8080/home>
+- u: airflow
+- p: airflow
+
+To stop:
+
+```shell
+just stop-airflow-all
+```
+
+### Starting Astro
+
+To start astro's local Airflow rig, along with a potentially useful local container registry, and supporting service components (via `docker-compose.override.yaml`) from `common-services.yaml`, do:
+
+```shell
+just start-astro-all
+```
+
+Log in at:
+
+- <http://localhost:8080/home>
+- u: admin
+- p: admin
+
+To stop:
+
+```shell
+just stop-astro-all
+```
+
 You can use `just -l` to see other commands. Modify the Justfile as necessary to add new ones.
 
-## Supporting components
+## Supporting service components
 
 ### MinIO
 
@@ -50,16 +81,16 @@ Multi-purpose open source object storage, but we'll mostly use it for local S3-c
 
 <https://min.io/product/s3-compatibility>
 
-This gets brought up into the stack like this:
+Startup sequence:
 
 - MinIO server and storage components are started along with Airflow.
-  - This gets us a management environment at http:/localhost:9090
+  - This gets us a management environment at http:/localhost:9090 accessible with:
     - u: root
     - p: password4321!
 - MinIO client session is started along with Airflow.
-  - This connects to MinIO, creates a new user and keys, and a bucket called `localdev`
-    -u: localdev
-    -p: localdev4321!
+  - This connects to MinIO, creates a new user and keys, and a bucket called `localdev` accessible via `aws s3` cli with:
+    - u: localdev
+    - p: localdev4321!
 
 Once the above is set you can use the bucket in variouis ways.
 
@@ -68,7 +99,7 @@ Simple usage from your localhost:
 - If you have the `aws` cli installed and you load the current `.envrc` you can then access the bucket from your host at `aws s3 ls s3://localdev`.
   - This is useful for verifying that Airflow has written objects in the way you expect, or otherwise insepcting bucket contents.
 
-Simple usage from Airflow:
+Simple usage from Airflow context:
 
 - If you add something like this to to `.env/.dev.env`
 
