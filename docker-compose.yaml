@@ -94,37 +94,6 @@ x-airflow-common:
       condition: service_healthy
 
 services:
-  # marquez_api:
-  #   image: marquezproject/marquez:latest
-  #   ports:
-  #     - "5001:5001"
-  #   environment:
-  #     MARQUEZ_DB_URI: postgres://marquez:marquez@localhost:5432/marquez
-  #     MARQUEZ_HOST: http://localhost:5001
-  #     MARQUEZ_PORT: 5001
-  #     MARQUEZ_ADMIN_PORT: 5002
-  #     MARQUEZ_CONFIG: marquez.yml
-  #   volumes:
-  #     - ${AIRFLOW_PROJ_DIR:-.}/marquez/marquez.yml:/usr/src/app/marquez.yml
-  #   depends_on:
-  #     - postgres
-  # marquez_web:
-  #   image: marquezproject/marquez-web:latest
-  #   ports:
-  #     - "3000:3000"
-  #   environment:
-  #     MARQUEZ_DB_URI: postgres://marquez:marquez@localhost:5432/marquez
-  #     MARQUEZ_HOST: marquez_api
-  #     MARQUEZ_PORT: 5001
-  #     MARQUEZ_ADMIN_PORT: 5002
-  #     MARQUEZ_CONFIG: marquez.yml
-  #     WEB_PORT: 3000
-  #     REACT_APP_ADVANCED_SEARCH: ${SEARCH_ENABLED}
-  #   depends_on:
-  #     - marquez_api
-  #     - postgres
-  #   volumes:
-  #     - ${AIRFLOW_PROJ_DIR:-.}/marquez/marquez.yml:/usr/src/app/marquez.yml
   postgres:
     image: postgres:13
     ports:
