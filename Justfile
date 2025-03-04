@@ -3,45 +3,57 @@
 #
 
 #
+# vars
+#
+# Airflow's docker-compose file.
+dcf := "docker-compose.airflow-dev.yaml"
+# Astronomer's .env file. You can modify this to suit your needs, though default
+# of .dev.env is suggested in most cases.
+env_dir := ".env"
+env_file := ".dev.env"
+
+#
 # Airflow controls
 #
 # Start up Airflow stack with local registry running.
 start-airflow-all: start-registry touch-env
-    docker compose up airflow-init && \
-    docker compose pull && \
-    docker compose build --no-cache && \
-    docker compose up --remove-orphans -d
+    docker compose -f {{dcf}} up airflow-init && \
+    docker compose -f {{dcf}} pull && \
+    docker compose -f {{dcf}} build --no-cache && \
+    docker compose -f {{dcf}} up --remove-orphans -d
 
 # Start up Airflow stack with local registry running and console logging.
 start-airflow-all-debug: start-registry touch-env
-    docker compose up airflow-init && \
-    docker compose pull && \
-    docker compose build --no-cache && \
-    docker compose up --remove-orphans
+    docker compose -f {{dcf}} up airflow-init && \
+    docker compose -f {{dcf}} pull && \
+    docker compose -f {{dcf}} build --no-cache && \
+    docker compose -f {{dcf}} up --remove-orphans
 
 # Stop Airflow stack, keep the local registry.
 stop-airflow:
-    docker compose down
+    docker compose -f {{dcf}} down
 
 # Stop Airflow stack, remove the local registry.
 stop-airflow-all: stop-registry
-    docker compose down
+    docker compose -f {{dcf}} down
 
 # 
 # Astronomer controls
 #
 # Start up Astronomer stack with local registry running.
-start-astronomer-all: start-registry touch-env
+start-astro-all: start-registry touch-env
+    astro dev start --env {{env_dir}}/{{env_file}}
 
 # Start up Astronomer stack with local registry running and console logging.
-start-astronomer-all-debug: start-registry touch-env
+start-astro-all-debug: start-registry touch-env
+    astro dev start --env {{env_dir}}/{{env_file}} --verbosity debug
 
 # Stop Astronomer stack, keep the local registry.
-stop-astronomer:
+stop-astro:
     astro dev stop
 
 # Stop Astronomer stack, remove the local registry.
-stop-astronomer-all: stop-registry
+stop-astro-all: stop-registry
     astro dev stop
 
 #
@@ -64,12 +76,14 @@ stop-registry:
 #
 # env
 #
-# Create .env unless one already exists.
+# Create .env/.dev.env unless it already exists.
+# We need this as a minimum to start up Airflow or Astronomer.
 touch-env:
     #!/usr/bin/env bash
-    if [ ! -f .env ]; then
-        touch .env
-        echo ".env file created."
+    if [ ! -f .env/.dev.env ]; then
+        mkdir {{env_dir}}
+        touch {{env_dir}}/{{env_file}}
+        echo "{{env_dir}}/{{env_file}} created."
     else
-        echo ".env file already exists."
+        echo "{{env_dir}}/{{env_file}} already exists."
     fi
