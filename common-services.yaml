@@ -1,0 +1,86 @@
+---
+services:
+  minio:
+    image: 'minio/minio:latest'
+    ports:
+      - '127.0.0.1:${FORWARD_MINIO_PORT:-9000}:9000'
+      - '127.0.0.1:${FORWARD_MINIO_CONSOLE_PORT:-9090}:9090'
+    environment:
+      MINIO_ROOT_USER: 'root'
+      MINIO_ROOT_PASSWORD: 'password4321!'
+    volumes:
+      - 'minio:/data/minio'
+    command: minio server /data/minio --console-address ":9090"
+    networks:
+      - airflow
+
+  minio-client:
+    image: 'minio/mc'
+    depends_on:
+      - minio
+    entrypoint: /bin/sh -c "chmod +x /data/minio-init.sh && /data/minio-init.sh"
+    volumes:
+      - ./minio-init.sh:/data/minio-init.sh
+    networks:
+      - airflow
+
+  netdebug:
+    image: jrecord/nettools
+    command: /bin/sh -c "sleep infinity"
+    networks:
+      - airflow
+
+  # epidata-db:
+  #   build:
+  #     context: ./src/delphi-epidata
+  #     dockerfile: dev/docker/database/epidata/Dockerfile
+  #   extra_hosts:
+  #     - "host.docker.internal:host-gateway"
+  #   ports:
+  #   - "127.0.0.1:3306:3306" # You may need to bind to a local interface and IP and update host entries to allow Kestra to access this service.
+  #   restart: always
+  #   volumes:
+  #     - epidata-db-data:/var/lib/mysql
+  #   environment:
+  #     MYSQL_ROOT_PASSWORD: "root"
+  #     MYSQL_DATABASE: "epidata"
+  #     MYSQL_USER: "user"
+  #     MYSQL_PASSWORD: "pass" 
+
+  # marquez_api:
+  #   image: marquezproject/marquez:latest
+  #   ports:
+  #     - "5001:5001"
+  #   environment:
+  #     MARQUEZ_DB_URI: postgres://marquez:marquez@localhost:5432/marquez
+  #     MARQUEZ_HOST: http://localhost:5001
+  #     MARQUEZ_PORT: 5001
+  #     MARQUEZ_ADMIN_PORT: 5002
+  #     MARQUEZ_CONFIG: marquez.yml
+  #   volumes:
+  #     - ${AIRFLOW_PROJ_DIR:-.}/marquez/marquez.yml:/usr/src/app/marquez.yml
+  #   depends_on:
+  #     - postgres
+  # marquez_web:
+  #   image: marquezproject/marquez-web:latest
+  #   ports:
+  #     - "3000:3000"
+  #   environment:
+  #     MARQUEZ_DB_URI: postgres://marquez:marquez@localhost:5432/marquez
+  #     MARQUEZ_HOST: marquez_api
+  #     MARQUEZ_PORT: 5001
+  #     MARQUEZ_ADMIN_PORT: 5002
+  #     MARQUEZ_CONFIG: marquez.yml
+  #     WEB_PORT: 3000
+  #     REACT_APP_ADVANCED_SEARCH: ${SEARCH_ENABLED}
+  #   depends_on:
+  #     - marquez_api
+  #     - postgres
+  #   volumes:
+  #     - ${AIRFLOW_PROJ_DIR:-.}/marquez/marquez.yml:/usr/src/app/marquez.yml
+
+volumes:
+  # epidata-db-data:
+  #   driver: local
+  minio:
+    driver: local

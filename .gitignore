@@ -1,0 +1,18 @@
+# 
+# Additional files and folders to ignore referenced here:
+# https://github.com/apache/airflow/blob/main/.gitignore
+#
+
+# dotenv
+.env
+
+# virtualenv
+.venv*
+venv*
+ENV/
+
+# Work in progress files
+_wip*
+
+# Files to be purged eventually but not yet...
+_delete*

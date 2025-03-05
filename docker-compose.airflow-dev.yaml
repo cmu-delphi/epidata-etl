@@ -44,13 +44,29 @@
 #
 # Feel free to modify this file to suit your needs.
 ---
+
+include:
+  - common-services.yaml
+
+networks:
+  airflow:
+    driver: bridge
+
+volumes:
+  postgres-db-volume:
+    driver: local
+
 x-airflow-common:
   &airflow-common
   # In order to add custom dependencies or upgrade provider packages you can use your extended image.
   # Comment the image line, place your Dockerfile in the directory where you placed the docker-compose.yaml
   # and uncomment the "build" line below, Then run `docker-compose build` to build the images.
-  # image: ${AIRFLOW_IMAGE_NAME:-apache/airflow:2.10.3}
-  build: .
+  #image: ${AIRFLOW_IMAGE_NAME:-apache/airflow:2.10.3}
+  build:
+    context: .
+    dockerfile: airflow-dev.Dockerfile
+  env_file:
+    - .env/.dev.env
   environment:
     &airflow-common-env
     AIRFLOW__CORE__EXECUTOR: CeleryExecutor
@@ -92,12 +108,14 @@ x-airflow-common:
       condition: service_healthy
     postgres:
       condition: service_healthy
+  networks:
+    - airflow
 
 services:
   postgres:
     image: postgres:13
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     expose:
       - 5432
     environment:
@@ -113,6 +131,8 @@ services:
       retries: 5
       start_period: 5s
     restart: always
+    networks:
+      - airflow
 
   redis:
     # Redis is limited to 7.2-bookworm due to licencing change
@@ -127,12 +147,14 @@ services:
       retries: 50
       start_period: 30s
     restart: always
+    networks:
+      - airflow
 
   airflow-webserver:
     <<: *airflow-common
     command: webserver
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     healthcheck:
       test: ["CMD", "curl", "--fail", "http://localhost:8080/health"]
       interval: 30s
@@ -144,6 +166,8 @@ services:
       <<: *airflow-common-depends-on
       airflow-init:
         condition: service_completed_successfully
+    networks:
+      - airflow
 
   airflow-scheduler:
     <<: *airflow-common
@@ -159,6 +183,8 @@ services:
       <<: *airflow-common-depends-on
       airflow-init:
         condition: service_completed_successfully
+    networks:
+      - airflow
 
   airflow-worker:
     <<: *airflow-common
@@ -182,6 +208,8 @@ services:
       <<: *airflow-common-depends-on
       airflow-init:
         condition: service_completed_successfully
+    networks:
+      - airflow
 
   airflow-triggerer:
     <<: *airflow-common
@@ -197,6 +225,8 @@ services:
       <<: *airflow-common-depends-on
       airflow-init:
         condition: service_completed_successfully
+    networks:
+      - airflow
 
   airflow-init:
     <<: *airflow-common
@@ -261,6 +291,8 @@ services:
     user: "0:0"
     volumes:
       - ${AIRFLOW_PROJ_DIR:-.}:/sources
+    networks:
+      - airflow
 
   airflow-cli:
     <<: *airflow-common
@@ -274,6 +306,8 @@ services:
       - bash
       - -c
       - airflow
+    networks:
+      - airflow
 
   # You can enable flower by adding "--profile flower" option e.g. docker-compose --profile flower up
   # or by explicitly targeted on the command line e.g. docker-compose up flower.
@@ -284,7 +318,7 @@ services:
     profiles:
       - flower
     ports:
-      - "5555:5555"
+      - "127.0.0.1:5555:5555"
     healthcheck:
       test: ["CMD", "curl", "--fail", "http://localhost:5555/"]
       interval: 30s
@@ -296,6 +330,5 @@ services:
       <<: *airflow-common-depends-on
       airflow-init:
         condition: service_completed_successfully
-
-volumes:
-  postgres-db-volume:
+    networks:
+      - airflow
