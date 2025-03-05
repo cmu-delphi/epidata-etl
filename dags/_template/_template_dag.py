@@ -9,6 +9,7 @@ from dotenv import load_dotenv
 from airflow.decorators import dag
 from airflow.models import Variable
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
+from dags.common.operators.BulkPostgresInsertOperator import BulkPostgresInsertOperator
 from airflow.operators.empty import EmptyOperator
 
 
@@ -90,14 +91,11 @@ def sample_dag():
         data_path=params["raw_backup_path"],
     )
 
-    pull_data_from_file = SQLExecuteQueryOperator(
+    pull_nssp_data_from_file = BulkPostgresInsertOperator(
         task_id="pull_source_data_from_file",
         conn_id="postgres_default",
-        sql="pull_source_data_from_file.sql",
-        params={"table_name": "source.pull_data",
-                "data_path": f"{params["raw_backup_path"]}",
-                "columns": ", ".join(ALL_COLUMNS.keys())
-                }
+        table_name="source.pull_data",
+        data_path=params["raw_backup_path"],
     )
 
     create_source_table >> determine_pull_method >> [pull_data_from_source, pull_data_from_file]

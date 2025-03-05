@@ -9,6 +9,7 @@ from airflow.decorators import dag
 from airflow.models import Variable
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 
+from common.operators.BulkPostgresInsertOperator import BulkPostgresInsertOperator
 from common.operators.export_operator import ExportOperator
 from common.operators.socrata_operator import SocrataOperator
 from delphi_nssp.utils.nssp_geomap_operator import NSSPGeoMapOperator
@@ -77,14 +78,11 @@ def nssp():
         data_path=params["raw_backup_path"],
     )
 
-    pull_nssp_data_from_file = SQLExecuteQueryOperator(
+    pull_nssp_data_from_file = BulkPostgresInsertOperator(
         task_id="pull_nssp_data_from_file",
         conn_id="postgres_default",
-        sql="pull_source_data_from_file.sql",
-        params={"table_name": "nssp.pull_data",
-                "data_path": f"{params["raw_backup_path"]}",
-                "columns": ", ".join(ALL_COLUMNS.keys())
-                }
+        table_name="nssp.pull_data",
+        data_path=params["raw_backup_path"],
     )
 
     for geo_res in params.get("geos"):
