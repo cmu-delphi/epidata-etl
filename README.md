@@ -6,7 +6,7 @@ An evolving environment for running Airflow or Astronomer locally for developmen
 
 ### Prerequisites
 
-- **Docker** (highly suggested!) or other compatible container system that supports `docker compose`.
+- **Docker** (highly suggested!) or other compatible container system that supports `docker compose` version 2.20+.
 
 - **direnv** - Local environment management and useful for keeping and sharing basic development configurations.
   - <https://direnv.net/>
