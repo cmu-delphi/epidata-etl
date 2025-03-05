@@ -31,11 +31,16 @@ start-airflow-all-debug: start-registry touch-env
 
 # Stop Airflow stack, keep the local registry.
 stop-airflow:
-    docker compose -f {{dcf}} down
+    docker compose -f {{dcf}} stop
 
 # Stop Airflow stack, remove the local registry.
 stop-airflow-all: stop-registry
+    docker compose -f {{dcf}} stop
+
+kill-airflow-all: kill-registry
     docker compose -f {{dcf}} down
+
+respawn-airflow-all: kill-airflow-all start-airflow-all
 
 # 
 # Astronomer controls
@@ -55,6 +60,11 @@ stop-astro:
 # Stop Astronomer stack, remove the local registry.
 stop-astro-all: stop-registry
     astro dev stop
+
+kill-astro-all: kill-registry
+    astro dev kill
+
+respawn-astro-all: kill-astro-all start-astro-all
 
 #
 # Registry
