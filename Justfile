@@ -83,6 +83,9 @@ start-registry:
 stop-registry:
     docker stop registry
 
+kill-registry:
+    docker rm -f registry
+
 #
 # env
 #
