@@ -25,7 +25,7 @@ COPY nwss_raw_metric
     sampling_prior,
     first_sample_date
     )
-from '/opt/airflow/data/metric_20250225.csv' delimiter ',' csv header;
+from '/opt/airflow/stash/raw_data_backups/nwss_wastewater/metric_20250310.csv' delimiter ',' csv header;
 -- also 20250221.csv
 
 -- Sync Current date with raw data. Separate actions for insert, update, delete
