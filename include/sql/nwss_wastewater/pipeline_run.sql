@@ -1,13 +1,29 @@
 -- ******* BEGIN PIPELINE FUNCTIONALITY **********
 
--- clear old data
-SET search_path TO nwss_wastewater;
+SET search_path TO {{ params.source }};
 
+-- clear old data
 DELETE FROM nwss_raw_metric;
 
 -- load new data
-COPY nwss_raw_metric
-(
+INSERT INTO nwss_raw_metric
+(   wwtp_jurisdiction,
+    wwtp_id, -- *
+    reporting_jurisdiction, 
+    sample_location,
+    sample_location_specify,
+    key_plot_id, -- *
+    county_names,
+    county_fips,
+    population_served,
+    date_start, -- *
+    date_end,
+    ptc_15d,
+    detect_prop_15d,
+    percentile,
+    sampling_prior,
+    first_sample_date)
+SELECT
     wwtp_jurisdiction,
     wwtp_id, -- *
     reporting_jurisdiction, 
@@ -24,9 +40,8 @@ COPY nwss_raw_metric
     percentile,
     sampling_prior,
     first_sample_date
-    )
-from '/opt/airflow/stash/raw_data_backups/nwss_wastewater/metric_20250310.csv' delimiter ',' csv header NULL AS 'NULL';
--- also 20250221.csv
+FROM 
+    metric_{{ ds_nodash }}
 
 -- Sync Current date with raw data. Separate actions for insert, update, delete
 

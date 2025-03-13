@@ -16,10 +16,10 @@ type_dict = {
 
 METRIC_ALL_COLUMNS = {
     "wwtp_jurisdiction":"varchar(54)",
-    "wwtp_id": "varchar(54)",
+    "wwtp_id": "int4",
     "reporting_jurisdiction": "varchar(54)",
     "sample_location": "varchar(54)",
-    "sample_location_specify": "varchar(54)",
+    "sample_location_specify": "int4",
     "key_plot_id": "text",
     "county_names": "text",
     "county_fips":"varchar(54)",

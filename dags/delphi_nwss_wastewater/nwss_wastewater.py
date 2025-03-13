@@ -112,7 +112,10 @@ def sample_dag():
         task_id="nwss_sql_pipeline",
         conn_id="postgres_default",
         trigger_rule="all_done",
-        sql="pipeline_run.sql"
+        sql="pipeline_run.sql",
+        params={
+            "source": "nwss_wastewater"
+        }
     )
 
     [create_concentration_table, create_metric_table] >> determine_pull_method >> [pull_metric_from_api, pull_concentration_from_api,
