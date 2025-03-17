@@ -16,7 +16,7 @@ For POC purposes we will do the following:
 
 - Isolate some code we want to containerize and put it in this source tree at `src/docker-dags/$the_thing`.
 - Add a Dockerfile, requirements.txt, and and/or other necessary files to build a container image for our code.
-- Build the image and store it in our local Docker registrly.
+- Build the image and store it in our local Docker registry.
 - Pull and run the image via DAG.
 
 Keep in mind that in real world usage we'll be hooking up a CI process to build our container images from whatever codebase/repo we need and storing it in our GitHub Packages repo, and then pulling from there. What we are doing locally here in this demo repo is simulating that.
@@ -39,4 +39,4 @@ Finally, extrapolating from this exercise, we can imagine building a bunch of ot
 Use cases might be us
 
 - Transitioning from Cronicle to Airflow a bunch of old stuff we either can't or won't DAG-ify, but that can be containerized and run fairly easily in Airflow.
-- Writing simple processes that aren't wroth DAG-ifying but that we want to run in Airflow because it is easier or better or just cooler ;)
+- Writing simple processes that aren't worth DAG-ifying but that we want to run in Airflow because it is easier or better or just cooler ;)
