@@ -1,3 +1,5 @@
+
+
 """Starter code for future dags."""
 import os
 from datetime import datetime, timedelta
@@ -106,7 +108,17 @@ def sample_dag():
         data_path=params["raw_backup_path"]
     )
 
+    nwss_sql_pipeline = SQLExecuteQueryOperator(
+        task_id="nwss_sql_pipeline",
+        conn_id="postgres_default",
+        trigger_rule="all_done",
+        sql="pipeline_run.sql",
+        params={
+            "source": "nwss_wastewater"
+        }
+    )
+
     [create_concentration_table, create_metric_table] >> determine_pull_method >> [pull_metric_from_api, pull_concentration_from_api,
-                                                     pull_concentration_from_file, pull_metric_from_file]
+                                                     pull_concentration_from_file, pull_metric_from_file] >> nwss_sql_pipeline
 
 sample_dag()
