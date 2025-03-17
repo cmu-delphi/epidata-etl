@@ -47,7 +47,7 @@ def check_backfill(**context):
     run_type = dag_run.run_type
 
     # Determine if it's a backfill based on the run type
-    backfill_file =  Path(f"{params['raw_backup_path']}/{context['ds_nodash']}.csv")
+    backfill_file =  Path(f"{params['raw_backup_path']}/{context['ds_nodash']}.parquet")
     if run_type != 'backfill' and backfill_file.is_file() and backfill_file.exists():
         return "pull_data_from_file"
     else:

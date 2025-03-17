@@ -35,7 +35,7 @@ def check_backfill(**context):
     run_type = dag_run.run_type
 
     # Determine if it's a backfill based on the run type
-    backfill_file =  Path(f"{params['raw_backup_path']}/{context['ds_nodash']}.csv")
+    backfill_file =  Path(f"{params['raw_backup_path']}/{context['ds_nodash']}.parquet")
     if run_type != 'backfill' and backfill_file.is_file() and backfill_file.exists():
         return "pull_nssp_data_from_file"
     else:
@@ -75,7 +75,6 @@ def nssp():
         table_name="nssp.pull_data",
         socrata_token=params["socrata_token"],
         dataset_id=params["dataset_id"],
-        data_path=params["raw_backup_path"],
     )
 
     pull_nssp_data_from_file = BulkPostgresInsertOperator(

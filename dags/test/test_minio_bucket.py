@@ -37,7 +37,7 @@ def curl_api_to_s3(**kwargs):
         aws_secret_access_key=os.getenv('AWS_SECRET_ACCESS_KEY'),
     )
     bucket_name = os.getenv('AWS_S3_BUCKET', 'localdev')
-    s3_file_path = 'test-minio-bucket/api_response_{}.txt'.format(datetime.utcnow().strftime("%Y-%m-%d-%H%MZ"))
+    s3_file_path = 'test-minio-bucket/api_response_{}.txt'.format(datetime.now().strftime("%Y-%m-%d-%H%MZ"))
     s3.upload_file(local_file_path, bucket_name, s3_file_path)
     
     # Clean up the local file

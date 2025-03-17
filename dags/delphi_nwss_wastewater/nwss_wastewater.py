@@ -1,3 +1,5 @@
+
+
 """Starter code for future dags."""
 import os
 from datetime import datetime, timedelta
@@ -32,12 +34,12 @@ def check_backfill(**context):
     run_type = dag_run.run_type
 
     # Determine if it's a backfill based on the run type
-    backfill_file =  Path(f"{params['raw_backup_path']}/{context['ds_nodash']}.csv")
-    # if run_type != 'backfill' and backfill_file.is_file() and backfill_file.exists():
-    #     return "pull_data_from_file"
-    # else:
-    #     return "pull_data"
-    return "pull_metric_from_api", "pull_concentration_from_api"
+    backfill_file =  Path(f"{params['raw_backup_path']}/{context['ds_nodash']}.parquet")
+    if run_type == 'backfill' and backfill_file.is_file() and backfill_file.exists():
+        return "pull_metric_from_file", "pull_concentration_from_file"
+    else:
+        return "pull_metric_from_api", "pull_concentration_from_api"
+
 @dag(
     dag_id="nwss_wastewater",
     schedule_interval=params["schedule_interval"],
@@ -76,33 +78,18 @@ def sample_dag():
         provide_context=True
     )
 
-
-    # pull operator needs to be defined in:
-    # common/operator (if potential multiple source)
-    # in the source dir _template if unique
-    # or use existing Operator if applicable (eg socrata operator)
-
-    # pull_data_from_source = SocrataOperator(
-    #     task_id="pull_data_from_source",
-    #     conn_id="postgres_default",
-    #     table_name="nwss_wastewater.pull_data",
-    #     data_path=params["raw_backup_path"],
-    # )
-
     pull_metric_from_api = SocrataOperator(
         task_id="pull_metric_from_api",
         conn_id="postgres_default",
         table_name="nwss_wastewater.metric",
         dataset_id=params["dataset_id"]["metric"],
         socrata_token=params["socrata_token"],
-        data_path=params["raw_backup_path"],
     )
 
     pull_concentration_from_api = SocrataOperator(
         task_id="pull_concentration_from_api",
         conn_id="postgres_default",
         table_name="nwss_wastewater.concentration",
-        data_path=params["raw_backup_path"],
         socrata_token=params["socrata_token"],
         dataset_id = params["dataset_id"]["concentration"],
     )
@@ -121,7 +108,17 @@ def sample_dag():
         data_path=params["raw_backup_path"]
     )
 
+    nwss_sql_pipeline = SQLExecuteQueryOperator(
+        task_id="nwss_sql_pipeline",
+        conn_id="postgres_default",
+        trigger_rule="all_done",
+        sql="pipeline_run.sql",
+        params={
+            "source": "nwss_wastewater"
+        }
+    )
+
     [create_concentration_table, create_metric_table] >> determine_pull_method >> [pull_metric_from_api, pull_concentration_from_api,
-                                                     pull_concentration_from_file, pull_metric_from_file]
+                                                     pull_concentration_from_file, pull_metric_from_file] >> nwss_sql_pipeline
 
 sample_dag()
