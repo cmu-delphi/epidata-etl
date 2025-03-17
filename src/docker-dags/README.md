@@ -23,18 +23,18 @@ Keep in mind that in real world usage we'll be hooking up a CI process to build 
 
 To do this with the existing tools in this repo:
 
-Run these `just` wrappers:
+- Run these `just` wrappers:
 
-```shell
-just start-astro-all
-just build-wiki-update
-```
+  ```shell
+  just start-astro-all
+  just build-wiki-update
+  ```
 
-Run the DAG [here.](http://localhost:8080/dags/test-update-sensor-wiki/grid)
+- Run the DAG [here.](http://localhost:8080/dags/test-update-sensor-wiki/grid)
 
 This is a very simple example of using the Docker operator to run a container.
 
-Finall, extrapolating from this exercise, we can imagine building a bunch of other container images from various parts of the delphi-epidata (or other) sources, storing those in our GH Packages repo, and then pulling and running those in Airflow via simple DAG "wrapper".
+Finally, extrapolating from this exercise, we can imagine building a bunch of other container images from various parts of the delphi-epidata (or other) sources, storing those in our GH Packages repo, and then pulling and running those in Airflow via simple DAG "wrapper".
 
 Use cases might be us
 
