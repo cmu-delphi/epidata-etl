@@ -1,3 +1,11 @@
 ---
 include:
   - common-services.yaml
+
+services:
+  scheduler:
+    volumes:
+      # We will pass the Docker Deamon as a volume to allow the webserver containers start docker images.
+      # Ref: https://stackoverflow.com/q/51342810/7024760
+      - '/var/run/docker.sock:/var/run/docker.sock'
+      - '/tmp:/tmp'
