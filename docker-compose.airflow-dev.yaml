@@ -100,7 +100,6 @@ x-airflow-common:
     - ${AIRFLOW_PROJ_DIR:-.}/logs:/opt/airflow/logs
     - ${AIRFLOW_PROJ_DIR:-.}/config:/opt/airflow/config
     - ${AIRFLOW_PROJ_DIR:-.}/include:/opt/airflow/include
-    - ${AIRFLOW_PROJ_DIR:-.}/plugins:/opt/airflow/plugins
     - ${AIRFLOW_PROJ_DIR:-.}/stash:/opt/airflow/stash
   user: "${AIRFLOW_UID:-50000}:0"
   depends_on:
@@ -278,8 +277,8 @@ services:
           echo "   https://airflow.apache.org/docs/apache-airflow/stable/howto/docker-compose/index.html#before-you-begin"
           echo
         fi
-        mkdir -p /sources/logs /sources/dags /sources/plugins /sources/stash
-        chown -R "${AIRFLOW_UID}:0" /sources/{logs,dags,plugins,stash}
+        mkdir -p /sources/logs /sources/dags /sources/stash
+        chown -R "${AIRFLOW_UID}:0" /sources/{logs,dags,stash}
         exec /entrypoint airflow version
     # yamllint enable rule:line-length
     environment:
