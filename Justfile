@@ -67,6 +67,16 @@ kill-astro-all: kill-registry
 respawn-astro-all: kill-astro-all start-astro-all
 
 #
+# Supporting containers
+#
+# Build the wiki update container (for DAG-wrapped Docker testing).
+build-wiki-update:
+    #!/usr/bin/env bash
+    cd src/docker-dags/wiki
+    docker build -t localhost:5002/wiki-update:airflow-demo . && \
+    docker push localhost:5002/wiki-update:airflow-demo
+
+#
 # Registry
 #
 # Start just the local registry.
