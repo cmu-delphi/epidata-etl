@@ -11,6 +11,7 @@ from dotenv import load_dotenv
 from airflow.decorators import dag
 from airflow.models import Variable
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
+from airflow.providers.slack.notifications.slack_notifier import SlackNotifier
 
 from common.operators.socrata_operator import SocrataOperator
 from common.operators.BulkPostgresInsertOperator import BulkPostgresInsertOperator
@@ -47,7 +48,12 @@ def check_backfill(**context):
     catchup=False,
     tags=["indicator"],
     dagrun_timeout=timedelta(minutes=120),
-    template_searchpath=sql_path
+    template_searchpath=sql_path,
+    on_success_callback=SlackNotifier(
+            slack_conn_id=SLACK_CONNECTION_ID,
+            text=SLACK_MESSAGE,
+            channel=SLACK_CHANNEL,
+        )
 )
 def sample_dag():
     create_concentration_table = SQLExecuteQueryOperator(
