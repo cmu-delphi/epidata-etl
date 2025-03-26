@@ -11,9 +11,10 @@ from dotenv import load_dotenv
 from airflow.decorators import dag
 from airflow.models import Variable
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
+from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 
 from common.operators.socrata_operator import SocrataOperator
-from common.operators.BulkPostgresInsertOperator import BulkPostgresInsertOperator
+from common.operators.stash_pull_operator import StashPullOperator
 from delphi_nwss_wastewater.utils.constants import METRIC_ALL_COLUMNS, CONCENTRATION_ALL_COLUMNS
 
 load_dotenv()
@@ -23,22 +24,39 @@ sql_path = f"{AIRFLOW_HOME}/include/sql/nwss_wastewater/"
 params = Variable.get('delphi_nwss_wastewater', deserialize_json=True)
 ALL_COLUMNS = []
 
-def check_backfill(**context):
+def determine_pull_source(nwss_type, key, bucket, run_type):
     """
-    Checks if the current DAG run is a backfill.
+    Determine pulling source data from api or file stash.
+
+    Parameters:
+    nwss_type: type of NWSS source - metric or concentration.
+    key, bucket: credentials needed to pull from file stash
+    run_type: type of run - backfill, manual or scheduled.
     """
-    # Access the current DAG run and its run type
-    dag_run = context['dag_run']
+    s3_hook = S3Hook(aws_conn_id="aws_default")
+    try:
+        good_key = s3_hook.head_object(key=key, bucket_name=bucket)
+    except Exception:
+        good_key = False
 
-    # Check the run type (manual, backfill, or scheduled)
-    run_type = dag_run.run_type
-
-    # Determine if it's a backfill based on the run type
-    backfill_file =  Path(f"{params['raw_backup_path']}/{context['ds_nodash']}.parquet")
-    if run_type == 'backfill' and backfill_file.is_file() and backfill_file.exists():
-        return "pull_metric_from_file", "pull_concentration_from_file"
+    if run_type == 'backfill':
+        # Pull from file if possible, else stop backfill for that nwss type
+        return f"pull_{nwss_type}_from_file" if good_key else None
     else:
-        return "pull_metric_from_api", "pull_concentration_from_api"
+        # Pull from file if possible, else pull from API
+        return f"pull_{nwss_type}_from_file" if good_key else f"pull_{nwss_type}_from_api"
+
+
+def check_run_type(metric_key, conc_key, bucket, **context):
+    """
+    Checks if the current DAG run is a backfill or not.
+    Handle pull data accordingly.
+    """
+    dag_run = context['dag_run']
+    run_type = dag_run.run_type
+    conc_pull_type = determine_pull_source("concentration", conc_key, bucket, run_type)
+    metric_pull_type = determine_pull_source("metric", metric_key, bucket, run_type)
+    return metric_pull_type, conc_pull_type
 
 @dag(
     dag_id="nwss_wastewater",
@@ -49,7 +67,17 @@ def check_backfill(**context):
     dagrun_timeout=timedelta(minutes=120),
     template_searchpath=sql_path
 )
-def sample_dag():
+def nwss_wastewater():
+    determine_pull_method = BranchPythonOperator(
+        task_id='determine_pull_method',
+        python_callable=check_run_type,
+        op_kwargs={
+            "source_bucket": "localdev",
+            "metric_key": f"nwss_wastewater/metric_{params['start_date']}.parquet",
+            "conc_key": f"nwss_wastewater/concentration_{params['start_date']}.parquet"
+        }
+    )
+
     create_concentration_table = SQLExecuteQueryOperator(
         task_id="create_concentration_table",
         conn_id="postgres_default",
@@ -72,12 +100,6 @@ def sample_dag():
         }
     )
 
-    determine_pull_method = BranchPythonOperator(
-        task_id='determine_pull_method',
-        python_callable=check_backfill,
-        provide_context=True
-    )
-
     pull_metric_from_api = SocrataOperator(
         task_id="pull_metric_from_api",
         conn_id="postgres_default",
@@ -94,18 +116,16 @@ def sample_dag():
         dataset_id = params["dataset_id"]["concentration"],
     )
 
-    pull_metric_from_file = BulkPostgresInsertOperator(
+    pull_metric_from_file = StashPullOperator(
         task_id="pull_metric_from_file",
         conn_id="postgres_default",
-        table_name="nwss_wastewater.metric",
-        data_path=params["raw_backup_path"]
+        table_name="nwss_wastewater.metric"
     )
 
-    pull_concentration_from_file = BulkPostgresInsertOperator(
+    pull_concentration_from_file = StashPullOperator(
         task_id="pull_concentration_from_file",
         conn_id="postgres_default",
-        table_name="nwss_wastewater.concentration",
-        data_path=params["raw_backup_path"]
+        table_name="nwss_wastewater.concentration"
     )
 
     nwss_sql_pipeline = SQLExecuteQueryOperator(
@@ -121,4 +141,4 @@ def sample_dag():
     [create_concentration_table, create_metric_table] >> determine_pull_method >> [pull_metric_from_api, pull_concentration_from_api,
                                                      pull_concentration_from_file, pull_metric_from_file] >> nwss_sql_pipeline
 
-sample_dag()
+nwss_wastewater()

@@ -6,13 +6,12 @@ from airflow.providers.postgres.hooks.postgres import PostgresHook
 from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 import os
 
-class BulkPostgresInsertOperator(BaseOperator):
+class StashPullOperator(BaseOperator):
     @apply_defaults
-    def __init__(self, conn_id, table_name, data_path, *args, **kwargs):
-        super(BulkPostgresInsertOperator, self).__init__(*args, **kwargs)
+    def __init__(self, conn_id, table_name, *args, **kwargs):
+        super(StashPullOperator, self).__init__(*args, **kwargs)
         self.conn_id = conn_id
         self.table_name = table_name
-        self.data_path = data_path
         self.chunk_size = 100000
 
     def execute(self, context):

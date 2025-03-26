@@ -8,8 +8,9 @@ from dotenv import load_dotenv
 from airflow.decorators import dag
 from airflow.models import Variable
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
+from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 
-from common.operators.BulkPostgresInsertOperator import BulkPostgresInsertOperator
+from common.operators.stash_pull_operator import StashPullOperator
 from common.operators.export_operator import ExportOperator
 from common.operators.socrata_operator import SocrataOperator
 from delphi_nssp.utils.nssp_geomap_operator import NSSPGeoMapOperator
@@ -24,9 +25,10 @@ params = Variable.get('delphi_nssp', deserialize_json=True)
 signals_dict = params.get("signals")
 
 
-def check_backfill(**context):
+def check_run_type(key, bucket, **context):
     """
-    Checks if the current DAG run is a backfill.
+    Checks if the current DAG run is a backfill or not.
+    Handle pull data accordingly.
     """
     # Access the current DAG run and its run type
     dag_run = context['dag_run']
@@ -34,12 +36,19 @@ def check_backfill(**context):
     # Check the run type (manual, backfill, or scheduled)
     run_type = dag_run.run_type
 
-    # Determine if it's a backfill based on the run type
-    backfill_file =  Path(f"{params['raw_backup_path']}/{context['ds_nodash']}.parquet")
-    if run_type != 'backfill' and backfill_file.is_file() and backfill_file.exists():
-        return "pull_nssp_data_from_file"
+    # Check if the key is in S3
+    s3_hook = S3Hook(aws_conn_id="aws_default")
+    try:
+        good_key = s3_hook.head_object(key=key, bucket_name=bucket)
+    except Exception:
+        good_key = False
+
+    if run_type == 'backfill':
+        # Pull from file if possible, else stop backfill for that nwss type
+        return "pull_nssp_data_from_file" if good_key else None
     else:
-        return "pull_nssp_data"
+        # Pull from file if possible, else pull from API
+        return "pull_nssp_data_from_file" if good_key else "pull_nssp_data_from_api"
 @dag(
     dag_id="nssp",
     schedule_interval=params["schedule_interval"],
@@ -64,24 +73,26 @@ def nssp():
 
     determine_pull_method = BranchPythonOperator(
         task_id='determine_pull_method',
-        python_callable=check_backfill,
-        provide_context=True
+        python_callable=check_run_type,
+        op_kwargs={
+            "bucket": "localdev",
+            "key": f"nssp/pull_data_{params['start_date']}.parquet",
+        }
     )
 
 
-    pull_nssp_data = SocrataOperator(
-        task_id="pull_nssp_data",
+    pull_nssp_data_from_api = SocrataOperator(
+        task_id="pull_nssp_data_from_api",
         conn_id="postgres_default",
         table_name="nssp.pull_data",
         socrata_token=params["socrata_token"],
         dataset_id=params["dataset_id"],
     )
 
-    pull_nssp_data_from_file = BulkPostgresInsertOperator(
+    pull_nssp_data_from_file = StashPullOperator(
         task_id="pull_nssp_data_from_file",
         conn_id="postgres_default",
-        table_name="nssp.pull_data",
-        data_path=params["raw_backup_path"],
+        table_name="nssp.pull_data"
     )
 
     for geo_res in params.get("geos"):
@@ -113,10 +124,10 @@ def nssp():
             )
             geo_chunk >> export_signal
 
-        pull_nssp_data >> geo_chunk
+        pull_nssp_data_from_api >> geo_chunk
         pull_nssp_data_from_file >> geo_chunk
 
-    create_nssp_table >> determine_pull_method >> [pull_nssp_data, pull_nssp_data_from_file]
+    create_nssp_table >> determine_pull_method >> [pull_nssp_data_from_api, pull_nssp_data_from_file]
 
 nssp()
 
