@@ -15,6 +15,9 @@ An evolving environment for running Airflow or Astronomer locally for developmen
 - **Just** - Handy for running tasks and creating simple start/stop commands for complicated things.
   - <https://github.com/casey/just>
 
+- **Astro** - Astronomer CLI
+  - <https://www.astronomer.io/docs/astro/cli/install-cli/>
+
 ## Basic usage
 
 ### Environment variables
