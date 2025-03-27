@@ -72,7 +72,7 @@ def nwss_wastewater():
         task_id='determine_pull_method',
         python_callable=check_run_type,
         op_kwargs={
-            "source_bucket": "localdev",
+            "bucket": "localdev",
             "metric_key": f"nwss_wastewater/metric_{params['start_date']}.parquet",
             "conc_key": f"nwss_wastewater/concentration_{params['start_date']}.parquet"
         }
