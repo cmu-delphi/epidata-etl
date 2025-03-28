@@ -37,9 +37,11 @@ stop-airflow:
 stop-airflow-all: stop-registry
     docker compose -f {{dcf}} stop
 
+# Remove Airflow stack, remove the local registry.
 kill-airflow-all: kill-registry
     docker compose -f {{dcf}} down
 
+# Rebuild Airflow stack
 respawn-airflow-all: kill-airflow-all start-airflow-all
 
 # 
@@ -61,10 +63,25 @@ stop-astro:
 stop-astro-all: stop-registry
     astro dev stop
 
+# Remove Astronomer stack, remove the local registry.
 kill-astro-all: kill-registry
     astro dev kill
 
+# Rebuild Astronomer stack
 respawn-astro-all: kill-astro-all start-astro-all
+
+#
+# Switch between Airflow and Astronomer
+#
+# Switch to Airflow from Astronomer
+switch-to-airflow: kill-astro-all
+    docker volume prune -f
+    just start-airflow-all
+
+# Switch to Astronomer from Airflow
+switch-to-astro: kill-airflow-all
+    docker volume prune -f
+    just start-astro-all
 
 #
 # Registry
@@ -75,7 +92,6 @@ start-registry:
     if docker ps | grep -i registry; then
         echo "Registry is already running."
     else
-      docker rm -f registry
       docker run -d -p 127.0.0.1:5002:5000 --name registry registry:2
     fi
 
@@ -83,6 +99,7 @@ start-registry:
 stop-registry:
     docker stop registry
 
+# Remove the local registry. Gets rid of built and tagged images as well, so be careful!
 kill-registry:
     docker rm -f registry
 

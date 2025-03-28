@@ -15,6 +15,9 @@ An evolving environment for running Airflow or Astronomer locally for developmen
 - **Just** - Handy for running tasks and creating simple start/stop commands for complicated things.
   - <https://github.com/casey/just>
 
+- **Astro** - Astronomer CLI
+  - <https://www.astronomer.io/docs/astro/cli/install-cli/>
+
 ## Basic usage
 
 ### Environment variables
@@ -72,6 +75,19 @@ just stop-astro-all
 ```
 
 You can use `just -l` to see other commands. Modify the Justfile as necessary to add new ones.
+
+
+### Bug Warning
+You can only use either Airflow or Astro setup. If you are using Astro setup and want to switch to base Airflow
+```
+just switch-to-airflow
+```
+This will kill your current astro setup and prune all dangling volumes, then start base airflow.
+
+Vice versa if you are using base Airflow, and want to switch to Astro:
+```
+just switch-to-astro
+```
 
 ## Supporting service components
 
