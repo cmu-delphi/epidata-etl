@@ -68,9 +68,14 @@ def check_run_type(metric_key, conc_key, bucket, **context):
     dagrun_timeout=timedelta(minutes=120),
     template_searchpath=sql_path,
     on_success_callback=SlackNotifier(
-            slack_conn_id=SLACK_CONNECTION_ID,
-            text=SLACK_MESSAGE,
-            channel=SLACK_CHANNEL,
+            slack_conn_id="slack_conn",
+            text=Variable.get("SLACK_DAG_COMPLETE_MSG"),
+            channel=Variable.get("SLACK_CHANNEL"),
+        ),
+    on_failure_callback=SlackNotifier(
+            slack_conn_id="slack_conn",
+            text=Variable.get("SLACK_DAG_COMPLETE_MSG"),
+            channel=Variable.get("SLACK_CHANNEL"),
         )
 )
 def nwss_wastewater():

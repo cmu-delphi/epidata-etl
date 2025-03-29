@@ -1,5 +1,5 @@
 """
-taken from https://registry.astronomer.io/dags/notifier_slack/versions/1.0.0
+Based on https://registry.astronomer.io/dags/notifier_slack/versions/1.0.0
 ### Simple DAG using the SlackNotifier
 
 Example showing how to use the SlackNotifier. Needs a Slack connection set
@@ -8,30 +8,21 @@ up with Slack API Token for a Slack bot (starts with 'xoxb-...')
 
 from airflow.decorators import dag, task
 from pendulum import datetime
-from airflow.providers.slack.notifications.slack_notifier import SlackNotifier
-
-SLACK_CONNECTION_ID = "slack_conn"
-SLACK_CHANNEL = "test-airflow-noti"
-SLACK_MESSAGE = """
-Hello! The {{ ti.task_id }} task is saying hi :wave: 
-Today is the {{ ds }} and this task finished with the state: {{ ti.state }} :tada:.
-"""
+from common.operators.slack_operator import SlackOperator
 
 @dag(
     start_date=datetime(2023, 4, 18),
     schedule=None,
     catchup=False,
     tags=["Notifier", "Slack"],
+    on_success_callback=[SlackOperator(task_id="slack_notify_success")],
+    on_failure_callback=[SlackOperator(task_id="slack_notify_failure")]
 )
 def notifier_slack():
     @task(
-        on_success_callback=SlackNotifier(
-            slack_conn_id=SLACK_CONNECTION_ID,
-            text=SLACK_MESSAGE,
-            channel=SLACK_CHANNEL,
-        ),
     )
     def post_to_slack():
+        # raise Exception("Intentional failure")
         return 10
 
     post_to_slack()
