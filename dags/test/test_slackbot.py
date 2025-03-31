@@ -8,24 +8,24 @@ up with Slack API Token for a Slack bot (starts with 'xoxb-...')
 
 from airflow.decorators import dag, task
 from pendulum import datetime
-from common.operators.slack_operator import SlackOperator
+from common.utils.slackbot import Slackbot
+
 
 @dag(
     start_date=datetime(2023, 4, 18),
     schedule=None,
     catchup=False,
     tags=["Notifier", "Slack"],
-    on_success_callback=[SlackOperator(task_id="slack_notify_success")],
-    on_failure_callback=[SlackOperator(task_id="slack_notify_failure")]
+    on_success_callback= Slackbot().notify_on_callbacks
 )
-def notifier_slack():
+def test_slackbot():
     @task(
     )
     def post_to_slack():
         # raise Exception("Intentional failure")
-        return 10
+        return 1
 
     post_to_slack()
 
 
-notifier_slack()
+test_slackbot()
