@@ -9,6 +9,8 @@ up with Slack API Token for a Slack bot (starts with 'xoxb-...')
 from airflow.decorators import dag, task
 from pendulum import datetime
 from common.utils.slackbot import Slackbot
+from pendulum import datetime, duration
+import time
 
 
 @dag(
@@ -16,15 +18,25 @@ from common.utils.slackbot import Slackbot
     schedule=None,
     catchup=False,
     tags=["Notifier", "Slack"],
-    on_success_callback= Slackbot().notify_success,
-    on_failure_callback= Slackbot().notify_failure,
+    default_args={
+        "retries": 1,
+        "retry_delay": duration(seconds=5),
+        "retry_exponential_backoff": True,
+        "max_retry_delay": duration(hours=2),
+        "sla": duration(seconds=2),
+    },
+    on_success_callback=Slackbot().notify_success,
+    on_failure_callback=Slackbot().notify_failure,
+    sla_miss_callback=Slackbot().notify_sla_miss,
 )
 def test_slackbot():
     @task(
+        on_retry_callback=Slackbot().notify_retry,
     )
     def post_to_slack():
-        raise Exception("Intentional failure")
-        # return 1
+        time.sleep(3)
+        # raise Exception("Intentional failure")
+        return 1
 
     post_to_slack()
 

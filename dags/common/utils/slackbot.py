@@ -12,31 +12,42 @@ class Slackbot():
 
     DEFAULT_CHANNEL = "#test-airflow-noti"
 
-    ON_SUCCESS_OR_FAILURE_MSG = '''
-    {{ dag.dag_id }} *{{ ti.state }}*.
+    ON_SUCCESS_MSG = '''
+    :tada: {{ dag.dag_id }} *{{ ti.state }}*.
+    Last task: {{ ti.task_id }} ({{ ti.state }})
+    log: {{ ti.log_url }}
+    '''
+
+    ON_FAILURE_MSG = '''
+    :no_entry: {{ dag.dag_id }} *{{ ti.state }}*.
     Last task: {{ ti.task_id }} ({{ ti.state }})
     log: {{ ti.log_url }}
     '''
 
     ON_EXECUTE_MSG = '''
-    {{ dag.dag_id }} is being executed.
+    :rocket: {{ dag.dag_id }} is being executed.
     Task {{ ti.task_id }} is starting execution.
     log: {{ ti.log_url }}
     '''
 
     ON_RETRY_MSG = '''
-    {{ dag.dag_id }} is retrying.
+    :repeat: {{ dag.dag_id }} is retrying.
     Task {{ ti.task_id }} is retrying.
     log: {{ ti.log_url }}
     '''
 
+    ON_RETRY_MSG = '''
+    {{ ti.task_id }} is retrying.
+    '''
+
     SLA_MISS_MSG = '''
-    {{ dag.dag_id }} has missed its SLA.
+    :warning: {{ dag.dag_id }} has missed its SLA.
     log: {{ ti.log_url }}
     '''
 
     MESSAGES = {
-            "on_success_or_failure_callback": ON_SUCCESS_OR_FAILURE_MSG,
+            "on_success_callback": ON_SUCCESS_MSG,
+            "on_failure_callback": ON_FAILURE_MSG,
             "sla_miss_callback": SLA_MISS_MSG,
             "on_retry_callback": ON_RETRY_MSG,
             "on_execute_callback": ON_EXECUTE_MSG,
@@ -80,6 +91,8 @@ class Slackbot():
         # if both text attribute and text param are None or empty, raise an error
         if self.text is None or self.text.strip() == "":
             raise ValueError("Text message cannot be empty")
+        
+        print("text", self.text)
 
         notifier = SlackNotifier(
             slack_conn_id=self.slack_conn_id,
@@ -89,29 +102,31 @@ class Slackbot():
         notifier(context)
 
     @staticmethod
-    def notify_success(context):
+    def notify_failure(context):
+        print("log_notify_failure")
         bot = Slackbot()
         return bot.notify_on_callbacks(context)
-
+    
     @staticmethod
-    def notify_failure(context):
-        bot = Slackbot()
+    def notify_success(context):
+        bot = Slackbot(type="on_success_callback")
         return bot.notify_on_callbacks(context)
 
     @staticmethod
     def notify_sla_miss(context):
-        bot = Slackbot()
-        return bot.notify_on_callbacks(context, type="sla_miss_callback")
+        bot = Slackbot(type="sla_miss_callback")
+        return bot.notify_on_callbacks(context)
 
     @staticmethod
     def notify_retry(context):
-        bot = Slackbot()
-        return bot.notify_on_callbacks(context, type="on_retry_callback")
+        bot = Slackbot(type="on_retry_callback")
+        print("log_notify_retry")
+        return bot.notify_on_callbacks(context)
     
     @staticmethod
     def notify_execute(context):
-        bot = Slackbot()
-        return bot.notify_on_callbacks(context, type="on_execute_callback")
+        bot = Slackbot(type="on_execute_callback")
+        return bot.notify_on_callbacks(context)
 
     def notify_on_callbacks(self, context=None):
         '''
@@ -123,7 +138,8 @@ class Slackbot():
         context: The context dictionary in an Airflow dag
         type: The type of notification to send.
             Can be one of the following:
-                - "on_success_or_failure_callback"
+                - "on_failure_callback"
+                - "on_success_callback"
                 - "sla_miss_callback"
                 - "on_retry_callback"
                 - "on_execute_callback"
@@ -135,9 +151,9 @@ class Slackbot():
         slack_conn_id: The connection ID for Slack.
         channel: The Slack channel to send the notification to. We assume that the slack_conn_id has access to this channel.
         '''
-
+        print("notify_on_callbacks", self.type)
         if self.type is None:
-            self.type = "on_success_or_failure_callback"
+            self.type = "on_failure_callback"
 
         if self.type in self.MESSAGES:
             self.text = self.text if self.text else self.MESSAGES[self.type]
