@@ -16,7 +16,8 @@ from common.utils.slackbot import Slackbot
     schedule=None,
     catchup=False,
     tags=["Notifier", "Slack"],
-    on_success_callback= Slackbot().notify_on_callbacks
+    on_success_callback= Slackbot().notify_success,
+    on_failure_callback= Slackbot().notify_failure,
 )
 def test_slackbot():
     @task(

@@ -108,6 +108,31 @@ class Slackbot():
         bot = Slackbot()
         return bot.notify_on_callbacks(context)
 
+    @staticmethod
+    def notify_success(context):
+        bot = Slackbot()
+        return bot.notify_on_callbacks(context)
+
+    @staticmethod
+    def notify_failure(context):
+        bot = Slackbot()
+        return bot.notify_on_callbacks(context)
+
+    @staticmethod
+    def notify_sla_miss(context):
+        bot = Slackbot()
+        return bot.notify_on_callbacks(context, type="sla_miss_callback")
+
+    @staticmethod
+    def notify_retry(context):
+        bot = Slackbot()
+        return bot.notify_on_callbacks(context, type="on_retry_callback")
+    
+    @staticmethod
+    def notify_execute(context):
+        bot = Slackbot()
+        return bot.notify_on_callbacks(context, type="on_execute_callback")
+
     def notify_on_callbacks(self, context=None):
         '''
         Send a Slack notification depending on various DAG callback types.

@@ -11,7 +11,7 @@ from dotenv import load_dotenv
 from airflow.decorators import dag
 from airflow.models import Variable
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
-from airflow.providers.slack.notifications.slack_notifier import SlackNotifier
+from common.utils.slackbot import Slackbot
 from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 
 from common.operators.socrata_operator import SocrataOperator
@@ -67,16 +67,9 @@ def check_run_type(metric_key, conc_key, bucket, **context):
     tags=["indicator"],
     dagrun_timeout=timedelta(minutes=120),
     template_searchpath=sql_path,
-    on_success_callback=SlackNotifier(
-            slack_conn_id="slack_conn",
-            text=Variable.get("SLACK_DAG_COMPLETE_MSG"),
-            channel=Variable.get("SLACK_CHANNEL"),
-        ),
-    on_failure_callback=SlackNotifier(
-            slack_conn_id="slack_conn",
-            text=Variable.get("SLACK_DAG_COMPLETE_MSG"),
-            channel=Variable.get("SLACK_CHANNEL"),
-        )
+    on_success_callback=Slackbot().notify_success,
+    on_failure_callback=Slackbot().notify_failure,
+    on_retry_callback=Slackbot().notify_retry,
 )
 def nwss_wastewater():
     determine_pull_method = BranchPythonOperator(
