@@ -27,13 +27,11 @@ class Slackbot():
     ON_RETRY_MSG = '''
     {{ dag.dag_id }} is retrying.
     Task {{ ti.task_id }} is retrying.
-    run_id: {{ dag.run_id }}
     log: {{ ti.log_url }}
     '''
 
     SLA_MISS_MSG = '''
     {{ dag.dag_id }} has missed its SLA.
-    run_id: {{ dag.run_id }}
     log: {{ ti.log_url }}
     '''
 
