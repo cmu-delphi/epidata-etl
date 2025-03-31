@@ -35,8 +35,10 @@ def test_slackbot():
     )
     def post_to_slack():
         time.sleep(3)
-        # raise Exception("Intentional failure")
-        return 1
+
+        # Comment/uncomment the next lines to toggle success/failure behavior
+        raise Exception("Intentional failure")
+        # return 1
 
     post_to_slack()
 
