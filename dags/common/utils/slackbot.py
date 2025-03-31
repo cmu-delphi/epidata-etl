@@ -1,9 +1,5 @@
 from airflow.providers.slack.notifications.slack_notifier import SlackNotifier
 from airflow.models import Variable
-from airflow.hooks.base_hook import BaseHook
-from airflow.providers.slack.operators.slack_webhook import SlackWebhookOperator
-
-
 
 class Slackbot():
     """
@@ -19,14 +15,12 @@ class Slackbot():
     ON_SUCCESS_OR_FAILURE_MSG = '''
     {{ dag.dag_id }} *{{ ti.state }}*.
     Last task: {{ ti.task_id }} ({{ ti.state }})
-    run_id: {{ dag.run_id }}
     log: {{ ti.log_url }}
     '''
 
     ON_EXECUTE_MSG = '''
     {{ dag.dag_id }} is being executed.
     Task {{ ti.task_id }} is starting execution.
-    run_id: {{ dag.run_id }}
     log: {{ ti.log_url }}
     '''
 
@@ -80,10 +74,6 @@ class Slackbot():
         '''
         Send Slack notification.
         '''
-        if context:
-            dag_run = context.get("dag_run")
-            self.text = f"{dag_run.dag_id}"
-        self.text = "last test"
 
         # override text attribute if text param is provided
         if text:
@@ -99,14 +89,6 @@ class Slackbot():
             channel=self.channel,
         )
         notifier(context)
-
-    @staticmethod
-    def notify_on_callbacks(context):
-        print("Sending notification to Slack...")
-        dag_run = context.get("dag_run")
-        print(dag_run)
-        bot = Slackbot()
-        return bot.notify_on_callbacks(context)
 
     @staticmethod
     def notify_success(context):

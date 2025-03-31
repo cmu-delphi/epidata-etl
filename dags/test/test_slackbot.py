@@ -23,8 +23,8 @@ def test_slackbot():
     @task(
     )
     def post_to_slack():
-        # raise Exception("Intentional failure")
-        return 1
+        raise Exception("Intentional failure")
+        # return 1
 
     post_to_slack()
 
