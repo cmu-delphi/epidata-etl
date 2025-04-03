@@ -9,13 +9,12 @@ from airflow.models import Variable
 from airflow.operators.python import BranchPythonOperator
 from airflow.providers.amazon.aws.transfers.s3_to_sql import S3ToSqlOperator
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
+from dotenv import load_dotenv
 
 from common.operators.socrata_operator import SocrataOperator
 from common.utils.helper_functions import determine_pull_source
 from common.utils.slackbot import Slackbot
 from delphi_nwss_wastewater.utils.constants import CONCENTRATION_ALL_COLUMNS, METRIC_ALL_COLUMNS
-
-from dotenv import load_dotenv
 
 load_dotenv()
 

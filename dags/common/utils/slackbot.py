@@ -1,45 +1,45 @@
 from airflow.providers.slack.notifications.slack_notifier import SlackNotifier
-from airflow.models import Variable
 
+
+"""
+Send notifications to Slack in various circumstances.
+This current version focuses on various callbacks, but
+the class could be extended to support other types of notifications.
+"""
 class Slackbot():
-    """
-    Send notifications to Slack in various circumstances.
-    This current version focuses on various callbacks, but
-    the class could be extended to support other types of notifications.
-    """
 
     DEFAULT_CONN_ID = "slack_conn"
 
     DEFAULT_CHANNEL = "#test-airflow-noti"
 
-    ON_SUCCESS_MSG = '''
+    ON_SUCCESS_MSG = """
     :tada: {{ dag.dag_id }} *{{ ti.state }}*.
     Last task: {{ ti.task_id }} ({{ ti.state }})
     log: {{ ti.log_url }}
-    '''
+    """
 
-    ON_FAILURE_MSG = '''
+    ON_FAILURE_MSG = """
     :no_entry: {{ dag.dag_id }} *{{ ti.state }}*.
     Last task: {{ ti.task_id }} ({{ ti.state }})
     log: {{ ti.log_url }}
-    '''
+    """
 
-    ON_EXECUTE_MSG = '''
+    ON_EXECUTE_MSG = """
     :rocket: {{ dag.dag_id }} is being executed.
     Task {{ ti.task_id }} is starting execution.
     log: {{ ti.log_url }}
-    '''
+    """
 
-    ON_RETRY_MSG = '''
+    ON_RETRY_MSG = """
     :repeat: {{ dag.dag_id }} is retrying.
     Task {{ ti.task_id }} is retrying.
     log: {{ ti.log_url }}
-    '''
+    """
 
-    SLA_MISS_MSG = '''
+    SLA_MISS_MSG = """
     :warning: {{ dag.dag_id }} has missed its SLA.
     log: {{ ti.log_url }}
-    '''
+    """
 
     MESSAGES = {
             "on_success_callback": ON_SUCCESS_MSG,
@@ -57,7 +57,7 @@ class Slackbot():
         slack_conn_id=None,
         channel=None,
     ):
-        '''
+        """
         Initialize the Slackbot class.
 
         Parameters
@@ -70,7 +70,7 @@ class Slackbot():
             If not provided, it defaults to DEFAULT_CONN_ID.
         channel: The Slack channel to send the notification to. We assume that the slack_conn_id has access to this channel.
             If not provided, it defaults to DEFAULT_CHANNEL.
-        '''
+        """
         self.context = context
         self.text = text
         self.type = type
@@ -103,7 +103,7 @@ class Slackbot():
         return bot.notify_on_callbacks()
 
     def notify_on_callbacks(self):
-        '''
+        """
         Checks the type of callback and sends a notification to Slack accordingly.
 
         Uses:
@@ -115,16 +115,16 @@ class Slackbot():
                 - "sla_miss_callback"
                 - "on_retry_callback"
                 - "on_execute_callback"
-        '''
+        """
         if self.type in self.MESSAGES:
             self.text = self.text if self.text else self.MESSAGES[self.type]
             notifier = self.send_to_slack()
             return notifier
 
     def send_to_slack(self):
-        '''
+        """
         Send Slack notification.
-        '''
+        """
         notifier = SlackNotifier(
             slack_conn_id=self.slack_conn_id,
             text=self.text,

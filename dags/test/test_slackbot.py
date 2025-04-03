@@ -6,11 +6,12 @@ Example showing how to use the SlackNotifier. Needs a Slack connection set
 up with Slack API Token for a Slack bot (starts with 'xoxb-...')
 """
 
-from airflow.decorators import dag, task
-from pendulum import datetime
-from common.utils.slackbot import Slackbot
-from pendulum import datetime, duration
 import time
+
+from airflow.decorators import dag, task
+from pendulum import datetime, duration
+
+from common.utils.slackbot import Slackbot
 
 
 @dag(
