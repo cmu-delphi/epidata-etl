@@ -18,7 +18,7 @@ from common.utils.slackbot import Slackbot
     start_date=datetime(2023, 4, 18),
     schedule=None,
     catchup=False,
-    tags=["Notifier", "Slack"],
+    tags=["dev", "tests"],
     default_args={
         "retries": 1,
         "retry_delay": duration(seconds=10),

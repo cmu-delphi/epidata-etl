@@ -9,7 +9,7 @@ the class could be extended to support other types of notifications.
 
 
 class Slackbot:
-    DEFAULT_CONN_ID = "slack_conn"
+    DEFAULT_CONN_ID = "slack_api_default"
 
     DEFAULT_CHANNEL = "#test-airflow-noti"
 
