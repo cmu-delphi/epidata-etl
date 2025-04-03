@@ -22,9 +22,6 @@ airflow:
         {
           "endpoint_url": "http://minio:9000"
         }
-    - conn_id: slack_conn
-      conn_type: slack
-      password: ***REMOVED***
   pools:
     - pool_name:
       pool_slot:
