@@ -43,7 +43,6 @@ def check_run_type(metric_key, conc_key, bucket, **context):
     on_success_callback=Slackbot.notify_success,
     on_failure_callback=Slackbot.notify_failure,
     template_searchpath=[f"{BASE_SQL_PATH}/nwss_wastewater", f"{BASE_SQL_PATH}/common"],
-
 )
 def nwss_wastewater():
     determine_pull_method = BranchPythonOperator(

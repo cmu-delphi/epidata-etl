@@ -6,8 +6,9 @@ Send notifications to Slack in various circumstances.
 This current version focuses on various callbacks, but
 the class could be extended to support other types of notifications.
 """
-class Slackbot():
 
+
+class Slackbot:
     DEFAULT_CONN_ID = "slack_conn"
 
     DEFAULT_CHANNEL = "#test-airflow-noti"
@@ -42,11 +43,11 @@ class Slackbot():
     """
 
     MESSAGES = {
-            "on_success_callback": ON_SUCCESS_MSG,
-            "on_failure_callback": ON_FAILURE_MSG,
-            "sla_miss_callback": SLA_MISS_MSG,
-            "on_retry_callback": ON_RETRY_MSG,
-            "on_execute_callback": ON_EXECUTE_MSG,
+        "on_success_callback": ON_SUCCESS_MSG,
+        "on_failure_callback": ON_FAILURE_MSG,
+        "sla_miss_callback": SLA_MISS_MSG,
+        "on_retry_callback": ON_RETRY_MSG,
+        "on_execute_callback": ON_EXECUTE_MSG,
     }
 
     def __init__(
@@ -81,7 +82,7 @@ class Slackbot():
     def notify_failure(context):
         bot = Slackbot(context=context, type="on_failure_callback")
         return bot.notify_on_callbacks()
-    
+
     @staticmethod
     def notify_success(context):
         bot = Slackbot(context=context, type="on_success_callback")
@@ -96,7 +97,7 @@ class Slackbot():
     def notify_retry(context):
         bot = Slackbot(context=context, type="on_retry_callback")
         return bot.notify_on_callbacks()
-    
+
     @staticmethod
     def notify_execute(context):
         bot = Slackbot(context=context, type="on_execute_callback")
