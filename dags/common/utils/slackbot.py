@@ -77,29 +77,6 @@ class Slackbot():
         self.slack_conn_id = slack_conn_id if slack_conn_id else self.DEFAULT_CONN_ID
         self.channel = channel if channel else self.DEFAULT_CHANNEL
 
-    def send_to_slack(self, text=None):
-        '''
-        Send Slack notification.
-        '''
-
-        # override text attribute if text param is provided
-        if text:
-            self.text = text
-
-        # if both text attribute and text param are None or empty, raise an error
-        if self.text is None or self.text.strip() == "":
-            raise ValueError("Text message cannot be empty")
-        
-        print("text", self.text)
-        print("context", self.context)
-
-        notifier = SlackNotifier(
-            slack_conn_id=self.slack_conn_id,
-            text=self.text,
-            channel=self.channel,
-        )
-        notifier(self.context)
-
     @staticmethod
     def notify_failure(context):
         bot = Slackbot(context=context, type="on_failure_callback")
@@ -123,16 +100,14 @@ class Slackbot():
     @staticmethod
     def notify_execute(context):
         bot = Slackbot(context=context, type="on_execute_callback")
-        return bot.notify_on_callbacks(context)
+        return bot.notify_on_callbacks()
 
-    def notify_on_callbacks(self, context):
+    def notify_on_callbacks(self):
         '''
-        Send a Slack notification depending on various DAG callback types.
-        This method checks the type of callback and sends a notification to Slack accordingly.
+        Checks the type of callback and sends a notification to Slack accordingly.
 
-        Parameters
+        Uses:
         ---------
-        context: The context dictionary in an Airflow dag
         type: The type of notification to send.
             Can be one of the following:
                 - "on_failure_callback"
@@ -140,23 +115,19 @@ class Slackbot():
                 - "sla_miss_callback"
                 - "on_retry_callback"
                 - "on_execute_callback"
-            Default to "on_success_or_failure_callback" if not provided.
-            If any other string is provided for type, we assume it's a custom notification type and requires a non empty text message value.
-        text: The message to send.
-            If this is empty and type is one of the four predefined types above, the text will default to the predefined messages in the MESSAGES dictionary.
-            If type is not one of the four above, non-empty text must be provided.
-        slack_conn_id: The connection ID for Slack.
-        channel: The Slack channel to send the notification to. We assume that the slack_conn_id has access to this channel.
         '''
-        if self.type is None:
-            self.type = "on_failure_callback"
-
         if self.type in self.MESSAGES:
             self.text = self.text if self.text else self.MESSAGES[self.type]
             notifier = self.send_to_slack()
-        else:
-            if self.text is None or self.text.strip() == "":
-                raise ValueError("Custom notification requires a text message.")
-            notifier = self.send_to_slack()
+            return notifier
 
-        return notifier
+    def send_to_slack(self):
+        '''
+        Send Slack notification.
+        '''
+        notifier = SlackNotifier(
+            slack_conn_id=self.slack_conn_id,
+            text=self.text,
+            channel=self.channel,
+        )
+        notifier(self.context)
