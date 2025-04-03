@@ -3,16 +3,17 @@ A ETL pipeline serving epidemiological data using Airflow
 
 ## Getting Started
 
-Read through the airflow tutorial along with tutorials for unfamiliar tools before proceeding.
+Read through the airflow tutorial along with source documentation for unfamiliar tools before proceeding.
 
 ### Airflow and Concepts
-- [Airflow tutorial](https://airflow.apache.org/docs/apache-airflow/stable/tutorial/)
+Make sure to understand the fundamental concepts of airflow before proceeding:
+[Airflow tutorial](https://airflow.apache.org/docs/apache-airflow/stable/tutorial/fundamentals.html)
+
+### Optional Readings
 - [Airflow concepts](https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/index.html)
 - [Airflow best practices](https://airflow.apache.org/docs/apache-airflow/stable/best-practices.html)
 - [Airflow testing](https://www.astronomer.io/docs/learn/testing-airflow/)
 - [Airflow more testing](https://www.astronomer.io/blog/testing-your-apache-airflow-dags/)
-
-### Astronomer and CLI
 - [Astronomer CLI](https://www.astronomer.io/docs/astro/cli/develop-project)
 - [Astronomer tutorial](https://www.astronomer.io/docs/learn/)
 
@@ -31,7 +32,6 @@ Read through the airflow tutorial along with tutorials for unfamiliar tools befo
   * [Setting Configuration](#setting-configuration)
     * [Environment variables](#environment-variables)
       * [Notes](#notes)
-  * [Service Structure](#service-structure)
   * [Starting Airflow](#starting-airflow)
   * [Starting Astro](#starting-astro)
   * [Bug Warning](#bug-warning)
@@ -78,8 +78,9 @@ Read through the airflow tutorial along with tutorials for unfamiliar tools befo
 #### Development 
 - **Pyenv** - (high suggested) or other python version management 
   - <https://github.com/pyenv/pyenv> 
-- **DBeaver** or other database tool
-  - <https://dbeaver.io/>
+  - <https://github.com/pyenv/pyenv-virtualenv> (needed for pyenv virtualenv command)
+- Database GUI
+  - Dbeaver: <https://dbeaver.io/>
 - Docker Desktop or other container management application
   - For mac: <https://docs.docker.com/desktop/setup/install/mac-install/>
   - For windows: <https://docs.docker.com/desktop/setup/install/windows-install/>
@@ -110,7 +111,13 @@ Environment variable is the first in the order of precendence for configuration 
 
 ### Starting Airflow
 
-If you want to test lo
+If you want to test your code and dynamically change without having to redeploy the docker services, use airflow.
+
+#### CAUTION
+- changing code while the airflow service is deploy may result in unexpected behavior. 
+- If changing branches, stop/kill the service before changing branch. 
+- If the code are stale and not updating as expected stop and clean existing volumes, services and restart
+
 To start Airflow, along with a potentially useful local container registry, and everything in `docker-compose.yaml` and supporting service components from `common-services.yaml`, do:
 
 ```shell
@@ -131,7 +138,9 @@ just stop-airflow-all
 
 ### Starting Astro
 
-To start astro's local Airflow rig, along with a potentially useful local container registry, and supporting service components (via `docker-compose.override.yaml`) from `common-services.yaml`, do:
+If you want to test your code closer to production environment*, use the astro command.
+To start astro's local Airflow rig, along with a potentially useful local container registry, 
+and supporting service components (via `docker-compose.override.yaml`) from `common-services.yaml`, do:
 
 ```shell
 just start-astro-all
