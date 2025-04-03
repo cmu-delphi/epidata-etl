@@ -51,6 +51,7 @@ class Slackbot():
 
     def __init__(
         self,
+        context=None,
         text=None,
         type=None,
         slack_conn_id=None,
@@ -70,12 +71,13 @@ class Slackbot():
         channel: The Slack channel to send the notification to. We assume that the slack_conn_id has access to this channel.
             If not provided, it defaults to DEFAULT_CHANNEL.
         '''
+        self.context = context
         self.text = text
         self.type = type
         self.slack_conn_id = slack_conn_id if slack_conn_id else self.DEFAULT_CONN_ID
         self.channel = channel if channel else self.DEFAULT_CHANNEL
 
-    def send_to_slack(self, context, text=None):
+    def send_to_slack(self, text=None):
         '''
         Send Slack notification.
         '''
@@ -89,42 +91,41 @@ class Slackbot():
             raise ValueError("Text message cannot be empty")
         
         print("text", self.text)
+        print("context", self.context)
 
         notifier = SlackNotifier(
             slack_conn_id=self.slack_conn_id,
             text=self.text,
             channel=self.channel,
         )
-        notifier(context)
+        notifier(self.context)
 
     @staticmethod
     def notify_failure(context):
-        print("log_notify_failure")
-        bot = Slackbot()
-        return bot.notify_on_callbacks(context)
+        bot = Slackbot(context=context, type="on_failure_callback")
+        return bot.notify_on_callbacks()
     
     @staticmethod
     def notify_success(context):
-        bot = Slackbot(type="on_success_callback")
-        return bot.notify_on_callbacks(context)
+        bot = Slackbot(context=context, type="on_success_callback")
+        return bot.notify_on_callbacks()
 
     @staticmethod
     def notify_sla_miss(context):
-        bot = Slackbot(type="sla_miss_callback")
-        return bot.notify_on_callbacks(context)
+        bot = Slackbot(context=context, type="sla_miss_callback")
+        return bot.notify_on_callbacks()
 
     @staticmethod
     def notify_retry(context):
-        bot = Slackbot(type="on_retry_callback")
-        print("log_notify_retry")
-        return bot.notify_on_callbacks(context)
+        bot = Slackbot(context=context, type="on_retry_callback")
+        return bot.notify_on_callbacks()
     
     @staticmethod
     def notify_execute(context):
-        bot = Slackbot(type="on_execute_callback")
+        bot = Slackbot(context=context, type="on_execute_callback")
         return bot.notify_on_callbacks(context)
 
-    def notify_on_callbacks(self, context=None):
+    def notify_on_callbacks(self, context):
         '''
         Send a Slack notification depending on various DAG callback types.
         This method checks the type of callback and sends a notification to Slack accordingly.
@@ -147,16 +148,15 @@ class Slackbot():
         slack_conn_id: The connection ID for Slack.
         channel: The Slack channel to send the notification to. We assume that the slack_conn_id has access to this channel.
         '''
-        print("notify_on_callbacks", self.type)
         if self.type is None:
             self.type = "on_failure_callback"
 
         if self.type in self.MESSAGES:
             self.text = self.text if self.text else self.MESSAGES[self.type]
-            notifier = self.send_to_slack(context)
+            notifier = self.send_to_slack()
         else:
             if self.text is None or self.text.strip() == "":
                 raise ValueError("Custom notification requires a text message.")
-            notifier = self.send_to_slack(context)
+            notifier = self.send_to_slack()
 
         return notifier

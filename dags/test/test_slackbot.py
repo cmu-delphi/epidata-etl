@@ -19,7 +19,7 @@ import time
     catchup=False,
     tags=["Notifier", "Slack"],
     default_args={
-        "retries": 3,
+        "retries": 1,
         "retry_delay": duration(seconds=10),
         "retry_exponential_backoff": True,
         "max_retry_delay": duration(hours=2),
@@ -37,8 +37,8 @@ def test_slackbot():
         time.sleep(3)
 
         # Comment/uncomment the next lines to toggle success/failure behavior
-        raise Exception("Intentional failure")
-        # return 1
+        # raise Exception("Intentional failure")
+        return 1
 
     post_to_slack()
 

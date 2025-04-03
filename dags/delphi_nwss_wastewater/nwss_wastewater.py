@@ -67,9 +67,8 @@ def check_run_type(metric_key, conc_key, bucket, **context):
     tags=["indicator"],
     dagrun_timeout=timedelta(minutes=120),
     template_searchpath=sql_path,
-    on_success_callback=Slackbot().notify_success,
-    on_failure_callback=Slackbot().notify_failure,
-    on_retry_callback=Slackbot().notify_retry,
+    on_success_callback=Slackbot.notify_success,
+    on_failure_callback=Slackbot.notify_failure,
 )
 def nwss_wastewater():
     determine_pull_method = BranchPythonOperator(
