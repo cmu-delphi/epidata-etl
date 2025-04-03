@@ -1,18 +1,6 @@
-type_dict = {
-    'int4': 'int64',
-    'float8': 'float64',
-    'float': 'float64',
-    'text': 'str',
-    'varchar': 'str',
-    'varchar(54)': 'str',
-    'boolean': 'bool',
-    'timestamp': 'datetime64[ns]',
-    'date': 'datetime64[ns]',
-    'uuid': 'object',
-    'numeric': 'float64',
-    'json': 'object'
-}
+"""module used to hold constants used by delphi_nssp."""
 
+from common.utils.constants import sql_to_pd_type_dict
 
 ALL_COLUMNS = {
     "week_end": "date",
@@ -34,12 +22,10 @@ ALL_COLUMNS = {
     "percent_visits_smoothed": "float",
     "percent_visits_smoothed_covid": "float",
     "percent_visits_smoothed_1": "float",
-    "percent_visits_smoothed_rsv": "float"
+    "percent_visits_smoothed_rsv": "float",
 }
 
-ALL_COLUMNS_PANDAS = {
-    key : type_dict[value] for key, value in ALL_COLUMNS.items()
-}
+ALL_COLUMNS_PANDAS = {key: sql_to_pd_type_dict[value] for key, value in ALL_COLUMNS.items()}
 
 SIGNALS_MAP = {
     "percent_visits_covid": "pct_ed_visits_covid",

@@ -1,98 +1,78 @@
+"""indicator pipeline for nssp"""
+
 import os
 from datetime import datetime, timedelta
-from pathlib import Path
 
-from airflow.operators.python import BranchPythonOperator
-from dotenv import load_dotenv
-
+import pandas as pd
 from airflow.decorators import dag
 from airflow.models import Variable
+from airflow.operators.python import BranchPythonOperator
+from airflow.providers.amazon.aws.transfers.s3_to_sql import S3ToSqlOperator
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
-from airflow.providers.amazon.aws.hooks.s3 import S3Hook
+from dotenv import load_dotenv
 
-from common.operators.stash_pull_operator import StashPullOperator
 from common.operators.export_operator import ExportOperator
 from common.operators.socrata_operator import SocrataOperator
+from common.utils.helper_functions import determine_pull_source, process_data
+from delphi_nssp.utils.constants import ALL_COLUMNS, ALL_COLUMNS_PANDAS, SIGNALS_MAP
 from delphi_nssp.utils.nssp_geomap_operator import NSSPGeoMapOperator
-from delphi_nssp.utils.constants import ALL_COLUMNS, SIGNALS_MAP
 
 load_dotenv()
 
-AIRFLOW_HOME = os.environ['AIRFLOW_HOME']
-sql_path = f"{AIRFLOW_HOME}/include/sql/nssp/"
+AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
+BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
 
-params = Variable.get('delphi_nssp', deserialize_json=True)
+params = Variable.get("delphi_nssp", deserialize_json=True)
 signals_dict = params.get("signals")
 
+DAG_ID = "nssp"
 
-def check_run_type(key, bucket, **context):
-    """
-    Checks if the current DAG run is a backfill or not.
-    Handle pull data accordingly.
-    """
-    # Access the current DAG run and its run type
-    dag_run = context['dag_run']
 
-    # Check the run type (manual, backfill, or scheduled)
-    run_type = dag_run.run_type
-
-    # Check if the key is in S3
-    s3_hook = S3Hook(aws_conn_id="aws_default")
-    try:
-        good_key = s3_hook.head_object(key=key, bucket_name=bucket)
-    except Exception:
-        good_key = False
-
-    if run_type == 'backfill':
-        # Pull from file if possible, else stop backfill for that nwss type
-        return "pull_nssp_data_from_file" if good_key else None
-    else:
-        # Pull from file if possible, else pull from API
-        return "pull_nssp_data_from_file" if good_key else "pull_nssp_data_from_api"
 @dag(
-    dag_id="nssp",
+    dag_id=DAG_ID,
     schedule_interval=params["schedule_interval"],
     start_date=datetime.strptime(params["start_date"], "%Y-%m-%d"),
     catchup=False,
     tags=["indicator"],
     dagrun_timeout=timedelta(minutes=120),
-    template_searchpath=sql_path
+    template_searchpath=[f"{BASE_SQL_PATH}/nssp", f"{BASE_SQL_PATH}/common"],
 )
 def nssp():
     create_nssp_table = SQLExecuteQueryOperator(
         task_id="create_nssp_table",
         conn_id="postgres_default",
         sql="create_source_tables.sql",
-        params={
-            "table_name": "pull_data",
-            "columns": ALL_COLUMNS,
-            "source": "nssp"
-        }
+        params={"table_name": "pull_data", "columns": ALL_COLUMNS, "source": DAG_ID},
     )
-
 
     determine_pull_method = BranchPythonOperator(
-        task_id='determine_pull_method',
-        python_callable=check_run_type,
+        task_id="determine_pull_method",
+        python_callable=determine_pull_source,
         op_kwargs={
+            "source": DAG_ID,
             "bucket": "localdev",
-            "key": f"nssp/pull_data_{params['start_date']}.parquet",
-        }
+            "key_prefix": f"{DAG_ID}/pull_data",
+        },
     )
 
-
     pull_nssp_data_from_api = SocrataOperator(
-        task_id="pull_nssp_data_from_api",
+        task_id="pull_nssp_from_api",
         conn_id="postgres_default",
-        table_name="nssp.pull_data",
+        schema=DAG_ID,
+        table="pull_data",
         socrata_token=params["socrata_token"],
         dataset_id=params["dataset_id"],
     )
 
-    pull_nssp_data_from_file = StashPullOperator(
-        task_id="pull_nssp_data_from_file",
-        conn_id="postgres_default",
-        table_name="nssp.pull_data"
+    pull_nssp_data_from_file = S3ToSqlOperator(
+        task_id=f"pull_{DAG_ID}_file",
+        s3_bucket="localdev",
+        table=f"{DAG_ID}.pull_data_{'{{ ds_nodash }}'}",
+        s3_key=f"{DAG_ID}/pull_data_{'{{ ds_nodash }}'}.parquet",
+        column_list=list(ALL_COLUMNS.keys()),
+        sql_conn_id="postgres_default",
+        aws_conn_id="aws_default",
+        parser=lambda filepath: process_data(pd.read_parquet(filepath), ALL_COLUMNS_PANDAS).values.tolist(),
     )
 
     for geo_res in params.get("geos"):
@@ -104,23 +84,23 @@ def nssp():
             geo_columns=["geography", "fips", "county"],
             source_columns=list(ALL_COLUMNS.keys()),
             signal_columns=list(SIGNALS_MAP.keys()),
-            ddl_sql=f"create_geomapped_tables.sql",
+            ddl_sql="create_geomapped_tables.sql",
             trigger_rule="one_success",
             params={
                 "result_columns": params["columns_to_keep"],
                 "result_table_name": f"nssp.{geo_res}",
-                }
-            )
+            },
+        )
 
         for column, signal_name in SIGNALS_MAP.items():
             export_signal = ExportOperator(
-            task_id=f"export_{geo_res}_{signal_name}",
-            conn_id="postgres_default",
-            sql=f"{sql_path}export_signal.sql",
-            signal_col=column,
-            partial_file_name=f"{geo_res}_{signal_name}.csv",
-            source_table_name=f"nssp.{geo_res}",
-            export_path=params["export_path"],
+                task_id=f"export_{geo_res}_{signal_name}",
+                conn_id="postgres_default",
+                sql=f"{BASE_SQL_PATH}/common/export_signal.sql",
+                signal_col=column,
+                partial_file_name=f"{geo_res}_{signal_name}.csv",
+                source_table_name=f"nssp.{geo_res}",
+                export_path=params["export_path"],
             )
             geo_chunk >> export_signal
 
@@ -128,6 +108,7 @@ def nssp():
         pull_nssp_data_from_file >> geo_chunk
 
     create_nssp_table >> determine_pull_method >> [pull_nssp_data_from_api, pull_nssp_data_from_file]
+
 
 nssp()
 

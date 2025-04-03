@@ -1,0 +1,24 @@
+extend = "pyproject.toml"
+line-length = 120
+force-exclude = true
+
+exclude = [
+    ".git",
+    ".pyenv",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".venv",
+    ".vscode",
+    "__pypackages__",
+    "venv",
+    "_template",
+    ".astro",
+    "__init__.py"
+]
+src = ["dags"]
+
+extend-exclude = ["tests"]
+
+[lint]
+select = ["I","D100","ARG","TC","TID","Q","ICN","F401"]
+#ignore = ["BLE", "FBT", "FIX", "PIE", "PD", "RUF", "TRY", ]
