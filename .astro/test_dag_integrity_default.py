@@ -1,20 +1,18 @@
 """Test the validity of all DAGs. **USED BY DEV PARSE COMMAND DO NOT EDIT**"""
-
+from pathlib import Path
 from contextlib import contextmanager
 import logging
 import os
-
 import pytest
 
-from airflow.models import DagBag, Variable, Connection
+from airflow.models import DagBag, Connection
 from airflow.hooks.base import BaseHook
 from airflow.utils.db import initdb
 
 # init airflow database
 initdb()
 
-# The following code patches errors caused by missing OS Variables, Airflow Connections, and Airflow Variables
-
+# The following code patches errors caused by missing OS Variables, Airflow Connections
 
 # =========== MONKEYPATCH BaseHook.get_connection() ===========
 def basehook_get_connection_monkeypatch(key: str, *args, **kwargs):
@@ -54,36 +52,6 @@ def os_getenv_monkeypatch(key: str, *args, **kwargs):
 os.getenv = os_getenv_monkeypatch
 # # =========== /MONKEYPATCH OS.GETENV() ===========
 
-# =========== MONKEYPATCH VARIABLE.GET() ===========
-
-
-class magic_dict(dict):
-    def __init__(self, *args, **kwargs):
-        self.update(*args, **kwargs)
-
-    def __getitem__(self, key):
-        return {}.get(key, "MOCKED_KEY_VALUE")
-
-
-_no_default = object()  # allow falsey defaults
-
-
-def variable_get_monkeypatch(key: str, default_var=_no_default, deserialize_json=False):
-    print(
-        f"Attempted to get Variable value during parse, returning a mocked value for {key}"
-    )
-
-    if default_var is not _no_default:
-        return default_var
-    if deserialize_json:
-        return magic_dict()
-    return "NON_DEFAULT_MOCKED_VARIABLE_VALUE"
-
-
-Variable.get = variable_get_monkeypatch
-# # =========== /MONKEYPATCH VARIABLE.GET() ===========
-
-
 @contextmanager
 def suppress_logging(namespace):
     """
@@ -97,6 +65,17 @@ def suppress_logging(namespace):
     finally:
         logger.disabled = old_value
 
+def get_dags():
+    """
+    Generate a tuple of dag_id, <DAG objects> in the DagBag
+    """
+    with suppress_logging("airflow"):
+        dag_bag = DagBag(include_examples=False)
+
+    def strip_path_prefix(path):
+        return os.path.relpath(path, os.environ.get("AIRFLOW_HOME"))
+
+    return [(k, v, strip_path_prefix(v.fileloc)) for k, v in dag_bag.dags.items()]
 
 def get_import_errors():
     """
@@ -139,3 +118,16 @@ def test_file_imports(rel_path, rv):
     else:
         # If rv is "No import errors," consider it a passed test
         print(f"{rel_path} passed the import test")
+
+
+APPROVED_TAGS = {}
+@pytest.mark.parametrize(
+    "dag_id,dag,fileloc", get_dags(), ids=[x[2] for x in get_dags()]
+)
+def test_dag_tags(dag_id, dag, fileloc):
+    """
+    test if a DAG is tagged and if those TAGs are in the approved list
+    """
+    assert dag.tags, f"{dag_id} in {fileloc} has no tags"
+    if APPROVED_TAGS:
+        assert not set(dag.tags) - APPROVED_TAGS

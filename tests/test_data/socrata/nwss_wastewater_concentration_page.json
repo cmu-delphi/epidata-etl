@@ -1,0 +1,61 @@
+[    {
+        "key_plot_id": "NWSS_mi_889_Before treatment plant_122_raw wastewater",
+        "date": "2022-09-08",
+        "pcr_conc_lin": "121902070.67039767",
+        "normalization": "flow-population"
+    },
+    {
+        "key_plot_id": "NWSS_mi_889_Before treatment plant_122_raw wastewater",
+        "date": "2022-09-12",
+        "pcr_conc_lin": "23813638.242020123",
+        "normalization": "flow-population"
+    },
+    {
+        "key_plot_id": "NWSS_mi_889_Before treatment plant_122_raw wastewater",
+        "date": "2022-09-14",
+        "pcr_conc_lin": "54021326.17917645",
+        "normalization": "flow-population"
+    },
+    {
+        "key_plot_id": "NWSS_mi_889_Before treatment plant_122_raw wastewater",
+        "date": "2022-09-19",
+        "pcr_conc_lin": "161052306.0816245",
+        "normalization": "flow-population"
+    },
+    {
+        "key_plot_id": "NWSS_mi_889_Before treatment plant_122_raw wastewater",
+        "date": "2022-09-21",
+        "pcr_conc_lin": "168389207.15983152",
+        "normalization": "flow-population"
+    },
+{
+        "key_plot_id": "NWSS_mi_891_Before treatment plant_116_raw wastewater",
+        "date": "2022-03-28",
+        "pcr_conc_lin": "0.014211467110946943",
+        "normalization": "microbial"
+    },
+    {
+        "key_plot_id": "NWSS_mi_891_Before treatment plant_116_raw wastewater",
+        "date": "2022-03-30",
+        "pcr_conc_lin": "0.019806740230656854",
+        "normalization": "microbial"
+    },
+    {
+        "key_plot_id": "NWSS_mi_891_Before treatment plant_116_raw wastewater",
+        "date": "2022-04-04",
+        "pcr_conc_lin": "0.005096670170533082",
+        "normalization": "microbial"
+    },
+    {
+        "key_plot_id": "NWSS_mi_891_Before treatment plant_116_raw wastewater",
+        "date": "2022-04-06",
+        "pcr_conc_lin": "0.014610514099470938",
+        "normalization": "microbial"
+    },
+    {
+        "key_plot_id": "NWSS_mi_891_Before treatment plant_116_raw wastewater",
+        "date": "2022-04-11",
+        "pcr_conc_lin": "0.09270757863060552",
+        "normalization": "microbial"
+    }
+]

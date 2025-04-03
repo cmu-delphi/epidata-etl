@@ -26,6 +26,77 @@ airflow:
     - pool_name:
       pool_slot:
       pool_description:
-  variables:
-    - variable_name:
-      variable_value:
+  variables: #TODO: offload some of these to more appropriate files
+    - variable_name: delphi_nwss_wastewater
+      variable_value: >
+        {
+          "dataset_id": {
+              "concentration": "g653-rqe2",
+              "metric": "2ew6-ywp6"
+          },
+          "export_path": "/usr/local/airflow/stash/receiving",
+          "geos": [
+              "nation",
+              "state",
+              "hhs",
+              "hrr",
+              "msa",
+              "county"
+          ],
+          "schedule_interval": null,
+          "socrata_token": "",
+          "start_date": "2020-02-01"
+        }
+    - variable_name: delphi_nssp
+      variable_value: >
+        {
+          "columns_to_keep": {
+            "geo_id": "varchar(54)",
+            "percent_visits_combined": "float",
+            "percent_visits_covid": "float",
+            "percent_visits_influenza": "float",
+            "percent_visits_rsv": "float",
+            "percent_visits_smoothed": "float",
+            "percent_visits_smoothed_1": "float",
+            "percent_visits_smoothed_covid": "float",
+            "percent_visits_smoothed_rsv": "float",
+            "timestamp": "date"
+          },
+          "dataset_id": "rdmq-nq56",
+          "export_path": "/usr/local/airflow/stash/receiving",
+          "geos": [
+            "nation",
+            "state",
+            "hhs",
+            "hrr",
+            "msa",
+            "county"
+          ],
+          "schedule_interval": null,
+          "signals": {
+            "percent_visits_combined": "pct_ed_visits_combined",
+            "percent_visits_covid": "pct_ed_visits_covid",
+            "percent_visits_influenza": "pct_ed_visits_influenza",
+            "percent_visits_rsv": "pct_ed_visits_rsv",
+            "percent_visits_smoothed": "smoothed_pct_ed_visits_combined",
+            "percent_visits_smoothed_1": "smoothed_pct_ed_visits_influenza",
+            "percent_visits_smoothed_covid": "smoothed_pct_ed_visits_covid",
+            "percent_visits_smoothed_rsv": "smoothed_pct_ed_visits_rsv"
+          },
+          "socrata_token": "",
+          "start_date": "2020-02-01"
+        }
+    - variable_name: delphi_nndss
+      variable_value: > 
+        {
+          "dataset_id": "x9gk-5huc",
+          "export_path": "/usr/local/airflow/stash/receiving",
+          "geos": [
+              "nation",
+              "state",
+              "hhs",
+          ],
+          "schedule_interval": null,
+          "socrata_token": "",
+          "start_date": "2020-02-01"
+        }

@@ -1,0 +1,138 @@
+[
+    {
+        "states": "MIDDLE ATLANTIC",
+        "year": "2022",
+        "week": "1",
+        "label": "Arboviral diseases, West Nile virus disease",
+        "m1_flag": "-",
+        "m2": "14",
+        "m2_flag": "-",
+        "m3_flag": "-",
+        "m4_flag": "-",
+        "location2": "MIDDLE ATLANTIC",
+        "sort_order": "20220100499"
+    },
+    {
+        "states": "MICHIGAN",
+        "year": "2022",
+        "week": "1",
+        "label": "Arboviral diseases, West Nile virus disease",
+        "m1_flag": "-",
+        "m2": "14",
+        "m2_flag": "-",
+        "m3_flag": "-",
+        "m4_flag": "-",
+        "location1": "MICHIGAN",
+        "sort_order": "20220100507",
+        "geocode": {
+            "type": "Point",
+            "coordinates": [
+                -85.730977,
+                44.874798
+            ]
+        }
+    },{
+        "states": "FLORIDA",
+        "year": "2022",
+        "week": "1",
+        "label": "Cryptosporidiosis",
+        "m1_flag": "-",
+        "m2": "14",
+        "m2_flag": "-",
+        "m3_flag": "-",
+        "m4_flag": "-",
+        "location1": "FLORIDA",
+        "sort_order": "20220101501",
+        "geocode": {
+            "type": "Point",
+            "coordinates": [
+                -82.420978,
+                28.260731
+            ]
+        }
+    },
+    {
+        "states": "PACIFIC",
+        "year": "2022",
+        "week": "1",
+        "label": "Cyclosporiasis",
+        "m1_flag": "-",
+        "m2": "14",
+        "m2_flag": "-",
+        "m3_flag": "-",
+        "m4_flag": "-",
+        "location2": "PACIFIC",
+        "sort_order": "20220101597"
+    },
+  {
+        "states": "US RESIDENTS",
+        "year": "2022",
+        "week": "1",
+        "label": "Campylobacteriosis",
+        "m1": "199",
+        "m1_flag": "-",
+        "m2": "1771",
+        "m2_flag": "-",
+        "m3": "199",
+        "m3_flag": "-",
+        "m4": "519",
+        "m4_flag": "-",
+        "location2": "US RESIDENTS",
+        "sort_order": "20220100981"
+    },
+    {
+        "states": "NEW ENGLAND",
+        "year": "2022",
+        "week": "1",
+        "label": "Campylobacteriosis",
+        "m1": "11",
+        "m1_flag": "-",
+        "m2": "115",
+        "m2_flag": "-",
+        "m3": "11",
+        "m3_flag": "-",
+        "m4": "28",
+        "m4_flag": "-",
+        "location2": "NEW ENGLAND",
+        "sort_order": "20220100982"
+    },
+      {
+        "states": "US RESIDENTS",
+        "year": "2022",
+        "week": "1",
+        "label": "Campylobacteriosis",
+        "m1": "2.1",
+        "m1_flag": "-",
+        "m2": "1771",
+        "m2_flag": "-",
+        "m3": "199",
+        "m3_flag": "-",
+        "m4": "519",
+        "m4_flag": "-",
+        "location2": "US RESIDENTS",
+        "sort_order": "20220100981"
+    },
+    {
+        "states": "MAINE",
+        "year": "2022",
+        "week": "1",
+        "label": "Campylobacteriosis",
+        "m1": "1",
+        "m1_flag": "-",
+        "m2": "11",
+        "m2_flag": "-",
+        "m3": "1",
+        "m3_flag": "-",
+        "m4": "1",
+        "m4_flag": "-",
+        "location1": "MAINE",
+        "sort_order": "20220100984",
+        "geocode": {
+            "type": "Point",
+            "coordinates": [
+                -69.06137,
+                45.117911
+            ]
+        }
+    }
+]

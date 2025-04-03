@@ -1,48 +1,36 @@
-type_dict = {
-    'int4': 'int64',
-    'float8': 'float64',
-    'float': 'float64',
-    'text': 'str',
-    'varchar': 'str',
-    'varchar(54)': 'str',
-    'boolean': 'bool',
-    'timestamp': 'datetime64[ns]',
-    'date': 'datetime64[ns]',
-    'uuid': 'object',
-    'numeric': 'float64',
-    'json': 'object'
-}
+"""module used to hold constants used by delphi_nwss_wastewater."""
 
+from common.utils.constants import sql_to_pd_type_dict
 
 METRIC_ALL_COLUMNS = {
-    "wwtp_jurisdiction":"varchar(54)",
+    "wwtp_jurisdiction": "varchar(54)",
     "wwtp_id": "varchar(54)",
     "reporting_jurisdiction": "varchar(54)",
     "sample_location": "varchar(54)",
     "sample_location_specify": "varchar(54)",
     "key_plot_id": "text",
     "county_names": "text",
-    "county_fips":"varchar(54)",
+    "county_fips": "varchar(54)",
     "population_served": "int4",
-    "date_start": 'date',
-    "date_end": 'date',
+    "date_start": "date",
+    "date_end": "date",
     "ptc_15d": "float",
     "detect_prop_15d": "float",
     "percentile": "float",
     "sampling_prior": "varchar(54)",
-    "first_sample_date": "date"
+    "first_sample_date": "date",
 }
 
 CONCENTRATION_ALL_COLUMNS = {
     "key_plot_id": "text",
     "date": "date",
     "pcr_conc_lin": "float",
-    "normalization" : "varchar(54)",
+    "normalization": "varchar(54)",
 }
 
-ALL_COLUMNS_PANDAS = {
-    key : type_dict[value] for key, value in METRIC_ALL_COLUMNS.items()
-}
+METRIC_ALL_COLUMNS_PANDAS = {key: sql_to_pd_type_dict[value] for key, value in METRIC_ALL_COLUMNS.items()}
+
+CONCENTRATION_ALL_COLUMNS_PANDAS = {key: sql_to_pd_type_dict[value] for key, value in CONCENTRATION_ALL_COLUMNS.items()}
 
 SIGNALS_MAP = {
     "percent_visits_covid": "pct_ed_visits_covid",

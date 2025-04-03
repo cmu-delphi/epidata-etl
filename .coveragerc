@@ -1,0 +1,16 @@
+[run]
+omit =
+    __init__.py
+    constants.py
+    tests/*
+    test/*
+
+[report]
+omit =
+    __init__.py
+    constants.py
+    tests/*
+    _template
+    delphi_*/*.py
+
+fail_under = 75

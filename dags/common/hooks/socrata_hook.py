@@ -1,9 +1,11 @@
-from airflow.hooks.base_hook import BaseHook
-from sodapy import Socrata
+"""hook for socrata api"""
+
 import pandas as pd
+from airflow.hooks.base import BaseHook
+from sodapy import Socrata
+
 
 class SocrataHook(BaseHook):
-
     def __init__(self, socrata_token):
         self.socrata_token = socrata_token
 

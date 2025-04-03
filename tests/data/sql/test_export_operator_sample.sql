@@ -1,4 +1,4 @@
-insert into {{ params.source_table_name }}_{{ ds_nodash }} (timestamp, geo_id, val)
+insert into {{ params.source_table_name }}_{{ ds_nodash }} (timestamp, geo_id, signal)
 VALUES  ('2024-01-01', 01001, 234.5),
         ('2024-01-01', 03101, 9867.655),
         ('2024-01-01', 46243, 2345.5),

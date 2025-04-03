@@ -1,29 +1,36 @@
+"""custom operator used for geo aggregating specifically for delphi_nssp"""
+
 from typing import List, Union
 
 import pandas as pd
 import us
-from psycopg2.extras import execute_values
-from airflow.models import BaseOperator, TaskInstance
+from airflow.models import BaseOperator
 from airflow.providers.postgres.hooks.postgres import PostgresHook
 from airflow.utils.decorators import apply_defaults
+from psycopg2.extras import execute_values
 
 from common.utils.geomap import GeoMapper
 from delphi_nssp.utils.constants import ALL_COLUMNS_PANDAS
 
 
 class NSSPGeoMapOperator(BaseOperator):
-    template_ext = (".sql")
-    template_fields = ("ddl_sql")
+    template_ext = ".sql"
+    template_fields = "ddl_sql"
+
     @apply_defaults
-    def __init__(self, geo_res:str,
-                 conn_id: str,
-                 geo_columns: Union[str, List[str]],
-                 source_table_name: str,
-                 source_columns: List[str],
-                 signal_columns: List[str],
-                 ddl_sql: str,
-                 params: dict = None,
-                 *args, **kwargs):
+    def __init__(
+        self,
+        geo_res: str,
+        conn_id: str,
+        geo_columns: Union[str, List[str]],
+        source_table_name: str,
+        source_columns: List[str],
+        signal_columns: List[str],
+        ddl_sql: str,
+        params: dict = None,
+        *args,
+        **kwargs,
+    ):
         super(NSSPGeoMapOperator, self).__init__(*args, **kwargs)
         self.geo_res = geo_res
         self.geo_columns = geo_columns
@@ -47,8 +54,8 @@ class NSSPGeoMapOperator(BaseOperator):
 
     def build_filter_query(self, context):
         base_sql = f"""
-            select { ", ".join(self.source_columns) }
-            from { self.source_table_name }_{ context['ds_nodash'] }
+            select {", ".join(self.source_columns)}
+            from {self.source_table_name}_{context["ds_nodash"]}
         """
         filter_query = ";"
         if self.geo_res == "nation":
@@ -71,14 +78,14 @@ class NSSPGeoMapOperator(BaseOperator):
             filter_query = f""" where  {self.geo_columns[2]} != 'All';"""
 
         sql = base_sql + filter_query
-        self.log.info('Filtering query %s', sql)
+        self.log.info("Filtering query %s", sql)
 
         return sql
 
     def geomap(self, df):
         geo_mapper = GeoMapper()
-        prev_time_col = df.select_dtypes(include=['datetime']).columns.tolist()[0]
-        df.rename(columns={prev_time_col: 'timestamp'}, inplace=True)
+        prev_time_col = df.select_dtypes(include=["datetime"]).columns.tolist()[0]
+        df.rename(columns={prev_time_col: "timestamp"}, inplace=True)
         time_col = "timestamp"
 
         if self.geo_res == "nation":
@@ -117,7 +124,7 @@ class NSSPGeoMapOperator(BaseOperator):
         elif self.geo_res == "msa":
             source_geo = self.geo_columns[1]
             df = geo_mapper.add_population_column(df, geocode_type="fips", geocode_col=source_geo)
-            df = geo_mapper.add_geocode(df, "fips", self.geo_res,  from_col="fips", new_col="geo_id")
+            df = geo_mapper.add_geocode(df, "fips", self.geo_res, from_col="fips", new_col="geo_id")
             df_lst = []
             columns_to_keep = list(self.params["result_columns"].keys()) + ["population"]
             df = df[columns_to_keep]
@@ -130,9 +137,11 @@ class NSSPGeoMapOperator(BaseOperator):
         elif self.geo_res == "county":
             df.rename(columns={"fips": "geo_id"}, inplace=True)
 
-
         df = df[list(self.params["result_columns"].keys())]
-        self.log.info('Geomapped dataframe', len(df),)
+        self.log.info(
+            "Geomapped dataframe",
+            len(df),
+        )
         return df
 
     def insert_into_table(self, context, pg_hook, df):
@@ -141,12 +150,13 @@ class NSSPGeoMapOperator(BaseOperator):
         cursor = conn.cursor()
         columns_to_keep = list(self.params["result_columns"].keys())
         df = df[columns_to_keep]
-        self.log.info('Inserting into table', len(df),)
+        self.log.info(
+            "Inserting into table",
+            len(df),
+        )
         values = df.values.tolist()
-        sql = f"INSERT INTO {self.params['result_table_name']}_{ context['ds_nodash'] } ({', '.join(columns_to_keep)}) VALUES %s"
+        sql = f"INSERT INTO {self.params['result_table_name']}_{context['ds_nodash']} ({', '.join(columns_to_keep)}) VALUES %s"
         execute_values(cursor, sql, values)
         conn.commit()
         cursor.close()
         conn.close()
-
-

@@ -1,0 +1,5 @@
+tests/
+.env
+stash
+!requirements.txt
+logs

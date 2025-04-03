@@ -16,3 +16,11 @@ _wip*
 
 # Files to be purged eventually but not yet...
 _delete*
+
+__pycache__
+
+.python-version
+
+.coverage
+
+*.pyc

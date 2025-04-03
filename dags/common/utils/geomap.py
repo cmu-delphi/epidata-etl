@@ -135,9 +135,10 @@ class GeoMapper:
         """Initialize geomapper.
 
         Parameters
-        ---------
+        ----------
         census_year: int
             Year of Census population data. 2019 estimates and 2020 full Census supported.
+
         """
         self._crosswalks = defaultdict(dict)
         self._geo_sets = dict()
@@ -145,9 +146,7 @@ class GeoMapper:
         # Include all unique geos from first-level and second-level keys in
         # CROSSWALK_FILENAMES, with a few exceptions
         self._geos = {
-            subkey
-            for mainkey in self.CROSSWALK_FILENAMES
-            for subkey in self.CROSSWALK_FILENAMES[mainkey]
+            subkey for mainkey in self.CROSSWALK_FILENAMES for subkey in self.CROSSWALK_FILENAMES[mainkey]
         }.union(set(self.CROSSWALK_FILENAMES.keys())) - {"state", "pop"}
 
         for from_code, to_codes in self.CROSSWALK_FILENAMES.items():
@@ -159,9 +158,7 @@ class GeoMapper:
         for geo_type in self._geos:
             self._geo_sets[geo_type] = self._load_geo_values(geo_type)
 
-    def _load_crosswalk_from_file(
-        self, from_code: str, to_code: str, data_path: str
-    ) -> pd.DataFrame:
+    def _load_crosswalk_from_file(self, from_code: str, to_code: str, data_path: str) -> pd.DataFrame:
         stream = importlib_resources.files(__name__) / data_path
         dtype = {
             from_code: str,
@@ -190,9 +187,7 @@ class GeoMapper:
         return set(crosswalk[geo_type])
 
     @staticmethod
-    def convert_fips_to_mega(
-        data: pd.DataFrame, fips_col: str = "fips", mega_col: str = "megafips"
-    ) -> pd.DataFrame:
+    def convert_fips_to_mega(data: pd.DataFrame, fips_col: str = "fips", mega_col: str = "megafips") -> pd.DataFrame:
         """Convert fips or chng-fips string to a megafips string."""
         data = data.copy()
         data[mega_col] = data[fips_col].astype(str).str.zfill(5)
@@ -212,7 +207,7 @@ class GeoMapper:
         """Create megacounty column.
 
         Parameters
-        ---------
+        ----------
         data: pd.DataFrame input data
         thr_count: numeric, if the sum of counts exceed this, then fips is converted to mega
         thr_win_len: int, the number of Days to use as an average
@@ -226,16 +221,13 @@ class GeoMapper:
         data: copy of dataframe
             A dataframe with a new column, mega_col, that contains megaFIPS (aggregate
             of FIPS clusters) values depending on the number of data samples available.
+
         """
         if "_thr_col_roll" in data.columns:
             raise ValueError("Column name '_thr_col_roll' is reserved.")
 
         def agg_sum_iter(data: pd.DataFrame) -> Iterator[pd.DataFrame]:
-            data_gby = (
-                data[[fips_col, date_col, thr_col]]
-                .set_index(date_col)
-                .groupby(fips_col)
-            )
+            data_gby = data[[fips_col, date_col, thr_col]].set_index(date_col).groupby(fips_col)
             for _, subdf in data_gby:
                 subdf_roll = subdf[thr_col].rolling(f"{thr_win_len}D").sum()
                 subdf["_thr_col_roll"] = subdf_roll
@@ -243,9 +235,7 @@ class GeoMapper:
 
         data_roll = pd.concat(agg_sum_iter(data))
         data_roll.reset_index(inplace=True)
-        data_roll = GeoMapper.convert_fips_to_mega(
-            data_roll, fips_col=fips_col, mega_col=mega_col
-        )
+        data_roll = GeoMapper.convert_fips_to_mega(data_roll, fips_col=fips_col, mega_col=mega_col)
         data_roll.loc[data_roll["_thr_col_roll"] > thr_count, mega_col] = data_roll.loc[
             data_roll["_thr_col_roll"] > thr_count, fips_col
         ]
@@ -266,7 +256,7 @@ class GeoMapper:
         See class docstring for supported geocode transformations.
 
         Parameters
-        ---------
+        ----------
         df: pd.DataFrame
             Input dataframe.
         from_code: {'fips', 'chng-fips', 'zip', 'state_code',
@@ -291,13 +281,12 @@ class GeoMapper:
         ---------
         df: pd.DataFrame
             A copy of the dataframe with a new geocode column added.
+
         """
         df = df.copy()
         from_col = from_code if from_col is None else from_col
         new_col = new_code if new_col is None else new_col
-        assert (
-            from_col != new_col
-        ), f"Can't use the same column '{from_col}' for both from_col and to_col"
+        assert from_col != new_col, f"Can't use the same column '{from_col}' for both from_col and to_col"
         state_codes = ["state_code", "state_id", "state_name"]
 
         if not is_string_dtype(df[from_col]):
@@ -312,19 +301,13 @@ class GeoMapper:
         # state codes are all stored in one table
         if from_code in state_codes and new_code in state_codes:
             crosswalk = self._crosswalks["state"]["state"]
-            crosswalk = crosswalk.rename(
-                columns={from_code: from_col, new_code: new_col}
-            )
+            crosswalk = crosswalk.rename(columns={from_code: from_col, new_code: new_col})
         elif new_code in state_codes:
             crosswalk = self._crosswalks[from_code]["state"]
-            crosswalk = crosswalk.rename(
-                columns={from_code: from_col, new_code: new_col}
-            )
+            crosswalk = crosswalk.rename(columns={from_code: from_col, new_code: new_col})
         else:
             crosswalk = self._crosswalks[from_code][new_code]
-            crosswalk = crosswalk.rename(
-                columns={from_code: from_col, new_code: new_col}
-            )
+            crosswalk = crosswalk.rename(columns={from_code: from_col, new_code: new_col})
 
         if dropna:
             df = df.merge(crosswalk, left_on=from_col, right_on=from_col, how="inner")
@@ -343,9 +326,7 @@ class GeoMapper:
 
         return df
 
-    def _add_nation_geocode(
-        self, df: pd.DataFrame, from_code: str, from_col: str, new_col: str
-    ) -> pd.DataFrame:
+    def _add_nation_geocode(self, df: pd.DataFrame, from_code: str, from_col: str, new_col: str) -> pd.DataFrame:
         """Add a nation geocode column to a dataframe.
 
         See `add_geocode()` documentation for argument description.
@@ -353,13 +334,11 @@ class GeoMapper:
         valid_from_codes = ["fips", "zip", "state_code", "state_name", "state_id"]
         # Assuming that the passed-in records are all United States data, at the moment
         if from_code in valid_from_codes:
+            # ruff: noqa: ARG005
             df[new_col] = df[from_col].apply(lambda x: "us")
             return df
 
-        raise ValueError(
-            "Conversion to the nation level is not supported "
-            f"from {from_code}; try {valid_from_codes}"
-        )
+        raise ValueError(f"Conversion to the nation level is not supported from {from_code}; try {valid_from_codes}")
 
     def replace_geocode(
         self,
@@ -377,7 +356,7 @@ class GeoMapper:
         See class docstring for supported geocode transformations.
 
         Parameters
-        ---------
+        ----------
         df: pd.DataFrame
             Input dataframe.
         from_col: str
@@ -405,13 +384,14 @@ class GeoMapper:
         ---------
         df: pd.DataFrame
             A copy of the dataframe with a new geocode column replacing the old.
+
         """
         from_col = from_code if from_col is None else from_col
         new_col = new_code if new_col is None else new_col
 
-        df = self.add_geocode(
-            df, from_code, new_code, from_col=from_col, new_col=new_col, dropna=dropna
-        ).drop(columns=from_col)
+        df = self.add_geocode(df, from_code, new_code, from_col=from_col, new_col=new_col, dropna=dropna).drop(
+            columns=from_col
+        )
 
         if "weight" in df.columns:
             if data_cols is None:
@@ -434,13 +414,12 @@ class GeoMapper:
         geocode_col: Optional[str] = None,
         dropna: bool = True,
     ) -> pd.DataFrame:
-        """
-        Append a population column to a dataframe, based on the FIPS or ZIP code.
+        """Append a population column to a dataframe, based on the FIPS or ZIP code.
 
         If no dataframe is provided, the full crosswalk from geocode to population is returned.
 
         Parameters
-        ---------
+        ----------
         data: pd.DataFrame
             The dataframe with a FIPS code column.
         geocode_type:
@@ -452,9 +431,10 @@ class GeoMapper:
             Determine whether to drop rows with no population data.
 
         Returns
-        --------
+        -------
         data_with_pop: pd.Dataframe
             A dataframe with a population column appended.
+
         """
         geocode_col = geocode_type if geocode_col is None else geocode_col
         data = data.copy()
@@ -468,9 +448,7 @@ class GeoMapper:
             "nation",
         ]
         if geocode_type not in supported_geos:
-            raise ValueError(
-                f"Only {supported_geos} geocodes supported. For other codes, aggregate those."
-            )
+            raise ValueError(f"Only {supported_geos} geocodes supported. For other codes, aggregate those.")
         pop_df = self._crosswalks[geocode_type]["pop"]
         if not is_string_dtype(data[geocode_col]):
             if geocode_type in ["zip", "fips"]:
@@ -480,9 +458,9 @@ class GeoMapper:
             else:
                 data[geocode_col] = data[geocode_col].astype(str)
         merge_type = "inner" if dropna else "left"
-        data_with_pop = data.merge(
-            pop_df, left_on=geocode_col, right_on=geocode_type, how=merge_type
-        ).rename(columns={"pop": "population"})
+        data_with_pop = data.merge(pop_df, left_on=geocode_col, right_on=geocode_type, how=merge_type).rename(
+            columns={"pop": "population"}
+        )
         return data_with_pop
 
     @staticmethod
@@ -499,7 +477,7 @@ class GeoMapper:
         """Convert and aggregate from FIPS or chng-fips to megaFIPS.
 
         Parameters
-        ---------
+        ----------
             data: pd.DataFrame input data
             thr_count: numeric, if the sum of counts exceed this, then fips is converted to mega
             thr_win_len: int, the number of Days to use as an average
@@ -515,6 +493,7 @@ class GeoMapper:
             data: copy of dataframe
                 A dataframe with data aggregated into megaFIPS codes (aggregate
                 of FIPS clusters) values depending on the number of data samples available.
+
         """
         data = data.copy()
         if count_cols:
@@ -538,8 +517,7 @@ class GeoMapper:
         return data.reset_index()
 
     def as_mapper_name(self, geo_type: str, state: str = "state_id") -> str:
-        """
-        Return the mapper equivalent of a region type.
+        """Return the mapper equivalent of a region type.
 
         Human-readable names like 'county' will return their mapper equivalents ('fips').
         """
@@ -562,17 +540,15 @@ class GeoMapper:
         Returns
         -------
         A dataframe containing columbs with the two specified geo types.
+
         """
         try:
             return self._crosswalks[from_code][to_code]
         except KeyError as e:
-            raise ValueError(
-                f'Mapping from "{from_code}" to "{to_code}" not found.'
-            ) from e
+            raise ValueError(f'Mapping from "{from_code}" to "{to_code}" not found.') from e
 
     def get_geo_values(self, geo_type: str) -> Set[str]:
-        """
-        Return a set of all values for a given geography type.
+        """Return a set of all values for a given geography type.
 
         Parameters
         ----------
@@ -583,6 +559,7 @@ class GeoMapper:
         Returns
         -------
         Set of geo values, all in string format.
+
         """
         try:
             return self._geo_sets[geo_type]
@@ -595,8 +572,7 @@ class GeoMapper:
         contained_geocode_type: str,
         container_geocode_type: str,
     ) -> Set[str]:
-        """
-        Return all contained regions of the given type within the given container geocode.
+        """Return all contained regions of the given type within the given container geocode.
 
         Given container_geocode (e.g "ca" for California) of type container_geocode_type
         (e.g "state"), return all (contained_geocode_type)s within container_geocode.
@@ -619,6 +595,7 @@ class GeoMapper:
         Returns
         -------
         Set of geo code strings of the given type that lie within the given container geocode.
+
         """
         if contained_geocode_type == "state":
             if container_geocode_type == "nation" and container_geocode == "us":
@@ -627,23 +604,12 @@ class GeoMapper:
             if container_geocode_type == "hhs":
                 crosswalk_hhs = self._crosswalks["fips"]["hhs"]
                 crosswalk_state = self._crosswalks["fips"]["state"]
-                fips_hhs = crosswalk_hhs[crosswalk_hhs["hhs"] == container_geocode][
-                    "fips"
-                ]
-                return set(
-                    crosswalk_state[crosswalk_state["fips"].isin(fips_hhs)]["state_id"]
-                )
-        elif (
-            contained_geocode_type in ("county", "fips", "chng-fips")
-            and container_geocode_type == "state"
-        ):
+                fips_hhs = crosswalk_hhs[crosswalk_hhs["hhs"] == container_geocode]["fips"]
+                return set(crosswalk_state[crosswalk_state["fips"].isin(fips_hhs)]["state_id"])
+        elif contained_geocode_type in ("county", "fips", "chng-fips") and container_geocode_type == "state":
             contained_geocode_type = self.as_mapper_name(contained_geocode_type)
             crosswalk = self._crosswalks[contained_geocode_type]["state"]
-            return set(
-                crosswalk[crosswalk["state_id"] == container_geocode][
-                    contained_geocode_type
-                ]
-            )
+            return set(crosswalk[crosswalk["state_id"] == container_geocode][contained_geocode_type])
         raise ValueError(
             "(contained_geocode_type, container_geocode_type) was "
             f"({contained_geocode_type}, {container_geocode_type}), but "
@@ -664,7 +630,7 @@ class GeoMapper:
         docstring for the GeoMapper class).
 
         Parameters
-        ---------
+        ----------
         df: pd.DataFrame
             Input dataframe, assumed to have a sensor column (e.g. "visits"), a
             to_geo column (e.g. "state"), and a population column (corresponding
@@ -679,9 +645,10 @@ class GeoMapper:
             The column name of the population to weight the sensor by.
 
         Returns
-        ---------
+        -------
         agg_df: pd.DataFrame
             A dataframe with the aggregated sensor values, weighted by population.
+
         """
         # Don't modify the input dataframe
         df = df.copy()
@@ -692,13 +659,13 @@ class GeoMapper:
         agg_df = (
             df.groupby([time_col, to_geo])
             .agg(
-            {
-                "_zeroed_pop": "sum",
-                "_weighted_sensor": lambda x: x.sum(min_count=1),
-            }
-            ).assign(
-                _new_sensor = lambda x: x["_weighted_sensor"] / x["_zeroed_pop"]
-            ).reset_index()
+                {
+                    "_zeroed_pop": "sum",
+                    "_weighted_sensor": lambda x: x.sum(min_count=1),
+                }
+            )
+            .assign(_new_sensor=lambda x: x["_weighted_sensor"] / x["_zeroed_pop"])
+            .reset_index()
             .rename(columns={"_new_sensor": f"weighted_{sensor_col}"})
             .drop(columns=["_zeroed_pop", "_weighted_sensor"])
         )

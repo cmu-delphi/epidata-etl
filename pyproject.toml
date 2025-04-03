@@ -1,0 +1,33 @@
+[build-system]
+requires = ["hatchling", "hatch-requirements-txt"]
+build-backend = "hatchling.build"
+
+[tool.hatch.metadata.hooks.requirements_txt]
+files = ["requirements.txt"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["dags", "includes"]
+
+[project]
+name = "delphi_etl"
+version = "0.0.0"
+description = "ETL pipeline"
+readme = "README.md"
+requires-python = "== 3.12.*"
+dynamic = ["dependencies"]
+license = "MIT"
+
+[project.optional-dependencies]
+dev = [
+    "pytest==8.3.4",
+    "pytest-cov==6.0.0",
+    "pytest-mock==3.14.0",
+    "importlib_resources==6.5.2",
+    "ruff==0.11.2",
+    "pre-commit==4.2.0",
+    "wrapt==1.14"
+]
+
+# pyproject.toml
+[tool.pytest.ini_options]
+pythonpath = ["dags"]
