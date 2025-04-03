@@ -23,7 +23,7 @@ Make sure to understand the fundamental concepts of airflow before proceeding:
 <!-- TOC -->
 * [Getting Started](#getting-started)
   * [Airflow and Concepts](#airflow-and-concepts)
-  * [Astronomer and CLI](#astronomer-and-cli)
+  * [Optional Readings](#optional-readings)
 * [Installation](#installation)
   * [Prerequisites](#prerequisites)
     * [Usage](#usage)
@@ -33,6 +33,7 @@ Make sure to understand the fundamental concepts of airflow before proceeding:
     * [Environment variables](#environment-variables)
       * [Notes](#notes)
   * [Starting Airflow](#starting-airflow)
+    * [CAUTION](#caution)
   * [Starting Astro](#starting-astro)
   * [Bug Warning](#bug-warning)
   * [Additional Services](#additional-services)
@@ -45,7 +46,7 @@ Make sure to understand the fundamental concepts of airflow before proceeding:
     * [Core Components](#core-components-)
     * [Deployment/Operation files **!Proceed with Caution!**](#deploymentoperation-files-proceed-with-caution-)
     * [Astro specific files **!Proceed with Caution!**](#astro-specific-files-proceed-with-caution-)
-    * [Vanilla Airflow specific files](#vanilla-airflow-specific-files)
+    * [Vanilla Airflow specific files **!Proceed with Caution!**](#vanilla-airflow-specific-files-proceed-with-caution-)
   * [Linting and Formatting](#linting-and-formatting)
   * [Testing](#testing-)
     * [Unit Tests](#unit-tests)
@@ -271,7 +272,7 @@ Unless you know what you're doing you shouldn't need to touch these files
 * [test_variables.json](test_variables.json) # injecting variables for `astro dev pytest`
 * [packages.txt](packages.txt) # For OS-level packages
 
-#### Vanilla Airflow specific files
+#### Vanilla Airflow specific files **!Proceed with Caution!** 
 * [airflow-dev.Dockerfile](airflow-dev.Dockerfile) 
 * [docker-compose.airflow-dev.yaml](docker-compose.airflow-dev.yaml)
 
