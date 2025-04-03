@@ -19,19 +19,19 @@ import time
     catchup=False,
     tags=["Notifier", "Slack"],
     default_args={
-        "retries": 1,
-        "retry_delay": duration(seconds=5),
+        "retries": 3,
+        "retry_delay": duration(seconds=10),
         "retry_exponential_backoff": True,
         "max_retry_delay": duration(hours=2),
         "sla": duration(seconds=2),
     },
-    on_success_callback=Slackbot().notify_success,
-    on_failure_callback=Slackbot().notify_failure,
-    sla_miss_callback=Slackbot().notify_sla_miss,
+    on_success_callback=Slackbot.notify_success,
+    on_failure_callback=Slackbot.notify_failure,
+    sla_miss_callback=Slackbot.notify_sla_miss,
 )
 def test_slackbot():
     @task(
-        on_retry_callback=Slackbot().notify_retry,
+        on_retry_callback=Slackbot.notify_retry,
     )
     def post_to_slack():
         time.sleep(3)
