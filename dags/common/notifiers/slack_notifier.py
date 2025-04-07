@@ -1,8 +1,8 @@
 from airflow.notifications.basenotifier import BaseNotifier
 from airflow.providers.slack.hooks.slack import SlackHook
 
-class SlackNotifier(BaseNotifier):
 
+class SlackNotifier(BaseNotifier):
     ON_SUCCESS_MSG = """
     :tada: {{ dag.dag_id }} *{{ ti.state }}*.
     Last task: {{ ti.task_id }} ({{ ti.state }})
@@ -50,7 +50,9 @@ class SlackNotifier(BaseNotifier):
         channel="#test-airflow-noti",
     ):
         if type not in list(self.MESSAGES.keys()) and text is None:
-            raise ValueError(f"Invalid type or text message. Type must be one of {list(self.MESSAGES.keys())} or text must be provided.")
+            raise ValueError(
+                f"Invalid type or text message. Type must be one of {list(self.MESSAGES.keys())} or text must be provided."
+            )
 
         if type in self.MESSAGES and text is None:
             self.text = self.MESSAGES[type]
@@ -62,8 +64,4 @@ class SlackNotifier(BaseNotifier):
 
     def notify(self, context):
         slack_hook = SlackHook(slack_conn_id=self.slack_conn_id)
-        slack_hook.call(
-            "chat.postMessage",
-            json={
-                "channel": self.channel,
-                "text": self.text})
+        slack_hook.call("chat.postMessage", json={"channel": self.channel, "text": self.text})
