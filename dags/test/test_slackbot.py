@@ -1,9 +1,6 @@
 """
-Based on https://registry.astronomer.io/dags/notifier_slack/versions/1.0.0
-### Simple DAG using the SlackNotifier
-
 Example showing how to use the SlackNotifier. Needs a Slack connection set
-up with Slack API Token for a Slack bot (starts with 'xoxb-...')
+up with Slack API Token (starts with 'xoxb-...')
 """
 
 import time
@@ -11,7 +8,7 @@ import time
 from airflow.decorators import dag, task
 from pendulum import datetime, duration
 
-from common.utils.slackbot import Slackbot
+from common.notifiers.slack_notifier import SlackNotifier
 
 
 @dag(
@@ -26,13 +23,13 @@ from common.utils.slackbot import Slackbot
         "max_retry_delay": duration(hours=2),
         "sla": duration(seconds=2),
     },
-    on_success_callback=Slackbot.notify_success,
-    on_failure_callback=Slackbot.notify_failure,
-    sla_miss_callback=Slackbot.notify_sla_miss,
+    on_success_callback=SlackNotifier("on_success_callback"),
+    on_failure_callback=SlackNotifier("on_failure_callback"),
+    sla_miss_callback=SlackNotifier("sla_miss_callback"),
 )
 def test_slackbot():
     @task(
-        on_retry_callback=Slackbot.notify_retry,
+        on_retry_callback=SlackNotifier("on_retry_callback"),
     )
     def post_to_slack():
         time.sleep(3)

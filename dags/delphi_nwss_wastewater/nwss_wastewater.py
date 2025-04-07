@@ -11,9 +11,10 @@ from airflow.providers.amazon.aws.transfers.s3_to_sql import S3ToSqlOperator
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from dotenv import load_dotenv
 
+from common.notifiers.slack_notifier import SlackNotifier
 from common.operators.socrata_operator import SocrataOperator
 from common.utils.helper_functions import determine_pull_source
-from common.utils.slackbot import Slackbot
+
 from delphi_nwss_wastewater.utils.constants import CONCENTRATION_ALL_COLUMNS, METRIC_ALL_COLUMNS
 
 load_dotenv()
@@ -40,8 +41,8 @@ def check_run_type(metric_key, conc_key, bucket, **context):
     catchup=False,
     tags=["indicator"],
     dagrun_timeout=timedelta(minutes=120),
-    on_success_callback=Slackbot.notify_success,
-    on_failure_callback=Slackbot.notify_failure,
+    on_success_callback=SlackNotifier("on_success_callback"),
+    on_failure_callback=SlackNotifier("on_failure_callback"),
     template_searchpath=[f"{BASE_SQL_PATH}/nwss_wastewater", f"{BASE_SQL_PATH}/common"],
 )
 def nwss_wastewater():

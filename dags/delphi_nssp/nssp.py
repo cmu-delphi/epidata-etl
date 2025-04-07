@@ -11,10 +11,11 @@ from airflow.providers.amazon.aws.transfers.s3_to_sql import S3ToSqlOperator
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from dotenv import load_dotenv
 
+from common.notifiers.slack_notifier import SlackNotifier
 from common.operators.export_operator import ExportOperator
 from common.operators.socrata_operator import SocrataOperator
 from common.utils.helper_functions import determine_pull_source, process_data
-from common.utils.slackbot import Slackbot
+
 from delphi_nssp.utils.constants import ALL_COLUMNS, ALL_COLUMNS_PANDAS, SIGNALS_MAP
 from delphi_nssp.utils.nssp_geomap_operator import NSSPGeoMapOperator
 
@@ -36,8 +37,8 @@ DAG_ID = "nssp"
     catchup=False,
     tags=["indicator"],
     dagrun_timeout=timedelta(minutes=120),
-    on_success_callback=Slackbot.notify_success,
-    on_failure_callback=Slackbot.notify_failure,
+    on_success_callback=SlackNotifier("on_success_callback"),
+    on_failure_callback=SlackNotifier("on_failure_callback"),
     template_searchpath=[f"{BASE_SQL_PATH}/nssp", f"{BASE_SQL_PATH}/common"],
 )
 def nssp():

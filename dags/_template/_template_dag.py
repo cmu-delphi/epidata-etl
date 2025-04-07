@@ -11,8 +11,8 @@ from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from dotenv import load_dotenv
 
+from common.notifiers.slack_notifier import SlackNotifier
 from common.operators.stash_pull_operator import StashPullOperator
-from common.utils.slackbot import Slackbot
 
 load_dotenv()
 
@@ -65,8 +65,8 @@ def check_run_type(key, bucket, **context):
     tags=["indicator"],
     dagrun_timeout=timedelta(minutes=120),
     template_searchpath=sql_path,
-    on_success_callback=Slackbot.notify_success,
-    on_failure_callback=Slackbot.notify_failure,
+    on_success_callback=SlackNotifier("on_success_callback"),
+    on_failure_callback=SlackNotifier("on_failure_callback"),
 )
 def sample_dag():
     create_source_table = SQLExecuteQueryOperator(
