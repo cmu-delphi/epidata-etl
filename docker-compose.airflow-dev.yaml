@@ -70,7 +70,6 @@ x-airflow-common:
   environment:
     &airflow-common-env
     AIRFLOW__CORE__EXECUTOR: CeleryExecutor
-    AIRFLOW_CONN_SLACK_CONN: slack://:***REMOVED***@/?__extra__=%7B%22timeout%22%3A+null%7D
     AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@postgres/airflow
     AIRFLOW_CONN_POSTGRES_DEFAULT: postgresql://airflow:airflow@postgres/airflow
     AIRFLOW_CONN_AWS_DEFAULT: aws://localdev:localdev4321%21@/?endpoint_url=http%3A%2F%2Fminio%3A9000
