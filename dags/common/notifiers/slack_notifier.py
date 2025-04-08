@@ -7,6 +7,7 @@ This current version focuses on various callbacks, but
 the class could be extended to support other types of notifications.
 """
 
+
 class SlackNotifier(BaseNotifier):
     """
     A class to represent a Slack message notifier.
