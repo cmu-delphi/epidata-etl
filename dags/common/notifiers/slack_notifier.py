@@ -1,8 +1,57 @@
 from airflow.notifications.basenotifier import BaseNotifier
 from airflow.providers.slack.hooks.slack import SlackHook
 
+"""
+Send notification messages to Slack.
+This current version focuses on various callbacks, but
+the class could be extended to support other types of notifications.
+"""
 
 class SlackNotifier(BaseNotifier):
+    """
+    A class to represent a Slack message notifier.
+
+    Attributes
+    ----------
+    ON_SUCCESS_MSG : str
+        The message template for successful task execution.
+    ON_FAILURE_MSG : str
+        The message template for failed task execution.
+    ON_EXECUTE_MSG : str
+        The message template for task execution start.
+    ON_RETRY_MSG : str
+        The message template for task retry.
+    SLA_MISS_MSG : str
+        The message template for SLA miss.
+    MESSAGES : dict
+        A dictionary mapping message types to their respective message templates.
+    template_fields : tuple
+        Defines which fields can use Jinja template. Currently only "text" can be templated.
+
+    Methods
+    -------
+    __init__(msg_type, text, slack_conn_id, channel)
+        Initializes a SlackNotifier instance.
+        msg_type: str, optional
+            The type of message to send. Can be empty or one of 5 callback types:
+            - on_success_callback
+            - on_failure_callback
+            - sla_miss_callback
+            - on_retry_callback
+            - on_execute_callback
+        text: str, optional
+            The custom text message to send.
+            If text not provided but one of 5 msg_type above was provided,
+            use the default message for the specified msg_type.
+        slack_conn_id: str, optional
+            The connection ID for the Slack connection to use. Default is "slack_conn".
+        channel: str, optional
+            The Slack channel to send the message to. Default is "#test-airflow-noti".
+
+    notify(context)
+        Sends a notification to Slack based on the instance and context provided.
+    """
+
     ON_SUCCESS_MSG = """
     :tada: {{ dag.dag_id }} *{{ ti.state }}*.
     Last task: {{ ti.task_id }} ({{ ti.state }})
@@ -40,22 +89,22 @@ class SlackNotifier(BaseNotifier):
         "on_execute_callback": ON_EXECUTE_MSG,
     }
 
-    template_fields = ("text",)
+    template_fields = ("text",)  # defines which fields are templateable
 
     def __init__(
         self,
-        type=None,
+        msg_type=None,
         text=None,
         slack_conn_id="slack_conn",
         channel="#test-airflow-noti",
     ):
-        if type not in list(self.MESSAGES.keys()) and text is None:
+        if msg_type not in list(self.MESSAGES.keys()) and text is None:
             raise ValueError(
-                f"Invalid type or text message. Type must be one of {list(self.MESSAGES.keys())} or text must be provided."
+                f"Invalid msg_type or text message. Type must be one of {list(self.MESSAGES.keys())} or text must be provided."
             )
 
-        if type in self.MESSAGES and text is None:
-            self.text = self.MESSAGES[type]
+        if msg_type in self.MESSAGES and text is None:
+            self.text = self.MESSAGES[msg_type]
         else:
             self.text = text
 
