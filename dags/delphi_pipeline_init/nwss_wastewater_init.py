@@ -25,14 +25,21 @@ ALL_COLUMNS = []
     template_searchpath=sql_path,
 )
 def sample_dag():
-    init_nwss_sql_pipeline = SQLExecuteQueryOperator(
-        task_id="init_nwss_sql_pipeline",
+    init_nwss_sql_metric_pipeline = SQLExecuteQueryOperator(
+        task_id="init_nwss_sql_metric_pipeline",
         conn_id="postgres_default",
-        sql="pipeline_init.sql",
+        sql="metric_pipeline_init.sql",
         params={"source": "nwss_wastewater"},
     )
 
-    init_nwss_sql_pipeline
+    init_nwss_sql_concentration_pipeline = SQLExecuteQueryOperator(
+        task_id="init_nwss_sql_concetration_pipeline",
+        conn_id="postgres_default",
+        sql="concentration_pipeline_init.sql",
+        params={"source": "nwss_wastewater"},
+    )
+
+    [init_nwss_sql_metric_pipeline, init_nwss_sql_concentration_pipeline]
 
 
 sample_dag()

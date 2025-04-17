@@ -1,3 +1,4 @@
+CREATE SCHEMA if not exists {{ params.source }};
 SET search_path TO {{ params.source }};
 
 DROP TABLE IF EXISTS nwss_raw_metric;
@@ -24,9 +25,9 @@ CREATE TABLE IF NOT EXISTS nwss_raw_metric (
     detect_prop_15d float,
     percentile float,
     sampling_prior varchar(10),
-    first_sample_date date,
+    first_sample_date date
 
-    PRIMARY KEY (wwtp_id, key_plot_id, date_start)
+    -- PRIMARY KEY (wwtp_id, key_plot_id, date_start)
 )
 ;
 
@@ -48,8 +49,8 @@ CREATE TABLE IF NOT EXISTS nwss_current_metric (
     sampling_prior varchar(10),
     first_sample_date date,
 
-    version_timestamp timestamp, -- nomenclature?
-    PRIMARY KEY (wwtp_id, key_plot_id, date_start)
+    version_timestamp timestamp -- nomenclature?
+    -- PRIMARY KEY (wwtp_id, key_plot_id, date_start)
 )
 ;
 
@@ -86,8 +87,8 @@ CREATE TABLE IF NOT EXISTS nwss_archived_versions_metric (
     closing_timestamp timestamp, -- if blank, should be current version
 
     -- confusing, and do we even need it? Also, could be a computed column.
-    version_timestamp timestamp, -- time of latest update to this entry in the table
-    PRIMARY KEY (wwtp_id, key_plot_id, date_start, opening_timestamp)
+    version_timestamp timestamp -- time of latest update to this entry in the table
+    -- PRIMARY KEY (wwtp_id, key_plot_id, date_start, opening_timestamp)
 )
 ;
 -- ******* END TABLE SETUP **********

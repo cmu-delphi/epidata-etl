@@ -102,18 +102,33 @@ def nwss_wastewater():
         parser=lambda filepath: pd.read_parquet(filepath).values.tolist(),
     )
 
-    nwss_sql_pipeline = SQLExecuteQueryOperator(
-        task_id="nwss_sql_pipeline",
+    nwss_sql_metric_pipeline = SQLExecuteQueryOperator(
+        task_id="nwss_sql_metric_pipeline",
         conn_id="postgres_default",
-        sql="pipeline_run.sql",
+        trigger_rule="one_success",
+        sql="metric_pipeline_run.sql",
+        params={"source": "nwss_wastewater"},
+    )
+
+    nwss_sql_concentration_pipeline = SQLExecuteQueryOperator(
+        task_id="nwss_sql_concentration_pipeline",
+        conn_id="postgres_default",
+        trigger_rule="one_success",
+        sql="concentration_pipeline_run.sql",
         params={"source": "nwss_wastewater"},
     )
 
     (
-        [create_concentration_table, create_metric_table]
+        create_metric_table
         >> determine_pull_method
-        >> [pull_metric_from_api, pull_concentration_from_api, pull_concentration_from_file, pull_metric_from_file]
-        >> nwss_sql_pipeline
+        >> [pull_metric_from_api, pull_metric_from_file]
+        >> nwss_sql_metric_pipeline
+    )
+    (
+        create_concentration_table
+        >> determine_pull_method
+        >> [pull_concentration_from_api, pull_concentration_from_file]
+        >> nwss_sql_concentration_pipeline
     )
 
 
