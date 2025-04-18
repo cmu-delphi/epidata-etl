@@ -21,37 +21,40 @@ Make sure to understand the fundamental concepts of airflow before proceeding:
 
 ## Table of Contents 
 <!-- TOC -->
-* [Getting Started](#getting-started)
-  * [Airflow and Concepts](#airflow-and-concepts)
-  * [Optional Readings](#optional-readings)
-* [Installation](#installation)
-  * [Prerequisites](#prerequisites)
-    * [Usage](#usage)
-    * [Development](#development-)
-* [Basic Usage](#basic-usage)
-  * [Setting Configuration](#setting-configuration)
-    * [Environment variables](#environment-variables)
-      * [Notes](#notes)
-  * [Starting Airflow](#starting-airflow)
-    * [CAUTION](#caution)
-  * [Starting Astro](#starting-astro)
-  * [Bug Warning](#bug-warning)
-  * [Additional Services](#additional-services)
-    * [MinIO -- S3 alternative for local development](#minio----s3-alternative-for-local-development)
-      * [Startup sequence](#startup-sequence)
-      * [Usage](#usage-1)
-* [Development](#development)
-  * [Setup](#setup-)
-  * [Organization](#organization)
-    * [Core Components](#core-components-)
-    * [Deployment/Operation files **!Proceed with Caution!**](#deploymentoperation-files-proceed-with-caution-)
-    * [Astro specific files **!Proceed with Caution!**](#astro-specific-files-proceed-with-caution-)
-    * [Vanilla Airflow specific files **!Proceed with Caution!**](#vanilla-airflow-specific-files-proceed-with-caution-)
-  * [Linting and Formatting](#linting-and-formatting)
-  * [Testing](#testing-)
-    * [Unit Tests](#unit-tests)
-    * [Dag integrity](#dag-integrity)
-    * [Dag structure and dependency](#dag-structure-and-dependency)
+- [Delphi indicator pipeline](#delphi-indicator-pipeline)
+  - [Getting Started](#getting-started)
+    - [Airflow and Concepts](#airflow-and-concepts)
+    - [Optional Readings](#optional-readings)
+  - [Table of Contents](#table-of-contents)
+  - [Installation](#installation)
+    - [Prerequisites](#prerequisites)
+      - [Usage](#usage)
+      - [Development](#development)
+  - [Basic Usage](#basic-usage)
+    - [Setting Configuration](#setting-configuration)
+      - [Environment variables](#environment-variables)
+        - [Notes](#notes)
+    - [Starting Airflow](#starting-airflow)
+      - [CAUTION](#caution)
+    - [Starting Astro](#starting-astro)
+    - [Bug Warning](#bug-warning)
+    - [Additional Services](#additional-services)
+      - [MinIO -- S3 alternative for local development](#minio----s3-alternative-for-local-development)
+        - [Startup sequence](#startup-sequence)
+        - [Usage](#usage-1)
+      - [Memray](#memray)
+  - [Development](#development-1)
+    - [Setup](#setup)
+    - [Organization](#organization)
+      - [Core Components](#core-components)
+      - [Deployment/Operation files **!Proceed with Caution!**](#deploymentoperation-files-proceed-with-caution)
+      - [Astro specific files **!Proceed with Caution!**](#astro-specific-files-proceed-with-caution)
+      - [Vanilla Airflow specific files **!Proceed with Caution!**](#vanilla-airflow-specific-files-proceed-with-caution)
+    - [Linting and Formatting](#linting-and-formatting)
+    - [Testing](#testing)
+      - [Unit Tests](#unit-tests)
+      - [Dag integrity](#dag-integrity)
+      - [Dag structure and dependency](#dag-structure-and-dependency)
 <!-- TOC -->
 
 
@@ -223,6 +226,10 @@ Simple usage from Airflow context:
 
 ---
 
+#### Memray
+Profiling Airflow tasks with Memray: https://github.com/m1racoli/airflow-memray
+This does not work on astro setup for now.
+In order to use memray on specific task, change `AIRFLOW__MEMRAY__TASKS` value to `<dag_id>.<task_id>`. Set it to "*" to profile all tasks.
 ## Development
 
 ### Setup 
