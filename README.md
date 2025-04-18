@@ -355,6 +355,17 @@ if __name__ == "__main__":
 ```
 This should allow to run your dag in a single python process. more information in [link](https://airflow.apache.org/docs/apache-airflow/2.6.0/core-concepts/executor/debug.html)
 
+#### Profiling
+In order to ensure that any optimization is effective, we profile using https://github.com/m1racoli/airflow-memray;
+The current limitation is that the package only does profiling on memory usage and not cpu, but it still serves as some sort of benchmark.
+
+In order to profile specific tasks, modify the environment variable in [docker-compose.airflow-dev.yaml](docker-compose.airflow-dev.yaml)
+`AIRFLOW__MEMRAY__TASKS: ''`. 
+For example:
+* if you want to test all pull tasks, `"*pull_data*"`
+* if you want to test a specific dag `<dag_id>.*`
+* if you want to test a specific task within a specific dag `<dag_id>.<task_id>`
+
 
 
 
