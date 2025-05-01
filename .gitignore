@@ -1,10 +1,11 @@
-# 
+#
 # Additional files and folders to ignore referenced here:
 # https://github.com/apache/airflow/blob/main/.gitignore
 #
 
 # dotenv
 .env
+.env.local
 
 # virtualenv
 .venv*
@@ -14,17 +15,42 @@ ENV/
 # Work in progress files
 _wip*
 
-# Files to be purged eventually but not yet...
-_delete*
+# Airflow configuration
+airflow.cfg
+airflow_login.py
+dbinit.py
+initdb.py
+secrets.py
 
-__pycache__
+# Airflow sqlite databases
+airflow.db
 
-.python-version
+# and legacy ones
+logs/
+airflow-webserver.pid
+airflow-api-server.pid
+standalone_admin_password.txt
+warnings.txt
+warn-summary-*.txt
 
+# Ruff cache
+.ruff-cache
+
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Unit test / coverage reports
+htmlcov/
 .coverage
-
+.coverage.*
+.cache
+nosetests.xml
+coverage*.xml
+*,cover
+.hypothesis/
+.pytest_cache
 *.pyc
 
-*.cpython-312.pyc
-
-airflow.db
