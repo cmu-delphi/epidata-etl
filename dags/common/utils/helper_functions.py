@@ -32,10 +32,13 @@ def determine_pull_source(source, key_prefix, bucket, **context) -> str:
         return f"pull_{source}_from_file" if good_key else f"pull_{source}_from_api"
 
 
-def process_data(df, column_dict) -> pd.DataFrame:
+# TODO remove column rename for process_data since we want to keep the original column names in the db
+def process_data(df, column_dict=None, column_rename=None) -> pd.DataFrame:
     if not column_dict:
         return df
     else:
+        if column_rename:
+            df.rename(columns=column_rename, inplace=True)
         df = df[list(column_dict.keys())]
         df = df.astype(column_dict)
         df = df.replace(np.nan, None)

@@ -1,11 +1,11 @@
-from airflow.notifications.basenotifier import BaseNotifier
-from airflow.providers.slack.hooks.slack import SlackHook
-
 """
 Send notification messages to Slack.
 This current version focuses on various callbacks, but
 the class could be extended to support other types of notifications.
 """
+
+from airflow.notifications.basenotifier import BaseNotifier
+from airflow.providers.slack.hooks.slack import SlackHook
 
 
 class SlackNotifier(BaseNotifier):
@@ -112,6 +112,6 @@ class SlackNotifier(BaseNotifier):
         self.slack_conn_id = slack_conn_id
         self.channel = channel
 
-    def notify(self, context):
+    def notify(self):
         slack_hook = SlackHook(slack_conn_id=self.slack_conn_id)
         slack_hook.call("chat.postMessage", json={"channel": self.channel, "text": self.text})

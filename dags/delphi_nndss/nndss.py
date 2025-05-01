@@ -14,8 +14,7 @@ from dotenv import load_dotenv
 from common.notifiers.slack_notifier import SlackNotifier
 from common.operators.socrata_operator import SocrataOperator
 from common.utils.helper_functions import determine_pull_source, process_data
-
-from delphi_nndss.utils.constants import ALL_COLUMNS, ALL_COLUMNS_PANDAS
+from delphi_nndss.utils.constants import ALL_COLUMNS, ALL_COLUMNS_PANDAS, COLUMNS_TO_RENAME
 
 load_dotenv()
 
@@ -69,10 +68,20 @@ def nndss():
         column_list=list(ALL_COLUMNS.keys()),
         sql_conn_id="postgres_default",
         aws_conn_id="aws_default",
-        parser=lambda filepath: process_data(pd.read_parquet(filepath), ALL_COLUMNS_PANDAS).values.tolist(),
+        parser=lambda filepath: process_data(
+            pd.read_parquet(filepath), ALL_COLUMNS_PANDAS, COLUMNS_TO_RENAME
+        ).values.tolist(),
     )
-
+    nndss_sql_pipeline = SQLExecuteQueryOperator(
+        task_id="nndss_sql_pipeline",
+        conn_id="postgres_default",
+        sql="pipeline_run.sql",
+        trigger_rule="one_success",
+        params={"source": DAG_ID},
+    )
     create_source_table >> determine_pull_method >> [pull_from_api, pull_from_file]
+
+    [pull_from_api, pull_from_file] >> nndss_sql_pipeline
 
 
 nndss()

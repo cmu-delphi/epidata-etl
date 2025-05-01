@@ -13,7 +13,7 @@ from dags.common.notifiers.slack_notifier import SlackNotifier
 @mock.patch("dags.common.notifiers.slack_notifier.SlackHook")
 def test_slack_notifier_happy_path(mock_slack_hook, msg_type, text, expected_text):
     notifier = SlackNotifier(msg_type=msg_type, text=text)
-    notifier.notify({})
+    notifier.notify()
     assert notifier.text == expected_text
     mock_slack_hook.assert_called_once()
 

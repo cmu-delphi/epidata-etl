@@ -15,7 +15,6 @@ from common.notifiers.slack_notifier import SlackNotifier
 from common.operators.export_operator import ExportOperator
 from common.operators.socrata_operator import SocrataOperator
 from common.utils.helper_functions import determine_pull_source, process_data
-
 from delphi_nssp.utils.constants import ALL_COLUMNS, ALL_COLUMNS_PANDAS, SIGNALS_MAP
 from delphi_nssp.utils.nssp_geomap_operator import NSSPGeoMapOperator
 
@@ -59,7 +58,7 @@ def nssp():
         },
     )
 
-    pull_nssp_data_from_api = SocrataOperator(
+    pull_nssp_from_api = SocrataOperator(
         task_id="pull_nssp_from_api",
         conn_id="postgres_default",
         schema=DAG_ID,
@@ -68,8 +67,8 @@ def nssp():
         dataset_id=params["dataset_id"],
     )
 
-    pull_nssp_data_from_file = S3ToSqlOperator(
-        task_id=f"pull_{DAG_ID}_file",
+    pull_nssp_from_file = S3ToSqlOperator(
+        task_id=f"pull_{DAG_ID}_from_file",
         s3_bucket="localdev",
         table=f"{DAG_ID}.pull_data_{'{{ ds_nodash }}'}",
         s3_key=f"{DAG_ID}/pull_data_{'{{ ds_nodash }}'}.parquet",
@@ -108,10 +107,10 @@ def nssp():
             )
             geo_chunk >> export_signal
 
-        pull_nssp_data_from_api >> geo_chunk
-        pull_nssp_data_from_file >> geo_chunk
+        pull_nssp_from_api >> geo_chunk
+        pull_nssp_from_file >> geo_chunk
 
-    create_nssp_table >> determine_pull_method >> [pull_nssp_data_from_api, pull_nssp_data_from_file]
+    create_nssp_table >> determine_pull_method >> [pull_nssp_from_api, pull_nssp_from_file]
 
 
 nssp()

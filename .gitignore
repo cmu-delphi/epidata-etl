@@ -26,3 +26,5 @@ __pycache__
 *.pyc
 
 *.cpython-312.pyc
+
+airflow.db

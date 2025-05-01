@@ -94,7 +94,7 @@ airflow:
           "geos": [
               "nation",
               "state",
-              "hhs",
+              "hhs"
           ],
           "schedule_interval": null,
           "socrata_token": "",

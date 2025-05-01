@@ -28,9 +28,15 @@ CONCENTRATION_ALL_COLUMNS = {
     "normalization": "varchar(54)",
 }
 
-METRIC_ALL_COLUMNS_PANDAS = {key: sql_to_pd_type_dict[value] for key, value in METRIC_ALL_COLUMNS.items()}
+METRIC_ALL_COLUMNS_PANDAS = {
+    key: sql_to_pd_type_dict["varchar"] if "varchar" in value else sql_to_pd_type_dict[value]
+    for key, value in METRIC_ALL_COLUMNS.items()
+}
 
-CONCENTRATION_ALL_COLUMNS_PANDAS = {key: sql_to_pd_type_dict[value] for key, value in CONCENTRATION_ALL_COLUMNS.items()}
+CONCENTRATION_ALL_COLUMNS_PANDAS = {
+    key: sql_to_pd_type_dict["varchar"] if "varchar" in value else sql_to_pd_type_dict[value]
+    for key, value in CONCENTRATION_ALL_COLUMNS.items()
+}
 
 SIGNALS_MAP = {
     "percent_visits_covid": "pct_ed_visits_covid",

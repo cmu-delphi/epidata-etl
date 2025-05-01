@@ -1,206 +1,203 @@
+-- Initial Cleanup
+create schema if not exists {{ params.source }};
 SET search_path TO {{ params.source }};
 
-DROP TABLE IF EXISTS nwss_raw_metric;
-DROP TABLE IF EXISTS nwss_current_metric;
-DROP TABLE IF EXISTS nwss_archived_versions_metric;
---DELETE FROM nwss_raw_metric;
+DROP TABLE IF EXISTS nndss_raw;
+DROP TABLE IF EXISTS nndss_current;
+DROP TABLE IF EXISTS nndss_versioned;
 
--- ******* BEGIN TABLE SETUP **********
+-- *** BEGIN CREATE TABLES ***
 
--- CREATE TABLE FOR RAW DATA IF NECESSARY
-CREATE TABLE IF NOT EXISTS nwss_raw_metric (
-    wwtp_jurisdiction varchar(100),
-    wwtp_id varchar(100),
-    reporting_jurisdiction varchar(100), 
-    sample_location varchar(100),
-    sample_location_specify varchar(100),
-    key_plot_id varchar(100),
-    county_names varchar(100),
-    county_fips varchar(200),
-    population_served int,
-    date_start date,
-    date_end date,
-    ptc_15d float,
-    detect_prop_15d float,
-    percentile float,
-    sampling_prior varchar(10),
-    first_sample_date date,
+CREATE TABLE IF NOT EXISTS nndss_raw (
+    -- Reporting Area	Current MMWR Year	MMWR WEEK
+    -- Label	Current week	Current week, flag	Previous 52 week Max	Previous 52 weeks Max, flag	Cumulative YTD
+    -- Current MMWR Year	Cumulative YTD Current MMWR Year, flag	Cumulative YTD Previous MMWR Year
+    -- Cumulative YTD Previous MMWR Year, flag	LOCATION1	LOCATION2	sort_order	geocode
+    reporting_area varchar(100),
+    current_mmwr_year int,
+    mmwr_week int,
+    label varchar(200),
+    current_week int,
+    current_week_flag varchar(10),
+    previous_52_week_max int,
+    previous_52_week_max_flag varchar(10),
+    cumulative_ytd_current_mmwr_year int,
+    cumulative_ytd_current_mmwr_year_flag varchar(10),
+    cumulative_ytd_previous_mmwr_year int,
+    cumulative_ytd_previous_mmwr_year_flag varchar(10),
+    location1 varchar(100),
+    location2 varchar(100),
+    sort_order bigint,
+    geocode text,
 
-    PRIMARY KEY (wwtp_id, key_plot_id, date_start)
+    PRIMARY KEY (reporting_area, current_mmwr_year, mmwr_week, label)
 )
 ;
 
-CREATE TABLE IF NOT EXISTS nwss_current_metric (
-    wwtp_jurisdiction varchar(100),
-    wwtp_id varchar(100), -- *
-    reporting_jurisdiction varchar(100), 
-    sample_location varchar(100),
-    sample_location_specify varchar(100),
-    key_plot_id varchar(100), -- *
-    county_names varchar(100),
-    county_fips varchar(200),
-    population_served int,
-    date_start date, -- *
-    date_end date,
-    ptc_15d float,
-    detect_prop_15d float,
-    percentile float,
-    sampling_prior varchar(10),
-    first_sample_date date,
+CREATE TABLE IF NOT EXISTS nndss_current (
+    reporting_area varchar(100),
+    current_mmwr_year int,
+    mmwr_week int,
+    label varchar(200),
+    current_week int,
+    current_week_flag varchar(10),
+    previous_52_week_max int,
+    previous_52_week_max_flag varchar(10),
+    cumulative_ytd_current_mmwr_year int,
+    cumulative_ytd_current_mmwr_year_flag varchar(10),
+    cumulative_ytd_previous_mmwr_year int,
+    cumulative_ytd_previous_mmwr_year_flag varchar(10),
+    location1 varchar(100),
+    location2 varchar(100),
+    sort_order bigint,
+    geocode text,
 
-    version_timestamp timestamp, -- nomenclature?
-    PRIMARY KEY (wwtp_id, key_plot_id, date_start)
+    PRIMARY KEY (reporting_area, current_mmwr_year, mmwr_week, label)
 )
 ;
 
--- Note that we could introduce actual version numbers here
-CREATE TABLE IF NOT EXISTS nwss_archived_versions_metric (
-    wwtp_jurisdiction varchar(100),
-    wwtp_id varchar(100), -- *
-    reporting_jurisdiction varchar(100), 
-    sample_location varchar(100),
-    sample_location_specify varchar(100),
-    key_plot_id varchar(100), -- *
-    county_names varchar(100),
-    county_fips varchar(200),
-    population_served int,
-    date_start date, -- *
-    date_end date,
-    ptc_15d float,
-    detect_prop_15d float,
-    percentile float,
-    sampling_prior varchar(10),
-    first_sample_date date,
-    
-    /*
-        WRT triggers: 
-            on an insert, a version is *opened*
-            on a delete, the previous version is *closed*
-            on an update, the previous version is *closed* and a new version is *opened*
-    */
-    opening_operation varchar(10), -- Should always be 'Create' or 'Update'
+CREATE TABLE IF NOT EXISTS nndss_versioned (
+    reporting_area varchar(100),
+    current_mmwr_year int,
+    mmwr_week int,
+    label varchar(200),
+    current_week int,
+    current_week_flag varchar(10),
+    previous_52_week_max int,
+    previous_52_week_max_flag varchar(10),
+    cumulative_ytd_current_mmwr_year int,
+    cumulative_ytd_current_mmwr_year_flag varchar(10),
+    cumulative_ytd_previous_mmwr_year int,
+    cumulative_ytd_previous_mmwr_year_flag varchar(10),
+    location1 varchar(100),
+    location2 varchar(100),
+    sort_order bigint,
+    geocode text,
+
+    opening_operation varchar(10), -- Should always be 'Insert' or 'Update'
     closing_operation varchar(10), -- if empty, should be current version; otherwise 'Update' or 'Delete'
-    -- Confusing to keep using version.
-    -- are we using version, 
     opening_timestamp timestamp,
     closing_timestamp timestamp, -- if blank, should be current version
 
-    -- confusing, and do we even need it? Also, could be a computed column.
-    version_timestamp timestamp, -- time of latest update to this entry in the table
-    PRIMARY KEY (wwtp_id, key_plot_id, date_start, opening_timestamp)
+    PRIMARY KEY (reporting_area, current_mmwr_year, mmwr_week, label, opening_timestamp)
 )
 ;
--- ******* END TABLE SETUP **********
 
--- ******* BEGIN TRIGGER SETUP **********
+-- *** END CREATE TABLES ***
 
--- Function for managing inserts on nwss_current_metric, which leads to inserts into nwss_archived_versions_metric
-CREATE OR REPLACE FUNCTION archive_nwss_metric_insert()
+-- *** BEGIN CREATE TRIGGERS ***
+
+-- Function for managing inserts
+CREATE OR REPLACE FUNCTION nndss_versioned_insert()
 RETURNS TRIGGER
 LANGUAGE PLPGSQL
 AS
 $$
-    -- on an insert into nwss_current_metric, we want to insert a new, open record into nwss_archived_versions_metric
     BEGIN
-        INSERT INTO nwss_archived_versions_metric
+
+        INSERT INTO nndss_versioned
         (
-            wwtp_jurisdiction,
-            wwtp_id,
-            reporting_jurisdiction,
-            sample_location,
-            sample_location_specify,
-            key_plot_id,
-            county_names,
-            county_fips,
-            population_served,
-            date_start,
-            date_end,
-            ptc_15d,
-            detect_prop_15d,
-            percentile,
-            sampling_prior,
-            first_sample_date,
+            reporting_area,
+            current_mmwr_year,
+            mmwr_week,
+            label,
+            current_week,
+            current_week_flag,
+            previous_52_week_max,
+            previous_52_week_max_flag,
+            cumulative_ytd_current_mmwr_year,
+            cumulative_ytd_current_mmwr_year_flag,
+            cumulative_ytd_previous_mmwr_year,
+            cumulative_ytd_previous_mmwr_year_flag,
+            location1,
+            location2,
+            sort_order,
+            geocode,
+
             opening_operation,
             closing_operation,
             opening_timestamp,
-            closing_timestamp,
-            version_timestamp
+            closing_timestamp
         )
         VALUES
         (
-            NEW.wwtp_jurisdiction,
-            NEW.wwtp_id,
-            NEW.reporting_jurisdiction,
-            NEW.sample_location,
-            NEW.sample_location_specify,
-            NEW.key_plot_id,
-            NEW.county_names,
-            NEW.county_fips,
-            NEW.population_served,
-            NEW.date_start,
-            NEW.date_end,
-            NEW.ptc_15d,
-            NEW.detect_prop_15d,
-            NEW.percentile,
-            NEW.sampling_prior,
-            NEW.first_sample_date,
+            NEW.reporting_area,
+            NEW.current_mmwr_year,
+            NEW.mmwr_week,
+            NEW.label,
+            NEW.current_week,
+            NEW.current_week_flag,
+            NEW.previous_52_week_max,
+            NEW.previous_52_week_max_flag,
+            NEW.cumulative_ytd_current_mmwr_year,
+            NEW.cumulative_ytd_current_mmwr_year_flag,
+            NEW.cumulative_ytd_previous_mmwr_year,
+            NEW.cumulative_ytd_previous_mmwr_year_flag,
+            NEW.location1,
+            NEW.location2,
+            NEW.sort_order,
+            NEW.geocode,
+
             'INSERT',
             '',
             NOW(),
-            NULL,
-            NOW()
+            NULL
         );
-        
+
         RETURN NEW;
     END;
 $$;
 
--- Trigger on nwss_current_metric, data tracked in nwss_archived_versions_metric
-CREATE TRIGGER nwss_metric_before_insert
+-- Actual trigger for inserts
+CREATE TRIGGER nndss_before_insert
 BEFORE INSERT
-ON nwss_current_metric
+ON nndss_current
 FOR EACH ROW
-EXECUTE FUNCTION archive_nwss_metric_insert();
+EXECUTE FUNCTION nndss_versioned_insert();
 
--- Function for managing deletes on nwss_current_metric, which leads to closing rows in nwss_archived_versions_metric
-CREATE OR REPLACE FUNCTION archive_nwss_metric_delete()
+-- Function for managing deletes
+CREATE OR REPLACE FUNCTION nndss_versioned_delete()
 RETURNS TRIGGER
 LANGUAGE PLPGSQL
 AS
 $$
-    -- On a delete, we want to close matching records in nwss_archived_versions_metric
+    -- On a delete, we want to close matching records in nndss_versioned
     BEGIN
 
-        UPDATE nwss_archived_versions_metric
+        UPDATE
+            nndss_versioned
         SET
             closing_operation = 'DELETE',
-            closing_timestamp = NOW(),
-            version_timestamp = NOW()
+            closing_timestamp = NOW()
         WHERE
-            nwss_archived_versions_metric.wwtp_id = OLD.wwtp_id
-            AND nwss_archived_versions_metric.key_plot_id = OLD.key_plot_id
-            AND nwss_archived_versions_metric.date_start = OLD.date_start
+            nndss_versioned.reporting_area = OLD.reporting_area
+            AND nndss_versioned.current_mmwr_year = OLD.current_mmwr_year
+            AND nndss_versioned.mmwr_week = OLD.mmwr_week
+            AND nndss_versioned.label = OLD.label
+
+            AND nndss_versioned.closing_timestamp = NULL
         ;
-        
+
         RETURN OLD;
     END;
 $$;
 
-CREATE TRIGGER nwss_metric_after_delete
+-- Actual trigger for deletes
+CREATE TRIGGER nndss_after_delete
 AFTER DELETE
-ON nwss_current_metric
+ON nndss_current
 FOR EACH ROW
-EXECUTE FUNCTION archive_nwss_metric_delete();
+EXECUTE FUNCTION nndss_versioned_delete();
 
-/* 
-    Function for managing updates on nwss_current_metric, which leads to two things
+-- Function for managing updates
+
+/*
+    Function for managing updates on nndss_current, which leads to two things
     1. We close off the old version
     2. We insert the new version
-
-    TBD: would it be better to run the delete & insert functions here, instead of having a function which 
-    combines the two?
 */
-CREATE OR REPLACE FUNCTION archive_nwss_metric_update()
+
+CREATE OR REPLACE FUNCTION nndss_versioned_update()
 RETURNS TRIGGER
 LANGUAGE PLPGSQL
 AS
@@ -208,74 +205,79 @@ $$
     BEGIN
 
         -- Close off the old version
-        UPDATE nwss_archived_versions_metric
+        UPDATE nndss_versioned
         SET
             closing_operation = 'UPDATE',
-            closing_timestamp = NOW(),
-            version_timestamp = NOW()
+            closing_timestamp = NOW()
         WHERE
-            nwss_archived_versions_metric.wwtp_id = OLD.wwtp_id
-            AND nwss_archived_versions_metric.key_plot_id = OLD.key_plot_id
-            AND nwss_archived_versions_metric.date_start = OLD.date_start
+            nndss_versioned.reporting_area = NEW.reporting_area
+            AND nndss_versioned.current_mmwr_year = NEW.current_mmwr_year
+            AND nndss_versioned.mmwr_week = NEW.mmwr_week
+            AND nndss_versioned.label = NEW.label
+            AND nndss_versioned.closing_operation = ''
         ;
+        -- reporting_area, current_mmwr_year, mmwr_week, label, opening_timestamp
 
-        -- Insert the new version into nwss_archived_versions_metric
-        INSERT INTO nwss_archived_versions_metric
+        INSERT INTO nndss_versioned
         (
-            wwtp_jurisdiction,
-            wwtp_id,
-            reporting_jurisdiction,
-            sample_location,
-            sample_location_specify,
-            key_plot_id,
-            county_names,
-            county_fips,
-            population_served,
-            date_start,
-            date_end,
-            ptc_15d,
-            detect_prop_15d,
-            percentile,
-            sampling_prior,
-            first_sample_date,
+            reporting_area,
+            current_mmwr_year,
+            mmwr_week,
+            label,
+            current_week,
+            current_week_flag,
+            previous_52_week_max,
+            previous_52_week_max_flag,
+            cumulative_ytd_current_mmwr_year,
+            cumulative_ytd_current_mmwr_year_flag,
+            cumulative_ytd_previous_mmwr_year,
+            cumulative_ytd_previous_mmwr_year_flag,
+            location1,
+            location2,
+            sort_order,
+            geocode,
+
             opening_operation,
             closing_operation,
             opening_timestamp,
-            closing_timestamp,
-            version_timestamp
+            closing_timestamp
         )
         VALUES
         (
-            NEW.wwtp_jurisdiction,
-            NEW.wwtp_id,
-            NEW.reporting_jurisdiction,
-            NEW.sample_location,
-            NEW.sample_location_specify,
-            NEW.key_plot_id,
-            NEW.county_names,
-            NEW.county_fips,
-            NEW.population_served,
-            NEW.date_start,
-            NEW.date_end,
-            NEW.ptc_15d,
-            NEW.detect_prop_15d,
-            NEW.percentile,
-            NEW.sampling_prior,
-            NEW.first_sample_date,
+            NEW.reporting_area,
+            NEW.current_mmwr_year,
+            NEW.mmwr_week,
+            NEW.label,
+            NEW.current_week,
+            NEW.current_week_flag,
+            NEW.previous_52_week_max,
+            NEW.previous_52_week_max_flag,
+            NEW.cumulative_ytd_current_mmwr_year,
+            NEW.cumulative_ytd_current_mmwr_year_flag,
+            NEW.cumulative_ytd_previous_mmwr_year,
+            NEW.cumulative_ytd_previous_mmwr_year_flag,
+            NEW.location1,
+            NEW.location2,
+            NEW.sort_order,
+            NEW.geocode,
+
             'UPDATE',
             '',
             NOW(),
-            NULL,
-            NOW()
+            NULL
         );
-        
+
         RETURN NEW;
+
     END;
 $$;
 
-CREATE TRIGGER nwss_metric_before_update
-BEFORE UPDATE
-ON nwss_current_metric
+-- Actual trigger for managing updates
+
+CREATE TRIGGER nndss_before_update
+AFTER UPDATE
+ON nndss_current
 FOR EACH ROW
-EXECUTE FUNCTION archive_nwss_metric_update();
--- ******* END TRIGGER SETUP **********
+EXECUTE FUNCTION nndss_versioned_update();
+
+-- *** END CREATE TRIGGERS ***

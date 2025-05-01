@@ -19,13 +19,13 @@ SAMPLE_HEAD_OBJECT = {
 
 
 @pytest.mark.parametrize("filepath", SOCRATA_DATA_FILEPATH, ids=lambda filepath: filepath.stem)
-def test_process_data(source_to_column_dict, filepath):
-    column_dict = source_to_column_dict[filepath.stem]
-
+def test_process_data(source_to_column_dicts, filepath):
+    column_dict = source_to_column_dicts[filepath.stem]["column_dict"]
+    rename_dict = source_to_column_dicts[filepath.stem].get("rename_column_dict")
     with open(filepath, "r") as f:
         test_data = json.load(f)
         expected_df = pd.DataFrame(test_data)
-        processed_df = process_data(expected_df, column_dict)
+        processed_df = process_data(expected_df, column_dict, rename_dict)
 
     assert list(processed_df.columns) == list(column_dict.keys())
     # TODO how to assert such that the dataframe can be inserted into postgres

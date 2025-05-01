@@ -319,7 +319,7 @@ There should be unit tests for all custom components: ie) anything in the `dags/
   - [unit tests for operators](tests%2Fcommon%2Ftest_socrata_operator.py)
   - [unit test for helper functions](dags%2Fcommon%2Futils%2Fhelper_functions.py)
 
-There are 2 methods of running: ``pytest --cov --cov-config=.coveragerc tests/common`` and ``astro dev pytest --env .env/.dev.env``
+There are 2 methods of running: `` pytest tests/common --cov=dags --cov-config=pyproject.toml`` and ``astro dev pytest --env .env/.dev.env``
 
 pytest will run faster than the astro command as it does not build a docker image; However, if airflow functionally are needed (variables, connections, etc) the astro command will be able to accomendate to some degree
 

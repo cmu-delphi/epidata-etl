@@ -39,5 +39,6 @@ jobs:
         ruff format --check
     - name: Test with pytest
       run: |
-        pytest --cov --cov-config=.coveragerc tests/common
+         pytest tests/common --cov=dags --cov-config=pyproject.toml
+
 

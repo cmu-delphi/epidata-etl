@@ -24,12 +24,13 @@ class TestSocrataOperator:
         mock_save_raw_data,
         mock_get_data,
         mock_context,
-        source_to_column_dict,
+        source_to_column_dicts,
         filepath,
     ):
         conn_id = "postgres_default"
         source = filepath.stem.split("_page")[0]
-        column_dict = source_to_column_dict[filepath.stem]
+        column_dict = source_to_column_dicts[filepath.stem]["column_dict"]
+        rename_dict = source_to_column_dicts[filepath.stem].get("rename_column_dict")
         chunk_size = 3
         with open(filepath) as f:
             test_data = json.load(f)
@@ -46,6 +47,7 @@ class TestSocrataOperator:
             dataset_id="test",
             socrata_token="test",
             column_dict=column_dict,
+            columns_to_rename=rename_dict,
             chunk_size=chunk_size,
         )
 

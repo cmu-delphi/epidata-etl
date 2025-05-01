@@ -38,16 +38,33 @@ def mock_context():
 
 
 @pytest.fixture
-def source_to_column_dict():
+def source_to_column_dicts():
+    """
+    mapping of source to column dicts.
+    All source has a column dict, but not rename_column_dict
+    ie)
+    {
+        "nssp":{
+            "column_dict": {...},
+            "rename_dict": {...}
+        },
+        ...
+    }
+    """
     source_columns = dict()
     for filepath in SOCRATA_DATA_FILEPATH:
         source = [s for s in INDICATOR_DAGS if s in filepath.stem][0]
-        constant_name = "ALL_COLUMNS_PANDAS"
+        column_dict_name = "ALL_COLUMNS_PANDAS"
+        rename_column_name = "COLUMNS_TO_RENAME"
+        entry_dict = dict()
         if source == "nwss_wastewater":
             dataset = filepath.stem.split(source)[1].split("_")[1].upper()
-            constant_name = f"{dataset}_{constant_name}"
-        column_dict = getattr(importlib.import_module(f"delphi_{source}.utils.constants"), constant_name)
-        source_columns[filepath.stem] = column_dict
+            column_dict_name = f"{dataset}_{column_dict_name}"
+        column_dict = getattr(importlib.import_module(f"delphi_{source}.utils.constants"), column_dict_name)
+        rename_column_dict = getattr(importlib.import_module(f"delphi_{source}.utils.constants"), rename_column_name, None)
+        entry_dict["column_dict"] = column_dict
+        entry_dict["rename_column_dict"] = rename_column_dict
+        source_columns[filepath.stem] = entry_dict
     return source_columns
 
 

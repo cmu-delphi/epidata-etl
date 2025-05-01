@@ -14,7 +14,6 @@ from dotenv import load_dotenv
 from common.notifiers.slack_notifier import SlackNotifier
 from common.operators.socrata_operator import SocrataOperator
 from common.utils.helper_functions import determine_pull_source
-
 from delphi_nwss_wastewater.utils.constants import CONCENTRATION_ALL_COLUMNS, METRIC_ALL_COLUMNS
 
 load_dotenv()

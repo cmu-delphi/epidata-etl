@@ -25,7 +25,10 @@ ALL_COLUMNS = {
     "percent_visits_smoothed_rsv": "float",
 }
 
-ALL_COLUMNS_PANDAS = {key: sql_to_pd_type_dict[value] for key, value in ALL_COLUMNS.items()}
+ALL_COLUMNS_PANDAS = {
+    key: sql_to_pd_type_dict["varchar"] if "varchar" in value else sql_to_pd_type_dict[value]
+    for key, value in ALL_COLUMNS.items()
+}
 
 SIGNALS_MAP = {
     "percent_visits_covid": "pct_ed_visits_covid",

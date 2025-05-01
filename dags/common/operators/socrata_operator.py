@@ -15,7 +15,17 @@ from common.utils.helper_functions import process_data
 class SocrataOperator(BaseOperator):
     @apply_defaults
     def __init__(
-        self, conn_id, schema, table, socrata_token, dataset_id, column_dict=None, chunk_size=100000, *args, **kwargs
+        self,
+        conn_id,
+        schema,
+        table,
+        socrata_token,
+        dataset_id,
+        column_dict=None,
+        columns_to_rename=None,
+        chunk_size=100000,
+        *args,
+        **kwargs,
     ):
         super(SocrataOperator, self).__init__(*args, **kwargs)
         self.conn_id = conn_id
@@ -24,6 +34,7 @@ class SocrataOperator(BaseOperator):
         self.socrata_token = socrata_token
         self.dataset_id = dataset_id
         self.chunk_size = chunk_size
+        self.columns_to_rename = columns_to_rename
         self.column_dict = column_dict
 
     def save_raw_data(self, df, execution_date_str):
@@ -44,7 +55,7 @@ class SocrataOperator(BaseOperator):
         # Write the data to a parquet file
         execution_date_str = context["ds_nodash"]
         self.save_raw_data(df, execution_date_str)
-        processed_df = process_data(df, self.column_dict)
+        processed_df = process_data(df, self.column_dict, self.columns_to_rename)
         rows = processed_df.values.tolist()
         pg_hook = PostgresHook(self.conn_id)
 
