@@ -47,7 +47,7 @@ def nndss():
         task_id="determine_pull_method",
         python_callable=determine_pull_source,
         provide_context=True,
-        op_kwargs={"source": DAG_ID, "bucket_name": "localdev", "key_prefix": f"{DAG_ID}/pull_data"},
+        op_kwargs={"source": DAG_ID, "bucket": "localdev", "key_prefix": f"{DAG_ID}/pull_data"},
     )
 
     pull_from_api = SocrataOperator(
