@@ -2,7 +2,7 @@
 
 from common.utils.constants import sql_to_pd_type_dict
 
-ALL_COLUMNS = {
+ALL_SOCRATA_COLUMNS = {
     "week_end": "date",
     "geography": "varchar(54)",
     "county": "varchar(54)",
@@ -25,9 +25,9 @@ ALL_COLUMNS = {
     "percent_visits_smoothed_rsv": "float",
 }
 
-ALL_COLUMNS_PANDAS = {
+ALL_SOCRATA_COLUMNS_PANDAS = {
     key: sql_to_pd_type_dict["varchar"] if "varchar" in value else sql_to_pd_type_dict[value]
-    for key, value in ALL_COLUMNS.items()
+    for key, value in ALL_SOCRATA_COLUMNS.items()
 }
 
 SIGNALS_MAP = {

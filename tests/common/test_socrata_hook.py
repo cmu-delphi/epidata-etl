@@ -17,6 +17,6 @@ def test_socrata_hook(filepath):
         # Mock Socrata client and its get method
         mock_get.side_effect = [test_data, []]
         hook = socrata_hook.SocrataHook("test")
-        df = hook.get_data("test_id")
+        records = hook.get_data("test_id")
 
-        assert pd.DataFrame(test_data).equals(df)
+        assert test_data == records

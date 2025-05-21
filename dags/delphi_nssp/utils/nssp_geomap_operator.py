@@ -10,7 +10,7 @@ from airflow.utils.decorators import apply_defaults
 from psycopg2.extras import execute_values
 
 from common.utils.geomap import GeoMapper
-from delphi_nssp.utils.constants import ALL_COLUMNS_PANDAS
+from delphi_nssp.utils.constants import ALL_SOCRATA_COLUMNS_PANDAS
 
 
 class NSSPGeoMapOperator(BaseOperator):
@@ -46,7 +46,7 @@ class NSSPGeoMapOperator(BaseOperator):
         filter_sql = self.build_filter_query(context)
         results = pg_hook.get_records(filter_sql)
         filtered_df = pd.DataFrame(results, columns=self.source_columns)
-        filtered_df = filtered_df.astype(ALL_COLUMNS_PANDAS)
+        filtered_df = filtered_df.astype(ALL_SOCRATA_COLUMNS_PANDAS)
         self.log.info(f"filtered df: {len(filtered_df)}")
         if not filtered_df.empty:
             geomapped_df = self.geomap(filtered_df)

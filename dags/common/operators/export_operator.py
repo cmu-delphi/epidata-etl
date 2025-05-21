@@ -43,8 +43,7 @@ class ExportOperator(BaseOperator):
                 ref_date_epiweek = Week.fromdate(ref_date)
                 params["export_dir"] = f"{self.export_path}/weekly_{ref_date_epiweek}_{self.partial_file_name}.csv"
             else:
-                ref_date = ref_date.strftime("%Y-%m-%d")
-                params["export_dir"] = f"{self.export_path}/{ref_date.replace('-', '')}_{self.partial_file_name}.csv"
+                params["export_dir"] = f"{self.export_path}/{ref_date.strftime('%Y%m%d')}_{self.partial_file_name}.csv"
             params["reference_date"] = ref_date
 
             with open(self.sql) as f:

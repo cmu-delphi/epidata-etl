@@ -54,16 +54,13 @@ def source_to_column_dicts():
     source_columns = dict()
     for filepath in SOCRATA_DATA_FILEPATH:
         source = [s for s in INDICATOR_DAGS if s in filepath.stem][0]
-        column_dict_name = "ALL_COLUMNS_PANDAS"
-        rename_column_name = "COLUMNS_TO_RENAME"
+        column_dict_name = "ALL_SOCRATA_COLUMNS"
         entry_dict = dict()
         if source == "nwss_wastewater":
             dataset = filepath.stem.split(source)[1].split("_")[1].upper()
             column_dict_name = f"{dataset}_{column_dict_name}"
         column_dict = getattr(importlib.import_module(f"delphi_{source}.utils.constants"), column_dict_name)
-        rename_column_dict = getattr(importlib.import_module(f"delphi_{source}.utils.constants"), rename_column_name, None)
         entry_dict["column_dict"] = column_dict
-        entry_dict["rename_column_dict"] = rename_column_dict
         source_columns[filepath.stem] = entry_dict
     return source_columns
 

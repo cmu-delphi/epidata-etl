@@ -1,5 +1,6 @@
 """indicator pipeline for nssp"""
 
+import json
 import os
 from datetime import datetime, timedelta
 
@@ -14,8 +15,9 @@ from dotenv import load_dotenv
 from common.notifiers.slack_notifier import SlackNotifier
 from common.operators.export_operator import ExportOperator
 from common.operators.socrata_operator import SocrataOperator
-from common.utils.helper_functions import determine_pull_source, process_data
-from delphi_nssp.utils.constants import ALL_COLUMNS, ALL_COLUMNS_PANDAS, SIGNALS_MAP
+from common.utils.helper_functions import determine_pull_source, parse_data
+
+from delphi_nssp.utils.constants import ALL_SOCRATA_COLUMNS, SIGNALS_MAP
 from delphi_nssp.utils.nssp_geomap_operator import NSSPGeoMapOperator
 
 load_dotenv()
@@ -45,7 +47,7 @@ def nssp():
         task_id="create_nssp_table",
         conn_id="postgres_default",
         sql="create_source_tables.sql",
-        params={"table_name": "pull_data", "columns": ALL_COLUMNS, "source": DAG_ID},
+        params={"table_name": "pull_data", "columns": ALL_SOCRATA_COLUMNS, "source": DAG_ID},
     )
 
     determine_pull_method = BranchPythonOperator(
@@ -59,23 +61,25 @@ def nssp():
     )
 
     pull_nssp_from_api = SocrataOperator(
-        task_id="pull_nssp_from_api",
-        conn_id="postgres_default",
+        task_id=f"pull_{DAG_ID}_from_api",
+        db_conn_id="postgres_default",
+        aws_conn_id="aws_default",
         schema=DAG_ID,
         table="pull_data",
         socrata_token=params["socrata_token"],
         dataset_id=params["dataset_id"],
+        column_dict=ALL_SOCRATA_COLUMNS,
     )
 
     pull_nssp_from_file = S3ToSqlOperator(
         task_id=f"pull_{DAG_ID}_from_file",
         s3_bucket="localdev",
         table=f"{DAG_ID}.pull_data_{'{{ ds_nodash }}'}",
-        s3_key=f"{DAG_ID}/pull_data_{'{{ ds_nodash }}'}.parquet",
-        column_list=list(ALL_COLUMNS.keys()),
+        s3_key=f"{DAG_ID}/pull_data_{'{{ ds_nodash }}'}.json.gz",
+        column_list=list(ALL_SOCRATA_COLUMNS.keys()),
         sql_conn_id="postgres_default",
         aws_conn_id="aws_default",
-        parser=lambda filepath: process_data(pd.read_parquet(filepath), ALL_COLUMNS_PANDAS).values.tolist(),
+        parser=lambda filepath: parse_data(filepath, ALL_SOCRATA_COLUMNS),
     )
 
     for geo_res in params.get("geos"):
@@ -85,7 +89,7 @@ def nssp():
             geo_res=geo_res,
             source_table_name="nssp.pull_data",
             geo_columns=["geography", "fips", "county"],
-            source_columns=list(ALL_COLUMNS.keys()),
+            source_columns=list(ALL_SOCRATA_COLUMNS.keys()),
             signal_columns=list(SIGNALS_MAP.keys()),
             ddl_sql="create_geomapped_tables.sql",
             trigger_rule="one_success",
@@ -101,9 +105,10 @@ def nssp():
                 conn_id="postgres_default",
                 sql=f"{BASE_SQL_PATH}/common/export_signal.sql",
                 signal_col=column,
-                partial_file_name=f"{geo_res}_{signal_name}.csv",
+                partial_file_name=f"{geo_res}_{signal_name}",
                 source_table_name=f"nssp.{geo_res}",
                 export_path=params["export_path"],
+                date_type="week",
             )
             geo_chunk >> export_signal
 

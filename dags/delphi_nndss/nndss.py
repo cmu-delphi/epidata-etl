@@ -13,8 +13,10 @@ from dotenv import load_dotenv
 
 from common.notifiers.slack_notifier import SlackNotifier
 from common.operators.socrata_operator import SocrataOperator
-from common.utils.helper_functions import determine_pull_source, process_data
-from delphi_nndss.utils.constants import ALL_COLUMNS, ALL_COLUMNS_PANDAS, COLUMNS_TO_RENAME
+from common.utils.helper_functions import determine_pull_source, parse_data
+
+from delphi_nndss.utils.constants import ALL_SQL_COLUMNS, ALL_SOCRATA_COLUMNS
+
 
 load_dotenv()
 
@@ -40,7 +42,7 @@ def nndss():
         task_id="create_source_table",
         conn_id="postgres_default",
         sql="create_source_tables.sql",
-        params={"table_name": "pull_data", "columns": ALL_COLUMNS, "source": DAG_ID},
+        params={"table_name": "pull_data", "columns": ALL_SOCRATA_COLUMNS, "source": DAG_ID},
     )
 
     determine_pull_method = BranchPythonOperator(
@@ -52,26 +54,26 @@ def nndss():
 
     pull_from_api = SocrataOperator(
         task_id=f"pull_{DAG_ID}_from_api",
-        conn_id="postgres_default",
+        db_conn_id="postgres_default",
+        aws_conn_id="aws_default",
         schema=DAG_ID,
         table="pull_data",
         dataset_id=params["dataset_id"],
         socrata_token=params["socrata_token"],
-        column_dict=ALL_COLUMNS_PANDAS,
+        column_dict=ALL_SOCRATA_COLUMNS,
     )
 
     pull_from_file = S3ToSqlOperator(
         task_id=f"pull_{DAG_ID}_from_file",
         s3_bucket="localdev",
         table=f"{DAG_ID}.pull_data_{'{{ ds_nodash }}'}",
-        s3_key=f"{DAG_ID}/pull_data_{'{{ ds_nodash }}'}.parquet",
-        column_list=list(ALL_COLUMNS.keys()),
+        s3_key=f"{DAG_ID}/pull_data_{'{{ ds_nodash }}'}.json.gz",
+        column_list=list(ALL_SOCRATA_COLUMNS.keys()),
         sql_conn_id="postgres_default",
         aws_conn_id="aws_default",
-        parser=lambda filepath: process_data(
-            pd.read_parquet(filepath), ALL_COLUMNS_PANDAS, COLUMNS_TO_RENAME
-        ).values.tolist(),
+        parser=lambda filepath: parse_data(filepath, ALL_SOCRATA_COLUMNS),
     )
+
     nndss_sql_pipeline = SQLExecuteQueryOperator(
         task_id="nndss_sql_pipeline",
         conn_id="postgres_default",
@@ -79,6 +81,7 @@ def nndss():
         trigger_rule="one_success",
         params={"source": DAG_ID},
     )
+
     create_source_table >> determine_pull_method >> [pull_from_api, pull_from_file]
 
     [pull_from_api, pull_from_file] >> nndss_sql_pipeline

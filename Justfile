@@ -103,6 +103,16 @@ stop-registry:
 kill-registry:
     docker rm -f registry
 
+
+# tests
+# pytest:
+pytest:
+    pytest tests/common --cov=dags --cov-config=pyproject.toml
+
+#astro pytest:
+astro-pytest:
+    astro dev pytest --env .env/.dev.env
+
 #
 # env
 #

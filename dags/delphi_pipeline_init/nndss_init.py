@@ -13,7 +13,7 @@ load_dotenv()
 AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
 sql_path = f"{AIRFLOW_HOME}/include/sql/nndss/"
 params = Variable.get("delphi_nndss", deserialize_json=True)
-ALL_COLUMNS = []
+ALL_SOCRATA_COLUMNS = []
 
 
 @dag(

@@ -19,5 +19,4 @@ class SocrataHook(BaseHook):
                 break  # exit the loop if no more results
             results.extend(page)
             offset += limit
-        df = pd.DataFrame.from_records(results)
-        return df
+        return results

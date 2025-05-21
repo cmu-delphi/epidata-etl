@@ -5,7 +5,7 @@ from unittest import mock
 import pandas as pd
 import pytest
 from airflow.models import DagRun
-from dags.common.utils.helper_functions import determine_pull_source, process_data
+from dags.common.utils.helper_functions import determine_pull_source, parse_data, compress, decompress, get_safe_value
 
 from ..conftest import SOCRATA_DATA_FILEPATH
 
@@ -16,20 +16,6 @@ SAMPLE_HEAD_OBJECT = {
     "ETag": '"6805f2cfc46c0f04559748bb039d69ae"',
     "LastModified": datetime(2016, 12, 15),
 }
-
-
-@pytest.mark.parametrize("filepath", SOCRATA_DATA_FILEPATH, ids=lambda filepath: filepath.stem)
-def test_process_data(source_to_column_dicts, filepath):
-    column_dict = source_to_column_dicts[filepath.stem]["column_dict"]
-    rename_dict = source_to_column_dicts[filepath.stem].get("rename_column_dict")
-    with open(filepath, "r") as f:
-        test_data = json.load(f)
-        expected_df = pd.DataFrame(test_data)
-        processed_df = process_data(expected_df, column_dict, rename_dict)
-
-    assert list(processed_df.columns) == list(column_dict.keys())
-    # TODO how to assert such that the dataframe can be inserted into postgres
-
 
 @pytest.mark.parametrize("run_type", ["backfill", "scheduled", "manual"])
 @pytest.mark.parametrize("response", [SAMPLE_HEAD_OBJECT, dict()])
@@ -50,7 +36,7 @@ def test_determine_pull_source_with_file(mock_head_object, mock_context, run_typ
         assert task_id is None if run_type == "backfill" else f"pull_{source}_from_api"
 
     mock_head_object.assert_called_once_with(
-        key=f"{key_prefix}_{mock_context['ds_nodash']}.parquet", bucket_name=bucket
+        key=f"{key_prefix}_{mock_context['ds_nodash']}.json.gz", bucket_name=bucket
     )
 
 
@@ -72,3 +58,54 @@ def test_determine_pull_source_failed(mock_s3_hook, mock_context, run_type):
         assert mock_s3_hook.head_object.assert_called_with(
             key=f"{key_prefix}_{mock_context['ds_nodash']}.parquet", bucket_name=bucket
         )
+
+@pytest.mark.parametrize("filepath", SOCRATA_DATA_FILEPATH, ids=lambda filepath: filepath.stem.split("_page")[0])
+def test_compress_decompress_round_trip(filepath):
+    """
+    Test that compress results can be decompressed back to the original data.
+    And that compressed data is smaller than the original serialized data.
+    """
+
+    with open(filepath) as f:
+            original_data = json.load(f)
+
+    compressed_data = compress(original_data)
+    decompressed_data = decompress(compressed_data)
+    assert decompressed_data == original_data
+
+    serialized_data = json.dumps(original_data, default=str).encode("utf-8")
+    assert len(compressed_data) < len(serialized_data)
+
+@pytest.mark.parametrize(
+    "dictionary, key, expected",
+    [
+        # key exists with a valid value
+        ({"geography": "United States", "county": "All"}, "geography", "United States"),
+        ({"geography": "United States", "county": "All"}, "county", "All"),
+
+        # key does not exist
+        ({"geography": "United States", "county": "All"}, "percent_visits_combined", None),
+
+        # key exists and value is None
+        ({"geography": "United States", "county": None}, "county", None),
+
+        # key exists and value is an empty string
+        ({"geography": ""}, "geography", None),
+
+        # key exists and value is an object
+        (
+            {
+                "sort_order": "20220100507",
+                "geocode": {
+                    "type": "Point",
+                    "coordinates": [
+                        -85.730977,
+                        44.874798
+                    ]
+                }
+            }, "geocode", "{'type': 'Point', 'coordinates': [-85.730977, 44.874798]}"),
+
+    ],
+)
+def test_get_safe_value(dictionary, key, expected):
+    assert get_safe_value(dictionary, key) == expected

@@ -7,17 +7,17 @@ from airflow.decorators import dag
 from airflow.models import Variable
 from airflow.operators.empty import EmptyOperator
 from airflow.operators.python import BranchPythonOperator
-from airflow.providers.amazon.aws.hooks.s3 import S3Hook
+from airflow.providers.amazon.aws.transfers.s3_to_sql import S3ToSqlOperator
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from dotenv import load_dotenv
 
 from common.notifiers.slack_notifier import SlackNotifier
-from common.operators.stash_pull_operator import StashPullOperator
+from common.utils.helper_functions import determine_pull_source, parse_data
 
 load_dotenv()
 
 AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
-sql_path = f"{AIRFLOW_HOME}/include/sql/source/"
+BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
 
 params = Variable.set({
     "delphi_source": {
@@ -29,63 +29,40 @@ params = Variable.set({
     }
 })
 params_get = Variable.get("delphi_source", deserialize_json=True)
-ALL_COLUMNS = []
-
-
-def check_run_type(key, bucket, **context):
-    """Checks if the current DAG run is a backfill or not.
-    Handle pull data accordingly.
-    """
-    # Access the current DAG run and its run type
-    dag_run = context["dag_run"]
-
-    # Check the run type (manual, backfill, or scheduled)
-    run_type = dag_run.run_type
-
-    # Check if the key is in S3
-    s3_hook = S3Hook(aws_conn_id="aws_default")
-    try:
-        good_key = s3_hook.head_object(key=key, bucket_name=bucket)
-    except Exception:
-        good_key = False
-
-    if run_type == "backfill":
-        # Pull from file if possible, else stop backfill for that nwss type
-        return "pull_nssp_data_from_file" if good_key else None
-    else:
-        # Pull from file if possible, else pull from API
-        return "pull_nssp_data_from_file" if good_key else "pull_nssp_data_from_api"
+ALL_SOURCE_COLUMNS = []
+DAG_ID = "source"
 
 
 @dag(
-    dag_id="sample_dag",
+    dag_id=DAG_ID,
     schedule_interval=params["schedule_interval"],
     start_date=datetime.strptime(params["start_date"], "%Y-%m-%d"),
     catchup=False,
     tags=["indicator"],
     dagrun_timeout=timedelta(minutes=120),
-    template_searchpath=sql_path,
     on_success_callback=SlackNotifier("on_success_callback"),
     on_failure_callback=SlackNotifier("on_failure_callback"),
+    template_searchpath=[f"{BASE_SQL_PATH}/nssp", f"{BASE_SQL_PATH}/common"],
 )
-def sample_dag():
+def source():
     create_source_table = SQLExecuteQueryOperator(
-        task_id="create_source_table",
+        task_id=f"create_{DAG_ID}_table",
         conn_id="postgres_default",
         sql="create_source_tables.sql",
         params={
             "table_name": "source.pull_data",
-            "columns": ALL_COLUMNS,
-            "source": "source",
+            "columns": ALL_SOURCE_COLUMNS,
+            "source": DAG_ID,
         },
     )
 
     determine_pull_method = BranchPythonOperator(
         task_id="determine_pull_method",
-        python_callable=check_run_type,
+        python_callable=determine_pull_source,
         op_kwargs={
+            "source": DAG_ID,
             "bucket": "localdev",
-            "key": f"nssp/pull_data_{params['start_date']}.parquet",
+            "key_prefix": f"{DAG_ID}/pull_data",
         },
     )
 
@@ -100,16 +77,21 @@ def sample_dag():
         table_name="source.pull_data",
     )
 
-    pull_nssp_data_from_file = StashPullOperator(
-        task_id="pull_source_data_from_file",
-        conn_id="postgres_default",
-        table_name="source.pull_data",
+    pull_data_from_file = S3ToSqlOperator(
+        task_id=f"pull_{DAG_ID}_from_file",
+        s3_bucket="localdev",
+        table=f"{DAG_ID}.pull_data_{'{{ ds_nodash }}'}",
+        s3_key=f"{DAG_ID}/pull_data_{'{{ ds_nodash }}'}.json.gz",
+        column_list=list(ALL_SOURCE_COLUMNS.keys()),
+        sql_conn_id="postgres_default",
+        aws_conn_id="aws_default",
+        parser=lambda filepath: parse_data(filepath, ALL_SOURCE_COLUMNS),
     )
 
     (create_source_table >> determine_pull_method >> [pull_data_from_source, pull_data_from_file])
 
 
-sample_dag()
+source()
 
 if __name__ == "__main__":
-    sample_dag().test()
+    source().test()

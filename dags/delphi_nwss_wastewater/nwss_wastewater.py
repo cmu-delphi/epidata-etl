@@ -13,8 +13,9 @@ from dotenv import load_dotenv
 
 from common.notifiers.slack_notifier import SlackNotifier
 from common.operators.socrata_operator import SocrataOperator
-from common.utils.helper_functions import determine_pull_source
-from delphi_nwss_wastewater.utils.constants import CONCENTRATION_ALL_COLUMNS, METRIC_ALL_COLUMNS
+from common.utils.helper_functions import determine_pull_source, parse_data
+
+from delphi_nwss_wastewater.utils.constants import CONCENTRATION_ALL_SOCRATA_COLUMNS, METRIC_ALL_SOCRATA_COLUMNS
 
 load_dotenv()
 
@@ -55,54 +56,62 @@ def nwss_wastewater():
         task_id="create_concentration_table",
         conn_id="postgres_default",
         sql="create_source_tables.sql",
-        params={"table_name": "concentration", "columns": CONCENTRATION_ALL_COLUMNS, "source": "nwss_wastewater"},
+        params={
+            "table_name": "concentration",
+            "columns": CONCENTRATION_ALL_SOCRATA_COLUMNS,
+            "source": "nwss_wastewater",
+        },
     )
 
     create_metric_table = SQLExecuteQueryOperator(
         task_id="create_metric_table",
         conn_id="postgres_default",
         sql="create_source_tables.sql",
-        params={"table_name": "metric", "columns": METRIC_ALL_COLUMNS, "source": "nwss_wastewater"},
+        params={"table_name": "metric", "columns": METRIC_ALL_SOCRATA_COLUMNS, "source": "nwss_wastewater"},
     )
 
     pull_metric_from_api = SocrataOperator(
         task_id="pull_metric_from_api",
-        conn_id="postgres_default",
+        db_conn_id="postgres_default",
+        aws_conn_id="aws_default",
         schema=DAG_ID,
         table="metric",
         dataset_id=params["dataset_id"]["metric"],
         socrata_token=params["socrata_token"],
+        column_dict=METRIC_ALL_SOCRATA_COLUMNS,
     )
 
     pull_concentration_from_api = SocrataOperator(
         task_id="pull_concentration_from_api",
-        conn_id="postgres_default",
+        db_conn_id="postgres_default",
+        aws_conn_id="aws_default",
         schema=DAG_ID,
         table="concentration",
         socrata_token=params["socrata_token"],
         dataset_id=params["dataset_id"]["concentration"],
+        column_dict=CONCENTRATION_ALL_SOCRATA_COLUMNS,
     )
 
     pull_metric_from_file = S3ToSqlOperator(
         task_id="pull_metric_from_file",
         s3_bucket="localdev",
         table=f"{DAG_ID}.metric_{'{{ ds_nodash }}'}",
-        s3_key=f"{DAG_ID}/metric_{'{{ ds_nodash }}'}.parquet",
-        column_list=list(METRIC_ALL_COLUMNS.keys()),
+        s3_key=f"{DAG_ID}/metric_{'{{ ds_nodash }}'}.json.gz",
+        column_list=list(METRIC_ALL_SOCRATA_COLUMNS.keys()),
         sql_conn_id="postgres_default",
         aws_conn_id="aws_default",
-        parser=lambda filepath: pd.read_parquet(filepath).values.tolist(),
+        parser=lambda filepath: parse_data(filepath, METRIC_ALL_SOCRATA_COLUMNS),
     )
 
     pull_concentration_from_file = S3ToSqlOperator(
         task_id="pull_concentration_from_file",
         s3_bucket="localdev",
         table=f"{DAG_ID}.concentration_{'{{ ds_nodash }}'}",
-        s3_key=f"{DAG_ID}/concentration_{'{{ ds_nodash }}'}.parquet",
-        column_list=list(CONCENTRATION_ALL_COLUMNS.keys()),
+        s3_key=f"{DAG_ID}/concentration_{'{{ ds_nodash }}'}.json.gz",
+        column_list=list(CONCENTRATION_ALL_SOCRATA_COLUMNS.keys()),
         sql_conn_id="postgres_default",
         aws_conn_id="aws_default",
-        parser=lambda filepath: pd.read_parquet(filepath).values.tolist(),
+        parser=lambda filepath: parse_data(filepath, CONCENTRATION_ALL_SOCRATA_COLUMNS),
     )
 
     nwss_sql_metric_pipeline = SQLExecuteQueryOperator(
