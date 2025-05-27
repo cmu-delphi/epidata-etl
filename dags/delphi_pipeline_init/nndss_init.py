@@ -23,6 +23,7 @@ ALL_SOCRATA_COLUMNS = []
     tags=["dev_env_init"],
     dagrun_timeout=timedelta(minutes=120),
     template_searchpath=sql_path,
+    catchup=False,
 )
 def nndss_init():
     init_nndss_sql_pipeline = SQLExecuteQueryOperator(
