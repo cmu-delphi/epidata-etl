@@ -96,6 +96,8 @@ x-airflow-common:
     # If you want to use it, outcomment it and replace airflow.cfg with the name of your config file
     # AIRFLOW_CONFIG: '/opt/airflow/config/airflow.cfg'
     AIRFLOW__LOGGING__LOGGING_LEVEL: DEBUG
+    AIRFLOW__MEMRAY__BASE_FOLDER: ${AIRFLOW__MEMRAY__BASE_FOLDER:-}
+    AIRFLOW__MEMRAY__TASKS: ${AIRFLOW__MEMRAY__TASKS:-}
   volumes:
     - ${AIRFLOW_PROJ_DIR:-.}/dags:/opt/airflow/dags
     - ${AIRFLOW_PROJ_DIR:-.}/logs:/opt/airflow/logs
@@ -126,6 +128,14 @@ services:
     volumes:
       - postgres-db-volume:/var/lib/postgresql/data
       - ${AIRFLOW_PROJ_DIR:-.}/stash:/opt/airflow/stash
+    command:
+      - bash
+      - -c
+      - |
+        # Add postgres to the root group to allow it write access to the mounted volumes.
+        # See airflow-init section for more details.
+        usermod -a -G 0 postgres &&
+        exec docker-entrypoint.sh postgres
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "airflow"]
       interval: 10s
@@ -278,8 +288,11 @@ services:
           echo "   https://airflow.apache.org/docs/apache-airflow/stable/howto/docker-compose/index.html#before-you-begin"
           echo
         fi
+        # Any mounted directories must have gid 0 (root) and group write access.
+        # https://airflow.apache.org/docs/docker-stack/entrypoint.html#arbitrary-docker-user
         mkdir -p /sources/logs /sources/dags /sources/stash
-        chown -R "${AIRFLOW_UID}:0" /sources/{logs,dags,stash}
+        chown -R :0 /sources/{logs,dags,stash}
+        chmod -R g+w /sources/{logs,dags,stash}
         exec /entrypoint airflow version
     # yamllint enable rule:line-length
     environment:

@@ -41,10 +41,14 @@ stop-airflow-all: stop-registry
 kill-airflow-all: kill-registry
     docker compose -f {{dcf}} down
 
+# Remove Airflow stack, remove the local registry, remove all volumes, and remove all images.
+kill-airflow-all-nuclear: kill-registry
+    docker compose -f {{dcf}} down --volumes --remove-orphans --rmi all
+
 # Rebuild Airflow stack
 respawn-airflow-all: kill-airflow-all start-airflow-all
 
-# 
+#
 # Astronomer controls
 #
 # Start up Astronomer stack with local registry running.
@@ -103,26 +107,30 @@ stop-registry:
 kill-registry:
     docker rm -f registry
 
-
-# tests
-# pytest:
+#
+# Testing
+#
+# Run tests with host machine's pytest.
 pytest:
     pytest tests/common --cov=dags --cov-config=pyproject.toml
 
-#astro pytest:
+# Run pytest with Astronomer.
 astro-pytest:
     astro dev pytest --env .env/.dev.env
 
 #
-# env
+# Environment variables
 #
-# Create .env/.dev.env unless it already exists.
-# We need this as a minimum to start up Airflow or Astronomer.
+# Setup .env/.dev.env with decent development defaults, if it doesn't already exist.
 touch-env:
     #!/usr/bin/env bash
-    if [ ! -f .env/.dev.env ]; then
+    if [ ! -f {{env_dir}}/{{env_file}} ]; then
         mkdir {{env_dir}}
         touch {{env_dir}}/{{env_file}}
+        echo "AWS_ENDPOINT_URL=http://airflow-demo-minio-1:9000" >> {{env_dir}}/{{env_file}}
+        echo "AWS_ACCESS_KEY_ID=localdev" >> {{env_dir}}/{{env_file}}
+        echo "AWS_SECRET_ACCESS_KEY=localdev4321!" >> {{env_dir}}/{{env_file}}
+        echo "AWS_S3_BUCKET=localdev" >> {{env_dir}}/{{env_file}}
         echo "{{env_dir}}/{{env_file}} created."
     else
         echo "{{env_dir}}/{{env_file}} already exists."
