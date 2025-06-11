@@ -42,9 +42,9 @@ def test_determine_pull_source_with_file(mock_head_object, mock_context, run_typ
 
 @pytest.mark.parametrize("run_type", ["backfill", "scheduled", "manual"])
 @mock.patch("airflow.providers.amazon.aws.hooks.s3.S3Hook.head_object")
-def test_determine_pull_source_failed(mock_s3_hook, mock_context, run_type):
+def test_determine_pull_source_failed(mock_s3_conn, mock_context, run_type):
     with pytest.raises(Exception):
-        mock_s3_hook.head_object.return_value = {}
+        mock_s3_conn.head_object.return_value = {}
 
         mock_context["dag_run"] = DagRun(run_type=run_type)
 
@@ -55,7 +55,7 @@ def test_determine_pull_source_failed(mock_s3_hook, mock_context, run_type):
 
         assert task_id is None if run_type == "backfill" else f"pull_{source}_from_api"
 
-        assert mock_s3_hook.head_object.assert_called_with(
+        assert mock_s3_conn.head_object.assert_called_with(
             key=f"{key_prefix}_{mock_context['ds_nodash']}.parquet", bucket_name=bucket
         )
 

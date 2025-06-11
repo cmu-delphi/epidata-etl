@@ -1,20 +1,20 @@
 """hook for socrata api"""
 
-import pandas as pd
-from airflow.hooks.base import BaseHook
-from sodapy import Socrata
+from airflow.providers.http.hooks.http import HttpHook
 
 
-class SocrataHook(BaseHook):
-    def __init__(self, socrata_token):
-        self.socrata_token = socrata_token
+class SocrataHook(HttpHook):
+    def __init__(self, dataset_id, http_conn_id="socrata_conn_id", *args, **kwargs):
+        super().__init__(http_conn_id=http_conn_id, *args, **kwargs)
+        self.dataset_id = dataset_id
+        self.method = "GET"
 
-    def get_data(self, dataset_id, limit=50000):
-        client = Socrata("data.cdc.gov", self.socrata_token)
+    def get_data(self, limit=50000):
         results = []
         offset = 0
         while True:
-            page = client.get(dataset_id, limit=limit, offset=offset)
+            response = self.run(endpoint=f"/resource/{self.dataset_id}.json?$limit={limit}&$offset={offset}")
+            page = response.json()
             if not page:
                 break  # exit the loop if no more results
             results.extend(page)

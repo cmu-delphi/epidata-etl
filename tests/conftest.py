@@ -66,7 +66,7 @@ def source_to_column_dicts():
 
 
 @pytest.fixture
-def mock_s3_hook(mocker):
+def mock_s3_conn(mocker):
     mock_connection = Connection(
         conn_type="aws",
         login="user",
@@ -74,3 +74,13 @@ def mock_s3_hook(mocker):
     )
     mock_connection_uri = mock_connection.get_uri()
     mocker.patch.dict(os.environ, {"AIRFLOW_CONN_AWS_DEFAULT": mock_connection_uri})
+
+@pytest.fixture
+def mock_socrata_conn(mocker):
+    mock_connection = Connection(
+        conn_type="http",
+        login="user",
+        host="localhost",
+    )
+    mock_connection_uri = mock_connection.get_uri()
+    mocker.patch.dict(os.environ, {"AIRFLOW_CONN_SOCRATA_CONN_ID": mock_connection_uri})

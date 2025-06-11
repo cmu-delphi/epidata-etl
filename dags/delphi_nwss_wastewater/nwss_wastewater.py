@@ -77,7 +77,6 @@ def nwss_wastewater():
         schema=DAG_ID,
         table="metric",
         dataset_id=params["dataset_id"]["metric"],
-        socrata_token=params["socrata_token"],
         column_dict=METRIC_ALL_SOCRATA_COLUMNS,
     )
 
@@ -87,7 +86,6 @@ def nwss_wastewater():
         aws_conn_id="aws_default",
         schema=DAG_ID,
         table="concentration",
-        socrata_token=params["socrata_token"],
         dataset_id=params["dataset_id"]["concentration"],
         column_dict=CONCENTRATION_ALL_SOCRATA_COLUMNS,
     )

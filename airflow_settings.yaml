@@ -22,6 +22,10 @@ airflow:
         {
           "endpoint_url": "http://minio:9000"
         }
+    - conn_id: socrata_conn_id
+      conn_type: http
+      conn_host: data.cdc.gov
+      conn_password: # Add your Socrata token here when rate limit exceeded
   pools:
     - pool_name:
       pool_slot:
@@ -44,7 +48,6 @@ airflow:
               "county"
           ],
           "schedule_interval": null,
-          "socrata_token": "",
           "start_date": "2020-02-01"
         }
     - variable_name: delphi_nssp
@@ -83,7 +86,6 @@ airflow:
             "percent_visits_smoothed_covid": "smoothed_pct_ed_visits_covid",
             "percent_visits_smoothed_rsv": "smoothed_pct_ed_visits_rsv"
           },
-          "socrata_token": "",
           "start_date": "2020-02-01"
         }
     - variable_name: delphi_nndss
@@ -97,6 +99,5 @@ airflow:
               "hhs"
           ],
           "schedule_interval": null,
-          "socrata_token": "",
           "start_date": "2020-02-01"
         }

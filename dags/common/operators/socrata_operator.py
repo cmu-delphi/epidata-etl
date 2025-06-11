@@ -1,7 +1,5 @@
 """operator for pulling socrata data and stashing into s3"""
 
-import io
-import json
 import os
 
 from airflow.models import BaseOperator
@@ -21,7 +19,6 @@ class SocrataOperator(BaseOperator):
         aws_conn_id,
         schema,
         table,
-        socrata_token,
         dataset_id,
         column_dict,
         columns_to_rename=None,
@@ -34,7 +31,6 @@ class SocrataOperator(BaseOperator):
         self.aws_conn_id = aws_conn_id
         self.schema = schema
         self.table = table
-        self.socrata_token = socrata_token
         self.dataset_id = dataset_id
         self.chunk_size = chunk_size
         self.columns_to_rename = columns_to_rename
@@ -60,9 +56,13 @@ class SocrataOperator(BaseOperator):
     def execute(self, context):
         # Pull data from Socrata API into list of dicts data,
         # each dict is a row, each key - value pair is column name - value
-        hook = SocrataHook(socrata_token=self.socrata_token)
-        data = hook.get_data(dataset_id=self.dataset_id)
+        hook = SocrataHook(dataset_id=self.dataset_id)
+        data = hook.get_data()
 
+        if len(data) == 0:
+            self.log.info("No data to save")
+            return
+        # Write the data to a parquet file
         # Stash raw json data to S3
         execution_date_str = context["ds_nodash"]
         self.save_raw_data(data, execution_date_str)

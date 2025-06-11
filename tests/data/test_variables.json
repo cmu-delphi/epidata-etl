@@ -37,7 +37,6 @@
             "percent_visits_smoothed_covid": "smoothed_pct_ed_visits_covid",
             "percent_visits_smoothed_rsv": "smoothed_pct_ed_visits_rsv"
         },
-        "socrata_token": "token",
         "start_date": "2020-02-01"
     }
 }

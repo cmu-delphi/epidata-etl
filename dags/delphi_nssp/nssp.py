@@ -66,7 +66,6 @@ def nssp():
         aws_conn_id="aws_default",
         schema=DAG_ID,
         table="pull_data",
-        socrata_token=params["socrata_token"],
         dataset_id=params["dataset_id"],
         column_dict=ALL_SOCRATA_COLUMNS,
     )

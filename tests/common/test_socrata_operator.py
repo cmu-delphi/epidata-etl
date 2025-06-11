@@ -45,7 +45,6 @@ class TestSocrataOperator:
             schema=source,
             table="pull_data",
             dataset_id="test",
-            socrata_token="test",
             column_dict=column_dict,
             columns_to_rename=rename_dict,
             chunk_size=chunk_size,
@@ -98,7 +97,6 @@ class TestSocrataOperator:
             schema=source,
             table="pull_data",
             dataset_id="test",
-            socrata_token="test",
             column_dict=column_dict,
             chunk_size=3,
         )
@@ -149,7 +147,6 @@ class TestSocrataOperator:
             schema=source,
             table="pull_data",
             dataset_id="test",
-            socrata_token="test",
             column_dict=column_dict,
             chunk_size=3,
         )

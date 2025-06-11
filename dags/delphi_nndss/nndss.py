@@ -59,7 +59,6 @@ def nndss():
         schema=DAG_ID,
         table="pull_data",
         dataset_id=params["dataset_id"],
-        socrata_token=params["socrata_token"],
         column_dict=ALL_SOCRATA_COLUMNS,
     )
 
