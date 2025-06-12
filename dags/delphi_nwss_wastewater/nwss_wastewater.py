@@ -49,7 +49,11 @@ def nwss_wastewater():
     determine_pull_method = BranchPythonOperator(
         task_id="determine_pull_method",
         python_callable=check_run_type,
-        op_kwargs={"bucket": "localdev", "metric_key": f"{DAG_ID}/metric", "conc_key": f"{DAG_ID}/concentration"},
+        op_kwargs={
+            "bucket": os.getenv("AWS_S3_BUCKET"),
+            "metric_key": f"{DAG_ID}/metric",
+            "conc_key": f"{DAG_ID}/concentration",
+        },
     )
 
     create_concentration_table = SQLExecuteQueryOperator(
@@ -72,50 +76,47 @@ def nwss_wastewater():
 
     pull_metric_from_api = SocrataOperator(
         task_id="pull_metric_from_api",
-        db_conn_id="postgres_default",
         aws_conn_id="aws_default",
-        schema=DAG_ID,
-        table="metric",
+        s3_key=f"{DAG_ID}/metric_{'{{ ds_nodash }}'}.json.gz",
         dataset_id=params["dataset_id"]["metric"],
-        column_dict=METRIC_ALL_SOCRATA_COLUMNS,
+        socrata_token=params["socrata_token"],
     )
 
     pull_concentration_from_api = SocrataOperator(
         task_id="pull_concentration_from_api",
-        db_conn_id="postgres_default",
         aws_conn_id="aws_default",
-        schema=DAG_ID,
-        table="concentration",
+        s3_key=f"{DAG_ID}/concentration_{'{{ ds_nodash }}'}.json.gz",
+        socrata_token=params["socrata_token"],
         dataset_id=params["dataset_id"]["concentration"],
-        column_dict=CONCENTRATION_ALL_SOCRATA_COLUMNS,
     )
 
     pull_metric_from_file = S3ToSqlOperator(
         task_id="pull_metric_from_file",
-        s3_bucket="localdev",
+        s3_bucket=os.getenv("AWS_S3_BUCKET"),
         table=f"{DAG_ID}.metric_{'{{ ds_nodash }}'}",
         s3_key=f"{DAG_ID}/metric_{'{{ ds_nodash }}'}.json.gz",
         column_list=list(METRIC_ALL_SOCRATA_COLUMNS.keys()),
         sql_conn_id="postgres_default",
         aws_conn_id="aws_default",
         parser=lambda filepath: parse_data(filepath, METRIC_ALL_SOCRATA_COLUMNS),
+        trigger_rule="none_failed_min_one_success",
     )
 
     pull_concentration_from_file = S3ToSqlOperator(
         task_id="pull_concentration_from_file",
-        s3_bucket="localdev",
+        s3_bucket=os.getenv("AWS_S3_BUCKET"),
         table=f"{DAG_ID}.concentration_{'{{ ds_nodash }}'}",
         s3_key=f"{DAG_ID}/concentration_{'{{ ds_nodash }}'}.json.gz",
         column_list=list(CONCENTRATION_ALL_SOCRATA_COLUMNS.keys()),
         sql_conn_id="postgres_default",
         aws_conn_id="aws_default",
         parser=lambda filepath: parse_data(filepath, CONCENTRATION_ALL_SOCRATA_COLUMNS),
+        trigger_rule="none_failed_min_one_success",
     )
 
     nwss_sql_metric_pipeline = SQLExecuteQueryOperator(
         task_id="nwss_sql_metric_pipeline",
         conn_id="postgres_default",
-        trigger_rule="one_success",
         sql="metric_pipeline_run.sql",
         params={"source": "nwss_wastewater"},
     )
@@ -123,23 +124,17 @@ def nwss_wastewater():
     nwss_sql_concentration_pipeline = SQLExecuteQueryOperator(
         task_id="nwss_sql_concentration_pipeline",
         conn_id="postgres_default",
-        trigger_rule="one_success",
         sql="concentration_pipeline_run.sql",
         params={"source": "nwss_wastewater"},
     )
 
-    (
-        create_metric_table
-        >> determine_pull_method
-        >> [pull_metric_from_api, pull_metric_from_file]
-        >> nwss_sql_metric_pipeline
-    )
-    (
-        create_concentration_table
-        >> determine_pull_method
-        >> [pull_concentration_from_api, pull_concentration_from_file]
-        >> nwss_sql_concentration_pipeline
-    )
+    create_metric_table >> determine_pull_method >> [pull_metric_from_api, pull_metric_from_file]
+    pull_metric_from_api >> pull_metric_from_file
+    pull_metric_from_file >> nwss_sql_metric_pipeline
+
+    (create_concentration_table >> determine_pull_method >> [pull_concentration_from_api, pull_concentration_from_file])
+    pull_concentration_from_api >> pull_concentration_from_file
+    pull_concentration_from_file >> nwss_sql_concentration_pipeline
 
 
 nwss_wastewater()

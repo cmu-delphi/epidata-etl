@@ -449,13 +449,29 @@ This should allow to run your dag in a single python process. more information i
 In order to ensure that any optimization is effective, we profile using https://github.com/m1racoli/airflow-memray;
 The current limitation is that the package only does profiling on memory usage and not cpu, but it still serves as some sort of benchmark.
 
-In order to profile specific tasks, modify the environment variable `AIRFLOW__MEMRAY__TASKS = *.pull*` in `.envrc`.
+In order to profile specific tasks, modify the environment variable in [docker-compose.airflow-dev.yaml](docker-compose.airflow-dev.yaml)
+`AIRFLOW__MEMRAY__TASKS: ''`. 
 
-Notes: This currently does not work on astro setup
 For example:
 * if you want to test all pull tasks, `"*pull_data*"`
 * if you want to test a specific dag `<dag_id>.*`
 * if you want to test a specific task within a specific dag `<dag_id>.<task_id>`
+
+##### Astro local setup
+Add the package to requirements.txt:
+```
+airflow-memray==0.1.1
+```
+
+Add these config to your environment variable file (`.env/.dev.env` if you're using `just start-astro-all` to bring astro setup up)
+```
+AIRFLOW__MEMRAY__BASE_FOLDER=s3://localdev/memray
+AIRFLOW__MEMRAY__TASKS=*
+AIRFLOW__MEMRAY__STORAGE_CONN_ID=aws_default
+```
+Adjust `AIRFLOW__MEMRAY__TASKS` in accordance with whatever tasks you want profiled, as described in the examples in Airflow local setup section above.
+
+Check out the Extra Links under Details tab when your task is done running.
 
 ## Production Deployment
 

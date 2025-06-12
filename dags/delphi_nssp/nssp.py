@@ -55,30 +55,29 @@ def nssp():
         python_callable=determine_pull_source,
         op_kwargs={
             "source": DAG_ID,
-            "bucket": "localdev",
+            "bucket": os.getenv("AWS_S3_BUCKET"),
             "key_prefix": f"{DAG_ID}/pull_data",
         },
     )
 
-    pull_nssp_from_api = SocrataOperator(
+    pull_from_api = SocrataOperator(
         task_id=f"pull_{DAG_ID}_from_api",
-        db_conn_id="postgres_default",
         aws_conn_id="aws_default",
-        schema=DAG_ID,
-        table="pull_data",
+        s3_key=f"{DAG_ID}/pull_data_{'{{ ds_nodash }}'}.json.gz",
         dataset_id=params["dataset_id"],
-        column_dict=ALL_SOCRATA_COLUMNS,
+        socrata_token=params["socrata_token"],
     )
 
     pull_nssp_from_file = S3ToSqlOperator(
         task_id=f"pull_{DAG_ID}_from_file",
-        s3_bucket="localdev",
+        s3_bucket=os.getenv("AWS_S3_BUCKET"),
         table=f"{DAG_ID}.pull_data_{'{{ ds_nodash }}'}",
         s3_key=f"{DAG_ID}/pull_data_{'{{ ds_nodash }}'}.json.gz",
         column_list=list(ALL_SOCRATA_COLUMNS.keys()),
         sql_conn_id="postgres_default",
         aws_conn_id="aws_default",
         parser=lambda filepath: parse_data(filepath, ALL_SOCRATA_COLUMNS),
+        trigger_rule="none_failed_min_one_success",
     )
 
     for geo_res in params.get("geos"):
@@ -91,7 +90,6 @@ def nssp():
             source_columns=list(ALL_SOCRATA_COLUMNS.keys()),
             signal_columns=list(SIGNALS_MAP.keys()),
             ddl_sql="create_geomapped_tables.sql",
-            trigger_rule="one_success",
             params={
                 "result_columns": params["columns_to_keep"],
                 "result_table_name": f"nssp.{geo_res}",
@@ -111,10 +109,9 @@ def nssp():
             )
             geo_chunk >> export_signal
 
-        pull_nssp_from_api >> geo_chunk
-        pull_nssp_from_file >> geo_chunk
+        pull_from_api >> pull_nssp_from_file >> geo_chunk
 
-    create_nssp_table >> determine_pull_method >> [pull_nssp_from_api, pull_nssp_from_file]
+    create_nssp_table >> determine_pull_method >> [pull_from_api, pull_nssp_from_file]
 
 
 nssp()
