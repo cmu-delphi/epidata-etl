@@ -57,7 +57,6 @@ def nndss():
         aws_conn_id="aws_default",
         s3_key=f"{DAG_ID}/pull_data_{'{{ ds_nodash }}'}.json.gz",
         dataset_id=params["dataset_id"],
-        socrata_token=params["socrata_token"],
     )
 
     pull_from_file = S3ToSqlOperator(

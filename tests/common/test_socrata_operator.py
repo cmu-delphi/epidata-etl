@@ -31,7 +31,6 @@ class TestSocrataOperator:
             aws_conn_id="aws_default",
             s3_key=s3_key,
             dataset_id="test",
-            socrata_token="test",
             chunk_size=3,
         )
         socrata_operator.execute(mock_context)
@@ -69,7 +68,6 @@ class TestSocrataOperator:
             aws_conn_id="aws_default",
             s3_key=s3_key,
             dataset_id="test",
-            socrata_token="test",
             chunk_size=3,
         )
 
@@ -109,7 +107,6 @@ class TestSocrataOperator:
             aws_conn_id="aws_default",
             s3_key=f"{source}/pull_data_yyyymmdd.json.gz",
             dataset_id="test",
-            socrata_token="test",
             chunk_size=3,
         )
         with pytest.raises(ValueError, match="AWS_S3_BUCKET environment variable is not set"):

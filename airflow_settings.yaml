@@ -25,7 +25,10 @@ airflow:
     - conn_id: socrata_conn_id
       conn_type: http
       conn_host: data.cdc.gov
-      conn_password: # Add your Socrata token here when rate limit exceeded
+      conn_extra: >
+        {
+          "X-App-token": ""
+        }
   pools:
     - pool_name:
       pool_slot:

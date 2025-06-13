@@ -79,14 +79,12 @@ def nwss_wastewater():
         aws_conn_id="aws_default",
         s3_key=f"{DAG_ID}/metric_{'{{ ds_nodash }}'}.json.gz",
         dataset_id=params["dataset_id"]["metric"],
-        socrata_token=params["socrata_token"],
     )
 
     pull_concentration_from_api = SocrataOperator(
         task_id="pull_concentration_from_api",
         aws_conn_id="aws_default",
         s3_key=f"{DAG_ID}/concentration_{'{{ ds_nodash }}'}.json.gz",
-        socrata_token=params["socrata_token"],
         dataset_id=params["dataset_id"]["concentration"],
     )
 

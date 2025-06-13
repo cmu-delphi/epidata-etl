@@ -21,7 +21,6 @@ class SocrataOperator(BaseOperator):
         self,
         aws_conn_id,
         s3_key,
-        socrata_token,
         dataset_id,
         chunk_size=100000,
         *args,
@@ -30,7 +29,6 @@ class SocrataOperator(BaseOperator):
         super(SocrataOperator, self).__init__(*args, **kwargs)
         self.aws_conn_id = aws_conn_id
         self.s3_key = s3_key
-        self.socrata_token = socrata_token
         self.dataset_id = dataset_id
         self.chunk_size = chunk_size
 
