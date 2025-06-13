@@ -1,6 +1,9 @@
+"Manage getting data into and out of the postgres database."
+
 import io
-from airflow.providers.postgres.hooks.postgres import PostgresHook
 import uuid
+
+from airflow.providers.postgres.hooks.postgres import PostgresHook
 
 
 def get_aws_creds_for_polars(aws_conn_id: str) -> dict[str, str]:
@@ -34,16 +37,16 @@ def upload_streaming_csv_to_postgres(
     :param postgres_table: the specific table to upload to; it must match the columns and types of the streamed csv. Currently unchecked.
     :param mode: one of "raw", "truncate", "unique". If "raw", we just insert the values as we get them. if "unique"
     """
+    table_name = f"{postgres_schema}.{postgres_table}"
     if mode == "truncate":
         sql_to_execute = f"""
-                        TRUNCATE TABLE {postgres_schema}.{postgres_table};
-                        COPY {postgres_schema}.{postgres_table} FROM STDIN (FORMAT CSV, HEADER);
+                        TRUNCATE TABLE {table_name};
+                        COPY {table_name} FROM STDIN (FORMAT CSV, HEADER);
                         """
     elif mode == "unique":
         raise NotImplementedError("needs a better method of handling duplicate keys")
         # build a temporary table, delete the entries to overwrite, add the new table, then delete the temporary table
         unique_id = uuid.uuid1().hex[:5]
-        table_name = f"{postgres_schema}.{postgres_table}"
         create_table = f"""
         create table {table_name}__{unique_id}
         (like {table_name} INCLUDING DEFAULTS INCLUDING CONSTRAINTS INCLUDING INDEXES);
@@ -58,7 +61,7 @@ def upload_streaming_csv_to_postgres(
     elif mode == "raw":
         # just append it to the table and move on
         sql_to_execute = f"""
-                        COPY {postgres_schema}.{postgres_table} FROM STDIN (FORMAT CSV, HEADER);
+                        COPY {table_name} FROM STDIN (FORMAT CSV, HEADER);
                         """
     else:
         raise NotImplementedError(f"you gave the mode {mode}, which is not implemented")

@@ -1,7 +1,6 @@
 """'ETL' for population data."""
 
 import io
-import json
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -27,6 +26,16 @@ load_dotenv()
 PROJ_DIR = Path(__file__).resolve().parent.parent.parent
 BASE_SQL_PATH = f"{PROJ_DIR}/include/sql"
 
+DATASET_IDS = [{"B01003_001E": "population"}]
+GEOS = [
+    ["us", "nation"],
+    ["region", "hhs"],
+    ["state", "state"],
+    ["metropolitan statistical area/micropolitan statistical area", "msa"],
+    ["county", "county"],
+    ["zip code tabulation area", "zip"],
+]
+GEOS = [["zip code tabulation area", "zip"]]
 POPULATION_COLUMNS = {
     "geo_type": "varchar(10)",
     "geo_value": "varchar(10)",
@@ -34,13 +43,14 @@ POPULATION_COLUMNS = {
     "population": "float",
 }
 KEY_COLUMNS = ("geo_type", "geo_value", "year")
+# tuples of dataset+geo+year that aren't present in the census; these are by names in the table, not the API
+MISSING = [("population", "zip", 2010), ("population", "zip", 2009)]
 # needed for unique
 # VALUE_COLUMNS = [col for col in list(POPULATION_COLUMNS.keys()) if col not in KEY_COLUMNS]
 params = Variable.get("delphi_population", deserialize_json=True)
 DAG_ID = "population"
-f"boo_{list(json.load(open('.env/variables.json'))['delphi_population']['dataset_ids'][0].values())[0]}"
 cen = Census("foo")
-# YEARS = (2023, 2022)
+# YEARS = (2023, 2022, 2015)
 YEARS = cen.acs5.years
 
 
@@ -78,6 +88,8 @@ def population():
                 year_jobs = []
                 year_names = []
                 for year in YEARS:
+                    if (dataset, geo[1], year) in MISSING:
+                        continue
                     task_str = f"{geo[1]}_{dataset}.{year}"
 
                     @task_group(
@@ -143,6 +155,8 @@ def join_across_years(
     for year_res in list_of_year_results:
         year, res = year_res
         single_polars = pl.from_dicts(res).with_columns(pl.lit(year).alias("year"))
+        if geo_level[0] == "zip code tabulation area":
+            single_polars = single_polars.drop("state", strict=False)
         polars_results.append(single_polars)
     yearly_pop = pl.concat(polars_results)
     # county data separates the fips into separate columns, so we concatinate
