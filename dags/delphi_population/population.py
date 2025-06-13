@@ -5,21 +5,18 @@ import json
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from census import Census
+import polars as pl
 from airflow.decorators import dag, task, task_group
 from airflow.models import Variable
 from airflow.operators.empty import EmptyOperator
 from airflow.operators.python import BranchPythonOperator
-
-from dags.common.utils.database_management import upload_streaming_csv_to_postgres
-
-
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
-from dags.common.operators.census_operator import CensusOperator
+from census import Census
 from dotenv import load_dotenv
-import polars as pl
 
 from dags.common.notifiers.slack_notifier import SlackNotifier
+from dags.common.operators.census_operator import CensusOperator
+from dags.common.utils.database_management import upload_streaming_csv_to_postgres
 from dags.common.utils.helper_functions import (
     decompress_s3,
     run_if_not_present,
@@ -43,8 +40,8 @@ params = Variable.get("delphi_population", deserialize_json=True)
 DAG_ID = "population"
 f"boo_{list(json.load(open('.env/variables.json'))['delphi_population']['dataset_ids'][0].values())[0]}"
 cen = Census("foo")
-YEARS = (2023, 2022)
-# years = cen.acs5.years
+# YEARS = (2023, 2022)
+YEARS = cen.acs5.years
 
 
 @dag(
