@@ -283,10 +283,12 @@ def polars_df_to_postgres(
         Saves the data to PostgreSQL
     """
     with tempfile.NamedTemporaryFile(delete=True) as temp_file:
+        # Write the data to a temporary CSV file to save memory.
         df.write_csv(temp_file.name)
-        upload_streaming_csv_to_postgres(
-            temp_file.name, postgres_table_name, postgres_conn_id, mode=mode, schema_types=schema_types
-        )
+        with open(temp_file.name, "rb") as f:
+            upload_streaming_csv_to_postgres(
+                f, postgres_table_name, postgres_conn_id, mode=mode, schema_types=schema_types
+            )
 
 
 def upload_streaming_csv_to_postgres(
@@ -338,7 +340,8 @@ def upload_streaming_csv_to_postgres(
 
     make_schema_sql = f"CREATE SCHEMA IF NOT EXISTS {schema_name};"
     truncate_sql = f"TRUNCATE TABLE {postgres_table_name};"
-    create_table_sql = f"CREATE TABLE IF NOT EXISTS {postgres_table_name} ({', '.join(schema_types.items())});"
+    column_defs = [f"{k} {v}" for k, v in schema_types.items()]
+    create_table_sql = f"CREATE TABLE IF NOT EXISTS {postgres_table_name} ({', '.join(column_defs)});"
     copy_sql = f"COPY {postgres_table_name} FROM STDIN (FORMAT CSV, HEADER);"
 
     if mode == "append":
