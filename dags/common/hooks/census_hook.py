@@ -22,37 +22,42 @@ class CensusHook(BaseHook):
     None
     """
 
-    conn_name_attr = "census_id"
-    default_conn_name = "census_default"
-    conn_type = "general"
-    hook_name = "CensusHook"
-
-    def __init__(self, census_id: str = "census_api", *args, **kwargs) -> None:
+    def __init__(self, conn_id: str = "census_default", *args, **kwargs) -> None:
         # initialize the parent hook
         super().__init__(*args, **kwargs)
         # assign class variables
-        self.census_id = census_id
-        # (optional) call the '.get_conn()' method upon initialization
+        self.conn_id = conn_id
+        self.census = None
         self.get_conn()
 
     def get_conn(self):
         """initiate a new connection to the census API."""
-        conn_id = getattr(self, self.conn_name_attr)
-        conn = self.get_connection(conn_id)
-        self.census = Census(conn.get_password())
-        return conn
+        if self.census is None:
+            connection = self.get_connection(self.conn_id)
+            self.census = Census(connection.get_password())
+        return self.census
 
     def get_acs5_data(
         self,
         dataset_ids: dict[str, str],
         geo_level: tuple[str, str],
         geo_limit: str = "*",
-        year: tuple[int, ...] | None = None,
+        year: int | None = None,
     ) -> list[tuple[int, list]]:
         """`get` raw acs5 data, adding in years and standardizing columns
 
-        :param dataset_ids:  a map between the census variable names and a human readable name, e.g. `{"B01003_001E": "population"}`. Up to 50 `datset_ids` pairs are accepted.
-        :param geo_level: Similarly, `geo_level` lists the census form, and then the one used in `epi_data`, e.g. `("metropolitan statistical area/micropolitan statistical area", "msa")`. Only one `geo_level` pair is accepted at a time, while
+        Parameters
+        ----------
+        dataset_ids dict[str, str]
+            a map between the census variable names and a human readable name,
+            e.g. `{"B01003_001E": "population"}`. Up to 50 `datset_ids` pairs
+            are accepted.
+        geo_level tuple[str, str]
+            Similarly, `geo_level` lists the census form, and then the one used
+            in `epi_data`, e.g. `("metropolitan statistical area/micropolitan
+            statistical area", "msa")`. Only one `geo_level` pair is accepted at
+            a time.
+        year int
 
         The release dates come from here: https://www.census.gov/programs-surveys/acs/news/data-releases.html
         """

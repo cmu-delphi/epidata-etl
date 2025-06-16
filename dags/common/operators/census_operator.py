@@ -49,10 +49,10 @@ class CensusOperator(BaseOperator):
         s3_hook.load_bytes(compressed_bytes_data, self.s3_key, bucket_name=s3_bucket, replace=True)
         self.log.info("Successfully saved raw data to S3")
 
-    def execute(self):
+    def execute(self, context):  # noqa: ARG002
         # Pull data from Census API into list of (year,data) tuples,
         # each dict is a row, each key - value pair is column name - value
-        hook = CensusHook(census_id=self.census_conn_id)
+        hook = CensusHook(conn_id=self.census_conn_id)
         full_list = hook.get_acs5_data(self.dataset_ids, self.geo_level, self.geo_limit, self.year)
 
         # Stash
