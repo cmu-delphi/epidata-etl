@@ -36,6 +36,8 @@ airflow:
         {
           "X-App-token": ""
         }
+    - conn_id: census_default
+      conn_type: generic
   pools:
     - pool_name:
       pool_slot:

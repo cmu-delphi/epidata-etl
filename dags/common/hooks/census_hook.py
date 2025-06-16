@@ -11,13 +11,36 @@ from census import Census
 
 
 class CensusHook(BaseHook):
-    """
-    Pull data from the Census API using the census package
-    :param census_token: Census API token, acquired here: https://api.census.gov/data/key_signup.html
+    """Pull data from the Census API using the census package.
+
+    Parameters
+    ----------
+    conn_id: string
+        The census connection ID. It should contain the census_token, acquired here: https://api.census.gov/data/key_signup.html
+    Returns
+    -------
+    None
     """
 
-    def __init__(self, census_token, conn_id="census_api") -> None:
-        self.census = Census(census_token)
+    conn_name_attr = "census_id"
+    default_conn_name = "census_default"
+    conn_type = "general"
+    hook_name = "CensusHook"
+
+    def __init__(self, census_id: str = "census_api", *args, **kwargs) -> None:
+        # initialize the parent hook
+        super().__init__(*args, **kwargs)
+        # assign class variables
+        self.census_id = census_id
+        # (optional) call the '.get_conn()' method upon initialization
+        self.get_conn()
+
+    def get_conn(self):
+        """initiate a new connection to the census API."""
+        conn_id = getattr(self, self.conn_name_attr)
+        conn = self.get_connection(conn_id)
+        self.census = Census(conn.get_password())
+        return conn
 
     def get_acs5_data(
         self,

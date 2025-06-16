@@ -111,7 +111,7 @@ def population():
                             aws_conn_id="aws_default",
                             s3_key=f"{DAG_ID}/pull_data_{task_str}_{'{{ ds_nodash }}'}.json.gz",
                             dataset_ids=dataset_dict,
-                            census_token=params["census_token"],
+                            census_conn_id="census_default",
                             geo_level=geo,
                             geo_limit="*",
                             year=year,
