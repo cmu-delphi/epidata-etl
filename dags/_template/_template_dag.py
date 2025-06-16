@@ -12,7 +12,9 @@ from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from dotenv import load_dotenv
 
 from common.notifiers.slack_notifier import SlackNotifier
-from common.utils.helper_functions import determine_pull_source, parse_data
+from common.utils.data_loading import parse_json_gz_file
+from common.utils.helper_functions import determine_pull_source
+
 
 load_dotenv()
 
@@ -85,7 +87,7 @@ def source():
         column_list=list(ALL_SOURCE_COLUMNS.keys()),
         sql_conn_id="postgres_default",
         aws_conn_id="aws_default",
-        parser=lambda filepath: parse_data(filepath, ALL_SOURCE_COLUMNS),
+        parser=lambda filepath: parse_json_gz_file(filepath, ALL_SOURCE_COLUMNS),
     )
 
     (create_source_table >> determine_pull_method >> [pull_data_from_source, pull_data_from_file])

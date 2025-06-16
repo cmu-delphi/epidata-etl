@@ -5,7 +5,8 @@ from unittest import mock
 import pandas as pd
 import pytest
 from airflow.models import DagRun
-from dags.common.utils.helper_functions import determine_pull_source, parse_data, compress, decompress, get_safe_value
+from dags.common.utils.data_loading import compress_json, decompress_json, get_safe_value
+from dags.common.utils.helper_functions import determine_pull_source
 
 from ..conftest import SOCRATA_DATA_FILEPATH
 
@@ -69,8 +70,8 @@ def test_compress_decompress_round_trip(filepath):
     with open(filepath) as f:
             original_data = json.load(f)
 
-    compressed_data = compress(original_data)
-    decompressed_data = decompress(compressed_data)
+    compressed_data = compress_json(original_data)
+    decompressed_data = decompress_json(compressed_data)
     assert decompressed_data == original_data
 
     serialized_data = json.dumps(original_data, default=str).encode("utf-8")
