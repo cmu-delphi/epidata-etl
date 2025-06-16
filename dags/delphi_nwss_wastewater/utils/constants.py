@@ -1,7 +1,5 @@
 """module used to hold constants used by delphi_nwss_wastewater."""
 
-from common.utils.constants import sql_to_pd_type_dict
-
 METRIC_ALL_SOCRATA_COLUMNS = {
     "wwtp_jurisdiction": "varchar(54)",
     "wwtp_id": "varchar(54)",

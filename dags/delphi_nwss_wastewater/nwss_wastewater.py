@@ -3,7 +3,6 @@
 import os
 from datetime import datetime, timedelta
 
-import pandas as pd
 from airflow.decorators import dag
 from airflow.models import Variable
 from airflow.operators.python import BranchPythonOperator
@@ -12,9 +11,9 @@ from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from dotenv import load_dotenv
 
 from common.notifiers.slack_notifier import SlackNotifier
-from common.operators.socrata_operator import SocrataOperator
-from common.utils.helper_functions import determine_pull_source, parse_data
-
+from common.operators.socrata_s3_operator import SocrataToS3Operator
+from common.utils.data_loading import parse_json_gz_file
+from common.utils.helper_functions import determine_pull_source
 from delphi_nwss_wastewater.utils.constants import CONCENTRATION_ALL_SOCRATA_COLUMNS, METRIC_ALL_SOCRATA_COLUMNS
 
 load_dotenv()
@@ -74,29 +73,33 @@ def nwss_wastewater():
         params={"table_name": "metric", "columns": METRIC_ALL_SOCRATA_COLUMNS, "source": "nwss_wastewater"},
     )
 
-    pull_metric_from_api = SocrataOperator(
+    s3_metric_key = f"{DAG_ID}/metric_{'{{ ds_nodash }}'}.json.gz"
+    pull_metric_from_api = SocrataToS3Operator(
         task_id="pull_metric_from_api",
-        aws_conn_id="aws_default",
-        s3_key=f"{DAG_ID}/metric_{'{{ ds_nodash }}'}.json.gz",
         dataset_id=params["dataset_id"]["metric"],
+        s3_key=s3_metric_key,
+        s3_bucket="localdev",
+        aws_conn_id="aws_default",
     )
 
-    pull_concentration_from_api = SocrataOperator(
+    s3_concentration_key = f"{DAG_ID}/concentration_{'{{ ds_nodash }}'}.json.gz"
+    pull_concentration_from_api = SocrataToS3Operator(
         task_id="pull_concentration_from_api",
-        aws_conn_id="aws_default",
-        s3_key=f"{DAG_ID}/concentration_{'{{ ds_nodash }}'}.json.gz",
         dataset_id=params["dataset_id"]["concentration"],
+        s3_key=s3_concentration_key,
+        s3_bucket="localdev",
+        aws_conn_id="aws_default",
     )
 
     pull_metric_from_file = S3ToSqlOperator(
         task_id="pull_metric_from_file",
         s3_bucket=os.getenv("AWS_S3_BUCKET"),
         table=f"{DAG_ID}.metric_{'{{ ds_nodash }}'}",
-        s3_key=f"{DAG_ID}/metric_{'{{ ds_nodash }}'}.json.gz",
+        s3_key=s3_metric_key,
         column_list=list(METRIC_ALL_SOCRATA_COLUMNS.keys()),
         sql_conn_id="postgres_default",
         aws_conn_id="aws_default",
-        parser=lambda filepath: parse_data(filepath, METRIC_ALL_SOCRATA_COLUMNS),
+        parser=lambda filepath: parse_json_gz_file(filepath, METRIC_ALL_SOCRATA_COLUMNS),
         trigger_rule="none_failed_min_one_success",
     )
 
@@ -104,11 +107,11 @@ def nwss_wastewater():
         task_id="pull_concentration_from_file",
         s3_bucket=os.getenv("AWS_S3_BUCKET"),
         table=f"{DAG_ID}.concentration_{'{{ ds_nodash }}'}",
-        s3_key=f"{DAG_ID}/concentration_{'{{ ds_nodash }}'}.json.gz",
+        s3_key=s3_concentration_key,
         column_list=list(CONCENTRATION_ALL_SOCRATA_COLUMNS.keys()),
         sql_conn_id="postgres_default",
         aws_conn_id="aws_default",
-        parser=lambda filepath: parse_data(filepath, CONCENTRATION_ALL_SOCRATA_COLUMNS),
+        parser=lambda filepath: parse_json_gz_file(filepath, CONCENTRATION_ALL_SOCRATA_COLUMNS),
         trigger_rule="none_failed_min_one_success",
     )
 

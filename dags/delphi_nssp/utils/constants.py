@@ -1,6 +1,6 @@
 """module used to hold constants used by delphi_nssp."""
 
-from common.utils.constants import sql_to_pd_type_dict
+from common.utils.constants import sql_to_pandas_type_dict
 
 ALL_SOCRATA_COLUMNS = {
     "week_end": "date",
@@ -26,7 +26,7 @@ ALL_SOCRATA_COLUMNS = {
 }
 
 ALL_SOCRATA_COLUMNS_PANDAS = {
-    key: sql_to_pd_type_dict["varchar"] if "varchar" in value else sql_to_pd_type_dict[value]
+    key: sql_to_pandas_type_dict["varchar"] if "varchar" in value else sql_to_pandas_type_dict[value]
     for key, value in ALL_SOCRATA_COLUMNS.items()
 }
 
