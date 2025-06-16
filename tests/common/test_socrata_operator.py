@@ -1,21 +1,26 @@
 import json
 from unittest import mock
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
-import pandas as pd
 import pytest
-from dags.common.operators.socrata_operator import SocrataOperator
+from airflow.models import Connection
+from common.operators.socrata_s3_operator import SocrataToS3Operator
 
 from ..conftest import SOCRATA_DATA_FILEPATH
 
 
-class TestSocrataOperator:
+class TestSocrataToS3Operator:
+    @pytest.fixture(autouse=True)
+    def setup(self, mock_socrata_conn, mock_s3_conn):
+        """Setup mock connections for all tests"""
+        pass
+
     @pytest.mark.parametrize("filepath", SOCRATA_DATA_FILEPATH, ids=lambda filepath: filepath.stem.split("_page")[0])
-    @mock.patch("common.hooks.socrata_hook.SocrataHook.get_data")
-    @mock.patch("dags.common.operators.socrata_operator.SocrataOperator.save_raw_data")
-    def test_save_raw_data(
+    @patch("common.hooks.socrata_hook.SocrataHook.get_data")
+    @patch("common.utils.data_loading.S3Hook")
+    def test_execute(
         self,
-        mock_save_raw_data,
+        mock_s3hook,
         mock_get_data,
         mock_context,
         filepath,
@@ -26,88 +31,48 @@ class TestSocrataOperator:
         mock_get_data.return_value = test_data
         s3_key = f"{source}/pull_data_2025-01-01.json.gz"
 
-        socrata_operator = SocrataOperator(
+        # Mock S3 operations
+        mock_s3_instance = MagicMock()
+        mock_s3hook.return_value = mock_s3_instance
+
+        socrata_operator = SocrataToS3Operator(
             task_id="pull_from_api",
-            aws_conn_id="aws_default",
-            s3_key=s3_key,
             dataset_id="test",
-            chunk_size=3,
+            s3_key=s3_key,
+            s3_bucket="test-bucket",
+            aws_conn_id="aws_default",
         )
         socrata_operator.execute(mock_context)
 
-        # TODO make assertion more explicit
-        assert mock_get_data.call_count == 1
-        assert mock_save_raw_data.call_count == 1
+        mock_get_data.assert_called_once()
+        mock_s3_instance.load_bytes.assert_called_once()
 
     @pytest.mark.parametrize("filepath", SOCRATA_DATA_FILEPATH, ids=lambda filepath: filepath.stem.split("_page")[0])
-    @mock.patch("common.hooks.socrata_hook.SocrataHook.get_data")
-    @mock.patch("dags.common.operators.socrata_operator.S3Hook")
-    @mock.patch("dags.common.operators.socrata_operator.compress")
-    @mock.patch("os.getenv")
-    def test_save_raw_data(
+    @patch("common.hooks.socrata_hook.SocrataHook.get_data")
+    @patch("common.utils.data_loading.S3Hook")
+    def test_execute_empty_data(
         self,
-        mock_getenv,
-        mock_compress,
         mock_s3hook,
         mock_get_data,
+        mock_context,
         filepath,
     ):
-        source = filepath.stem.split("_page")[0]
+        mock_get_data.return_value = []
+        s3_key = f"{filepath.stem.split('_page')[0]}/pull_data_2025-01-01.json.gz"
 
-        with open(filepath) as f:
-            uncompressed_data = json.load(f)
-        mock_get_data.return_value = uncompressed_data
-        mock_compress.return_value = b"fake_compressed_data"
+        # Mock S3 operations
         mock_s3_instance = MagicMock()
         mock_s3hook.return_value = mock_s3_instance
-        mock_getenv.return_value = "test-bucket"
-        s3_key = f"{source}/pull_data_2025-01-01.json.gz"
 
-        socrata_operator = SocrataOperator(
+        socrata_operator = SocrataToS3Operator(
             task_id="pull_from_api",
-            aws_conn_id="aws_default",
+            dataset_id="test",
             s3_key=s3_key,
-            dataset_id="test",
-            chunk_size=3,
-        )
-
-        socrata_operator.save_raw_data(uncompressed_data)
-
-        mock_compress.assert_called_once_with(uncompressed_data)
-
-        mock_s3_instance.load_bytes.assert_called_once_with(
-            mock_compress.return_value, s3_key, bucket_name="test-bucket", replace=True
-        )
-
-    @pytest.mark.parametrize("filepath", SOCRATA_DATA_FILEPATH, ids=lambda filepath: filepath.stem.split("_page")[0])
-    @mock.patch("common.hooks.socrata_hook.SocrataHook.get_data")
-    @mock.patch("dags.common.operators.socrata_operator.S3Hook")
-    @mock.patch("dags.common.operators.socrata_operator.compress")
-    @mock.patch("os.getenv")
-    def test_save_raw_data_bad_bucket_name(
-        self,
-        mock_getenv,
-        mock_compress,
-        mock_s3hook,
-        mock_get_data,
-        filepath,
-    ):
-        source = filepath.stem.split("_page")[0]
-
-        with open(filepath) as f:
-            uncompressed_data = json.load(f)
-        mock_get_data.return_value = uncompressed_data
-        mock_compress.return_value = b"fake_compressed_data"
-        mock_s3_instance = MagicMock()
-        mock_s3hook.return_value = mock_s3_instance
-        mock_getenv.return_value = None
-
-        socrata_operator = SocrataOperator(
-            task_id="pull_from_api",
+            s3_bucket="test-bucket",
             aws_conn_id="aws_default",
-            s3_key=f"{source}/pull_data_yyyymmdd.json.gz",
-            dataset_id="test",
-            chunk_size=3,
         )
-        with pytest.raises(ValueError, match="AWS_S3_BUCKET environment variable is not set"):
-            socrata_operator.save_raw_data(uncompressed_data)
+        socrata_operator.execute(mock_context)
+
+        mock_get_data.assert_called_once()
+        # Verify no S3 upload happened for empty data
+        mock_s3_instance.load_bytes.assert_not_called()

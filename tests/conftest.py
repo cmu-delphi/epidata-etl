@@ -3,6 +3,7 @@ import importlib
 import os
 from pathlib import Path
 from unittest.mock import MagicMock
+import json
 
 import pytest
 from airflow.models import Connection, DagBag
@@ -70,10 +71,18 @@ def mock_s3_conn(mocker):
     mock_connection = Connection(
         conn_type="aws",
         login="user",
+        password="secret",
         host="localhost",
+        extra=json.dumps({
+            "region_name": "us-east-1",
+            "aws_access_key_id": "test_access_key",
+            "aws_secret_access_key": "test_secret_key"
+        })
     )
     mock_connection_uri = mock_connection.get_uri()
     mocker.patch.dict(os.environ, {"AIRFLOW_CONN_AWS_DEFAULT": mock_connection_uri})
+    return mock_connection
+
 
 @pytest.fixture
 def mock_socrata_conn(mocker):
@@ -81,6 +90,8 @@ def mock_socrata_conn(mocker):
         conn_type="http",
         login="user",
         host="localhost",
+        password="fake_app_token",  # This will be used as the app token
     )
     mock_connection_uri = mock_connection.get_uri()
     mocker.patch.dict(os.environ, {"AIRFLOW_CONN_SOCRATA_CONN_ID": mock_connection_uri})
+    return mock_connection
