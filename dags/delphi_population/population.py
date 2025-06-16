@@ -35,7 +35,6 @@ GEOS = [
     ["county", "county"],
     ["zip code tabulation area", "zip"],
 ]
-GEOS = [["zip code tabulation area", "zip"]]
 POPULATION_COLUMNS = {
     "geo_type": "varchar(10)",
     "geo_value": "varchar(10)",
@@ -45,13 +44,13 @@ POPULATION_COLUMNS = {
 KEY_COLUMNS = ("geo_type", "geo_value", "year")
 # tuples of dataset+geo+year that aren't present in the census; these are by names in the table, not the API
 MISSING = [("population", "zip", 2010), ("population", "zip", 2009)]
-# needed for unique
-# VALUE_COLUMNS = [col for col in list(POPULATION_COLUMNS.keys()) if col not in KEY_COLUMNS]
-params = Variable.get("delphi_population", deserialize_json=True)
 DAG_ID = "population"
 cen = Census("foo")
+# for debugging purposes; some earlier years have different formats
 # YEARS = (2023, 2022, 2015)
 YEARS = cen.acs5.years
+
+params = Variable.get("delphi_population", deserialize_json=True)
 
 
 @dag(
@@ -79,8 +78,8 @@ def population():
     )
 
     geo_dataset_jobs = []
-    for geo in params["geos"]:
-        for dataset_dict in params["dataset_ids"]:
+    for geo in GEOS:
+        for dataset_dict in DATASET_IDS:
             dataset = "_".join(list(dataset_dict.values()))
 
             @task_group(group_id=f"{geo[1]}_{dataset}")
