@@ -34,9 +34,12 @@ dev = [
 [tool.pytest.ini_options]
 pythonpath = ["dags"]
 
-[tool.coverage]
+[tool.coverage.report]
 fail_under = 86
+
 [tool.coverage.run]
+source = ["dags"]
+
 omit = ["__init__.py",
     "constants.py",
     "tests/*",
