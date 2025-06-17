@@ -108,6 +108,15 @@ kill-registry:
     docker rm -f registry
 
 #
+# Troubleshooting
+#
+# There's a bug in WSL that has something to do with the permissions of the temp
+# directories Just uses to run its commands. This is a workaround:
+# https://github.com/casey/just/issues/2702
+wsl-fix:
+    sudo mount -o remount,exec /run/user/$(id -u)
+
+#
 # Testing
 #
 # Run tests with host machine's pytest.
