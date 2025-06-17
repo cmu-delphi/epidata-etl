@@ -2,13 +2,11 @@
 
 from airflow.models import BaseOperator
 from airflow.providers.postgres.hooks.postgres import PostgresHook
-from airflow.utils.decorators import apply_defaults
 from epiweeks import Week
 from jinja2 import Template
 
 
 class ExportOperator(BaseOperator):
-    @apply_defaults
     def __init__(
         self,
         conn_id,
