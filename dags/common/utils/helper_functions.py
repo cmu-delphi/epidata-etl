@@ -3,7 +3,7 @@
 import pendulum
 import gzip
 import json
-import os
+
 from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 
 from common.hooks.socrata_hook import SocrataHook
@@ -20,55 +20,42 @@ def check_updates_socrata(dataset_id):
     return updated_ts.diff(pendulum.now()).in_hours() < 24
 
 
-def determine_pull_source(source, key_prefix, bucket, **context) -> str | None:
+def determine_pull_source(
+    key_prefix: str,
+    source: str | None = None,
+    bucket: str | None = None,
+    pull_old_task_id: str | None = None,
+    pull_fresh_task_id: str | None = None,
+    **context,
+) -> str | None:
     """Determine pulling source data from api or file stash.
 
     Parameters
     ----------
-    source: name of data being pulled (may be the source name or dataset type)
     key_prefix: start of the json file stored in s3 (without the execution date)
     bucket: bucket name
-
+    source: name of data being pulled (may be the source name or dataset type). Only needed if `pull_*_task_id` is `None`.
+    pull_old_task_id:   A unique identifier for subsequent tasks that would pull from archive (files)
+    pull_fresh_task_id: A unique identifier for subsequent tasks that would pull fresh source data (api)
     """
     s3_hook = S3Hook(aws_conn_id="aws_default")
     key = f"{key_prefix}_{context['ds_nodash']}.json.gz"
     dag_run = context["dag_run"]
     run_type = dag_run.run_type
-    try:
-        good_key = s3_hook.head_object(key=key, bucket_name=bucket)
-    except Exception:
-        good_key = None
+    # use default task_id naming paradigm
+    if pull_old_task_id is None:
+        pull_old_task_id = f"pull_{source}_from_file"
 
+    if pull_fresh_task_id is None:
+        pull_fresh_task_id = f"pull_{source}_from_api"
+
+    key_present = s3_hook.check_for_key(key=key, bucket_name=bucket)
     if run_type == "backfill":
         # Pull from file if possible, else stop backfill for that nwss type
-        return f"pull_{source}_from_file" if good_key else None
+        return pull_old_task_id if key_present else None
     else:
         # Pull from file if possible, else pull from API
-        return f"pull_{source}_from_file" if good_key else f"pull_{source}_from_api"
-
-
-def run_if_not_present(
-    key: str, pull_old_job: str, pull_fresh_job: str, conn_id="aws_default", **context
-) -> str | None:
-    """Run if the file is missing
-    :param filename:
-    :param conn_id: the name of the aws connection.
-    """
-    s3_bucket = os.getenv("AWS_S3_BUCKET")
-    s3_hook = S3Hook(aws_conn_id=conn_id)
-    dag_run = context["dag_run"]
-    run_type = dag_run.run_type
-    try:
-        good_key = s3_hook.head_object(key=key)
-    except Exception:
-        good_key = None
-
-    if run_type == "backfill":
-        # Pull from file if possible, else stop backfill for that nwss type
-        return pull_old_job if good_key else None
-    else:
-        # Pull from file if possible, else pull from API
-        return pull_old_job if good_key else pull_fresh_job
+        return pull_old_task_id if key_present else pull_fresh_task_id
 
 
 def parse_data(filepath, column_dict):

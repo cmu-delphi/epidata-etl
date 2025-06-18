@@ -18,7 +18,7 @@ from dags.common.operators.census_operator import CensusOperator
 from dags.common.utils.database_management import upload_streaming_csv_to_postgres
 from dags.common.utils.helper_functions import (
     decompress_s3,
-    run_if_not_present,
+    determine_pull_source,
 )
 
 load_dotenv()
@@ -98,11 +98,11 @@ def population():
                         # do we already have this saved in the bucket?
                         should_pull = BranchPythonOperator(
                             task_id=f"determine_pull_method_{task_str}",
-                            python_callable=run_if_not_present,
+                            python_callable=determine_pull_source,
                             op_kwargs={
-                                "key": f"{DAG_ID}/pull_data_{task_str}_{'{{ ds_nodash }}'}.json.gz",
-                                "pull_old_job": f"{task_str}.present",
-                                "pull_fresh_job": f"{task_str}.pull_from_census_api",
+                                "key_prefix": f"{DAG_ID}/pull_data_{task_str}",
+                                "pull_old_task_id": f"{task_str}.present",
+                                "pull_fresh_task_id": f"{task_str}.pull_from_census_api",
                             },
                             do_xcom_push=False,
                         )
