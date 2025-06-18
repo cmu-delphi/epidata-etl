@@ -141,12 +141,14 @@ def join_across_years(
     geo_level: tuple[str, str],
     dataset_ids: dict[str, str],
     ds_nodash: str,
+    load: bool = True,
 ):
     """join multiple years of census results into a normalized DataFrame
 
     :param list_of_year_filenames: a list of tuples of the form (year, json_result), as created by a CensusOperator
     :param geo_level: the geo level used
     :param dataset_ids: the dictionary of dataset name mappings
+    load: whether to return or load the value into postgres
     """
     list_of_year_results = [decompress_s3(filename) for filename in list_of_year_filenames]
     polars_results = []
@@ -169,18 +171,21 @@ def join_across_years(
         .sort(["geo_value", "year"])
         .select("geo_type", "geo_value", "year", "population")
     )
-    # convert polars df to a csv stream and COPY
-    byte_stream = io.BytesIO()
-    yearly_pop.write_csv(byte_stream)
-    byte_stream.seek(0)
-    upload_streaming_csv_to_postgres(
-        byte_stream,
-        "postgres_default",
-        "population",
-        f"population_yearly_{ds_nodash}",
-        mode="raw",
-    )
-    return None
+    if load:
+        # convert polars df to a csv stream and COPY
+        byte_stream = io.BytesIO()
+        yearly_pop.write_csv(byte_stream)
+        byte_stream.seek(0)
+        upload_streaming_csv_to_postgres(
+            byte_stream,
+            "postgres_default",
+            "population",
+            f"population_yearly_{ds_nodash}",
+            mode="raw",
+        )
+        return None
+    else:
+        return yearly_pop
 
 
 population()

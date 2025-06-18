@@ -23,6 +23,7 @@ SOCRATA_DATA_FILEPATH = list(Path(f"{TEST_ROOT_DIR}/test_data/socrata").glob("*p
 
 SOCRATA_METADATA_FILEPATH = list(Path(f"{TEST_ROOT_DIR}/test_data/socrata").glob("*metadata.json"))
 
+CENSUS_DATA_ROOT = TEST_ROOT_DIR / "census"
 
 @pytest.fixture
 def dagbag():

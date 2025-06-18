@@ -41,9 +41,9 @@ class CensusHook(BaseHook):
         self,
         dataset_ids: dict[str, str],
         geo_level: tuple[str, str],
+        year: int,
         geo_limit: str = "*",
-        year: int | None = None,
-    ) -> list[tuple[int, list]]:
+    ) -> tuple[int, list]:
         """`get` raw acs5 data, adding in years and standardizing columns
 
         Parameters
@@ -61,11 +61,11 @@ class CensusHook(BaseHook):
 
         The release dates come from here: https://www.census.gov/programs-surveys/acs/news/data-releases.html
         """
-        return [
+        return (
             year,
             self.census.acs5.get(
                 tuple(dataset_ids.keys()),
                 geo={"for": f"{geo_level[0]}:{geo_limit}"},
                 year=year,
             ),
-        ]
+        )
