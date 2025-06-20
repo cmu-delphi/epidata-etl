@@ -1,0 +1,63 @@
+"tasks composed of python functions exclusive to population"
+
+import io
+
+import polars as pl
+from airflow.decorators import task
+from dags.common.utils.database_management import upload_streaming_csv_to_postgres
+from dags.common.utils.helper_functions import (
+    decompress_s3,
+)
+
+
+@task(trigger_rule="none_failed_or_skipped")
+def join_across_years(
+    list_of_year_filenames: list[str],
+    geo_level: tuple[str, str],
+    dataset_ids: dict[str, str],
+    ds_nodash: str,
+    load: bool = True,
+):
+    """join multiple years of census results into a normalized DataFrame
+
+    :param list_of_year_filenames: a list of tuples of the form (year, json_result), as created by a CensusOperator
+    :param geo_level: the geo level used
+    :param dataset_ids: the dictionary of dataset name mappings
+    load: whether to return or load the value into postgres
+    """
+    list_of_year_results = [decompress_s3(filename) for filename in list_of_year_filenames]
+    polars_results = []
+    # translate each result into a DataFrame and add a year column
+    for year_res in list_of_year_results:
+        year, res = year_res
+        single_polars = pl.from_dicts(res).with_columns(pl.lit(year).alias("year"))
+        if geo_level[0] == "zip code tabulation area":
+            single_polars = single_polars.drop("state", strict=False)
+        polars_results.append(single_polars)
+    yearly_pop = pl.concat(polars_results)
+    # county data separates the fips into separate columns, so we concatinate
+    if geo_level[0] == "county":
+        yearly_pop = yearly_pop.with_columns(county=pl.col("state") + pl.col("county")).drop("state")
+    # rename the data columns, and "lengthen" the `geo_level` into a separate column
+    yearly_pop = (
+        yearly_pop.rename(dataset_ids)
+        .rename({geo_level[0]: "geo_value"})
+        .with_columns(geo_type=pl.lit(geo_level[1]))
+        .sort(["geo_value", "year"])
+        .select("geo_type", "geo_value", "year", "population")
+    )
+    if load:
+        # convert polars df to a csv stream and COPY
+        byte_stream = io.BytesIO()
+        yearly_pop.write_csv(byte_stream)
+        byte_stream.seek(0)
+        upload_streaming_csv_to_postgres(
+            byte_stream,
+            "postgres_default",
+            "population",
+            f"population_yearly_{ds_nodash}",
+            mode="raw",
+        )
+        return None
+    else:
+        return yearly_pop
