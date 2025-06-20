@@ -29,8 +29,8 @@ def check_run_type(metric_key, conc_key, bucket, **context):
     """Checks if the current DAG run is a backfill or not.
     Handle pull data accordingly.
     """
-    conc_pull_type = determine_pull_source("concentration", conc_key, bucket, **context)
-    metric_pull_type = determine_pull_source("metric", metric_key, bucket, **context)
+    conc_pull_type = determine_pull_source(conc_key, "concentration", bucket, **context)
+    metric_pull_type = determine_pull_source(metric_key, "metric", bucket, **context)
     return metric_pull_type, conc_pull_type
 
 

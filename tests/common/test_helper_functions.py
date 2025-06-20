@@ -44,7 +44,7 @@ def test_determine_pull_source_with_file(mock_head_object, mock_context, run_typ
     source = "source"
     key_prefix = f"{source}/pull_data"
     bucket = "bucket"
-    task_id = determine_pull_source(source, key_prefix, bucket, **mock_context)
+    task_id = determine_pull_source(key_prefix, source, bucket, **mock_context)
 
     # if file exists should default to task id to pull from file
     if response:
@@ -68,7 +68,7 @@ def test_determine_pull_source_failed(mock_s3_conn, mock_context, run_type):
         source = "source"
         key_prefix = f"{source}/pull_data"
         bucket = "bucket"
-        task_id = determine_pull_source(source, key_prefix, bucket, **mock_context)
+        task_id = determine_pull_source(key_prefix, source, bucket, **mock_context)
 
         assert task_id is None if run_type == "backfill" else f"pull_{source}_from_api"
 
