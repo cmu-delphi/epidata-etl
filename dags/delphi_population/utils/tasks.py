@@ -1,13 +1,11 @@
-"tasks composed of python functions exclusive to population"
+"""Tasks composed of python functions exclusive to population."""
 
 import io
 
 import polars as pl
 from airflow.decorators import task
 from dags.common.utils.database_management import upload_streaming_csv_to_postgres
-from dags.common.utils.helper_functions import (
-    decompress_s3,
-)
+from dags.common.utils.helper_functions import decompress_s3
 
 
 @task(trigger_rule="none_failed_or_skipped")
@@ -18,7 +16,7 @@ def join_across_years(
     ds_nodash: str,
     load: bool = True,
 ):
-    """join multiple years of census results into a normalized DataFrame
+    """Join multiple years of census results into a normalized DataFrame.
 
     :param list_of_year_filenames: a list of tuples of the form (year, json_result), as created by a CensusOperator
     :param geo_level: the geo level used
