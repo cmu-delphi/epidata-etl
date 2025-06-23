@@ -16,6 +16,7 @@ from dags.common.operators.census_operator import CensusOperator
 from dags.common.utils.helper_functions import (
     determine_pull_source,
 )
+from dags.delphi_population.utils.population_tasks import pull_s3_join_years
 
 load_dotenv()
 
@@ -119,7 +120,7 @@ def population():
                     year_names.append(
                         f"{DAG_ID}/pull_data_{task_str}_{'{{ ds_nodash }}'}.json.gz",
                     )
-                joining_data = join_across_years(
+                joining_data = pull_s3_join_years(
                     year_names,
                     geo,
                     dataset_dict,

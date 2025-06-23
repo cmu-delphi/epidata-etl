@@ -9,7 +9,7 @@ from dags.common.utils.helper_functions import decompress_s3
 
 
 @task(trigger_rule="none_failed_or_skipped")
-def join_across_years(
+def pull_s3_join_years(
     list_of_year_filenames: list[str],
     geo_level: tuple[str, str],
     dataset_ids: dict[str, str],
@@ -42,7 +42,7 @@ def join_across_years(
         .rename({geo_level[0]: "geo_value"})
         .with_columns(geo_type=pl.lit(geo_level[1]))
         .sort(["geo_value", "year"])
-        .select("geo_type", "geo_value", "year", "population")
+        .select("geo_type", "geo_value", "year", *(dataset_ids.values()))
     )
     if load:
         # convert polars df to a csv stream and COPY
