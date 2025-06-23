@@ -17,8 +17,6 @@ def test_census_hook():
         conn_type="generic",
         password="testing123",
     )
-    def mock_get_conn():
-        return
     with patch("dags.common.hooks.census_hook.CensusHook.get_connection", return_value = mock_conn):
         hook = census_hook.CensusHook("census_default")
     with patch("census.core.Client.get") as mock_get:

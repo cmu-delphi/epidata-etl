@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import pytest
 from airflow.models import DagRun
-from dags.common.utils.helper_functions import determine_pull_source, parse_data, compress, gzip_decompress, get_safe_value
+from dags.common.utils.helper_functions import determine_pull_source, parse_data, gzip_compress, gzip_decompress, get_safe_value
 
 from dags.common.utils.helper_functions import determine_pull_source, check_updates_socrata
 from tests.conftest import SOCRATA_DATA_FILEPATH, TEST_ROOT_DIR, SOCRATA_METADATA_FILEPATH
@@ -86,7 +86,7 @@ def test_compress_decompress_round_trip(filepath):
     with open(filepath) as f:
             original_data = json.load(f)
 
-    compressed_data = compress(original_data)
+    compressed_data = gzip_compress(original_data)
     decompressed_data = gzip_decompress(compressed_data)
     assert decompressed_data == original_data
 

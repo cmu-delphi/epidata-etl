@@ -5,10 +5,12 @@ from unittest.mock import patch
 import polars as pl
 import pytest
 from dags.delphi_population.utils.population_tasks import join_across_years
-from dags.common.utils.helper_functions import decompress_s3
+from dags.common.utils.helper_functions import (gzip_compress, decompress_s3)
+from airflow.models.connection import Connection
 
 from tests.conftest import CENSUS_DATA_ROOT
 
+dataset_ids = {"B01003_001E": "population", "B01003_001M": "margin"}
 
 def test_population_join():
     with open(Path(CENSUS_DATA_ROOT, "state_pop_margin_2022.json"), "r") as f:
@@ -21,7 +23,6 @@ def test_population_join():
         elif "2022" in kwargs["key_value"]:
             return test_data_2023
 
-    dataset_ids = {"B01003_001E": "population", "B01003_001M": "margin"}
 
     with patch("dags.common.utils.helper_functions.decompress_s3", switch_on_year) as smthin:
         records = join_across_years.function(

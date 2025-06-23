@@ -73,7 +73,7 @@ def parse_data(filepath, column_dict):
         yield [get_safe_value(record, col) for col in cols]
 
 
-def compress(decompressed_data):
+def gzip_compress(decompressed_data):
     """
     Compress data using gzip.
 

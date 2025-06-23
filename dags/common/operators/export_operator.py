@@ -28,7 +28,7 @@ class ExportOperator(BaseOperator):
         self.export_path = export_path
         self.date_type = date_type
 
-    def execute(self, context):
+    def execute(self, context):  # noqa: ARG002
         pg_hook = PostgresHook(postgres_conn_id=self.conn_id)
         source_table_name_full = f"{self.source_table_name}_{context['ds_nodash']}"
         result = pg_hook.get_records(f"select distinct timestamp from {source_table_name_full}")
