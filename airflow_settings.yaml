@@ -113,3 +113,9 @@ airflow:
           "schedule_interval": null,
           "start_date": "2020-02-01"
         }
+    - variable_name: delphi_population
+      variable_value: >
+        {
+          "schedule_interval": null,
+          "start_date": "2020-02-01"
+        }
