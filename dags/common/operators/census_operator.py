@@ -22,8 +22,8 @@ class CensusOperator(BaseOperator):
         census_conn_id,
         dataset_ids,
         geo_level,
+        year,
         geo_limit="*",
-        year=None,
         *args,
         **kwargs,
     ):
@@ -53,7 +53,7 @@ class CensusOperator(BaseOperator):
         # Pull data from Census API into list of (year,data) tuples,
         # each dict is a row, each key - value pair is column name - value
         hook = CensusHook(conn_id=self.census_conn_id)
-        full_list = hook.get_acs5_data(self.dataset_ids, self.geo_level, self.geo_limit, self.year)
+        full_list = hook.get_acs5_data(self.dataset_ids, self.geo_level, self.year, self.geo_limit)
 
         # Stash
         self.save_data(full_list)
