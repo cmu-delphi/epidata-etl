@@ -18,9 +18,11 @@ def pull_s3_join_years(
 ):
     """Join multiple years of census results into a normalized DataFrame.
 
-    :param list_of_year_filenames: a list of tuples of the form (year, json_result), as created by a CensusOperator
-    :param geo_level: the geo level used
-    :param dataset_ids: the dictionary of dataset name mappings
+    Parameters
+    ----------
+    list_of_year_filenames: a list of tuples of the form (year, json_result), as created by a CensusOperator
+    geo_level: the geo level used
+    dataset_ids: the dictionary of dataset name mappings
     load: whether to return or load the value into postgres
     """
     list_of_year_results = [decompress_s3(filename) for filename in list_of_year_filenames]
