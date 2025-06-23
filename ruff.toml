@@ -13,12 +13,12 @@ exclude = [
     "venv",
     "_template",
     ".astro",
-    "__init__.py"
+    "__init__.py",
 ]
 src = ["dags"]
 
 extend-exclude = ["tests"]
 
 [lint]
-select = ["I","D100","ARG","TC","TID","Q","ICN","F401"]
+select = ["I", "D100", "ARG", "TC", "TID", "Q", "ICN", "F401"]
 #ignore = ["BLE", "FBT", "FIX", "PIE", "PD", "RUF", "TRY", ]
