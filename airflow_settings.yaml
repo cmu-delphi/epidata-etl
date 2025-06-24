@@ -23,12 +23,7 @@ airflow:
           "endpoint_url": "http://minio:9000"
         }
     - conn_id: socrata_conn_id
-      conn_type: http
-      conn_host: data.cdc.gov
-      conn_extra: >
-        {
-          "X-App-token": ""
-        }
+      conn_type: socrata
   pools:
     - pool_name:
       pool_slot:
@@ -92,7 +87,7 @@ airflow:
           "start_date": "2020-02-01"
         }
     - variable_name: delphi_nndss
-      variable_value: > 
+      variable_value: >
         {
           "dataset_id": "x9gk-5huc",
           "export_path": "/usr/local/airflow/stash/receiving",

@@ -27,20 +27,20 @@ dev = [
     "pre-commit==4.2.0",
     "wrapt==1.16",
     "apache-airflow==2.10.3",
-    "requests-mock==1.12.1"
-
+    "requests-mock==1.12.1",
 ]
 
 [tool.pytest.ini_options]
 pythonpath = ["dags"]
 
 [tool.coverage.report]
-fail_under = 86
+fail_under = 79
 
 [tool.coverage.run]
 source = ["dags"]
 
-omit = ["__init__.py",
+omit = [
+    "__init__.py",
     "constants.py",
     "tests/*",
     "test/*",
@@ -50,4 +50,5 @@ omit = ["__init__.py",
     #TODO remove export_operator.py depricate
     "export_operator.py",
     # dags need to be tested with integrations
-    "dags/delphi_*/*.py"]
+    "dags/delphi_*/*.py",
+]

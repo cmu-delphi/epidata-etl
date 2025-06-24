@@ -6,7 +6,6 @@ import pandas as pd
 import us
 from airflow.models import BaseOperator
 from airflow.providers.postgres.hooks.postgres import PostgresHook
-from airflow.utils.decorators import apply_defaults
 from psycopg2.extras import execute_values
 
 from common.utils.geomap import GeoMapper
@@ -17,7 +16,6 @@ class NSSPGeoMapOperator(BaseOperator):
     template_ext = ".sql"
     template_fields = "ddl_sql"
 
-    @apply_defaults
     def __init__(
         self,
         geo_res: str,

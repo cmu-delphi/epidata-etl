@@ -3,7 +3,6 @@
 import os
 from datetime import datetime, timedelta
 
-import pandas as pd
 from airflow.decorators import dag
 from airflow.models import Variable
 from airflow.operators.python import BranchPythonOperator
@@ -12,11 +11,10 @@ from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from dotenv import load_dotenv
 
 from common.notifiers.slack_notifier import SlackNotifier
-from common.operators.socrata_operator import SocrataOperator
-from common.utils.helper_functions import determine_pull_source, parse_data
-
-from delphi_nndss.utils.constants import ALL_SQL_COLUMNS, ALL_SOCRATA_COLUMNS
-
+from common.operators.socrata_s3_operator import SocrataToS3Operator
+from common.utils.data_loading import parse_json_gz_file
+from common.utils.helper_functions import determine_pull_source
+from delphi_nndss.utils.constants import ALL_SOCRATA_COLUMNS
 
 load_dotenv()
 
@@ -52,10 +50,12 @@ def nndss():
         op_kwargs={"source": DAG_ID, "bucket": os.getenv("AWS_S3_BUCKET"), "key_prefix": f"{DAG_ID}/pull_data"},
     )
 
-    pull_from_api = SocrataOperator(
+    s3_key = f"{DAG_ID}/pull_data_{'{{ ds_nodash }}'}.json.gz"
+    pull_from_api = SocrataToS3Operator(
         task_id=f"pull_{DAG_ID}_from_api",
         aws_conn_id="aws_default",
-        s3_key=f"{DAG_ID}/pull_data_{'{{ ds_nodash }}'}.json.gz",
+        s3_key=s3_key,
+        s3_bucket="localdev",
         dataset_id=params["dataset_id"],
     )
 
@@ -63,11 +63,11 @@ def nndss():
         task_id=f"pull_{DAG_ID}_from_file",
         s3_bucket=os.getenv("AWS_S3_BUCKET"),
         table=f"{DAG_ID}.pull_data_{'{{ ds_nodash }}'}",
-        s3_key=f"{DAG_ID}/pull_data_{'{{ ds_nodash }}'}.json.gz",  # must match the s3_key used in SocrataOperator
+        s3_key=s3_key,
         column_list=list(ALL_SOCRATA_COLUMNS.keys()),
         sql_conn_id="postgres_default",
         aws_conn_id="aws_default",
-        parser=lambda filepath: parse_data(filepath, ALL_SOCRATA_COLUMNS),
+        parser=lambda filepath: parse_json_gz_file(filepath, ALL_SOCRATA_COLUMNS),
         trigger_rule="none_failed_min_one_success",
     )
 

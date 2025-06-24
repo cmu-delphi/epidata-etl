@@ -1,10 +1,8 @@
 """indicator pipeline for nssp"""
 
-import json
 import os
 from datetime import datetime, timedelta
 
-import pandas as pd
 from airflow.decorators import dag
 from airflow.models import Variable
 from airflow.operators.python import BranchPythonOperator
@@ -14,9 +12,9 @@ from dotenv import load_dotenv
 
 from common.notifiers.slack_notifier import SlackNotifier
 from common.operators.export_operator import ExportOperator
-from common.operators.socrata_operator import SocrataOperator
-from common.utils.helper_functions import determine_pull_source, parse_data
-
+from common.operators.socrata_s3_operator import SocrataToS3Operator
+from common.utils.data_loading import parse_json_gz_file
+from common.utils.helper_functions import determine_pull_source
 from delphi_nssp.utils.constants import ALL_SOCRATA_COLUMNS, SIGNALS_MAP
 from delphi_nssp.utils.nssp_geomap_operator import NSSPGeoMapOperator
 
@@ -60,11 +58,12 @@ def nssp():
         },
     )
 
-    pull_from_api = SocrataOperator(
+    pull_from_api = SocrataToS3Operator(
         task_id=f"pull_{DAG_ID}_from_api",
-        aws_conn_id="aws_default",
-        s3_key=f"{DAG_ID}/pull_data_{'{{ ds_nodash }}'}.json.gz",
         dataset_id=params["dataset_id"],
+        s3_key=f"{DAG_ID}/pull_data_{'{{ ds_nodash }}'}.json.gz",
+        s3_bucket="localdev",
+        aws_conn_id="aws_default",
     )
 
     pull_nssp_from_file = S3ToSqlOperator(
@@ -75,7 +74,7 @@ def nssp():
         column_list=list(ALL_SOCRATA_COLUMNS.keys()),
         sql_conn_id="postgres_default",
         aws_conn_id="aws_default",
-        parser=lambda filepath: parse_data(filepath, ALL_SOCRATA_COLUMNS),
+        parser=lambda filepath: parse_json_gz_file(filepath, ALL_SOCRATA_COLUMNS),
         trigger_rule="none_failed_min_one_success",
     )
 
