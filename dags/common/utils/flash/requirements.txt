@@ -1,0 +1,7 @@
+pymysql
+scipy
+pandas
+sqlalchemy
+epiweeks
+numpy
+datetime
