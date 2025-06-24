@@ -21,7 +21,8 @@ A ETL pipeline serving epidemiological data using Airflow.
     * [MinIO](#minio)
     * [Pre-commit hooks](#pre-commit-hooks)
   * [Developing Locally Without Docker](#developing-locally-without-docker)
-    * [Limitations](#limitations) 
+    * [Limitations](#limitations)
+  * [Troubleshooting](#troubleshooting)
 * [Testing](#testing)
   * [Unit Tests](#unit-tests)
   * [Dag integrity](#dag-integrity)
@@ -403,6 +404,10 @@ which expect the dag files to be under the home directory
 - need to set additional external services
 - potential conflicts with astro and vanilla docker compose setup.
   - airflow.cfg will conflict with astro setup.
+
+#### Troubleshooting
+
+- If you're developing on Windows WSL and you run into permissions issues when running Just commands, see [here](https://github.com/casey/just/issues/2702).
 
 ### Testing
 
