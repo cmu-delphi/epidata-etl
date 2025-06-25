@@ -15,14 +15,14 @@ ALL_SOCRATA_COLUMNS = {
     "fips": "varchar(54)",
     "trend_source": "text",
     "buildnumber": "text",
-    "percent_visits_combined": "float",
-    "percent_visits_covid": "float",
-    "percent_visits_influenza": "float",
-    "percent_visits_rsv": "float",
-    "percent_visits_smoothed": "float",
-    "percent_visits_smoothed_covid": "float",
-    "percent_visits_smoothed_1": "float",
-    "percent_visits_smoothed_rsv": "float",
+    "percent_visits_combined": "float4",
+    "percent_visits_covid": "float4",
+    "percent_visits_influenza": "float4",
+    "percent_visits_rsv": "float4",
+    "percent_visits_smoothed": "float4",
+    "percent_visits_smoothed_covid": "float4",
+    "percent_visits_smoothed_1": "float4",
+    "percent_visits_smoothed_rsv": "float4",
 }
 
 ALL_SOCRATA_COLUMNS_PANDAS = {

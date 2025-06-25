@@ -8,13 +8,14 @@ from airflow.models import Variable
 from airflow.operators.python import BranchPythonOperator
 from airflow.providers.amazon.aws.transfers.s3_to_sql import S3ToSqlOperator
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
+from airflow.sensors.python import PythonSensor
 from dotenv import load_dotenv
 
 from common.notifiers.slack_notifier import SlackNotifier
 from common.operators.export_operator import ExportOperator
 from common.operators.socrata_s3_operator import SocrataToS3Operator
 from common.utils.data_loading import parse_json_gz_file
-from common.utils.helper_functions import determine_pull_source
+from common.utils.helper_functions import check_updates_socrata, determine_pull_source
 from delphi_nssp.utils.constants import ALL_SOCRATA_COLUMNS, SIGNALS_MAP
 from delphi_nssp.utils.nssp_geomap_operator import NSSPGeoMapOperator
 
@@ -31,7 +32,7 @@ DAG_ID = "nssp"
 
 @dag(
     dag_id=DAG_ID,
-    schedule_interval=params["schedule_interval"],
+    schedule=params["schedule_interval"],
     start_date=datetime.strptime(params["start_date"], "%Y-%m-%d"),
     catchup=False,
     tags=["indicator"],
@@ -41,6 +42,15 @@ DAG_ID = "nssp"
     template_searchpath=[f"{BASE_SQL_PATH}/nssp", f"{BASE_SQL_PATH}/common"],
 )
 def nssp():
+    # TODO this solution does not account for race conditions
+    check_nssp_updates = PythonSensor(
+        task_id=f"check_{DAG_ID}_updates",
+        python_callable=check_updates_socrata,
+        op_kwargs={"dataset_id": params["dataset_id"]},
+        mode="reschedule",
+        timeout=60 * 10,
+    )
+
     create_nssp_table = SQLExecuteQueryOperator(
         task_id="create_nssp_table",
         conn_id="postgres_default",
@@ -58,7 +68,7 @@ def nssp():
         },
     )
 
-    pull_from_api = SocrataToS3Operator(
+    pull_nssp_from_api = SocrataToS3Operator(
         task_id=f"pull_{DAG_ID}_from_api",
         dataset_id=params["dataset_id"],
         s3_key=f"{DAG_ID}/pull_data_{'{{ ds_nodash }}'}.json.gz",
@@ -107,9 +117,9 @@ def nssp():
             )
             geo_chunk >> export_signal
 
-        pull_from_api >> pull_nssp_from_file >> geo_chunk
+        pull_nssp_from_api >> pull_nssp_from_file >> geo_chunk
 
-    create_nssp_table >> determine_pull_method >> [pull_from_api, pull_nssp_from_file]
+    check_nssp_updates >> create_nssp_table >> determine_pull_method >> [pull_nssp_from_api, pull_nssp_from_file]
 
 
 nssp()

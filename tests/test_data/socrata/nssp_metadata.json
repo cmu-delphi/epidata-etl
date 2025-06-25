@@ -1,0 +1,1879 @@
+{
+    "id": "rdmq-nq56",
+    "name": "NSSP Emergency Department Visit Trajectories by State and Sub State Regions- COVID-19, Flu, RSV, Combined  ",
+    "assetType": "dataset",
+    "averageRating": 0,
+    "category": "Public Health Surveillance",
+    "createdAt": 1702601898,
+    "description": "NSSP Emergency Department (ED) Visit Trajectories by State and Sub-State Regions- COVID-19, Flu, RSV, Combined. This dataset provides the percentage of emergency department patient visits for the specified pathogen of all ED patient visits for the specified geographic part of the country that were observed for the given week from data submitted to the National Syndromic Surveillance Program (NSSP). In addition, the trend over time is characterized as increasing, decreasing or no change, with exceptions for when there are no data available, the data are too sparse, or there are not enough data to compute a trend. These data are to provide awareness of how the weekly trend is changing for the given geographic region.  \n\nNote that the reported sub-state trends are from Health Service Areas (HSA) and the data reported from the health care facilities located within the given HSA. Health Service Areas are regions of one or more counties that align to patterns of care seeking. The HSA level data are reported for each county in the HSA. \n\nMore information on HSAs is available <a href=\"https://seer.cancer.gov/seerstat/variables/countyattribs/hsa.html\"><b>here</b></a>.\n\nFor the emergency department time series, trajectory classifications reported on for sub-state (HSA) emergency department time series, trajectory classifications are based on approximations of the first derivative (slope) of trends that are smoothed using generalized additive models (GAMs). To determine time intervals in which the slope is sufficiently changing (i.e., rate of change distinguishable from 0), 95% confidence intervals for the slope approximations are calculated and assessed. Weeks with a 95% confidence interval not containing 0 are classified as increasing if the slope estimate is positive and decreasing if the slope estimate is negative. Weeks with a 95% confidence interval containing 0 are classified as stable. In the scenario that an HSA's time series is determined to be too sparse (i.e., many weeks with percentages of 0%), a model is not fit, and the HSA is classified as “sparse”.  \n\nFor additional information, please see: <a href=\"https://www.cdc.gov/ncird/surveillance/respiratory-illnesses/index.html#companion-guide\"><b>Companion Guide: NSSP Emergency Department Data on Respiratory Illness</b></a>\n\nUpdated once per week on Fridays. ",
+    "diciBackend": false,
+    "displayType": "table",
+    "downloadCount": 4461,
+    "hideFromCatalog": false,
+    "hideFromDataJson": false,
+    "licenseId": "USGOV_WORKS",
+    "locked": false,
+    "newBackend": true,
+    "numberOfComments": 0,
+    "oid": 40285738,
+    "provenance": "official",
+    "publicationAppendEnabled": false,
+    "publicationDate": 1702927142,
+    "publicationGroup": 19399375,
+    "publicationStage": "published",
+    "tableId": 19401623,
+    "totalTimesRated": 0,
+    "viewCount": 33554,
+    "viewLastModified": 1750441343,
+    "viewType": "tabular",
+    "approvals": [
+        {
+            "reviewedAt": 1702928000,
+            "reviewedAutomatically": true,
+            "state": "approved",
+            "submissionId": 6003303,
+            "submissionObject": "public_audience_request",
+            "submissionOutcome": "change_audience",
+            "submittedAt": 1702928000,
+            "targetAudience": "public",
+            "workflowId": 2100,
+            "submissionDetails": {
+                "permissionType": "READ"
+            },
+            "submissionOutcomeApplication": {
+                "endedAt": 1702928000,
+                "failureCount": 0,
+                "startedAt": 1702928000,
+                "status": "success"
+            },
+            "submitter": {
+                "id": "g7yu-rfqd",
+                "displayName": "VYK7@cdc.gov"
+            }
+        }
+    ],
+    "clientContext": {
+        "clientContextVariables": [],
+        "inheritedVariables": {}
+    },
+    "columns": [
+        {
+            "id": 587014705,
+            "name": "week_end",
+            "dataTypeName": "calendar_date",
+            "description": "",
+            "fieldName": "week_end",
+            "position": 1,
+            "renderTypeName": "calendar_date",
+            "tableColumnId": 150501640,
+            "cachedContents": {
+                "non_null": "436934",
+                "largest": "2025-06-14T00:00:00.000",
+                "null": "0",
+                "top": [
+                    {
+                        "item": "2022-10-01T00:00:00.000",
+                        "count": "3077"
+                    },
+                    {
+                        "item": "2022-10-08T00:00:00.000",
+                        "count": "3077"
+                    },
+                    {
+                        "item": "2022-10-15T00:00:00.000",
+                        "count": "3077"
+                    },
+                    {
+                        "item": "2022-10-22T00:00:00.000",
+                        "count": "3077"
+                    },
+                    {
+                        "item": "2022-10-29T00:00:00.000",
+                        "count": "3077"
+                    },
+                    {
+                        "item": "2022-11-05T00:00:00.000",
+                        "count": "3077"
+                    },
+                    {
+                        "item": "2022-11-12T00:00:00.000",
+                        "count": "3077"
+                    },
+                    {
+                        "item": "2022-11-19T00:00:00.000",
+                        "count": "3077"
+                    },
+                    {
+                        "item": "2022-11-26T00:00:00.000",
+                        "count": "3077"
+                    },
+                    {
+                        "item": "2022-12-03T00:00:00.000",
+                        "count": "3077"
+                    },
+                    {
+                        "item": "2022-12-10T00:00:00.000",
+                        "count": "3077"
+                    },
+                    {
+                        "item": "2022-12-17T00:00:00.000",
+                        "count": "3077"
+                    },
+                    {
+                        "item": "2022-12-24T00:00:00.000",
+                        "count": "3077"
+                    },
+                    {
+                        "item": "2022-12-31T00:00:00.000",
+                        "count": "3077"
+                    },
+                    {
+                        "item": "2023-01-07T00:00:00.000",
+                        "count": "3077"
+                    },
+                    {
+                        "item": "2023-01-14T00:00:00.000",
+                        "count": "3077"
+                    },
+                    {
+                        "item": "2023-01-21T00:00:00.000",
+                        "count": "3077"
+                    },
+                    {
+                        "item": "2023-01-28T00:00:00.000",
+                        "count": "3077"
+                    },
+                    {
+                        "item": "2023-02-04T00:00:00.000",
+                        "count": "3077"
+                    },
+                    {
+                        "item": "2023-02-11T00:00:00.000",
+                        "count": "3077"
+                    }
+                ],
+                "smallest": "2022-10-01T00:00:00.000",
+                "count": "436934",
+                "cardinality": "142"
+            },
+            "format": {
+                "view": "iso_8601_date"
+            }
+        },
+        {
+            "id": 587014706,
+            "name": "geography",
+            "dataTypeName": "text",
+            "description": "",
+            "fieldName": "geography",
+            "position": 2,
+            "renderTypeName": "text",
+            "tableColumnId": 150501641,
+            "cachedContents": {
+                "non_null": "436934",
+                "largest": "Wyoming",
+                "null": "0",
+                "top": [
+                    {
+                        "item": "Texas",
+                        "count": "36210"
+                    },
+                    {
+                        "item": "Georgia",
+                        "count": "22720"
+                    },
+                    {
+                        "item": "Virginia",
+                        "count": "19170"
+                    },
+                    {
+                        "item": "Kentucky",
+                        "count": "17182"
+                    },
+                    {
+                        "item": "Kansas",
+                        "count": "15052"
+                    },
+                    {
+                        "item": "Illinois",
+                        "count": "14626"
+                    },
+                    {
+                        "item": "North Carolina",
+                        "count": "14342"
+                    },
+                    {
+                        "item": "Iowa",
+                        "count": "14200"
+                    },
+                    {
+                        "item": "Tennessee",
+                        "count": "13632"
+                    },
+                    {
+                        "item": "Nebraska",
+                        "count": "13348"
+                    },
+                    {
+                        "item": "Indiana",
+                        "count": "13206"
+                    },
+                    {
+                        "item": "Ohio",
+                        "count": "12638"
+                    },
+                    {
+                        "item": "Minnesota",
+                        "count": "12496"
+                    },
+                    {
+                        "item": "Michigan",
+                        "count": "11928"
+                    },
+                    {
+                        "item": "Mississippi",
+                        "count": "11786"
+                    },
+                    {
+                        "item": "Oklahoma",
+                        "count": "11076"
+                    },
+                    {
+                        "item": "Arkansas",
+                        "count": "10792"
+                    },
+                    {
+                        "item": "Wisconsin",
+                        "count": "10366"
+                    },
+                    {
+                        "item": "Florida",
+                        "count": "9656"
+                    },
+                    {
+                        "item": "Pennsylvania",
+                        "count": "9656"
+                    }
+                ],
+                "smallest": "Alabama",
+                "count": "436934",
+                "cardinality": "51"
+            },
+            "format": {}
+        },
+        {
+            "id": 587014707,
+            "name": "county",
+            "dataTypeName": "text",
+            "description": "",
+            "fieldName": "county",
+            "position": 3,
+            "renderTypeName": "text",
+            "tableColumnId": 150501642,
+            "cachedContents": {
+                "non_null": "436934",
+                "largest": "Ziebach",
+                "null": "0",
+                "top": [
+                    {
+                        "item": "All",
+                        "count": "7242"
+                    },
+                    {
+                        "item": "Washington",
+                        "count": "4260"
+                    },
+                    {
+                        "item": "Jefferson",
+                        "count": "3550"
+                    },
+                    {
+                        "item": "Franklin",
+                        "count": "3408"
+                    },
+                    {
+                        "item": "Jackson",
+                        "count": "3266"
+                    },
+                    {
+                        "item": "Lincoln",
+                        "count": "3266"
+                    },
+                    {
+                        "item": "Madison",
+                        "count": "2698"
+                    },
+                    {
+                        "item": "Union",
+                        "count": "2556"
+                    },
+                    {
+                        "item": "Montgomery",
+                        "count": "2414"
+                    },
+                    {
+                        "item": "Clay",
+                        "count": "2414"
+                    },
+                    {
+                        "item": "Monroe",
+                        "count": "2272"
+                    },
+                    {
+                        "item": "Marion",
+                        "count": "2272"
+                    },
+                    {
+                        "item": "Wayne",
+                        "count": "2130"
+                    },
+                    {
+                        "item": "Grant",
+                        "count": "2130"
+                    },
+                    {
+                        "item": "Warren",
+                        "count": "1846"
+                    },
+                    {
+                        "item": "Greene",
+                        "count": "1846"
+                    },
+                    {
+                        "item": "Lee",
+                        "count": "1704"
+                    },
+                    {
+                        "item": "Lake",
+                        "count": "1704"
+                    },
+                    {
+                        "item": "Adams",
+                        "count": "1704"
+                    },
+                    {
+                        "item": "Carroll",
+                        "count": "1704"
+                    }
+                ],
+                "smallest": "Abbeville",
+                "count": "436934",
+                "cardinality": "1820"
+            },
+            "format": {}
+        },
+        {
+            "id": 587014708,
+            "name": "percent_visits_combined",
+            "dataTypeName": "number",
+            "description": "",
+            "fieldName": "percent_visits_combined",
+            "position": 4,
+            "renderTypeName": "number",
+            "tableColumnId": 150501643,
+            "cachedContents": {
+                "non_null": "245165",
+                "largest": "100.0",
+                "null": "191769",
+                "top": [
+                    {
+                        "item": "0.0",
+                        "count": "12454"
+                    },
+                    {
+                        "item": "0.49",
+                        "count": "931"
+                    },
+                    {
+                        "item": "0.68",
+                        "count": "824"
+                    },
+                    {
+                        "item": "0.47",
+                        "count": "800"
+                    },
+                    {
+                        "item": "0.74",
+                        "count": "786"
+                    },
+                    {
+                        "item": "0.59",
+                        "count": "785"
+                    },
+                    {
+                        "item": "0.81",
+                        "count": "783"
+                    },
+                    {
+                        "item": "0.61",
+                        "count": "777"
+                    },
+                    {
+                        "item": "0.56",
+                        "count": "774"
+                    },
+                    {
+                        "item": "0.67",
+                        "count": "767"
+                    },
+                    {
+                        "item": "0.86",
+                        "count": "763"
+                    },
+                    {
+                        "item": "0.65",
+                        "count": "754"
+                    },
+                    {
+                        "item": "0.5",
+                        "count": "742"
+                    },
+                    {
+                        "item": "0.54",
+                        "count": "738"
+                    },
+                    {
+                        "item": "0.85",
+                        "count": "737"
+                    },
+                    {
+                        "item": "0.75",
+                        "count": "731"
+                    },
+                    {
+                        "item": "0.62",
+                        "count": "730"
+                    },
+                    {
+                        "item": "0.6",
+                        "count": "724"
+                    },
+                    {
+                        "item": "0.69",
+                        "count": "723"
+                    },
+                    {
+                        "item": "0.52",
+                        "count": "718"
+                    }
+                ],
+                "smallest": "0.0",
+                "count": "436934",
+                "cardinality": "2103"
+            },
+            "format": {
+                "decimalSeparator": ".",
+                "groupSeparator": ","
+            }
+        },
+        {
+            "id": 587014709,
+            "name": "percent_visits_covid",
+            "dataTypeName": "number",
+            "description": "",
+            "fieldName": "percent_visits_covid",
+            "position": 5,
+            "renderTypeName": "number",
+            "tableColumnId": 150501644,
+            "cachedContents": {
+                "non_null": "324754",
+                "largest": "100.0",
+                "null": "112180",
+                "top": [
+                    {
+                        "item": "0.0",
+                        "count": "25539"
+                    },
+                    {
+                        "item": "0.38",
+                        "count": "1863"
+                    },
+                    {
+                        "item": "0.37",
+                        "count": "1851"
+                    },
+                    {
+                        "item": "0.41",
+                        "count": "1825"
+                    },
+                    {
+                        "item": "0.33",
+                        "count": "1823"
+                    },
+                    {
+                        "item": "0.36",
+                        "count": "1809"
+                    },
+                    {
+                        "item": "0.32",
+                        "count": "1770"
+                    },
+                    {
+                        "item": "0.43",
+                        "count": "1756"
+                    },
+                    {
+                        "item": "0.34",
+                        "count": "1739"
+                    },
+                    {
+                        "item": "0.49",
+                        "count": "1735"
+                    },
+                    {
+                        "item": "0.48",
+                        "count": "1729"
+                    },
+                    {
+                        "item": "0.42",
+                        "count": "1721"
+                    },
+                    {
+                        "item": "0.31",
+                        "count": "1700"
+                    },
+                    {
+                        "item": "0.35",
+                        "count": "1698"
+                    },
+                    {
+                        "item": "0.5",
+                        "count": "1686"
+                    },
+                    {
+                        "item": "0.39",
+                        "count": "1682"
+                    },
+                    {
+                        "item": "0.47",
+                        "count": "1679"
+                    },
+                    {
+                        "item": "0.28",
+                        "count": "1669"
+                    },
+                    {
+                        "item": "0.44",
+                        "count": "1659"
+                    },
+                    {
+                        "item": "0.51",
+                        "count": "1649"
+                    }
+                ],
+                "smallest": "0.0",
+                "count": "436934",
+                "cardinality": "980"
+            },
+            "format": {
+                "decimalSeparator": ".",
+                "groupSeparator": ","
+            }
+        },
+        {
+            "id": 587014710,
+            "name": "percent_visits_influenza",
+            "dataTypeName": "number",
+            "description": "",
+            "fieldName": "percent_visits_influenza",
+            "position": 6,
+            "renderTypeName": "number",
+            "tableColumnId": 150501645,
+            "cachedContents": {
+                "non_null": "324754",
+                "largest": "100.0",
+                "null": "112180",
+                "top": [
+                    {
+                        "item": "0.0",
+                        "count": "66801"
+                    },
+                    {
+                        "item": "0.06",
+                        "count": "4645"
+                    },
+                    {
+                        "item": "0.09",
+                        "count": "4590"
+                    },
+                    {
+                        "item": "0.05",
+                        "count": "4472"
+                    },
+                    {
+                        "item": "0.07",
+                        "count": "4349"
+                    },
+                    {
+                        "item": "0.08",
+                        "count": "4304"
+                    },
+                    {
+                        "item": "0.12",
+                        "count": "4296"
+                    },
+                    {
+                        "item": "0.1",
+                        "count": "4283"
+                    },
+                    {
+                        "item": "0.13",
+                        "count": "4056"
+                    },
+                    {
+                        "item": "0.11",
+                        "count": "3973"
+                    },
+                    {
+                        "item": "0.14",
+                        "count": "3558"
+                    },
+                    {
+                        "item": "0.04",
+                        "count": "3442"
+                    },
+                    {
+                        "item": "0.15",
+                        "count": "3338"
+                    },
+                    {
+                        "item": "0.17",
+                        "count": "3270"
+                    },
+                    {
+                        "item": "0.16",
+                        "count": "3161"
+                    },
+                    {
+                        "item": "0.03",
+                        "count": "3071"
+                    },
+                    {
+                        "item": "0.18",
+                        "count": "3028"
+                    },
+                    {
+                        "item": "0.2",
+                        "count": "2921"
+                    },
+                    {
+                        "item": "0.19",
+                        "count": "2875"
+                    },
+                    {
+                        "item": "0.21",
+                        "count": "2773"
+                    }
+                ],
+                "smallest": "0.0",
+                "count": "436934",
+                "cardinality": "1856"
+            },
+            "format": {
+                "decimalSeparator": ".",
+                "groupSeparator": ","
+            }
+        },
+        {
+            "id": 587014711,
+            "name": "percent_visits_rsv",
+            "dataTypeName": "number",
+            "description": "",
+            "fieldName": "percent_visits_rsv",
+            "position": 7,
+            "renderTypeName": "number",
+            "tableColumnId": 150501646,
+            "cachedContents": {
+                "non_null": "324754",
+                "largest": "50.0",
+                "null": "112180",
+                "top": [
+                    {
+                        "item": "0.0",
+                        "count": "126381"
+                    },
+                    {
+                        "item": "0.03",
+                        "count": "8396"
+                    },
+                    {
+                        "item": "0.02",
+                        "count": "7875"
+                    },
+                    {
+                        "item": "0.04",
+                        "count": "7082"
+                    },
+                    {
+                        "item": "0.05",
+                        "count": "6896"
+                    },
+                    {
+                        "item": "0.06",
+                        "count": "6468"
+                    },
+                    {
+                        "item": "0.01",
+                        "count": "5359"
+                    },
+                    {
+                        "item": "0.07",
+                        "count": "5327"
+                    },
+                    {
+                        "item": "0.08",
+                        "count": "4539"
+                    },
+                    {
+                        "item": "0.09",
+                        "count": "4461"
+                    },
+                    {
+                        "item": "0.1",
+                        "count": "3979"
+                    },
+                    {
+                        "item": "0.11",
+                        "count": "3561"
+                    },
+                    {
+                        "item": "0.12",
+                        "count": "3518"
+                    },
+                    {
+                        "item": "0.13",
+                        "count": "3411"
+                    },
+                    {
+                        "item": "0.14",
+                        "count": "3110"
+                    },
+                    {
+                        "item": "0.15",
+                        "count": "2826"
+                    },
+                    {
+                        "item": "0.17",
+                        "count": "2533"
+                    },
+                    {
+                        "item": "0.16",
+                        "count": "2359"
+                    },
+                    {
+                        "item": "0.19",
+                        "count": "2296"
+                    },
+                    {
+                        "item": "0.18",
+                        "count": "2164"
+                    }
+                ],
+                "smallest": "0.0",
+                "count": "436934",
+                "cardinality": "642"
+            },
+            "format": {
+                "decimalSeparator": ".",
+                "groupSeparator": ","
+            }
+        },
+        {
+            "id": 587014712,
+            "name": "percent_visits_smoothed_combined",
+            "dataTypeName": "number",
+            "description": "",
+            "fieldName": "percent_visits_smoothed",
+            "position": 8,
+            "renderTypeName": "number",
+            "tableColumnId": 150501647,
+            "cachedContents": {
+                "non_null": "242749",
+                "largest": "99.64",
+                "null": "194185",
+                "top": [
+                    {
+                        "item": "0.53",
+                        "count": "1007"
+                    },
+                    {
+                        "item": "0.41",
+                        "count": "994"
+                    },
+                    {
+                        "item": "0.49",
+                        "count": "973"
+                    },
+                    {
+                        "item": "0.55",
+                        "count": "927"
+                    },
+                    {
+                        "item": "0.48",
+                        "count": "912"
+                    },
+                    {
+                        "item": "0.6",
+                        "count": "899"
+                    },
+                    {
+                        "item": "0.58",
+                        "count": "887"
+                    },
+                    {
+                        "item": "0.57",
+                        "count": "887"
+                    },
+                    {
+                        "item": "0.52",
+                        "count": "885"
+                    },
+                    {
+                        "item": "0.56",
+                        "count": "882"
+                    },
+                    {
+                        "item": "0.5",
+                        "count": "855"
+                    },
+                    {
+                        "item": "0.51",
+                        "count": "840"
+                    },
+                    {
+                        "item": "0.65",
+                        "count": "838"
+                    },
+                    {
+                        "item": "0.64",
+                        "count": "837"
+                    },
+                    {
+                        "item": "0.44",
+                        "count": "830"
+                    },
+                    {
+                        "item": "0.59",
+                        "count": "829"
+                    },
+                    {
+                        "item": "0.69",
+                        "count": "828"
+                    },
+                    {
+                        "item": "0.68",
+                        "count": "827"
+                    },
+                    {
+                        "item": "0.42",
+                        "count": "825"
+                    },
+                    {
+                        "item": "0.71",
+                        "count": "820"
+                    }
+                ],
+                "smallest": "0.0",
+                "count": "436934",
+                "cardinality": "2073"
+            },
+            "format": {
+                "decimalSeparator": ".",
+                "groupSeparator": ","
+            }
+        },
+        {
+            "id": 587014713,
+            "name": "percent_visits_smoothed_covid",
+            "dataTypeName": "number",
+            "description": "",
+            "fieldName": "percent_visits_smoothed_covid",
+            "position": 9,
+            "renderTypeName": "number",
+            "tableColumnId": 150501648,
+            "cachedContents": {
+                "non_null": "317086",
+                "largest": "100.0",
+                "null": "119848",
+                "top": [
+                    {
+                        "item": "0.46",
+                        "count": "2145"
+                    },
+                    {
+                        "item": "0.32",
+                        "count": "2127"
+                    },
+                    {
+                        "item": "0.52",
+                        "count": "2114"
+                    },
+                    {
+                        "item": "0.36",
+                        "count": "2103"
+                    },
+                    {
+                        "item": "0.38",
+                        "count": "2097"
+                    },
+                    {
+                        "item": "0.35",
+                        "count": "2070"
+                    },
+                    {
+                        "item": "0.42",
+                        "count": "2064"
+                    },
+                    {
+                        "item": "0.4",
+                        "count": "2054"
+                    },
+                    {
+                        "item": "0.41",
+                        "count": "2049"
+                    },
+                    {
+                        "item": "0.51",
+                        "count": "2047"
+                    },
+                    {
+                        "item": "0.45",
+                        "count": "2027"
+                    },
+                    {
+                        "item": "0.48",
+                        "count": "2021"
+                    },
+                    {
+                        "item": "0.28",
+                        "count": "1999"
+                    },
+                    {
+                        "item": "0.39",
+                        "count": "1998"
+                    },
+                    {
+                        "item": "0.43",
+                        "count": "1993"
+                    },
+                    {
+                        "item": "0.49",
+                        "count": "1985"
+                    },
+                    {
+                        "item": "0.37",
+                        "count": "1981"
+                    },
+                    {
+                        "item": "0.3",
+                        "count": "1940"
+                    },
+                    {
+                        "item": "0.34",
+                        "count": "1921"
+                    },
+                    {
+                        "item": "0.27",
+                        "count": "1919"
+                    }
+                ],
+                "smallest": "0.0",
+                "count": "436934",
+                "cardinality": "1009"
+            },
+            "format": {
+                "decimalSeparator": ".",
+                "groupSeparator": ","
+            }
+        },
+        {
+            "id": 587014714,
+            "name": "percent_visits_smoothed_influenza",
+            "dataTypeName": "number",
+            "description": "",
+            "fieldName": "percent_visits_smoothed_1",
+            "position": 10,
+            "renderTypeName": "number",
+            "tableColumnId": 150501649,
+            "cachedContents": {
+                "non_null": "305868",
+                "largest": "99.99",
+                "null": "131066",
+                "top": [
+                    {
+                        "item": "0.04",
+                        "count": "8618"
+                    },
+                    {
+                        "item": "0.05",
+                        "count": "8053"
+                    },
+                    {
+                        "item": "0.03",
+                        "count": "7902"
+                    },
+                    {
+                        "item": "0.06",
+                        "count": "7857"
+                    },
+                    {
+                        "item": "0.07",
+                        "count": "7505"
+                    },
+                    {
+                        "item": "0.02",
+                        "count": "7202"
+                    },
+                    {
+                        "item": "0.08",
+                        "count": "6892"
+                    },
+                    {
+                        "item": "0.09",
+                        "count": "6387"
+                    },
+                    {
+                        "item": "0.11",
+                        "count": "5885"
+                    },
+                    {
+                        "item": "0.1",
+                        "count": "5635"
+                    },
+                    {
+                        "item": "0.01",
+                        "count": "5578"
+                    },
+                    {
+                        "item": "0.12",
+                        "count": "4985"
+                    },
+                    {
+                        "item": "0.13",
+                        "count": "4748"
+                    },
+                    {
+                        "item": "0.14",
+                        "count": "4543"
+                    },
+                    {
+                        "item": "0.15",
+                        "count": "4445"
+                    },
+                    {
+                        "item": "0.17",
+                        "count": "3963"
+                    },
+                    {
+                        "item": "0.16",
+                        "count": "3957"
+                    },
+                    {
+                        "item": "0.18",
+                        "count": "3715"
+                    },
+                    {
+                        "item": "0.19",
+                        "count": "3433"
+                    },
+                    {
+                        "item": "0.2",
+                        "count": "3201"
+                    }
+                ],
+                "smallest": "0.0",
+                "count": "436934",
+                "cardinality": "1836"
+            },
+            "format": {
+                "decimalSeparator": ".",
+                "groupSeparator": ","
+            }
+        },
+        {
+            "id": 587014715,
+            "name": "percent_visits_smoothed_rsv",
+            "dataTypeName": "number",
+            "description": "",
+            "fieldName": "percent_visits_smoothed_rsv",
+            "position": 11,
+            "renderTypeName": "number",
+            "tableColumnId": 150501650,
+            "cachedContents": {
+                "non_null": "275622",
+                "largest": "8.03",
+                "null": "161312",
+                "top": [
+                    {
+                        "item": "0.01",
+                        "count": "35134"
+                    },
+                    {
+                        "item": "0.02",
+                        "count": "22874"
+                    },
+                    {
+                        "item": "0.0",
+                        "count": "17867"
+                    },
+                    {
+                        "item": "0.03",
+                        "count": "15993"
+                    },
+                    {
+                        "item": "0.04",
+                        "count": "12558"
+                    },
+                    {
+                        "item": "0.05",
+                        "count": "10190"
+                    },
+                    {
+                        "item": "0.06",
+                        "count": "8044"
+                    },
+                    {
+                        "item": "0.07",
+                        "count": "6479"
+                    },
+                    {
+                        "item": "0.08",
+                        "count": "5464"
+                    },
+                    {
+                        "item": "0.09",
+                        "count": "5122"
+                    },
+                    {
+                        "item": "0.1",
+                        "count": "4536"
+                    },
+                    {
+                        "item": "0.11",
+                        "count": "4093"
+                    },
+                    {
+                        "item": "0.12",
+                        "count": "3746"
+                    },
+                    {
+                        "item": "0.13",
+                        "count": "3604"
+                    },
+                    {
+                        "item": "0.14",
+                        "count": "3172"
+                    },
+                    {
+                        "item": "0.15",
+                        "count": "2809"
+                    },
+                    {
+                        "item": "0.16",
+                        "count": "2647"
+                    },
+                    {
+                        "item": "0.17",
+                        "count": "2476"
+                    },
+                    {
+                        "item": "0.18",
+                        "count": "2409"
+                    },
+                    {
+                        "item": "0.19",
+                        "count": "2223"
+                    }
+                ],
+                "smallest": "0.0",
+                "count": "436934",
+                "cardinality": "505"
+            },
+            "format": {
+                "decimalSeparator": ".",
+                "groupSeparator": ","
+            }
+        },
+        {
+            "id": 587014716,
+            "name": "ed_trends_covid",
+            "dataTypeName": "text",
+            "description": "",
+            "fieldName": "ed_trends_covid",
+            "position": 12,
+            "renderTypeName": "text",
+            "tableColumnId": 150501651,
+            "cachedContents": {
+                "non_null": "436934",
+                "largest": "Sparse",
+                "null": "0",
+                "top": [
+                    {
+                        "item": "No Change",
+                        "count": "129677"
+                    },
+                    {
+                        "item": "Data Unavailable",
+                        "count": "114362"
+                    },
+                    {
+                        "item": "Decreasing",
+                        "count": "94925"
+                    },
+                    {
+                        "item": "Increasing",
+                        "count": "72236"
+                    },
+                    {
+                        "item": "Limited Data",
+                        "count": "24140"
+                    },
+                    {
+                        "item": "Sparse",
+                        "count": "1594"
+                    }
+                ],
+                "smallest": "Data Unavailable",
+                "count": "436934",
+                "cardinality": "6"
+            },
+            "format": {}
+        },
+        {
+            "id": 587014717,
+            "name": "ed_trends_influenza",
+            "dataTypeName": "text",
+            "description": "",
+            "fieldName": "ed_trends_influenza",
+            "position": 13,
+            "renderTypeName": "text",
+            "tableColumnId": 150501652,
+            "cachedContents": {
+                "non_null": "436934",
+                "largest": "Sparse",
+                "null": "0",
+                "top": [
+                    {
+                        "item": "No Change",
+                        "count": "141080"
+                    },
+                    {
+                        "item": "Data Unavailable",
+                        "count": "114362"
+                    },
+                    {
+                        "item": "Decreasing",
+                        "count": "81932"
+                    },
+                    {
+                        "item": "Increasing",
+                        "count": "68296"
+                    },
+                    {
+                        "item": "Limited Data",
+                        "count": "24140"
+                    },
+                    {
+                        "item": "Sparse",
+                        "count": "7124"
+                    }
+                ],
+                "smallest": "Data Unavailable",
+                "count": "436934",
+                "cardinality": "6"
+            },
+            "format": {}
+        },
+        {
+            "id": 587014718,
+            "name": "ed_trends_rsv",
+            "dataTypeName": "text",
+            "description": "",
+            "fieldName": "ed_trends_rsv",
+            "position": 14,
+            "renderTypeName": "text",
+            "tableColumnId": 150501653,
+            "cachedContents": {
+                "non_null": "436934",
+                "largest": "Sparse",
+                "null": "0",
+                "top": [
+                    {
+                        "item": "No Change",
+                        "count": "127451"
+                    },
+                    {
+                        "item": "Data Unavailable",
+                        "count": "113751"
+                    },
+                    {
+                        "item": "Decreasing",
+                        "count": "77466"
+                    },
+                    {
+                        "item": "Increasing",
+                        "count": "54831"
+                    },
+                    {
+                        "item": "Limited Data",
+                        "count": "48564"
+                    },
+                    {
+                        "item": "Sparse",
+                        "count": "14871"
+                    }
+                ],
+                "smallest": "Data Unavailable",
+                "count": "436934",
+                "cardinality": "6"
+            },
+            "format": {}
+        },
+        {
+            "id": 587014719,
+            "name": "hsa",
+            "dataTypeName": "text",
+            "description": "",
+            "fieldName": "hsa",
+            "position": 15,
+            "renderTypeName": "text",
+            "tableColumnId": 150501654,
+            "cachedContents": {
+                "non_null": "436934",
+                "largest": "Yuma, AZ - La Paz, AZ",
+                "null": "0",
+                "top": [
+                    {
+                        "item": "All",
+                        "count": "7242"
+                    },
+                    {
+                        "item": "Henrico (Richmond), VA - Chesterfield, VA",
+                        "count": "3124"
+                    },
+                    {
+                        "item": "Potter (Amarillo), TX - Randall, TX",
+                        "count": "2130"
+                    },
+                    {
+                        "item": "Anchorage (Anchorage), AK - Matanuska-Susitna Borough, AK",
+                        "count": "2130"
+                    },
+                    {
+                        "item": "Fayette (Lexington-Fayette), KY - Jessamine, KY",
+                        "count": "1846"
+                    },
+                    {
+                        "item": "Lubbock (Lubbock), TX - Hockley, TX",
+                        "count": "1846"
+                    },
+                    {
+                        "item": "Roanoke City, VA - Roanoke, VA",
+                        "count": "1846"
+                    },
+                    {
+                        "item": "Bexar (San Antonio), TX - Guadalupe, TX",
+                        "count": "1704"
+                    },
+                    {
+                        "item": "Tom Green (San Angelo), TX - Runnels, TX",
+                        "count": "1704"
+                    },
+                    {
+                        "item": "Albemarle, VA - Charlottesville City, VA",
+                        "count": "1562"
+                    },
+                    {
+                        "item": "Bibb (Macon), GA - Houston, GA",
+                        "count": "1562"
+                    },
+                    {
+                        "item": "Polk (Des Moines), IA - Dallas, IA",
+                        "count": "1562"
+                    },
+                    {
+                        "item": "Denver (Denver), CO - Jefferson, CO",
+                        "count": "1562"
+                    },
+                    {
+                        "item": "Alachua (Gainesville), FL - Columbia, FL",
+                        "count": "1420"
+                    },
+                    {
+                        "item": "Pulaski (Little Rock), AR - Faulkner, AR",
+                        "count": "1278"
+                    },
+                    {
+                        "item": "Taylor (Abilene), TX - Jones, TX",
+                        "count": "1278"
+                    },
+                    {
+                        "item": "Nueces (Corpus Christi), TX - San Patricio, TX",
+                        "count": "1278"
+                    },
+                    {
+                        "item": "Douglas (Omaha), NE - Sarpy, NE",
+                        "count": "1278"
+                    },
+                    {
+                        "item": "Dougherty (Albany), GA - Lee, GA",
+                        "count": "1278"
+                    },
+                    {
+                        "item": "Burleigh (Bismarck), ND - Morton, ND",
+                        "count": "1278"
+                    }
+                ],
+                "smallest": "Accomack, VA - Northampton, VA",
+                "count": "436934",
+                "cardinality": "923"
+            },
+            "format": {}
+        },
+        {
+            "id": 587014720,
+            "name": "hsa_counties",
+            "dataTypeName": "text",
+            "description": "",
+            "fieldName": "hsa_counties",
+            "position": 16,
+            "renderTypeName": "text",
+            "tableColumnId": 150501655,
+            "cachedContents": {
+                "non_null": "436934",
+                "largest": "York",
+                "null": "0",
+                "top": [
+                    {
+                        "item": "All",
+                        "count": "7242"
+                    },
+                    {
+                        "item": "Amelia, Charles City, Charlotte, Chesterfield, Colonial Heights City, Cumberland, Essex, Goochland, Hanover, Henrico, King William, King and Queen, Lancaster, Middlesex, New Kent, Northumberland, Nottoway, Powhatan, Prince Edward, Richmond, Richmond City, Westmoreland",
+                        "count": "3124"
+                    },
+                    {
+                        "item": "Aleutians East Borough, Aleutians West Census Area, Anchorage Municipality, Bethel Census Area, Bristol Bay Borough, Dillingham Census Area, Kenai Peninsula Borough, Kodiak Island Borough, Lake and Peninsula Borough, Matanuska-Susitna Borough, Nome Census Area, North Slope Borough, Northwest Arctic Borough, Valdez-Cordova Census Area, Wade Hampton Census Area",
+                        "count": "2130"
+                    },
+                    {
+                        "item": "Armstrong, Briscoe, Carson, Dallam, Donley, Hansford, Hartley, Hutchinson, Moore, Ochiltree, Oldham, Potter, Randall, Sherman, Swisher",
+                        "count": "2130"
+                    },
+                    {
+                        "item": "Amherst, Appomattox, Bedford, Bedford City, Botetourt, Campbell, Craig, Floyd, Franklin, Lynchburg City, Roanoke, Roanoke City, Salem City",
+                        "count": "1846"
+                    },
+                    {
+                        "item": "Bailey, Borden, Cochran, Crosby, Dawson, Dickens, Garza, Hockley, King, Lamb, Lubbock, Lynn, Motley",
+                        "count": "1846"
+                    },
+                    {
+                        "item": "Breathitt, Clark, Fayette, Jessamine, Knott, Lee, Leslie, Owsley, Perry, Powell, Scott, Wolfe, Woodford",
+                        "count": "1846"
+                    },
+                    {
+                        "item": "Coke, Concho, Crockett, Irion, McCulloch, Menard, Reagan, Runnels, Schleicher, Sterling, Sutton, Tom Green",
+                        "count": "1704"
+                    },
+                    {
+                        "item": "Atascosa, Bandera, Bexar, Frio, Gonzales, Guadalupe, Kendall, La Salle, McMullen, Medina, Wilson, Zavala",
+                        "count": "1704"
+                    },
+                    {
+                        "item": "Adams, Arapahoe, Clear Creek, Denver, Douglas, Elbert, Gilpin, Grand, Jefferson, Park, Summit",
+                        "count": "1562"
+                    },
+                    {
+                        "item": "Bibb, Bleckley, Crawford, Houston, Jones, Monroe, Peach, Pulaski, Taylor, Twiggs, Wilkinson",
+                        "count": "1562"
+                    },
+                    {
+                        "item": "Albemarle, Buckingham, Charlottesville City, Culpeper, Fluvanna, Greene, Louisa, Madison, Nelson, Orange, Rappahannock",
+                        "count": "1562"
+                    },
+                    {
+                        "item": "Adair, Clarke, Dallas, Decatur, Jasper, Madison, Marion, Polk, Ringgold, Union, Warren",
+                        "count": "1562"
+                    },
+                    {
+                        "item": "Alachua, Bradford, Columbia, Dixie, Gilchrist, Hamilton, Lafayette, Levy, Suwannee, Union",
+                        "count": "1420"
+                    },
+                    {
+                        "item": "Bullitt, Henry, Jefferson, Marion, Nelson, Oldham, Shelby, Spencer, Washington",
+                        "count": "1278"
+                    },
+                    {
+                        "item": "Burleigh, Emmons, Kidder, McLean, Mercer, Morton, Oliver, Sheridan, Sioux",
+                        "count": "1278"
+                    },
+                    {
+                        "item": "Burt, Cass, Colfax, Cuming, Dodge, Douglas, Sarpy, Saunders, Washington",
+                        "count": "1278"
+                    },
+                    {
+                        "item": "Callahan, Eastland, Haskell, Jones, Kent, Shackelford, Stephens, Stonewall, Taylor",
+                        "count": "1278"
+                    },
+                    {
+                        "item": "Carson City, Churchill, Douglas, Humboldt, Lyon, Mineral, Pershing, Storey, Washoe",
+                        "count": "1278"
+                    },
+                    {
+                        "item": "Ballard, Carlisle, Crittenden, Graves, Hickman, Livingston, Lyon, Marshall, McCracken",
+                        "count": "1278"
+                    }
+                ],
+                "smallest": "Abbeville, Greenwood, Laurens, McCormick, Saluda",
+                "count": "436934",
+                "cardinality": "905"
+            },
+            "format": {}
+        },
+        {
+            "id": 587014721,
+            "name": "hsa_nci_id",
+            "dataTypeName": "text",
+            "description": "",
+            "fieldName": "hsa_nci_id",
+            "position": 17,
+            "renderTypeName": "text",
+            "tableColumnId": 150501656,
+            "cachedContents": {
+                "non_null": "436934",
+                "largest": "All",
+                "null": "0",
+                "top": [
+                    {
+                        "item": "All",
+                        "count": "7242"
+                    },
+                    {
+                        "item": "33",
+                        "count": "3124"
+                    },
+                    {
+                        "item": "820",
+                        "count": "2130"
+                    },
+                    {
+                        "item": "405",
+                        "count": "2130"
+                    },
+                    {
+                        "item": "14",
+                        "count": "1846"
+                    },
+                    {
+                        "item": "406",
+                        "count": "1846"
+                    },
+                    {
+                        "item": "18",
+                        "count": "1846"
+                    },
+                    {
+                        "item": "410",
+                        "count": "1704"
+                    },
+                    {
+                        "item": "426",
+                        "count": "1704"
+                    },
+                    {
+                        "item": "193",
+                        "count": "1562"
+                    },
+                    {
+                        "item": "546",
+                        "count": "1562"
+                    },
+                    {
+                        "item": "99",
+                        "count": "1562"
+                    },
+                    {
+                        "item": "688",
+                        "count": "1562"
+                    },
+                    {
+                        "item": "159",
+                        "count": "1420"
+                    },
+                    {
+                        "item": "962",
+                        "count": "1278"
+                    },
+                    {
+                        "item": "272",
+                        "count": "1278"
+                    },
+                    {
+                        "item": "540",
+                        "count": "1278"
+                    },
+                    {
+                        "item": "543",
+                        "count": "1278"
+                    },
+                    {
+                        "item": "542",
+                        "count": "1278"
+                    },
+                    {
+                        "item": "144",
+                        "count": "1278"
+                    }
+                ],
+                "smallest": "1",
+                "count": "436934",
+                "cardinality": "923"
+            },
+            "format": {}
+        },
+        {
+            "id": 587014722,
+            "name": "fips",
+            "dataTypeName": "number",
+            "description": "",
+            "fieldName": "fips",
+            "position": 18,
+            "renderTypeName": "number",
+            "tableColumnId": 150501657,
+            "cachedContents": {
+                "non_null": "436934",
+                "largest": "56045",
+                "null": "0",
+                "top": [
+                    {
+                        "item": "35006",
+                        "count": "142"
+                    },
+                    {
+                        "item": "48131",
+                        "count": "142"
+                    },
+                    {
+                        "item": "31047",
+                        "count": "142"
+                    },
+                    {
+                        "item": "31043",
+                        "count": "142"
+                    },
+                    {
+                        "item": "31173",
+                        "count": "142"
+                    },
+                    {
+                        "item": "26047",
+                        "count": "142"
+                    },
+                    {
+                        "item": "21025",
+                        "count": "142"
+                    },
+                    {
+                        "item": "48485",
+                        "count": "142"
+                    },
+                    {
+                        "item": "28093",
+                        "count": "142"
+                    },
+                    {
+                        "item": "47003",
+                        "count": "142"
+                    },
+                    {
+                        "item": "54091",
+                        "count": "142"
+                    },
+                    {
+                        "item": "53023",
+                        "count": "142"
+                    },
+                    {
+                        "item": "40049",
+                        "count": "142"
+                    },
+                    {
+                        "item": "51600",
+                        "count": "142"
+                    },
+                    {
+                        "item": "54093",
+                        "count": "142"
+                    },
+                    {
+                        "item": "6061",
+                        "count": "142"
+                    },
+                    {
+                        "item": "28025",
+                        "count": "142"
+                    },
+                    {
+                        "item": "6079",
+                        "count": "142"
+                    },
+                    {
+                        "item": "54053",
+                        "count": "142"
+                    },
+                    {
+                        "item": "22123",
+                        "count": "142"
+                    }
+                ],
+                "smallest": "0",
+                "count": "436934",
+                "cardinality": "3077"
+            },
+            "format": {
+                "decimalSeparator": ".",
+                "groupSeparator": ","
+            }
+        },
+        {
+            "id": 587014723,
+            "name": "trend_source",
+            "dataTypeName": "text",
+            "description": "",
+            "fieldName": "trend_source",
+            "position": 19,
+            "renderTypeName": "text",
+            "tableColumnId": 150501658,
+            "cachedContents": {
+                "non_null": "436934",
+                "largest": "United States",
+                "null": "0",
+                "top": [
+                    {
+                        "item": "HSA",
+                        "count": "429692"
+                    },
+                    {
+                        "item": "State",
+                        "count": "7100"
+                    },
+                    {
+                        "item": "United States",
+                        "count": "142"
+                    }
+                ],
+                "smallest": "HSA",
+                "count": "436934",
+                "cardinality": "3"
+            },
+            "format": {}
+        },
+        {
+            "id": 587014724,
+            "name": "BuildNumber",
+            "dataTypeName": "text",
+            "description": "",
+            "fieldName": "buildnumber",
+            "position": 20,
+            "renderTypeName": "text",
+            "tableColumnId": 150501659,
+            "cachedContents": {
+                "non_null": "436934",
+                "largest": "2025-06-20",
+                "null": "0",
+                "top": [
+                    {
+                        "item": "2025-06-20",
+                        "count": "436934"
+                    }
+                ],
+                "smallest": "2025-06-20",
+                "count": "436934",
+                "cardinality": "1"
+            },
+            "format": {}
+        }
+    ],
+    "grants": [
+        {
+            "inherited": false,
+            "type": "viewer",
+            "flags": [
+                "public"
+            ]
+        }
+    ],
+    "license": {
+        "name": "Public Domain U.S. Government",
+        "termsLink": "https://www.usa.gov/government-works"
+    },
+    "metadata": {
+        "custom_fields": {
+            "Data Quality": {
+                "Suggested Citation": "Centers for Disease Control and Prevention, Respiratory Virus Response. (2024). NSSP Emergency Department Visits - COVID-19, Flu, RSV, Sub-state ",
+                "Geographic Unit of Analysis": "National, Regional, State, County "
+            },
+            "Common Core": {
+                "Contact Email": "nssp@cdc.gov",
+                "Contact Name": "National Syndromic Surveillance Program",
+                "Update Frequency": "R/P1W",
+                "Temporal Applicability": "2022-10-01/2023-01-27",
+                "Program Code": "009:037",
+                "Geographic Coverage": "U.S.",
+                "Bureau Code": "009:20"
+            }
+        },
+        "rowLabel": "Each row provides a percentage of emergency department patient visits for the specified pathogen of all ED patient visits for the specified geography that were observed for the given week from data submitted to the National Syndromic Surveillance Program (NSSP). In addition, the trend over time is characterized as increasing, decreasing or no change, with exceptions for when there areis no data available or the data are too sparse to compute a trend. The data reported for each geography areis described by the trend source variable and areis either national data, state level data, or health service area level data. Health Service Areas are regions of one or more counties that align to patterns of care seeking. The HSA level data are reported for each county in the HSA.    ",
+        "availableDisplayTypes": [
+            "table",
+            "fatrow",
+            "page"
+        ]
+    },
+    "owner": {
+        "id": "g7yu-rfqd",
+        "displayName": "VYK7@cdc.gov",
+        "screenName": "VYK7@cdc.gov",
+        "type": "interactive",
+        "flags": [
+            "acceptedEula",
+            "mayBeStoriesCoOwner"
+        ]
+    },
+    "query": {},
+    "rights": [
+        "read"
+    ],
+    "tableAuthor": {
+        "id": "g7yu-rfqd",
+        "displayName": "VYK7@cdc.gov",
+        "screenName": "VYK7@cdc.gov",
+        "type": "interactive",
+        "flags": [
+            "acceptedEula",
+            "mayBeStoriesCoOwner"
+        ]
+    },
+    "tags": [
+        "covid19",
+        "coronavirus",
+        "flu",
+        "rsv",
+        "influenza",
+        "respiratory syncytial virus",
+        "emergency department",
+        "ed",
+        "nssp",
+        "national syndromic surveillance program",
+        "rvr",
+        "ophdst",
+        "ncird"
+    ],
+    "flags": [
+        "default",
+        "ownerMayBeContacted",
+        "restorable",
+        "restorePossibleForType"
+    ]
+}

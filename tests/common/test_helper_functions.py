@@ -1,9 +1,14 @@
+import json
+import time
 from datetime import datetime
 from unittest import mock
+from unittest.mock import patch
 
 import pytest
 from airflow.models import DagRun
-from dags.common.utils.helper_functions import determine_pull_source
+
+from dags.common.utils.helper_functions import determine_pull_source, check_updates_socrata
+from tests.conftest import SOCRATA_DATA_FILEPATH, TEST_ROOT_DIR, SOCRATA_METADATA_FILEPATH
 
 SAMPLE_HEAD_OBJECT = {
     "AcceptRanges": "bytes",
@@ -12,6 +17,21 @@ SAMPLE_HEAD_OBJECT = {
     "ETag": '"6805f2cfc46c0f04559748bb039d69ae"',
     "LastModified": datetime(2016, 12, 15),
 }
+
+@pytest.mark.parametrize("recently_updated", [True, False], ids=["recently_updated", "stale"])
+@pytest.mark.parametrize("filepath", SOCRATA_METADATA_FILEPATH, ids=lambda filepath: filepath.stem)
+def test_check_updates_socrata(mock_socrata_conn, filepath, recently_updated):
+    dataset_id = "rdmq-nq56"
+
+    with open(filepath) as f:
+        metadata = json.load(f)
+        if recently_updated:
+            metadata["viewLastModified"] = int(time.time())
+
+        with patch('sodapy.Socrata.get_metadata') as mock_get_metadata:
+            mock_get_metadata.return_value = metadata
+
+            assert recently_updated == check_updates_socrata(dataset_id)
 
 @pytest.mark.parametrize("run_type", ["backfill", "scheduled", "manual"])
 @pytest.mark.parametrize("response", [SAMPLE_HEAD_OBJECT, dict()])

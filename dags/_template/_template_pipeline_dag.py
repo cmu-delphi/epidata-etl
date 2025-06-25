@@ -24,7 +24,6 @@ BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
 params = Variable.set({
     "delphi_source": {
         "geos": ["nation", "state", "hhs", "hrr", "msa", "county"],
-        "raw_backup_path": "/opt/airflow/stash/raw_data_backups",
         "export_path": "/opt/airflow/stash/receiving",
         "schedule_interval": "0 19 * * 5",
         "start_date": "2020-02-01",

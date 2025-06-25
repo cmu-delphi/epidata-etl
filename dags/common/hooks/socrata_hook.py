@@ -15,3 +15,7 @@ class SocrataHook(BaseHook):
 
     def get_data(self):
         return list(self.client.get_all(self.dataset_id))
+
+    def get_metadata(self):
+        response = self.client.get_metadata(self.dataset_id)
+        return response

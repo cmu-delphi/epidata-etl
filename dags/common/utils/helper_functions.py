@@ -1,6 +1,20 @@
 """module for commonly used functions"""
 
+import pendulum
 from airflow.providers.amazon.aws.hooks.s3 import S3Hook
+
+from common.hooks.socrata_hook import SocrataHook
+
+
+# TODO this solution does not account for race conditions (there's a small delay when metadata and data get updated)
+def check_updates_socrata(dataset_id):
+    """determines if socrata data source was updated within 24 hours. Used for http sensors"""
+    socrata_hook = SocrataHook(dataset_id=dataset_id)
+    resp = socrata_hook.get_metadata()
+    # TODO confirm that viewLastModified is update time for the data
+    updated_ts = pendulum.from_timestamp(int(resp["viewLastModified"]), tz="UTC")
+    print(f"Updated timestamp: {updated_ts}")
+    return updated_ts.diff(pendulum.now()).in_hours() < 24
 
 
 def determine_pull_source(source, key_prefix, bucket, **context) -> str:

@@ -14,13 +14,14 @@ from botocore.exceptions import ClientError
 
 PROJ_DIR = Path(__file__).resolve().parent.parent
 TEST_ROOT_DIR = Path(__file__).resolve().parent
-VAR_PATH = Path(TEST_ROOT_DIR / "data/test_variables.json")
 DAGS_PATH = Path(PROJ_DIR / "dags").glob("delphi*/*.py")
 
 DAG_IDS = [file.stem for file in DAGS_PATH if file.stem != "__init__"]
 INDICATOR_DAGS = [id for id in DAG_IDS if "init" not in id]
 
-SOCRATA_DATA_FILEPATH = list(Path(f"{TEST_ROOT_DIR}/test_data/socrata").glob("*.json"))
+SOCRATA_DATA_FILEPATH = list(Path(f"{TEST_ROOT_DIR}/test_data/socrata").glob("*page.json"))
+
+SOCRATA_METADATA_FILEPATH = list(Path(f"{TEST_ROOT_DIR}/test_data/socrata").glob("*metadata.json"))
 
 
 @pytest.fixture

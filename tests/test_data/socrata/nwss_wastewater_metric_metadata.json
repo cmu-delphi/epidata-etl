@@ -1,0 +1,1598 @@
+{
+    "id": "2ew6-ywp6",
+    "name": "NWSS Public SARS-CoV-2 Wastewater Metric Data",
+    "assetType": "dataset",
+    "attribution": "National Wastewater Surveillance System",
+    "averageRating": 0,
+    "category": "Public Health Surveillance",
+    "createdAt": 1638283548,
+    "description": "This dataset provides a complete time history of metrics calculated using SARS-CoV-2 concentrations in wastewater.",
+    "diciBackend": false,
+    "displayType": "table",
+    "downloadCount": 74369,
+    "hideFromCatalog": false,
+    "hideFromDataJson": false,
+    "locked": false,
+    "newBackend": true,
+    "numberOfComments": 0,
+    "oid": 38374131,
+    "provenance": "official",
+    "publicationAppendEnabled": false,
+    "publicationDate": 1649370889,
+    "publicationGroup": 18519943,
+    "publicationStage": "published",
+    "tableId": 18665728,
+    "totalTimesRated": 0,
+    "viewCount": 344636,
+    "viewLastModified": 1750429983,
+    "viewType": "tabular",
+    "approvals": [
+        {
+            "reviewedAt": 1642019908,
+            "reviewedAutomatically": true,
+            "state": "approved",
+            "submissionId": 4600139,
+            "submissionObject": "public_audience_request",
+            "submissionOutcome": "change_audience",
+            "submittedAt": 1642019908,
+            "targetAudience": "public",
+            "workflowId": 2100,
+            "submissionDetails": {
+                "permissionType": "READ"
+            },
+            "submissionOutcomeApplication": {
+                "endedAt": 1642019908,
+                "failureCount": 0,
+                "startedAt": 1642019908,
+                "status": "success"
+            },
+            "submitter": {
+                "id": "nygt-u2xq",
+                "displayName": "qih1@cdc.gov"
+            }
+        }
+    ],
+    "clientContext": {
+        "clientContextVariables": [],
+        "inheritedVariables": {}
+    },
+    "columns": [
+        {
+            "id": 558578729,
+            "name": "wwtp_jurisdiction",
+            "dataTypeName": "text",
+            "description": "State, DC, US territory, or Freely Associated State jurisdiction name (2-letter abbreviation) in which the wastewater treatment plant provided in 'wwtp_id' is located.",
+            "fieldName": "wwtp_jurisdiction",
+            "position": 1,
+            "renderTypeName": "text",
+            "tableColumnId": 140506781,
+            "cachedContents": {
+                "non_null": "843147",
+                "largest": "Wyoming",
+                "null": "0",
+                "top": [
+                    {
+                        "item": "Illinois",
+                        "count": "94162"
+                    },
+                    {
+                        "item": "Missouri",
+                        "count": "81889"
+                    },
+                    {
+                        "item": "Oregon",
+                        "count": "57080"
+                    },
+                    {
+                        "item": "New York",
+                        "count": "47477"
+                    },
+                    {
+                        "item": "Wisconsin",
+                        "count": "45176"
+                    },
+                    {
+                        "item": "California",
+                        "count": "43149"
+                    },
+                    {
+                        "item": "Ohio",
+                        "count": "39714"
+                    },
+                    {
+                        "item": "Minnesota",
+                        "count": "36137"
+                    },
+                    {
+                        "item": "West Virginia",
+                        "count": "33719"
+                    },
+                    {
+                        "item": "North Carolina",
+                        "count": "27581"
+                    },
+                    {
+                        "item": "Texas",
+                        "count": "24528"
+                    },
+                    {
+                        "item": "Florida",
+                        "count": "23188"
+                    },
+                    {
+                        "item": "Indiana",
+                        "count": "21961"
+                    },
+                    {
+                        "item": "Georgia",
+                        "count": "21322"
+                    },
+                    {
+                        "item": "New Jersey",
+                        "count": "20802"
+                    },
+                    {
+                        "item": "Washington",
+                        "count": "17561"
+                    },
+                    {
+                        "item": "Arizona",
+                        "count": "16257"
+                    },
+                    {
+                        "item": "Pennsylvania",
+                        "count": "13935"
+                    },
+                    {
+                        "item": "Nebraska",
+                        "count": "13600"
+                    },
+                    {
+                        "item": "Michigan",
+                        "count": "11316"
+                    }
+                ],
+                "smallest": "Alabama",
+                "count": "843147",
+                "cardinality": "51"
+            },
+            "format": {}
+        },
+        {
+            "id": 558578730,
+            "name": "wwtp_id",
+            "dataTypeName": "text",
+            "description": "A unique identifier for wastewater treatment plants. This is an arbitrary integer used to provide a unique, but anonymous identifier for a wastewater treatment plant. This identifier is consistent over time, such that the same plant retains the same ID regardless of the addition or subtraction of other plants from the data set.",
+            "fieldName": "wwtp_id",
+            "position": 2,
+            "renderTypeName": "text",
+            "tableColumnId": 140506782,
+            "cachedContents": {
+                "non_null": "843147",
+                "largest": "999",
+                "null": "0",
+                "top": [
+                    {
+                        "item": "363",
+                        "count": "4415"
+                    },
+                    {
+                        "item": "675",
+                        "count": "4195"
+                    },
+                    {
+                        "item": "635",
+                        "count": "3214"
+                    },
+                    {
+                        "item": "961",
+                        "count": "2717"
+                    },
+                    {
+                        "item": "1631",
+                        "count": "2111"
+                    },
+                    {
+                        "item": "2850",
+                        "count": "1933"
+                    },
+                    {
+                        "item": "788",
+                        "count": "1921"
+                    },
+                    {
+                        "item": "259",
+                        "count": "1809"
+                    },
+                    {
+                        "item": "83",
+                        "count": "1809"
+                    },
+                    {
+                        "item": "386",
+                        "count": "1808"
+                    },
+                    {
+                        "item": "270",
+                        "count": "1808"
+                    },
+                    {
+                        "item": "424",
+                        "count": "1808"
+                    },
+                    {
+                        "item": "269",
+                        "count": "1808"
+                    },
+                    {
+                        "item": "423",
+                        "count": "1808"
+                    },
+                    {
+                        "item": "404",
+                        "count": "1808"
+                    },
+                    {
+                        "item": "191",
+                        "count": "1808"
+                    },
+                    {
+                        "item": "268",
+                        "count": "1808"
+                    },
+                    {
+                        "item": "230",
+                        "count": "1808"
+                    },
+                    {
+                        "item": "267",
+                        "count": "1808"
+                    },
+                    {
+                        "item": "381",
+                        "count": "1808"
+                    }
+                ],
+                "smallest": "1",
+                "count": "843147",
+                "cardinality": "1237"
+            },
+            "format": {}
+        },
+        {
+            "id": 558578731,
+            "name": "reporting_jurisdiction",
+            "dataTypeName": "text",
+            "description": "The CDC Epidemiology and Laboratory Capacity (ELC) jurisdiction, most frequently a state, reporting these data (2-letter abbreviation)",
+            "fieldName": "reporting_jurisdiction",
+            "position": 3,
+            "renderTypeName": "text",
+            "tableColumnId": 140506783,
+            "cachedContents": {
+                "non_null": "843147",
+                "largest": "Wyoming",
+                "null": "0",
+                "top": [
+                    {
+                        "item": "Illinois",
+                        "count": "87196"
+                    },
+                    {
+                        "item": "Missouri",
+                        "count": "81889"
+                    },
+                    {
+                        "item": "Oregon",
+                        "count": "57080"
+                    },
+                    {
+                        "item": "Wisconsin",
+                        "count": "45176"
+                    },
+                    {
+                        "item": "California",
+                        "count": "42602"
+                    },
+                    {
+                        "item": "Ohio",
+                        "count": "39714"
+                    },
+                    {
+                        "item": "Minnesota",
+                        "count": "36137"
+                    },
+                    {
+                        "item": "New York",
+                        "count": "35801"
+                    },
+                    {
+                        "item": "West Virginia",
+                        "count": "33719"
+                    },
+                    {
+                        "item": "North Carolina",
+                        "count": "27063"
+                    },
+                    {
+                        "item": "Texas",
+                        "count": "24528"
+                    },
+                    {
+                        "item": "Florida",
+                        "count": "23188"
+                    },
+                    {
+                        "item": "Indiana",
+                        "count": "21961"
+                    },
+                    {
+                        "item": "Georgia",
+                        "count": "21322"
+                    },
+                    {
+                        "item": "New Jersey",
+                        "count": "20802"
+                    },
+                    {
+                        "item": "Washington",
+                        "count": "17561"
+                    },
+                    {
+                        "item": "Arizona",
+                        "count": "16257"
+                    },
+                    {
+                        "item": "Nebraska",
+                        "count": "13600"
+                    },
+                    {
+                        "item": "New York City",
+                        "count": "11676"
+                    },
+                    {
+                        "item": "Pennsylvania",
+                        "count": "11367"
+                    }
+                ],
+                "smallest": "Alabama",
+                "count": "843147",
+                "cardinality": "56"
+            },
+            "format": {}
+        },
+        {
+            "id": 558578732,
+            "name": "sample_location",
+            "dataTypeName": "text",
+            "description": "Sample collection location in the wastewater system, whether at a wastewater treatment plant (or other community level treatment infrastructure such as community-scale septic) or upstream in the wastewater system.",
+            "fieldName": "sample_location",
+            "position": 4,
+            "renderTypeName": "text",
+            "tableColumnId": 140506784,
+            "cachedContents": {
+                "non_null": "843147",
+                "largest": "Treatment plant",
+                "null": "0",
+                "top": [
+                    {
+                        "item": "Treatment plant",
+                        "count": "824999"
+                    },
+                    {
+                        "item": "Before treatment plant",
+                        "count": "18148"
+                    }
+                ],
+                "smallest": "Before treatment plant",
+                "count": "843147",
+                "cardinality": "2"
+            },
+            "format": {}
+        },
+        {
+            "id": 558578733,
+            "name": "sample_location_specify",
+            "dataTypeName": "text",
+            "description": "A unique identifier for \"upstream\" sample locations. Specifically, when 'sample_location' is \"upstream\", this field has a non-empty value, which provides a unique, but anonymous identifier for the upstream sample collection sites. This identifier is consistent over time, such that the same sample collection site retains the same ID regardless of the addition or subtraction of other sample collection sites from the data set.",
+            "fieldName": "sample_location_specify",
+            "position": 5,
+            "renderTypeName": "text",
+            "tableColumnId": 140506785,
+            "cachedContents": {
+                "non_null": "28585",
+                "largest": "99",
+                "null": "814562",
+                "top": [
+                    {
+                        "item": "459",
+                        "count": "3628"
+                    },
+                    {
+                        "item": "82",
+                        "count": "1595"
+                    },
+                    {
+                        "item": "90",
+                        "count": "1373"
+                    },
+                    {
+                        "item": "89",
+                        "count": "1255"
+                    },
+                    {
+                        "item": "17",
+                        "count": "1218"
+                    },
+                    {
+                        "item": "16",
+                        "count": "1218"
+                    },
+                    {
+                        "item": "19",
+                        "count": "1218"
+                    },
+                    {
+                        "item": "171",
+                        "count": "987"
+                    },
+                    {
+                        "item": "489",
+                        "count": "777"
+                    },
+                    {
+                        "item": "490",
+                        "count": "776"
+                    },
+                    {
+                        "item": "491",
+                        "count": "772"
+                    },
+                    {
+                        "item": "553",
+                        "count": "681"
+                    },
+                    {
+                        "item": "458",
+                        "count": "681"
+                    },
+                    {
+                        "item": "78",
+                        "count": "551"
+                    },
+                    {
+                        "item": "75",
+                        "count": "551"
+                    },
+                    {
+                        "item": "77",
+                        "count": "551"
+                    },
+                    {
+                        "item": "468",
+                        "count": "551"
+                    },
+                    {
+                        "item": "80",
+                        "count": "551"
+                    },
+                    {
+                        "item": "79",
+                        "count": "551"
+                    },
+                    {
+                        "item": "76",
+                        "count": "551"
+                    }
+                ],
+                "smallest": "16",
+                "count": "843147",
+                "cardinality": "53"
+            },
+            "format": {}
+        },
+        {
+            "id": 558578734,
+            "name": "key_plot_id",
+            "dataTypeName": "text",
+            "description": "A unique identifier for the geographic area served by this sampling site, called a sewershed. This is an underscore-separated concatenation of the fields 'wwtp_jurisdiction', 'wwtp_id', and, if 'sample_location' is \"upstream\", then also 'sample_location_specify', and sample_matrix.",
+            "fieldName": "key_plot_id",
+            "position": 6,
+            "renderTypeName": "text",
+            "tableColumnId": 140506786,
+            "cachedContents": {
+                "non_null": "843147",
+                "largest": "WWS_wv_2604_Treatment plant_primary sludge",
+                "null": "0",
+                "top": [
+                    {
+                        "item": "NWSS_mo_259_Treatment plant_raw wastewater",
+                        "count": "1809"
+                    },
+                    {
+                        "item": "NWSS_mo_83_Treatment plant_raw wastewater",
+                        "count": "1809"
+                    },
+                    {
+                        "item": "NWSS_mo_424_Treatment plant_raw wastewater",
+                        "count": "1808"
+                    },
+                    {
+                        "item": "NWSS_mo_71_Treatment plant_raw wastewater",
+                        "count": "1808"
+                    },
+                    {
+                        "item": "NWSS_mo_81_Treatment plant_raw wastewater",
+                        "count": "1808"
+                    },
+                    {
+                        "item": "NWSS_mo_264_Treatment plant_raw wastewater",
+                        "count": "1808"
+                    },
+                    {
+                        "item": "NWSS_mo_240_Treatment plant_raw wastewater",
+                        "count": "1808"
+                    },
+                    {
+                        "item": "NWSS_mo_269_Treatment plant_raw wastewater",
+                        "count": "1808"
+                    },
+                    {
+                        "item": "NWSS_mo_268_Treatment plant_raw wastewater",
+                        "count": "1808"
+                    },
+                    {
+                        "item": "NWSS_mo_267_Treatment plant_raw wastewater",
+                        "count": "1808"
+                    },
+                    {
+                        "item": "NWSS_mo_266_Treatment plant_raw wastewater",
+                        "count": "1808"
+                    },
+                    {
+                        "item": "NWSS_mo_119_Treatment plant_raw wastewater",
+                        "count": "1808"
+                    },
+                    {
+                        "item": "NWSS_mo_190_Treatment plant_raw wastewater",
+                        "count": "1808"
+                    },
+                    {
+                        "item": "NWSS_mo_265_Treatment plant_raw wastewater",
+                        "count": "1808"
+                    },
+                    {
+                        "item": "NWSS_mo_87_Treatment plant_raw wastewater",
+                        "count": "1808"
+                    },
+                    {
+                        "item": "NWSS_mo_423_Treatment plant_raw wastewater",
+                        "count": "1808"
+                    },
+                    {
+                        "item": "NWSS_mo_191_Treatment plant_raw wastewater",
+                        "count": "1808"
+                    },
+                    {
+                        "item": "NWSS_mo_192_Treatment plant_raw wastewater",
+                        "count": "1808"
+                    },
+                    {
+                        "item": "NWSS_mo_195_Treatment plant_raw wastewater",
+                        "count": "1808"
+                    },
+                    {
+                        "item": "NWSS_mo_404_Treatment plant_raw wastewater",
+                        "count": "1808"
+                    }
+                ],
+                "smallest": "CDC_VERILY_ak_2633_Treatment plant_post grit removal",
+                "count": "843147",
+                "cardinality": "1286"
+            },
+            "format": {}
+        },
+        {
+            "id": 558578735,
+            "name": "county_names",
+            "dataTypeName": "text",
+            "description": "The county and county-equivalent names corresponding to the FIPS codes in 'county_fips'",
+            "fieldName": "county_names",
+            "position": 7,
+            "renderTypeName": "text",
+            "tableColumnId": 140506787,
+            "cachedContents": {
+                "non_null": "843147",
+                "largest": "Yuma",
+                "null": "0",
+                "top": [
+                    {
+                        "item": "Cook",
+                        "count": "16724"
+                    },
+                    {
+                        "item": "Washington",
+                        "count": "14520"
+                    },
+                    {
+                        "item": "Yuma",
+                        "count": "11832"
+                    },
+                    {
+                        "item": "Jefferson",
+                        "count": "11830"
+                    },
+                    {
+                        "item": "Marion",
+                        "count": "11040"
+                    },
+                    {
+                        "item": "Du Page",
+                        "count": "10961"
+                    },
+                    {
+                        "item": "Jackson",
+                        "count": "9167"
+                    },
+                    {
+                        "item": "Fulton",
+                        "count": "8997"
+                    },
+                    {
+                        "item": "Johnson",
+                        "count": "8809"
+                    },
+                    {
+                        "item": "Orange",
+                        "count": "8635"
+                    },
+                    {
+                        "item": "Douglas",
+                        "count": "8048"
+                    },
+                    {
+                        "item": "Suffolk",
+                        "count": "8044"
+                    },
+                    {
+                        "item": "Lincoln",
+                        "count": "7790"
+                    },
+                    {
+                        "item": "Montgomery",
+                        "count": "6949"
+                    },
+                    {
+                        "item": "Clark",
+                        "count": "6851"
+                    },
+                    {
+                        "item": "Dallas",
+                        "count": "6824"
+                    },
+                    {
+                        "item": "Lake",
+                        "count": "6755"
+                    },
+                    {
+                        "item": "Saint Louis",
+                        "count": "6588"
+                    },
+                    {
+                        "item": "Nassau",
+                        "count": "6554"
+                    },
+                    {
+                        "item": "Saint Charles",
+                        "count": "6212"
+                    }
+                ],
+                "smallest": "Ada",
+                "count": "843147",
+                "cardinality": "610"
+            },
+            "format": {}
+        },
+        {
+            "id": 558578736,
+            "name": "county_fips",
+            "dataTypeName": "text",
+            "description": "5-digit numeric FIPS codes of all counties and county equivalents served by this sampling site (i.e., served by this wastewater treatment plant or, if 'sample_location' is \"upstream\", then by this upstream location). Note that multiple sampling sites or treatment plants may serve a single county, and that a single sampling site or treatment plant may serve multiple counties. Counties listed may be entirely or only partly served by this sampling site.",
+            "fieldName": "county_fips",
+            "position": 8,
+            "renderTypeName": "text",
+            "tableColumnId": 140506788,
+            "cachedContents": {
+                "non_null": "843147",
+                "largest": "66010",
+                "null": "0",
+                "top": [
+                    {
+                        "item": "17031",
+                        "count": "16724"
+                    },
+                    {
+                        "item": "04027",
+                        "count": "11832"
+                    },
+                    {
+                        "item": "17043",
+                        "count": "10961"
+                    },
+                    {
+                        "item": "36103",
+                        "count": "8044"
+                    },
+                    {
+                        "item": "12095",
+                        "count": "7920"
+                    },
+                    {
+                        "item": "13121",
+                        "count": "7237"
+                    },
+                    {
+                        "item": "41067",
+                        "count": "7000"
+                    },
+                    {
+                        "item": "48113",
+                        "count": "6627"
+                    },
+                    {
+                        "item": "41047",
+                        "count": "6617"
+                    },
+                    {
+                        "item": "36059",
+                        "count": "6554"
+                    },
+                    {
+                        "item": "29183",
+                        "count": "6212"
+                    },
+                    {
+                        "item": "17111",
+                        "count": "5639"
+                    },
+                    {
+                        "item": "29189",
+                        "count": "5424"
+                    },
+                    {
+                        "item": "01073",
+                        "count": "5185"
+                    },
+                    {
+                        "item": "17097",
+                        "count": "4752"
+                    },
+                    {
+                        "item": "17163",
+                        "count": "4684"
+                    },
+                    {
+                        "item": "29047,29165",
+                        "count": "4598"
+                    },
+                    {
+                        "item": "10005",
+                        "count": "4586"
+                    },
+                    {
+                        "item": "37183",
+                        "count": "4289"
+                    },
+                    {
+                        "item": "36047",
+                        "count": "4170"
+                    }
+                ],
+                "smallest": "01003",
+                "count": "843147",
+                "cardinality": "769"
+            },
+            "format": {}
+        },
+        {
+            "id": 558578737,
+            "name": "population_served",
+            "dataTypeName": "text",
+            "description": "Estimated number of persons served by this sampling site (i.e., served by this wastewater treatment plant or, if 'sample_location' is \"upstream\", then by this upstream location).",
+            "fieldName": "population_served",
+            "position": 9,
+            "renderTypeName": "text",
+            "tableColumnId": 140506789,
+            "cachedContents": {
+                "non_null": "843147",
+                "largest": "9975",
+                "null": "0",
+                "top": [
+                    {
+                        "item": "12000",
+                        "count": "13773"
+                    },
+                    {
+                        "item": "30000",
+                        "count": "10293"
+                    },
+                    {
+                        "item": "50000",
+                        "count": "10214"
+                    },
+                    {
+                        "item": "60000",
+                        "count": "8215"
+                    },
+                    {
+                        "item": "90000",
+                        "count": "7767"
+                    },
+                    {
+                        "item": "25000",
+                        "count": "7342"
+                    },
+                    {
+                        "item": "15000",
+                        "count": "6441"
+                    },
+                    {
+                        "item": "16000",
+                        "count": "6440"
+                    },
+                    {
+                        "item": "8000",
+                        "count": "6194"
+                    },
+                    {
+                        "item": "120000",
+                        "count": "6152"
+                    },
+                    {
+                        "item": "100000",
+                        "count": "5753"
+                    },
+                    {
+                        "item": "10000",
+                        "count": "5701"
+                    },
+                    {
+                        "item": "40000",
+                        "count": "5658"
+                    },
+                    {
+                        "item": "7000",
+                        "count": "5411"
+                    },
+                    {
+                        "item": "70000",
+                        "count": "5122"
+                    },
+                    {
+                        "item": "200000",
+                        "count": "5071"
+                    },
+                    {
+                        "item": "65000",
+                        "count": "4664"
+                    },
+                    {
+                        "item": "27000",
+                        "count": "4660"
+                    },
+                    {
+                        "item": "20000",
+                        "count": "4561"
+                    },
+                    {
+                        "item": "45000",
+                        "count": "4525"
+                    }
+                ],
+                "smallest": "1000",
+                "count": "843147",
+                "cardinality": "923"
+            },
+            "format": {}
+        },
+        {
+            "id": 558578738,
+            "name": "date_start",
+            "dataTypeName": "text",
+            "description": "The start date of the interval over which the metric is calculated. Intervals are inclusive of start and end dates.",
+            "fieldName": "date_start",
+            "position": 10,
+            "renderTypeName": "text",
+            "tableColumnId": 140506790,
+            "cachedContents": {
+                "non_null": "843147",
+                "largest": "2025-06-03",
+                "null": "0",
+                "top": [
+                    {
+                        "item": "2025-05-15",
+                        "count": "1237"
+                    },
+                    {
+                        "item": "2025-05-16",
+                        "count": "1237"
+                    },
+                    {
+                        "item": "2025-05-17",
+                        "count": "1237"
+                    },
+                    {
+                        "item": "2025-05-14",
+                        "count": "1236"
+                    },
+                    {
+                        "item": "2025-05-12",
+                        "count": "1233"
+                    },
+                    {
+                        "item": "2025-05-13",
+                        "count": "1233"
+                    },
+                    {
+                        "item": "2025-04-29",
+                        "count": "1233"
+                    },
+                    {
+                        "item": "2025-05-08",
+                        "count": "1233"
+                    },
+                    {
+                        "item": "2025-05-09",
+                        "count": "1233"
+                    },
+                    {
+                        "item": "2025-05-10",
+                        "count": "1233"
+                    },
+                    {
+                        "item": "2025-04-30",
+                        "count": "1233"
+                    },
+                    {
+                        "item": "2025-05-11",
+                        "count": "1232"
+                    },
+                    {
+                        "item": "2025-05-07",
+                        "count": "1230"
+                    },
+                    {
+                        "item": "2025-04-28",
+                        "count": "1230"
+                    },
+                    {
+                        "item": "2025-05-06",
+                        "count": "1227"
+                    },
+                    {
+                        "item": "2025-05-03",
+                        "count": "1223"
+                    },
+                    {
+                        "item": "2025-05-01",
+                        "count": "1223"
+                    },
+                    {
+                        "item": "2025-05-05",
+                        "count": "1223"
+                    },
+                    {
+                        "item": "2025-05-02",
+                        "count": "1223"
+                    },
+                    {
+                        "item": "2025-04-25",
+                        "count": "1222"
+                    }
+                ],
+                "smallest": "2020-06-21",
+                "count": "843147",
+                "cardinality": "1809"
+            },
+            "format": {}
+        },
+        {
+            "id": 558578739,
+            "name": "date_end",
+            "dataTypeName": "text",
+            "description": "The end date of the interval over which metric is calculated. Intervals are inclusive of start and end dates.",
+            "fieldName": "date_end",
+            "position": 11,
+            "renderTypeName": "text",
+            "tableColumnId": 140506791,
+            "cachedContents": {
+                "non_null": "843147",
+                "largest": "2025-06-17",
+                "null": "0",
+                "top": [
+                    {
+                        "item": "2025-05-29",
+                        "count": "1237"
+                    },
+                    {
+                        "item": "2025-05-30",
+                        "count": "1237"
+                    },
+                    {
+                        "item": "2025-05-31",
+                        "count": "1237"
+                    },
+                    {
+                        "item": "2025-05-28",
+                        "count": "1236"
+                    },
+                    {
+                        "item": "2025-05-26",
+                        "count": "1233"
+                    },
+                    {
+                        "item": "2025-05-27",
+                        "count": "1233"
+                    },
+                    {
+                        "item": "2025-05-13",
+                        "count": "1233"
+                    },
+                    {
+                        "item": "2025-05-22",
+                        "count": "1233"
+                    },
+                    {
+                        "item": "2025-05-23",
+                        "count": "1233"
+                    },
+                    {
+                        "item": "2025-05-24",
+                        "count": "1233"
+                    },
+                    {
+                        "item": "2025-05-14",
+                        "count": "1233"
+                    },
+                    {
+                        "item": "2025-05-25",
+                        "count": "1232"
+                    },
+                    {
+                        "item": "2025-05-21",
+                        "count": "1230"
+                    },
+                    {
+                        "item": "2025-05-12",
+                        "count": "1230"
+                    },
+                    {
+                        "item": "2025-05-20",
+                        "count": "1227"
+                    },
+                    {
+                        "item": "2025-05-17",
+                        "count": "1223"
+                    },
+                    {
+                        "item": "2025-05-15",
+                        "count": "1223"
+                    },
+                    {
+                        "item": "2025-05-19",
+                        "count": "1223"
+                    },
+                    {
+                        "item": "2025-05-16",
+                        "count": "1223"
+                    },
+                    {
+                        "item": "2025-05-09",
+                        "count": "1222"
+                    }
+                ],
+                "smallest": "2020-07-05",
+                "count": "843147",
+                "cardinality": "1809"
+            },
+            "format": {}
+        },
+        {
+            "id": 558578740,
+            "name": "ptc_15d",
+            "dataTypeName": "text",
+            "description": "The percent change in SARS-CoV-2 RNA levels over the 15-day interval defined by 'date_start' and 'date_end'. Percent change is calculated as the modeled change over the interval, based on linear regression of log-transformed SARS-CoV-2 levels. SARS-CoV-2 RNA levels are wastewater concentrations that have been normalized for wastewater composition. ",
+            "fieldName": "ptc_15d",
+            "position": 12,
+            "renderTypeName": "text",
+            "tableColumnId": 140506792,
+            "cachedContents": {
+                "non_null": "779363",
+                "largest": "99974",
+                "null": "63784",
+                "top": [
+                    {
+                        "item": "-100",
+                        "count": "11710"
+                    },
+                    {
+                        "item": "0",
+                        "count": "8683"
+                    },
+                    {
+                        "item": "-99",
+                        "count": "8431"
+                    },
+                    {
+                        "item": "-5",
+                        "count": "6390"
+                    },
+                    {
+                        "item": "-98",
+                        "count": "6362"
+                    },
+                    {
+                        "item": "-1",
+                        "count": "6332"
+                    },
+                    {
+                        "item": "-4",
+                        "count": "6310"
+                    },
+                    {
+                        "item": "-2",
+                        "count": "6264"
+                    },
+                    {
+                        "item": "1",
+                        "count": "6128"
+                    },
+                    {
+                        "item": "-3",
+                        "count": "6125"
+                    },
+                    {
+                        "item": "-6",
+                        "count": "6064"
+                    },
+                    {
+                        "item": "3",
+                        "count": "5981"
+                    },
+                    {
+                        "item": "-7",
+                        "count": "5857"
+                    },
+                    {
+                        "item": "2",
+                        "count": "5713"
+                    },
+                    {
+                        "item": "-8",
+                        "count": "5583"
+                    },
+                    {
+                        "item": "4",
+                        "count": "5573"
+                    },
+                    {
+                        "item": "-97",
+                        "count": "5507"
+                    },
+                    {
+                        "item": "5",
+                        "count": "5475"
+                    },
+                    {
+                        "item": "6",
+                        "count": "5354"
+                    },
+                    {
+                        "item": "-9",
+                        "count": "5310"
+                    }
+                ],
+                "smallest": "0",
+                "count": "843147",
+                "cardinality": "10256"
+            },
+            "format": {}
+        },
+        {
+            "id": 558578741,
+            "name": "detect_prop_15d",
+            "dataTypeName": "text",
+            "description": "The proportion of tests with SARS-CoV-2 detected, meaning a cycle threshold (Ct) value <40 for RT-qPCR or at least 3 positive droplets/partitions for RT-ddPCR, by sewershed over the 15-day window defined by 'date_start' and \"date_end'. The detection proportion is the percent calculated by dividing the 15-day rolling sum of SARS-CoV-2 detections by the 15-day rolling sum of the number of tests for each sewershed and multiplying by 100.",
+            "fieldName": "detect_prop_15d",
+            "position": 13,
+            "renderTypeName": "text",
+            "tableColumnId": 140506793,
+            "cachedContents": {
+                "non_null": "799355",
+                "largest": "93",
+                "null": "43792",
+                "top": [
+                    {
+                        "item": "100",
+                        "count": "634960"
+                    },
+                    {
+                        "item": "0",
+                        "count": "35869"
+                    },
+                    {
+                        "item": "50",
+                        "count": "34578"
+                    },
+                    {
+                        "item": "75",
+                        "count": "29048"
+                    },
+                    {
+                        "item": "67",
+                        "count": "12149"
+                    },
+                    {
+                        "item": "25",
+                        "count": "11324"
+                    },
+                    {
+                        "item": "80",
+                        "count": "10764"
+                    },
+                    {
+                        "item": "33",
+                        "count": "6055"
+                    },
+                    {
+                        "item": "60",
+                        "count": "5169"
+                    },
+                    {
+                        "item": "40",
+                        "count": "3694"
+                    },
+                    {
+                        "item": "83",
+                        "count": "3587"
+                    },
+                    {
+                        "item": "20",
+                        "count": "3028"
+                    },
+                    {
+                        "item": "86",
+                        "count": "2380"
+                    },
+                    {
+                        "item": "71",
+                        "count": "733"
+                    },
+                    {
+                        "item": "89",
+                        "count": "507"
+                    },
+                    {
+                        "item": "88",
+                        "count": "499"
+                    },
+                    {
+                        "item": "92",
+                        "count": "421"
+                    },
+                    {
+                        "item": "57",
+                        "count": "388"
+                    },
+                    {
+                        "item": "93",
+                        "count": "374"
+                    },
+                    {
+                        "item": "90",
+                        "count": "359"
+                    }
+                ],
+                "smallest": "0",
+                "count": "843147",
+                "cardinality": "62"
+            },
+            "format": {}
+        },
+        {
+            "id": 558578743,
+            "name": "percentile",
+            "dataTypeName": "text",
+            "description": "This metric shows whether SARS-CoV-2 virus levels at a site are currently higher or lower than past historical levels at the same site. 0% means levels are the lowest they have been at the site; 100% means levels are the highest they have been at the site. Public health officials watch for increasing levels of the virus in wastewater over time and use this data to help make public health decisions. ",
+            "fieldName": "percentile",
+            "position": 14,
+            "renderTypeName": "text",
+            "tableColumnId": 141710329,
+            "cachedContents": {
+                "non_null": "780369",
+                "largest": "999.0",
+                "null": "62778",
+                "top": [
+                    {
+                        "item": "999.0",
+                        "count": "3210"
+                    },
+                    {
+                        "item": "47.0",
+                        "count": "2613"
+                    },
+                    {
+                        "item": "50.0",
+                        "count": "2607"
+                    },
+                    {
+                        "item": "38.0",
+                        "count": "2581"
+                    },
+                    {
+                        "item": "41.0",
+                        "count": "2553"
+                    },
+                    {
+                        "item": "63.0",
+                        "count": "2543"
+                    },
+                    {
+                        "item": "45.0",
+                        "count": "2481"
+                    },
+                    {
+                        "item": "43.0",
+                        "count": "2473"
+                    },
+                    {
+                        "item": "58.0",
+                        "count": "2472"
+                    },
+                    {
+                        "item": "31.0",
+                        "count": "2471"
+                    },
+                    {
+                        "item": "39.0",
+                        "count": "2470"
+                    },
+                    {
+                        "item": "28.0",
+                        "count": "2468"
+                    },
+                    {
+                        "item": "35.0",
+                        "count": "2455"
+                    },
+                    {
+                        "item": "34.0",
+                        "count": "2450"
+                    },
+                    {
+                        "item": "30.0",
+                        "count": "2447"
+                    },
+                    {
+                        "item": "49.0",
+                        "count": "2442"
+                    },
+                    {
+                        "item": "59.0",
+                        "count": "2440"
+                    },
+                    {
+                        "item": "53.0",
+                        "count": "2422"
+                    },
+                    {
+                        "item": "42.0",
+                        "count": "2422"
+                    },
+                    {
+                        "item": "29.0",
+                        "count": "2416"
+                    }
+                ],
+                "smallest": "0.0",
+                "count": "843147",
+                "cardinality": "5792"
+            },
+            "format": {}
+        },
+        {
+            "id": 558578744,
+            "name": "sampling_prior",
+            "dataTypeName": "text",
+            "description": "Indicates whether the site was collecting wastewater samples before or on December 1, 2021.",
+            "fieldName": "sampling_prior",
+            "position": 15,
+            "renderTypeName": "text",
+            "tableColumnId": 141710330,
+            "cachedContents": {
+                "non_null": "843147",
+                "largest": "yes",
+                "null": "0",
+                "top": [
+                    {
+                        "item": "no",
+                        "count": "684510"
+                    },
+                    {
+                        "item": "yes",
+                        "count": "158637"
+                    }
+                ],
+                "smallest": "no",
+                "count": "843147",
+                "cardinality": "2"
+            },
+            "format": {}
+        },
+        {
+            "id": 558578745,
+            "name": "first_sample_date",
+            "dataTypeName": "text",
+            "description": "The first date samples were collected at a site.",
+            "fieldName": "first_sample_date",
+            "position": 16,
+            "renderTypeName": "text",
+            "tableColumnId": 141710331,
+            "cachedContents": {
+                "non_null": "843147",
+                "largest": "2025-06-05",
+                "null": "0",
+                "top": [
+                    {
+                        "item": "2020-07-06",
+                        "count": "41584"
+                    },
+                    {
+                        "item": "2022-02-14",
+                        "count": "34160"
+                    },
+                    {
+                        "item": "2023-12-26",
+                        "count": "32940"
+                    },
+                    {
+                        "item": "2022-01-31",
+                        "count": "19744"
+                    },
+                    {
+                        "item": "2022-04-12",
+                        "count": "18608"
+                    },
+                    {
+                        "item": "2022-04-11",
+                        "count": "15132"
+                    },
+                    {
+                        "item": "2023-11-27",
+                        "count": "14038"
+                    },
+                    {
+                        "item": "2022-02-15",
+                        "count": "13409"
+                    },
+                    {
+                        "item": "2023-03-07",
+                        "count": "11676"
+                    },
+                    {
+                        "item": "2021-02-04",
+                        "count": "11165"
+                    },
+                    {
+                        "item": "2023-12-27",
+                        "count": "9702"
+                    },
+                    {
+                        "item": "2023-11-28",
+                        "count": "9469"
+                    },
+                    {
+                        "item": "2020-09-02",
+                        "count": "8750"
+                    },
+                    {
+                        "item": "2022-02-13",
+                        "count": "8547"
+                    },
+                    {
+                        "item": "2023-11-23",
+                        "count": "7784"
+                    },
+                    {
+                        "item": "2022-01-27",
+                        "count": "7428"
+                    },
+                    {
+                        "item": "2022-02-16",
+                        "count": "7308"
+                    },
+                    {
+                        "item": "2020-07-07",
+                        "count": "7228"
+                    },
+                    {
+                        "item": "2023-11-26",
+                        "count": "7189"
+                    },
+                    {
+                        "item": "2023-08-21",
+                        "count": "6670"
+                    }
+                ],
+                "smallest": "2020-07-05",
+                "count": "843147",
+                "cardinality": "444"
+            },
+            "format": {}
+        }
+    ],
+    "grants": [
+        {
+            "inherited": false,
+            "type": "viewer",
+            "flags": [
+                "public"
+            ]
+        }
+    ],
+    "metadata": {
+        "custom_fields": {
+            "Data Quality": {
+                "Geographic Unit of Analysis": "Sampling location"
+            },
+            "Common Core": {
+                "Contact Email": "nwss@cdc.gov",
+                "Homepage": "https://www.cdc.gov/nwss/index.html",
+                "Language": "English",
+                "Contact Name": "National Wastewater Surveillance System",
+                "Update Frequency": "Weekly",
+                "Program Code": "009:028",
+                "Bureau Code": "009:20",
+                "Public Access Level": "public"
+            }
+        },
+        "rowLabel": "Sampling location over a 15-day period",
+        "availableDisplayTypes": [
+            "table",
+            "fatrow",
+            "page"
+        ]
+    },
+    "owner": {
+        "id": "bm29-ntsi",
+        "displayName": "John Person",
+        "screenName": "John Person",
+        "type": "interactive",
+        "flags": [
+            "acceptedEula"
+        ]
+    },
+    "query": {},
+    "rights": [
+        "read"
+    ],
+    "tableAuthor": {
+        "id": "bm29-ntsi",
+        "displayName": "John Person",
+        "screenName": "John Person",
+        "type": "interactive",
+        "flags": [
+            "acceptedEula"
+        ]
+    },
+    "tags": [
+        "wastewater",
+        "sars-cov-2",
+        "covid19"
+    ],
+    "flags": [
+        "default",
+        "ownerMayBeContacted",
+        "restorable",
+        "restorePossibleForType"
+    ]
+}

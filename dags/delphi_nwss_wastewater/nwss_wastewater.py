@@ -8,12 +8,13 @@ from airflow.models import Variable
 from airflow.operators.python import BranchPythonOperator
 from airflow.providers.amazon.aws.transfers.s3_to_sql import S3ToSqlOperator
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
+from airflow.sensors.python import PythonSensor
 from dotenv import load_dotenv
 
 from common.notifiers.slack_notifier import SlackNotifier
 from common.operators.socrata_s3_operator import SocrataToS3Operator
 from common.utils.data_loading import parse_json_gz_file
-from common.utils.helper_functions import determine_pull_source
+from common.utils.helper_functions import check_updates_socrata, determine_pull_source
 from delphi_nwss_wastewater.utils.constants import CONCENTRATION_ALL_SOCRATA_COLUMNS, METRIC_ALL_SOCRATA_COLUMNS
 
 load_dotenv()
@@ -35,7 +36,7 @@ def check_run_type(metric_key, conc_key, bucket, **context):
 
 @dag(
     dag_id=DAG_ID,
-    schedule_interval=params["schedule_interval"],
+    schedule=params["schedule_interval"],
     start_date=datetime.strptime(params["start_date"], "%Y-%m-%d"),
     catchup=False,
     tags=["indicator"],
@@ -45,14 +46,19 @@ def check_run_type(metric_key, conc_key, bucket, **context):
     template_searchpath=[f"{BASE_SQL_PATH}/nwss_wastewater", f"{BASE_SQL_PATH}/common"],
 )
 def nwss_wastewater():
-    determine_pull_method = BranchPythonOperator(
-        task_id="determine_pull_method",
-        python_callable=check_run_type,
-        op_kwargs={
-            "bucket": os.getenv("AWS_S3_BUCKET"),
-            "metric_key": f"{DAG_ID}/metric",
-            "conc_key": f"{DAG_ID}/concentration",
-        },
+    check_concentration_updates = PythonSensor(
+        task_id="check_concentration_updates",
+        python_callable=check_updates_socrata,
+        op_kwargs={"dataset_id": params["dataset_id"]["concentration"]},
+        mode="reschedule",
+        timeout=60 * 10,
+    )
+    check_metric_updates = PythonSensor(
+        task_id="check_metric_updates",
+        python_callable=check_updates_socrata,
+        op_kwargs={"dataset_id": params["dataset_id"]["metric"]},
+        mode="reschedule",
+        timeout=60 * 10,
     )
 
     create_concentration_table = SQLExecuteQueryOperator(
@@ -71,6 +77,16 @@ def nwss_wastewater():
         conn_id="postgres_default",
         sql="create_source_tables.sql",
         params={"table_name": "metric", "columns": METRIC_ALL_SOCRATA_COLUMNS, "source": "nwss_wastewater"},
+    )
+
+    determine_pull_method = BranchPythonOperator(
+        task_id="determine_pull_method",
+        python_callable=check_run_type,
+        op_kwargs={
+            "bucket": os.getenv("AWS_S3_BUCKET"),
+            "metric_key": f"{DAG_ID}/metric",
+            "conc_key": f"{DAG_ID}/concentration",
+        },
     )
 
     s3_metric_key = f"{DAG_ID}/metric_{'{{ ds_nodash }}'}.json.gz"
@@ -129,7 +145,9 @@ def nwss_wastewater():
         params={"source": "nwss_wastewater"},
     )
 
-    create_metric_table >> determine_pull_method >> [pull_metric_from_api, pull_metric_from_file]
+    check_concentration_updates >> create_concentration_table
+    check_metric_updates >> create_metric_table
+    (create_metric_table >> determine_pull_method >> [pull_metric_from_api, pull_metric_from_file])
     pull_metric_from_api >> pull_metric_from_file
     pull_metric_from_file >> nwss_sql_metric_pipeline
 

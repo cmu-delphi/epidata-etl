@@ -8,12 +8,13 @@ from airflow.models import Variable
 from airflow.operators.python import BranchPythonOperator
 from airflow.providers.amazon.aws.transfers.s3_to_sql import S3ToSqlOperator
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
+from airflow.sensors.python import PythonSensor
 from dotenv import load_dotenv
 
 from common.notifiers.slack_notifier import SlackNotifier
 from common.operators.socrata_s3_operator import SocrataToS3Operator
 from common.utils.data_loading import parse_json_gz_file
-from common.utils.helper_functions import determine_pull_source
+from common.utils.helper_functions import check_updates_socrata, determine_pull_source
 from delphi_nndss.utils.constants import ALL_SOCRATA_COLUMNS
 
 load_dotenv()
@@ -26,7 +27,7 @@ DAG_ID = "nndss"
 
 @dag(
     dag_id=DAG_ID,
-    schedule_interval=params["schedule_interval"],
+    schedule=params["schedule_interval"],
     start_date=datetime.strptime(params["start_date"], "%Y-%m-%d"),
     catchup=False,
     tags=["indicator"],
@@ -36,6 +37,15 @@ DAG_ID = "nndss"
     template_searchpath=[f"{BASE_SQL_PATH}/nndss", f"{BASE_SQL_PATH}/common"],
 )
 def nndss():
+    # TODO this solution does not account for race conditions
+    check_nndss_updates = PythonSensor(
+        task_id=f"check_{DAG_ID}_updates",
+        python_callable=check_updates_socrata,
+        op_kwargs={"dataset_id": params["dataset_id"]},
+        mode="reschedule",
+        timeout=60 * 10,
+    )
+
     create_source_table = SQLExecuteQueryOperator(
         task_id="create_source_table",
         conn_id="postgres_default",
@@ -78,7 +88,7 @@ def nndss():
         params={"source": DAG_ID},
     )
 
-    create_source_table >> determine_pull_method >> [pull_from_api, pull_from_file]
+    check_nndss_updates >> create_source_table >> determine_pull_method >> [pull_from_api, pull_from_file]
     pull_from_api >> pull_from_file
     pull_from_file >> nndss_sql_pipeline
 
