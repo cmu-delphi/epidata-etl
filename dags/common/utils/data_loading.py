@@ -56,6 +56,25 @@ def decompress_json(data: bytes) -> list[dict[str, Any]]:
     return json.loads(decoded_data)
 
 
+def decompress_s3(filename, aws_conn_id="aws_default"):
+    """
+    Fetch from S3 and decompress JSON (expressed as a list of dictionaries) using gzip.
+
+    Parameters
+    ----------
+    data: bytes
+        Bytes object of compressed JSON data
+
+    Returns
+    -------
+    list[dict[str, Any]]
+        List of dictionaries (each dict is a row, each key - value pair is column name - value)
+    """
+    s3_hook = S3Hook(aws_conn_id=aws_conn_id)
+    key_value = s3_hook.get_key(filename).get()["Body"].read()
+    return decompress_json(key_value)
+
+
 def get_safe_value(dictionary: dict[str, Any], key: str) -> str | None:
     """
     Get the value from a dictionary given its key.

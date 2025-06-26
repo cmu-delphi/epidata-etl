@@ -4,8 +4,7 @@ import io
 
 import polars as pl
 from airflow.decorators import task
-from dags.common.utils.data_loading import polars_df_to_postgres
-from dags.common.utils.helper_functions import decompress_s3
+from dags.common.utils.data_loading import decompress_s3, polars_df_to_postgres
 from dags.delphi_population.utils.constants import POPULATION_COLUMNS
 
 
@@ -27,6 +26,7 @@ def pull_s3_join_years(
     load: whether to return or load the value into postgres
     """
     list_of_year_results = [decompress_s3(filename) for filename in list_of_year_filenames]
+
     polars_results = []
     # translate each result into a DataFrame and add a year column
     for year_res in list_of_year_results:

@@ -1,8 +1,5 @@
 """module for commonly used functions"""
 
-import gzip
-import json
-
 import pendulum
 from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 
@@ -56,72 +53,3 @@ def determine_pull_source(
     else:
         # Pull from file if possible, else pull from API
         return pull_old_task_id if key_present else pull_fresh_task_id
-
-
-def parse_data(filepath, column_dict):
-    """
-    Parse data from compressed json file to list of lists.
-    """
-    with open(filepath, "rb") as file:
-        compressed_data = file.read()
-    data = gzip_decompress(compressed_data)
-
-    # Note: it is not guaranteed that the first record has all keys/columns,
-    # so we should not use the first record to determine cols.
-    cols = list(column_dict.keys())
-    for record in data:
-        yield [get_safe_value(record, col) for col in cols]
-
-
-def gzip_compress(decompressed_data):
-    """
-    Compress data using gzip.
-
-    Parameters
-    ----------
-    decompressed_data: list of dictionaries
-
-    Returns
-    -------
-    bytes object of compressed data
-    """
-
-    serialized_data = json.dumps(decompressed_data, default=str)
-    encoded_data = serialized_data.encode("utf-8")
-    compressed_data = gzip.compress(encoded_data)
-    return compressed_data
-
-
-def gzip_decompress(compressed_data):
-    """
-    Decompress data using gzip.
-
-    Parameters
-    ----------
-    compressed_data: bytes object of compressed data
-
-    Returns
-    -------
-    list of dictionaries
-    """
-
-    decompressed_data = gzip.decompress(compressed_data)
-    decoded_data = decompressed_data.decode("utf-8")
-    return json.loads(decoded_data)
-
-
-def decompress_s3(key_value: str, conn_id: str = "aws_default") -> list:
-    s3_hook = S3Hook(aws_conn_id=conn_id)
-    decompressed_data = gzip.decompress(s3_hook.get_key(key_value).get()["Body"].read())
-
-    decoded_data = decompressed_data.decode("utf-8")
-    return json.loads(decoded_data)
-
-
-def get_safe_value(dictionary: dict[str, str], key: str):
-    """
-    Get the value from a dictionary given its key.
-    Returns said value in str format if it exists, else None.
-    """
-    value = dictionary.get(key)
-    return str(value) if value else None

@@ -8,7 +8,7 @@ from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 from airflow.utils.decorators import apply_defaults
 
 from dags.common.hooks.census_hook import CensusHook
-from dags.common.utils.helper_functions import gzip_compress
+from dags.common.utils.data_loading import compress_json
 
 
 class CensusOperator(BaseOperator):
@@ -37,7 +37,7 @@ class CensusOperator(BaseOperator):
         self.year = year
 
     def save_data(self, data):
-        compressed_bytes_data = gzip_compress(data)
+        compressed_bytes_data = compress_json(data)
 
         s3_bucket = os.getenv("AWS_S3_BUCKET")
         if not s3_bucket:

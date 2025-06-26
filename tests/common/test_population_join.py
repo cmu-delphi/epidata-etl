@@ -4,7 +4,6 @@ from unittest.mock import patch
 
 import polars as pl
 from polars.testing import assert_frame_equal
-import pytest
 from dags.delphi_population.utils.population_tasks import pull_s3_join_years
 
 from tests.conftest import CENSUS_DATA_ROOT
