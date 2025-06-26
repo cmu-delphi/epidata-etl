@@ -8,13 +8,19 @@ from airflow.models import Variable
 from airflow.operators.empty import EmptyOperator
 from airflow.operators.python import BranchPythonOperator
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
-from census import Census
 from dotenv import load_dotenv
 
 from dags.common.notifiers.slack_notifier import SlackNotifier
 from dags.common.operators.census_operator import CensusOperator
 from dags.common.utils.helper_functions import (
     determine_pull_source,
+)
+from dags.delphi_population.utils.constants import (
+    DATASET_IDS,
+    GEOS,
+    KEY_COLUMNS,
+    POPULATION_COLUMNS,
+    YEARS,
 )
 from dags.delphi_population.utils.population_tasks import pull_s3_join_years
 
@@ -23,29 +29,9 @@ load_dotenv()
 PROJ_DIR = Path(__file__).resolve().parent.parent.parent
 BASE_SQL_PATH = f"{PROJ_DIR}/include/sql"
 
-DATASET_IDS = [{"B01003_001E": "population"}]
-GEOS = [
-    ["us", "nation"],
-    ["region", "hhs"],
-    ["state", "state"],
-    ["metropolitan statistical area/micropolitan statistical area", "msa"],
-    ["county", "county"],
-    ["zip code tabulation area", "zip"],
-]
-POPULATION_COLUMNS = {
-    "geo_type": "varchar(10)",
-    "geo_value": "varchar(10)",
-    "year": "int4",
-    "population": "float",
-}
-KEY_COLUMNS = ("geo_type", "geo_value", "year")
 # tuples of dataset+geo+year that aren't present in the census; these are by names in the table, not the API
 MISSING = [("population", "zip", 2010), ("population", "zip", 2009)]
 DAG_ID = "population"
-cen = Census("foo")
-# for debugging purposes; some earlier years have different formats
-# YEARS = (2023, 2022, 2015)
-YEARS = cen.acs5.years
 
 params = Variable.get("delphi_population", deserialize_json=True)
 

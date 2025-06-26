@@ -4,8 +4,9 @@ import io
 
 import polars as pl
 from airflow.decorators import task
-from dags.common.utils.database_management import upload_streaming_csv_to_postgres
+from dags.common.utils.data_loading import polars_df_to_postgres
 from dags.common.utils.helper_functions import decompress_s3
+from dags.delphi_population.utils.constants import POPULATION_COLUMNS
 
 
 @task(trigger_rule="none_failed_or_skipped")
@@ -51,12 +52,12 @@ def pull_s3_join_years(
         byte_stream = io.BytesIO()
         yearly_pop.write_csv(byte_stream)
         byte_stream.seek(0)
-        upload_streaming_csv_to_postgres(
-            byte_stream,
-            "postgres_default",
-            "population",
-            f"population_yearly_{ds_nodash}",
-            mode="raw",
+        polars_df_to_postgres(
+            df=yearly_pop,
+            schema_types=POPULATION_COLUMNS,
+            postgres_table_name=f"population_yearly_{ds_nodash}",
+            postgres_conn_id="postgres_default",
+            mode="create",
         )
         return None
     else:

@@ -1,9 +1,9 @@
 """module for commonly used functions"""
 
-import pendulum
 import gzip
 import json
 
+import pendulum
 from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 
 from common.hooks.socrata_hook import SocrataHook
@@ -110,7 +110,7 @@ def gzip_decompress(compressed_data):
     return json.loads(decoded_data)
 
 
-def decompress_s3(key_value: str, conn_id: str = "aws_default") -> tuple[str, str]:
+def decompress_s3(key_value: str, conn_id: str = "aws_default") -> list:
     s3_hook = S3Hook(aws_conn_id=conn_id)
     decompressed_data = gzip.decompress(s3_hook.get_key(key_value).get()["Body"].read())
 
