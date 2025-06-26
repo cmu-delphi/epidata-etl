@@ -30,8 +30,8 @@ from dags.common.utils.data_loading import (
     parse_json_gz_file,
     s3_json_to_list_of_dicts,
     s3_to_postgres,
-    sanity_check_schema,
-    sql_to_pd_schema,
+    check_schema,
+    sql_to_pandas_schema,
     sql_to_polars_schema,
 )
 
@@ -176,11 +176,11 @@ def test_sql_to_polars_schema():
     assert result == expected
 
 
-def test_sql_to_pd_schema():
+def test_sql_to_pandas_schema():
     """Test conversion from SQL schema to Pandas schema."""
     sql_schema = {"id": "int4", "name": "text", "score": "float8", "is_active": "boolean", "created_at": "timestamp"}
 
-    result = sql_to_pd_schema(sql_schema)
+    result = sql_to_pandas_schema(sql_schema)
 
     expected = {
         "id": "Int32",
@@ -193,17 +193,17 @@ def test_sql_to_pd_schema():
     assert result == expected
 
 
-def test_sanity_check_schema():
+def test_check_schema():
     """Test schema validation against valid Postgres types."""
     # Valid schema should not raise exception
     valid_schema = {"id": "int4", "name": "text", "score": "float8"}
-    sanity_check_schema(valid_schema)  # Should not raise
+    check_schema(valid_schema)  # Should not raise
 
     # Invalid schema should raise ValueError
     invalid_schema = {"id": "invalid_type", "name": "text"}
 
     with pytest.raises(ValueError, match="Invalid schema types"):
-        sanity_check_schema(invalid_schema)
+        check_schema(invalid_schema)
 
 
 def test_s3_to_postgres_csv(postgres_conn, minio_client, sample_csv_data, schema_types):
