@@ -6,7 +6,8 @@ from unittest.mock import patch
 
 import pytest
 from airflow.models import DagRun
-from dags.common.utils.helper_functions import determine_pull_source, check_updates_socrata
+
+from dags.common.utils.helper_functions import determine_pull_source, check_updates_socrata, get_dag_params
 from tests.conftest import SOCRATA_METADATA_FILEPATH
 
 
@@ -47,7 +48,6 @@ def test_determine_pull_source_with_file(mock_list_keys, mock_context, run_type,
         prefix=f"{key_prefix}", bucket_name=bucket
     )
 
-
 @pytest.mark.parametrize("run_type", ["backfill", "scheduled", "manual"])
 @mock.patch("airflow.providers.amazon.aws.hooks.s3.S3Hook.list_keys")
 def test_determine_pull_source_failed(mock_s3_hook, mock_context, run_type):
@@ -66,3 +66,7 @@ def test_determine_pull_source_failed(mock_s3_hook, mock_context, run_type):
         assert mock_s3_hook.head_object.assert_called_with(
             key=f"{key_prefix}_{mock_context['ds_nodash']}.parquet", bucket_name=bucket
         )
+
+def test_get_dag_params():
+    out = get_dag_params("non-existent-variable", {"default": "default"})
+    assert out == {"default": "default"}
