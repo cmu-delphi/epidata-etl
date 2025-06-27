@@ -1,32 +1,38 @@
 """indicator pipeline for nndss (notifiable diease)"""
 
-import os
 import logging
-
+import os
 from datetime import datetime, timedelta
-from airflow.decorators import dag, task_group, task
-from airflow.models import Variable
+
+import pendulum
+from airflow.decorators import dag, task_group
 from airflow.operators.python import BranchPythonOperator
 from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 from airflow.providers.amazon.aws.transfers.s3_to_sql import S3ToSqlOperator
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from airflow.sensors.python import PythonSensor
 from dotenv import load_dotenv
-import pendulum
 
 from common.hooks.socrata_hook import SocrataHook
 from common.notifiers.slack_notifier import SlackNotifier
 from common.operators.socrata_s3_operator import SocrataToS3Operator
 from common.utils.data_loading import parse_json_gz_file
-from common.utils.helper_functions import check_updates_socrata, determine_pull_source
+from common.utils.helper_functions import check_updates_socrata, determine_pull_source, get_dag_params
 from delphi_nndss.utils.constants import ALL_SOCRATA_COLUMNS
 
 load_dotenv()
 
 AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
 BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
-params = Variable.get("delphi_nndss", deserialize_json=True)
 DAG_ID = "nndss"
+# Default parameters for when Variable doesn't exist.
+# Chosen arbitrarily.
+DEFAULT_PARAMS = {
+    "schedule": "0 19 * * 5",
+    "start_date": "2020-02-01",
+    "dataset_id": "placeholder_dataset_id",
+}
+params = get_dag_params("delphi_nndss", DEFAULT_PARAMS)
 
 
 @dag(

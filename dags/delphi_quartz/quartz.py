@@ -1,28 +1,26 @@
 """Ingest quartz data into postgres."""
 
-import json
 import os
 from datetime import datetime, timedelta
 
 from airflow.decorators import dag, task
 from airflow.exceptions import AirflowFailException
-from airflow.models import Variable
 from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from dotenv import load_dotenv
 
 from common.notifiers.slack_notifier import SlackNotifier
 from common.operators.s3_postgres_operator import S3ToPostgresOperator
-
+from common.utils.helper_functions import get_dag_params
 from delphi_quartz.utils.constants import ALL_SOURCE_COLUMNS
 
 load_dotenv()
 
 AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
 BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
-
-params = Variable.get("delphi_quartz", deserialize_json=True)
 DAG_ID = "quartz"
+
+params = get_dag_params(f"delphi_{DAG_ID}")
 
 
 @dag(
