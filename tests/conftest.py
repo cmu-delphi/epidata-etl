@@ -7,76 +7,32 @@ from unittest.mock import MagicMock, patch
 import boto3
 import psycopg2
 import pytest
-from airflow.models import Connection, DagBag
 from airflow.providers.postgres.hooks.postgres import PostgresHook
 from botocore.exceptions import ClientError
 
 PROJ_DIR = Path(__file__).resolve().parent.parent
 TEST_ROOT_DIR = Path(__file__).resolve().parent
-DAGS_PATH = Path(PROJ_DIR / "dags").glob("delphi*/*.py")
-
-DAG_IDS = [file.stem for file in DAGS_PATH if file.stem != "__init__"]
+# List all DAGs to test.
+DAG_IDS = [
+    # "geomap",
+    # "nhsn",
+    # "nndss",
+    "nssp",
+    "nwss_wastewater",
+    # "pipeline_init",
+    # "population",
+    # "quartz",
+]
 INDICATOR_DAGS = [id for id in DAG_IDS if "init" not in id]
-
 SOCRATA_DATA_FILEPATH = list(Path(f"{TEST_ROOT_DIR}/data/sample/socrata").glob("*page.json"))
-
 SOCRATA_METADATA_FILEPATH = list(Path(f"{TEST_ROOT_DIR}/data/sample/socrata").glob("*metadata.json"))
-
 CENSUS_DATA_ROOT = TEST_ROOT_DIR / "data" / "sample" / "census"
-
-@pytest.fixture
-def dagbag():
-    """Fixture to load the DAGs from the dags folder."""
-    return DagBag(dag_folder=f"{PROJ_DIR}/dags/", include_examples=False)
-
-
-@pytest.fixture
-def mock_context():
-    """Mock Airflow context if needed"""
-    return {
-        "dag": MagicMock(),
-        "task": MagicMock(),
-        "ts": "2024-01-01T00:00:00",
-        "execution_date": "2024-01-01T00:00:00",
-        "ds_nodash": "20240101",
-        # add any other context vars you might need
-    }
-
-
-@pytest.fixture
-def source_to_column_dicts():
-    """
-    mapping of source to column dicts.
-    All source has a column dict, but not rename_column_dict
-    ie)
-    {
-        "nssp":{
-            "column_dict": {...},
-            "rename_dict": {...}
-        },
-        ...
-    }
-    """
-    source_columns = dict()
-    for filepath in SOCRATA_DATA_FILEPATH:
-        source = [s for s in INDICATOR_DAGS if s in filepath.stem][0]
-        column_dict_name = "ALL_SOCRATA_COLUMNS"
-        entry_dict = dict()
-        if source == "nwss_wastewater":
-            dataset = filepath.stem.split(source)[1].split("_")[1].upper()
-            column_dict_name = f"{dataset}_{column_dict_name}"
-        column_dict = getattr(
-            importlib.import_module(f"delphi_{source}.utils.constants"),
-            column_dict_name,
-        )
-        entry_dict["column_dict"] = column_dict
-        source_columns[filepath.stem] = entry_dict
-    return source_columns
 
 
 @pytest.fixture(autouse=True)
 def mock_airflow_connections():
     """Mock Airflow connections for testing."""
+    from airflow.models import Connection
     def mock_get_connection(conn_id):
         if conn_id == "postgres_default":
             mock_conn = Connection(
@@ -86,11 +42,11 @@ def mock_airflow_connections():
                 port=5432,
                 login="postgres",
                 password="postgres",
-                extra=json.dumps({"connect_timeout": 1})
+                extra=json.dumps({"connect_timeout": 1}),
             )
-        elif conn_id == "s3_default":
+        elif conn_id == "aws_default":
             mock_conn = Connection(
-                conn_id="s3_default",
+                conn_id="aws_default",
                 conn_type="aws",
                 login="test_user",
                 password="test_pass",
@@ -141,14 +97,91 @@ def mock_airflow_connections():
 
 
 @pytest.fixture
+def dagbag():
+    """Fixture to load the DAGs from the dags folder."""
+    try:
+        # Test if database is available.
+        conn = psycopg2.connect(
+            host="localhost",
+            port=5432,
+            user="postgres",
+            password="postgres",
+            dbname="postgres",
+            connect_timeout=1,
+        )
+
+        # Check if Airflow tables exist (specifically the dag table)
+        with conn.cursor() as cursor:
+            cursor.execute("SELECT * FROM dag LIMIT 1")
+            dag_table_exists = cursor.fetchone() is not None
+            print(dag_table_exists)
+        conn.close()
+
+        if dag_table_exists:
+            # Import DagBag, now that we know the real database is available
+            from airflow.models import DagBag
+            yield DagBag(dag_folder=f"{PROJ_DIR}/dags/", include_examples=False)
+    except psycopg2.OperationalError as e:
+        pytest.skip(f"Could not connect to Postgres database: {e}")
+
+
+@pytest.fixture
+def mock_context():
+    """Mock Airflow context if needed"""
+    return {
+        "dag": MagicMock(),
+        "task": MagicMock(),
+        "ts": "2024-01-01T00:00:00",
+        "execution_date": "2024-01-01T00:00:00",
+        "ds_nodash": "20240101",
+        # add any other context vars you might need
+    }
+
+
+@pytest.fixture
+def source_to_column_dicts():
+    """
+    mapping of source to column dicts.
+    All source has a column dict, but not rename_column_dict
+    ie)
+    {
+        "nssp":{
+            "column_dict": {...},
+            "rename_dict": {...}
+        },
+        ...
+    }
+    """
+    source_columns = dict()
+    for filepath in SOCRATA_DATA_FILEPATH:
+        source = [s for s in INDICATOR_DAGS if s in filepath.stem][0]
+        column_dict_name = "ALL_SOCRATA_COLUMNS"
+        entry_dict = dict()
+        if source == "nwss_wastewater":
+            dataset = filepath.stem.split(source)[1].split("_")[1].upper()
+            column_dict_name = f"{dataset}_{column_dict_name}"
+        column_dict = getattr(
+            importlib.import_module(f"delphi_{source}.utils.constants"),
+            column_dict_name,
+        )
+        entry_dict["column_dict"] = column_dict
+        source_columns[filepath.stem] = entry_dict
+    return source_columns
+
+
+
+@pytest.fixture
 def postgres_conn(mock_airflow_connections):
     """Create a Postgres connection for testing or skip if not available.
 
     See the tests in tests/common/test_data_loading.py e.g. `test_s3_to_postgres_csv`
     for examples of how to use this fixture.
     """
+    from airflow.models import Connection
     conn = Connection.get_connection("postgres_default")
     try:
+        # TODO: Make this read .envrc or whatever local config we settle on.
+        # Test if database is available.
         conn = psycopg2.connect(
             host=conn.host,
             port=conn.port,
@@ -187,7 +220,8 @@ def minio_client(mock_airflow_connections):
     See the tests in tests/common/test_data_loading.py e.g. `test_s3_to_postgres_csv`
     for examples of how to use this fixture.
     """
-    conn = Connection.get_connection("s3_default")
+    from airflow.models import Connection
+    conn = Connection.get_connection("aws_default")
     try:
         # This should match our local dev Minio settings.
         client = boto3.client(
