@@ -33,7 +33,16 @@ BASE_SQL_PATH = f"{PROJ_DIR}/include/sql"
 MISSING = [("population", "zip", 2010), ("population", "zip", 2009)]
 DAG_ID = "population"
 
-params = Variable.get("delphi_population", deserialize_json=True)
+DEFAULT_PARAMS = {
+    "schedule_interval": "0 8 * * *",  # Daily at 8 AM
+    "start_date": "2020-01-01",
+    "db_conn_id": "postgres_default",
+    "db_schema_name": "geomap",
+    "aws_conn_id": "aws_default",
+    "s3_bucket": "localdev",
+    "s3_prefix": "delphi_geomap",
+}
+params = Variable.get("delphi_population", deserialize_json=True, default_var=DEFAULT_PARAMS)
 
 
 @dag(
