@@ -7,12 +7,12 @@ from unittest.mock import patch
 import pytest
 from airflow.models import DagRun
 from dags.common.utils.helper_functions import determine_pull_source, check_updates_socrata
-from tests.conftest import SOCRATA_DATA_FILEPATH, TEST_ROOT_DIR, SOCRATA_METADATA_FILEPATH
+from tests.conftest import SOCRATA_METADATA_FILEPATH
 
 
 @pytest.mark.parametrize("recently_updated", [True, False], ids=["recently_updated", "stale"])
 @pytest.mark.parametrize("filepath", SOCRATA_METADATA_FILEPATH, ids=lambda filepath: filepath.stem)
-def test_check_updates_socrata(mock_socrata_conn, filepath, recently_updated):
+def test_check_updates_socrata(filepath, recently_updated):
     dataset_id = "rdmq-nq56"
 
     with open(filepath) as f:
@@ -50,9 +50,9 @@ def test_determine_pull_source_with_file(mock_list_keys, mock_context, run_type,
 
 @pytest.mark.parametrize("run_type", ["backfill", "scheduled", "manual"])
 @mock.patch("airflow.providers.amazon.aws.hooks.s3.S3Hook.list_keys")
-def test_determine_pull_source_failed(mock_s3_conn, mock_context, run_type):
+def test_determine_pull_source_failed(mock_s3_hook, mock_context, run_type):
     with pytest.raises(Exception):
-        mock_s3_conn.head_object.return_value = {}
+        mock_s3_hook.head_object.return_value = {}
 
         mock_context["dag_run"] = DagRun(run_type=run_type)
 
@@ -63,6 +63,6 @@ def test_determine_pull_source_failed(mock_s3_conn, mock_context, run_type):
 
         assert task_id is None if run_type == "backfill" else f"pull_{source}_from_api"
 
-        assert mock_s3_conn.head_object.assert_called_with(
+        assert mock_s3_hook.head_object.assert_called_with(
             key=f"{key_prefix}_{mock_context['ds_nodash']}.parquet", bucket_name=bucket
         )
