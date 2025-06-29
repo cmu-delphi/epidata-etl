@@ -66,8 +66,8 @@ def quartz():
 
     pull_data_from_file = S3ToPostgresOperator(
         task_id=f"pull_{DAG_ID}_from_file",
-        s3_key=s3_key,
-        s3_bucket=params["quartz_stash_bucket_name"],
+        key=s3_key,
+        bucket=params["quartz_stash_bucket_name"],
         aws_conn_id="quartz_stash",
         postgres_table_name=f"{DAG_ID}.pull_data_{'{{ ds_nodash }}'}",
         postgres_conn_id="postgres_default",

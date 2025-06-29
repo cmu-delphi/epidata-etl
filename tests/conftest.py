@@ -9,6 +9,7 @@ import psycopg2
 import pytest
 from airflow.providers.postgres.hooks.postgres import PostgresHook
 from botocore.exceptions import ClientError
+from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
 
 PROJ_DIR = Path(__file__).resolve().parent.parent
 TEST_ROOT_DIR = Path(__file__).resolve().parent
@@ -207,6 +208,17 @@ def pg_hook(mock_airflow_connections):
     """
     try:
         pg_hook = PostgresHook()
+        pg_hook.get_conn() # Test the connection.
+        yield pg_hook
+    except psycopg2.OperationalError as e:
+        pytest.skip(f"Could not connect to Postgres database: {e}")
+
+
+@pytest.fixture
+def pg_hook_delphi(mock_airflow_connections):
+    """Create a Postgres hook for testing or skip if not available."""
+    try:
+        pg_hook = PostgresHookDelphi()
         pg_hook.get_conn() # Test the connection.
         yield pg_hook
     except psycopg2.OperationalError as e:

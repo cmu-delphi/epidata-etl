@@ -10,7 +10,7 @@ from ..conftest import SOCRATA_DATA_FILEPATH
 
 class TestSocrataToS3Operator:
     @pytest.mark.parametrize("filepath", SOCRATA_DATA_FILEPATH, ids=lambda filepath: filepath.stem.split("_page")[0])
-    @patch("dags.common.hooks.socrata_hook.SocrataHook.get_data")
+    @patch("dags.common.operators.socrata_s3_operator.SocrataHook.get_data")
     @patch("dags.common.operators.socrata_s3_operator.S3HookDelphi")
     def test_execute(self, mock_s3hook, mock_get_data, mock_context, filepath):
         source = filepath.stem.split("_page")[0]
@@ -24,11 +24,11 @@ class TestSocrataToS3Operator:
         mock_s3hook.return_value = mock_s3_instance
         uploaded_data = None
 
-        def capture_upload(bytes_data, **kwargs):
+        def capture_upload(data, key, bucket):
             nonlocal uploaded_data
-            uploaded_data = bytes_data
+            uploaded_data = compress_json(data)  # Simulate what list_of_dicts_to_s3_json does
 
-        mock_s3_instance.load_bytes.side_effect = capture_upload
+        mock_s3_instance.list_of_dicts_to_s3_json.side_effect = capture_upload
 
         socrata_operator = SocrataToS3Operator(
             task_id="pull_from_api",
@@ -41,7 +41,7 @@ class TestSocrataToS3Operator:
 
         # Verify method calls
         mock_get_data.assert_called_once()
-        mock_s3_instance.load_bytes.assert_called_once()
+        mock_s3_instance.list_of_dicts_to_s3_json.assert_called_once()
 
         # Verify data equivalence: decompress uploaded data and compare with source
         assert uploaded_data is not None, "No data was uploaded to S3"
@@ -53,13 +53,13 @@ class TestSocrataToS3Operator:
         assert decompress_json(recompressed_data) == source_data, "Data compression/decompression is not reversible"
 
         # Verify S3 upload parameters
-        call_args = mock_s3_instance.load_bytes.call_args
-        assert call_args[1]['key'] == s3_key
-        assert call_args[1]['bucket_name'] == 'test-bucket'
-        assert call_args[1]['replace'] is True
+        call_args = mock_s3_instance.list_of_dicts_to_s3_json.call_args
+        assert call_args[0][0] == source_data  # data parameter
+        assert call_args[0][1] == s3_key  # key parameter
+        assert call_args[0][2] == 'test-bucket'  # bucket parameter
 
     @pytest.mark.parametrize("filepath", SOCRATA_DATA_FILEPATH, ids=lambda filepath: filepath.stem.split("_page")[0])
-    @patch("dags.common.hooks.socrata_hook.SocrataHook.get_data")
+    @patch("dags.common.operators.socrata_s3_operator.SocrataHook.get_data")
     @patch("dags.common.operators.socrata_s3_operator.S3HookDelphi")
     def test_execute_empty_data(
         self,
@@ -88,7 +88,7 @@ class TestSocrataToS3Operator:
         # Verify method calls
         mock_get_data.assert_called_once()
         # Verify no S3 upload happened for empty data
-        mock_s3_instance.load_bytes.assert_not_called()
+        mock_s3_instance.list_of_dicts_to_s3_json.assert_not_called()
 
         # Verify that empty source data correctly results in no upload
         assert len(source_data) == 0, "Source data should be empty for this test"

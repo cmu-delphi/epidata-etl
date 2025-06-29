@@ -4,7 +4,8 @@ import io
 
 import polars as pl
 from airflow.decorators import task
-from dags.common.utils.data_loading import decompress_s3, polars_df_to_postgres
+from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
+from dags.common.hooks.s3_hook_delphi import S3HookDelphi
 from dags.delphi_population.utils.constants import POPULATION_COLUMNS
 
 
@@ -25,7 +26,11 @@ def pull_s3_join_years(
     dataset_ids: the dictionary of dataset name mappings
     load: whether to return or load the value into postgres
     """
-    list_of_year_results = [decompress_s3(filename) for filename in list_of_year_filenames]
+    pg_hook = PostgresHookDelphi(postgres_conn_id="postgres_default")
+    s3_hook = S3HookDelphi(aws_conn_id="aws_default")
+    list_of_year_results = [
+        s3_hook.s3_json_to_list_of_dicts(filename, "localdev") for filename in list_of_year_filenames
+    ]
 
     polars_results = []
     # translate each result into a DataFrame and add a year column
@@ -36,7 +41,7 @@ def pull_s3_join_years(
             single_polars = single_polars.drop("state", strict=False)
         polars_results.append(single_polars)
     yearly_pop = pl.concat(polars_results)
-    # county data separates the fips into separate columns, so we concatinate
+    # county data separates the fips into separate columns, so we concatenate
     if geo_level[0] == "county":
         yearly_pop = yearly_pop.with_columns(county=pl.col("state") + pl.col("county")).drop("state")
     # rename the data columns, and "lengthen" the `geo_level` into a separate column
@@ -52,11 +57,10 @@ def pull_s3_join_years(
         byte_stream = io.BytesIO()
         yearly_pop.write_csv(byte_stream)
         byte_stream.seek(0)
-        polars_df_to_postgres(
+        pg_hook.write_polars_df_to_postgres(
             df=yearly_pop,
             schema_types=POPULATION_COLUMNS,
             postgres_table_name=f"population_yearly_{ds_nodash}",
-            postgres_conn_id="postgres_default",
             mode="create",
         )
         return None

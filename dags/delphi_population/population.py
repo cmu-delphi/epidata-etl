@@ -90,7 +90,7 @@ def population():
                             python_callable=determine_pull_source,
                             op_kwargs={
                                 "key_prefix": f"{DAG_ID}/pull_data_{task_str}",
-                                "pull_old_task_id": f"{task_str}.present",
+                                "pull_old_task_id": f"{task_str}.no_op",
                                 "pull_fresh_task_id": f"{task_str}.pull_from_census_api",
                             },
                             do_xcom_push=False,
@@ -106,7 +106,7 @@ def population():
                             year=year,
                         )
                         # TODO this is apparently needed to allow a pass-through if the data doesn't need to be pulled
-                        pull_data_from_s3 = EmptyOperator(task_id=f"no op")
+                        pull_data_from_s3 = EmptyOperator(task_id=f"no_op")
                         should_pull >> [pull_data_from_api, pull_data_from_s3]  # type: ignore
 
                     year_jobs.append(maybe_pull())
