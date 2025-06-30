@@ -1,7 +1,7 @@
 """'ETL' for population data."""
 
+import os
 from datetime import datetime, timedelta
-from pathlib import Path
 
 from airflow.decorators import dag, task_group
 from airflow.models import Variable
@@ -26,8 +26,8 @@ from dags.delphi_population.utils.population_tasks import pull_s3_join_years
 
 load_dotenv()
 
-PROJ_DIR = Path(__file__).resolve().parent.parent.parent
-BASE_SQL_PATH = f"{PROJ_DIR}/include/sql"
+AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
+BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
 
 # tuples of dataset+geo+year that aren't present in the census; these are by names in the table, not the API
 MISSING = [("population", "zip", 2010), ("population", "zip", 2009)]
@@ -50,7 +50,7 @@ params = Variable.get("delphi_population", deserialize_json=True, default_var=DE
     schedule_interval=params["schedule_interval"],
     start_date=datetime.strptime(params["start_date"], "%Y-%m-%d"),
     catchup=False,
-    tags=["indicator"],
+    tags=["indicator", "rate_conversion_data"],
     dagrun_timeout=timedelta(minutes=120),
     on_success_callback=SlackNotifier("on_success_callback"),
     on_failure_callback=SlackNotifier("on_failure_callback"),
@@ -108,7 +108,8 @@ def population():
                             geo_limit="*",
                             year=year,
                         )
-                        pull_data_from_s3 = EmptyOperator(task_id=f"present")
+                        # TODO this is apparently needed to allow a pass-through if the data doesn't need to be pulled
+                        pull_data_from_s3 = EmptyOperator(task_id=f"no op")
                         should_pull >> [pull_data_from_api, pull_data_from_s3]  # type: ignore
 
                     year_jobs.append(maybe_pull())

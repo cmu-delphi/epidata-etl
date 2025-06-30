@@ -22,7 +22,7 @@ DATASET_IDS = [{"B01003_001E": "population"}]
 
 KEY_COLUMNS = ("geo_type", "geo_value", "year")
 
-cen = Census("foo")
+cen = Census("unusedKey")
 # for debugging purposes; some earlier years have different formats
 # YEARS = (2023, 2022, 2015)
 YEARS = cen.acs5.years
