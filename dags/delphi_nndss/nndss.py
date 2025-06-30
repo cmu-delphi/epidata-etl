@@ -65,7 +65,7 @@ def nndss():
         task_id=f"pull_{DAG_ID}_from_api",
         aws_conn_id="aws_default",
         s3_key=s3_key,
-        s3_bucket="localdev",
+        s3_bucket=os.getenv("AWS_S3_BUCKET"),
         dataset_id=params["dataset_id"],
     )
 

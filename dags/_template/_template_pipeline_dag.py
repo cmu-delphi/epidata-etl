@@ -62,7 +62,7 @@ def source():
         python_callable=determine_pull_source,
         op_kwargs={
             "source": DAG_ID,
-            "bucket": "localdev",
+            "bucket": os.getenv("AWS_S3_BUCKET"),
             "key_prefix": f"{DAG_ID}/pull_data",
         },
     )
@@ -80,7 +80,7 @@ def source():
 
     pull_data_from_file = S3ToSqlOperator(
         task_id=f"pull_{DAG_ID}_from_file",
-        s3_bucket="localdev",
+        s3_bucket=os.getenv("AWS_S3_BUCKET"),
         table=f"{DAG_ID}.pull_data_{'{{ ds_nodash }}'}",
         s3_key=f"{DAG_ID}/pull_data_{'{{ ds_nodash }}'}.json.gz",
         column_list=list(ALL_SOURCE_COLUMNS.keys()),

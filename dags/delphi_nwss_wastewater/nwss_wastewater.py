@@ -94,7 +94,7 @@ def nwss_wastewater():
         task_id="pull_metric_from_api",
         dataset_id=params["dataset_id"]["metric"],
         s3_key=s3_metric_key,
-        s3_bucket="localdev",
+        s3_bucket=os.getenv("AWS_S3_BUCKET"),
         aws_conn_id="aws_default",
     )
 
@@ -103,7 +103,7 @@ def nwss_wastewater():
         task_id="pull_concentration_from_api",
         dataset_id=params["dataset_id"]["concentration"],
         s3_key=s3_concentration_key,
-        s3_bucket="localdev",
+        s3_bucket=os.getenv("AWS_S3_BUCKET"),
         aws_conn_id="aws_default",
     )
 

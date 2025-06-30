@@ -72,7 +72,7 @@ def nssp():
         task_id=f"pull_{DAG_ID}_from_api",
         dataset_id=params["dataset_id"],
         s3_key=f"{DAG_ID}/pull_data_{'{{ ds_nodash }}'}.json.gz",
-        s3_bucket="localdev",
+        s3_bucket=os.getenv("AWS_S3_BUCKET"),
         aws_conn_id="aws_default",
     )
 
