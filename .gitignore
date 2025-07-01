@@ -2,6 +2,7 @@
 # Additional files and folders to ignore referenced here:
 # https://github.com/apache/airflow/blob/main/.gitignore
 #
+.DS_Store
 
 # dotenv
 .env

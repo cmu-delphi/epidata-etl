@@ -36,7 +36,6 @@ airflow:
               "concentration": "g653-rqe2",
               "metric": "2ew6-ywp6"
           },
-          "export_path": "/usr/local/airflow/stash/receiving",
           "geos": [
               "nation",
               "state",
@@ -45,8 +44,7 @@ airflow:
               "msa",
               "county"
           ],
-          "schedule_interval": null,
-          "start_date": "2020-02-01"
+          "schedule": null
         }
     - variable_name: delphi_nssp
       variable_value: >
@@ -64,7 +62,6 @@ airflow:
             "timestamp": "date"
           },
           "dataset_id": "rdmq-nq56",
-          "export_path": "/usr/local/airflow/stash/receiving",
           "geos": [
             "nation",
             "state",
@@ -73,7 +70,8 @@ airflow:
             "msa",
             "county"
           ],
-          "schedule_interval": null,
+          "export_path": "/usr/local/airflow/stash/receiving", 
+          "schedule": null,
           "signals": {
             "percent_visits_combined": "pct_ed_visits_combined",
             "percent_visits_covid": "pct_ed_visits_covid",
@@ -83,19 +81,16 @@ airflow:
             "percent_visits_smoothed_1": "smoothed_pct_ed_visits_influenza",
             "percent_visits_smoothed_covid": "smoothed_pct_ed_visits_covid",
             "percent_visits_smoothed_rsv": "smoothed_pct_ed_visits_rsv"
-          },
-          "start_date": "2020-02-01"
+          }
         }
     - variable_name: delphi_nndss
       variable_value: >
         {
           "dataset_id": "x9gk-5huc",
-          "export_path": "/usr/local/airflow/stash/receiving",
           "geos": [
               "nation",
               "state",
               "hhs"
           ],
-          "schedule_interval": null,
-          "start_date": "2020-02-01"
+          "schedule": null
         }

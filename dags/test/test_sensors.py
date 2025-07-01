@@ -5,6 +5,8 @@ This DAG showcases how to create a custom sensor using the PythonSensor
 to check the availability of an API.
 """
 
+import os
+
 import requests
 from airflow.decorators import dag, task
 from airflow.sensors.python import PythonSensor
@@ -31,7 +33,7 @@ def check_dog_availability_func(**context):
 
 @dag(
     start_date=datetime(2022, 12, 1),
-    schedule=None,
+    schedule=os.environ.get("SENSOR_SCHEDULE"),
     catchup=False,
     tags=["sensor"],
 )
@@ -47,10 +49,10 @@ def pythonsensor_example():
 
     check_socrata_availability = PythonSensor(
         task_id="check_socrata_availability",
-        poke_interval=10,
         timeout=3600,
         mode="reschedule",
         python_callable=check_updates_socrata,
+        # NWSS concentration
         op_kwargs={"dataset_id": "g653-rqe2"},
     )
 

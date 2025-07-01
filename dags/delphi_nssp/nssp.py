@@ -32,8 +32,8 @@ DAG_ID = "nssp"
 
 @dag(
     dag_id=DAG_ID,
-    schedule=params["schedule_interval"],
-    start_date=datetime.strptime(params["start_date"], "%Y-%m-%d"),
+    schedule=params["schedule"],
+    start_date=datetime(2024, 4, 17),
     catchup=False,
     tags=["indicator"],
     dagrun_timeout=timedelta(minutes=120),

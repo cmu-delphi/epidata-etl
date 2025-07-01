@@ -27,8 +27,9 @@ DAG_ID = "nndss"
 
 @dag(
     dag_id=DAG_ID,
-    schedule=params["schedule_interval"],
-    start_date=datetime.strptime(params["start_date"], "%Y-%m-%d"),
+    schedule=params["schedule"],
+    # TODO need to replace with source start date
+    start_date=datetime(2025, 7, 1),
     catchup=False,
     tags=["indicator"],
     dagrun_timeout=timedelta(minutes=120),

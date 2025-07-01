@@ -19,7 +19,8 @@ ALL_SOCRATA_COLUMNS = []
 @dag(
     dag_id="nwss_wastewater_init",
     schedule=None,
-    start_date=datetime.strptime(params["start_date"], "%Y-%m-%d"),
+    # Note change the start date to first offical run?
+    start_date=datetime(2025, 6, 25),
     tags=["dev_env_init"],
     dagrun_timeout=timedelta(minutes=120),
     template_searchpath=sql_path,
