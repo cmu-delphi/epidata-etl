@@ -35,7 +35,7 @@ def test_check_updates_socrata(mock_socrata_conn, filepath, recently_updated):
 
 @pytest.mark.parametrize("run_type", ["backfill", "scheduled", "manual"])
 @pytest.mark.parametrize("response", [SAMPLE_HEAD_OBJECT, dict()])
-@mock.patch("airflow.providers.amazon.aws.hooks.s3.S3Hook.head_object")
+@mock.patch("airflow.providers.amazon.aws.hooks.s3.S3Hook.check_for_key")
 def test_determine_pull_source_with_file(mock_head_object, mock_context, run_type, response):
     mock_head_object.return_value = response
     mock_context["dag_run"] = DagRun(run_type=run_type)
@@ -43,7 +43,7 @@ def test_determine_pull_source_with_file(mock_head_object, mock_context, run_typ
     source = "source"
     key_prefix = f"{source}/pull_data"
     bucket = "bucket"
-    task_id = determine_pull_source(source, key_prefix, bucket, **mock_context)
+    task_id = determine_pull_source(key_prefix, source, bucket, **mock_context)
 
     # if file exists should default to task id to pull from file
     if response:
@@ -67,7 +67,7 @@ def test_determine_pull_source_failed(mock_s3_conn, mock_context, run_type):
         source = "source"
         key_prefix = f"{source}/pull_data"
         bucket = "bucket"
-        task_id = determine_pull_source(source, key_prefix, bucket, **mock_context)
+        task_id = determine_pull_source(key_prefix, source, bucket, **mock_context)
 
         assert task_id is None if run_type == "backfill" else f"pull_{source}_from_api"
 

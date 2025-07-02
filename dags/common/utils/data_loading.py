@@ -13,7 +13,12 @@ from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 from airflow.providers.postgres.hooks.postgres import PostgresHook
 
 from common.utils.auth import get_aws_creds_for_polars
-from common.utils.constants import postgres_types, sql_to_pandas_type_dict, sql_to_polars_type_dict
+from common.utils.constants import (
+    polars_to_sql_type_dict,
+    postgres_types,
+    sql_to_pandas_type_dict,
+    sql_to_polars_type_dict,
+)
 
 
 def compress_json(data: list[dict[str, Any]]) -> bytes:
@@ -54,6 +59,25 @@ def decompress_json(data: bytes) -> list[dict[str, Any]]:
     decompressed_data = gzip.decompress(data)
     decoded_data = decompressed_data.decode("utf-8")
     return json.loads(decoded_data)
+
+
+def decompress_s3(filename, aws_conn_id="aws_default"):
+    """
+    Fetch from S3 and decompress JSON (expressed as a list of dictionaries) using gzip.
+
+    Parameters
+    ----------
+    data: bytes
+        Bytes object of compressed JSON data
+
+    Returns
+    -------
+    list[dict[str, Any]]
+        List of dictionaries (each dict is a row, each key - value pair is column name - value)
+    """
+    s3_hook = S3Hook(aws_conn_id=aws_conn_id)
+    key_value = s3_hook.get_key(filename).get()["Body"].read()
+    return decompress_json(key_value)
 
 
 def get_safe_value(dictionary: dict[str, Any], key: str) -> str | None:
@@ -137,6 +161,8 @@ def s3_json_to_list_of_dicts(s3_key: str, s3_bucket: str, aws_conn_id: str) -> l
 def sql_to_polars_schema(schema: dict[str, str]) -> pl.Schema:
     """Convert a dictionary of column names and Postgres types to a Polars Schema.
 
+    See common.utils.constants.sql_to_polars_type_dict for commentary.
+
     Parameters
     ----------
     schema: dict[str, str]
@@ -146,11 +172,21 @@ def sql_to_polars_schema(schema: dict[str, str]) -> pl.Schema:
     -------
         A Polars Schema.
     """
-    return pl.Schema({col: sql_to_polars_type_dict[sql_type] for col, sql_type in schema.items()})
+
+    # If we encounter varchar(n) or float(n) types, we need to strip off the (n)
+    # and use the base type.
+    def drop_n(x: str) -> str:
+        return x.split("(")[0]
+
+    new_schema = {key: drop_n(value) for key, value in schema.items()}
+
+    return pl.Schema({col: sql_to_polars_type_dict[sql_type] for col, sql_type in new_schema.items()})
 
 
-def sql_to_pd_schema(schema: dict[str, str]) -> dict[str, str]:
+def sql_to_pandas_schema(schema: dict[str, str]) -> dict[str, str]:
     """Convert a dictionary of column names and Postgres types to a Pandas Schema.
+
+    See common.utils.constants.sql_to_pandas_type_dict for commentary.
 
     Parameters
     ----------
@@ -161,14 +197,40 @@ def sql_to_pd_schema(schema: dict[str, str]) -> dict[str, str]:
     -------
         A dictionary of column names and types.
     """
+
+    # If we encounter varchar(n) or float(n) types, we need to strip off the (n)
+    # and use the base type.
+    def drop_n(x: str) -> str:
+        return x.split("(")[0]
+
+    new_schema = {key: drop_n(value) for key, value in schema.items()}
+
+    return {col: sql_to_pandas_type_dict[sql_type] for col, sql_type in new_schema.items()}
+
+
+def polars_to_sql_schema(schema: pl.Schema) -> dict[str, str]:
+    """Convert a Polars Schema to a dictionary of column names and Postgres types.
+
+    See common.utils.constants.polars_to_sql_type_dict for commentary.
+    """
+
+    return {col: polars_to_sql_type_dict[col] for col in schema.columns}
+
+
+def pandas_to_sql_schema(schema: dict[str, str]) -> dict[str, str]:
+    """Convert a dictionary of column names and Postgres types to Pandas types.
+
+    See common.utils.constants.pandas_to_sql_type_dict for commentary.
+    """
+
     return {col: sql_to_pandas_type_dict[sql_type] for col, sql_type in schema.items()}
 
 
-def sanity_check_schema(schema: dict[str, str]) -> None:
-    """Check that the schema types are valid Postgres types.
+def check_schema(schema: dict[str, str]) -> None:
+    """Check that the schema (column names to type mappings) contains valid Postgres types.
 
-    Note: this is a sanity check, not a validation. It is not guaranteed that
-    the schema is valid, but it is guaranteed that the types are valid.
+    Note: this is a basic check. It is not guaranteed that the schema is valid,
+    but it is guaranteed that the types are valid.
 
     Parameters
     ----------
@@ -179,7 +241,13 @@ def sanity_check_schema(schema: dict[str, str]) -> None:
     -------
         None
     """
-    schema_types = set(schema.values())
+
+    # Detect varchar(n) and float(n) types and strip off the (n), so we can
+    # check against the postgres_types set.
+    def drop_n(x: str) -> str:
+        return x.split("(")[0]
+
+    schema_types = set([drop_n(x) for x in schema.values()])
 
     if not schema_types.issubset(postgres_types):
         raise ValueError(f"Invalid schema types: {schema_types - postgres_types}")
@@ -332,7 +400,7 @@ def upload_streaming_csv_to_postgres(
     -------
         None
     """
-    sanity_check_schema(schema_types)
+    check_schema(schema_types)
     if "." in postgres_table_name:
         schema_name, table_name = postgres_table_name.split(".")
     else:

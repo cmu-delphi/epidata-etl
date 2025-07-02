@@ -23,6 +23,7 @@ SOCRATA_DATA_FILEPATH = list(Path(f"{TEST_ROOT_DIR}/test_data/socrata").glob("*p
 
 SOCRATA_METADATA_FILEPATH = list(Path(f"{TEST_ROOT_DIR}/test_data/socrata").glob("*metadata.json"))
 
+CENSUS_DATA_ROOT = TEST_ROOT_DIR / "test_data"/ "census"
 
 @pytest.fixture
 def dagbag():
@@ -67,7 +68,10 @@ def source_to_column_dicts():
         if source == "nwss_wastewater":
             dataset = filepath.stem.split(source)[1].split("_")[1].upper()
             column_dict_name = f"{dataset}_{column_dict_name}"
-        column_dict = getattr(importlib.import_module(f"delphi_{source}.utils.constants"), column_dict_name)
+        column_dict = getattr(
+            importlib.import_module(f"delphi_{source}.utils.constants"),
+            column_dict_name,
+        )
         entry_dict["column_dict"] = column_dict
         source_columns[filepath.stem] = entry_dict
     return source_columns
@@ -91,6 +95,7 @@ def mock_s3_conn(mocker):
     mock_connection_uri = mock_connection.get_uri()
     mocker.patch.dict(os.environ, {"AIRFLOW_CONN_AWS_DEFAULT": mock_connection_uri})
     return mock_connection
+
 
 
 @pytest.fixture

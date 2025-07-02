@@ -2,7 +2,7 @@
 
 import polars as pl
 
-# TODO: Tried to be comprehensive. Might be missing more obscure types.
+# Tried to be comprehensive. Add here as needed.
 # https://www.postgresql.org/docs/current/datatype.html
 postgres_types = {
     # Numeric types
@@ -13,11 +13,11 @@ postgres_types = {
     "int2",  # smallint
     "bigint",  # bigint
     "int8",  # bigint
-    "float4",  # real
+    "float4",  # single precision
+    "real",  # single precision
     "float8",  # double precision
     "float",  # double precision
     "numeric",  # arbitrary precision decimal
-    "real",  # real
     "decimal",  # arbitrary precision decimal
     "double precision",  # double precision
     "smallserial",  # auto-incrementing smallint
@@ -44,8 +44,10 @@ postgres_types = {
     "json",  # JSON data
     "jsonb",  # JSON data with additional features
 }
-# https://pandas.pydata.org/docs/reference/arrays.html
-# https://pandas.pydata.org/docs/user_guide/basics.html#dtypes
+
+# Pandas types:
+# - https://pandas.pydata.org/docs/reference/arrays.html
+# - https://pandas.pydata.org/docs/user_guide/basics.html#dtypes
 sql_to_pandas_type_dict = {
     # Integers
     "smallint": "Int16",
@@ -62,6 +64,7 @@ sql_to_pandas_type_dict = {
     "real": "float32",
     "float4": "float32",
     "float8": "float64",
+    "float": "float64",
     "double precision": "float64",
     "numeric": "float64",  # Arbitrary precision decimal. Will lose precision.
     "decimal": "float32",  # Arbitrary precision decimal. Will lose precision.
@@ -84,7 +87,10 @@ sql_to_pandas_type_dict = {
     "json": "object",
     "jsonb": "object",
 }
-# https://docs.pola.rs/api/python/stable/reference/datatypes.html
+
+# Polars types:
+# - https://docs.pola.rs/api/python/stable/reference/datatypes.html
+# - constants.py in the same directory.
 sql_to_polars_type_dict = {
     # Integers
     "smallint": pl.Int16(),
@@ -122,4 +128,41 @@ sql_to_polars_type_dict = {
     # JSON
     "json": pl.String(),
     "jsonb": pl.Binary(),
+}
+# Opinionated transformations in the other direction. Should mostly be used for
+# testing convenience.
+pandas_to_sql_type_dict = {
+    # Integers
+    "Int16": "smallint",
+    "Int32": "integer",
+    "Int64": "bigint",
+    # Floats
+    "Float32": "real",
+    "Float64": "double precision",
+    # Text
+    "String": "text",
+    # Boolean
+    "Boolean": "boolean",
+    # Date and time
+    "Datetime": "timestamp",
+    "Time": "time",
+    "Duration": "interval",
+}
+polars_to_sql_type_dict = {
+    # Integers
+    pl.Int16(): "smallint",
+    pl.Int32(): "integer",
+    pl.Int64(): "bigint",
+    # Floats
+    pl.Float32(): "real",
+    pl.Float64(): "double precision",
+    # Text
+    pl.String(): "text",
+    # Boolean
+    pl.Boolean(): "boolean",
+    # Date and time
+    pl.Date(): "date",
+    pl.Datetime(): "timestamp",
+    pl.Time(): "time",
+    pl.Duration(): "interval",
 }
