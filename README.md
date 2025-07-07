@@ -450,6 +450,15 @@ if __name__ == "__main__":
 ```
 This should allow to run your dag in a single python process. more information in [link](https://airflow.apache.org/docs/apache-airflow/2.6.0/core-concepts/executor/debug.html)
 
+#### Ground rules on test data files:
+
+When writing tests for data pipelines, it's common to use `.csv`/`.txt`/etc. files to store sample data for testing. Here are some guidelines on their use and storage on the repo: 
+
+- Try to use csv and txt formats to keep test data readable as diffs
+- Small test files committed to the repo will be in `tests/data/sample/`; small means ~100 lines
+- Large test files won't be committed to the repo will be in `tests/data/full/`; large means larger than 200 lines or undiffable binary blobs (like Parquet)
+- In general, use discretion on test files, try to minify test files to ~100 lines
+
 #### Profiling
 In order to ensure that any optimization is effective, we profile using https://github.com/m1racoli/airflow-memray;
 The current limitation is that the package only does profiling on memory usage and not cpu, but it still serves as some sort of benchmark.
