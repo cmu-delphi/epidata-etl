@@ -13,8 +13,8 @@ from ..conftest import DB_CONFIG, PG_VOLUME_PATH, PROJ_DIR, TEST_ROOT_DIR
 class TestExportOperator:
     def setup(self, source_table_name, mock_context, database):
         setup_sqls = [
-            Path(f"{TEST_ROOT_DIR}/data/sql/test_export_operator_ddl.sql"),
-            Path(f"{TEST_ROOT_DIR}/data/sql/test_export_operator_sample.sql"),
+            Path(f"{TEST_ROOT_DIR}/sql/test_export_operator_ddl.sql"),
+            Path(f"{TEST_ROOT_DIR}/sql/test_export_operator_sample.sql"),
         ]
 
         cursor = database.cursor()
@@ -49,6 +49,6 @@ class TestExportOperator:
 
         export_operator.execute(mock_context)
         for dates in ["20240101", "20240103"]:
-            assert Path(f"{TEST_ROOT_DIR}/data/receiving/{dates}_geo_signal.csv").is_file()
+            assert Path(f"{TEST_ROOT_DIR}/data/sample/receiving/{dates}_geo_signal.csv").is_file()
         for dates in ["20240101", "20240103"]:
-            os.remove(f"{TEST_ROOT_DIR}/data/receiving/{dates}_geo_signal.csv")
+            os.remove(f"{TEST_ROOT_DIR}/data/sample/receiving/{dates}_geo_signal.csv")
