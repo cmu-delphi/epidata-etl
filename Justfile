@@ -113,15 +113,16 @@ kill-registry:
 # Minio
 #
 # If you want to reload the test data without restarting the stack, run this.
-# See minio-init.sh where this happens at service start.
+# Currently just manually copying what minio-init.sh does.
 load-minio-test-data:
     #!/usr/bin/env bash
-    for folder in tests/test_data/*; do
-        folder_name=$(basename "$folder")
-        for file in $folder/*; do
-            aws s3 cp "$file" "s3://localdev/$folder_name/$(basename "$file")"
-        done
-    done
+    # Quartz-specific
+    current_timestamp=$(date +"%Y_%m_%d_%H_%M")
+    aws s3 cp tests/data/sample/quartz/fakequartzdata.csv s3://localdev/quartz-sars/${current_timestamp}/
+    # Geomap-specific
+    aws s3 cp tests/data/full/geomap/geomapper_crosswalk_20190101.parquet s3://localdev/geomap/
+    aws s3 cp tests/data/full/geomap/geomapper_crosswalk_20200101.parquet s3://localdev/geomap/
+    aws s3 cp tests/data/full/geomap/geomapper_crosswalk_20250626.parquet s3://localdev/geomap/
 
 # Clear existing bucket. Not always needed, but sometimes handy.
 clear-minio-test-data:
