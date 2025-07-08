@@ -92,7 +92,7 @@ airflow:
             "msa",
             "county"
           ],
-          "export_path": "/usr/local/airflow/stash/receiving", 
+          "export_path": "/usr/local/airflow/stash/receiving",
           "schedule": null,
           "signals": {
             "percent_visits_combined": "pct_ed_visits_combined",
@@ -126,7 +126,7 @@ airflow:
     - variable_name: delphi_quartz
       variable_value: >
         {
-          "quartz_stash_bucket_name": "delphi-quartz-data",
+          "quartz_stash_bucket_name": "localdev",
           "schedule": null,
           "start_date": "2020-02-01"
         }

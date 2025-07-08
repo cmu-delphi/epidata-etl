@@ -110,6 +110,25 @@ kill-registry:
     docker rm -f registry
 
 #
+# Minio
+#
+# If you want to reload the test data without restarting the stack, run this.
+# See minio-init.sh where this happens at service start.
+load-minio-test-data:
+    #!/usr/bin/env bash
+    for folder in tests/test_data/*; do
+        folder_name=$(basename "$folder")
+        for file in $folder/*; do
+            aws s3 cp "$file" "s3://localdev/$folder_name/$(basename "$file")"
+        done
+    done
+
+# Clear existing bucket. Not always needed, but sometimes handy.
+clear-minio-test-data:
+    #!/usr/bin/env bash
+    aws s3 rm "s3://localdev" --recursive
+
+#
 # Troubleshooting
 #
 # There's a bug in WSL that has something to do with the permissions of the temp
@@ -147,6 +166,6 @@ touch-env:
         echo "{{env_dir}}/{{env_file}} already exists."
     fi
 
-# Reload settings.yaml using the Astro CLI command astro dev object import
+# Reload airflow_settings.yaml while Airflow is running.
 reload-settings-yaml:
     astro dev object import
