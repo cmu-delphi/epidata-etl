@@ -18,9 +18,10 @@ services:
     image: 'minio/mc'
     depends_on:
       - minio
-    entrypoint: /bin/sh -c "chmod +x /data/minio-init.sh && /data/minio-init.sh"
+    entrypoint: /bin/sh -c "chmod +x /data/minio-init.sh && /data/minio-init.sh && tail -f /dev/null"
     volumes:
       - ./minio-init.sh:/data/minio-init.sh
+      - ./tests/data/sample/quartz/fakequartzdata.csv:/data/fakequartzdata.csv
     networks:
       - airflow
 

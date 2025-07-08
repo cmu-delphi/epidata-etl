@@ -27,6 +27,14 @@ airflow:
             }
           }
         }
+    - conn_id: quartz_stash
+      conn_type: aws
+      conn_login: localdev
+      conn_password: localdev4321!
+      conn_extra: >
+        {
+          "endpoint_url": "http://minio:9000"
+        }
     - conn_id: socrata_conn_id
       conn_type: socrata
     - conn_id: census_conn_id
@@ -112,5 +120,12 @@ airflow:
       variable_value: >
         {
           "schedule_interval": null,
+          "start_date": "2020-02-01"
+        }
+    - variable_name: delphi_quartz
+      variable_value: >
+        {
+          "quartz_stash_bucket_name": "delphi-quartz-data",
+          "schedule": null,
           "start_date": "2020-02-01"
         }

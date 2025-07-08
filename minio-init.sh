@@ -17,3 +17,8 @@ mc admin user add minio localdev localdev4321!
 
 # Assign the readwrite policy to root.
 mc admin policy attach minio readwrite --user localdev
+
+# Quartz-specific 
+mc mb --ignore-existing minio/delphi-quartz-data
+current_timestamp=$(date +"%Y_%m_%d_%H_%M")
+mc put /data/fakequartzdata.csv minio/delphi-quartz-data/quartz-sars/${current_timestamp}/

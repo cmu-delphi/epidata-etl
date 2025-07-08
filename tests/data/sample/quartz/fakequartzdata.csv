@@ -1,0 +1,10 @@
+﻿DeviceSerNum,TestDate,Facility,City,State,Zip,PatientAge,Result1,Result2,Result3,OverallResult,County,FacilityType,Assay,SCO1,SCO2,SCO3,CLN,CSN,InstrType,StorageDate,ResultId,TestNumber
+10000000,06/10/2025,241,Abbeville,SC,29620,,negative,,,negative,Abbeville County,Community Health Center,SARS,0.25,,,14722,231438,Instrument,06/10/2025,12345678-1234-1234-1234-123456789abc,12345678
+20000000,06/10/2025,241,Abbeville,SC,29620,,positive,,,positive,Abbeville County,Community Health Center,SARS,249.68,,,14722,231448,Instrument,06/10/2025,12345678-1234-1234-1234-123456789abc,12345678
+30000000,06/10/2025,4382,Boerne,TX,78006,,negative,,,negative,Kendall County,Do Not Share Location,SARS,0.30,,,14722,074994,Instrument,06/10/2025,12345678-1234-1234-1234-123456789abc,12345678
+40000000,06/10/2025,4591,New Braunfels,TX,78130,,negative,,,negative,Comal County,Do Not Share Location,SARS,0.23,,,14722,204065,Instrument,06/10/2025,12345678-1234-1234-1234-123456789abc,12345678
+50000000,06/10/2025,1928,Surprise,AZ,85374,<1,negative,,,negative,Maricopa County,Community Health Center,SARS,0.53,,,14758,096598,Instrument,06/10/2025,12345678-1234-1234-1234-123456789abc,12345678
+60000000,06/10/2025,1928,Surprise,AZ,85374,1,negative,,,negative,Maricopa County,Community Health Center,SARS,0.52,,,14758,096619,Instrument,06/10/2025,12345678-1234-1234-1234-123456789abc,12345678
+70000000,06/10/2025,1928,Surprise,AZ,85374,1,negative,,,negative,Maricopa County,Community Health Center,SARS,0.26,,,14758,096592,Instrument,06/10/2025,12345678-1234-1234-1234-123456789abc,12345678
+80000000,06/10/2025,6158,Parsippany,NJ,07054,,negative,,,negative,Morris County,Retail Clinic,SARS,0.18,,,14654,166931,Instrument,06/10/2025,12345678-1234-1234-1234-123456789abc,12345678
+90000000,06/10/2025,6158,Parsippany,NJ,07054,,negative,,,negative,Morris County,Retail Clinic,SARS,0.30,,,14654,166955,Instrument,06/10/2025,12345678-1234-1234-1234-123456789abc,12345678

@@ -34,6 +34,7 @@ from dags.common.utils.data_loading import (
     sql_to_pandas_schema,
     sql_to_polars_schema,
 )
+from airflow.models.connection import Connection
 
 from ..conftest import (
     SOCRATA_DATA_FILEPATH,
@@ -213,9 +214,6 @@ def test_s3_to_postgres_csv(postgres_conn, minio_client, sample_csv_data, schema
     s3_key = "test/data.csv"
     s3_bucket = "test-bucket"
 
-    # Mock AWS credentials to avoid connection issues
-    mock_polars_aws_creds = {}
-
     def mock_get_conn():
         return postgres_conn
 
@@ -226,7 +224,13 @@ def test_s3_to_postgres_csv(postgres_conn, minio_client, sample_csv_data, schema
     try:
         with (
             mock.patch("dags.common.utils.data_loading.PostgresHook.get_conn", return_value=mock_get_conn()),
-            mock.patch("dags.common.utils.data_loading.get_aws_creds_for_polars", return_value=mock_polars_aws_creds),
+            mock.patch("dags.common.utils.data_loading.Connection.get_connection_from_secrets", return_value=Connection(
+                conn_id="test_conn",
+                conn_type="aws",
+                login="localdev",
+                password="localdev4321!",
+                extra='{"endpoint_url": "http://localhost:9000"}',
+            )),
         ):
             s3_to_postgres(
                 s3_key=s3_key,
@@ -257,8 +261,6 @@ def test_s3_to_postgres_csv_wrong_order(postgres_conn, minio_client, wrong_order
     s3_key = "test/data.csv"
     s3_bucket = "test-bucket"
 
-    mock_polars_aws_creds = {}
-
     def mock_get_conn():
         return postgres_conn
 
@@ -269,7 +271,13 @@ def test_s3_to_postgres_csv_wrong_order(postgres_conn, minio_client, wrong_order
     try:
         with (
             mock.patch("dags.common.utils.data_loading.PostgresHook.get_conn", return_value=mock_get_conn()),
-            mock.patch("dags.common.utils.data_loading.get_aws_creds_for_polars", return_value=mock_polars_aws_creds),
+            mock.patch("dags.common.utils.data_loading.Connection.get_connection_from_secrets", return_value=Connection(
+                conn_id="test_conn",
+                conn_type="aws",
+                login="localdev",
+                password="localdev4321!",
+                extra='{"endpoint_url": "http://localhost:9000"}',
+            )),
         ):
             s3_to_postgres(
                 s3_key=s3_key,
@@ -300,8 +308,6 @@ def test_s3_to_postgres_json(postgres_conn, minio_client, sample_json_data, sche
     s3_key = "test/data.json"
     s3_bucket = "test-bucket"
 
-    mock_polars_aws_creds = {}
-
     def mock_get_conn():
         return postgres_conn
 
@@ -312,7 +318,13 @@ def test_s3_to_postgres_json(postgres_conn, minio_client, sample_json_data, sche
     try:
         with (
             mock.patch("dags.common.utils.data_loading.PostgresHook.get_conn", return_value=mock_get_conn()),
-            mock.patch("dags.common.utils.data_loading.get_aws_creds_for_polars", return_value=mock_polars_aws_creds),
+            mock.patch("dags.common.utils.data_loading.Connection.get_connection_from_secrets", return_value=Connection(
+                conn_id="test_conn",
+                conn_type="aws",
+                login="localdev",
+                password="localdev4321!",
+                extra='{"endpoint_url": "http://localhost:9000"}',
+            )),
         ):
             s3_to_postgres(
                 s3_key=s3_key,
@@ -343,8 +355,6 @@ def test_s3_to_postgres_json_gz(postgres_conn, minio_client, sample_json_data, s
     s3_key = "test/data.json.gz"
     s3_bucket = "test-bucket"
 
-    mock_polars_aws_creds = {}
-
     def mock_get_conn():
         return postgres_conn
 
@@ -355,7 +365,13 @@ def test_s3_to_postgres_json_gz(postgres_conn, minio_client, sample_json_data, s
     try:
         with (
             mock.patch("dags.common.utils.data_loading.PostgresHook.get_conn", return_value=mock_get_conn()),
-            mock.patch("dags.common.utils.data_loading.get_aws_creds_for_polars", return_value=mock_polars_aws_creds),
+            mock.patch("dags.common.utils.data_loading.Connection.get_connection_from_secrets", return_value=Connection(
+                conn_id="test_conn",
+                conn_type="aws",
+                login="localdev",
+                password="localdev4321!",
+                extra='{"endpoint_url": "http://localhost:9000"}',
+            )),
         ):
             s3_to_postgres(
                 s3_key=s3_key,
@@ -386,8 +402,6 @@ def test_s3_to_postgres_parquet(postgres_conn, minio_client, sample_csv_data, sc
     s3_key = "test/data.parquet"
     s3_bucket = "test-bucket"
 
-    mock_polars_aws_creds = {}
-
     def mock_get_conn():
         return postgres_conn
 
@@ -401,7 +415,13 @@ def test_s3_to_postgres_parquet(postgres_conn, minio_client, sample_csv_data, sc
     try:
         with (
             mock.patch("dags.common.utils.data_loading.PostgresHook.get_conn", return_value=mock_get_conn()),
-            mock.patch("dags.common.utils.data_loading.get_aws_creds_for_polars", return_value=mock_polars_aws_creds),
+            mock.patch("dags.common.utils.data_loading.Connection.get_connection_from_secrets", return_value=Connection(
+                conn_id="test_conn",
+                conn_type="aws",
+                login="localdev",
+                password="localdev4321!",
+                extra='{"endpoint_url": "http://localhost:9000"}',
+            )),
         ):
             s3_to_postgres(
                 s3_key=s3_key,
@@ -432,9 +452,6 @@ def test_s3_to_postgres_csv_append(postgres_conn, minio_client, sample_csv_data,
     s3_key = "test/data.csv"
     s3_bucket = "test-bucket"
 
-    # Mock AWS credentials to avoid connection issues
-    mock_polars_aws_creds = {}
-
     def mock_get_conn():
         return postgres_conn
 
@@ -445,7 +462,13 @@ def test_s3_to_postgres_csv_append(postgres_conn, minio_client, sample_csv_data,
     try:
         with (
             mock.patch("dags.common.utils.data_loading.PostgresHook.get_conn", return_value=mock_get_conn()),
-            mock.patch("dags.common.utils.data_loading.get_aws_creds_for_polars", return_value=mock_polars_aws_creds),
+            mock.patch("dags.common.utils.data_loading.Connection.get_connection_from_secrets", return_value=Connection(
+                conn_id="test_conn",
+                conn_type="aws",
+                login="localdev",
+                password="localdev4321!",
+                extra='{"endpoint_url": "http://localhost:9000"}',
+            )),
         ):
             # Write once
             s3_to_postgres(
@@ -489,8 +512,6 @@ def test_s3_to_postgres_csv_truncate(postgres_conn, minio_client, sample_csv_dat
     s3_key = "test/data.csv"
     s3_bucket = "test-bucket"
 
-    mock_polars_aws_creds = {}
-
     def mock_get_conn():
         return postgres_conn
 
@@ -501,7 +522,13 @@ def test_s3_to_postgres_csv_truncate(postgres_conn, minio_client, sample_csv_dat
     try:
         with (
             mock.patch("dags.common.utils.data_loading.PostgresHook.get_conn", return_value=mock_get_conn()),
-            mock.patch("dags.common.utils.data_loading.get_aws_creds_for_polars", return_value=mock_polars_aws_creds),
+            mock.patch("dags.common.utils.data_loading.Connection.get_connection_from_secrets", return_value=Connection(
+                conn_id="test_conn",
+                conn_type="aws",
+                login="localdev",
+                password="localdev4321!",
+                extra='{"endpoint_url": "http://localhost:9000"}',
+            )),
         ):
             s3_to_postgres(
                 s3_key=s3_key,
@@ -538,7 +565,13 @@ def test_s3_to_postgres_csv_truncate(postgres_conn, minio_client, sample_csv_dat
 def test_s3_to_postgres_unsupported_file_type(schema_types):
     """Test that an error is raised for an unsupported file type."""
     with (
-        mock.patch("dags.common.utils.data_loading.get_aws_creds_for_polars", return_value={}),
+        mock.patch("dags.common.utils.data_loading.Connection.get_connection_from_secrets", return_value=Connection(
+            conn_id="test_conn",
+            conn_type="aws",
+            login="localdev",
+            password="localdev4321!",
+            extra='{"endpoint_url": "http://localhost:9000"}',
+        )),
         pytest.raises(ValueError, match="Unsupported file type"),
     ):
         s3_to_postgres(

@@ -9,10 +9,10 @@ import uuid
 from typing import Any, Literal
 
 import polars as pl
+from airflow.models.connection import Connection
 from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 from airflow.providers.postgres.hooks.postgres import PostgresHook
 
-from common.utils.auth import get_aws_creds_for_polars
 from common.utils.constants import (
     polars_to_sql_type_dict,
     postgres_types,
@@ -293,17 +293,26 @@ def s3_to_postgres(
     None
         Saves the data to Postgres.
     """
-    aws_creds = get_aws_creds_for_polars(aws_conn_id)
     if s3_key.endswith(".csv"):
-        df = pl.read_csv(
-            f"s3://{s3_bucket}/{s3_key}",
-            storage_options=aws_creds,
-        )
+        # Polars CSV reader uses s3fs, which expects credentials in a specific format.
+        conn = Connection.get_connection_from_secrets(aws_conn_id)
+        extras = json.loads(conn.extra)
+        aws_creds = {
+            "key": conn.login,
+            "secret": conn.password,
+            "client_kwargs": {"endpoint_url": extras["endpoint_url"]},
+        }
+        df = pl.read_csv(f"s3://{s3_bucket}/{s3_key}", storage_options=aws_creds)
     elif s3_key.endswith(".parquet"):
-        df = pl.read_parquet(
-            f"s3://{s3_bucket}/{s3_key}",
-            storage_options=aws_creds,
-        )
+        # Polars Parquet reader uses a different reader, with a different format.
+        conn = Connection.get_connection_from_secrets(aws_conn_id)
+        extras = json.loads(conn.extra)
+        aws_creds = {
+            "aws_access_key_id": conn.login,
+            "aws_secret_access_key": conn.password,
+            "aws_endpoint_url": extras["endpoint_url"],
+        }
+        df = pl.read_parquet(f"s3://{s3_bucket}/{s3_key}", storage_options=aws_creds)
     elif s3_key.endswith(".json.gz"):
         s3_hook = S3Hook(aws_conn_id=aws_conn_id)
         with gzip.open(s3_hook.get_key(s3_key, s3_bucket).get()["Body"], "rb") as byte_stream:

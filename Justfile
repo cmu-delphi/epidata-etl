@@ -72,7 +72,9 @@ kill-astro-all: kill-registry
     astro dev kill
 
 # Rebuild Astronomer stack
-respawn-astro-all: kill-astro-all start-astro-all
+respawn-astro-all: kill-astro-all
+    docker volume prune -f
+    just start-astro-all
 
 #
 # Switch between Airflow and Astronomer
@@ -144,3 +146,7 @@ touch-env:
     else
         echo "{{env_dir}}/{{env_file}} already exists."
     fi
+
+# Reload settings.yaml using the Astro CLI command astro dev object import
+reload-settings-yaml:
+    astro dev object import

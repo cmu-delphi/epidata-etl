@@ -6,7 +6,6 @@ from unittest.mock import patch
 
 import pytest
 from airflow.models import DagRun
-
 from dags.common.utils.helper_functions import determine_pull_source, check_updates_socrata
 from tests.conftest import SOCRATA_DATA_FILEPATH, TEST_ROOT_DIR, SOCRATA_METADATA_FILEPATH
 

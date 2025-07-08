@@ -1,5 +1,8 @@
 """module for commonly used functions"""
 
+import csv
+import gzip
+import json
 import pendulum
 from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 
