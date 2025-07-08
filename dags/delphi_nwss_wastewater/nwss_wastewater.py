@@ -4,7 +4,6 @@ import os
 from datetime import datetime, timedelta
 
 from airflow.decorators import dag
-from airflow.models import Variable
 from airflow.operators.python import BranchPythonOperator
 from airflow.providers.amazon.aws.transfers.s3_to_sql import S3ToSqlOperator
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
@@ -14,15 +13,26 @@ from dotenv import load_dotenv
 from common.notifiers.slack_notifier import SlackNotifier
 from common.operators.socrata_s3_operator import SocrataToS3Operator
 from common.utils.data_loading import parse_json_gz_file
-from common.utils.helper_functions import check_updates_socrata, determine_pull_source
+from common.utils.helper_functions import check_updates_socrata, determine_pull_source, get_dag_params
 from delphi_nwss_wastewater.utils.constants import CONCENTRATION_ALL_SOCRATA_COLUMNS, METRIC_ALL_SOCRATA_COLUMNS
 
 load_dotenv()
 
 AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
 BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
-params = Variable.get("delphi_nwss_wastewater", deserialize_json=True)
+
+# Default parameters for when Variable doesn't exist.
+# Chosen arbitrarily.
+DEFAULT_PARAMS = {
+    "geos": ["nation", "state", "hhs", "hrr", "msa", "county"],
+    "export_path": "/opt/airflow/stash/receiving",
+    "schedule": "0 19 * * 5",
+    "start_date": "2020-02-01",
+    "dataset_id": {"concentration": "f4he-ku4r", "metric": "2ew6-ywp6"},
+}
+
 DAG_ID = "nwss_wastewater"
+params = get_dag_params("delphi_nwss_wastewater", DEFAULT_PARAMS)
 
 
 def check_run_type(metric_key, conc_key, bucket, **context):

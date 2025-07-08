@@ -7,8 +7,8 @@ from datetime import datetime
 
 from airflow.models import BaseOperator
 
+from common.hooks.s3_hook_delphi import S3HookDelphi
 from common.hooks.socrata_hook import SocrataHook
-from common.utils.data_loading import list_of_dicts_to_s3_json
 
 
 class SocrataToS3Operator(BaseOperator):
@@ -68,5 +68,5 @@ class SocrataToS3Operator(BaseOperator):
         if len(data) == 0:
             self.log.info("No data to save")
             return
-
-        list_of_dicts_to_s3_json(data, self.s3_key, self.s3_bucket, self.aws_conn_id, self.log)
+        s3_hook = S3HookDelphi(aws_conn_id=self.aws_conn_id)
+        s3_hook.list_of_dicts_to_s3_json(data, self.s3_key, self.s3_bucket)

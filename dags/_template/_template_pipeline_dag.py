@@ -4,7 +4,6 @@ import os
 from datetime import datetime, timedelta
 
 from airflow.decorators import dag
-from airflow.models import Variable
 from airflow.operators.empty import EmptyOperator
 from airflow.operators.python import BranchPythonOperator
 from airflow.providers.amazon.aws.transfers.s3_to_sql import S3ToSqlOperator
@@ -13,7 +12,7 @@ from dotenv import load_dotenv
 
 from common.notifiers.slack_notifier import SlackNotifier
 from common.utils.data_loading import parse_json_gz_file
-from common.utils.helper_functions import determine_pull_source
+from common.utils.helper_functions import determine_pull_source, get_dag_params
 
 
 load_dotenv()
@@ -21,19 +20,17 @@ load_dotenv()
 AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
 BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
 DAG_ID = "source"
-
-# airflow variables are used for variables that benefits from being able to change on the fly
-# eg) geos when we want to get a subset of geo resolution
-params = Variable.set({
-    "delphi_source": {
-        "geos": ["nation", "state", "hhs", "hrr", "msa", "county"],
-        "schedule": "0 19 * * 5", # subject to change
-    }
-})
-params_get = Variable.get(f"delphi_{DAG_ID}", deserialize_json=True)
-
 ALL_SOURCE_COLUMNS = []
-DAG_ID = "source"
+
+
+# Default parameters for when Variable doesn't exist (such as in testing).
+DEFAULT_PARAMS = {
+    "geos": ["nation", "state", "hhs", "hrr", "msa", "county"],
+    "schedule": "0 19 * * 5", # subject to change
+}
+# Airflow Variables can change the behavior of a DAG on the fly, e.g.
+# changing the schedule, backfill mode, or subsetting geo resolution.
+params = get_dag_params(f"delphi_{DAG_ID}", DEFAULT_PARAMS)
 
 
 @dag(

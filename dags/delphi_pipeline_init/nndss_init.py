@@ -4,16 +4,25 @@ import os
 from datetime import datetime, timedelta
 
 from airflow.decorators import dag
-from airflow.models import Variable
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from dotenv import load_dotenv
+
+from common.utils.helper_functions import get_dag_params
 
 load_dotenv()
 
 AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
 sql_path = f"{AIRFLOW_HOME}/include/sql/nndss/"
-params = Variable.get("delphi_nndss", deserialize_json=True)
+
+# Default parameters for when Variable doesn't exist.
+# Chosen arbitrarily.
+DEFAULT_PARAMS = {
+    "start_date": "2020-02-01",
+    "schedule": None,
+}
+
 ALL_SOCRATA_COLUMNS = []
+params = get_dag_params("delphi_nndss", DEFAULT_PARAMS)
 
 
 @dag(

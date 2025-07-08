@@ -1,11 +1,13 @@
 """Fast operator for copying a file from S3 to a Postgres table."""
 
 from collections.abc import Sequence
+from inspect import getfullargspec
 from typing import Literal
 
 from airflow.models import BaseOperator
 
-from common.utils.data_loading import s3_to_postgres
+from common.hooks.postgres_hook_delphi import PostgresHookDelphi
+from dags.common.hooks.s3_hook_delphi import S3HookDelphi
 
 
 class S3ToPostgresOperator(BaseOperator):
@@ -15,36 +17,14 @@ class S3ToPostgresOperator(BaseOperator):
     relies on the lowest common denominator: parsing the file as Python
     dictionaries and using prepared INSERT INTO statements. Since we have some
     control over our S3 file format and our database is Postgres, we can use
-    COPY from a CSV file, which is many times faster.
-
-    Caveats:
-    - Currently supports CSV, Parquet, JSON, and JSON.gzip files.
-    - You must specify the schema, since otherwise it can be very easy to insert
-    the wrong data in the wrong columns. The load table schema must match
-    exactly, including column order. Note that this means can't have a PRIMARY
-    SERIAL KEY id column for instance (unless your file also has that column);
-    you will need to get the data into a loading table first and then move it to
-    something more permanent.
-    - If you run into performance issues with memory, it is possible to stream
-    the data directly from S3 to Postgres (since boto3 returns a StreamingBody
-    object when getting an S3 object), however this removes the ability to
-    validate the schema and only works with CSV files. So the current methods
-    are prioritizing safety and broad file support.
-
-    References:
-    - Recommendation for a similar approach from Pandas:
-    https://pandas.pydata.org/docs/user_guide/io.html#insertion-method
-    - Bulk load performance in Postgres:
-    https://www.cybertec-postgresql.com/en/bulk-load-performance-in-postgresql/
-    - S3ToSQLOperator's insert_rows method:
-    https://github.com/apache/airflow/blob/8dd60798a762bd4676f4292ce97484c61cc20179/providers/common/sql/src/airflow/providers/common/sql/hooks/sql.py#L879
+    COPY from a CSV file, which is many times faster. See the docstring on
+    PostgresHookDelphi.upload_streaming_csv_to_postgres for more details.
 
     Parameters
     ----------
-    s3_key: str
-        The key of the file in S3.
-    s3_bucket: str
-        The name of the S3 bucket.
+    key: str
+        The key of the file in S3. Assumes the bucket is specified in the Airflow
+        connection.
     aws_conn_id: str
         The Airflow connection ID for the S3 bucket.
     postgres_table_name: str
@@ -52,6 +32,9 @@ class S3ToPostgresOperator(BaseOperator):
         in the format "schema.table".
     postgres_conn_id: str
         The Airflow connection ID for the Postgres database.
+    bucket: str | None
+        The name of the S3 bucket. If not provided, the bucket will be inferred
+        from the Airflow connection.
     schema_types: dict[str, str]
         A dictionary of column names and Postgres types. The types must be valid
         Postgres types. Will be used to create a Postgres table if mode is "create".
@@ -62,36 +45,50 @@ class S3ToPostgresOperator(BaseOperator):
         append to it.
     """
 
-    template_fields: Sequence[str] = ("s3_key", "postgres_table_name")
+    template_fields: Sequence[str] = ("key", "postgres_table_name")
 
     def __init__(
         self,
-        s3_key: str,
-        s3_bucket: str,
+        key: str,
         aws_conn_id: str,
         postgres_table_name: str,
         postgres_conn_id: str,
         schema_types: dict[str, str],
+        bucket: str | None = None,
+        date_formats: dict[str, str | list[str]] | None = None,
+        datetime_formats: dict[str, str | list[str]] | None = None,
+        datetime_kwargs: dict = {},
         mode: Literal["create", "append", "truncate"] = "truncate",
         *args,
         **kwargs,
     ):
         super(S3ToPostgresOperator, self).__init__(*args, **kwargs)
-        self.s3_key = s3_key
-        self.s3_bucket = s3_bucket
+        # narrow args to just the relevant ones and pass along
+        s3_argspec = getfullargspec(S3HookDelphi)[1]
+        s3_kwargs = {item: kwargs[item] for item in kwargs if item in s3_argspec}
+        self.s3_hook_delphi = S3HookDelphi(aws_conn_id=aws_conn_id, **s3_kwargs)
+        # narrow args to just the relevant ones and pass along
+        pg_argspec = getfullargspec(PostgresHookDelphi)[1]
+        s3_kwargs = {item: kwargs[item] for item in kwargs if item in pg_argspec}
+        self.pg_hook_delphi = PostgresHookDelphi(postgres_conn_id=postgres_conn_id, **kwargs)
+        self.key = key
         self.aws_conn_id = aws_conn_id
         self.postgres_table_name = postgres_table_name
         self.postgres_conn_id = postgres_conn_id
         self.schema_types = schema_types
+        self.date_formats = date_formats
+        self.datetime_formats = datetime_formats
+        self.datetime_kwargs = datetime_kwargs
         self.mode = mode
+        self.bucket = bucket
 
     def execute(self, context):  # Airflow requires `context` # noqa: ARG002
-        s3_to_postgres(
-            s3_key=self.s3_key,
-            s3_bucket=self.s3_bucket,
-            aws_conn_id=self.aws_conn_id,
-            postgres_table_name=self.postgres_table_name,
-            postgres_conn_id=self.postgres_conn_id,
+        df = self.s3_hook_delphi.read_file_to_polars(
+            key=self.key,
+            bucket=self.bucket,
             schema_types=self.schema_types,
-            mode=self.mode,
+            date_formats=self.date_formats,
+            datetime_formats=self.datetime_formats,
+            **self.datetime_kwargs,
         )
+        self.pg_hook_delphi.write_polars_df_to_postgres(df, self.postgres_table_name, self.schema_types, self.mode)

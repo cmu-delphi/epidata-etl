@@ -9,7 +9,7 @@ from tests.conftest import SOCRATA_DATA_FILEPATH, SOCRATA_METADATA_FILEPATH
 
 
 @pytest.mark.parametrize("filepath", SOCRATA_DATA_FILEPATH, ids=lambda filepath: filepath.stem)
-def test_socrata_hook_get_data(mock_socrata_conn, filepath):
+def test_socrata_hook_get_data(filepath):
     dataset_id = "test_id"
 
     with open(filepath, "r") as f:
@@ -28,7 +28,7 @@ def test_socrata_hook_get_data(mock_socrata_conn, filepath):
             mock_get_all.assert_called_once_with(dataset_id, limit=socrata_hook.SocrataHook.SOCRATA_MAX_LIMIT)
 
 @pytest.mark.parametrize("filepath", SOCRATA_METADATA_FILEPATH, ids=lambda filepath: filepath.stem)
-def test_socrata_hook_get_metadata(mock_socrata_conn, filepath):
+def test_socrata_hook_get_metadata(filepath):
     dataset_id = "test_id"
 
     with open(filepath, "r") as f:
@@ -47,7 +47,7 @@ def test_socrata_hook_get_metadata(mock_socrata_conn, filepath):
             mock_get_metadata.assert_called_once_with(dataset_id)
 
 @pytest.mark.parametrize("filepath", SOCRATA_METADATA_FILEPATH, ids=lambda filepath: filepath.stem)
-def test_get_row_count(mock_socrata_conn, filepath):
+def test_get_row_count(filepath):
     dataset_id = "test_id"
 
     with open(filepath, "r") as f:
@@ -67,7 +67,7 @@ def test_get_row_count(mock_socrata_conn, filepath):
             mock_get_metadata.assert_called_once_with(dataset_id)
 
 @pytest.mark.parametrize("badfilepath", SOCRATA_DATA_FILEPATH, ids=lambda filepath: filepath.stem)
-def test_get_row_count_fail(mock_socrata_conn, badfilepath):
+def test_get_row_count_fail(badfilepath):
     # Test case for SocrataHook.get_row_count when expected field is not available in metadata
     dataset_id = "test_id"
 
@@ -85,7 +85,7 @@ def test_get_row_count_fail(mock_socrata_conn, badfilepath):
             with pytest.raises(ValueError):
                 hook.get_row_count()
 
-def test_get_chunk_limit_smaller_than_socrata_limit(mock_socrata_conn):
+def test_get_chunk_limit_smaller_than_socrata_limit():
     dataset_id = "test_id"
     offset = 0
     chunk_size = 200000
@@ -107,7 +107,7 @@ def test_get_chunk_limit_smaller_than_socrata_limit(mock_socrata_conn):
         mock_get.assert_has_calls(calls, any_order=False)
 
 
-def test_get_chunk_limit_bigger_than_socrata_limit(mock_socrata_conn, mocker):
+def test_get_chunk_limit_bigger_than_socrata_limit():
     dataset_id = "test_id"
     offset = 0
     chunk_size = 200000
@@ -126,5 +126,3 @@ def test_get_chunk_limit_bigger_than_socrata_limit(mock_socrata_conn, mocker):
             call(dataset_id, limit=hook.SOCRATA_MAX_LIMIT, offset=hook.SOCRATA_MAX_LIMIT*i) for i in range(4)
         ]
         mock_get.assert_has_calls(calls, any_order=False)
-
-

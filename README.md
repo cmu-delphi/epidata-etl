@@ -1,117 +1,103 @@
-# Delphi indicator pipeline
+# Delphi Epi-Indicator Pipeline
 
-A ETL pipeline serving epidemiological data using Airflow.
+An Extract-Transform-Load (ETL) pipeline for ingesting and transforming
+epidemiological data using Airflow and Astronomer.
 
 ## Table of Contents
+
 <!-- TOC -->
-* [Learning Airflow and Astronomer](#learning-airflow-and-astronomer)
-  * [Airflow Concepts](#airflow-concepts)
-  * [Optional Readings](#optional-readings)
-* [Development Setup](#development-setup)
-  * [Required](#required)
-  * [Optional](#optional)
-  * [Quickstart](#quickstart)
-  * [Warning](#warning)
-  * [Repo Organization](#repo-organization)
-  * [Configuration Files](#configuration-files)
-  * [Making Changes to the Code](#making-changes-to-the-code)
-  * [Developing with Astronomer](#developing-with-astronomer)
-  * [Bug Warning](#bug-warning)
-  * [Additional Services](#additional-services)
-    * [MinIO](#minio)
-    * [Pre-commit hooks](#pre-commit-hooks)
-  * [Developing Locally Without Docker](#developing-locally-without-docker)
-    * [Limitations](#limitations)
-  * [Troubleshooting](#troubleshooting)
-* [Testing](#testing)
-  * [Unit Tests](#unit-tests)
-  * [Dag integrity](#dag-integrity)
-  * [Dag structure and dependency](#dag-structure-and-dependency)
-  * [Profiling](#profiling)
-* [Production Deployment](#production-deployment)
+
+- [Learning Airflow and Astronomer](#learning-airflow-and-astronomer)
+- [Development](#development)
+  - [Setup](#setup)
+  - [Quickstart](#quickstart)
+- [Repo Organization](#repo-organization)
+  - [Configuration Files, Settings, and Secrets](#configuration-files-settings-and-secrets)
+- [Testing](#testing)
+  - [Testing Overview](#testing-overview)
+  - [Running Tests](#running-tests)
+  - [Organizing Test Data Files](#organizing-test-data-files)
+  - [Notes on Fixtures and Mocks](#notes-on-fixtures-and-mocks)
+- [Troubleshooting](#troubleshooting)
+- [Additional Services](#additional-services)
+  - [MinIO](#minio)
+  - [Pre-commit hooks](#pre-commit-hooks)
+- [Profiling](#profiling)
+  - [Memory Profiling](#memory-profiling)
+  - [CPU Profiling](#cpu-profiling)
+  - [Other Profiling](#other-profiling)
+- [Production Deployment](#production-deployment)
+- [Other Workflows](#other-workflows)
+
 <!-- TOC -->
 
 ## Learning Airflow and Astronomer
 
-Read through the airflow tutorial along with source documentation for unfamiliar tools before proceeding.
+Here we collect resources for learning Airflow and Astronomer. Note that the
+version is pinned in the URLs (we are using Airflow 2.11.0 and Astro 2.x).
 
-### Airflow Concepts
-Make sure to understand the fundamental concepts of airflow before proceeding:
-[Airflow tutorial](https://airflow.apache.org/docs/apache-airflow/stable/tutorial/fundamentals.html)
+- Airflow Concepts
+  - We suggest you read through the Airflow fundamental concepts and best
+    practices first. Then you can consult the rest of the documentation as
+    needed.
+  - Tutorials and Best Practices
+    - [Airflow Fundamental Concepts Tutorial](https://airflow.apache.org/docs/apache-airflow/2.11.0/tutorial/fundamentals.html)
+    - [Airflow Best Practices](https://airflow.apache.org/docs/apache-airflow/2.11.0/best-practices.html)
+    - [DAG Writing Best Practices](https://www.astronomer.io/docs/learn/2.x/dag-best-practices)
+  - Core Concepts and References
+    - [Airflow Core Concepts](https://airflow.apache.org/docs/apache-airflow/2.11.0/core-concepts/index.html)
+    - [Astronomer Learning Materials](https://www.astronomer.io/docs/learn/2.x/)
+    - [Airflow CLI](https://airflow.apache.org/docs/apache-airflow/2.11.0/cli-and-env-variables-ref.html)
+    - [Astronomer CLI](https://www.astronomer.io/docs/astro/cli/develop-project)
+  - Testing
+    - [Astronomer Instructions On Testing](https://www.astronomer.io/docs/learn/2.x/testing-airflow)
+    - [Astronomer Further Reading On Testing](https://www.astronomer.io/blog/testing-your-apache-airflow-dags/)
+- Searching Documentation
+  - Using search engines is not recommended, since they can take you to an
+    incorrect version of the documentation. It is preferred to go to the sites
+    below and search there.
+  - When searching for core Airflow functionality, use the search box here:
+    <https://airflow.apache.org/docs/apache-airflow/2.11.0/tutorial/fundamentals.html>
+  - When searching for public interfaces to Airflow (core hooks, operators, etc.),
+    find the component you want in the link below, follow the link and use the search box there:
+    <https://airflow.apache.org/docs/apache-airflow/2.11.0/public-airflow-interface.html#using-the-public-interface-for-dag-authors>
+    - For instance, to find `dbapi` hook, go
+      [here](https://airflow.apache.org/docs/apache-airflow/2.11.0/_api/airflow/hooks/dbapi/index.html),
+      click through and search in the search box there.
+  - When searching for Airflow Providers documentation, find your provider here:
+    <https://airflow.apache.org/docs/apache-airflow-providers/packages-ref.html>
+    - Note that the providers are versioned separately from Airflow. See
+      requirements.txt for the version of the providers.
 
-### Optional Readings
-- [Airflow concepts](https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/index.html)
-- [Airflow best practices](https://airflow.apache.org/docs/apache-airflow/stable/best-practices.html)
-- [Airflow testing](https://www.astronomer.io/docs/learn/testing-airflow/)
-- [Airflow more testing](https://www.astronomer.io/blog/testing-your-apache-airflow-dags/)
-- [Astronomer CLI](https://www.astronomer.io/docs/astro/cli/develop-project)
-- [Astronomer tutorial](https://www.astronomer.io/docs/learn/)
+## Development
 
-## Development Setup
+### Setup
 
-### Required
+Follow the instructions at the links below to setup your development environment.
 
-- **Docker Engine** (highly suggested!) or other compatible container system that supports `docker compose` version 2.20+.
-  - <https://docs.docker.com/engine/install/>
-- **Astronomer CLI** - Recommended method of development
-  - <https://www.astronomer.io/docs/astro/cli/install-cli/>
-- **direnv** - Local environment management and useful for keeping and sharing basic development configurations.
-  - <https://direnv.net/docs/installation.html>
-- **Just** - Handy for running tasks and creating simple start/stop commands for complicated things.
-  - <https://github.com/casey/just?tab=readme-ov-file#installation>
+- Required Tools
+  - [**Docker Engine**](https://docs.docker.com/engine/install/) (or another container system that supports `docker compose` version 2.20+).
+  - [**Astronomer CLI**](https://www.astronomer.io/docs/astro/cli/install-cli/), the recommended method of Airflow container management.
+  - [**direnv**](https://direnv.net/docs/installation.html), a local environment manager used for development environment configuration.
+  - [**Just**](https://github.com/casey/just?tab=readme-ov-file#installation), a handy tool for running tasks and creating simple start/stop commands for complicated things.
+- Optional Tools
+  - Python version and environment management.
+    - [**pyenv**](https://github.com/pyenv/pyenv) and
+      [**pyenv-virtualenv**](https://github.com/pyenv/pyenv-virtualenv)
+    - [**uv**](https://github.com/astral-sh/uv)
+  - A database GUI for inspecting and debugging the Postgres database.
+    - [Dbeaver](https://dbeaver.io/)
+    - [VSCode PostgreSQL](https://marketplace.visualstudio.com/items?itemName=ms-ossdata.vscode-pgsql)
+  - **Docker Desktop** - for
+    [Mac](https://docs.docker.com/desktop/setup/install/mac-install/),
+    [Windows](https://docs.docker.com/desktop/setup/install/windows-install/),
+    [Linux](https://docs.docker.com/desktop/setup/install/linux/).
+  - **AWS CLI** - for interacting with AWS services, like S3. See [installation
+    instructions](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html)
+    and
+    [documentation](https://awscli.amazonaws.com/v2/documentation/api/latest/index.html).
 
-### Optional
-
-- **pyenv** or **uv** - (highly suggested) or other python version management
-  - <https://github.com/pyenv/pyenv>
-  - <https://github.com/pyenv/pyenv-virtualenv> (needed for pyenv virtualenv command)
-  - <https://github.com/astral-sh/uv> (fast Python and package installation, venv management, and more)
-- Database GUI
-  - **Dbeaver**: <https://dbeaver.io/>
-  - **VSCode PostgreSQL**: <https://marketplace.visualstudio.com/items?itemName=ms-ossdata.vscode-pgsql>
-- **Docker Desktop** or other container management application
-  - For mac: <https://docs.docker.com/desktop/setup/install/mac-install/>
-  - For windows: <https://docs.docker.com/desktop/setup/install/windows-install/>
-  - For linux: <https://docs.docker.com/desktop/setup/install/linux/>
-- **AWS CLI** - for interacting with AWS services, like S3.
-  - <https://awscli.amazonaws.com/v2/documentation/api/latest/index.html>
-  - Installation instructions: <https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html>
-
-### Quickstart
-
-Onboarding can be a little tricky, but this should get you started with a local
-version of our pipelines using Airflow inside Docker.
-You will need at a minimum: Docker (or equivalent), Just, and direnv (see above
-for installation instructions).
-
-```sh
-# Install tool dependencies (Docker, Just, direnv. See above.)
-
-# Initialize the development environment (creates .env/.dev.env which is necessary)
-just touch-env
-
-# Start the Airflow services
-just start-airflow-all
-
-# Respawn the Airflow services
-just respawn-airflow-all
-
-# Once the services are running, you should be able to access the Airflow web
-# interface at <http://localhost:8080/home> with the following credentials:
-# - u: airflow
-# - p: airflow
-
-# To stop the Airflow services
-just stop-airflow-all
-
-# To see more Justfile commands
-just -l
-```
-
-### Additional Setup
-
-Though most development is done inside Docker, you may also need a local Python
-environment for running tests, formatting, etc.
+You will need a local Python environment for running tests, formatting, etc.
 
 ```sh
 # With pyenv
@@ -123,27 +109,59 @@ pyenv virtualenv 3.12 airflow-dev
 pyenv local airflow-dev
 # Install the project's dependencies
 pip install -e ".[dev]"
+# Run the tests
+just test
 
 # With uv
 # Create a virtual environment for the project
 uv venv
 # Install the project's dependencies
 uv pip install -e ".[dev]"
+# Run the tests
+just test
 ```
 
-### Warning
+### Quickstart (with Astro)
 
-Do not put your secrets in the `.envrc` file. They will be visible to anyone who
-has access to the repository. Secrets should only be stored in the `.env/`
-directory structure.
+Onboarding can be a little tricky, but this should get you started with a local
+version of our pipelines using Astro.
+You will need at a minimum: Docker (or equivalent), Just, and direnv (see
+[above](#setup) for installation instructions).
 
-### Repo Organization
+```sh
+# Install tool dependencies (Docker, Just, direnv. See above.)
 
-- Core components:
+# Initialize the development environment (creates .env/.dev.env which is necessary)
+just touch-env
+
+# Start the Astro services
+just start-astro-all
+
+# Respawn the Astro services
+just respawn-astro-all
+
+# Once services are running, access the Astro web interface at
+# <http://localhost:8080/home> with the following credentials:
+# - u: admin
+# - p: admin
+
+# To stop the Astro services
+just stop-astro-all
+
+# To see more Justfile commands
+just -l
+```
+
+## Repo Organization
+
+### Overview
+
+- Core Components
   - [dags](dags) - Airflow DAGs
   - [include](include) - Airflow includes (e.g. SQL commands, etc.)
   - [tests](tests) - Unit tests
-- Deployment/Operation files **!Proceed with Caution!** (unless you're doing DevOps, you shouldn't need to modify these)
+- Deployment/Operation Files
+  - **!Proceed with Caution!** (unless you're doing DevOps, you shouldn't need to modify these)
   - [docker-compose.airflow-dev.yaml](docker-compose.airflow-dev.yaml) - the main Docker compose file, contains many configurations
   - [docker-compose.override.yml](docker-compose.override.yml)
   - [airflow-dev.Dockerfile](airflow-dev.Dockerfile) - local Airflow Dockerfile
@@ -151,15 +169,15 @@ directory structure.
   - [Dockerfile](Dockerfile) - local Astronomer Dockerfile
   - [minio-init.sh](minio-init.sh) - a script used by our containers to initialize the MinIO bucket (see [below](#minio))
   - [Justfile](Justfile) - like a Makefile, but for general purpose commands
-- Astro specific files **!Proceed with Caution!** (unless you're doing DevOps, you shouldn't need to modify these)
+- Astro Specific Files
+  - **!Proceed with Caution!** (unless you're doing DevOps, you shouldn't need to modify these)
   - [.astro](.astro)
-  - [Dockerfile](Dockerfile) - Astronomer deployment specifically looks for Dockerfile
+  - [Dockerfile](Dockerfile) - Astronomer deployment specifically looks for this Dockerfile
   - [requirements.txt](requirements.txt) - Python dependencies for Astronomer deployment and for local Airflow development
   - [packages.txt](packages.txt) - For OS-level packages
-  - [airflow_settings.yaml](airflow_settings.yaml) - local Astronomer configs for injecting connections and variables
-    (see [here](https://www.astronomer.io/docs/astro/cli/develop-project/))
+  - [airflow_settings.yaml](airflow_settings.yaml) - local Astronomer configs for injecting connections and variables (see [here](https://www.astronomer.io/docs/astro/cli/develop-project/))
 
-### Configuration Files and Settings
+### Configuration Files, Settings, and Secrets
 
 Much of the configuration is done via environment variables.
 Below we list the files used to set these variables (in approximate order of precedence).
@@ -167,7 +185,8 @@ Below we list the files used to set these variables (in approximate order of pre
 - `.envrc` - This file auto-loads environment variables into your shell with
   [direnv](https://direnv.net/) (run `direnv allow` to load the new variables
   after changing `.envrc`). Downstream Docker Compose files will prefer these
-  environment variables when configuring the containers.
+  environment variables when configuring the containers. **Do not put your
+  secrets in this file.**
 - `docker-compose.airflow-dev.yaml` - The main Docker Compose file, which
   configures the containers. Many settings are default read from environment
   variables. Many settings are hardcoded and don't need to be touched. It also
@@ -179,175 +198,225 @@ Below we list the files used to set these variables (in approximate order of pre
   [here](https://www.astronomer.io/docs/astro/manage-env-vars#use-multiple-env-files).
 - `airflow_settings.yaml` - local Astronomer configs for injecting connections
   and variables (see
-  [here](https://www.astronomer.io/docs/astro/cli/develop-project/)).
+  [here](https://www.astronomer.io/docs/astro/cli/develop-project/)). **Do not
+  put your secrets in this file.**
 - Airflow Web GUI Admin -> Variables - These allow you to modify the runtime
-  variables. These are useful for changing the behavior of the pipeline at
-  runtime without bringing down the Airflow services (e.g. for patching a
-  pipeline). The first time you run Airflow, you will need to import the
-  contents of `test_variables.json` into the Variables tab. After that, it
+  variables. These are useful for changing pipeline behavior without bringing
+  down Airflow services. The first time you run Airflow, you will need to import
+  the contents of `test_variables.json` into the Variables tab. After that, it
   should persist across restarts.
 
-### Making Changes to the Code
+## Testing
 
+### Testing Overview
+
+There are roughly three levels of tests:
+
+- Unit tests for custom hooks, operators, helper functions, and transformations.
+  - We try to maintain high coverage for all components in `dags/common/`.
+  - Some of our tests are more "integrated", meaning they require external services
+    to be running, such as the Postgres database or the MinIO bucket. We have these
+    tests configured to automatically skip if the services are not running. These
+    tests use the `pg_hook`, `pg_hook_delphi`, and `minio_client` fixtures in
+    `tests/conftest.py`.
+- DAG import and integrity tests.
+  - DAG import tests ensure that DAGs can be imported without errors and that they
+    import in a reasonable amount of time. Since Airflow periodically reloads all
+    DAGs, they must not do any expensive computations at load time (e.g. no
+    network requests or slow service calls). There can also be custom requirements
+    that DAGs must abide by, for example: all DAGs must have tags, etc.
+  - Import tests are run with `astro dev parse --env .env/.dev.env` which runs
+    [test_dag_integrity_default.py](.astro%2Ftest_dag_integrity_default.py).
+- Integration tests for the pipeline as a whole.
+  - Deploy your code locally with `just start-airflow-all` and check the graph,
+    trigger the DAG and check that the DAG runs as expected using the logs.
+  - If you want to not run a docker-compose service, you can set up your local
+    environment and within every DAG, the last few lines should have
+  ```python
+  if __name__ == "__main__":
+      dag_name().test()
+  ```
+  - This allows you to run your DAG in a single python process. More information
+    in [link](https://airflow.apache.org/docs/apache-airflow/2.6.0/core-concepts/executor/debug.html)
+
+### Running Tests
+
+As long as you have the dependencies installed in your local environment, you
+can run the tests with:
+
+```sh
+# Run all unit and integration tests (and generate coverage report)
+just test
+# Same as
+pytest tests/common --cov=dags --cov-config=pyproject.toml --cov-report=term-missing
+
+# You can also use astro. This is slower and builds Docker images, but
+# will run the tests in a more realistic environment.
+astro dev pytest --env .env/.dev.env
+
+# Run DAG import and integrity tests
+# which runs .astro/test_dag_integrity_default.py
+astro dev parse --env .env/.dev.env
+```
+
+### Organizing Test Data Files
+
+Here are some guidelines on test data file use and storage.
+
+- Prefer `.csv` and `.txt` formats to keep test data readable as diffs
+- Small test files committed to the repo will be in `tests/data/sample/`; small
+  means ~100 lines
+- Large test files won't be committed to the repo will be in `tests/data/full/`; large
+  large means larger than ~100 lines or undiffable binary blobs (like Parquet)
+- In general, use discretion on test files, try to minify test files to ~100
+  lines
+
+### Notes on Fixtures and Mocks
+
+- See `tests/conftest.py` for common fixtures and mocks.
+  - In particular, `mock_airflow_connections` is a useful fixture for mocking
+    Airflow connections. If you add a custom hook, make sure to add it to the
+    patch list in the `mock_airflow_connections` fixture. This fixture is set to
+    autorun for all tests, since it is used in many tests.
+  - If you require access to the Minio bucket, you can use the `minio_client` fixture.
+  - If you require access to the Postgres database, you can use the `pg_hook` or
+    `pg_hook_delphi` fixtures to get a PostgresHook connected to the local
+    database.
+- Remember to "patch where you use" (see
+  [here](https://nedbatchelder.com/blog/201908/why_your_mock_doesnt_work.html)).
+- A common gotcha: patching has to match the way you import local files in the
+  test file. If you use `import dags...` at the top, the patch has to be `from dags...`;
+  if you use `import common...` at the top, the patch has to be `from common...`.
+
+## Troubleshooting
+
+- If you're developing on Windows WSL and you run into permissions issues when
+  running Just commands, see [here](https://github.com/casey/just/issues/2702).
+  You can use the `just wsl-fix` command to automatically fix this.
 - Changing code while Airflow service is deployed may result in unexpected
-  behavior.
-- If changing branches, stop/kill the service before changing branch.
-- If the code are stale and not updating as expected stop and clean existing
-  volumes, services and restart.
+  behavior. If changing branches, stop/kill the service before changing branch.
+- If DAGs are stale and not updating as expected, try restarting the Astro stack
+  with `just respawn-astro-all`.
+- You can only use either Airflow or Astro at a time. Use these commands to switch
+  between Astro and Airflow. These will kill your current setup and prune all
+  dangling volumes, then restart the new setup.
+  ```sh
+  just switch-to-airflow
+  just switch-to-astro
+  ```
+- If you have conflicts with the default Airflow ports, you can change them with
+  [astro cli
+  config](https://www.astronomer.io/docs/astro/cli/configure-cli/#set-global-configurations),
+  for example:
+  ```sh
+  # For DB:
+  astro config set -g postgres.port 5433 # (5432 -> 5433)
+  # For webserver:
+  astro config set -g webserver.port 8081 # (8080 -> 8081)
+  ```
+- Helpful commands for debugging containers:
 
-### Debugging Containers
+  ```sh
+  # To see the running containers
+  docker ps
 
-A few helpful commands for debugging containers:
+  # To get into a shell in a running container
+  docker exec -it airflow-demo-airflow-1 bash
 
-```sh
-# To get into a shell in a running container
-docker exec -it airflow-demo-airflow-1 bash
+  # To see the logs of a running container
+  docker logs -f airflow-demo-airflow-1
 
-# To see the logs of a running container
-docker logs -f airflow-demo-airflow-1
+  # To view the environment variables set in a container
+  docker exec -it airflow-demo-airflow-1 env
 
-# To view the environment variables that are set in a container
-docker exec -it airflow-demo-airflow-1 env
+  # To view the Airflow configuration set in a container
+  # https://airflow.apache.org/docs/apache-airflow/stable/howto/set-config.html
+  docker exec -it airflow-demo-airflow-1 airflow config list
 
-# To view the configuration that is set in a container with the CLI as well
-# https://airflow.apache.org/docs/apache-airflow/stable/howto/set-config.html
-docker exec -it airflow-demo-airflow-1 airflow config list
+  # To see the resolved Docker Compose configuration
+  docker compose -f docker-compose.airflow-dev.yaml config
 
-# To see the resolved docker compose configuration
-docker compose -f docker-compose.airflow-dev.yaml config
+  # To get into the Postgres container and interact with the database
+  docker exec -it airflow-demo-postgres-1 psql -U airflow -W airflow
+  # \l - list databases
+  # \c airflow - connect to the airflow database (pw: airflow)
+  # \dt - list tables
+  # \d+ <table_name> - describe a table
+  # \dt *. - inspect available schemas
+  # SET search_path TO your_schema,public; - add your schema to search_path, to avoid qualified names
+  #                                          e.g. your_schema.pull_data_20250530
+  #                                          https://www.postgresql.org/docs/current/ddl-schemas.html#DDL-SCHEMAS-PATH
+  # \q - quit
+  # \? - show help
+  ```
 
-# To get into the Postgres container and interact with the database
-docker exec -it airflow-demo-postgres-1 psql -U airflow -W airflow
-# \l - list databases
-# \c airflow - connect to the airflow database (pw: airflow)
-# \dt - list tables
-# \d+ <table_name> - describe a table
-# \dt *. - inspect available schemas
-# SET search_path TO your_schema,public; - add your schema to search_path, to avoid qualified names
-                                           e.g. your_schema.pull_data_20250530
-                                           https://www.postgresql.org/docs/current/ddl-schemas.html#DDL-SCHEMAS-PATH
-# \q - quit
-# \? - show help
-```
+## Additional Services
 
-### Developing with Astronomer
+### MinIO
 
-If you want to test your code closer to production environment, use the astro command.
-To start astro's local Airflow rig, along with a potentially useful local container registry,
-and supporting service components (via `docker-compose.override.yaml`) from `common-services.yaml`, do:
+[MinIO](https://github.com/minio/minio) is a mock S3 service for local
+development. It is started by default along with Airflow/Astro. The intent is to
+make it easier to develop against S3-type resources locally, and to emulate S3
+usage in the non-dev context, without needing to create a bunch of real test
+buckets (there is, of course, a use case for doing that as well, but hopefully
+this simple MinIO setup helps somewhat).
 
-```shell
-just start-astro-all
-```
+The configuration is in [common-services.yaml](common-services.yaml).
+The initialization script is [minio-init.sh](minio-init.sh).
 
-Log in at:
-
-- <http://localhost:8080/home>
-- u: admin
-- p: admin
-
-To respawn:
-
-```shell
-just respawn-astro-all
-```
-
-To stop:
-
-```shell
-just stop-astro-all
-```
-
-### Bug Warning
-You can only use either Airflow or Astro setup. If you are using Astro setup and want to switch to base Airflow
-```sh
-just switch-to-airflow
-```
-This will kill your current astro setup and prune all dangling volumes, then start base airflow.
-
-Vice versa if you are using base Airflow, and want to switch to Astro:
-```sh
-just switch-to-astro
-```
-
-### Tips
-If you have other services using the ports that's used in for airflow 
-
-you can change using [astro cli](https://www.astronomer.io/docs/astro/cli/configure-cli/#set-global-configurations)
-
-
-for example:
-- for DB: `astro config set -g postgres.port 5433` (5432 -> 5433)
-- for webserver: `astro config set -g webserver.port 8081` (8080 -> 8081)
-
-
-
-### Additional Services
-
-Additional services used for this project.
-
-#### MinIO
-
-[MinIO](https://github.com/minio/minio) is a mock S3 service for local development.
-
-Start sequence:
-
-- MinIO server and storage components are started along with Airflow.
-  This gets us a management environment at <http://localhost:9090> accessible with:
-  - u: root
-  - p: password4321!
-- MinIO client session is started along with Airflow.
-  This connects to MinIO, creates a new user and keys, and a bucket called `localdev` accessible via `aws s3` cli with:
-  - u: localdev
-  - p: localdev4321!
-- If you have the `aws` cli installed and you load the current `.envrc` you can then access the bucket from your host at `aws s3 ls s3://localdev`.
-  - This is useful for verifying that Airflow has written objects in the way you expect, or otherwise insepcting bucket contents.
-
-The Justfile `touch-env` script will create a `.env/.dev.env` file that includes the following environment variables, which are used to configure the MinIO client:
-
-```shell
-AWS_ENDPOINT_URL=http://airflow-demo-minio-1:9000
-AWS_ACCESS_KEY_ID=localdev
-AWS_SECRET_ACCESS_KEY=localdev4321!
-AWS_S3_BUCKET=localdev
-```
-
-These will ensure that the containers can access the bucket.
-
-The intent is to make it easier to develop against S3-type resources locally, and to emulate S3 usage in the non-dev context, without needing to create a bunch of real test buckets.
-There is of course a use case for doing that as well, but hopefully this simple MinIO setup helps somewhat.
-
-You can test that this works by running this DAG [test_minio_bucket](http://localhost:8080/dags/test_minio_bucket/grid).
-It curls our Covidcast API metadata endpoint, stores the result in the localdev bucket, and then passes the S3 URL to XCom.
-
-You can even test this on your host machine by running `aws s3 ls s3://localdev` and seeing the contents of the bucket.
-However, note that on the host machine, you will need to set the `AWS_ENDPOINT_URL=http://localhost:9000` in order to access the bucket, since `airflow-demo-minio-1` is a name only visible within the container context.
-
-#### Pre-commit hooks
-
-This project comes with [ruff](https://github.com/astral-sh/ruff) and
-[precommit](https://pre-commit.com/), which means that every commit will
-automatically run linters and formatter and undo the commit if either command
-fails. You can install these with the following commands:
+Some useful commands:
 
 ```sh
-# Installing with uv
-uv tool install ruff
-uv tool install pre-commit
+# Access the management console at <http://localhost:9000> with:
+# - u: root
+# - p: password4321!
 
+# You can also use the `aws` cli to access the bucket, assuming
+# you have AWS_ENDPOINT_URL, AWS_ACCESS_KEY_ID, and AWS_SECRET_ACCESS_KEY
+# set in your environment appropriately.
+#
+# Example:
+# AWS_ENDPOINT_URL=http://localhost:9000
+# AWS_ACCESS_KEY_ID=localdev
+# AWS_SECRET_ACCESS_KEY=localdev4321!
+#
+# Installing the AWS CLI: https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html
+# Using the AWS CLI: https://docs.aws.amazon.com/cli/latest/reference/s3/
+
+# List the contents of the bucket
+aws s3 ls s3://localdev --recursive
+```
+
+You can test that this works by running this DAG
+[test_minio_bucket](http://localhost:8080/dags/test_minio_bucket/grid). It curls
+our Covidcast API metadata endpoint, stores the result in the localdev bucket,
+and then passes the S3 URL to XCom.
+
+### Pre-commit hooks
+
+We use [precommit](https://pre-commit.com/) to run
+[ruff](https://github.com/astral-sh/ruff) for linting and formatting before
+every commit. If either command fails, the commit will be undone. You can
+install these with the following commands:
+
+```sh
 # Installing with pip (make sure you're in the venv)
 pip install ruff
 pip install pre-commit
 
+# Installing with uv
+uv tool install ruff
+uv tool install pre-commit
+# To use ruff
+uvx ruff check dags
+uvx ruff format dags
+
 # Install pre-commit hooks
 pre-commit install
-```
 
-Example output:
-
-```bash
-git add dags/delphi_nssp/nssp.py
-git commit -m "test"
+# Example output:
+$ git add dags/delphi_nssp/nssp.py
+$ git commit -m "test"
 ruff check...............................................................Passed
 ruff-format..............................................................Failed
 - hook id: ruff-format
@@ -355,25 +424,102 @@ ruff-format..............................................................Failed
 
 1 file reformatted
 
-git add dags/delphi_nssp/nssp.py
-git commit -m "test"
+$ git add dags/delphi_nssp/nssp.py
+$ git commit -m "test"
 ruff check...............................................................Passed
 ruff-format..............................................................Passed
 [notifiable_diease a50512e] test
  1 file changed, 1 insertion(+)
+
+# If making quick commits and want to bypass precommit, use:
+git commit --no-verify
 ```
 
-If precommit fails on format, it will fix the formatting and you will have to run `git add` again on the changed files, then will pass again.
-If you're making quick commits and want to bypass precommit, use `git commit --no-verify`.
+## Profiling
+
+### Memory Profiling
+
+For memory profiling, we use: <https://github.com/m1racoli/airflow-memray>.
+
+To profile specific tasks, modify the environment variable in [docker-compose.airflow-dev.yaml](docker-compose.airflow-dev.yaml)
+`AIRFLOW__MEMRAY__TASKS: ''`. For example:
+
+```sh
+# To test all pull tasks
+AIRFLOW__MEMRAY__TASKS="*pull_data*"
+
+# To test a specific dag
+AIRFLOW__MEMRAY__TASKS="nssp.*"
+
+# To test a specific task within a specific dag
+AIRFLOW__MEMRAY__TASKS="nssp.pull_data"
+```
+
+Astro will require additional configuration:
+
+```sh
+# Add to requirements.txt
+airflow-memray==0.1.1
+
+# Add to .env/.dev.env, adjusting TASKS as needed (see examples above)
+AIRFLOW__MEMRAY__BASE_FOLDER=s3://localdev/memray
+AIRFLOW__MEMRAY__STORAGE_CONN_ID=aws_default
+AIRFLOW__MEMRAY__TASKS=*
+
+# Or add to airflow_settings.yaml (untested)
+memray:
+  base_folder: s3://localdev/memray
+  tasks: *
+  storage_conn_id: aws_default
+```
+
+Check out the Extra Links under the Details tab when your task is done running.
+
+### CPU Profiling
+
+TODO.
+
+### Other Profiling
+
+TODO.
+
+## Production Deployment
+
+TODO.
+
+## Other Workflows
+
+### Developing with Airflow (Docker)
+
+You can use the docker command to start the local Airflow rig, along with a
+potentially useful local container registry, command. This is useful in case you
+don't want to use Astro.
+
+```shell
+# Start all Airflow services.
+just start-airflow-all
+
+# Once services are running, access the Airflow web interface at
+# <http://localhost:8080/home> with the following credentials:
+# - u: airflow
+# - p: airflow
+
+# Respawn all Airflow services.
+just respawn-airflow-all
+
+# Stop all Airflow services.
+just stop-airflow-all
+```
 
 ### Developing Locally Without Docker !Not recommended!
-Due to limitations and conflicts with other methods (astro specifically). 
-This method is not recommended; Proceed with caution.
 
-- reference: https://airflow.apache.org/docs/apache-airflow/stable/start.html
-#### Setup
-Many of the [prerequisites](#prerequisites) are still required.
-You will also need to setup a local Python environment and install the project's dependencies.
+**Warning**: Due to limitations and conflicts with Astro, this method is not
+recommended, so proceed with caution. See the [Airflow
+documentation](https://airflow.apache.org/docs/apache-airflow/stable/start.html)
+for comprehensive information.
+
+Many of the [prerequisites](#required) are still required. You will also need to
+setup a local Python environment and install the project's dependencies.
 
 ```sh
 # With pyenv
@@ -385,108 +531,18 @@ pyenv virtualenv 3.12 airflow-dev
 pyenv local airflow-dev
 # Install the project's dependencies
 pip install -e ".[dev]"
-```
-```sh
-# With uv
-# Use uv sync to install the project's dependencies from uv.lock
-uv sync
-```
-Run 
-```sh
+
+# Run Airflow standalone
 airflow standalone
 ```
+
 This will create a home directory which the default `~/airflow` which will create `airflow.cfg`
 which expect the dag files to be under the home directory
 
-#### Limitations
+Limitations:
+
 - with airflow standalone it can only run using `sequential executor` and sqlite (no / limited parallelism)
   - may not be able to run dags (bottlenecks)
 - need to set additional external services
 - potential conflicts with astro and vanilla docker compose setup.
   - airflow.cfg will conflict with astro setup.
-
-#### Troubleshooting
-
-- If you're developing on Windows WSL and you run into permissions issues when running Just commands, see [here](https://github.com/casey/just/issues/2702).
-
-### Testing
-
-Refer to current documentation for updated best practices
-TDLR; There are generally 3 levels of tests that needs to be considered for specifically for airflow.
-
-#### Unit Tests
-
-There should be unit tests for all custom components: ie) anything in the `dags/common/` module
-- [unit tests for hooks](tests%2Fcommon%2Ftest_socrata_hook.py)
-- [unit tests for operators](tests%2Fcommon%2Ftest_socrata_operator.py)
-- [unit test for helper functions](dags%2Fcommon%2Futils%2Fhelper_functions.py)
-
-There are 2 methods of running: `` pytest tests/common --cov=dags --cov-config=pyproject.toml`` and ``astro dev pytest --env .env/.dev.env``
-
-pytest will run faster than the astro command as it does not build a docker image; However, if airflow functionally are needed (variables, connections, etc) the astro command will be able to accomendate to some degree
-
-ie) [test_import.py](tests%2Ftest_import.py) will fail on pytests (scanning for dag and variable will not be generated)
-
-#### Dag integrity
-Airflow scans the dags directory every X unit of time (set by configuration) and therefore
-has to be importable. The import time should also not exceed the import timeout limit.
-
-There can also be custom requirements that dags must abide for example: all dags must have tags, etc.
-
-This testing is primarily done through ``astro dev parse --env .env/.dev.env`` which runs
-[test_dag_integrity_default.py](.astro%2Ftest_dag_integrity_default.py).
-
-#### Dag structure and dependency
-The workflow of the dag or pipeline should be structured as expected and limit unnecessary dependencies.
-After checking the functionality and that the dag is properly registered in the dagbag, deploy your code *locally*
-with `just start-airflow-all` and check the graph, trigger the dag and check for behaviors.
-
-If you want to not run a docker-compose service, you can set up your local environment and
-within every dag, the last few lines should have
-```python
-...
-if __name__ == "__main__":
-    dag_name().test()
-```
-This should allow to run your dag in a single python process. more information in [link](https://airflow.apache.org/docs/apache-airflow/2.6.0/core-concepts/executor/debug.html)
-
-#### Ground rules on test data files:
-
-When writing tests for data pipelines, it's common to use `.csv`/`.txt`/etc. files to store sample data for testing. Here are some guidelines on their use and storage on the repo: 
-
-- Try to use csv and txt formats to keep test data readable as diffs
-- Small test files committed to the repo will be in `tests/data/sample/`; small means ~100 lines
-- Large test files won't be committed to the repo will be in `tests/data/full/`; large means larger than 200 lines or undiffable binary blobs (like Parquet)
-- In general, use discretion on test files, try to minify test files to ~100 lines
-
-#### Profiling
-In order to ensure that any optimization is effective, we profile using https://github.com/m1racoli/airflow-memray;
-The current limitation is that the package only does profiling on memory usage and not cpu, but it still serves as some sort of benchmark.
-
-In order to profile specific tasks, modify the environment variable in [docker-compose.airflow-dev.yaml](docker-compose.airflow-dev.yaml)
-`AIRFLOW__MEMRAY__TASKS: ''`. 
-
-For example:
-* if you want to test all pull tasks, `"*pull_data*"`
-* if you want to test a specific dag `<dag_id>.*`
-* if you want to test a specific task within a specific dag `<dag_id>.<task_id>`
-
-##### Astro local setup
-Add the package to requirements.txt:
-```
-airflow-memray==0.1.1
-```
-
-Add these config to your environment variable file (`.env/.dev.env` if you're using `just start-astro-all` to bring astro setup up)
-```
-AIRFLOW__MEMRAY__BASE_FOLDER=s3://localdev/memray
-AIRFLOW__MEMRAY__TASKS=*
-AIRFLOW__MEMRAY__STORAGE_CONN_ID=aws_default
-```
-Adjust `AIRFLOW__MEMRAY__TASKS` in accordance with whatever tasks you want profiled, as described in the examples in Airflow local setup section above.
-
-Check out the Extra Links under Details tab when your task is done running.
-
-## Production Deployment
-
-TODO.

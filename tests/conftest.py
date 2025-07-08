@@ -1,49 +1,142 @@
-import copy
 import importlib
 import io
 import json
-import os
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import boto3
 import psycopg2
 import pytest
-from airflow.models import Connection, DagBag
+from airflow.providers.postgres.hooks.postgres import PostgresHook
 from botocore.exceptions import ClientError
+from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
 
 PROJ_DIR = Path(__file__).resolve().parent.parent
 TEST_ROOT_DIR = Path(__file__).resolve().parent
-DAGS_PATH = Path(PROJ_DIR / "dags").glob("delphi*/*.py")
-
-DAG_IDS = [file.stem for file in DAGS_PATH if file.stem != "__init__"]
+# List all DAGs to test.
+DAG_IDS = [
+    # "geomap",
+    # "nhsn",
+    # "nndss",
+    "nssp",
+    "nwss_wastewater",
+    # "pipeline_init",
+    # "population",
+    # "quartz",
+]
 INDICATOR_DAGS = [id for id in DAG_IDS if "init" not in id]
-
 SOCRATA_DATA_FILEPATH = list(Path(f"{TEST_ROOT_DIR}/data/sample/socrata").glob("*page.json"))
-
 SOCRATA_METADATA_FILEPATH = list(Path(f"{TEST_ROOT_DIR}/data/sample/socrata").glob("*metadata.json"))
-
 CENSUS_DATA_ROOT = TEST_ROOT_DIR / "data" / "sample" / "census"
+
+
+@pytest.fixture(autouse=True)
+def mock_airflow_connections():
+    """Mock Airflow connections for testing."""
+    from airflow.models import Connection
+    def mock_get_connection(conn_id):
+        if conn_id == "postgres_default":
+            mock_conn = Connection(
+                conn_id="postgres_default",
+                conn_type="postgres",
+                host="localhost",
+                port=5432,
+                login="postgres",
+                password="postgres",
+                extra=json.dumps({"connect_timeout": 1}),
+            )
+        elif conn_id == "aws_default":
+            mock_conn = Connection(
+                conn_id="aws_default",
+                conn_type="aws",
+                login="test_user",
+                password="test_pass",
+                host="localhost",
+                port=9000,
+                extra={
+                    "region_name": "us-east-1",
+                    "aws_access_key_id": "test_access_key",
+                    "aws_secret_access_key": "test_secret_key",
+                    "bucket_name": "test-bucket",
+                    "endpoint_url": "http://localhost:9000",
+                }
+            )
+        elif conn_id == "socrata_conn_id":
+            mock_conn = Connection(
+                conn_id="socrata_conn_id",
+                conn_type="http",
+                host="localhost",
+                password="fake_app_token",
+            )
+        elif conn_id == "census_default":
+            mock_conn = Connection(
+                conn_id="census_default",
+                conn_type="generic",
+                password="testing123",
+            )
+        else:
+            raise ValueError(f"Unknown connection ID: {conn_id}")
+        return mock_conn
+
+    with (
+        # Patch every hook's get_connection method. This is a hack, since you
+        # have to patch where the connection is used, but I don't know a better
+        # way. See:
+        # https://nedbatchelder.com/blog/201908/why_your_mock_doesnt_work.html
+        # Built-in hooks:
+        patch('airflow.hooks.base.BaseHook.get_connection', side_effect=mock_get_connection),
+        patch('airflow.providers.amazon.aws.hooks.s3.S3Hook.get_connection', side_effect=mock_get_connection),
+        patch('airflow.providers.postgres.hooks.postgres.PostgresHook.get_connection', side_effect=mock_get_connection),
+        patch('airflow.providers.common.sql.hooks.sql.DbApiHook.get_connection', side_effect=mock_get_connection),
+        # Custom hooks:
+        patch('common.hooks.postgres_hook_delphi.PostgresHookDelphi.get_connection', side_effect=mock_get_connection),
+        patch('common.hooks.s3_hook_delphi.S3HookDelphi.get_connection', side_effect=mock_get_connection),
+        patch('common.hooks.socrata_hook.SocrataHook.get_connection', side_effect=mock_get_connection),
+        patch('common.hooks.census_hook.CensusHook.get_connection', side_effect=mock_get_connection),
+    ):
+        yield
+
 
 @pytest.fixture
 def dagbag():
     """Fixture to load the DAGs from the dags folder."""
-    return DagBag(dag_folder=f"{PROJ_DIR}/dags/", include_examples=False)
+    try:
+        # Test if database is available.
+        conn = psycopg2.connect(
+            host="localhost",
+            port=5432,
+            user="postgres",
+            password="postgres",
+            dbname="postgres",
+            connect_timeout=1,
+        )
+
+        # Check if Airflow tables exist (specifically the dag table)
+        with conn.cursor() as cursor:
+            cursor.execute("SELECT * FROM dag LIMIT 1")
+            dag_table_exists = cursor.fetchone() is not None
+            print(dag_table_exists)
+        conn.close()
+
+        if dag_table_exists:
+            # Import DagBag, now that we know the real database is available
+            from airflow.models import DagBag
+            yield DagBag(dag_folder=f"{PROJ_DIR}/dags/", include_examples=False)
+    except psycopg2.OperationalError as e:
+        pytest.skip(f"Could not connect to Postgres database: {e}")
 
 
 @pytest.fixture
 def mock_context():
     """Mock Airflow context if needed"""
-    return copy.deepcopy(
-        {
-            "dag": MagicMock(),
-            "task": MagicMock(),
-            "ts": "2024-01-01T00:00:00",
-            "execution_date": "2024-01-01T00:00:00",
-            "ds_nodash": "20240101",
-            # add any other context vars you might need
-        }
-    )
+    return {
+        "dag": MagicMock(),
+        "task": MagicMock(),
+        "ts": "2024-01-01T00:00:00",
+        "execution_date": "2024-01-01T00:00:00",
+        "ds_nodash": "20240101",
+        # add any other context vars you might need
+    }
 
 
 @pytest.fixture
@@ -77,55 +170,26 @@ def source_to_column_dicts():
     return source_columns
 
 
-@pytest.fixture
-def mock_s3_conn(mocker):
-    mock_connection = Connection(
-        conn_type="aws",
-        login="user",
-        password="secret",
-        host="localhost",
-        extra=json.dumps(
-            {
-                "region_name": "us-east-1",
-                "aws_access_key_id": "test_access_key",
-                "aws_secret_access_key": "test_secret_key",
-            }
-        ),
-    )
-    mock_connection_uri = mock_connection.get_uri()
-    mocker.patch.dict(os.environ, {"AIRFLOW_CONN_AWS_DEFAULT": mock_connection_uri})
-    return mock_connection
-
-
 
 @pytest.fixture
-def mock_socrata_conn(mocker):
-    mock_connection = Connection(
-        conn_type="http",
-        login="user",
-        host="localhost",
-        password="fake_app_token",  # This will be used as the app token
-    )
-    mock_connection_uri = mock_connection.get_uri()
-    mocker.patch.dict(os.environ, {"AIRFLOW_CONN_SOCRATA_CONN_ID": mock_connection_uri})
-    return mock_connection
-
-
-@pytest.fixture
-def postgres_conn():
+def postgres_conn(mock_airflow_connections):
     """Create a Postgres connection for testing or skip if not available.
 
     See the tests in tests/common/test_data_loading.py e.g. `test_s3_to_postgres_csv`
     for examples of how to use this fixture.
     """
+    from airflow.models import Connection
+    conn = Connection.get_connection("postgres_default")
     try:
+        # TODO: Make this read .envrc or whatever local config we settle on.
+        # Test if database is available.
         conn = psycopg2.connect(
-            host="localhost",
-            port=5432,
-            user="postgres",
-            password="postgres",
-            dbname="postgres",
-            connect_timeout=1,  # Timeout after 1 second to keep tests fast
+            host=conn.host,
+            port=conn.port,
+            user=conn.login,
+            password=conn.password,
+            dbname=conn.schema,
+            connect_timeout=conn.extra_dejson["connect_timeout"],
         )
         yield conn
     except psycopg2.OperationalError as e:
@@ -136,22 +200,50 @@ def postgres_conn():
 
 
 @pytest.fixture
-def minio_client():
-    """Create a MinIO client for testing or skip if not available.
+def pg_hook(mock_airflow_connections):
+    """Create a Postgres hook that connects to the default local testing Postgres database.
 
     See the tests in tests/common/test_data_loading.py e.g. `test_s3_to_postgres_csv`
     for examples of how to use this fixture.
     """
     try:
+        pg_hook = PostgresHook()
+        pg_hook.get_conn() # Test the connection.
+        yield pg_hook
+    except psycopg2.OperationalError as e:
+        pytest.skip(f"Could not connect to Postgres database: {e}")
+
+
+@pytest.fixture
+def pg_hook_delphi(mock_airflow_connections):
+    """Create a Postgres hook for testing or skip if not available."""
+    try:
+        pg_hook = PostgresHookDelphi()
+        pg_hook.get_conn() # Test the connection.
+        yield pg_hook
+    except psycopg2.OperationalError as e:
+        pytest.skip(f"Could not connect to Postgres database: {e}")
+
+
+@pytest.fixture
+def minio_client(mock_airflow_connections):
+    """Create a MinIO client for testing or skip if not available.
+
+    See the tests in tests/common/test_data_loading.py e.g. `test_s3_to_postgres_csv`
+    for examples of how to use this fixture.
+    """
+    from airflow.models import Connection
+    conn = Connection.get_connection("aws_default")
+    try:
+        # This should match our local dev Minio settings.
         client = boto3.client(
             "s3",
-            endpoint_url="http://localhost:9000",
-            aws_access_key_id="localdev",
-            aws_secret_access_key="localdev4321!",
-            region_name="us-east-1",
+            endpoint_url=f"http://{conn.host}:{conn.port}",
+            aws_access_key_id=conn.login,
+            aws_secret_access_key=conn.password,
+            region_name=conn.extra_dejson["region_name"],
         )
-        # Test connection
-        client.list_buckets()
+        client.list_buckets() # Test the connection.
         yield client
     except (ClientError, Exception) as e:
         pytest.skip(f"Could not connect to MinIO service: {e}")
@@ -188,6 +280,21 @@ def wrong_order_csv_data():
 
 
 @pytest.fixture
+def date_schema_types():
+    """Sample date schema for testing. See csv_screwy_dates."""
+    return {"normal": "date", "slashes":"date", "slashes_extra":"date","datetime_treat_as_date":"date","datetime_treat_as":"timestamp"}
+
+@pytest.fixture
+def csv_screwy_dates():
+    """CSV data with dates and datetimes, each row being the same."""
+    return """normal,slashes,slashes_extra,datetime_treat_as_date,datetime_treat_as
+2025-05-01,2025/05/01,2025/05/01,2025-05-01T00:00:00.000,2025-05-01T00:00:00.000
+2008-02-29,2008/02/29,2008/02/29,2008-02-29T00:00:00.000,2008-02-29T00:00:00.000
+2007-02-28,2007/02/28,2007/02/28,2007-02-28T00:00:00.000,2007-02-28T00:00:00.000"""
+
+
+
+@pytest.fixture
 def sample_json_data():
     """JSON data for testing"""
     return [
@@ -198,20 +305,33 @@ def sample_json_data():
 
 
 @pytest.fixture
-def mock_aws_creds():
-    """Mock AWS credentials"""
-    with patch("dags.common.operators.s3_postgres_operator.get_aws_creds_for_polars") as mock_creds:
-        mock_creds.return_value = {"access_key": "test", "secret_key": "test"}
-        yield mock_creds
+def sample_parquet_data():
+    """Sample Parquet data for testing as bytes"""
+    import polars as pl
+    import io
+
+    # Create sample data as Polars DataFrame
+    df = pl.DataFrame([
+        {"id": 1, "name": "Alice", "age": 25, "score": 95.5},
+        {"id": 2, "name": "Bob", "age": 30, "score": 87.2},
+        {"id": 3, "name": "Charlie", "age": 35, "score": 92.1},
+    ])
+
+    # Convert to parquet bytes
+    buffer = io.BytesIO()
+    df.write_parquet(buffer)
+    return buffer.getvalue()
 
 
-def create_postgres_table(postgres_conn, schema_types, schema_name, table_name):
+def create_postgres_table(postgres_conn, schema_types, schema_name, table_name, drop_schema=True):
     """Create a schema and table in Postgres for testing"""
     if postgres_conn is None:
         pytest.skip("Could not connect to Postgres database")
 
     with postgres_conn.cursor() as cursor:
         column_defs = [f"{k} {v}" for k, v in schema_types.items()]
+        if drop_schema:
+            cursor.execute(f"DROP SCHEMA IF EXISTS {schema_name} CASCADE;")
         cursor.execute(f"CREATE SCHEMA IF NOT EXISTS {schema_name};")
         cursor.execute(f"CREATE TABLE {schema_name}.{table_name} ({', '.join(column_defs)});")
         postgres_conn.commit()

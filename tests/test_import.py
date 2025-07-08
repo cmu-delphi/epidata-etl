@@ -4,7 +4,8 @@ import pytest
 
 from .conftest import DAG_IDS, PROJ_DIR
 
-APPROVED_TAGS = {"dev_env_init", "indicator", "dev", "tests", "sensor"}
+APPROVED_TAGS = {"dev_env_init", "indicator", "dev", "tests", "sensor", "geo", "crosswalk", "data-management"}
+
 
 
 @pytest.mark.parametrize("dag_id", DAG_IDS)

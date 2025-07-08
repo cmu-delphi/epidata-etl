@@ -3,6 +3,7 @@
 import gzip
 import json
 import pendulum
+from airflow.models import Variable
 from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 
 from common.hooks.socrata_hook import SocrataHook
@@ -56,3 +57,29 @@ def determine_pull_source(
     else:
         # Pull from file if possible, else pull from API
         return pull_old_task_id if key_present else pull_fresh_task_id
+
+
+def get_dag_params(variable_key: str, default_params: dict = None) -> dict:
+    """Safely get DAG parameters from Airflow Variables.
+
+    This function avoids calling Variable.get() at DAG parse time, which causes
+    issues in DAG load tests.
+
+    Parameters
+    ----------
+    variable_key: The Airflow Variable key to retrieve
+    default_params: Default values to use if Variable doesn't exist
+
+    Returns
+    -------
+    dict: The parameter dictionary from Variable or defaults
+    """
+    if default_params is None:
+        default_params = {}
+
+    try:
+        return Variable.get(variable_key, deserialize_json=True, default_var=default_params)
+    except Exception as e:
+        print(f"Warning: Could not retrieve Variable '{variable_key}': {e}")
+        print(f"Using default parameters: {default_params}")
+        return default_params

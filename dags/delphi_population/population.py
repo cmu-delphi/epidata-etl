@@ -4,7 +4,6 @@ import os
 from datetime import datetime, timedelta
 
 from airflow.decorators import dag, task_group
-from airflow.models import Variable
 from airflow.operators.empty import EmptyOperator
 from airflow.operators.python import BranchPythonOperator
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
@@ -12,9 +11,7 @@ from dotenv import load_dotenv
 
 from dags.common.notifiers.slack_notifier import SlackNotifier
 from dags.common.operators.census_operator import CensusOperator
-from dags.common.utils.helper_functions import (
-    determine_pull_source,
-)
+from dags.common.utils.helper_functions import determine_pull_source, get_dag_params
 from dags.delphi_population.utils.constants import (
     DATASET_IDS,
     GEOS,
@@ -34,7 +31,7 @@ MISSING = [("population", "zip", 2010), ("population", "zip", 2009)]
 DAG_ID = "population"
 
 DEFAULT_PARAMS = {
-    "schedule_interval": "0 8 * * *",  # Daily at 8 AM
+    "schedule": "0 8 * * *",  # Daily at 8 AM
     "start_date": "2020-01-01",
     "db_conn_id": "postgres_default",
     "db_schema_name": "geomap",
@@ -42,12 +39,12 @@ DEFAULT_PARAMS = {
     "s3_bucket": "localdev",
     "s3_prefix": "delphi_geomap",
 }
-params = Variable.get("delphi_population", deserialize_json=True, default_var=DEFAULT_PARAMS)
+params = get_dag_params(f"delphi_{DAG_ID}", DEFAULT_PARAMS)
 
 
 @dag(
     dag_id=DAG_ID,
-    schedule_interval=params["schedule_interval"],
+    schedule=params["schedule"],
     start_date=datetime.strptime(params["start_date"], "%Y-%m-%d"),
     catchup=False,
     tags=["indicator", "rate_conversion_data"],
@@ -93,7 +90,7 @@ def population():
                             python_callable=determine_pull_source,
                             op_kwargs={
                                 "key_prefix": f"{DAG_ID}/pull_data_{task_str}",
-                                "pull_old_task_id": f"{task_str}.present",
+                                "pull_old_task_id": f"{task_str}.no_op",
                                 "pull_fresh_task_id": f"{task_str}.pull_from_census_api",
                             },
                             do_xcom_push=False,
@@ -109,7 +106,7 @@ def population():
                             year=year,
                         )
                         # TODO this is apparently needed to allow a pass-through if the data doesn't need to be pulled
-                        pull_data_from_s3 = EmptyOperator(task_id=f"no op")
+                        pull_data_from_s3 = EmptyOperator(task_id=f"no_op")
                         should_pull >> [pull_data_from_api, pull_data_from_s3]  # type: ignore
 
                     year_jobs.append(maybe_pull())
