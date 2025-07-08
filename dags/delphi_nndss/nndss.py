@@ -1,16 +1,20 @@
 """indicator pipeline for nndss (notifiable diease)"""
 
 import os
-from datetime import datetime, timedelta
+import logging
 
-from airflow.decorators import dag
+from datetime import datetime, timedelta
+from airflow.decorators import dag, task_group, task
 from airflow.models import Variable
 from airflow.operators.python import BranchPythonOperator
+from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 from airflow.providers.amazon.aws.transfers.s3_to_sql import S3ToSqlOperator
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from airflow.sensors.python import PythonSensor
 from dotenv import load_dotenv
+import pendulum
 
+from common.hooks.socrata_hook import SocrataHook
 from common.notifiers.slack_notifier import SlackNotifier
 from common.operators.socrata_s3_operator import SocrataToS3Operator
 from common.utils.data_loading import parse_json_gz_file
@@ -28,8 +32,7 @@ DAG_ID = "nndss"
 @dag(
     dag_id=DAG_ID,
     schedule=params["schedule"],
-    # TODO need to replace with source start date
-    start_date=datetime(2025, 7, 1),
+    start_date=datetime(2025, 2, 13),
     catchup=False,
     tags=["indicator"],
     dagrun_timeout=timedelta(minutes=120),
@@ -38,6 +41,16 @@ DAG_ID = "nndss"
     template_searchpath=[f"{BASE_SQL_PATH}/nndss", f"{BASE_SQL_PATH}/common"],
 )
 def nndss():
+    # Static variable for current date (YYYYMMDD) to prevent day change in between tasks.
+    now = pendulum.now("UTC").format("YYYYMMDD")
+
+    # TODO: test and adjust chunk_size accordingly.
+    # point is to make chunk_size big enought to be worthy of spawning another worker,
+    # but small enough that we're minimizing time spent pulling in total
+    chunk_size = params.get("chunk_size", 500000)
+
+    task_logger = logging.getLogger("airflow.task")
+
     # TODO this solution does not account for race conditions
     check_nndss_updates = PythonSensor(
         task_id=f"check_{DAG_ID}_updates",
@@ -58,29 +71,84 @@ def nndss():
         task_id="determine_pull_method",
         python_callable=determine_pull_source,
         provide_context=True,
-        op_kwargs={"source": DAG_ID, "bucket": os.getenv("AWS_S3_BUCKET"), "key_prefix": f"{DAG_ID}/pull_data"},
+        op_kwargs={
+            "source": DAG_ID,
+            "bucket": os.getenv("AWS_S3_BUCKET"),
+            "key_prefix": f"{DAG_ID}/pull_data",
+            "pull_fresh_task_id": "api.determine_S3_keys_from_api",
+            "pull_old_task_id": "S3.determine_S3_keys_from_S3",
+        },
     )
 
-    s3_key = f"{DAG_ID}/pull_data_{'{{ ds_nodash }}'}.json.gz"
-    pull_from_api = SocrataToS3Operator(
-        task_id=f"pull_{DAG_ID}_from_api",
-        aws_conn_id="aws_default",
-        s3_key=s3_key,
-        s3_bucket=os.getenv("AWS_S3_BUCKET"),
-        dataset_id=params["dataset_id"],
-    )
+    @task(task_id="determine_S3_keys_from_api")
+    def determine_S3_keys_from_api():
+        """
+        Determine how many chunks we need to split the data into
+        based on the row count and chunk size.
+        """
+        hook = SocrataHook(dataset_id=params["dataset_id"])
+        row_count = hook.get_row_count()
+        chunk_total = (row_count // chunk_size) + 1
 
-    pull_from_file = S3ToSqlOperator(
-        task_id=f"pull_{DAG_ID}_from_file",
-        s3_bucket=os.getenv("AWS_S3_BUCKET"),
-        table=f"{DAG_ID}.pull_data_{'{{ ds_nodash }}'}",
-        s3_key=s3_key,
-        column_list=list(ALL_SOCRATA_COLUMNS.keys()),
-        sql_conn_id="postgres_default",
-        aws_conn_id="aws_default",
-        parser=lambda filepath: parse_json_gz_file(filepath, ALL_SOCRATA_COLUMNS),
-        trigger_rule="none_failed_min_one_success",
-    )
+        keys = []
+        for chunk in range(chunk_total):
+            keys.append(f"{DAG_ID}/pull_data_{now}_{chunk_total}_{chunk}.json.gz")
+
+        task_logger.info(f"S3 keys to be used: {keys}")
+        return keys
+
+    @task(task_id="determine_S3_keys_from_S3", trigger_rule="none_failed_min_one_success")
+    def determine_S3_keys_from_S3():
+        """
+        Determine S3 keys representing data chunks, from existing files in S3.
+        """
+        bucket = os.getenv("AWS_S3_BUCKET")
+        prefix = f"{DAG_ID}/pull_data_{now}"
+        task_logger.info("Determining S3 keys from bucket:", bucket, "with prefix:", prefix)
+        s3_hook = S3Hook(aws_conn_id="aws_default")
+        keys = s3_hook.list_keys(bucket_name=bucket, prefix=prefix, delimiter="/")
+
+        # TODO: validate keys (correct chunk count based on naming, etc)
+        task_logger.info(f"S3 keys found: {keys}")
+        return keys
+
+    @task_group(group_id="api")
+    def api():
+        S3_keys_from_api = determine_S3_keys_from_api()
+        pull_from_api = SocrataToS3Operator.partial(
+            task_id=f"pull_{DAG_ID}_from_api",
+            aws_conn_id="aws_default",
+            s3_bucket=os.getenv("AWS_S3_BUCKET"),
+            dataset_id=params["dataset_id"],
+            chunk_size=chunk_size,
+            retries=5,
+            retry_delay=pendulum.duration(minutes=1),
+            retry_exponential_backoff=True,
+        ).expand(
+            s3_key=S3_keys_from_api,
+        )
+        S3_keys_from_api >> pull_from_api
+
+    api = api()
+
+    @task_group(group_id="S3")
+    def S3():
+        S3_keys_from_S3 = determine_S3_keys_from_S3()
+        pull_from_S3 = S3ToSqlOperator.partial(
+            task_id=f"pull_{DAG_ID}_from_S3",
+            s3_bucket=os.getenv("AWS_S3_BUCKET"),
+            table=f"{DAG_ID}.pull_data_{'{{ ds_nodash }}'}",
+            column_list=list(ALL_SOCRATA_COLUMNS.keys()),
+            sql_conn_id="postgres_default",
+            aws_conn_id="aws_default",
+            parser=lambda filepath: parse_json_gz_file(filepath, ALL_SOCRATA_COLUMNS),
+            trigger_rule="all_done",
+        ).expand(
+            s3_key=S3_keys_from_S3,
+        )
+        S3_keys_from_S3 >> pull_from_S3
+
+    S3 = S3()
 
     nndss_sql_pipeline = SQLExecuteQueryOperator(
         task_id="nndss_sql_pipeline",
@@ -89,9 +157,8 @@ def nndss():
         params={"source": DAG_ID},
     )
 
-    check_nndss_updates >> create_source_table >> determine_pull_method >> [pull_from_api, pull_from_file]
-    pull_from_api >> pull_from_file
-    pull_from_file >> nndss_sql_pipeline
+    check_nndss_updates >> create_source_table >> determine_pull_method >> [api, S3]
+    api >> S3 >> nndss_sql_pipeline
 
 
 nndss()

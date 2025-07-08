@@ -1,6 +1,5 @@
 """module for commonly used functions"""
 
-import csv
 import gzip
 import json
 import pendulum
@@ -39,7 +38,6 @@ def determine_pull_source(
     pull_fresh_task_id: A unique identifier for subsequent tasks that would pull fresh source data (api)
     """
     s3_hook = S3Hook(aws_conn_id="aws_default")
-    key = f"{key_prefix}_{context['ds_nodash']}.json.gz"
     dag_run = context["dag_run"]
     run_type = dag_run.run_type
     # use default task_id naming paradigm
@@ -49,7 +47,9 @@ def determine_pull_source(
     if pull_fresh_task_id is None:
         pull_fresh_task_id = f"pull_{source}_from_api"
 
-    key_present = s3_hook.check_for_key(key=key, bucket_name=bucket)
+    keys = s3_hook.list_keys(bucket_name=bucket, prefix=key_prefix)
+    key_present = False if len(keys) == 0 else True
+
     if run_type == "backfill":
         # Pull from file if possible, else stop backfill for that nwss type
         return pull_old_task_id if key_present else None

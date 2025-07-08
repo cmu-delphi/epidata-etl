@@ -108,6 +108,7 @@ airflow:
     - variable_name: delphi_nndss
       variable_value: >
         {
+          "chunk_size": 500000,
           "dataset_id": "x9gk-5huc",
           "geos": [
               "nation",

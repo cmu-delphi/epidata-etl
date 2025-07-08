@@ -31,7 +31,7 @@ class TestSocrataToS3Operator:
         with open(filepath) as f:
             source_data = json.load(f)
         mock_get_data.return_value = source_data
-        s3_key = f"{source}/pull_data_2025-01-01.json.gz"
+        s3_key = f"{source}/pull_data_20250101.json.gz"
 
         # Mock S3 operations to capture uploaded data
         mock_s3_instance = MagicMock()
@@ -84,7 +84,7 @@ class TestSocrataToS3Operator:
     ):
         source_data = []
         mock_get_data.return_value = source_data
-        s3_key = f"{filepath.stem.split('_page')[0]}/pull_data_2025-01-01.json.gz"
+        s3_key = f"{filepath.stem.split('_page')[0]}/pull_data_20250101.json.gz"
 
         # Mock S3 operations
         mock_s3_instance = MagicMock()
