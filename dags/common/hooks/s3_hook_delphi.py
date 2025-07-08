@@ -20,7 +20,13 @@ class S3HookDelphi(S3Hook):
         super().__init__(*args, **kwargs)
 
     def read_file_to_polars(
-        self, key: str, bucket: str | None = None, schema_types: dict[str, str] | None = None
+        self,
+        key: str,
+        bucket: str | None = None,
+        schema_types: dict[str, str] | None = None,
+        date_formats: dict[str, str | list[str]] | None = None,
+        datetime_formats: dict[str, str | list[str]] | None = None,
+        **kwargs,
     ) -> pl.DataFrame:
         """Read a file from S3 and return it as a Polars DataFrame.
 
@@ -35,6 +41,12 @@ class S3HookDelphi(S3Hook):
         schema_types: dict[str, str] | None
             The schema of the file. If provided, the data will be cast to the schema
             and the order of columns will be enforced.
+        date_formats: dict[str,str | list[str]] | None
+            a dictionary containing format: column(s). used to convert strings that don't follow the typical %Y-%m-%d format. A simple example: `{"%Y/%m/%d": "time_value"}`, or `{"%Y/%m/%d": ["time_value", "version"]}`. Because it will convert sub-strings, it will also convert date-times to dates.
+        datetime_time: dict[str,str | list[str]] | None
+            like `date_formats`, but returns `datetime`s instead; since that function is more complicated, there are also extra kwargs that will pass through this function.
+        **kwargs:
+            any extra arguments are passed on to Polar's `to_datetime` to convert complicated format questions.
 
         Returns
         -------
@@ -72,6 +84,23 @@ class S3HookDelphi(S3Hook):
             raise ValueError(f"Unsupported file type: {key}")
 
         self.logger().info(f"Successfully loaded data to Polars from S3: {key} in bucket {bucket}")
+
+        # Dates are the devil
+        if date_formats is not None:
+            for format_key, columns in date_formats.items():
+                # convert the columns listed to the specified format
+                df = df.with_columns(
+                    pl.col(columns).str.to_date(format_key, exact=False),
+                )
+                # TODO: the docs for to_date recommend against `exact=False`. If we need to improve performance of this function overall, this is a place to look
+
+        if datetime_formats is not None:
+            for format_key in datetime_formats:
+                # convert the columns listed to the specified format
+                df = df.with_columns(
+                    pl.col(datetime_formats[format_key]).str.to_datetime(format_key, **kwargs),
+                )
+
         # Enforce the schema and order of columns.
         if schema_types:
             df = df.cast(sql_to_polars_schema(schema_types)).select(schema_types.keys())

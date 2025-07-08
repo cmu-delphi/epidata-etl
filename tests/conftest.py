@@ -280,6 +280,21 @@ def wrong_order_csv_data():
 
 
 @pytest.fixture
+def date_schema_types():
+    """Sample date schema for testing. See csv_screwy_dates."""
+    return {"normal": "date", "slashes":"date", "slashes_extra":"date","datetime_treat_as_date":"date","datetime_treat_as":"timestamp"}
+
+@pytest.fixture
+def csv_screwy_dates():
+    """CSV data with dates and datetimes, each row being the same."""
+    return """normal,slashes,slashes_extra,datetime_treat_as_date,datetime_treat_as
+2025-05-01,2025/05/01,2025/05/01,2025-05-01T00:00:00.000,2025-05-01T00:00:00.000
+2008-02-29,2008/02/29,2008/02/29,2008-02-29T00:00:00.000,2008-02-29T00:00:00.000
+2007-02-28,2007/02/28,2007/02/28,2007-02-28T00:00:00.000,2007-02-28T00:00:00.000"""
+
+
+
+@pytest.fixture
 def sample_json_data():
     """JSON data for testing"""
     return [

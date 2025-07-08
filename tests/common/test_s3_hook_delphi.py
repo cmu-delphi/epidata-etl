@@ -89,6 +89,26 @@ def test_s3_hook_delphi_read_csv_to_polars_wrong_order(wrong_order_csv_data, sch
 
     assert df.equals(expected)
 
+def test_s3_hook_delphi_read_csv_to_polars(csv_screwy_dates, date_schema_types):
+    """Test that the S3HookDelphi class can read a CSV file to a Polars DataFrame."""
+    s3_key = "test/data.csv"
+
+    # Create expected DataFrame
+    rawish_csv = pl.read_csv(io.StringIO(csv_screwy_dates))
+    expected = rawish_csv.with_columns(
+        pl.col("normal").str.to_date(),
+        pl.col("slashes").str.to_date(format ="%Y/%m/%d"),
+        pl.col("slashes_extra").str.to_date(format ="%Y/%m/%d"),
+        pl.col("datetime_treat_as_date").str.to_date(format ="%Y-%m-%d", exact=False),
+        pl.col("datetime_treat_as").str.to_datetime(),
+    )
+
+    with mock.patch("polars.read_csv", return_value=rawish_csv):
+        s3_hook = S3HookDelphi(aws_conn_id="aws_default")
+        df = s3_hook.read_file_to_polars(s3_key, schema_types=date_schema_types, date_formats={"%Y/%m/%d":["slashes", "slashes_extra"], "%Y-%m-%d":"datetime_treat_as_date", "%Y-%m-%dT%H:%M:%S.%f": "datetime_treat_as"})
+
+    assert df.equals(expected)
+
 def test_s3_hook_delphi_read_parquet_to_polars(sample_parquet_data, schema_types):
     """Test that the S3HookDelphi class can read a Parquet file to a Polars DataFrame."""
     s3_key = "test/data.parquet"

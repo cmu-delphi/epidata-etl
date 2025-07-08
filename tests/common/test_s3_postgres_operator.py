@@ -26,9 +26,11 @@ class TestS3ToPostgresOperator:
             mock_s3_hook_delphi.assert_called_once()
             mock_s3_hook_delphi.assert_called_with(aws_conn_id="aws_default")
             mock_s3_hook_delphi.return_value.read_file_to_polars.assert_called_once_with(
-                "test/data.csv",
-                None, # bucket
-                sample_schema_types,
+                key="test/data.csv",
+                bucket=None,
+                schema_types=sample_schema_types,
+                date_formats=None,
+                datetime_formats=None,
             )
             mock_pg_hook_delphi.assert_called_once()
             mock_pg_hook_delphi.assert_called_with(postgres_conn_id="postgres_default", default_args= {}, task_id = "test_s3_to_postgres_operator")
