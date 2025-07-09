@@ -19,8 +19,11 @@ load_dotenv()
 AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
 BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
 DAG_ID = "quartz"
-
-params = get_dag_params(f"delphi_{DAG_ID}")
+DEFAULT_PARAMS = {
+    "schedule": "0 19 * * 5",
+    "start_date": "2025-01-01",
+}
+params = get_dag_params(f"delphi_{DAG_ID}", DEFAULT_PARAMS)
 
 
 @dag(
