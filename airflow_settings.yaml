@@ -120,7 +120,7 @@ airflow:
     - variable_name: delphi_population
       variable_value: >
         {
-          "schedule_interval": null,
+          "schedule": null,
           "start_date": "2020-02-01"
         }
     - variable_name: delphi_quartz
@@ -129,6 +129,7 @@ airflow:
           "quartz_stash_bucket_name": "localdev",
           "schedule": null,
           "start_date": "2020-02-01"
+        }
     - variable_name: delphi_geomap
       variable_value: >
         {
