@@ -20,6 +20,10 @@ load_dotenv()
 AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
 BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
 DAG_ID = "quartz"
+# Priority order for params:
+# 1. Airflow Variables (if exists)
+# 2. DAG-specific modifications to DEFAULT_PARAMS
+# 3. DEFAULT_PARAMS
 DEFAULT_PARAMS |= {"quartz_stash_bucket_name": "localdev"}
 params = get_dag_params(f"delphi_{DAG_ID}", DEFAULT_PARAMS)
 

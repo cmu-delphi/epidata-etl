@@ -22,6 +22,10 @@ load_dotenv()
 AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
 BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
 DAG_ID = "nwss_wastewater"
+# Priority order for params:
+# 1. Airflow Variables (if exists)
+# 2. DAG-specific modifications to DEFAULT_PARAMS
+# 3. DEFAULT_PARAMS
 DEFAULT_PARAMS |= {"dataset_id": {"concentration": "g653-rqe2", "metric": "2ew6-ywp6"}}
 params = get_dag_params("delphi_nwss_wastewater", DEFAULT_PARAMS)
 

@@ -42,6 +42,10 @@ from common.utils.helper_functions import get_dag_params
 from delphi_geomap.constants import GeoCrosswalkConstants
 
 DAG_CONSTANTS = GeoCrosswalkConstants()
+# Priority order for params:
+# 1. Airflow Variables (if exists)
+# 2. DAG-specific modifications to DEFAULT_PARAMS
+# 3. DEFAULT_PARAMS
 DEFAULT_PARAMS |= {"db_schema_name": "geomap", "s3_prefix": "geomap"}
 params = get_dag_params("delphi_geomap", DEFAULT_PARAMS)
 

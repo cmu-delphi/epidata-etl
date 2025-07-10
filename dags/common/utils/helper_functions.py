@@ -1,7 +1,5 @@
 """module for commonly used functions"""
 
-import gzip
-import json
 import pendulum
 from airflow.models import Variable
 from airflow.providers.amazon.aws.hooks.s3 import S3Hook
