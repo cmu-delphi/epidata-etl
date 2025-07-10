@@ -45,7 +45,7 @@ class S3ToPostgresOperator(BaseOperator):
         append to it.
     """
 
-    template_fields: Sequence[str] = ("key", "postgres_table_name")
+    template_fields: Sequence[str] = ("s3_key", "postgres_table_name")
 
     def __init__(
         self,
