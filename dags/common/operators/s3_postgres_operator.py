@@ -49,12 +49,12 @@ class S3ToPostgresOperator(BaseOperator):
 
     def __init__(
         self,
-        key: str,
+        s3_key: str,
         aws_conn_id: str,
         postgres_table_name: str,
         postgres_conn_id: str,
         schema_types: dict[str, str],
-        bucket: str | None = None,
+        s3_bucket: str | None = None,
         date_formats: dict[str, str | list[str]] | None = None,
         datetime_formats: dict[str, str | list[str]] | None = None,
         datetime_kwargs: dict = {},
@@ -71,7 +71,7 @@ class S3ToPostgresOperator(BaseOperator):
         pg_argspec = getfullargspec(PostgresHookDelphi)[1]
         s3_kwargs = {item: kwargs[item] for item in kwargs if item in pg_argspec}
         self.pg_hook_delphi = PostgresHookDelphi(postgres_conn_id=postgres_conn_id, **kwargs)
-        self.key = key
+        self.s3_key = s3_key
         self.aws_conn_id = aws_conn_id
         self.postgres_table_name = postgres_table_name
         self.postgres_conn_id = postgres_conn_id
@@ -80,12 +80,12 @@ class S3ToPostgresOperator(BaseOperator):
         self.datetime_formats = datetime_formats
         self.datetime_kwargs = datetime_kwargs
         self.mode = mode
-        self.bucket = bucket
+        self.s3_bucket = s3_bucket
 
     def execute(self, context):  # Airflow requires `context` # noqa: ARG002
         df = self.s3_hook_delphi.read_file_to_polars(
-            key=self.key,
-            bucket=self.bucket,
+            key=self.s3_key,
+            bucket=self.s3_bucket,
             schema_types=self.schema_types,
             date_formats=self.date_formats,
             datetime_formats=self.datetime_formats,

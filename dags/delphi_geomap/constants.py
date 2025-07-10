@@ -15,7 +15,7 @@ class GeoCrosswalkConstants:
     AIRFLOW_HOME: str = os.environ["AIRFLOW_HOME"]
     BASE_SQL_PATH: str = f"{AIRFLOW_HOME}/include/sql"
     SQL_DIR: str = f"{BASE_SQL_PATH}/geo_crosswalk_manager"
-    DAG_ID: str = "geo_crosswalk_manager"
+    DAG_ID: str = "geomap"
 
     # Use default factory
     RAW_LOAD_SCHEMA_DB: dict[str, str] = field(default_factory=dict)

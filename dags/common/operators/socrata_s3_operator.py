@@ -1,9 +1,8 @@
 """operator for pulling socrata data and stashing into s3"""
 
 import re
-from pathlib import Path
 from collections.abc import Sequence
-from datetime import datetime
+from pathlib import Path
 
 from airflow.models import BaseOperator
 

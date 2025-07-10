@@ -1,6 +1,5 @@
 import json
 import time
-from datetime import datetime
 from unittest import mock
 from unittest.mock import patch
 

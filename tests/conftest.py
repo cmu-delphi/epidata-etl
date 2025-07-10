@@ -15,14 +15,14 @@ PROJ_DIR = Path(__file__).resolve().parent.parent
 TEST_ROOT_DIR = Path(__file__).resolve().parent
 # List all DAGs to test.
 DAG_IDS = [
-    # "geomap",
-    # "nhsn",
-    # "nndss",
+    "geomap",
+    "nhsn",
+    "nndss",
     "nssp",
     "nwss_wastewater",
-    # "pipeline_init",
-    # "population",
-    # "quartz",
+    "pipeline_init",
+    "population",
+    "quartz",
 ]
 INDICATOR_DAGS = [id for id in DAG_IDS if "init" not in id]
 SOCRATA_DATA_FILEPATH = list(Path(f"{TEST_ROOT_DIR}/data/sample/socrata").glob("*page.json"))

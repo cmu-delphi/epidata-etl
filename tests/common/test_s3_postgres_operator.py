@@ -16,7 +16,7 @@ class TestS3ToPostgresOperator:
              mock.patch("dags.common.operators.s3_postgres_operator.PostgresHookDelphi") as mock_pg_hook_delphi:
             operator = S3ToPostgresOperator(
                 task_id="test_s3_to_postgres_operator",
-                key="test/data.csv",
+                s3_key="test/data.csv",
                 aws_conn_id="aws_default",
                 postgres_table_name="test_table",
                 schema_types=sample_schema_types,
@@ -30,7 +30,7 @@ class TestS3ToPostgresOperator:
                 bucket=None,
                 schema_types=sample_schema_types,
                 date_formats=None,
-                datetime_formats=None,
+                datetime_formats=None
             )
             mock_pg_hook_delphi.assert_called_once()
             mock_pg_hook_delphi.assert_called_with(postgres_conn_id="postgres_default", default_args= {}, task_id = "test_s3_to_postgres_operator")

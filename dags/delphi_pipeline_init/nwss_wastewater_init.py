@@ -7,19 +7,13 @@ from airflow.decorators import dag
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from dotenv import load_dotenv
 
+from common.utils.constants import DEFAULT_PARAMS
 from common.utils.helper_functions import get_dag_params
 
 load_dotenv()
 
 AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
 sql_path = f"{AIRFLOW_HOME}/include/sql/nwss_wastewater/"
-
-# Default parameters for when Variable doesn't exist.
-# Chosen arbitrarily.
-DEFAULT_PARAMS = {
-    "start_date": "2020-02-01",
-}
-
 ALL_SOCRATA_COLUMNS = []
 params = get_dag_params("delphi_nwss_wastewater", DEFAULT_PARAMS)
 

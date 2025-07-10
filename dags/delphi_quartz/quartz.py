@@ -11,6 +11,7 @@ from dotenv import load_dotenv
 
 from common.notifiers.slack_notifier import SlackNotifier
 from common.operators.s3_postgres_operator import S3ToPostgresOperator
+from common.utils.constants import DEFAULT_PARAMS
 from common.utils.helper_functions import get_dag_params
 from delphi_quartz.utils.constants import ALL_SOURCE_COLUMNS
 
@@ -19,10 +20,7 @@ load_dotenv()
 AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
 BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
 DAG_ID = "quartz"
-DEFAULT_PARAMS = {
-    "schedule": "0 19 * * 5",
-    "start_date": "2025-01-01",
-}
+DEFAULT_PARAMS |= {"quartz_stash_bucket_name": "localdev"}
 params = get_dag_params(f"delphi_{DAG_ID}", DEFAULT_PARAMS)
 
 
@@ -69,8 +67,8 @@ def quartz():
 
     pull_data_from_file = S3ToPostgresOperator(
         task_id=f"pull_{DAG_ID}_from_file",
-        key=s3_key,
-        bucket=params["quartz_stash_bucket_name"],
+        s3_key=s3_key,
+        s3_bucket=params["quartz_stash_bucket_name"],
         aws_conn_id="quartz_stash",
         postgres_table_name=f"{DAG_ID}.pull_data_{'{{ ds_nodash }}'}",
         postgres_conn_id="postgres_default",

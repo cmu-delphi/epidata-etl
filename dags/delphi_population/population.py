@@ -9,6 +9,7 @@ from airflow.operators.python import BranchPythonOperator
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from dotenv import load_dotenv
 
+from common.utils.constants import DEFAULT_PARAMS
 from dags.common.notifiers.slack_notifier import SlackNotifier
 from dags.common.operators.census_operator import CensusOperator
 from dags.common.utils.helper_functions import determine_pull_source, get_dag_params
@@ -25,20 +26,9 @@ load_dotenv()
 
 AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
 BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
-
 # tuples of dataset+geo+year that aren't present in the census; these are by names in the table, not the API
 MISSING = [("population", "zip", 2010), ("population", "zip", 2009)]
 DAG_ID = "population"
-
-DEFAULT_PARAMS = {
-    "schedule": "0 8 * * *",  # Daily at 8 AM
-    "start_date": "2020-01-01",
-    "db_conn_id": "postgres_default",
-    "db_schema_name": "geomap",
-    "aws_conn_id": "aws_default",
-    "s3_bucket": "localdev",
-    "s3_prefix": "delphi_geomap",
-}
 params = get_dag_params(f"delphi_{DAG_ID}", DEFAULT_PARAMS)
 
 

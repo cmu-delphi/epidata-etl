@@ -37,29 +37,20 @@ from airflow.providers.postgres.hooks.postgres import PostgresHook
 
 from common.notifiers.slack_notifier import SlackNotifier
 from common.operators.s3_postgres_operator import S3ToPostgresOperator
+from common.utils.constants import DEFAULT_PARAMS
 from common.utils.helper_functions import get_dag_params
 from delphi_geomap.constants import GeoCrosswalkConstants
 
 DAG_CONSTANTS = GeoCrosswalkConstants()
-
-# Default parameters for when Variable doesn't exist
-DEFAULT_PARAMS = {
-    "schedule_interval": "0 8 * * *",  # Daily at 8 AM
-    "start_date": "2020-01-01",
-    "db_conn_id": "postgres_default",
-    "db_schema_name": "geomap",
-    "aws_conn_id": "aws_default",
-    "s3_bucket": "localdev",
-    "s3_prefix": "delphi_geomap",
-}
-params = get_dag_params(DAG_CONSTANTS.DAG_ID, DEFAULT_PARAMS)
+DEFAULT_PARAMS |= {"db_schema_name": "geomap", "s3_prefix": "geomap"}
+params = get_dag_params("delphi_geomap", DEFAULT_PARAMS)
 
 
 @dag(
     dag_id=DAG_CONSTANTS.DAG_ID,
-    schedule_interval=params["schedule_interval"],
+    schedule=params["schedule"],
     start_date=datetime.strptime(params["start_date"], "%Y-%m-%d"),
-    catchup=False,
+    catchup=params["catchup"],
     tags=["geo", "crosswalk", "data-management"],
     dagrun_timeout=timedelta(minutes=120),
     on_success_callback=SlackNotifier("on_success_callback"),

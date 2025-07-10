@@ -13,7 +13,7 @@ from dotenv import load_dotenv
 from common.notifiers.slack_notifier import SlackNotifier
 from common.utils.data_loading import parse_json_gz_file
 from common.utils.helper_functions import determine_pull_source, get_dag_params
-
+from common.utils.constants import DEFAULT_PARAMS
 
 load_dotenv()
 
@@ -24,10 +24,6 @@ ALL_SOURCE_COLUMNS = []
 
 
 # Default parameters for when Variable doesn't exist (such as in testing).
-DEFAULT_PARAMS = {
-    "geos": ["nation", "state", "hhs", "hrr", "msa", "county"],
-    "schedule": "0 19 * * 5", # subject to change
-}
 # Airflow Variables can change the behavior of a DAG on the fly, e.g.
 # changing the schedule, backfill mode, or subsetting geo resolution.
 params = get_dag_params(f"delphi_{DAG_ID}", DEFAULT_PARAMS)

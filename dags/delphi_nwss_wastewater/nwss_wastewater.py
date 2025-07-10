@@ -12,6 +12,7 @@ from dotenv import load_dotenv
 
 from common.notifiers.slack_notifier import SlackNotifier
 from common.operators.socrata_s3_operator import SocrataToS3Operator
+from common.utils.constants import DEFAULT_PARAMS
 from common.utils.data_loading import parse_json_gz_file
 from common.utils.helper_functions import check_updates_socrata, determine_pull_source, get_dag_params
 from delphi_nwss_wastewater.utils.constants import CONCENTRATION_ALL_SOCRATA_COLUMNS, METRIC_ALL_SOCRATA_COLUMNS
@@ -20,18 +21,8 @@ load_dotenv()
 
 AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
 BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
-
-# Default parameters for when Variable doesn't exist.
-# Chosen arbitrarily.
-DEFAULT_PARAMS = {
-    "geos": ["nation", "state", "hhs", "hrr", "msa", "county"],
-    "export_path": "/opt/airflow/stash/receiving",
-    "schedule": "0 19 * * 5",
-    "start_date": "2020-02-01",
-    "dataset_id": {"concentration": "f4he-ku4r", "metric": "2ew6-ywp6"},
-}
-
 DAG_ID = "nwss_wastewater"
+DEFAULT_PARAMS |= {"dataset_id": {"concentration": "g653-rqe2", "metric": "2ew6-ywp6"}}
 params = get_dag_params("delphi_nwss_wastewater", DEFAULT_PARAMS)
 
 

@@ -2,6 +2,7 @@
 
 import os
 from datetime import datetime, timedelta
+from pathlib import Path
 
 from airflow.decorators import dag
 from airflow.operators.python import BranchPythonOperator
@@ -13,6 +14,7 @@ from dotenv import load_dotenv
 from common.notifiers.slack_notifier import SlackNotifier
 from common.operators.export_operator import ExportOperator
 from common.operators.socrata_s3_operator import SocrataToS3Operator
+from common.utils.constants import DEFAULT_PARAMS
 from common.utils.data_loading import parse_json_gz_file
 from common.utils.helper_functions import check_updates_socrata, determine_pull_source, get_dag_params
 from delphi_nssp.utils.constants import ALL_SOCRATA_COLUMNS, SIGNALS_MAP
@@ -21,21 +23,8 @@ from delphi_nssp.utils.nssp_geomap_operator import NSSPGeoMapOperator
 load_dotenv()
 
 AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
-BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
-
+BASE_SQL_PATH = Path(AIRFLOW_HOME) / "include" / "sql"
 DAG_ID = "nssp"
-
-# Default parameters for when Variable doesn't exist.
-# Chosen arbitrarily.
-DEFAULT_PARAMS = {
-    "schedule": "0 19 * * 5",
-    "start_date": "2020-02-01",
-    "dataset_id": "placeholder_dataset_id",
-    "geos": ["nation", "state", "hhs", "hrr", "msa", "county"],
-    "columns_to_keep": [],
-    "export_path": "/opt/airflow/stash/receiving",
-    "signals": {},
-}
 params = get_dag_params("delphi_nssp", DEFAULT_PARAMS)
 
 

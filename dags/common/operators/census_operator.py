@@ -12,7 +12,7 @@ from dags.common.utils.data_loading import compress_json
 
 
 class CensusOperator(BaseOperator):
-    template_fields: Sequence[str] = "s3_key"
+    template_fields: Sequence[str] = ("s3_key",)
 
     @apply_defaults
     def __init__(
@@ -23,6 +23,7 @@ class CensusOperator(BaseOperator):
         dataset_ids,
         geo_level,
         year,
+        s3_bucket: str | None = None,
         geo_limit="*",
         *args,
         **kwargs,
@@ -35,11 +36,12 @@ class CensusOperator(BaseOperator):
         self.geo_level = geo_level
         self.geo_limit = geo_limit
         self.year = year
+        self.s3_bucket = s3_bucket
 
     def save_data(self, data):
         compressed_bytes_data = compress_json(data)
 
-        s3_bucket = os.getenv("AWS_S3_BUCKET")
+        s3_bucket = self.s3_bucket or os.getenv("AWS_S3_BUCKET")
         if not s3_bucket:
             msg = "AWS_S3_BUCKET environment variable is not set"
             self.log.error(msg)
