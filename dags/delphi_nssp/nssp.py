@@ -70,7 +70,7 @@ def nssp():
             op_kwargs={
                 "source": DAG_ID,
                 "bucket": os.getenv("AWS_S3_BUCKET"),
-                "key_prefix": f"{DAG_ID}/pull_data",
+                "key_prefix": f"{DAG_ID}/pull_data_{'{{ ds_nodash }}'}",
                 "pull_old_task_id": f"pull_{DAG_ID}.no_op",
                 "pull_fresh_task_id": f"pull_{DAG_ID}.from_api",
             },

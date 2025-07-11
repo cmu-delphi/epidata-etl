@@ -73,7 +73,7 @@ def convert_geocorr_to_parquet():
         schema_overrides=schema_overrides,
     ).select("state_code", "state_name")
     hhs_codes = pl.read_csv(
-        Path("dags/common/utils/data") / str(2020) / "state_codes_hhs_table.csv",
+        Path("dags/common/utils/data") / str(2020) / "state_code_hhs_table.csv",
         schema_overrides=schema_overrides,
     )
     df = (
