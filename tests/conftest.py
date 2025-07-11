@@ -16,7 +16,8 @@ TEST_ROOT_DIR = Path(__file__).resolve().parent
 # List all DAGs to test.
 DAG_IDS = [
     "geomap",
-    "nhsn",
+    "nhsn_prelim",
+    "nhsn_regular",
     "nndss",
     "nssp",
     "nwss_wastewater",

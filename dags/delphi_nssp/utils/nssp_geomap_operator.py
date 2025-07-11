@@ -39,7 +39,7 @@ class NSSPGeoMapOperator(BaseOperator):
         self.ddl_sql = ddl_sql
         self.params = params
 
-    def execute(self, context):  # noqa: ARG002
+    def execute(self, context):  # Airflow requires `context` # noqa: ARG002
         pg_hook = PostgresHook(postgres_conn_id=self.conn_id)
         filter_sql = self.build_filter_query(context)
         results = pg_hook.get_records(filter_sql)
