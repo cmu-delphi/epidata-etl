@@ -15,6 +15,14 @@ class NHSNConstants:
     RAW_SOURCE_SCHEMA_DB: dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self):
+        self.SIGNALS_RENAME_MAP_REGULAR = {
+            "totalconfc19newadm": "confirmed_admissions_covid_ew_regular",
+            "totalconfflunewadm": "confirmed_admissions_flu_ew_regular",
+        }
+        self.SIGNALS_RENAME_MAP_PRELIM = {
+            "totalconfc19newadm": "confirmed_admissions_covid_ew_prelim",
+            "totalconfflunewadm": "confirmed_admissions_flu_ew_prelim",
+        }
         self.NUMERIC_COLUMNS = [
             "numinptbeds",
             "numinptbedsadult",
@@ -205,14 +213,6 @@ class NHSNConstants:
             "numconfrsvnewadmadult65to74per100k",
             "numconfrsvnewadmadult75plusper100k",
         ]
-        self.SIGNALS_RENAME_MAP_REGULAR = {
-            "totalconfc19newadm": "confirmed_admissions_covid_ew_regular",
-            "totalconfflunewadm": "confirmed_admissions_flu_ew_regular",
-        }
-        self.SIGNALS_RENAME_MAP_PRELIM = {
-            "totalconfc19newadm": "confirmed_admissions_covid_ew_prelim",
-            "totalconfflunewadm": "confirmed_admissions_flu_ew_prelim",
-        }
         self.RAW_SOURCE_SCHEMA_DB = {
             "weekendingdate": "timestamp",
             "jurisdiction": "text",

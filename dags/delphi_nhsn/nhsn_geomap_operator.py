@@ -78,6 +78,7 @@ class NHSNGeoMapOperator(BaseOperator):
         # Rename columns to match geomap convention
         df.rename(columns={"geo_id": "state_id"}, inplace=True)
 
+        # Direct state -> HHS is not implemented in geomap, so we do it manually.
         if self.to_geo_res == "hhs":
             df = geo_mapper.add_geocode(df, "state_id", "state_code", from_col="state_id", new_col="state_code")
             df_new = geo_mapper.replace_geocode(

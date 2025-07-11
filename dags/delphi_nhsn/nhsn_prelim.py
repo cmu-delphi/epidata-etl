@@ -1,4 +1,11 @@
-"""NHSN Prelim DAG."""
+"""NHSN Prelim DAG.
+
+This is basically identical to nhsn_regular, but with a different DATASET_ID,
+database schema, and s3 prefix.
+
+TODO: Figure out if it looks better to have a single DAG with a conditional
+branching operator, or to have two separate DAGs.
+"""
 
 import os
 from datetime import datetime, timedelta
