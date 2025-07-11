@@ -51,7 +51,7 @@ class CensusOperator(BaseOperator):
         s3_hook.load_bytes(compressed_bytes_data, self.s3_key, bucket_name=s3_bucket, replace=True)
         self.log.info("Successfully saved raw data to S3")
 
-    def execute(self, context):  # noqa: ARG002
+    def execute(self, context):  # Airflow requires `context` # noqa: ARG002
         # Pull data from Census API into list of (year,data) tuples,
         # each dict is a row, each key - value pair is column name - value
         hook = CensusHook(conn_id=self.census_conn_id)

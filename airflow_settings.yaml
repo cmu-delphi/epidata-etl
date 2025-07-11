@@ -127,7 +127,7 @@ airflow:
           "aws_conn_id": "aws_default",
           "s3_bucket": "localdev",
           "s3_prefix": "geomap",
-          "geos": ["state_abbr", "hhs", "hrr", "nation"],
+          "geos": ["state_abbr", "hhs", "hrr", "nation"]
         }
     - variable_name: delphi_quartz
       variable_value: >
@@ -140,9 +140,37 @@ airflow:
       variable_value: >
         {
           "schedule": null,
+          "start_date": "2020-02-01",
           "aws_conn_id": "aws_default",
           "s3_bucket": "localdev",
-          "s3_prefix": "geomap"
+          "s3_prefix": "geomap",
           "db_conn_id": "postgres_default",
           "db_schema_name": "geomap",
+          "catchup": false
+        }
+    - variable_name: delphi_nhsn_regular
+      variable_value: >
+        {
+          "schedule": null,
+          "start_date": "2020-02-01",
+          "aws_conn_id": "aws_default",
+          "s3_bucket": "localdev",
+          "s3_prefix": "nhsn_regular",
+          "db_conn_id": "postgres_default",
+          "db_schema_name": "nhsn_regular",
+          "geos": ["state_abbr", "hhs", "nation"],
+          "catchup": false
+        }
+    - variable_name: delphi_nhsn_prelim
+      variable_value: >
+        {
+          "schedule": null,
+          "start_date": "2020-02-01",
+          "aws_conn_id": "aws_default",
+          "s3_bucket": "localdev",
+          "s3_prefix": "nhsn_prelim",
+          "db_conn_id": "postgres_default",
+          "db_schema_name": "nhsn_prelim",
+          "geos": ["state_abbr", "hhs", "nation"],
+          "catchup": false
         }

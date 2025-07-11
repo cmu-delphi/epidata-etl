@@ -172,7 +172,7 @@ polars_to_sql_type_dict = {
 DEFAULT_PARAMS = {
     "schedule": "0 19 * * 5",
     "start_date": "2020-02-01",
-    "geos": ["state_abbr", "hhs", "hrr", "nation"],
+    "geos": ["state_abbr", "hhs", "nation"],
     "s3_bucket": "localdev",
     "db_conn_id": "postgres_default",
     "aws_conn_id": "aws_default",

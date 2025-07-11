@@ -1,6 +1,10 @@
 """module for commonly used functions"""
 
+import json
+import sqlite3
+
 import pendulum
+import psycopg2
 from airflow.models import Variable
 from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 
@@ -77,7 +81,15 @@ def get_dag_params(variable_key: str, default_params: dict = None) -> dict:
 
     try:
         return Variable.get(variable_key, deserialize_json=True, default_var=default_params)
-    except Exception as e:
-        print(f"Warning: Could not retrieve Variable '{variable_key}': {e}")
+    # Catch database errors: psycopg (Postgres) and sqlite3 (Airflow default)
+    except (psycopg2.OperationalError, sqlite3.OperationalError) as e:
+        # Database error, just use default params
+        print(f"Warning: Could not connect to database for Variable '{variable_key}': {e}")
         print(f"Using default parameters: {default_params}")
         return default_params
+    except json.JSONDecodeError:
+        # JSON is invalid
+        raise ValueError(f"Variable '{variable_key}' is not a valid JSON object")
+    # Error on the rest
+    except Exception as e:
+        raise ValueError(f"Error retrieving Variable '{variable_key}': {e}")
