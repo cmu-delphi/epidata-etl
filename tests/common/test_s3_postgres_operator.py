@@ -30,7 +30,7 @@ class TestS3ToPostgresOperator:
                 bucket=None,
                 schema_types=sample_schema_types,
                 date_formats=None,
-                datetime_formats=None
+                datetime_formats=None,
             )
             mock_pg_hook_delphi.assert_called_once()
             mock_pg_hook_delphi.assert_called_with(postgres_conn_id="postgres_default", default_args= {}, task_id = "test_s3_to_postgres_operator")

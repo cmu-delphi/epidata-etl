@@ -52,6 +52,7 @@ def consolidate_crosswalks(year: int):
         "zip",
         "state_abbr",
         "state_num",
+        "state_name",
         # Metropolitan areas
         "cbsa",
         "cbsa_type",
@@ -106,6 +107,7 @@ def consolidate_crosswalks(year: int):
             zip_name=pl.lit(""),
             hsa_name=pl.lit(""),
             hrr_name=pl.lit(""),
+            nation=pl.lit("us"),
         )
         .join(fips_state_crosswalk, on="fips", how="left")
         .rename(col_renames)

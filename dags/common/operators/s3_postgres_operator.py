@@ -22,7 +22,7 @@ class S3ToPostgresOperator(BaseOperator):
 
     Parameters
     ----------
-    key: str
+    s3_key: str
         The key of the file in S3. Assumes the bucket is specified in the Airflow
         connection.
     aws_conn_id: str
@@ -32,7 +32,7 @@ class S3ToPostgresOperator(BaseOperator):
         in the format "schema.table".
     postgres_conn_id: str
         The Airflow connection ID for the Postgres database.
-    bucket: str | None
+    s3_bucket: str | None
         The name of the S3 bucket. If not provided, the bucket will be inferred
         from the Airflow connection.
     schema_types: dict[str, str]

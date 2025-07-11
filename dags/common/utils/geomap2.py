@@ -8,15 +8,17 @@ TODO:
 
 from datetime import datetime, timezone
 
+import polars as pl
+from airflow.providers.common.sql.hooks.sql import DbApiHook
 from airflow.providers.postgres.hooks.postgres import PostgresHook
 
 
 class CrosswalkManager:
-    def __init__(self, pg_hook: PostgresHook, schema_name: str):
+    def __init__(self, pg_hook: DbApiHook, schema_name: str):
         self.pg_hook = pg_hook
         self.schema_name = schema_name
 
-    def get_version_for_date(self, date: datetime) -> str:
+    def get_version_id_for_date(self, date: datetime) -> str | None:
         """Get the version for backfill/historical data"""
         version = self.pg_hook.get_records(f"""
             SELECT version_id
@@ -27,25 +29,26 @@ class CrosswalkManager:
         """)
         return version[0][0] if version else None
 
-    def get_version_by_id(self, id: int) -> str:
+    def get_version_date_by_id(self, id: int) -> str | None:
         """Get the version for a given id"""
         version = self.pg_hook.get_records(f"""
-            SELECT version_id FROM {self.schema_name}.crosswalk_versions WHERE version_id = '{id}';
+            SELECT created_timestamp FROM {self.schema_name}.crosswalk_versions WHERE version_id = '{id}';
         """)
-        return version[0][0]
+        return version[0][0] if version else None
 
     def get_latest_version(self, tzinfo: timezone = timezone.utc):
         """For when you actually want latest"""
-        return self.get_version_for_date(datetime.now(tzinfo))
+        return self.get_version_id_for_date(datetime.now(tzinfo))
 
-    def get_crosswalk_data(self, timestamp: datetime):
+    def get_crosswalk_data(self, timestamp: datetime) -> pl.DataFrame:
         """The actual data retrieval"""
         max_timestamp = self.pg_hook.get_records(
             f"""SELECT MAX(created_timestamp) FROM {self.schema_name}.crosswalk_versions WHERE created_timestamp <= '{timestamp}';"""
         )[0][0]
-        most_recent_table = self.pg_hook.get_records(
-            f"""SELECT table_name FROM {self.schema_name}.crosswalk_versions WHERE created_timestamp = '{max_timestamp}';"""
-        )[0][0]
+        most_recent_table = self.pg_hook.get_df(
+            f"""SELECT * FROM {self.schema_name}.crosswalk_versions WHERE created_timestamp = '{max_timestamp}';""",
+            df_type="polars",
+        )
         return most_recent_table
 
 
@@ -60,28 +63,22 @@ class GeoMapper2:
     def get_crosswalk_data(self):
         return self.crosswalk_manager.get_crosswalk_data(self.crosswalk_version)
 
-    def add_geocode_column(
+    def replace_geocode_weighted(
         self,
         from_table_name: str,
         to_table_name: str,
         from_code: str,
         to_code: str,
-        from_col: str,
-        to_col: str,
-        date_col: str,
+        non_mapped_cols: list[str],
+        geo_col: str,
+        data_cols: list[str],
+        to_cols: None | list[str] = None,
     ):
-        """Add a geocode column to a table."""
-        ...
-
-    def replace_geocode(
-        self,
-        from_table_name: str,
-        to_table_name: str,
-        from_code: str,
-        to_code: str,
-        from_col: str,
-        to_col: str,
-        date_col: str,
-    ):
-        """Replace a geocode in a table with a new geocode."""
+        """Replace a geocode in a table with a new geocode from the crosswalk table."""
+        if to_cols is None:
+            to_cols = data_cols
+        to_cols_str = ", ".join(to_cols)
+        data_cols_str = ", ".join(data_cols)
+        non_mapped_cols_str = ", ".join(non_mapped_cols)
+        self.pg_hook.run("map_unweighted.sql")
         ...

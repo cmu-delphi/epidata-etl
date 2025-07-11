@@ -1,18 +1,19 @@
 """module used to hold constants used by delphi_nssp."""
 
-from common.utils.constants import sql_to_pandas_type_dict
+from dags.common.utils.constants import sql_to_pandas_type_dict
 
 ALL_SOCRATA_COLUMNS = {
     "week_end": "date",
     "geography": "varchar(54)",
     "county": "varchar(54)",
+    "fips": "varchar(54)",
     "ed_trends_covid": "text",
     "ed_trends_influenza": "text",
     "ed_trends_rsv": "text",
     "hsa": "text",
     "hsa_counties": "text",
     "hsa_nci_id": "text",
-    "fips": "varchar(54)",
+    "county": "varchar(54)",
     "trend_source": "text",
     "buildnumber": "text",
     "percent_visits_combined": "float4",
@@ -24,6 +25,7 @@ ALL_SOCRATA_COLUMNS = {
     "percent_visits_smoothed_1": "float4",
     "percent_visits_smoothed_rsv": "float4",
 }
+NONGEO_KEYS = ["week_end"]
 
 ALL_SOCRATA_COLUMNS_PANDAS = {
     key: sql_to_pandas_type_dict["varchar"] if "varchar" in value else sql_to_pandas_type_dict[value]

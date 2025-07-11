@@ -307,11 +307,12 @@ Here are some guidelines on test data file use and storage.
 - If you have conflicts with the default Airflow ports, you can change them with
   [astro cli
   config](https://www.astronomer.io/docs/astro/cli/configure-cli/#set-global-configurations),
-  for example:
+  for example (this will modify the global config, which is stored in
+  `~/.astro/config.yaml`):
   ```sh
-  # For DB:
+  # For DB (default is 5432):
   astro config set -g postgres.port 5433 # (5432 -> 5433)
-  # For webserver:
+  # For webserver (default is 8080):
   astro config set -g webserver.port 8081 # (8080 -> 8081)
   ```
 - Helpful commands for debugging containers:

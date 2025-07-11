@@ -42,12 +42,14 @@ def convert_geocorr_to_parquet():
         "HSAName": pl.String(),
         "HRRName": pl.String(),
         "pop20": pl.Int64(),
+        "state_code": pl.String(),
     }
     rename_map = {
         # Geographic identifiers
         "county": "county",
         "zcta": "zip",
         "stab": "state_abbr",
+        "state_name": "state_name",
         "state": "state_num",
         # Metropolitan areas
         "cbsa20": "cbsa",
@@ -66,13 +68,24 @@ def convert_geocorr_to_parquet():
         "pop20": "population",
     }
     df = pl.read_csv(FILE_PATH / "geocorr2022_2514705059_clean.csv", schema_overrides=schema_overrides)
-    # TODO: Add HHS to GeoCorr.
-    df = (
-        df.with_columns(hhs=pl.lit(""), stab=pl.col("stab").str.to_lowercase())
-        .rename(rename_map)
-        .select(list(rename_map.values()))
-        .filter(pl.col("population").is_not_null())
+    state_codes = pl.read_csv(
+        Path("dags/common/utils/data") / str(2020) / "state_codes_table.csv",
+        schema_overrides=schema_overrides,
+    ).select("state_code", "state_name")
+    hhs_codes = pl.read_csv(
+        Path("dags/common/utils/data") / str(2020) / "state_codes_hhs_table.csv",
+        schema_overrides=schema_overrides,
     )
+    df = (
+        df.with_columns(stab=pl.col("stab").str.to_lowercase())
+        .rename(rename_map)
+        .filter(pl.col("population").is_not_null())
+        .join(state_codes, left_on="state_num", right_on="state_code")
+        .join(hhs_codes, left_on="state_num", right_on="state_code")
+        .with_columns(nation=pl.lit("us"))
+        .select(list(rename_map.values()))
+    )
+    df.write_csv("tmp_crosswalk.csv")
     df.write_parquet(FILE_PATH / f"geomapper_crosswalk_{datetime.now().strftime('%Y%m%d')}.parquet")
     print("Wrote Parquet file. Here are the first 5 rows:")
     print(df.head())
@@ -81,6 +94,7 @@ def convert_geocorr_to_parquet():
 
 def compare_geocorr_to_geomapper():
     df = pl.read_parquet(FILE_PATH / f"geomapper_crosswalk_{datetime.now().strftime('%Y%m%d')}.parquet")
+    df.select("hhs").unique()
     geocorr_df = df.group_by(["county", "zip"]).agg(population=pl.col("population").fill_null(0).sum())
     geocorr_df = geocorr_df.join(
         geocorr_df.group_by("zip").agg(agg_population=pl.col("population").fill_null(0).sum()), on="zip"

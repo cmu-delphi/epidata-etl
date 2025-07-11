@@ -28,6 +28,7 @@ class GeoCrosswalkConstants:
             "county": "text",
             "zip": "text",
             "state_abbr": "text",
+            "state_name": "text",
             "state_num": "text",
             # Metropolitan areas
             "cbsa": "text",

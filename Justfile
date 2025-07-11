@@ -120,9 +120,9 @@ load-minio-test-data:
     current_timestamp=$(date +"%Y_%m_%d_%H_%M")
     aws s3 cp tests/data/sample/quartz/fakequartzdata.csv s3://localdev/quartz-sars/${current_timestamp}/
     # Geomap-specific
-    aws s3 cp tests/data/full/geomap/geomapper_crosswalk_20190101.parquet s3://localdev/geomap/
-    aws s3 cp tests/data/full/geomap/geomapper_crosswalk_20200101.parquet s3://localdev/geomap/
-    aws s3 cp tests/data/full/geomap/geomapper_crosswalk_20250626.parquet s3://localdev/geomap/
+    for file in tests/data/full/geomap/*.parquet; do
+        aws s3 cp $file s3://localdev/geomap/
+    done
 
 # Clear existing bucket. Not always needed, but sometimes handy.
 clear-minio-test-data:

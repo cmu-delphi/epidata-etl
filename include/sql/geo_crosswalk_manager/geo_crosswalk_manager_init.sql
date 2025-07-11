@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS {{ params.schema_name }}.crosswalk_raw (
     county VARCHAR(200),
     zip VARCHAR(200),
     state_abbr VARCHAR(200),
+    state_name VARCHAR(200),
     state_num VARCHAR(200),
     -- Metropolitan areas
     cbsa VARCHAR(200),
@@ -49,6 +50,7 @@ CREATE TABLE IF NOT EXISTS {{ params.schema_name }}.crosswalk_data (
     county VARCHAR(200),
     zip VARCHAR(200),
     state_abbr VARCHAR(200),
+    state_name VARCHAR(200),
     state_num VARCHAR(200),
     -- Metropolitan areas
     cbsa VARCHAR(200),

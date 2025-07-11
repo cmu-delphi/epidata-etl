@@ -60,10 +60,10 @@ airflow:
           },
           "geos": [
               "nation",
-              "state",
+              "state_abbr",
               "hhs",
               "hrr",
-              "msa",
+              "cbsa",
               "county"
           ],
           "schedule": null
@@ -86,11 +86,12 @@ airflow:
           "dataset_id": "rdmq-nq56",
           "geos": [
             "nation",
-            "state",
+            "state_abbr",
             "hhs",
             "hrr",
-            "msa",
-            "county"
+            "cbsa",
+            "county",
+            "zip"
           ],
           "export_path": "/usr/local/airflow/stash/receiving",
           "schedule": null,

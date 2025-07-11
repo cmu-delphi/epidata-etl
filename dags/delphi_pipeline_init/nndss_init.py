@@ -22,7 +22,7 @@ params = get_dag_params("delphi_nndss", DEFAULT_PARAMS)
 @dag(
     dag_id="nndss_init",
     schedule=None,
-    # Note change the start date to first offical run?
+    # Note change the start date to first official run?
     start_date=datetime(2025, 6, 25),
     tags=["dev_env_init"],
     dagrun_timeout=timedelta(minutes=120),

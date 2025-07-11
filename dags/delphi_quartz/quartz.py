@@ -68,7 +68,6 @@ def quartz():
             )
 
     s3_key = get_s3_key()
-
     pull_data_from_file = S3ToPostgresOperator(
         task_id=f"pull_{DAG_ID}_from_file",
         s3_key=s3_key,

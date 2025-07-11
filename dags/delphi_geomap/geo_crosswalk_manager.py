@@ -209,10 +209,10 @@ def insert_data_into_crosswalk_tables_task(
             cur.execute(
                 f"""
                     INSERT INTO {db_schema_name}.crosswalk_data
-                        (version_id, county, zip, state_abbr, state_num, cbsa,
+                        (version_id, county, zip, state_abbr, state_name, state_num, cbsa,
                          cbsa_type, hrr, hsa, hhs, county_name, zip_name,
                          cbsa_name, hsa_name, hrr_name, population)
-                    SELECT {version_id}, county, zip, state_abbr, state_num, cbsa,
+                    SELECT {version_id}, county, zip, state_abbr, state_name, state_num, cbsa,
                            cbsa_type, hrr, hsa, hhs, county_name, zip_name,
                            cbsa_name, hsa_name, hrr_name, population
                       FROM {db_schema_name}.crosswalk_raw

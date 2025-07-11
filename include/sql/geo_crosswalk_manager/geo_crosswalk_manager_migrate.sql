@@ -12,7 +12,7 @@ DROP CONSTRAINT IF EXISTS crosswalk_data_unique;
 
 ALTER TABLE {{ params.schema_name }}.crosswalk_data
 ADD CONSTRAINT crosswalk_data_unique
-UNIQUE(version_id, zip, county, state_abbr, state_num, cbsa, cbsa_type, hrr, hsa, hhs, {{ params.new_column }});
+UNIQUE(version_id, zip, county, state_abbr, state_name, state_num, cbsa, cbsa_type, hrr, hsa, hhs, {{ params.new_column }});
 
 -- 3. Refresh materialized view to include new columns
 REFRESH MATERIALIZED VIEW {{ params.schema_name }}.crosswalk_latest;

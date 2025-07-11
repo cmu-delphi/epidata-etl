@@ -27,6 +27,6 @@ current_timestamp=$(date +"%Y_%m_%d_%H_%M")
 mc put /data/sample/quartz/fakequartzdata.csv minio/localdev/quartz-sars/${current_timestamp}/
 
 # Geomap-specific
-mc put /data/full/geomap/geomapper_crosswalk_20190101.parquet minio/localdev/geomap/
-mc put /data/full/geomap/geomapper_crosswalk_20200101.parquet minio/localdev/geomap/
-mc put /data/full/geomap/geomapper_crosswalk_20250626.parquet minio/localdev/geomap/
+for file in /data/full/geomap/*.parquet; do
+    mc cp $file minio/localdev/geomap/
+done

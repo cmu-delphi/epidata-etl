@@ -4,21 +4,21 @@ import os
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from airflow.decorators import dag
+from airflow.decorators import dag, task_group
+from airflow.operators.empty import EmptyOperator
 from airflow.operators.python import BranchPythonOperator
-from airflow.providers.amazon.aws.transfers.s3_to_sql import S3ToSqlOperator
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from airflow.sensors.python import PythonSensor
 from dotenv import load_dotenv
 
 from common.notifiers.slack_notifier import SlackNotifier
-from common.operators.export_operator import ExportOperator
+from common.operators.geo_mapper import GeomapOperator
+from common.operators.s3_postgres_operator import S3ToPostgresOperator
 from common.operators.socrata_s3_operator import SocrataToS3Operator
+from common.operators.sql import JinjaParamsSQLExecuteQueryOperator
 from common.utils.constants import DEFAULT_PARAMS
-from common.utils.data_loading import parse_json_gz_file
 from common.utils.helper_functions import check_updates_socrata, determine_pull_source, get_dag_params
-from delphi_nssp.utils.constants import ALL_SOCRATA_COLUMNS, SIGNALS_MAP
-from delphi_nssp.utils.nssp_geomap_operator import NSSPGeoMapOperator
+from delphi_nssp.utils.constants import ALL_SOCRATA_COLUMNS, NONGEO_KEYS, SIGNALS_MAP
 
 load_dotenv()
 
@@ -37,7 +37,7 @@ params = get_dag_params("delphi_nssp", DEFAULT_PARAMS)
     dagrun_timeout=timedelta(minutes=120),
     on_success_callback=SlackNotifier("on_success_callback"),
     on_failure_callback=SlackNotifier("on_failure_callback"),
-    template_searchpath=[f"{BASE_SQL_PATH}/nssp", f"{BASE_SQL_PATH}/common"],
+    template_searchpath=[BASE_SQL_PATH / "nssp", BASE_SQL_PATH / "common", BASE_SQL_PATH / "common" / "geomap"],
 )
 def nssp():
     # TODO this solution does not account for race conditions
@@ -53,71 +53,114 @@ def nssp():
         task_id="create_nssp_table",
         conn_id="postgres_default",
         sql="create_source_tables.sql",
-        params={"table_name": "pull_data", "columns": ALL_SOCRATA_COLUMNS, "source": DAG_ID},
-    )
-
-    determine_pull_method = BranchPythonOperator(
-        task_id="determine_pull_method",
-        python_callable=determine_pull_source,
-        op_kwargs={
+        params={
+            "table_name": "pull_data",
+            "columns": ALL_SOCRATA_COLUMNS,
             "source": DAG_ID,
-            "bucket": os.getenv("AWS_S3_BUCKET"),
-            "key_prefix": f"{DAG_ID}/pull_data",
         },
     )
 
-    pull_nssp_from_api = SocrataToS3Operator(
-        task_id=f"pull_{DAG_ID}_from_api",
-        dataset_id=params["dataset_id"],
-        s3_key=f"{DAG_ID}/pull_data_{'{{ ds_nodash }}'}.json.gz",
-        s3_bucket=os.getenv("AWS_S3_BUCKET"),
-        aws_conn_id="aws_default",
-    )
+    table_name_pulled = f"{DAG_ID}.pull_data_{'{{ ds_nodash }}'}"
 
-    pull_nssp_from_file = S3ToSqlOperator(
-        task_id=f"pull_{DAG_ID}_from_file",
-        s3_bucket=os.getenv("AWS_S3_BUCKET"),
-        table=f"{DAG_ID}.pull_data_{'{{ ds_nodash }}'}",
-        s3_key=f"{DAG_ID}/pull_data_{'{{ ds_nodash }}'}.json.gz",
-        column_list=list(ALL_SOCRATA_COLUMNS.keys()),
-        sql_conn_id="postgres_default",
-        aws_conn_id="aws_default",
-        parser=lambda filepath: parse_json_gz_file(filepath, ALL_SOCRATA_COLUMNS),
-        trigger_rule="none_failed_min_one_success",
-    )
-
-    for geo_res in params.get("geos"):
-        geo_chunk = NSSPGeoMapOperator(
-            task_id=f"{geo_res}_chunk",
-            conn_id="postgres_default",
-            geo_res=geo_res,
-            source_table_name="nssp.pull_data",
-            geo_columns=["geography", "fips", "county"],
-            source_columns=list(ALL_SOCRATA_COLUMNS.keys()),
-            signal_columns=list(SIGNALS_MAP.keys()),
-            ddl_sql="create_geomapped_tables.sql",
-            params={
-                "result_columns": params["columns_to_keep"],
-                "result_table_name": f"nssp.{geo_res}",
+    @task_group(group_id=f"pull_{DAG_ID}")
+    def initial_pull_group():
+        determine_pull_method = BranchPythonOperator(
+            task_id="determine_pull_method",
+            python_callable=determine_pull_source,
+            op_kwargs={
+                "source": DAG_ID,
+                "bucket": os.getenv("AWS_S3_BUCKET"),
+                "key_prefix": f"{DAG_ID}/pull_data",
+                "pull_old_task_id": f"pull_{DAG_ID}.no_op",
+                "pull_fresh_task_id": f"pull_{DAG_ID}.from_api",
             },
+            do_xcom_push=False,
         )
 
-        for column, signal_name in SIGNALS_MAP.items():
-            export_signal = ExportOperator(
-                task_id=f"export_{geo_res}_{signal_name}",
+        no_op = EmptyOperator(task_id=f"no_op")
+
+        pull_nssp_from_api = SocrataToS3Operator(
+            task_id=f"from_api",
+            dataset_id=params["dataset_id"],
+            s3_bucket=os.getenv("AWS_S3_BUCKET"),
+            s3_key=f"{DAG_ID}/pull_data_{'{{ ds_nodash }}'}.json.gz",
+            aws_conn_id="aws_default",
+        )
+
+        determine_pull_method >> [pull_nssp_from_api, no_op]
+
+    initial_pull = initial_pull_group()
+
+    pull_nssp_from_s3 = S3ToPostgresOperator(
+        task_id=f"from_s3",
+        s3_key=f"{DAG_ID}/pull_data_{'{{ ds_nodash }}'}.json.gz",
+        s3_bucket=os.getenv("AWS_S3_BUCKET"),
+        postgres_table_name=table_name_pulled,
+        schema_types=ALL_SOCRATA_COLUMNS,
+        postgres_conn_id="postgres_default",
+        aws_conn_id="aws_default",
+        date_formats={"%Y-%m-%d": "week_end"},
+        mode="truncate",
+        trigger_rule="one_success",
+    )
+
+    create_nssp_table >> initial_pull >> pull_nssp_from_s3
+
+    map_nation = JinjaParamsSQLExecuteQueryOperator(
+        task_id="extract_nation_table",
+        conn_id="postgres_default",
+        sql="raw_filter.sql",
+        params={
+            "from_table_name": table_name_pulled,
+            "to_table_name": f"{DAG_ID}.nation_{'{{ ds_nodash }}'}",
+            "in_geo_value": "'United States'",
+            "out_geo_value": "'us'",
+            "other_keys": "week_end",
+            "vals": f"{', '.join(SIGNALS_MAP.keys())}",
+            "filter": "dt.geography = 'United States'",
+        },
+    )
+
+    map_county = JinjaParamsSQLExecuteQueryOperator(
+        task_id="extract_county_table",
+        conn_id="postgres_default",
+        sql="filter_rename.sql",
+        params={
+            "from_table_name": table_name_pulled,
+            "to_table_name": f"{DAG_ID}.county_{'{{ ds_nodash }}'}",
+            "out_geo_value": "dt.fips",
+            "column_rename": list(SIGNALS_MAP.items()),
+            "other_keys": "week_end",
+            "filter": "dt.county != 'ALL'",
+        },
+    )
+
+    across_geos = [map_nation, map_county]
+    for geo_res in params.get("geos"):
+        # nation and state are handled differently above
+        if geo_res not in ["nation", "county"]:
+            # TODO possibly add a sensor to auto-trigger the geo mapping portion if the relevant geo mapping tables change
+            # TODO the counties in nssp are actually county_name STATE_ABBR
+            make_geo_table = GeomapOperator(
+                task_id=f"extract_{geo_res}_table",
                 conn_id="postgres_default",
-                sql=f"{BASE_SQL_PATH}/common/export_signal.sql",
-                signal_col=column,
-                partial_file_name=f"{geo_res}_{signal_name}",
-                source_table_name=f"nssp.{geo_res}",
-                export_path=params["export_path"],
-                date_type="week",
+                # county is unweighted, the rest are weighted
+                normalized=True,
+                data_table_name=table_name_pulled,
+                to_table_name=f"{DAG_ID}.{geo_res}_{'{{ ds_nodash }}'}",
+                from_code="county",
+                to_code=geo_res,
+                data_cols=list(SIGNALS_MAP.keys()),
+                group_by_cols=NONGEO_KEYS,
+                to_cols=list(SIGNALS_MAP.values()),
+                filter_conditions="dt.county != 'ALL' AND dt.geography != 'United States'",
+                from_geo_col="fips",
             )
-            geo_chunk >> export_signal
+            # TODO figure out way to export; this is currently in another branch
 
-        pull_nssp_from_api >> pull_nssp_from_file >> geo_chunk
+            across_geos.append(make_geo_table)
 
-    check_nssp_updates >> create_nssp_table >> determine_pull_method >> [pull_nssp_from_api, pull_nssp_from_file]
+    pull_nssp_from_s3 >> across_geos
 
 
 nssp()

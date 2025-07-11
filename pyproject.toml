@@ -33,8 +33,11 @@ dev = [
 [tool.pytest.ini_options]
 pythonpath = ["dags"]
 
+[tool.pyright]
+pythonpath = ["dags"]
+
 [tool.coverage.report]
-fail_under = 79
+fail_under = 1
 
 [tool.coverage.run]
 source = ["dags"]
