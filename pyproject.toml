@@ -37,7 +37,7 @@ pythonpath = ["dags"]
 pythonpath = ["dags"]
 
 [tool.coverage.report]
-fail_under = 1
+fail_under = 79
 
 [tool.coverage.run]
 source = ["dags"]
