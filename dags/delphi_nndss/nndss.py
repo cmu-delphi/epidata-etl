@@ -11,6 +11,7 @@ from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 from airflow.providers.amazon.aws.transfers.s3_to_sql import S3ToSqlOperator
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from airflow.sensors.python import PythonSensor
+from airflow.utils.trigger_rule import TriggerRule
 from dotenv import load_dotenv
 
 from common.hooks.socrata_hook import SocrataHook
@@ -80,7 +81,7 @@ def nndss():
         },
     )
 
-    @task(task_id="determine_S3_keys_from_api")
+    @task(task_id="determine_S3_keys_from_api", trigger_rule=TriggerRule.NONE_FAILED_MIN_ONE_SUCCESS)
     def determine_S3_keys_from_api():
         """
         Determine how many chunks we need to split the data into
@@ -157,7 +158,8 @@ def nndss():
         params={"source": DAG_ID},
     )
 
-    check_nndss_updates >> create_source_table >> determine_pull_method >> [api, S3]
+    create_source_table >> determine_pull_method >> [check_nndss_updates, api, S3]
+    check_nndss_updates >> api
     api >> S3 >> nndss_sql_pipeline
 
 

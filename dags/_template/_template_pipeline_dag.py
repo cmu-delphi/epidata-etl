@@ -8,6 +8,7 @@ from airflow.operators.empty import EmptyOperator
 from airflow.operators.python import BranchPythonOperator
 from airflow.providers.amazon.aws.transfers.s3_to_sql import S3ToSqlOperator
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
+from airflow.sensors.python import PythonSensor
 from dotenv import load_dotenv
 
 from common.notifiers.slack_notifier import SlackNotifier
@@ -45,6 +46,15 @@ params = get_dag_params(f"delphi_{DAG_ID}", DEFAULT_PARAMS)
     template_searchpath=[f"{BASE_SQL_PATH}/{DAG_ID}", f"{BASE_SQL_PATH}/common"],
 )
 def source():
+    # TODO this solution does not account for race conditions
+    check_updates = PythonSensor(
+        task_id=f"check_{DAG_ID}_updates",
+        python_callable=lambda x: True, # need to create a custom function
+        op_kwargs={"dataset_id": params["dataset_id"]},
+        mode="reschedule",
+        timeout=60 * 10,
+    )
+
     create_source_table = SQLExecuteQueryOperator(
         task_id=f"create_{DAG_ID}_table",
         conn_id="postgres_default",
@@ -63,6 +73,9 @@ def source():
             "source": DAG_ID,
             "bucket": os.getenv("AWS_S3_BUCKET"),
             "key_prefix": f"{DAG_ID}/pull_data",
+            # if the task_id can't conform to the default task_id naming paradigm
+            # "pull_fresh_task_id": "pull_socrata_to_s3",
+            # "pull_old_task_id": "upload_s3_to_postgres",
         },
     )
 
@@ -72,9 +85,12 @@ def source():
     # or use existing Operator if applicable (eg socrata operator)
 
     pull_data_from_source = EmptyOperator(
-        task_id=f"pull_{DAG_ID}_from_api", # the task id needs match the format as specified in determine_pull_source
+        # the task id needs match the format as specified in determine_pull_source
+        task_id=f"pull_{DAG_ID}_from_api",
         conn_id="postgres_default",
         table_name="source.pull_data",
+        # this will ensure for manual runs that it will skip sensor and just pull from source
+        trigger_rule="none_failed_min_one_success"
     )
 
     pull_data_from_file = S3ToSqlOperator(
@@ -88,7 +104,9 @@ def source():
         parser=lambda filepath: parse_json_gz_file(filepath, ALL_SOURCE_COLUMNS),
     )
 
-    (create_source_table >> determine_pull_method >> [pull_data_from_source, pull_data_from_file])
+    (create_source_table >> determine_pull_method >> [pull_data_from_source, pull_data_from_file, check_updates])
+    check_updates >> pull_data_from_source
+    pull_data_from_source >> pull_data_from_file
 
 
 source()

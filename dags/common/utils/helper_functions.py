@@ -5,6 +5,7 @@ import sqlite3
 
 import pendulum
 import psycopg2
+from airflow.exceptions import AirflowFailException
 from airflow.models import Variable
 from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 
@@ -54,11 +55,16 @@ def determine_pull_source(
     key_present = False if len(keys) == 0 else True
 
     if run_type == "backfill":
-        # Pull from file if possible, else stop backfill for that nwss type
-        return pull_old_task_id if key_present else None
+        # Pull from file if possible, else stop backfill
+        if key_present:
+            return pull_old_task_id
+        else:
+            raise AirflowFailException("No files to backfill")
+    elif run_type == "manual":
+        return pull_old_task_id if key_present else pull_fresh_task_id
     else:
         # Pull from file if possible, else pull from API
-        return pull_old_task_id if key_present else pull_fresh_task_id
+        return pull_old_task_id if key_present else f"check_{source}_updates"
 
 
 def get_dag_params(variable_key: str, default_params: dict = None) -> dict:

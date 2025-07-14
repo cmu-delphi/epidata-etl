@@ -4,6 +4,7 @@ from unittest import mock
 from unittest.mock import patch
 
 import pytest
+from airflow.exceptions import AirflowFailException
 from airflow.models import DagRun
 
 from dags.common.utils.helper_functions import determine_pull_source, check_updates_socrata, get_dag_params
@@ -28,20 +29,30 @@ def test_check_updates_socrata(filepath, recently_updated):
 @pytest.mark.parametrize("run_type", ["backfill", "scheduled", "manual"])
 @pytest.mark.parametrize("response", [["key1", "key2", "key3"], []])
 @mock.patch("airflow.providers.amazon.aws.hooks.s3.S3Hook.list_keys")
-def test_determine_pull_source_with_file(mock_list_keys, mock_context, run_type, response):
+def test_determine_pull_source(mock_list_keys, mock_context, run_type, response):
     mock_list_keys.return_value = response
     mock_context["dag_run"] = DagRun(run_type=run_type)
 
     source = "source"
     key_prefix = f"{source}/pull_data"
     bucket = "bucket"
-    task_id = determine_pull_source(key_prefix, source, bucket, **mock_context)
+    # if trying to run backfill and there is no file, the task should fail with no retries
+    if run_type == "backfill" and not response:
+        with pytest.raises(AirflowFailException):
+            determine_pull_source(key_prefix, source, bucket, **mock_context)
 
-    # if file exists should default to task id to pull from file
-    if response:
-        assert task_id == f"pull_{source}_from_file"
     else:
-        assert task_id is None if run_type == "backfill" else f"pull_{source}_from_api"
+        task_id = determine_pull_source(key_prefix, source, bucket, **mock_context)
+
+        # if file exists should default to task id to pull from file
+        if response:
+            assert task_id == f"pull_{source}_from_file"
+        else:
+            # manual runs should bypass sensors
+            if run_type == "manual":
+                assert task_id == f"pull_{source}_from_api"
+            elif run_type == "scheduled":
+                assert task_id == f"check_{source}_updates"
 
     mock_list_keys.assert_called_once_with(
         prefix=f"{key_prefix}", bucket_name=bucket

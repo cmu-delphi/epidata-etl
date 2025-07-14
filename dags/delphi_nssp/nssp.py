@@ -4,8 +4,7 @@ import os
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from airflow.decorators import dag, task_group
-from airflow.operators.empty import EmptyOperator
+from airflow.decorators import dag
 from airflow.operators.python import BranchPythonOperator
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from airflow.sensors.python import PythonSensor
@@ -62,37 +61,29 @@ def nssp():
 
     table_name_pulled = f"{DAG_ID}.pull_data_{'{{ ds_nodash }}'}"
 
-    @task_group(group_id=f"pull_{DAG_ID}")
-    def initial_pull_group():
-        determine_pull_method = BranchPythonOperator(
-            task_id="determine_pull_method",
-            python_callable=determine_pull_source,
-            op_kwargs={
-                "source": DAG_ID,
-                "bucket": os.getenv("AWS_S3_BUCKET"),
-                "key_prefix": f"{DAG_ID}/pull_data_{'{{ ds_nodash }}'}",
-                "pull_old_task_id": f"pull_{DAG_ID}.no_op",
-                "pull_fresh_task_id": f"pull_{DAG_ID}.from_api",
-            },
-            do_xcom_push=False,
-        )
+    determine_pull_method = BranchPythonOperator(
+        task_id="determine_pull_method",
+        python_callable=determine_pull_source,
+        op_kwargs={
+            "source": DAG_ID,
+            "bucket": os.getenv("AWS_S3_BUCKET"),
+            "key_prefix": f"{DAG_ID}/pull_data_{'{{ ds_nodash }}'}",
+            "pull_old_task_id": f"pull_{DAG_ID}_from_s3",
+        },
+        do_xcom_push=False,
+    )
 
-        no_op = EmptyOperator(task_id=f"no_op")
-
-        pull_nssp_from_api = SocrataToS3Operator(
-            task_id=f"from_api",
-            dataset_id=params["dataset_id"],
-            s3_bucket=os.getenv("AWS_S3_BUCKET"),
-            s3_key=f"{DAG_ID}/pull_data_{'{{ ds_nodash }}'}.json.gz",
-            aws_conn_id="aws_default",
-        )
-
-        determine_pull_method >> [pull_nssp_from_api, no_op]
-
-    initial_pull = initial_pull_group()
+    pull_nssp_from_api = SocrataToS3Operator(
+        task_id=f"pull_{DAG_ID}_from_api",
+        dataset_id=params["dataset_id"],
+        s3_bucket=os.getenv("AWS_S3_BUCKET"),
+        s3_key=f"{DAG_ID}/pull_data_{'{{ ds_nodash }}'}.json.gz",
+        aws_conn_id="aws_default",
+        trigger_rule="none_failed_min_one_success",
+    )
 
     pull_nssp_from_s3 = S3ToPostgresOperator(
-        task_id=f"from_s3",
+        task_id=f"pull_{DAG_ID}_from_s3",
         s3_key=f"{DAG_ID}/pull_data_{'{{ ds_nodash }}'}.json.gz",
         s3_bucket=os.getenv("AWS_S3_BUCKET"),
         postgres_table_name=table_name_pulled,
@@ -101,10 +92,12 @@ def nssp():
         aws_conn_id="aws_default",
         date_formats={"%Y-%m-%d": "week_end"},
         mode="truncate",
-        trigger_rule="one_success",
+        trigger_rule="none_failed_min_one_success",
     )
 
-    create_nssp_table >> initial_pull >> pull_nssp_from_s3
+    create_nssp_table >> determine_pull_method >> [pull_nssp_from_api, pull_nssp_from_s3, check_nssp_updates]
+    check_nssp_updates >> pull_nssp_from_api
+    pull_nssp_from_api >> pull_nssp_from_s3
 
     map_nation = JinjaParamsSQLExecuteQueryOperator(
         task_id="extract_nation_table",
