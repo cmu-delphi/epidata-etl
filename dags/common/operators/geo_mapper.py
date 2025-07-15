@@ -106,16 +106,7 @@ class GeomapOperator(SQLExecuteQueryOperator):
         """Sets up variables for `execute` that need run context."""
         # write to Airflow task logs
         self.log.info("Starting Geo-mapping")
-        # # ^ this should possibly be
-        # crosswalk_name = crosswalk_manager.get_crosswalk_data(
-        #     datetime.datetime(*context["ds"].split("-")),
-        # )
-        # # unclear if we should be using the latest version of the crosswalk,
-        # # or the version of the crosswalk that was in use at the time
-        # self.sql.replace(  # sql is known to be a string b/c we made it # type: ignore
-        #     "FILLER_CROSSWALK_VERSION",
-        #     str(crosswalk_version),
-        # )
+        # TODO add warning about adding the data if there are no versions present
 
     # note that we're relying on SQLExecuteQueryOperator's execute method
 

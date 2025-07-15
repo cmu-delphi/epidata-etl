@@ -13,7 +13,7 @@ outside source manually by someone familiar with GIS data and then processed
 (validated, normalized, etc.) before uploading to S3. For the current crosswalk
 files, the preprocessing was done with scripts/consolidate_geomapper.py and
 scripts/convert_geocorr_parquet.py. In practice, these files should only be
-updated about once every few years.
+updated about once every few years. The resulting files should be found in `tests/data/full/geomap`. To make them available to this DAG, run `just load-minio-test-data`.
 
 The data processed is lightweight: each crosswalk file is ~84k rows and ~12MB as
 a CSV file.

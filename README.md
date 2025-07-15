@@ -354,7 +354,7 @@ Here are some guidelines on test data file use and storage.
 ## Additional Services
 
 ### MinIO
-
+  
 [MinIO](https://github.com/minio/minio) is a mock S3 service for local
 development. It is started by default along with Airflow/Astro. The intent is to
 make it easier to develop against S3-type resources locally, and to emulate S3
@@ -435,6 +435,24 @@ ruff-format..............................................................Passed
 # If making quick commits and want to bypass precommit, use:
 git commit --no-verify
 ```
+
+
+## Getting test data
+There are a number of datasets which need to be present in min-io/S3 to run
+certain DAGs/Operators:
+1. Both the `geomap` DAG and the related geo-mapping operators require crosswalk tables, which we construct. This will also be needed in production in some way.
+2. Quartz pulls data from an S3 bucket as it's ingestion step, so we need to add it to the bucket for development purposes.
+
+The process for adding these into the 
+1. Put the appropriate files in
+   `tests/data/full/geomap/geomapper_crosswalk_{relevant_date}.parquet`, or
+   `tests/data/sample/quartz/fakequartzdata.csv`. Ask a team member about
+   getting a hold of these files, or for the geomapper, you can generate them
+   yourself using `python scripts/convert_geocorr_parquet.py` and `python
+   scripts/consolidate_geomapper.py` from the directory root.
+2. run `just load-minio-test-data` to get them from your file-system into min-io; alternatively, it will load as part of the startup process for min-io
+3. run the appropriate DAG to add them to the database (`geomap` or `quartz`)
+4. run any DAGs that use geomapping (e.g. NSSP or NHSN)
 
 ## Profiling
 
