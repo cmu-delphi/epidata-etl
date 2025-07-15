@@ -16,12 +16,20 @@ class NHSNConstants:
 
     def __post_init__(self):
         self.SIGNALS_RENAME_MAP_REGULAR = {
-            "totalconfc19newadm": "confirmed_admissions_covid_ew_regular",
-            "totalconfflunewadm": "confirmed_admissions_flu_ew_regular",
+            "totalconfc19newadm": "confirmed_admissions_covid_ew",
+            "totalconfflunewadm": "confirmed_admissions_flu_ew",
+            "totalconfrsvnewadm": "confirmed_admissions_rsv_ew",
+            "totalconfc19newadmhosprep": "hosprep_confirmed_admissions_covid_ew",
+            "totalconfflunewadmhosprep": "hosprep_confirmed_admissions_flu_ew",
+            "totalconfrsvnewadmhosprep": "hosprep_confirmed_admissions_rsv_ew",
         }
         self.SIGNALS_RENAME_MAP_PRELIM = {
             "totalconfc19newadm": "confirmed_admissions_covid_ew_prelim",
             "totalconfflunewadm": "confirmed_admissions_flu_ew_prelim",
+            "totalconfrsvnewadm": "confirmed_admissions_rsv_ew_prelim",
+            "totalconfc19newadmhosprep": "hosprep_confirmed_admissions_covid_ew_prelim",
+            "totalconfflunewadmhosprep": "hosprep_confirmed_admissions_flu_ew_prelim",
+            "totalconfrsvnewadmhosprep": "hosprep_confirmed_admissions_rsv_ew_prelim",
         }
         self.NUMERIC_COLUMNS = [
             "numinptbeds",
