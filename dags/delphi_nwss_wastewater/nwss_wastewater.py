@@ -89,8 +89,8 @@ def nwss_wastewater():
         python_callable=check_run_type,
         op_kwargs={
             "bucket": os.getenv("AWS_S3_BUCKET"),
-            "metric_key": f"{DAG_ID}/metric",
-            "conc_key": f"{DAG_ID}/concentration",
+            "metric_key": f"{DAG_ID}/metric_{'{{ ds_nodash }}'}",
+            "conc_key": f"{DAG_ID}/concentration_{'{{ ds_nodash }}'}",
         },
     )
 

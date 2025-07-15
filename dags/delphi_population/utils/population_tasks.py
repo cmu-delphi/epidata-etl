@@ -1,6 +1,7 @@
 """Tasks composed of python functions exclusive to population."""
 
 import io
+import os
 
 import polars as pl
 from airflow.decorators import task
@@ -29,7 +30,7 @@ def pull_s3_join_years(
     pg_hook = PostgresHookDelphi(postgres_conn_id="postgres_default")
     s3_hook = S3HookDelphi(aws_conn_id="aws_default")
     list_of_year_results = [
-        s3_hook.s3_json_to_list_of_dicts(filename, "localdev") for filename in list_of_year_filenames
+        s3_hook.s3_json_to_list_of_dicts(filename, os.getenv("AWS_S3_BUCKET")) for filename in list_of_year_filenames
     ]
 
     polars_results = []

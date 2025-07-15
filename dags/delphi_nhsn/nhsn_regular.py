@@ -62,7 +62,7 @@ def nhsn_regular():
         op_kwargs={
             "source": DAG_ID,
             "bucket": params["s3_bucket"],
-            "key_prefix": str(s3_prefix),
+            "key_prefix": str(s3_key),
             "pull_fresh_task_id": "pull_socrata_to_s3",
             "pull_old_task_id": "upload_s3_to_postgres",
         },

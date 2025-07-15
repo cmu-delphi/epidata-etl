@@ -72,7 +72,7 @@ def source():
         op_kwargs={
             "source": DAG_ID,
             "bucket": os.getenv("AWS_S3_BUCKET"),
-            "key_prefix": f"{DAG_ID}/pull_data",
+            "key_prefix": f"{DAG_ID}/pull_data_{'{{ ds_nodash }}'}",
             # if the task_id can't conform to the default task_id naming paradigm
             # "pull_fresh_task_id": "pull_socrata_to_s3",
             # "pull_old_task_id": "upload_s3_to_postgres",

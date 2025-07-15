@@ -65,7 +65,7 @@ class S3HookDelphi(S3Hook):
                 "secret": conn.password,
                 "client_kwargs": {"endpoint_url": extras["endpoint_url"]},
             }
-            df = pl.read_csv(f"s3://{bucket}/{key}", storage_options=storage_options)
+            df = pl.read_csv(f"s3://{bucket}/{key}", storage_options=storage_options, infer_schema=False)
         elif key.endswith(".parquet"):
             # Polars Parquet reader uses a different reader, with a different format.
             storage_options = {

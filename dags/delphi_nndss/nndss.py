@@ -75,7 +75,7 @@ def nndss():
         op_kwargs={
             "source": DAG_ID,
             "bucket": os.getenv("AWS_S3_BUCKET"),
-            "key_prefix": f"{DAG_ID}/pull_data",
+            "key_prefix": f"{DAG_ID}/pull_data_{now}",
             "pull_fresh_task_id": "api.determine_S3_keys_from_api",
             "pull_old_task_id": "S3.determine_S3_keys_from_S3",
         },
@@ -144,6 +144,9 @@ def nndss():
             aws_conn_id="aws_default",
             parser=lambda filepath: parse_json_gz_file(filepath, ALL_SOCRATA_COLUMNS),
             trigger_rule="all_done",
+            retries=5,
+            retry_delay=pendulum.duration(minutes=1),
+            retry_exponential_backoff=True,
         ).expand(
             s3_key=S3_keys_from_S3,
         )
