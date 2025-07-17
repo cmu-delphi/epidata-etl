@@ -130,12 +130,19 @@ airflow:
           "s3_prefix": "geomap",
           "geos": ["state_abbr", "hhs", "hrr", "nation"]
         }
-    - variable_name: delphi_quartz
+    - variable_name: delphi_quartz_covid
       variable_value: >
         {
           "quartz_stash_bucket_name": "localdev",
           "schedule": null,
-          "start_date": "2020-02-01"
+          "start_date": "2020-05-26"
+        }
+    - variable_name: delphi_quartz_flu
+      variable_value: >
+        {
+          "quartz_stash_bucket_name": "localdev",
+          "schedule": null,
+          "start_date": "2020-05-08"
         }
     - variable_name: delphi_geomap
       variable_value: >

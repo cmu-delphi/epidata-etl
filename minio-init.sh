@@ -25,6 +25,7 @@ mc admin policy attach minio readwrite --user localdev
 # Quartz-specific
 current_timestamp=$(date +"%Y_%m_%d_%H_%M")
 mc put /data/sample/quartz/fakequartzdata.csv minio/localdev/quartz-sars/${current_timestamp}/
+mc put /data/sample/quartz/fakequartzdata.csv minio/localdev/quartz-flu/${current_timestamp}/
 
 # Geomap-specific
 for file in /data/full/geomap/*.parquet; do

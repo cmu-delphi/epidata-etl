@@ -13,17 +13,13 @@ from common.notifiers.slack_notifier import SlackNotifier
 from common.operators.s3_postgres_operator import S3ToPostgresOperator
 from common.utils.constants import DEFAULT_PARAMS
 from common.utils.helper_functions import get_dag_params
-from delphi_quartz.utils.constants import ALL_SOURCE_COLUMNS
+from delphi_quartz_flu.utils.constants import ALL_SOURCE_COLUMNS
 
 load_dotenv()
 
 AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
 BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
-DAG_ID = "quartz"
-# Priority order for params:
-# 1. Airflow Variables (if exists)
-# 2. DAG-specific modifications to DEFAULT_PARAMS
-# 3. DEFAULT_PARAMS
+DAG_ID = "quartz_flu"
 DEFAULT_PARAMS |= {"quartz_stash_bucket_name": "localdev"}
 params = get_dag_params(f"delphi_{DAG_ID}", DEFAULT_PARAMS)
 
@@ -37,9 +33,9 @@ params = get_dag_params(f"delphi_{DAG_ID}", DEFAULT_PARAMS)
     dagrun_timeout=timedelta(minutes=120),
     on_success_callback=SlackNotifier("on_success_callback"),
     on_failure_callback=SlackNotifier("on_failure_callback"),
-    template_searchpath=[f"{BASE_SQL_PATH}/quartz", f"{BASE_SQL_PATH}/common"],
+    template_searchpath=[f"{BASE_SQL_PATH}/{DAG_ID}", f"{BASE_SQL_PATH}/common"],
 )
-def quartz():
+def quartz_flu():
     create_source_table = SQLExecuteQueryOperator(
         task_id="create_source_table",
         conn_id="postgres_default",
@@ -52,7 +48,7 @@ def quartz():
         # grab first csv given prefix
         bucket_name = params["quartz_stash_bucket_name"]
         s3_hook = S3Hook(aws_conn_id="quartz_stash")
-        prefix = f"""quartz-sars/{context["ds"].replace("-", "_")}"""
+        prefix = f"""quartz-flu/{context["ds"].replace("-", "_")}"""
         keys = s3_hook.list_keys(bucket_name=bucket_name, prefix=prefix)
         if keys:
             if len(keys) == 1 and keys[0].endswith(".csv"):
@@ -68,6 +64,7 @@ def quartz():
             )
 
     s3_key = get_s3_key()
+
     pull_data_from_file = S3ToPostgresOperator(
         task_id=f"pull_{DAG_ID}_from_file",
         s3_key=s3_key,
@@ -81,7 +78,7 @@ def quartz():
     create_source_table >> s3_key >> pull_data_from_file
 
 
-quartz()
+quartz_flu()
 
 if __name__ == "__main__":
-    quartz().test()
+    quartz_flu().test()
