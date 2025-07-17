@@ -189,10 +189,7 @@ def insert_data_into_crosswalk_tables_task(
             # TODO: This is a hack for testing, "backfilling" the crosswalk
             # data. Maybe there's a better way? Maybe this can be triggered off
             # backfill mode instead?
-            if params["s3_bucket"] == "localdev":
-                timestamp = datetime.strptime(version_name, "%Y%m%d").replace(tzinfo=timezone.utc)
-            else:
-                timestamp = "CURRENT_TIMESTAMP"
+            timestamp = datetime.strptime(version_name, "%Y%m%d").replace(tzinfo=timezone.utc)
 
             # 1. Create a new version row and get its version_id.
             cur.execute(

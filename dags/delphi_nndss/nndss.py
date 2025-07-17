@@ -123,7 +123,7 @@ def nndss():
             dataset_id=params["dataset_id"],
             chunk_size=chunk_size,
             retries=5,
-            retry_delay=pendulum.duration(minutes=1),
+            retry_delay=pendulum.duration(seconds=20),
             retry_exponential_backoff=True,
         ).expand(
             s3_key=S3_keys_from_api,
@@ -144,9 +144,6 @@ def nndss():
             aws_conn_id="aws_default",
             parser=lambda filepath: parse_json_gz_file(filepath, ALL_SOCRATA_COLUMNS),
             trigger_rule="all_done",
-            retries=5,
-            retry_delay=pendulum.duration(minutes=1),
-            retry_exponential_backoff=True,
         ).expand(
             s3_key=S3_keys_from_S3,
         )
