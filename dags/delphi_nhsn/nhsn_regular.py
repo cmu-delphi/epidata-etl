@@ -14,6 +14,7 @@ from pathlib import Path
 from airflow.decorators import dag, task, task_group
 from airflow.operators.python import BranchPythonOperator
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
+from airflow.providers.amazon.aws.transfers.sql_to_s3 import SqlToS3Operator
 from airflow.providers.postgres.hooks.postgres import PostgresHook
 from dotenv import load_dotenv
 
@@ -87,6 +88,19 @@ def nhsn_regular():
         mode="truncate",
     )
 
+    s3_key = f"{DAG_ID}/{'{{ ds_nodash }}'}"
+    sql_to_s3_task_with_groupby = SqlToS3Operator(
+        task_id="nhsn_export_acquisition_data",
+        sql_conn_id="postgres_default",
+        query="epidata_export_regular.sql",
+        s3_bucket=os.getenv("AWS_S3_BUCKET"),
+        s3_key=s3_key,
+        replace=True,
+        file_format="csv",
+        pd_kwargs={"index": False},
+        groupby_kwargs={"by": ["signal", "geo_type"]},
+    )
+
     # Two paths to ingest data, either get from API or skip it.
     db_init >> determine_pull_method >> pull_socrata_to_s3 >> upload_s3_to_postgres
     db_init >> determine_pull_method >> upload_s3_to_postgres
@@ -100,7 +114,7 @@ def nhsn_regular():
             db_conn_id=params["db_conn_id"],
         )
         # Once we have the data in the database, we can ingest it into the geo tables.
-        upload_s3_to_postgres >> signal_task_group
+        upload_s3_to_postgres >> signal_task_group >> sql_to_s3_task_with_groupby
 
 
 @task_group
