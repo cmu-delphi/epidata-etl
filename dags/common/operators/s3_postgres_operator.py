@@ -2,7 +2,7 @@
 
 from collections.abc import Sequence
 from inspect import getfullargspec
-from typing import Literal
+from typing import Any, Literal
 
 from airflow.models import BaseOperator
 
@@ -57,7 +57,8 @@ class S3ToPostgresOperator(BaseOperator):
         s3_bucket: str | None = None,
         date_formats: dict[str, str | list[str]] | None = None,
         datetime_formats: dict[str, str | list[str]] | None = None,
-        datetime_kwargs: dict = {},
+        date_kwargs: dict[str, Any] | None = None,
+        datetime_kwargs: dict[str, Any] | None = None,
         mode: Literal["create", "append", "truncate"] = "truncate",
         *args,
         **kwargs,
@@ -78,6 +79,7 @@ class S3ToPostgresOperator(BaseOperator):
         self.schema_types = schema_types
         self.date_formats = date_formats
         self.datetime_formats = datetime_formats
+        self.date_kwargs = date_kwargs
         self.datetime_kwargs = datetime_kwargs
         self.mode = mode
         self.s3_bucket = s3_bucket
@@ -89,6 +91,7 @@ class S3ToPostgresOperator(BaseOperator):
             schema_types=self.schema_types,
             date_formats=self.date_formats,
             datetime_formats=self.datetime_formats,
-            **self.datetime_kwargs,
+            date_kwargs=self.date_kwargs,
+            datetime_kwargs=self.datetime_kwargs,
         )
         self.pg_hook_delphi.write_polars_df_to_postgres(df, self.postgres_table_name, self.schema_types, self.mode)

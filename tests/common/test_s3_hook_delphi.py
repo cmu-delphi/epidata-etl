@@ -105,7 +105,7 @@ def test_s3_hook_delphi_read_csv_to_polars(csv_screwy_dates, date_schema_types):
 
     with mock.patch("polars.read_csv", return_value=rawish_csv):
         s3_hook = S3HookDelphi(aws_conn_id="aws_default")
-        df = s3_hook.read_file_to_polars(s3_key, schema_types=date_schema_types, date_formats={"%Y/%m/%d":["slashes", "slashes_extra"], "%Y-%m-%d":"datetime_treat_as_date", "%Y-%m-%dT%H:%M:%S.%f": "datetime_treat_as"})
+        df = s3_hook.read_file_to_polars(s3_key, schema_types=date_schema_types, date_formats={"%Y/%m/%d":["slashes", "slashes_extra"], "%Y-%m-%d":"datetime_treat_as_date", "%Y-%m-%dT%H:%M:%S.%f": "datetime_treat_as"}, date_kwargs={"exact": False})
 
     assert df.equals(expected)
 

@@ -26,7 +26,8 @@ class S3HookDelphi(S3Hook):
         schema_types: dict[str, str] | None = None,
         date_formats: dict[str, str | list[str]] | None = None,
         datetime_formats: dict[str, str | list[str]] | None = None,
-        **kwargs,
+        date_kwargs: dict[str, Any] | None = None,
+        datetime_kwargs: dict[str, Any] | None = None,
     ) -> pl.DataFrame:
         """Read a file from S3 and return it as a Polars DataFrame.
 
@@ -42,22 +43,43 @@ class S3HookDelphi(S3Hook):
             The schema of the file. If provided, the data will be cast to the schema
             and the order of columns will be enforced.
         date_formats: dict[str,str | list[str]] | None
-            a dictionary containing format: column(s). used to convert strings that don't follow the typical %Y-%m-%d format. A simple example: `{"%Y/%m/%d": "time_value"}`, or `{"%Y/%m/%d": ["time_value", "version"]}`. Because it will convert sub-strings, it will also convert date-times to dates.
-        datetime_time: dict[str,str | list[str]] | None
-            like `date_formats`, but returns `datetime`s instead; since that function is more complicated, there are also extra kwargs that will pass through this function.
-        **kwargs:
-            any extra arguments are passed on to Polar's `to_datetime` to convert complicated format questions.
+            A dictionary of format_str: column_name(s) used to interpret S3 file
+            columns into date types. A simple example: `{"%Y/%m/%d":
+            "time_value"}`, or `{"%Y/%m/%d": ["time_value", "version"]}`.
+            This can also be used to process datetime strings into dates (e.g.
+            `"2020-01-01T00:00:00.000"` if you include `exact=False` in
+            `"date_kwargs"`. Note that this is marginally slower.
+        datetime_formats: dict[str,str | list[str]] | None
+            A dictionary similar to `date_formats`, but handles parsing S3 file
+            datetimes instead. Since datetime parsing is more complex, there are
+            extra kwargs that will pass through this function.
+        date_kwargs: dict[str, Any] | None
+            Any extra arguments are passed on to Polar's `to_date`.
+        datetime_kwargs: dict[str, Any] | None
+            Any extra arguments are passed on to Polar's `to_datetime`.
 
         Returns
         -------
         pl.DataFrame
             The Polars DataFrame.
         """
+        # If None, set to empty dicts.
+        date_formats = date_formats or {}
+        datetime_formats = datetime_formats or {}
+        date_kwargs = date_kwargs or {}
+        datetime_kwargs = datetime_kwargs or {}
+
+        # Get AWS credentials and config from Airflow connection.
         conn = self.get_connection(self.aws_conn_id)
         extras = json.loads(conn.extra)
         bucket = bucket or extras.get("bucket_name")
         if bucket is None:
             raise ValueError("Bucket name not found in Airflow connection")
+
+        # Read the file into a Polars DataFrame, without attempting to infer the
+        # schema (keeping everything as strings). This is necessary so we can
+        # manually control date and datetime parsing, along with schema
+        # enforcement, later.
         if key.endswith(".csv"):
             # Polars CSV reader uses s3fs, which expects credentials in a specific format.
             storage_options = {
@@ -65,6 +87,7 @@ class S3HookDelphi(S3Hook):
                 "secret": conn.password,
                 "client_kwargs": {"endpoint_url": extras["endpoint_url"]},
             }
+            # Enforce no schema inference.
             df = pl.read_csv(f"s3://{bucket}/{key}", storage_options=storage_options, infer_schema=False)
         elif key.endswith(".parquet"):
             # Polars Parquet reader uses a different reader, with a different format.
@@ -73,33 +96,29 @@ class S3HookDelphi(S3Hook):
                 "aws_secret_access_key": conn.password,
                 "aws_endpoint_url": extras["endpoint_url"],
             }
+            # Parquet self-describes its schema, so we don't need to specify it.
             df = pl.read_parquet(f"s3://{bucket}/{key}", storage_options=storage_options)
         elif key.endswith(".json.gz"):
             with gzip.open(self.get_key(key, bucket).get()["Body"], "rb") as byte_stream:
-                df = pl.read_json(byte_stream)
+                # Enforce no schema inference.
+                df = pl.read_json(byte_stream, schema={key: pl.Utf8 for key in schema_types.keys()})
         elif key.endswith(".json"):
             with self.get_key(key, bucket).get()["Body"] as byte_stream:
-                df = pl.read_json(byte_stream)
+                # Enforce no schema inference.
+                df = pl.read_json(byte_stream, schema={key: pl.Utf8 for key in schema_types.keys()})
         else:
             raise ValueError(f"Unsupported file type: {key}")
 
         self.logger().info(f"Successfully loaded data to Polars from S3: {key} in bucket {bucket}")
 
-        # Dates are the devil
-        if date_formats is not None:
-            for format_key, columns in date_formats.items():
-                # convert the columns listed to the specified format
-                df = df.with_columns(
-                    pl.col(columns).str.to_date(format_key, exact=False),
-                )
-                # TODO: the docs for to_date recommend against `exact=False`. If we need to improve performance of this function overall, this is a place to look
+        # Convert the columns listed to the specified date format.
+        # PS. Dates are the devil.
+        for format_key, columns in date_formats.items():
+            df = df.with_columns(pl.col(columns).str.to_date(format_key, **date_kwargs))
 
-        if datetime_formats is not None:
-            for format_key in datetime_formats:
-                # convert the columns listed to the specified format
-                df = df.with_columns(
-                    pl.col(datetime_formats[format_key]).str.to_datetime(format_key, **kwargs),
-                )
+        # Convert the columns listed to the specified datetime format.
+        for format_key, columns in datetime_formats.items():
+            df = df.with_columns(pl.col(columns).str.to_datetime(format_key, **datetime_kwargs))
 
         # Enforce the schema and order of columns.
         if schema_types:

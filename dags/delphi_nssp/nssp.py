@@ -6,17 +6,16 @@ from pathlib import Path
 
 from airflow.decorators import dag
 from airflow.operators.python import BranchPythonOperator
-from airflow.providers.amazon.aws.transfers.s3_to_sql import S3ToSqlOperator
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from airflow.sensors.python import PythonSensor
 from dotenv import load_dotenv
 
 from common.notifiers.slack_notifier import SlackNotifier
 from common.operators.geo_mapper import GeomapOperator
+from common.operators.s3_postgres_operator import S3ToPostgresOperator
 from common.operators.socrata_s3_operator import SocrataToS3Operator
 from common.operators.sql import JinjaParamsSQLExecuteQueryOperator
 from common.utils.constants import DEFAULT_PARAMS
-from common.utils.data_loading import parse_json_gz_file
 from common.utils.helper_functions import check_updates_socrata, determine_pull_source, get_dag_params
 from delphi_nssp.utils.constants import ALL_SOCRATA_COLUMNS, NONGEO_KEYS, SIGNALS_MAP
 
@@ -83,15 +82,17 @@ def nssp():
         trigger_rule="none_failed_min_one_success",
     )
 
-    pull_nssp_from_s3 = S3ToSqlOperator(
+    pull_nssp_from_s3 = S3ToPostgresOperator(
         task_id=f"pull_{DAG_ID}_from_s3",
         s3_bucket=os.getenv("AWS_S3_BUCKET"),
         s3_key=f"{DAG_ID}/pull_data_{'{{ ds_nodash }}'}.json.gz",
-        table=table_name_pulled,
-        column_list=list(ALL_SOCRATA_COLUMNS),
-        sql_conn_id="postgres_default",
+        postgres_table_name=table_name_pulled,
+        schema_types=ALL_SOCRATA_COLUMNS,
+        postgres_conn_id="postgres_default",
         aws_conn_id="aws_default",
-        parser=lambda filepath: parse_json_gz_file(filepath, ALL_SOCRATA_COLUMNS),
+        # week_end comes in the format "2022-10-01T00:00:00.000"
+        datetime_formats={"%Y-%m-%dT%H:%M:%S%.3f": "week_end"},
+        mode="truncate",
         trigger_rule="none_failed_min_one_success",
     )
 

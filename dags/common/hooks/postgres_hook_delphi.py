@@ -5,6 +5,7 @@ import tempfile
 from typing import Literal
 
 import polars as pl
+import psycopg2
 from airflow.providers.postgres.hooks.postgres import PostgresHook
 
 from common.utils.data_loading import check_schema
@@ -113,7 +114,7 @@ class PostgresHookDelphi(PostgresHook):
             the streamed csv. Currently unchecked.
         mode: Literal["create", "append", "truncate"]
             If "truncate", the table will be emptied before the new data is
-            uploaded. If "append", the new data will be appended to the table.
+            uploaded. If "append", the new data will be appended to the table, and error if there is no such table. `"create"` will create if it doesn't exist, and append if it does.
         schema_types: dict[str, str] | None
             A dictionary of column names and Postgres types to use when creating the
             table. If None, the schema of the table is assumed to match the CSV. If
@@ -165,5 +166,17 @@ class PostgresHookDelphi(PostgresHook):
         # a user-provided COPY command. See
         # https://www.psycopg.org/docs/cursor.html#cursor.copy_expert
         with self.get_conn() as conn, conn.cursor() as cursor:
-            # Stream CSV bytes from buffer to postgres.
-            cursor.copy_expert(sql_to_execute, csv_stream)
+            try:
+                # Stream CSV bytes from buffer to postgres.
+                cursor.copy_expert(sql_to_execute, csv_stream)
+            # See https://www.psycopg.org/docs/errors.html for more details on
+            # the error codes.
+            except psycopg2.errors.DataError as e:
+                # TODO: Test this.
+                # Write a special error message to the user.
+                raise ValueError(
+                    f"Error inserting into Postgres table. Check that schema_types matches the table schema (row order, data types): {e.pgerror}"
+                )
+            except Exception as e:
+                # TODO: Test this.
+                raise ValueError(f"Error inserting into Postgres table: {e}")
