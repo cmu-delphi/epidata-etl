@@ -118,20 +118,20 @@ def process_file_task_group(s3_path: str, s3_bucket: str, aws_conn_id: str, db_s
         mode="truncate",
     )
 
-    # Get the version names and source file etags.
-    version_name = get_version_name_task(s3_path=s3_path)
+    # Get the version ids and source file etags.
+    version_id = get_version_id_task(s3_path=s3_path)
     source_file_etag = get_source_file_etag_task(s3_path=s3_path, s3_bucket=s3_bucket, aws_conn_id=aws_conn_id)
 
     # Insert the data into the crosswalk_data table.
     insert_data_into_crosswalk_data = insert_data_into_crosswalk_tables_task(
-        version_name=version_name,
+        version_id=version_id,
         source_file=s3_path,
         source_file_etag=source_file_etag,
         db_schema_name=db_schema_name,
         db_conn_id=db_conn_id,
     )
 
-    (load_crosswalk_files >> version_name >> source_file_etag >> insert_data_into_crosswalk_data)
+    (load_crosswalk_files >> version_id >> source_file_etag >> insert_data_into_crosswalk_data)
 
 
 @task
@@ -162,13 +162,17 @@ def get_new_crosswalk_files_task(
 
 
 @task
-def get_version_name_task(s3_path: str) -> str:
-    """Get the version name for a given file path.
+def get_version_id_task(s3_path: str) -> str:
+    """Get the version ID for a given file path.
 
-    The file path is expected to be in the format "geo_crosswalk_YYYYMMDD.parquet"
-    where YYYYMMDD is the date of the crosswalk. Extract the YYYYMMDD.
+    The file path is expected to be in the format
+    "geo_crosswalk_YYYYMMDDvN.parquet" where YYYYMMDD is the date of the
+    crosswalk and N is the version number. Extract the YYYYMMDDvN.
     """
-    return Path(s3_path).stem.split("_")[2]
+    try:
+        return Path(s3_path).stem.split("_")[2]
+    except Exception as e:
+        raise ValueError(f"Failed to get version ID for {s3_path}. Should be in the format YYYYMMDDvN.") from e
 
 
 @task
@@ -180,48 +184,57 @@ def get_source_file_etag_task(s3_path: str, s3_bucket: str, aws_conn_id: str) ->
 
 @task
 def insert_data_into_crosswalk_tables_task(
-    version_name: str, source_file: str, source_file_etag: str, db_schema_name: str, db_conn_id: str
+    version_id: str, source_file: str, source_file_etag: str, db_schema_name: str, db_conn_id: str
 ):
     """Insert data into the crosswalk_data table."""
     pg_hook = PostgresHook(postgres_conn_id=db_conn_id)
+    conn = pg_hook.get_conn()
+    # From YYYYMMDDvN, get the YYYYMMDD part.
+    date = version_id.split("v")[0]
+    timestamp = datetime.strptime(date, "%Y%m%d").replace(tzinfo=timezone.utc)
     try:
-        with pg_hook.get_conn() as conn, conn.cursor() as cur:
-            # TODO: This is a hack for testing, "backfilling" the crosswalk
-            # data. Maybe there's a better way? Maybe this can be triggered off
-            # backfill mode instead?
-            timestamp = datetime.strptime(version_name, "%Y%m%d").replace(tzinfo=timezone.utc)
-
-            # 1. Create a new version row and get its version_id.
+        with conn.cursor() as cur:
+            # 1. Create a new version row.
             cur.execute(
                 f"""
-                    INSERT INTO {db_schema_name}.crosswalk_versions
-                        (version_name, source_file, source_file_etag, created_timestamp)
-                    VALUES ('{version_name}', '{source_file}', '{source_file_etag}', '{timestamp}')
-                    RETURNING version_id
+                INSERT INTO {db_schema_name}.crosswalk_versions
+                    (version_id, source_file, source_file_etag, created_timestamp)
+                VALUES ('{version_id}', '{source_file}', '{source_file_etag}', '{timestamp}');
                 """
             )
-            version_id = cur.fetchone()[0]
 
             # 2. Copy raw → versioned table.
             cur.execute(
                 f"""
-                    INSERT INTO {db_schema_name}.crosswalk_data
-                        (version_id, county, zip, state_abbr, state_name, state_num, cbsa,
-                         cbsa_type, hrr, hsa, hhs, county_name, zip_name,
-                         cbsa_name, hsa_name, hrr_name, population)
-                    SELECT {version_id}, county, zip, state_abbr, state_name, state_num, cbsa,
-                           cbsa_type, hrr, hsa, hhs, county_name, zip_name,
-                           cbsa_name, hsa_name, hrr_name, population
-                      FROM {db_schema_name}.crosswalk_raw
+                INSERT INTO {db_schema_name}.crosswalk_data
+                    (version_id, county, zip, state_abbr, state_name, state_num, cbsa,
+                        cbsa_type, hrr, hsa, hhs, county_name, zip_name,
+                        cbsa_name, hsa_name, hrr_name, population)
+                SELECT {version_id}, county, zip, state_abbr, state_name, state_num, cbsa,
+                        cbsa_type, hrr, hsa, hhs, county_name, zip_name,
+                        cbsa_name, hsa_name, hrr_name, population
+                FROM {db_schema_name}.crosswalk_raw;
                 """
             )
-            # 3. Refresh the materialised view.
-            cur.execute(f"REFRESH MATERIALIZED VIEW {db_schema_name}.crosswalk_latest")
 
+            # 3. Refresh the materialised view.
+            cur.execute(f"REFRESH MATERIALIZED VIEW {db_schema_name}.crosswalk_latest;")
         conn.commit()  # all good – atomically commit
-    except Exception:
-        conn.rollback()  # *anything* fails → roll back the lot
-        raise
+    except Exception as e:
+        conn.rollback()  # *anything* fails → roll back
+        raise ValueError(
+            f"""
+            Crosswalk manager failed to insert data for version {version_id}.
+            The two most common failure reasons are:
+            1. The version ID already exists in the database. This name is
+            based on the file name, so make sure to bump the version number
+            if you're adding a new version for the same date. Otherwise,
+            you might need to manually delete the existing version.
+            2. The crosswalk data is invalid and it violates the unique
+            constraints. Check the crosswalk data in S3 and make sure it's
+            valid.
+            """
+        ) from e
     finally:
         conn.close()
 

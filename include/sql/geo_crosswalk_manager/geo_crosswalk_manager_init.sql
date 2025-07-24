@@ -34,8 +34,7 @@ CREATE TABLE IF NOT EXISTS {{ params.schema_name }}.crosswalk_raw (
 -- This is the table that contains the crosswalk data. It is versioned so that
 -- we can track changes to the crosswalk over time.
 CREATE TABLE IF NOT EXISTS {{ params.schema_name }}.crosswalk_versions (
-    version_id SERIAL PRIMARY KEY,
-    version_name VARCHAR(50) NOT NULL UNIQUE, -- "v2023_q4", etc.
+    version_id VARCHAR(50) PRIMARY KEY, -- e.g. "20230102v2"
     source_file VARCHAR(255),
     source_file_etag VARCHAR(255),
     created_timestamp TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -43,9 +42,7 @@ CREATE TABLE IF NOT EXISTS {{ params.schema_name }}.crosswalk_versions (
 
 -- Core crosswalk data (one row per zip-county combo per version)
 CREATE TABLE IF NOT EXISTS {{ params.schema_name }}.crosswalk_data (
-    id SERIAL PRIMARY KEY,
-    version_id INTEGER NOT NULL REFERENCES {{ params.schema_name }}.crosswalk_versions(version_id),
-
+    version_id VARCHAR(50) NOT NULL REFERENCES {{ params.schema_name }}.crosswalk_versions(version_id),
     -- Geographic identifiers
     county VARCHAR(200),
     zip VARCHAR(200),
