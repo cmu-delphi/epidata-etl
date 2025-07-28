@@ -169,13 +169,13 @@ class TestGeomap2:
         df, schema_types = test_df
         pg_hook_delphi.write_polars_df_to_postgres(
             df,
-            "test_geomap2.covidcast_data",
+            "test_schema.covidcast_data",
             schema_types,
             mode="truncate",
         )
 
         # Check that the data was loaded and equals the original data.
-        df_loaded = pg_hook_delphi.get_df("SELECT * FROM test_geomap2.covidcast_data", df_type="polars")
+        df_loaded = pg_hook_delphi.get_df("SELECT * FROM test_schema.covidcast_data", df_type="polars")
         assert df.equals(df_loaded)
 
         # TODO: Invoke replace_geocode.

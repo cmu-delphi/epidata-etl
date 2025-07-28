@@ -1,6 +1,7 @@
 import importlib
 import io
 import json
+from typing import Literal
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -210,7 +211,9 @@ def pg_hook(mock_airflow_connections):
     try:
         pg_hook = PostgresHook()
         pg_hook.get_conn() # Test the connection.
+        pg_hook.run("CREATE SCHEMA IF NOT EXISTS test_schema;")
         yield pg_hook
+        pg_hook.run("DROP SCHEMA IF EXISTS test_schema CASCADE;")
     except psycopg2.OperationalError as e:
         pytest.skip(f"Could not connect to Postgres database: {e}")
 
@@ -220,8 +223,9 @@ def pg_hook_delphi(mock_airflow_connections):
     """Create a Postgres hook for testing or skip if not available."""
     try:
         pg_hook = PostgresHookDelphi()
-        pg_hook.get_conn() # Test the connection.
+        pg_hook.run("CREATE SCHEMA IF NOT EXISTS test_schema;")
         yield pg_hook
+        pg_hook.run("DROP SCHEMA IF EXISTS test_schema CASCADE;")
     except psycopg2.OperationalError as e:
         pytest.skip(f"Could not connect to Postgres database: {e}")
 
@@ -324,26 +328,22 @@ def sample_parquet_data():
     return buffer.getvalue()
 
 
-def create_postgres_table(postgres_conn, schema_types, schema_name, table_name, drop_schema=True):
+def create_postgres_table(pg_hook, schema_types, table_name):
     """Create a schema and table in Postgres for testing"""
-    if postgres_conn is None:
-        pytest.skip("Could not connect to Postgres database")
-
-    with postgres_conn.cursor() as cursor:
-        column_defs = [f"{k} {v}" for k, v in schema_types.items()]
-        if drop_schema:
-            cursor.execute(f"DROP SCHEMA IF EXISTS {schema_name} CASCADE;")
-        cursor.execute(f"CREATE SCHEMA IF NOT EXISTS {schema_name};")
-        cursor.execute(f"CREATE TABLE {schema_name}.{table_name} ({', '.join(column_defs)});")
-        postgres_conn.commit()
+    column_defs = [f"{k} {v}" for k, v in schema_types.items()]
+    pg_hook.run(f"CREATE TABLE {table_name} ({', '.join(column_defs)});")
 
 
-def get_table_data(postgres_conn, table_name):
-    """Helper to get all data from a table as list of tuples"""
-    with postgres_conn.cursor() as cursor:
-        cursor.execute(f"SELECT * FROM {table_name}")
-        result = cursor.fetchall()
-    return result
+def get_table_data(pg_hook, table_name, type: Literal["records", "pandas", "polars"]):
+    """Helper to get all data from a table as a Polars DataFrame"""
+    if type == "records":
+        return pg_hook.get_records(f"SELECT * FROM {table_name}")
+    elif type == "pandas":
+        return pg_hook.get_df(f"SELECT * FROM {table_name}", df_type="pandas")
+    elif type == "polars":
+        return pg_hook.get_df(f"SELECT * FROM {table_name}", df_type="polars")
+    else:
+        raise ValueError(f"Invalid type: {type}")
 
 
 def create_minio_bucket(minio_client, bucket_name):

@@ -67,7 +67,7 @@ def determine_pull_source(
         return pull_old_task_id if key_present else f"check_{source}_updates"
 
 
-def get_dag_params(variable_key: str, default_params: dict = None) -> dict:
+def get_dag_params(variable_key: str, default_params: dict | None = None) -> dict:
     """Safely get DAG parameters from Airflow Variables.
 
     This function avoids calling Variable.get() at DAG parse time, which causes
