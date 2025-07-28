@@ -5,10 +5,10 @@ name: Python application
 
 on:
   push:
-    branches: ["main"]
+    branches: ["main", "staging"]
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    branches: ["main"]
+    branches: ["main", "staging"]
 
 permissions:
   contents: read
