@@ -11,6 +11,10 @@ with GeoCorr 2022 output (see `convert_geocorr_parquet.py`).
 
 Ignores CHNG-FIPS (ChangeHealthcare data source doesn't update anymore and
 unclear if it ever will).
+
+
+TODO we need to handle American Samoa and other geos which are only present at higher levels with nothing at the census tract level
+Also we need to avoid the problems of megacounties (it's at a different geo_resolution).
 """
 
 from pathlib import Path

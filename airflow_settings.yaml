@@ -154,7 +154,8 @@ airflow:
           "s3_prefix": "geomap",
           "db_conn_id": "postgres_default",
           "db_schema_name": "geomap",
-          "catchup": false
+          "catchup": false,
+          "backdate_crosswalk_versions": true
         }
     - variable_name: delphi_nhsn_regular
       variable_value: >

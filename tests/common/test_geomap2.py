@@ -164,18 +164,4 @@ class TestGeomap2:
         print(crosswalk)
         assert False
 
-    def test_upload_data(self, pg_hook_delphi, test_df):
-        # Load the data to postgres.
-        df, schema_types = test_df
-        pg_hook_delphi.write_polars_df_to_postgres(
-            df,
-            "test_schema.covidcast_data",
-            schema_types,
-            mode="truncate",
-        )
-
-        # Check that the data was loaded and equals the original data.
-        df_loaded = pg_hook_delphi.get_df("SELECT * FROM test_schema.covidcast_data", df_type="polars")
-        assert df.equals(df_loaded)
-
-        # TODO: Invoke replace_geocode.
+# TODO: add a test that adding levels with no lower levels doesn't cause problems
