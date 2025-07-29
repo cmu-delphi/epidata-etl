@@ -21,9 +21,9 @@ WITH reduced_crosswalk ({{ params.from_code }}, {{ params.to_code }}, pop) AS (
 -- Get the total population in the from code so we can contribute to each tocode
 -- a fraction of the value corresponding to (fromcode \intersect tocode) /
 -- fromcode. Converting it to a float to get division correct
-total_crosswalk ({{ params.to_code }}, from_pop) AS (
+total_crosswalk ({{ params.from_code }}, from_pop) AS (
   SELECT
-      {{ params.to_code }},
+      {{ params.from_code }},
       CAST(SUM(population) AS float) AS from_pop
   FROM
       {{ params.crosswalk_schema }}.{{ params.crosswalk_table_name }}
@@ -56,7 +56,7 @@ LEFT JOIN
     total_crosswalk total_cwt
 ON
     -- we're dividing by the total population of the to_code
-    cwt.{{ params.to_code }} = total_cwt.{{ params.to_code }}
+    cwt.{{ params.from_code }} = total_cwt.{{ params.from_code }}
 WHERE
     {{ params.filter_conditions }}
 GROUP BY

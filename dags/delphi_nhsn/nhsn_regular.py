@@ -13,11 +13,12 @@ from pathlib import Path
 
 from airflow.decorators import dag, task, task_group
 from airflow.operators.python import BranchPythonOperator
-from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from airflow.providers.amazon.aws.transfers.sql_to_s3 import SqlToS3Operator
+from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from airflow.providers.postgres.hooks.postgres import PostgresHook
 from dotenv import load_dotenv
 
+from common.operators.geo_mapper import GeomapOperator
 from common.operators.s3_postgres_operator import S3ToPostgresOperator
 from common.operators.socrata_s3_operator import SocrataToS3Operator
 from common.utils.constants import DEFAULT_PARAMS
@@ -30,6 +31,10 @@ load_dotenv()
 AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
 DAG_ID = "nhsn_regular"
 DAG_CONSTANTS = NHSNConstants()
+# Priority order for params:
+# 1. Airflow Variables (if exists)
+# 2. DAG-specific modifications to DEFAULT_PARAMS
+# 3. DEFAULT_PARAMS
 DEFAULT_PARAMS |= {"db_schema_name": DAG_ID, "s3_prefix": DAG_ID}
 params = get_dag_params(f"delphi_{DAG_ID}", DEFAULT_PARAMS)
 
@@ -41,7 +46,7 @@ params = get_dag_params(f"delphi_{DAG_ID}", DEFAULT_PARAMS)
     catchup=params["catchup"],
     tags=["indicator"],
     dagrun_timeout=timedelta(minutes=120),
-    template_searchpath=f"{AIRFLOW_HOME}/include/sql/nhsn/",
+    template_searchpath=[f"{AIRFLOW_HOME}/include/sql/nhsn/", f"{AIRFLOW_HOME}/include/sql/common/geomap"],
 )
 def nhsn_regular():
     db_init = SQLExecuteQueryOperator(
@@ -135,36 +140,58 @@ def ingest_signal_data_task_group(raw_data_column_name: str, signal_name: str, d
         )
         # Set up dependencies immediately
         ingest_signal_data_task >> geo_chunk
+    for geo in params["geos"]:
+        if geo in ["nation", "state_abbr"]:
+            # US and state_abbr are already ingested in the signal table.
+            continue
+        geo_chunk_2 = GeomapOperator(
+            task_id=f"{raw_data_column_name}_{geo}_sql_geomapper",
+            conn_id="postgres_default",
+            normalized=False,
+            data_table_name=f"{db_schema_name}.{signal_name}",
+            to_table_name=f"{db_schema_name}.{signal_name}_{geo}_sql_geomapper",
+            from_code="state_abbr",
+            to_code=geo,
+            data_cols=["val"],
+            group_by_cols=["time_value"],
+            from_geo_col="geo_id",
+            to_geo_col="geo_id",
+            trigger_rule="one_success",
+        )
+        ingest_signal_data_task >> geo_chunk_2
 
 
 @task
 def ingest_signal_data(raw_data_column_name: str, signal_name: str, db_schema_name: str, db_conn_id: str):
     """Create the signal tables in the database."""
+    # Swap these if you want to recreate the table.
+    # drop_sql = f"""DROP TABLE IF EXISTS {db_schema_name}.{signal_name};"""
+    drop_sql = ""
     create_sql = f"""CREATE TABLE IF NOT EXISTS {db_schema_name}.{signal_name} (
         geo_type text,
         geo_id text,
-        timestamp timestamp,
+        time_value timestamp,
         val float
     );"""
-    insert_state_sql = f"""INSERT INTO {db_schema_name}.{signal_name} (geo_type, geo_id, timestamp, val)
+    insert_state_sql = f"""INSERT INTO {db_schema_name}.{signal_name} (geo_type, geo_id, time_value, val)
         SELECT 'state_abbr' as geo_type,
             lower(jurisdiction) as geo_id,
-            weekendingdate as timestamp,
+            weekendingdate as time_value,
             {raw_data_column_name} as val
         FROM {db_schema_name}.load_table
-        WHERE lower(jurisdiction) != 'us';
+        WHERE lower(jurisdiction) != 'us' AND lower(jurisdiction) NOT LIKE '%region%';
     """
-    insert_us_sql = f"""INSERT INTO {db_schema_name}.{signal_name} (geo_type, geo_id, timestamp, val)
+    insert_us_sql = f"""INSERT INTO {db_schema_name}.{signal_name} (geo_type, geo_id, time_value, val)
         SELECT 'nation' as geo_type,
             'us' as geo_id,
-            weekendingdate as timestamp,
+            weekendingdate as time_value,
             {raw_data_column_name} as val
         FROM {db_schema_name}.load_table
-        WHERE lower(jurisdiction) = 'us';
+        WHERE lower(jurisdiction) != 'us' AND lower(jurisdiction) NOT LIKE '%region%';
     """
 
     pg_hook = PostgresHook(postgres_conn_id=db_conn_id)
-    pg_hook.run(create_sql + insert_state_sql + insert_us_sql)
+    pg_hook.run(drop_sql + create_sql + insert_state_sql + insert_us_sql)
 
 
 nhsn_regular()

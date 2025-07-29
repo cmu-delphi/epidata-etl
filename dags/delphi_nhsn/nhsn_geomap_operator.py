@@ -31,7 +31,7 @@ class NHSNGeoMapOperator(BaseOperator):
         # Get the state data as a pandas dataframe
         source_df = pg_hook.get_df(
             f"""
-            SELECT val,timestamp,geo_id,geo_type
+            SELECT val,time_value,geo_id,geo_type
             FROM {self.source_table_name}
             WHERE geo_type = '{self.from_geo_res}'
             """,
@@ -40,7 +40,7 @@ class NHSNGeoMapOperator(BaseOperator):
         self.log.info("Pandas source_df: %s", source_df)
         self.log.info("Pandas source_df columns: %s", source_df.columns)
         source_df["val"] = source_df["val"].astype(float)
-        source_df["timestamp"] = pd.to_datetime(source_df["timestamp"])
+        source_df["time_value"] = pd.to_datetime(source_df["time_value"])
         # Geomap the state data
         geomapped_df = self.geomap(source_df)
         # Convert to polars dataframe and write to postgres load table
@@ -53,7 +53,7 @@ class NHSNGeoMapOperator(BaseOperator):
             CREATE TABLE {self.source_table_name}_{self.to_geo_res}_load_table (
                 geo_type text,
                 geo_id text,
-                timestamp timestamp,
+                time_value timestamp,
                 val float
             );
             """
@@ -61,14 +61,14 @@ class NHSNGeoMapOperator(BaseOperator):
         pg_hook.write_polars_df_to_postgres(
             pl_df,
             f"{self.source_table_name}_{self.to_geo_res}_load_table",
-            schema_types={"geo_type": "text", "geo_id": "text", "timestamp": "timestamp", "val": "float"},
+            schema_types={"geo_type": "text", "geo_id": "text", "time_value": "timestamp", "val": "float"},
             mode="truncate",
         )
         # Insert the data into the main table
         pg_hook.run(
             f"""
-            INSERT INTO {self.source_table_name} (geo_type, geo_id, timestamp, val)
-            SELECT geo_type, geo_id, timestamp, val
+            INSERT INTO {self.source_table_name} (geo_type, geo_id, time_value, val)
+            SELECT geo_type, geo_id, time_value, val
             FROM {self.source_table_name}_{self.to_geo_res}_load_table;
             """
         )
@@ -82,7 +82,13 @@ class NHSNGeoMapOperator(BaseOperator):
         if self.to_geo_res == "hhs":
             df = geo_mapper.add_geocode(df, "state_id", "state_code", from_col="state_id", new_col="state_code")
             df_new = geo_mapper.replace_geocode(
-                df, from_col="state_code", from_code="state_code", new_col="geo_id", new_code="hhs", data_cols=["val"]
+                df,
+                from_col="state_code",
+                from_code="state_code",
+                new_col="geo_id",
+                new_code="hhs",
+                date_col="time_value",
+                data_cols=["val"],
             )
         elif self.to_geo_res == "hrr":
             raise NotImplementedError("HRR geomapping not implemented")
@@ -92,10 +98,11 @@ class NHSNGeoMapOperator(BaseOperator):
                 from_col="state_id",
                 from_code=self.from_geo_res,
                 new_code=self.to_geo_res,
+                date_col="time_value",
                 data_cols=["val"],
                 new_col="geo_id",
             )
         df_new["geo_type"] = self.to_geo_res
 
         self.log.info("Geomapped dataframe: %s", len(df_new))
-        return df_new[["geo_type", "geo_id", "timestamp", "val"]]
+        return df_new[["geo_type", "geo_id", "time_value", "val"]]

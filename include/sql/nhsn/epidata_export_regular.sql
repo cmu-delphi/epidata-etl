@@ -5,7 +5,7 @@ SELECT
          WHEN geo_type = 'state_abbr' THEN 'state'
     ELSE geo_type END as geo_type,
     geo_id as geo_value,
-    REPLACE(LEFT(CAST(timestamp AS VARCHAR), 10), '-' , '') as time_value,
+    REPLACE(LEFT(CAST(time_value AS VARCHAR), 10), '-' , '') as time_value,
     val as value,
     NULL as sample_size,
     NULL as se
@@ -19,7 +19,7 @@ SELECT
          WHEN geo_type = 'state_abbr' THEN 'state'
     ELSE geo_type END as geo_type,
     geo_id as geo_value,
-    REPLACE(LEFT(CAST(timestamp AS VARCHAR), 10), '-' , '') as time_value,
+    REPLACE(LEFT(CAST(time_value AS VARCHAR), 10), '-' , '') as time_value,
     val as value,
     NULL as sample_size,
     NULL as se
@@ -33,7 +33,7 @@ SELECT
          WHEN geo_type = 'state_abbr' THEN 'state'
     ELSE geo_type END as geo_type,
     geo_id as geo_value,
-    REPLACE(LEFT(CAST(timestamp AS VARCHAR), 10), '-' , '') as time_value,
+    REPLACE(LEFT(CAST(time_value AS VARCHAR), 10), '-' , '') as time_value,
     val as value,
     NULL as sample_size,
     NULL as se
@@ -47,7 +47,7 @@ SELECT
          WHEN geo_type = 'state_abbr' THEN 'state'
     ELSE geo_type END as geo_type,
     geo_id as geo_value,
-    REPLACE(LEFT(CAST(timestamp AS VARCHAR), 10), '-' , '') as time_value,
+    REPLACE(LEFT(CAST(time_value AS VARCHAR), 10), '-' , '') as time_value,
     val as value,
     NULL as sample_size,
     NULL as se
@@ -61,7 +61,7 @@ SELECT
          WHEN geo_type = 'state_abbr' THEN 'state'
     ELSE geo_type END as geo_type,
     geo_id as geo_value,
-    REPLACE(LEFT(CAST(timestamp AS VARCHAR), 10), '-' , '') as time_value,
+    REPLACE(LEFT(CAST(time_value AS VARCHAR), 10), '-' , '') as time_value,
     val as value,
     NULL as sample_size,
     NULL as se
@@ -75,7 +75,7 @@ SELECT
          WHEN geo_type = 'state_abbr' THEN 'state'
     ELSE geo_type END as geo_type,
     geo_id as geo_value,
-    REPLACE(LEFT(CAST(timestamp AS VARCHAR), 10), '-' , '') as time_value,
+    REPLACE(LEFT(CAST(time_value AS VARCHAR), 10), '-' , '') as time_value,
     val as value,
     NULL as sample_size,
     NULL as se
