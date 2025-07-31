@@ -32,7 +32,7 @@ class PostgresHookDelphi(PostgresHook):
         df: pl.DataFrame,
         postgres_table_name: str,
         schema_types: dict[str, str],
-        mode: Literal["create", "append", "truncate"] = "truncate",
+        mode: Literal["create", "append", "truncate"],
     ) -> None:
         """Save a Polars DataFrame to a PostgreSQL table.
 
@@ -64,7 +64,7 @@ class PostgresHookDelphi(PostgresHook):
         self,
         csv_stream: io.BytesIO,
         postgres_table_name: str,
-        mode: Literal["create", "append", "truncate"] = "truncate",
+        mode: Literal["create", "append", "truncate"],
         schema_types: dict[str, str] | None = None,
     ) -> None:
         """Efficiently upload a CSV into a postgres database.
@@ -110,38 +110,53 @@ class PostgresHookDelphi(PostgresHook):
             A stream of CSV bytes (e.g. from an open file, memory, or a network
             connection). It should be at the start of the file.
         postgres_table_name: str
-            The specific table to upload to; it must match the columns and types of
-            the streamed csv. Currently unchecked.
+            The specific table to upload to (including the schema). It must
+            match the columns and types of the streamed csv. There are no guard
+            rails for this in this function. If you need something safer, use
+            the write_polars_df_to_postgres in combination with
+            read_file_to_polars method (the latter of which has guard rails for
+            the schema).
         mode: Literal["create", "append", "truncate"]
             If "truncate", the table will be emptied before the new data is
-            uploaded. If "append", the new data will be appended to the table, and error if there is no such table. `"create"` will create if it doesn't exist, and append if it does.
+            uploaded. If "append", the new data will be appended to the table or
+            error if there is no such table. "create" will create the table if
+            it doesn't exist and append if it does.
         schema_types: dict[str, str] | None
-            A dictionary of column names and Postgres types to use when creating the
-            table. If None, the schema of the table is assumed to match the CSV. If
-            not in "create" mode, does nothing.
+            A dictionary of column names and Postgres types to use when creating
+            the table. If None, the schema of the table is assumed to match the
+            CSV. If not in "create" mode, does nothing.
 
         Returns
         -------
             None
         """
-        check_schema(schema_types)
-        if "." in postgres_table_name:
-            schema_name, table_name = postgres_table_name.split(".")
-        else:
-            schema_name, table_name = "public", postgres_table_name
-
-        make_schema_sql = f"CREATE SCHEMA IF NOT EXISTS {schema_name};"
-        truncate_sql = f"TRUNCATE TABLE {postgres_table_name};"
-        column_defs = [f"{k} {v}" for k, v in schema_types.items()]
-        create_table_sql = f"CREATE TABLE IF NOT EXISTS {postgres_table_name} ({', '.join(column_defs)});"
+        # The common COPY command.
         copy_sql = f"COPY {postgres_table_name} FROM STDIN (FORMAT CSV, HEADER);"
 
         if mode == "append":
-            # just append it to the table and move on
+            # Just copy the data into the table.
             sql_to_execute = copy_sql
         elif mode == "create":
+            # Extract the schema name from the table name, so we can create it.
+            # Otherwise, error.
+            if "." not in postgres_table_name:
+                raise ValueError("postgres_table_name must include the schema name in create mode")
+            schema_name = postgres_table_name.split(".")[0]
+            # Create the schema if it doesn't exist.
+            make_schema_sql = f"CREATE SCHEMA IF NOT EXISTS {schema_name};"
+            # We need the schema types to create the table.
+            if schema_types is None:
+                raise ValueError("schema_types must be provided in create mode")
+            check_schema(schema_types)
+            # Create the table.
+            column_defs = [f"{k} {v}" for k, v in schema_types.items()]
+            create_table_sql = f"CREATE TABLE IF NOT EXISTS {postgres_table_name} ({', '.join(column_defs)});"
+            # Make full SQL to execute.
             sql_to_execute = f"{make_schema_sql} {create_table_sql} {copy_sql}"
         elif mode == "truncate":
+            # Truncate the table.
+            truncate_sql = f"TRUNCATE TABLE {postgres_table_name};"
+            # Make full SQL to execute.
             sql_to_execute = f"{truncate_sql} {copy_sql}"
         elif mode == "unique":
             raise NotImplementedError("needs a better method of handling duplicate keys")

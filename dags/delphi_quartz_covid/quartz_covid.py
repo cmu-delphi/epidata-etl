@@ -77,6 +77,7 @@ def quartz_covid():
         postgres_table_name=f"{DAG_ID}.pull_data_{'{{ ds_nodash }}'}",
         postgres_conn_id="postgres_default",
         schema_types=ALL_SOURCE_COLUMNS,
+        mode="truncate",
     )
 
     create_source_table >> s3_key >> pull_data_from_file

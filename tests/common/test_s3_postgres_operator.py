@@ -20,6 +20,7 @@ class TestS3ToPostgresOperator:
                 aws_conn_id="aws_default",
                 postgres_table_name="test_schema.test_table",
                 schema_types=sample_schema_types,
+                mode="truncate",
                 postgres_conn_id="postgres_default",
             )
             operator.execute(None)

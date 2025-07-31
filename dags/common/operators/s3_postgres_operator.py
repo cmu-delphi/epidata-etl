@@ -42,7 +42,9 @@ class S3ToPostgresOperator(BaseOperator):
         of columns on the file being loaded.
     mode: Literal["create", "append", "truncate"]
         Whether to create the table before loading the data, truncate it, or
-        append to it.
+        append to it. Note of warning: if using truncate and you have multiple
+        Airflow workers running load operations, make sure they're not writing
+        to the same table.
     """
 
     template_fields: Sequence[str] = ("s3_key", "postgres_table_name")
@@ -54,12 +56,12 @@ class S3ToPostgresOperator(BaseOperator):
         postgres_table_name: str,
         postgres_conn_id: str,
         schema_types: dict[str, str],
+        mode: Literal["create", "append", "truncate"],
         s3_bucket: str | None = None,
         date_formats: dict[str, str | list[str]] | None = None,
         datetime_formats: dict[str, str | list[str]] | None = None,
         date_kwargs: dict[str, Any] | None = None,
         datetime_kwargs: dict[str, Any] | None = None,
-        mode: Literal["create", "append", "truncate"] = "truncate",
         *args,
         **kwargs,
     ):
@@ -77,12 +79,12 @@ class S3ToPostgresOperator(BaseOperator):
         self.postgres_table_name = postgres_table_name
         self.postgres_conn_id = postgres_conn_id
         self.schema_types = schema_types
+        self.mode = mode
+        self.s3_bucket = s3_bucket
         self.date_formats = date_formats
         self.datetime_formats = datetime_formats
         self.date_kwargs = date_kwargs
         self.datetime_kwargs = datetime_kwargs
-        self.mode = mode
-        self.s3_bucket = s3_bucket
 
     def execute(self, context):  # Airflow requires `context` # noqa: ARG002
         df = self.s3_hook_delphi.read_file_to_polars(
