@@ -81,7 +81,7 @@ airflow:
             "percent_visits_smoothed_1": "float",
             "percent_visits_smoothed_covid": "float",
             "percent_visits_smoothed_rsv": "float",
-            "timestamp": "date"
+            "week_end": "date"
           },
           "dataset_id": "rdmq-nq56",
           "geos": [
