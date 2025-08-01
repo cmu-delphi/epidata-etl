@@ -144,6 +144,11 @@ def nndss():
             aws_conn_id="aws_default",
             parser=lambda filepath: parse_json_gz_file(filepath, ALL_SOCRATA_COLUMNS),
             trigger_rule="all_done",
+            commit_every=chunk_size,
+            retries=5,
+            retry_delay=pendulum.duration(seconds=10),
+            retry_exponential_backoff=True,
+            queue="s3-to-sql",
         ).expand(
             s3_key=S3_keys_from_S3,
         )
