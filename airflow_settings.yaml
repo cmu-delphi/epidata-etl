@@ -37,6 +37,8 @@ airflow:
         }
     - conn_id: socrata_conn_id
       conn_type: socrata
+    - conn_id: gcp_conn_default
+      conn_type: gcpbigquery
     - conn_id: census_conn_id
       conn_type: http
       conn_host:

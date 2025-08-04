@@ -27,9 +27,10 @@ DAG_IDS = [
     "quartz",
 ]
 INDICATOR_DAGS = [id for id in DAG_IDS if "init" not in id]
-SOCRATA_DATA_FILEPATH = list(Path(f"{TEST_ROOT_DIR}/data/sample/socrata").glob("*page.json"))
-SOCRATA_METADATA_FILEPATH = list(Path(f"{TEST_ROOT_DIR}/data/sample/socrata").glob("*metadata.json"))
-CENSUS_DATA_ROOT = TEST_ROOT_DIR / "data" / "sample" / "census"
+SAMPLE_DATA_FILEPATH =  f"{TEST_ROOT_DIR}/data/sample"
+SOCRATA_DATA_FILEPATH = list(Path(f"{SAMPLE_DATA_FILEPATH}/socrata").glob("*page.json"))
+SOCRATA_METADATA_FILEPATH = list(Path(f"{SAMPLE_DATA_FILEPATH}/socrata").glob("*metadata.json"))
+CENSUS_DATA_ROOT = f"{SAMPLE_DATA_FILEPATH}/census"
 
 
 @pytest.fixture(autouse=True)
@@ -75,6 +76,11 @@ def mock_airflow_connections():
                 conn_id="census_default",
                 conn_type="generic",
                 password="testing123",
+            )
+        elif conn_id == "gcp_conn_default":
+            mock_conn = Connection(
+                conn_id="gcp_conn_default",
+                conn_type="gcp"
             )
         else:
             raise ValueError(f"Unknown connection ID: {conn_id}")

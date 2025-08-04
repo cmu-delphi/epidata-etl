@@ -62,9 +62,9 @@ sql_to_pandas_type_dict = {
     "bigserial": "Int64",
     # Floats
     "real": "float32",
+    "float": "float64",
     "float4": "float32",
     "float8": "float64",
-    "float": "float64",
     "double precision": "float64",
     "numeric": "float64",  # Arbitrary precision decimal. Will lose precision.
     "decimal": "float32",  # Arbitrary precision decimal. Will lose precision.
