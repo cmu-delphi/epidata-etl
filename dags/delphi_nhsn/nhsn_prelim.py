@@ -16,13 +16,14 @@ from airflow.operators.python import BranchPythonOperator
 from airflow.providers.amazon.aws.transfers.sql_to_s3 import SqlToS3Operator
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from airflow.providers.postgres.hooks.postgres import PostgresHook
+from airflow.sensors.python import PythonSensor
 from dotenv import load_dotenv
 
 from common.operators.geo_mapper import GeomapOperator
 from common.operators.s3_postgres_operator import S3ToPostgresOperator
 from common.operators.socrata_s3_operator import SocrataToS3Operator
 from common.utils.constants import DEFAULT_PARAMS
-from common.utils.helper_functions import determine_pull_source, get_dag_params
+from common.utils.helper_functions import check_updates_socrata, determine_pull_source, get_dag_params
 from delphi_nhsn.constants import NHSNConstants
 from delphi_nhsn.nhsn_geomap_operator import NHSNGeoMapOperator
 
@@ -59,6 +60,15 @@ def nhsn_prelim():
         },
     )
 
+    check_nhsn_prelim_updates = PythonSensor(
+        task_id=f"check_{DAG_ID}_updates",
+        python_callable=check_updates_socrata,
+        op_kwargs={"dataset_id": DAG_CONSTANTS.PRELIM_DATASET_ID},
+        mode="reschedule",
+        poke_interval=60 * 10,  # run the callable per poke interval
+        timeout=60 * 60 * 6,
+    )
+
     s3_prefix = Path(params["s3_prefix"])
     s3_key = s3_prefix / "nhsn_{{ ds_nodash }}.json.gz"
     determine_pull_method = BranchPythonOperator(
@@ -80,6 +90,7 @@ def nhsn_prelim():
         s3_key=str(s3_key),
         s3_bucket=params["s3_bucket"],
         aws_conn_id=params["aws_conn_id"],
+        trigger_rule="none_failed_min_one_success",
     )
     upload_s3_to_postgres = S3ToPostgresOperator(
         task_id="upload_s3_to_postgres",
@@ -93,6 +104,10 @@ def nhsn_prelim():
         mode="truncate",
     )
 
+    # three downstream tasks (check for updates, pull from source, pull from s3)
+    db_init >> determine_pull_method >> [pull_socrata_to_s3, upload_s3_to_postgres, check_nhsn_prelim_updates]
+    check_nhsn_prelim_updates >> pull_socrata_to_s3 >> upload_s3_to_postgres
+
     s3_key = f"{DAG_ID}/{'{{ ds_nodash }}'}"
     sql_to_s3_task_with_groupby = SqlToS3Operator(
         task_id="nhsn_export_acquisition_data",
@@ -105,10 +120,6 @@ def nhsn_prelim():
         pd_kwargs={"index": False},
         groupby_kwargs={"by": ["signal", "geo_type"]},
     )
-
-    # Two paths to ingest data, either get from API or skip it.
-    db_init >> determine_pull_method >> pull_socrata_to_s3 >> upload_s3_to_postgres
-    db_init >> determine_pull_method >> upload_s3_to_postgres
 
     # Create signal processing tasks for each signal
     for raw_data_column_name, signal_name in DAG_CONSTANTS.SIGNALS_RENAME_MAP_PRELIM.items():
