@@ -119,6 +119,7 @@ def nhsn_prelim():
         file_format="csv",
         pd_kwargs={"index": False},
         groupby_kwargs={"by": ["signal", "geo_type"]},
+        params={"schema_name": params["db_schema_name"]},
     )
 
     # Create signal processing tasks for each signal

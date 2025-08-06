@@ -9,7 +9,7 @@ SELECT
     val as value,
     NULL as sample_size,
     NULL as se
-FROM nhsn_regular.confirmed_admissions_covid_ew
+FROM {{ params.schema_name }}.confirmed_admissions_covid_ew
 WHERE geo_id NOT LIKE 'region%'
 UNION
 SELECT
@@ -23,7 +23,7 @@ SELECT
     val as value,
     NULL as sample_size,
     NULL as se
-FROM nhsn_regular.confirmed_admissions_flu_ew
+FROM {{ params.schema_name }}.confirmed_admissions_flu_ew
 WHERE geo_id NOT LIKE 'region%'
 UNION
 SELECT
@@ -37,7 +37,7 @@ SELECT
     val as value,
     NULL as sample_size,
     NULL as se
-FROM nhsn_regular.confirmed_admissions_rsv_ew
+FROM {{ params.schema_name }}.confirmed_admissions_rsv_ew
 WHERE geo_id NOT LIKE 'region%'
 UNION
 SELECT
@@ -51,7 +51,7 @@ SELECT
     val as value,
     NULL as sample_size,
     NULL as se
-FROM nhsn_regular.hosprep_confirmed_admissions_covid_ew
+FROM {{ params.schema_name }}.hosprep_confirmed_admissions_covid_ew
 WHERE geo_id NOT LIKE 'region%'
 UNION
 SELECT
@@ -65,7 +65,7 @@ SELECT
     val as value,
     NULL as sample_size,
     NULL as se
-FROM nhsn_regular.hosprep_confirmed_admissions_flu_ew
+FROM {{ params.schema_name }}.hosprep_confirmed_admissions_flu_ew
 WHERE geo_id NOT LIKE 'region%'
 UNION
 SELECT
@@ -79,5 +79,5 @@ SELECT
     val as value,
     NULL as sample_size,
     NULL as se
-FROM nhsn_regular.hosprep_confirmed_admissions_rsv_ew
+FROM {{ params.schema_name }}.hosprep_confirmed_admissions_rsv_ew
 WHERE geo_id NOT LIKE 'region%'

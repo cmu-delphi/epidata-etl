@@ -115,6 +115,7 @@ def nhsn_regular():
         file_format="csv",
         pd_kwargs={"index": False},
         groupby_kwargs={"by": ["signal", "geo_type"]},
+        params={"schema_name": params["db_schema_name"]},
     )
 
     # Two paths to ingest data, either get from API or skip it.
