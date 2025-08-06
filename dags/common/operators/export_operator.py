@@ -1,4 +1,4 @@
-"""operator to minick delphi_utils export_to_csv"""
+"""operator to mimic delphi_utils export_to_csv"""
 
 from airflow.models import BaseOperator
 from airflow.providers.postgres.hooks.postgres import PostgresHook

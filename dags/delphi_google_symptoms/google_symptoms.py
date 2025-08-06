@@ -73,7 +73,8 @@ def google_symptoms():
         }
         ## TODO Test code
         query_date_dict["start_date"] = "2025-02-10"
-        query_date_dict["end_date"] = "2025-02-11"
+        query_date_dict["end_date"] = "2025-02-18"
+
         return query_date_dict
 
     get_dates = query_dates()
@@ -146,8 +147,53 @@ def google_symptoms():
             },
         )
 
-        pull_google_symptoms_from_api >> create_preprocessed_table >> process_source_table
-        pull_google_symptoms_from_file >> create_preprocessed_table >> process_source_table
+        for set_name in SYMPTOM_SETS_LONG.keys():
+            smoothed_col = f"{set_name}_smoothed_search"
+
+            create_seven_day_avg_table = SQLExecuteQueryOperator(
+                task_id=f"create_seven_day_avg_table_{geo_level}_{set_name}",
+                conn_id="postgres_default",
+                sql="create_seven_day_avg_tables.sql",
+                params={
+                    "table_name": f"{geo_level}_{smoothed_col}",
+                    "reference_table_name": f"{geo_level}",
+                    "key_cols": {
+                        key: DB_META_SSET_COLTYPES[key]
+                        for key in DB_META_SSET_COLTYPES.keys()
+                        if key in ("geo_id", "date")
+                    },
+                    "smoothed_col": smoothed_col,
+                    "source": DAG_ID,
+                },
+            )
+
+            calculate_seven_day_avg = SQLExecuteQueryOperator(
+                task_id=f"calculate_seven_day_avg_{geo_level}_{set_name}",
+                conn_id="postgres_default",
+                sql="calculate_seven_day_avg.sql",
+                params={
+                    "source_table_name": f"processed_{geo_level}",
+                    "result_table_name": f"{geo_level}_{smoothed_col}",
+                    "signal_col": set_name,
+                    "smoothed_col": smoothed_col,
+                    "source": DAG_ID,
+                },
+            )
+
+            (
+                pull_google_symptoms_from_api
+                >> create_preprocessed_table
+                >> process_source_table
+                >> create_seven_day_avg_table
+                >> calculate_seven_day_avg
+            )
+            (
+                pull_google_symptoms_from_file
+                >> create_preprocessed_table
+                >> process_source_table
+                >> create_seven_day_avg_table
+                >> calculate_seven_day_avg
+            )
 
         create_source_table >> determine_pull_method >> [pull_google_symptoms_from_api, pull_google_symptoms_from_file]
 
