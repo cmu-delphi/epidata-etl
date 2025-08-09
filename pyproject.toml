@@ -50,10 +50,10 @@ omit = [
     "tests/*",
     "test/*",
     "*/_template/*",
-    #TODO need to revamp
-    "dags/**/*geomap*.py",
-    #TODO remove export_operator.py depricate
+    # TODO remove export_operator.py depricate
     "export_operator.py",
     # dags need to be tested with integrations
     "dags/delphi_*/*.py",
+    # TODO: Temporarily exclude the geomap operator from coverage.
+    "dags/common/operators/geo_mapper.py",
 ]

@@ -1,19 +1,38 @@
 import importlib
 import io
 import json
-from typing import Literal
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any, Literal, cast
 from unittest.mock import MagicMock, patch
 
 import boto3
+import pandas as pd
+import polars as pl
 import psycopg2
 import pytest
+from datetime import datetime
 from airflow.providers.postgres.hooks.postgres import PostgresHook
 from botocore.exceptions import ClientError
 from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
+from airflow.models.dag import DAG
 
-PROJ_DIR = Path(__file__).resolve().parent.parent
-TEST_ROOT_DIR = Path(__file__).resolve().parent
+
+@dataclass
+class TestCommonConstants:
+    DEFAULT_DATE = datetime(2024,1,2,0,0,0)
+    DEFAULT_DS_NODASH = DEFAULT_DATE.strftime("%Y%m%d")
+    DEFAULT_TS_NODASH = DEFAULT_DATE.strftime("%Y%m%dT%H%M%S")
+    DEFAULT_DS = DEFAULT_DATE.strftime("%Y-%m-%d")
+    DEFAULT_TS = DEFAULT_DATE.strftime("%Y-%m-%dT%H:%M:%S")
+    TEST_ROOT_DIR = Path(__file__).resolve().parent
+    PROJ_DIR = TEST_ROOT_DIR.parent
+    SQL_ROOT = PROJ_DIR / "include" / "sql"
+    DATA_PATH_FULL = TEST_ROOT_DIR / "data" / "full"
+    DATA_PATH_SAMPLE = TEST_ROOT_DIR / "data" / "sample"
+
+CONSTS = TestCommonConstants()
+
 # List all DAGs to test.
 DAG_IDS = [
     "geomap",
@@ -27,10 +46,9 @@ DAG_IDS = [
     "quartz",
 ]
 INDICATOR_DAGS = [id for id in DAG_IDS if "init" not in id]
-SAMPLE_DATA_FILEPATH =  f"{TEST_ROOT_DIR}/data/sample"
-SOCRATA_DATA_FILEPATH = list(Path(f"{SAMPLE_DATA_FILEPATH}/socrata").glob("*page.json"))
-SOCRATA_METADATA_FILEPATH = list(Path(f"{SAMPLE_DATA_FILEPATH}/socrata").glob("*metadata.json"))
-CENSUS_DATA_ROOT = f"{SAMPLE_DATA_FILEPATH}/census"
+SOCRATA_DATA_FILEPATH = list(Path(f"{CONSTS.TEST_ROOT_DIR}/data/sample/socrata").glob("*page.json"))
+SOCRATA_METADATA_FILEPATH = list(Path(f"{CONSTS.TEST_ROOT_DIR}/data/sample/socrata").glob("*metadata.json"))
+CENSUS_DATA_ROOT = f"{CONSTS.TEST_ROOT_DIR}/data/sample/census"
 
 
 @pytest.fixture(autouse=True)
@@ -104,6 +122,15 @@ def mock_airflow_connections():
     ):
         yield
 
+@pytest.fixture
+def test_dag():
+    test_dag = DAG(
+        "test_dag",
+        schedule=None,
+        start_date=datetime(2017,1,1),
+    )
+    yield test_dag
+    test_dag.clear()
 
 @pytest.fixture
 def dagbag():
@@ -129,7 +156,7 @@ def dagbag():
         if dag_table_exists:
             # Import DagBag, now that we know the real database is available
             from airflow.models import DagBag
-            yield DagBag(dag_folder=f"{PROJ_DIR}/dags/", include_examples=False)
+            yield DagBag(dag_folder=f"{CONSTS.PROJ_DIR}/dags/", include_examples=False)
     except psycopg2.OperationalError as e:
         pytest.skip(f"Could not connect to Postgres database: {e}")
 
@@ -140,9 +167,10 @@ def mock_context():
     return {
         "dag": MagicMock(),
         "task": MagicMock(),
-        "ts": "2024-01-01T00:00:00",
-        "execution_date": "2024-01-01T00:00:00",
-        "ds_nodash": "20240101",
+        "ts": CONSTS.DEFAULT_TS,
+        "execution_date": CONSTS.DEFAULT_TS,
+        "ds_nodash": CONSTS.DEFAULT_DS_NODASH,
+        "ts_nodash": CONSTS.DEFAULT_TS_NODASH,
         # add any other context vars you might need
     }
 
@@ -217,9 +245,9 @@ def pg_hook(mock_airflow_connections):
     try:
         pg_hook = PostgresHook()
         pg_hook.get_conn() # Test the connection.
-        pg_hook.run("CREATE SCHEMA IF NOT EXISTS test_schema;")
+        pg_hook.run("CREATE SCHEMA IF NOT EXISTS test_schema;") # type: ignore
         yield pg_hook
-        pg_hook.run("DROP SCHEMA IF EXISTS test_schema CASCADE;")
+        pg_hook.run("DROP SCHEMA IF EXISTS test_schema CASCADE;") # type: ignore
     except psycopg2.OperationalError as e:
         pytest.skip(f"Could not connect to Postgres database: {e}")
 
@@ -229,9 +257,9 @@ def pg_hook_delphi(mock_airflow_connections):
     """Create a Postgres hook for testing or skip if not available."""
     try:
         pg_hook = PostgresHookDelphi()
-        pg_hook.run("CREATE SCHEMA IF NOT EXISTS test_schema;")
+        pg_hook.run("CREATE SCHEMA IF NOT EXISTS test_schema;") # type: ignore
         yield pg_hook
-        pg_hook.run("DROP SCHEMA IF EXISTS test_schema CASCADE;")
+        pg_hook.run("DROP SCHEMA IF EXISTS test_schema CASCADE;") # type: ignore
     except psycopg2.OperationalError as e:
         pytest.skip(f"Could not connect to Postgres database: {e}")
 
@@ -340,16 +368,21 @@ def create_postgres_table(pg_hook, schema_types, table_name):
     pg_hook.run(f"CREATE TABLE {table_name} ({', '.join(column_defs)});")
 
 
-def get_table_data(pg_hook, table_name, type: Literal["records", "pandas", "polars"]):
+def get_table_data(pg_hook, table_name, output_type: Literal["records", "pandas", "polars"]):
     """Helper to get all data from a table as a Polars DataFrame"""
-    if type == "records":
-        return pg_hook.get_records(f"SELECT * FROM {table_name}")
-    elif type == "pandas":
-        return pg_hook.get_df(f"SELECT * FROM {table_name}", df_type="pandas")
-    elif type == "polars":
-        return pg_hook.get_df(f"SELECT * FROM {table_name}", df_type="polars")
+    return get_table_data_query(pg_hook, f"SELECT * FROM {table_name}", output_type)
+
+
+def get_table_data_query(pg_hook, query, output_type: Literal["records", "pandas", "polars"]):
+    """Helper to get all data from a table as a Polars DataFrame"""
+    if output_type == "records":
+        return cast(list[tuple], pg_hook.get_records(query))
+    elif output_type == "pandas":
+        return cast(pd.DataFrame, pg_hook.get_df(query, df_type="pandas"))
+    elif output_type == "polars":
+        return cast(pl.DataFrame, pg_hook.get_df(query, df_type="polars"))
     else:
-        raise ValueError(f"Invalid type: {type}")
+        raise ValueError(f"Invalid type: {output_type}")
 
 
 def create_minio_bucket(minio_client, bucket_name):

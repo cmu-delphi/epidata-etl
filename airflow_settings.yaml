@@ -106,7 +106,8 @@ airflow:
             "percent_visits_smoothed_1": "smoothed_pct_ed_visits_influenza",
             "percent_visits_smoothed_covid": "smoothed_pct_ed_visits_covid",
             "percent_visits_smoothed_rsv": "smoothed_pct_ed_visits_rsv"
-          }
+          },
+          "crosswalk_version": 20250701
         }
     - variable_name: delphi_nndss
       variable_value: >

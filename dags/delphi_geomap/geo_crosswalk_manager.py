@@ -35,12 +35,6 @@ a CSV file.
 
 If you're debugging and want to compare with the load tables, comment out the
 `DROP TABLE` command in `insert_data_into_crosswalk_tables_task`.
-
-TODO:
-- Error handling: rollback table changes if the load fails.
-- Current schema is a placeholder. Need to game it out. Make sure we're robust
-  to schema changes.
-- Add logging (changes to registry, row changes, missing geo codes, etc.).
 """
 
 import re
@@ -52,6 +46,7 @@ from airflow.operators.latest_only import LatestOnlyOperator
 from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from airflow.providers.postgres.hooks.postgres import PostgresHook
+from airflow.utils.context import Context
 
 from common.notifiers.slack_notifier import SlackNotifier
 from common.operators.s3_postgres_operator import S3ToPostgresOperator
@@ -70,9 +65,9 @@ params = get_dag_params("delphi_geomap", DEFAULT_PARAMS)
 
 @dag(
     dag_id=DAG_CONSTANTS.DAG_ID,
-    schedule=params["schedule"],
-    start_date=datetime.strptime(params["start_date"], "%Y-%m-%d"),
-    catchup=params["catchup"],
+    schedule=None,
+    start_date=None,
+    catchup=False,
     tags=["geo", "crosswalk", "data-management"],
     dagrun_timeout=timedelta(minutes=120),
     on_success_callback=SlackNotifier("on_success_callback"),
@@ -86,7 +81,8 @@ params = get_dag_params("delphi_geomap", DEFAULT_PARAMS)
     # https://airflow.apache.org/docs/apache-airflow/2.11.0/_api/airflow/models/dag/index.html#airflow.models.dag.DAG
 )
 def geo_crosswalk_dag():
-    # This DAG doesn't need to backfill. TODO: Double check this.
+    #  TODO: Double check. This is here to make sure the DAG doesn't try to
+    #  catch up.
     # https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/dags.html#latest-only
     latest_only = LatestOnlyOperator(task_id="latest_only")
 
@@ -98,8 +94,9 @@ def geo_crosswalk_dag():
         conn_id=params["db_conn_id"],
     )
 
-    # TODO: Add a task to check for new columns in the crosswalk_data table.
-    # If there are new columns, run the migration script.
+    # TODO: This is a sketch of how to handle schema migration: use a trigger to
+    # check for new columns in the crosswalk_data table and run a migration
+    # script, if there are.
     # check_for_new_columns = SQLExecuteQueryOperator(
     #     task_id="check_for_new_columns",
     #     sql="geo_crosswalk_manager_check_for_new_columns.sql",
@@ -140,7 +137,6 @@ def process_file_task_group(
     # append the version_id
     load_table_name = get_load_table_name(version_id, db_schema_name)
 
-    # TODO: validate the crosswalk
     valid_crosswalk = check_crosswalk_valid(load_table_name)
 
     # Load crosswalk files into a loading table in the database.
@@ -248,6 +244,7 @@ def insert_data_into_crosswalk_tables_task(
     db_schema_name: str,
     db_conn_id: str,
     load_table_name: str,
+    **context: Context,
 ):
     """Insert data into the crosswalk_data table."""
     pg_hook = PostgresHook(postgres_conn_id=db_conn_id)
@@ -256,8 +253,7 @@ def insert_data_into_crosswalk_tables_task(
         # version_id has the form YYYYMMDD
         timestamp = datetime.strptime(version_id, "%Y%m%d").replace(tzinfo=timezone.utc)
     else:
-        # TODO: Maybe use the Airflow execution date?
-        timestamp = datetime.now(timezone.utc)
+        timestamp = datetime.strptime(context["ds_nodash"], "%Y%m%d")
     try:
         with conn.cursor() as cur:
             # 1. Create a new version row.
@@ -270,24 +266,17 @@ def insert_data_into_crosswalk_tables_task(
             )
 
             # 2. Copy raw → versioned table.
-            # TODO: Can fill these in from a constants schema.
+            cols_str = ", ".join(DAG_CONSTANTS.RAW_LOAD_SCHEMA_DB.keys())
             cur.execute(
                 f"""
                 INSERT INTO {db_schema_name}.crosswalk_data
-                    (version_id, county, zip, state_abbr, state_name, state_num, cbsa,
-                        cbsa_type, hrr, hsa, hhs, county_name, zip_name,
-                        cbsa_name, hsa_name, hrr_name, population)
-                SELECT {version_id}, county, zip, state_abbr, state_name, state_num, cbsa,
-                        cbsa_type, hrr, hsa, hhs, county_name, zip_name,
-                        cbsa_name, hsa_name, hrr_name, population
+                    (version_id, {cols_str})
+                SELECT {version_id}, {cols_str}
                 FROM {load_table_name};
                 """
             )
 
-            # 3. Refresh the materialised view.
-            cur.execute(f"REFRESH MATERIALIZED VIEW {db_schema_name}.crosswalk_latest;")
-
-            # 4. Drop the load table.
+            # 3. Drop the load table.
             cur.execute(f"DROP TABLE {load_table_name};")
         conn.commit()  # all good – atomically commit
     except Exception as e:

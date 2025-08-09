@@ -5,7 +5,7 @@ import pytest
 from dags.common.operators.socrata_s3_operator import SocrataToS3Operator
 from dags.common.utils.data_loading import compress_json, decompress_json
 
-from ..conftest import SOCRATA_DATA_FILEPATH
+from tests.conftest import SOCRATA_DATA_FILEPATH
 
 
 class TestSocrataToS3Operator:

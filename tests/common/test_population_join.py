@@ -7,14 +7,16 @@ from polars.testing import assert_frame_equal
 from dags.common.hooks.s3_hook_delphi import S3HookDelphi
 from dags.delphi_population.utils.population_tasks import pull_s3_join_years
 
-from tests.conftest import CENSUS_DATA_ROOT
+from tests.conftest import CONSTS
 
+CENSUS_DATA_SAMPLE_ROOT = CONSTS.DATA_PATH_SAMPLE / "census"
 dataset_ids = {"B01003_001E": "population", "B01003_001M": "margin"}
 
+
 def test_population_join():
-    with open(Path(CENSUS_DATA_ROOT, "state_pop_margin_2022.json"), "r") as f:
+    with open(Path(CENSUS_DATA_SAMPLE_ROOT, "state_pop_margin_2022.json"), "r") as f:
         test_data_2022 = json.load(f)
-    with open(Path(CENSUS_DATA_ROOT, "state_pop_margin_2023.json"), "r") as f:
+    with open(Path(CENSUS_DATA_SAMPLE_ROOT, "state_pop_margin_2023.json"), "r") as f:
         test_data_2023 = json.load(f)
     def switch_on_year(self, key_value: str, conn_id: str = "aws_default"):
         if "2022" in key_value:

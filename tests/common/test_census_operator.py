@@ -6,10 +6,12 @@ from unittest.mock import MagicMock
 import pytest
 
 from dags.common.operators.census_operator import CensusOperator
-from tests.conftest import CENSUS_DATA_ROOT
+from tests.conftest import CONSTS
+
+CENSUS_DATA_SAMPLE_ROOT = CONSTS.DATA_PATH_SAMPLE / "census"
 
 class TestCensusOperator:
-    @pytest.mark.parametrize("filepath", Path(CENSUS_DATA_ROOT).glob("*.json"), ids=lambda filepath: filepath.stem.split("_page")[0])
+    @pytest.mark.parametrize("filepath", Path(CENSUS_DATA_SAMPLE_ROOT).glob("*.json"), ids=lambda filepath: filepath.stem.split("_page")[0])
     @mock.patch("common.hooks.census_hook.CensusHook.get_acs5_data")
     @mock.patch("dags.common.operators.census_operator.S3Hook")
     @mock.patch("dags.common.operators.census_operator.compress_json")

@@ -10,10 +10,10 @@ import pytest
 
 from dags.common.operators.bigquery_to_s3_operator import BigQueryToS3Operator
 from dags.delphi_google_symptoms.utils.constants import SYMPTOM_COLTYPES
-from tests.conftest import SAMPLE_DATA_FILEPATH
+from tests.conftest import CONSTS
 
 class TestBigQueryToS3Operator:
-    @pytest.mark.parametrize("filepath", Path(f"{SAMPLE_DATA_FILEPATH}/google_symptoms").glob("*.json"), ids=lambda filepath: filepath.stem.split("_")[0])
+    @pytest.mark.parametrize("filepath", Path(f"{CONSTS.DATA_PATH_SAMPLE}/google_symptoms").glob("*.json"), ids=lambda filepath: filepath.stem.split("_")[0])
     @mock.patch("airflow.providers.google.cloud.hooks.bigquery.BigQueryHook.get_pandas_df")
     @mock.patch("dags.common.operators.bigquery_to_s3_operator.S3Hook")
     @mock.patch("dags.common.operators.bigquery_to_s3_operator.compress_json")

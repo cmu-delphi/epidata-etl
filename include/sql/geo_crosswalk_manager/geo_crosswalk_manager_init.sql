@@ -41,14 +41,3 @@ CREATE TABLE IF NOT EXISTS {{ params.schema_name }}.crosswalk_data (
     -- Enforce one record per geo combo per version
     UNIQUE(version_id, zip, county, state_abbr, state_num, cbsa, cbsa_type, hrr, hsa, hhs)
 );
-
--- Materialized view for "latest"
-CREATE MATERIALIZED VIEW IF NOT EXISTS {{ params.schema_name }}.crosswalk_latest AS
-SELECT cd.*
-FROM {{ params.schema_name }}.crosswalk_data cd
-JOIN (
-    SELECT version_id, MAX(created_timestamp) AS max_created_timestamp
-    FROM {{ params.schema_name }}.crosswalk_versions
-    GROUP BY version_id
-) cv ON cd.version_id = cv.version_id
-WHERE cv.version_id = cd.version_id;
