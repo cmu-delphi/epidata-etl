@@ -93,7 +93,7 @@ def google_symptoms():
             op_kwargs={
                 "source": DAG_ID,
                 "bucket": os.getenv("AWS_S3_BUCKET"),
-                "key_prefix": f"{DAG_ID}/{geo_level}",
+                "key_prefix": f"{DAG_ID}/{geo_level}_{'{{ ds_nodash }}'}",
                 "pull_fresh_task_id": f"pull_{geo_level}_{DAG_ID}_from_api",
                 "pull_old_task_id": f"pull_{geo_level}_{DAG_ID}_from_file",
             },
