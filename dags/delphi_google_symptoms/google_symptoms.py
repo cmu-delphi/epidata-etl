@@ -115,7 +115,7 @@ def google_symptoms():
 
         pull_google_symptoms_from_file = S3ToSqlOperator(
             task_id=f"pull_{geo_level}_{DAG_ID}_from_file",
-            s3_bucket="localdev",
+            s3_bucket=os.getenv("AWS_S3_BUCKET"),
             table=f"{DAG_ID}.{geo_level}_{'{{ ds_nodash }}'}",
             s3_key=f"{DAG_ID}/{geo_level}_{'{{ ds_nodash }}'}.json.gz",
             column_list=list(SOURCE_META_SYMPTOM_COLTYPES.keys()),
