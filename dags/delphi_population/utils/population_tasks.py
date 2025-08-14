@@ -22,7 +22,8 @@ def pull_s3_join_years(
 
     Parameters
     ----------
-    list_of_year_filenames: a list of tuples of the form (year, json_result), as created by a CensusOperator
+    list_of_year_filenames: a list of tuples of the form (year, json_result), as
+        created by a CensusOperator
     geo_level: the geo level used
     dataset_ids: the dictionary of dataset name mappings
     load: whether to return or load the value into postgres
@@ -61,7 +62,7 @@ def pull_s3_join_years(
         pg_hook.write_polars_df_to_postgres(
             df=yearly_pop,
             schema_types=POPULATION_COLUMNS,
-            postgres_table_name=f"population_yearly_{ds_nodash}",
+            postgres_table_name=f"population.population_yearly_{ds_nodash}",
             mode="create",
         )
         return None
