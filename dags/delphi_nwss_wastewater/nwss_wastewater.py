@@ -7,15 +7,14 @@ from airflow.decorators import dag
 from airflow.operators.python import BranchPythonOperator
 from airflow.providers.amazon.aws.transfers.s3_to_sql import S3ToSqlOperator
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
-from airflow.sensors.python import PythonSensor
+from airflow.providers.standard.sensors.python import PythonSensor
 from dotenv import load_dotenv
 
-from common.notifiers.slack_notifier import SlackNotifier
-from common.operators.socrata_s3_operator import SocrataToS3Operator
-from common.utils.constants import DEFAULT_PARAMS
-from common.utils.data_loading import parse_json_gz_file
-from common.utils.helper_functions import check_updates_socrata, determine_pull_source, get_dag_params
-from delphi_nwss_wastewater.utils.constants import CONCENTRATION_ALL_SOCRATA_COLUMNS, METRIC_ALL_SOCRATA_COLUMNS
+from dags.common.operators.socrata_s3_operator import SocrataToS3Operator
+from dags.common.utils.constants import DEFAULT_PARAMS
+from dags.common.utils.data_loading import parse_json_gz_file
+from dags.common.utils.helper_functions import check_updates_socrata, determine_pull_source, get_dag_params
+from dags.delphi_nwss_wastewater.utils.constants import CONCENTRATION_ALL_SOCRATA_COLUMNS, METRIC_ALL_SOCRATA_COLUMNS
 
 load_dotenv()
 
@@ -46,8 +45,6 @@ def check_run_type(metric_key, conc_key, bucket, **context):
     catchup=False,
     tags=["indicator"],
     dagrun_timeout=timedelta(minutes=120),
-    on_success_callback=SlackNotifier("on_success_callback"),
-    on_failure_callback=SlackNotifier("on_failure_callback"),
     template_searchpath=[f"{BASE_SQL_PATH}/nwss_wastewater", f"{BASE_SQL_PATH}/common"],
 )
 def nwss_wastewater():

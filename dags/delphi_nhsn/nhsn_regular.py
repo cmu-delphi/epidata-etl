@@ -16,16 +16,15 @@ from airflow.operators.python import BranchPythonOperator
 from airflow.providers.amazon.aws.transfers.sql_to_s3 import SqlToS3Operator
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from airflow.providers.postgres.hooks.postgres import PostgresHook
-from airflow.sensors.python import PythonSensor
+from airflow.providers.standard.sensors.python import PythonSensor
 from airflow.utils.context import Context
+from dags.common.operators.geomap_operator import GeomapOperator
+from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
+from dags.common.operators.socrata_s3_operator import SocrataToS3Operator
+from dags.common.utils.constants import DEFAULT_PARAMS
+from dags.common.utils.helper_functions import check_updates_socrata, determine_pull_source, get_dag_params
+from dags.delphi_nhsn.constants import NHSNConstants
 from dotenv import load_dotenv
-
-from common.operators.geomap_operator import GeomapOperator
-from common.operators.s3_postgres_operator import S3ToPostgresOperator
-from common.operators.socrata_s3_operator import SocrataToS3Operator
-from common.utils.constants import DEFAULT_PARAMS
-from common.utils.helper_functions import check_updates_socrata, determine_pull_source, get_dag_params
-from delphi_nhsn.constants import NHSNConstants
 
 load_dotenv()
 
@@ -79,7 +78,6 @@ def nhsn_regular():
     determine_pull_method = BranchPythonOperator(
         task_id="determine_pull_method",
         python_callable=determine_pull_source,
-        provide_context=True,
         op_kwargs={
             "source": DAG_ID,
             "bucket": params["s3_bucket"],

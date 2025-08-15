@@ -7,7 +7,7 @@ from typing import Any
 import polars as pl
 from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 
-from common.utils.data_loading import compress_json, sql_to_polars_schema
+from dags.common.utils.data_loading import compress_json, sql_to_polars_schema
 
 
 class S3HookDelphi(S3Hook):

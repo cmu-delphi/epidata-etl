@@ -3,6 +3,7 @@
 import os
 from datetime import datetime, timedelta
 
+import pendulum
 from airflow.decorators import dag, task
 from airflow.models import Variable
 from airflow.operators.python import BranchPythonOperator
@@ -10,11 +11,10 @@ from airflow.providers.amazon.aws.transfers.s3_to_sql import S3ToSqlOperator
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from dotenv import load_dotenv
 
-from common.notifiers.slack_notifier import SlackNotifier
-from common.operators.bigquery_to_s3_operator import BigQueryToS3Operator
-from common.utils.data_loading import parse_json_gz_file
-from common.utils.helper_functions import determine_pull_source
-from delphi_google_symptoms.utils.constants import (
+from dags.common.operators.bigquery_to_s3_operator import BigQueryToS3Operator
+from dags.common.utils.data_loading import parse_json_gz_file
+from dags.common.utils.helper_functions import determine_pull_source
+from dags.delphi_google_symptoms.utils.constants import (
     DB_META_SSET_COLTYPES,
     NUM_EXPORT_DAYS,
     PAD_DAYS,
@@ -37,18 +37,16 @@ variable_dict = Variable.get("delphi_google_symptoms", deserialize_json=True, de
 
 @dag(
     dag_id=DAG_ID,
-    schedule_interval=variable_dict.get("schedule_interval", None),
+    schedule=variable_dict.get("schedule", None),
     start_date=datetime.strptime(variable_dict.get("start_date", "2017-08-15"), "%Y-%m-%d"),
     catchup=False,
     tags=["indicator"],
     dagrun_timeout=timedelta(minutes=120),
     template_searchpath=[f"{BASE_SQL_PATH}/google_symptoms", f"{BASE_SQL_PATH}/common"],
-    on_success_callback=SlackNotifier("on_success_callback"),
-    on_failure_callback=SlackNotifier("on_failure_callback"),
 )
 def google_symptoms():
     @task
-    def query_dates(**context):
+    def query_dates(ds_nodash):
         """
         Produce date range to retrieve data.
 
@@ -64,12 +62,12 @@ def google_symptoms():
         -------
         List[date, date]
         """
-        export_end_date = datetime.strptime(context["ds"], "%Y-%m-%d")
+        export_end_date = pendulum.parse(ds_nodash)
 
-        start_date = export_end_date - timedelta(days=NUM_EXPORT_DAYS) - timedelta(days=PAD_DAYS - 1)
+        start_date = export_end_date.subtract(days=NUM_EXPORT_DAYS + PAD_DAYS - 1)
         query_date_dict = {
-            "start_date": start_date.strftime("%Y-%m-%d"),
-            "end_date": export_end_date.strftime("%Y-%m-%d"),
+            "start_date": start_date.format("YYYY-MM-DD"),
+            "end_date": export_end_date.format("YYYY-MM-DD"),
         }
         ## TODO Test code
         query_date_dict["start_date"] = "2025-02-10"

@@ -8,7 +8,7 @@ import polars as pl
 import psycopg2
 from airflow.providers.postgres.hooks.postgres import PostgresHook
 
-from common.utils.data_loading import check_schema
+from dags.common.utils.data_loading import check_schema
 
 
 class PostgresHookDelphi(PostgresHook):

@@ -9,10 +9,9 @@ import os
 
 import requests
 from airflow.decorators import dag, task
-from airflow.sensors.python import PythonSensor
+from airflow.providers.standard.sensors.python import PythonSensor
+from dags.common.utils.helper_functions import check_updates_socrata
 from pendulum import datetime
-
-from common.utils.helper_functions import check_updates_socrata
 
 
 def check_dog_availability_func(**context):

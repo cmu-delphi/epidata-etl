@@ -6,7 +6,7 @@ from typing import Any, Literal
 
 from airflow.models import BaseOperator
 
-from common.hooks.postgres_hook_delphi import PostgresHookDelphi
+from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.hooks.s3_hook_delphi import S3HookDelphi
 
 

@@ -8,13 +8,13 @@ from airflow.operators.empty import EmptyOperator
 from airflow.operators.python import BranchPythonOperator
 from airflow.providers.amazon.aws.transfers.s3_to_sql import S3ToSqlOperator
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
-from airflow.sensors.python import PythonSensor
+from airflow.providers.standard.sensors.python import PythonSensor
 from dotenv import load_dotenv
 
-from common.notifiers.slack_notifier import SlackNotifier
-from common.utils.data_loading import parse_json_gz_file
-from common.utils.helper_functions import determine_pull_source, get_dag_params
-from common.utils.constants import DEFAULT_PARAMS
+
+from dags.common.utils.data_loading import parse_json_gz_file
+from dags.common.utils.helper_functions import determine_pull_source, get_dag_params
+from dags.common.utils.constants import DEFAULT_PARAMS
 
 load_dotenv()
 
@@ -39,8 +39,8 @@ params = get_dag_params(f"delphi_{DAG_ID}", DEFAULT_PARAMS)
     catchup=False,
     tags=["indicator"],
     dagrun_timeout=timedelta(minutes=120),
-    on_success_callback=SlackNotifier("on_success_callback"),
-    on_failure_callback=SlackNotifier("on_failure_callback"),
+    
+    
     # the convention for the search path is source specific sql files which needs to be created under the base sql path
     # and the directory named as the source name / dag id
     template_searchpath=[f"{BASE_SQL_PATH}/{DAG_ID}", f"{BASE_SQL_PATH}/common"],

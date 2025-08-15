@@ -6,8 +6,8 @@ from pathlib import Path
 
 from airflow.models import BaseOperator
 
-from common.hooks.s3_hook_delphi import S3HookDelphi
-from common.hooks.socrata_hook import SocrataHook
+from dags.common.hooks.s3_hook_delphi import S3HookDelphi
+from dags.common.hooks.socrata_hook import SocrataHook
 
 
 class SocrataToS3Operator(BaseOperator):

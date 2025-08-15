@@ -5,7 +5,6 @@ from collections.abc import Sequence
 
 from airflow.models import BaseOperator
 from airflow.providers.amazon.aws.hooks.s3 import S3Hook
-from airflow.utils.decorators import apply_defaults
 
 from dags.common.hooks.census_hook import CensusHook
 from dags.common.utils.data_loading import compress_json
@@ -14,7 +13,6 @@ from dags.common.utils.data_loading import compress_json
 class CensusOperator(BaseOperator):
     template_fields: Sequence[str] = ("s3_key",)
 
-    @apply_defaults
     def __init__(
         self,
         aws_conn_id,

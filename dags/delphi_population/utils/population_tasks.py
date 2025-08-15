@@ -5,12 +5,13 @@ import os
 
 import polars as pl
 from airflow.decorators import task
+from airflow.utils.trigger_rule import TriggerRule
 from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.hooks.s3_hook_delphi import S3HookDelphi
 from dags.delphi_population.utils.constants import POPULATION_COLUMNS
 
 
-@task(trigger_rule="none_failed_or_skipped")
+@task(trigger_rule=TriggerRule.NONE_FAILED_MIN_ONE_SUCCESS)
 def pull_s3_join_years(
     list_of_year_filenames: list[str],
     geo_level: tuple[str, str],

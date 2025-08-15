@@ -34,7 +34,7 @@ class CensusHook(BaseHook):
         """initiate a new connection to the census API."""
         if self.census is None:
             connection = self.get_connection(self.conn_id)
-            self.census = Census(connection.get_password())
+            self.census = Census(connection.password)
         return self.census
 
     def get_acs5_data(

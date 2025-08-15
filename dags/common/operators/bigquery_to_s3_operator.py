@@ -6,7 +6,6 @@ from airflow.exceptions import AirflowFailException
 from airflow.models import BaseOperator
 from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 from airflow.providers.google.cloud.hooks.bigquery import BigQueryHook
-from airflow.utils.decorators import apply_defaults
 
 from dags.common.utils.data_loading import compress_json
 
@@ -18,7 +17,6 @@ class BigQueryToS3Operator(BaseOperator):
     )
     template_ext: Sequence[str] = ".sql"
 
-    @apply_defaults
     def __init__(
         self,
         gcp_conn_id,

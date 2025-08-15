@@ -9,7 +9,7 @@ from airflow.exceptions import AirflowFailException
 from airflow.models import Variable
 from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 
-from common.hooks.socrata_hook import SocrataHook
+from dags.common.hooks.socrata_hook import SocrataHook
 
 
 # TODO this solution does not account for race conditions (there's a small delay when metadata and data get updated)

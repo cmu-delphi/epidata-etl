@@ -34,33 +34,34 @@ epidemiological data using Airflow and Astronomer.
 ## Learning Airflow and Astronomer
 
 Here we collect resources for learning Airflow and Astronomer. Note that the
-version is pinned in the URLs (we are using Airflow 2.11.0 and Astro 2.x).
+version is pinned in the URLs (we are using Airflow 3.x and Astro 3.x).
 
 - Airflow Concepts
   - We suggest you read through the Airflow fundamental concepts and best
     practices first. Then you can consult the rest of the documentation as
     needed.
   - Tutorials and Best Practices
-    - [Airflow Fundamental Concepts Tutorial](https://airflow.apache.org/docs/apache-airflow/2.11.0/tutorial/fundamentals.html)
-    - [Airflow Best Practices](https://airflow.apache.org/docs/apache-airflow/2.11.0/best-practices.html)
-    - [DAG Writing Best Practices](https://www.astronomer.io/docs/learn/2.x/dag-best-practices)
+    - [Airflow Fundamental Concepts Tutorial](https://airflow.apache.org/docs/apache-airflow/stable/tutorial/fundamentals.html)
+    - [Airflow Best Practices](https://airflow.apache.org/docs/apache-airflow/stable/best-practices.html)
+    - [DAG Writing Best Practices](https://www.astronomer.io/docs/learn/dag-best-practices)
   - Core Concepts and References
-    - [Airflow Core Concepts](https://airflow.apache.org/docs/apache-airflow/2.11.0/core-concepts/index.html)
-    - [Astronomer Learning Materials](https://www.astronomer.io/docs/learn/2.x/)
-    - [Airflow CLI](https://airflow.apache.org/docs/apache-airflow/2.11.0/cli-and-env-variables-ref.html)
+    - [Airflow Core Concepts](https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/index.html)
+    - [Astronomer Learning Materials](https://www.astronomer.io/docs/learn/)
+    - [Airflow CLI](https://airflow.apache.org/docs/apache-airflow/stable/cli-and-env-variables-ref.html)
     - [Astronomer CLI](https://www.astronomer.io/docs/astro/cli/develop-project)
   - Testing
-    - [Astronomer Instructions On Testing](https://www.astronomer.io/docs/learn/2.x/testing-airflow)
+    - [Astronomer Instructions On Testing](https://www.astronomer.io/docs/learn/testing-airflow)
     - [Astronomer Further Reading On Testing](https://www.astronomer.io/blog/testing-your-apache-airflow-dags/)
 - Searching Documentation
   - Using search engines is not recommended, since they can take you to an
     incorrect version of the documentation. It is preferred to go to the sites
     below and search there.
   - When searching for core Airflow functionality, use the search box here:
-    <https://airflow.apache.org/docs/apache-airflow/2.11.0/tutorial/fundamentals.html>
+    <https://airflow.apache.org/docs/apache-airflow/stable/tutorial/fundamentals.html>
+    - make sure the version option matches the version running here
   - When searching for public interfaces to Airflow (core hooks, operators, etc.),
     find the component you want in the link below, follow the link and use the search box there:
-    <https://airflow.apache.org/docs/apache-airflow/2.11.0/public-airflow-interface.html#using-the-public-interface-for-dag-authors>
+    <https://airflow.apache.org/docs/apache-airflow/stable/public-airflow-interface.html>
     - For instance, to find `dbapi` hook, go
       [here](https://airflow.apache.org/docs/apache-airflow/2.11.0/_api/airflow/hooks/dbapi/index.html),
       click through and search in the search box there.
@@ -307,13 +308,15 @@ Here are some guidelines on test data file use and storage.
 - If you have conflicts with the default Airflow ports, you can change them with
   [astro cli
   config](https://www.astronomer.io/docs/astro/cli/configure-cli/#set-global-configurations),
-  for example (this will modify the global config, which is stored in
-  `~/.astro/config.yaml`):
+  for example (this will modify the global config, which is stored in `~/.astro/config.yaml`):
+  -  with airflow 3, there is additional component called api-server which is the sole access point for metadata DB for tasks and workers more information [here](https://airflow.apache.org/docs/apache-airflow/stable/installation/upgrading_to_airflow3.html)  
+
   ```sh
   # For DB (default is 5432):
   astro config set -g postgres.port 5433 # (5432 -> 5433)
   # For webserver (default is 8080):
   astro config set -g webserver.port 8081 # (8080 -> 8081)
+  astro config set -g api-server.port 8081
   ```
 - Helpful commands for debugging containers:
 

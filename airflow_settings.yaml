@@ -39,6 +39,10 @@ airflow:
       conn_type: socrata
     - conn_id: gcp_conn_default
       conn_type: gcpbigquery
+      conn_extra: >
+        {
+          "extra__google_cloud_platform__keyfile_dict": "cred_json_here"
+        }
     - conn_id: census_conn_id
       conn_type: http
       conn_host:

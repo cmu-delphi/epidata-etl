@@ -10,7 +10,7 @@ class SocrataHook(BaseHook):
         self.dataset_id = dataset_id
         self.client = Socrata(
             domain="data.cdc.gov",
-            app_token=self.get_connection("socrata_conn_id").get_password(),
+            app_token=self.get_connection("socrata_conn_id").password,
             timeout=30,  # default is 10. Increased to avoid timeouts on large datasets
         )
 

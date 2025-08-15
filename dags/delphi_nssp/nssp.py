@@ -7,16 +7,15 @@ from pathlib import Path
 from airflow.decorators import dag, task_group
 from airflow.operators.python import BranchPythonOperator
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
-from airflow.sensors.python import PythonSensor
+from airflow.providers.standard.sensors.python import PythonSensor
 from dotenv import load_dotenv
 
-from common.notifiers.slack_notifier import SlackNotifier
-from common.operators.geomap_operator import GeomapOperator
-from common.operators.s3_postgres_operator import S3ToPostgresOperator
-from common.operators.socrata_s3_operator import SocrataToS3Operator
-from common.utils.constants import DEFAULT_PARAMS
-from common.utils.helper_functions import check_updates_socrata, determine_pull_source, get_dag_params
-from delphi_nssp.utils.constants import ALL_SOCRATA_COLUMNS, SIGNALS_MAP
+from dags.common.operators.geomap_operator import GeomapOperator
+from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
+from dags.common.operators.socrata_s3_operator import SocrataToS3Operator
+from dags.common.utils.constants import DEFAULT_PARAMS
+from dags.common.utils.helper_functions import check_updates_socrata, determine_pull_source, get_dag_params
+from dags.delphi_nssp.utils.constants import ALL_SOCRATA_COLUMNS, SIGNALS_MAP
 
 load_dotenv()
 
@@ -39,8 +38,6 @@ params = get_dag_params("delphi_nssp", DEFAULT_PARAMS)
     # enough, since they still run in parallel. This is a blunt way to limit
     # task concurrency.
     max_active_tasks=1,
-    on_success_callback=SlackNotifier("on_success_callback"),
-    on_failure_callback=SlackNotifier("on_failure_callback"),
     template_searchpath=[
         str(BASE_SQL_PATH / "nssp"),
         str(BASE_SQL_PATH / "common"),

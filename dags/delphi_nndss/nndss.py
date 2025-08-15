@@ -10,17 +10,16 @@ from airflow.operators.python import BranchPythonOperator
 from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 from airflow.providers.amazon.aws.transfers.s3_to_sql import S3ToSqlOperator
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
-from airflow.sensors.python import PythonSensor
+from airflow.providers.standard.sensors.python import PythonSensor
 from airflow.utils.trigger_rule import TriggerRule
 from dotenv import load_dotenv
 
-from common.hooks.socrata_hook import SocrataHook
-from common.notifiers.slack_notifier import SlackNotifier
-from common.operators.socrata_s3_operator import SocrataToS3Operator
-from common.utils.constants import DEFAULT_PARAMS
-from common.utils.data_loading import parse_json_gz_file
-from common.utils.helper_functions import check_updates_socrata, determine_pull_source, get_dag_params
-from delphi_nndss.utils.constants import ALL_SOCRATA_COLUMNS
+from dags.common.hooks.socrata_hook import SocrataHook
+from dags.common.operators.socrata_s3_operator import SocrataToS3Operator
+from dags.common.utils.constants import DEFAULT_PARAMS
+from dags.common.utils.data_loading import parse_json_gz_file
+from dags.common.utils.helper_functions import check_updates_socrata, determine_pull_source, get_dag_params
+from dags.delphi_nndss.utils.constants import ALL_SOCRATA_COLUMNS
 
 load_dotenv()
 
@@ -37,8 +36,6 @@ params = get_dag_params("delphi_nndss", DEFAULT_PARAMS)
     catchup=False,
     tags=["indicator"],
     dagrun_timeout=timedelta(minutes=120),
-    on_success_callback=SlackNotifier("on_success_callback"),
-    on_failure_callback=SlackNotifier("on_failure_callback"),
     template_searchpath=[f"{BASE_SQL_PATH}/nndss", f"{BASE_SQL_PATH}/common"],
 )
 def nndss():
@@ -71,7 +68,6 @@ def nndss():
     determine_pull_method = BranchPythonOperator(
         task_id="determine_pull_method",
         python_callable=determine_pull_source,
-        provide_context=True,
         op_kwargs={
             "source": DAG_ID,
             "bucket": os.getenv("AWS_S3_BUCKET"),
@@ -98,7 +94,7 @@ def nndss():
         task_logger.info(f"S3 keys to be used: {keys}")
         return keys
 
-    @task(task_id="determine_S3_keys_from_S3", trigger_rule="none_failed_min_one_success")
+    @task(task_id="determine_S3_keys_from_S3", trigger_rule=TriggerRule.NONE_FAILED_MIN_ONE_SUCCESS)
     def determine_S3_keys_from_S3():
         """
         Determine S3 keys representing data chunks, from existing files in S3.

@@ -9,9 +9,8 @@ from airflow.operators.python import BranchPythonOperator
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from dotenv import load_dotenv
 
-from common.utils.constants import DEFAULT_PARAMS
-from dags.common.notifiers.slack_notifier import SlackNotifier
 from dags.common.operators.census_operator import CensusOperator
+from dags.common.utils.constants import DEFAULT_PARAMS
 from dags.common.utils.helper_functions import determine_pull_source, get_dag_params
 from dags.delphi_population.utils.constants import (
     DATASET_IDS,
@@ -39,8 +38,6 @@ params = get_dag_params(f"delphi_{DAG_ID}", DEFAULT_PARAMS)
     catchup=False,
     tags=["indicator", "rate_conversion_data"],
     dagrun_timeout=timedelta(minutes=120),
-    on_success_callback=SlackNotifier("on_success_callback"),
-    on_failure_callback=SlackNotifier("on_failure_callback"),
     template_searchpath=[f"{BASE_SQL_PATH}/population", f"{BASE_SQL_PATH}/common"],
 )
 def population():

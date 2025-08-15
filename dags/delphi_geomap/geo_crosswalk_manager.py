@@ -46,13 +46,11 @@ from airflow.operators.latest_only import LatestOnlyOperator
 from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from airflow.providers.postgres.hooks.postgres import PostgresHook
-from airflow.utils.context import Context
 
-from common.notifiers.slack_notifier import SlackNotifier
-from common.operators.s3_postgres_operator import S3ToPostgresOperator
-from common.utils.constants import DEFAULT_PARAMS
-from common.utils.helper_functions import get_dag_params
-from delphi_geomap.constants import GeoCrosswalkConstants
+from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
+from dags.common.utils.constants import DEFAULT_PARAMS
+from dags.common.utils.helper_functions import get_dag_params
+from dags.delphi_geomap.constants import GeoCrosswalkConstants
 
 DAG_CONSTANTS = GeoCrosswalkConstants()
 # Priority order for params:
@@ -70,8 +68,6 @@ params = get_dag_params("delphi_geomap", DEFAULT_PARAMS)
     catchup=False,
     tags=["geo", "crosswalk", "data-management"],
     dagrun_timeout=timedelta(minutes=120),
-    on_success_callback=SlackNotifier("on_success_callback"),
-    on_failure_callback=SlackNotifier("on_failure_callback"),
     template_searchpath=[
         f"{DAG_CONSTANTS.BASE_SQL_PATH}/geo_crosswalk_manager",
         f"{DAG_CONSTANTS.BASE_SQL_PATH}/common",
@@ -244,7 +240,7 @@ def insert_data_into_crosswalk_tables_task(
     db_schema_name: str,
     db_conn_id: str,
     load_table_name: str,
-    **context: Context,
+    **context,
 ):
     """Insert data into the crosswalk_data table."""
     pg_hook = PostgresHook(postgres_conn_id=db_conn_id)

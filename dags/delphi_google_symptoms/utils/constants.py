@@ -1,6 +1,6 @@
 """module used to hold constants used by google symptoms."""
 
-from common.utils.constants import sql_to_pandas_type_dict
+from dags.common.utils.constants import sql_to_pandas_type_dict
 
 SYMPTOM_SETS = {
     "s01": ["Cough", "Phlegm", "Sputum", "Upper respiratory tract infection"],

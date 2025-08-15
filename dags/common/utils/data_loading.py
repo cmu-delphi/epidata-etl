@@ -6,7 +6,7 @@ from typing import Any
 
 import polars as pl
 
-from common.utils.constants import (
+from dags.common.utils.constants import (
     pandas_to_sql_type_dict,
     polars_to_sql_type_dict,
     postgres_types,
