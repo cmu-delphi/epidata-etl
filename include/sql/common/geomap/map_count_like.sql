@@ -73,23 +73,26 @@ ON
     -- we're dividing by the total population of the to_code
     crosswalk.{{ params.from_code }} = source_geo_pop.{{ params.from_code }}
 WHERE
-    -- Any data filtering goes here (query planner will do this early).
-    {{ params.filter_conditions }} AND
     -- Drop NULLs that arise in the keys (time_value, etc.).
     -- Note that this will come up if the crosswalk contains a geocode that is
     -- not present in the source data.
     {% for group_col in params.group_by_cols -%}
-      {% if not loop.last -%}
-        data_table.{{ group_col }} IS NOT NULL AND
-      {% else -%}
-        data_table.{{ group_col }} IS NOT NULL
-      {% endif -%}
+      data_table.{{ group_col }} IS NOT NULL AND
     {% endfor -%}
+    -- Any data filtering goes here (query planner will do this early).
+    {{ params.filter_conditions }}
 GROUP BY
     {% for group_col in params.group_by_cols -%}
       {{ group_col }},
     {% endfor -%}
     crosswalk.{{ params.to_code }}
+HAVING
+    -- TODO: We probably need to get some custom per-geo-code filtering. This is
+    -- a temporary solution.
+    crosswalk.{{ params.to_code }} IS NOT NULL AND
+    crosswalk.{{ params.to_code }} != '' AND
+    crosswalk.{{ params.to_code }} != ' ' AND
+    crosswalk.{{ params.to_code }} != 'NA'
 ORDER BY
   crosswalk.{{ params.to_code }},
   {% for group_col in params.group_by_cols -%}

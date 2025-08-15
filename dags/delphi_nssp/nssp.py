@@ -22,7 +22,7 @@ load_dotenv()
 AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
 BASE_SQL_PATH = Path(AIRFLOW_HOME) / "include" / "sql"
 DAG_ID = "nssp"
-CROSSWALK_VERSION = 20250701
+CROSSWALK_VERSION = 20250709
 params = get_dag_params("delphi_nssp", DEFAULT_PARAMS)
 
 
@@ -36,7 +36,8 @@ params = get_dag_params("delphi_nssp", DEFAULT_PARAMS)
     # TODO: So on deploy, we run into memory issues when all the geo tasks run
     # together. Using max_active_tis_per_dag=1 on GeomapOperator doesn't do
     # enough, since they still run in parallel. This is a blunt way to limit
-    # task concurrency.
+    # task concurrency. If your local machine has plenty of memory, you may
+    # comment this out to speed up DAG execution.
     max_active_tasks=1,
     template_searchpath=[
         str(BASE_SQL_PATH / "nssp"),

@@ -255,6 +255,9 @@ def test_geomap_aggregation_real_data(pg_hook_delphi, test_dataset, load_reduced
 
     sql_result = sql_aggregated_df.select([to_code_col, "time_value", "a"])
     python_result = python_aggregated_df.select([to_code_col, "time_value", "a"])
+    # Make sure we're getting non-trivial output.
+    assert len(sql_result) > 0
+    assert len(python_result) > 0
 
     # # Debug: Print some sample data to understand differences
     # print(f"\nSQL result shape: {sql_result.shape}")
