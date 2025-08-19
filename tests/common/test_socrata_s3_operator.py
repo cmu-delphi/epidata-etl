@@ -35,7 +35,7 @@ def test_socrata_to_s3_operator(mock_context):
         operator.execute(mock_context)
 
         # Verify SocrataHook was called correctly
-        mock_socrata_hook.get_data.assert_called_once_with(content_type="json")
+        mock_socrata_hook.get_data.assert_called_once_with()
 
         # Verify S3HookDelphi was called correctly
         call_args = mock_s3_hook.list_of_dicts_to_s3_json.call_args[0]
