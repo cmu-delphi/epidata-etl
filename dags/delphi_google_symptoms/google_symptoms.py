@@ -6,11 +6,13 @@ from datetime import datetime, timedelta
 import pendulum
 from airflow.decorators import dag, task
 from airflow.models import Variable
+from airflow.models.baseoperator import chain
 from airflow.operators.python import BranchPythonOperator
 from airflow.providers.amazon.aws.transfers.s3_to_sql import S3ToSqlOperator
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from dotenv import load_dotenv
 
+from common.operators.geomap_operator import GeomapOperator
 from dags.common.operators.bigquery_to_s3_operator import BigQueryToS3Operator
 from dags.common.utils.data_loading import parse_json_gz_file
 from dags.common.utils.helper_functions import determine_pull_source
@@ -31,6 +33,16 @@ DAG_ID = "google_symptoms"
 AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
 BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
 GEO_LEVEL_TO_BQ_TABLES = {"state": "symptom_search_sub_region_1_daily", "county": "symptom_search_sub_region_2_daily"}
+# These give a "to_code": "from_code" map.
+GEO_AGG_LEVELS = {
+    "county": "county",
+    "cbsa": "county",
+    "hrr": "county",
+    "hhs": "county",
+    "state": "state",
+    "nation": "state",
+}
+CROSSWALK_VERSION = 20250709
 
 variable_dict = Variable.get("delphi_google_symptoms", deserialize_json=True, default_var={})
 
@@ -42,7 +54,11 @@ variable_dict = Variable.get("delphi_google_symptoms", deserialize_json=True, de
     catchup=False,
     tags=["indicator"],
     dagrun_timeout=timedelta(minutes=120),
-    template_searchpath=[f"{BASE_SQL_PATH}/google_symptoms", f"{BASE_SQL_PATH}/common"],
+    template_searchpath=[
+        f"{BASE_SQL_PATH}/google_symptoms",
+        f"{BASE_SQL_PATH}/common",
+        f"{BASE_SQL_PATH}/common/geomap",
+    ],
 )
 def google_symptoms():
     @task
@@ -56,8 +72,9 @@ def google_symptoms():
 
         Parameters
         ----------
-        context: The ``context`` object that can be made available as the first argument to the function
-        used for computing an op or asset.
+        context: The ``context`` object that can be made available as the first
+        argument to the function used for computing an op or asset.
+
         Returns
         -------
         List[date, date]
@@ -69,7 +86,7 @@ def google_symptoms():
             "start_date": start_date.format("YYYY-MM-DD"),
             "end_date": export_end_date.format("YYYY-MM-DD"),
         }
-        ## TODO Test code
+        # TODO: Fix data to February. Figure out Airflow range handling.
         query_date_dict["start_date"] = "2025-02-10"
         query_date_dict["end_date"] = "2025-02-18"
 
@@ -77,6 +94,8 @@ def google_symptoms():
 
     get_dates = query_dates()
 
+    # Pull data from API or file to Postgres. Create symptom set indicators.
+    normalize_tasks = []
     for geo_level, table_suffix in GEO_LEVEL_TO_BQ_TABLES.items():
         create_source_table = SQLExecuteQueryOperator(
             task_id=f"create_{geo_level}_source_table",
@@ -102,7 +121,7 @@ def google_symptoms():
             aws_conn_id="aws_default",
             gcp_conn_id="gcp_conn_default",
             bigquery_sql="pull_from_bigquery.sql",
-            # TODO determine what to put for filename (query date or pulled date)
+            # TODO decide what date to use in filename, query date or pulled date
             s3_bucket=os.getenv("AWS_S3_BUCKET"),
             s3_key=f"{DAG_ID}/{geo_level}_{'{{ ds_nodash }}'}.json.gz",
             params={
@@ -123,18 +142,18 @@ def google_symptoms():
             parser=lambda filepath: parse_json_gz_file(filepath, SOURCE_META_SYMPTOM_COLTYPES_PANDAS),
         )
 
-        create_preprocessed_table = SQLExecuteQueryOperator(
-            task_id=f"create_{geo_level}_processed_table",
+        create_normalized_table = SQLExecuteQueryOperator(
+            task_id=f"create_{geo_level}_normalized_table",
             conn_id="postgres_default",
             sql="create_source_tables.sql",
             params={"table_name": f"processed_{geo_level}", "columns": DB_META_SSET_COLTYPES, "source": DAG_ID},
             trigger_rule="none_failed_min_one_success",
         )
 
-        process_source_table = SQLExecuteQueryOperator(
-            task_id=f"process_{geo_level}_tables",
+        normalize_source_table = SQLExecuteQueryOperator(
+            task_id=f"normalize_{geo_level}_table",
             conn_id="postgres_default",
-            sql="group_symptoms_by_signal.sql",
+            sql="normalize_google_symptoms_table.sql",
             params={
                 "source_table_name": geo_level,
                 "result_table_name": f"processed_{geo_level}",
@@ -144,58 +163,86 @@ def google_symptoms():
                 "base_column_mapping": SOURCE_TO_DB_META_NAMES,
             },
         )
+        create_source_table >> determine_pull_method >> [pull_google_symptoms_from_api, pull_google_symptoms_from_file]
+        (
+            get_dates
+            >> pull_google_symptoms_from_api
+            >> pull_google_symptoms_from_file
+            >> create_normalized_table
+            >> normalize_source_table
+        )
+        normalize_tasks.append(normalize_source_table)
 
-        for set_name in SYMPTOM_SETS_LONG.keys():
-            smoothed_col = f"{set_name}_smoothed_search"
+    # Use a dummy task to make sure all pull tasks complete before proceeding.
+    @task
+    def synchronize():
+        pass
 
-            create_seven_day_avg_table = SQLExecuteQueryOperator(
-                task_id=f"create_seven_day_avg_table_{geo_level}_{set_name}",
-                conn_id="postgres_default",
-                sql="create_seven_day_avg_tables.sql",
-                params={
-                    "table_name": f"{geo_level}_{smoothed_col}",
-                    "reference_table_name": f"{geo_level}",
-                    "key_cols": {
-                        key: DB_META_SSET_COLTYPES[key]
-                        for key in DB_META_SSET_COLTYPES.keys()
-                        if key in ("geo_id", "date")
-                    },
-                    "smoothed_col": smoothed_col,
-                    "source": DAG_ID,
-                },
-            )
+    finish_normalize_tasks = synchronize()
+    chain(normalize_tasks, finish_normalize_tasks)
 
+    # Transformations.
+    ds_nodash_str = "{{ ds_nodash }}"
+    for to_code, from_code in GEO_AGG_LEVELS.items():
+        # Geo aggregation.
+        # TODO: This is an MVP of geo aggregation. All the table management stuff is
+        # getting pretty messy. Not to mention that aggregated geo levels split
+        # into fill_zero and fill_ave, whereas the geo levels delivered by the
+        # source are not split. This causes a naming inconsistency and hard to
+        # handle in a single loop.
+
+        for signal in SYMPTOM_SETS_LONG.keys():
+            task_id = f"geomap_{to_code}_{signal}"
+            to_table_name = f"{DAG_ID}.{signal}_{to_code}"
+            from_table_name = f"{DAG_ID}.processed_{from_code}"
+            if (from_code == "state" and to_code == "state") or (from_code == "county" and to_code == "county"):
+                # This is the simple case, where we just need to move the data
+                # from one table to another.
+                geomap_task = SQLExecuteQueryOperator(
+                    task_id=task_id,
+                    conn_id="postgres_default",
+                    sql=f"""
+                        DROP TABLE IF EXISTS {to_table_name}_{ds_nodash_str};
+                        CREATE TABLE {to_table_name}_{ds_nodash_str} AS
+                        SELECT
+                            geo_value,
+                            date,
+                            {signal}
+                        FROM {from_table_name}_{ds_nodash_str}
+                        ORDER BY geo_value, date DESC;
+                    """,
+                )
+            else:
+                geomap_task = GeomapOperator(
+                    task_id=task_id,
+                    conn_id="postgres_default",
+                    rate_like=True,
+                    missing_fill_ave=True,
+                    from_table_name=from_table_name,
+                    to_table_name=to_table_name,
+                    from_code="state_abbr" if from_code == "state" else "county",
+                    to_code=to_code,
+                    data_col=signal,
+                    group_by_cols=["date"],
+                    from_geo_col="geo_value",
+                    crosswalk_version_id=CROSSWALK_VERSION,
+                )
+
+            smoothed_col = f"{signal}_smoothed"
             calculate_seven_day_avg = SQLExecuteQueryOperator(
-                task_id=f"calculate_seven_day_avg_{geo_level}_{set_name}",
+                task_id=f"calculate_seven_day_avg_{to_code}_{signal}",
                 conn_id="postgres_default",
                 sql="calculate_seven_day_avg.sql",
                 params={
-                    "source_table_name": f"processed_{geo_level}",
-                    "result_table_name": f"{geo_level}_{smoothed_col}",
-                    "signal_col": set_name,
+                    "source_table_name": f"{signal}_{to_code}",
+                    "result_table_name": f"{smoothed_col}_{to_code}",
+                    "signal_col": signal,
                     "smoothed_col": smoothed_col,
                     "source": DAG_ID,
                 },
             )
 
-            (
-                pull_google_symptoms_from_api
-                >> create_preprocessed_table
-                >> process_source_table
-                >> create_seven_day_avg_table
-                >> calculate_seven_day_avg
-            )
-            (
-                pull_google_symptoms_from_file
-                >> create_preprocessed_table
-                >> process_source_table
-                >> create_seven_day_avg_table
-                >> calculate_seven_day_avg
-            )
-
-        create_source_table >> determine_pull_method >> [pull_google_symptoms_from_api, pull_google_symptoms_from_file]
-
-        get_dates >> pull_google_symptoms_from_api >> pull_google_symptoms_from_file
+            (finish_normalize_tasks >> geomap_task >> calculate_seven_day_avg)
 
 
 google_symptoms()

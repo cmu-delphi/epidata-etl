@@ -16,12 +16,13 @@ Used `iconv -f utf-8 -t utf-8 -c input.csv > output.csv` to skip those
 characters. "geocorr2022_2514705059_clean.csv" is the output of the script.
 """
 
-from datetime import datetime
 from pathlib import Path
 
 import polars as pl
 
-FILE_PATH = Path("tests/data/full/geomap/")
+OUTPUT_FILE_PATH = Path("tests/data/full/geomap/")
+# Change this to the name of the file you want to write.
+OUTPUT_FILE_NAME = "geomapper_crosswalk_20250709.parquet"
 
 
 def convert_geocorr_to_parquet():
@@ -58,6 +59,8 @@ def convert_geocorr_to_parquet():
         "hrr19": "hrr",
         "hsa19": "hsa",
         "hhs": "hhs",
+        # National
+        "nation": "nation",
         # Additional info
         "CountyName": "county_name",
         "ZIPName": "zip_name",
@@ -67,13 +70,13 @@ def convert_geocorr_to_parquet():
         # Population
         "pop20": "population",
     }
-    df = pl.read_csv(FILE_PATH / "geocorr2022_2514705059_clean.csv", schema_overrides=schema_overrides)
+    df = pl.read_csv(OUTPUT_FILE_PATH / "geocorr2022_2514705059_clean.csv", schema_overrides=schema_overrides)
     state_codes = pl.read_csv(
-        Path("dags/common/utils/data") / str(2020) / "state_codes_table.csv",
+        "https://raw.githubusercontent.com/cmu-delphi/covidcast-indicators/refs/heads/main/_delphi_utils_python/delphi_utils/data/2020/state_codes_table.csv",
         schema_overrides=schema_overrides,
     ).select("state_code", "state_name")
     hhs_codes = pl.read_csv(
-        Path("dags/common/utils/data") / str(2020) / "state_code_hhs_table.csv",
+        "https://raw.githubusercontent.com/cmu-delphi/covidcast-indicators/refs/heads/main/_delphi_utils_python/delphi_utils/data/2020/state_code_hhs_table.csv",
         schema_overrides=schema_overrides,
     )
     df = (
@@ -86,16 +89,19 @@ def convert_geocorr_to_parquet():
         .select(list(rename_map.values()))
     )
     df.write_csv("tmp_crosswalk.csv")
-    df.write_parquet(FILE_PATH / f"geomapper_crosswalk_{datetime.now().strftime('%Y%m%d')}.parquet")
+    df.write_parquet(OUTPUT_FILE_PATH / OUTPUT_FILE_NAME)
     print("Wrote Parquet file. Here are the first 5 rows:")
     print(df.head())
     print(df.schema)
 
 
 def compare_geocorr_to_geomapper():
-    df = pl.read_parquet(FILE_PATH / f"geomapper_crosswalk_{datetime.now().strftime('%Y%m%d')}.parquet")
-    df.select("hhs").unique()
-    geocorr_df = df.group_by(["county", "zip"]).agg(population=pl.col("population").fill_null(0).sum())
+    # GeoCorr FIPS to ZIP crosswalk.
+    geocorr_df = (
+        pl.read_parquet(OUTPUT_FILE_PATH / OUTPUT_FILE_NAME)
+        .group_by(["county", "zip"])
+        .agg(population=pl.col("population").fill_null(0).sum())
+    )
     geocorr_df = geocorr_df.join(
         geocorr_df.group_by("zip").agg(agg_population=pl.col("population").fill_null(0).sum()), on="zip"
     ).select(
@@ -104,16 +110,18 @@ def compare_geocorr_to_geomapper():
         weight=pl.col("population") / pl.col("agg_population"),
     )
 
+    # GeoMapper FIPS to ZIP crosswalk.
     geomapper_df = pl.read_csv(
         "https://raw.githubusercontent.com/cmu-delphi/covidcast-indicators/refs/heads/main/_delphi_utils_python/delphi_utils/data/2020/zip_fips_table.csv",
         schema_overrides={"fips": pl.String(), "zip": pl.String(), "weight": pl.Float64()},
     ).select(pl.col("zip"), pl.col("fips").alias("county"), pl.col("weight"))
 
+    # Compare the two crosswalks.
     comparison_df = geomapper_df.join(geocorr_df, on=["zip", "county"], how="inner").select(
         pl.col("county"), pl.col("zip"), weight_diff=(pl.col("weight") - pl.col("weight_right")).abs()
     )
 
-    # Compute the 95th percentile
+    # Compute the 95th percentile of the weight difference.
     percentile_95 = comparison_df.select(pl.col("weight_diff").quantile(0.95, "nearest")).item()
     print("95th percentile weight difference:", percentile_95)
 

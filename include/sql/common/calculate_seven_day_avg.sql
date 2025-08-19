@@ -1,3 +1,6 @@
+DROP TABLE IF EXISTS {{ params.source }}.{{ params.result_table_name }}_{{ ds_nodash }};
+
+CREATE TABLE {{ params.source }}.{{ params.result_table_name }}_{{ ds_nodash }} AS
 -- Generate a complete set of dates bounded by the earliest and latest dates
 -- seen in the source table.
 WITH full_date_range AS (
@@ -23,18 +26,17 @@ all_dates_all_geos AS (
     FROM full_date_range
     CROSS JOIN (
         SELECT
-            DISTINCT(geo_id) AS geo_id
+            DISTINCT(geo_value) AS geo_value
         FROM {{ params.source }}.{{ params.source_table_name }}_{{ ds_nodash }}
     ) as t
-)
-,
+),
 -- Join the complete set of dates and the source table. Since the moving
 -- average calculation only reports values for dates that are already included
 -- in the raw data, the source data must include a complete set of dates so
 -- that we can report the moving average on missing dates, too.
 source_with_all_dates AS (
     SELECT
-        d.geo_id,
+        d.geo_value,
         d.date,
         t.{{ params.signal_col }}
     FROM all_dates_all_geos as d
@@ -42,21 +44,16 @@ source_with_all_dates AS (
         {{ params.source }}.{{ params.source_table_name }}_{{ ds_nodash }} AS t
     ON
         d.date = t.date
-        AND d.geo_id = t.geo_id
+        AND d.geo_value = t.geo_value
 )
 
 -- Calculate the moving average. Allow up to 2 days' values to be missing and
 -- still report the average of the remaining values.
-INSERT INTO {{ params.source }}.{{ params.result_table_name }}_{{ ds_nodash }} (
-    geo_id,
-    date,
-    {{ params.smoothed_col }}
-)
 SELECT
   *
 FROM (
   SELECT
-      t.geo_id,
+      t.geo_value,
       t.date,
       CASE
           -- Allow up to 2 missing values in the last 7 days
@@ -68,7 +65,7 @@ FROM (
       END AS {{ params.smoothed_col }}
   FROM source_with_all_dates AS t
   WINDOW w AS (
-      PARTITION BY t.geo_id ORDER BY t.date
+      PARTITION BY t.geo_value ORDER BY t.date
       RANGE BETWEEN INTERVAL '6 day' PRECEDING AND CURRENT ROW
   )
 ) as t2

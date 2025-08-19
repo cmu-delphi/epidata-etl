@@ -48,13 +48,13 @@ SOURCE_META_COLTYPES = {
 
 # Map descriptive-column names as provided by source to Delphi-preferred names
 SOURCE_TO_DB_META_NAMES = {
-    "open_covid_region_code": "geo_id",
+    "open_covid_region_code": "geo_value",
     "date": "date",
 }
 
 # {... , "s06": "numeric", ...}
 SYMPTOM_SET_COLTYPES = {signal: "numeric" for signal in SYMPTOM_SETS.keys()}
-# {"geo_id": "varchar(200)", ... , "s06": "numeric", ...}
+# {"geo_value": "varchar(200)", ... , "s06": "numeric", ...}
 DB_META_SSET_COLTYPES = {
     SOURCE_TO_DB_META_NAMES[colname]: coltype for colname, coltype in SOURCE_META_COLTYPES.items()
 } | SYMPTOM_SET_COLTYPES

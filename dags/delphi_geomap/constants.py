@@ -37,6 +37,8 @@ class GeoCrosswalkConstants:
             "hrr": "text",
             "hsa": "text",
             "hhs": "text",
+            # National
+            "nation": "text",
             # Additional info
             "county_name": "text",
             "zip_name": "text",

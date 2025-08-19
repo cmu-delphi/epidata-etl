@@ -139,7 +139,8 @@ def nssp_geomapping_tasks(table_name_normalized: str):
             CREATE TABLE {DAG_ID}.nation_{ds_nodash_str} AS
             SELECT week_end, 'us' as geo_value, {", ".join(SIGNALS_MAP.values())}
             FROM {table_name_normalized}_{ds_nodash_str} data_table
-            WHERE data_table.geography = 'United States';
+            WHERE data_table.geography = 'United States'
+            ORDER BY geo_value, week_end DESC;
         """,
     )
 
@@ -153,7 +154,8 @@ def nssp_geomapping_tasks(table_name_normalized: str):
             CREATE TABLE {DAG_ID}.county_{ds_nodash_str} AS
             SELECT week_end, data_table.fips as geo_value, {", ".join(SIGNALS_MAP.values())}
             FROM {table_name_normalized}_{ds_nodash_str} data_table
-            WHERE data_table.county != 'All' AND data_table.geography != 'United States';
+            WHERE data_table.county != 'All' AND data_table.geography != 'United States'
+            ORDER BY geo_value, week_end DESC;
         """,
     )
 

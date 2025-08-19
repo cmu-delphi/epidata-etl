@@ -176,7 +176,8 @@ def process_signal_task_group(raw_data_column_name: str, signal_name: str, db_sc
                 time_value,
                 val
             FROM {db_schema_name}.{signal_name}_{ds_nodash_str}
-            WHERE lower(geo_id) != 'us' AND lower(geo_id) NOT LIKE '%region%';
+            WHERE lower(geo_id) != 'usa' AND lower(geo_id) NOT LIKE '%region%'
+            ORDER BY geo_id, time_value DESC;
         """,
     )
     # National resolution is already reported, so we just need to filter the normalized data to get it.
@@ -191,7 +192,8 @@ def process_signal_task_group(raw_data_column_name: str, signal_name: str, db_sc
                 time_value,
                 val
             FROM {db_schema_name}.{signal_name}_{ds_nodash_str}
-            WHERE lower(geo_id) = 'us';
+            WHERE lower(geo_id) = 'usa'
+            ORDER BY geo_id, time_value DESC;
         """,
     )
 

@@ -14,7 +14,7 @@
 -- Drop the load table if it exists to prevent errors.
 DROP TABLE IF EXISTS {{ params.to_table_name }}_{{ ds_nodash }};
 
--- CCREATE TABLE {{ params.to_table_name }}_{{ ds_nodash }} AS }}_{{ ds_nodash }} AS
+CREATE TABLE {{ params.to_table_name }}_{{ ds_nodash }} AS
 -- Crosswalk table rows are at the census tract level. Group these up to (likely
 -- larger) regions  in the intersection of from/to geocodes.
 WITH crosswalk AS (

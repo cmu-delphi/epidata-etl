@@ -86,7 +86,11 @@ def geo_crosswalk_dag():
     db_init = SQLExecuteQueryOperator(
         task_id="db_init",
         sql="geo_crosswalk_manager_init.sql",
-        params={"schema_name": params["db_schema_name"]},
+        params={
+            "schema_name": params["db_schema_name"],
+            # We need to filter out the population column because it's not a geo column.
+            "geo_cols": {k: v for k, v in DAG_CONSTANTS.RAW_LOAD_SCHEMA_DB.items() if k != "population"},
+        },
         conn_id=params["db_conn_id"],
     )
 

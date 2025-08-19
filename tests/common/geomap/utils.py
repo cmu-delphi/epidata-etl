@@ -85,7 +85,13 @@ def load_reduced_crosswalk_df(pg_hook_delphi, backup_airflow_home):
     # Imitating geo_crosswalk_manager.py:
     # 0. Create the schema and tables.
     templated_sql = render_template(
-        None, CROSSWALK_SQL_ROOT, "geo_crosswalk_manager_init.sql", {"schema_name": "test_schema"}
+        None,
+        CROSSWALK_SQL_ROOT,
+        "geo_crosswalk_manager_init.sql",
+        {
+            "schema_name": "test_schema",
+            "geo_cols": {k: v for k, v in DAG_CONSTANTS.RAW_LOAD_SCHEMA_DB.items() if k != "population"}
+        }
     )
     pg_hook_delphi.run(templated_sql)
     # 1. Create a new version row.
@@ -98,10 +104,10 @@ def load_reduced_crosswalk_df(pg_hook_delphi, backup_airflow_home):
     pg_hook_delphi.run("""
         INSERT INTO
         test_schema.crosswalk_data (version_id, county, zip, state_abbr, state_name, state_num, cbsa,
-                cbsa_type, hrr, hsa, hhs, county_name, zip_name,
+                cbsa_type, hrr, hsa, hhs, nation, county_name, zip_name,
                 cbsa_name, hsa_name, hrr_name, population)
         SELECT '20200101', county, zip, state_abbr, state_name, state_num, cbsa,
-                cbsa_type, hrr, hsa, hhs, county_name, zip_name,
+                cbsa_type, hrr, hsa, hhs, nation, county_name, zip_name,
                 cbsa_name, hsa_name, hrr_name, population
         FROM test_schema.geomapper_crosswalk_20200101_load;
     """)
