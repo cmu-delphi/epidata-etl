@@ -1,8 +1,7 @@
 import json
-from unittest.mock import patch, call
+from unittest.mock import call, patch
 
 import pytest
-
 from dags.common.hooks import socrata_hook
 
 from tests.conftest import SOCRATA_DATA_FILEPATH, SOCRATA_METADATA_FILEPATH
@@ -16,7 +15,7 @@ def test_socrata_hook_get_data(filepath):
         test_data = json.load(f)
 
         # Mock the Socrata client's get_all method directly
-        with patch('sodapy.Socrata.get_all') as mock_get_all:
+        with patch("sodapy.Socrata.get_all") as mock_get_all:
             mock_get_all.return_value = test_data
 
             # Create and test the hook
@@ -25,7 +24,10 @@ def test_socrata_hook_get_data(filepath):
 
             # Verify the results
             assert test_data == records
-            mock_get_all.assert_called_once_with(dataset_id, limit=socrata_hook.SocrataHook.SOCRATA_MAX_LIMIT)
+            mock_get_all.assert_called_once_with(
+                dataset_id, content_type="json", limit=socrata_hook.SocrataHook.SOCRATA_MAX_LIMIT
+            )
+
 
 @pytest.mark.parametrize("filepath", SOCRATA_METADATA_FILEPATH, ids=lambda filepath: filepath.stem)
 def test_socrata_hook_get_metadata(filepath):
@@ -35,7 +37,7 @@ def test_socrata_hook_get_metadata(filepath):
         test_data = json.load(f)
 
         # Mock the Socrata client's get_all method directly
-        with patch('sodapy.Socrata.get_metadata') as mock_get_metadata:
+        with patch("sodapy.Socrata.get_metadata") as mock_get_metadata:
             mock_get_metadata.return_value = test_data
 
             # Create and test the hook
@@ -46,6 +48,7 @@ def test_socrata_hook_get_metadata(filepath):
             assert test_data == records
             mock_get_metadata.assert_called_once_with(dataset_id)
 
+
 @pytest.mark.parametrize("filepath", SOCRATA_METADATA_FILEPATH, ids=lambda filepath: filepath.stem)
 def test_get_row_count(filepath):
     dataset_id = "test_id"
@@ -54,7 +57,7 @@ def test_get_row_count(filepath):
         test_data = json.load(f)
 
         # Mock the Socrata client's get_metadata method directly
-        with patch('sodapy.Socrata.get_metadata') as mock_get_metadata:
+        with patch("sodapy.Socrata.get_metadata") as mock_get_metadata:
             mock_get_metadata.return_value = test_data
 
             # Create and test the hook
@@ -66,6 +69,7 @@ def test_get_row_count(filepath):
             assert row_count == expected_count
             mock_get_metadata.assert_called_once_with(dataset_id)
 
+
 @pytest.mark.parametrize("badfilepath", SOCRATA_DATA_FILEPATH, ids=lambda filepath: filepath.stem)
 def test_get_row_count_fail(badfilepath):
     # Test case for SocrataHook.get_row_count when expected field is not available in metadata
@@ -75,7 +79,7 @@ def test_get_row_count_fail(badfilepath):
         test_data = json.load(f)
 
         # Mock the Socrata client's get_metadata method directly
-        with patch('sodapy.Socrata.get_metadata') as mock_get_metadata:
+        with patch("sodapy.Socrata.get_metadata") as mock_get_metadata:
             mock_get_metadata.return_value = test_data
 
             # Create and test the hook
@@ -85,25 +89,24 @@ def test_get_row_count_fail(badfilepath):
             with pytest.raises(ValueError):
                 hook.get_row_count()
 
+
 def test_get_chunk_limit_smaller_than_socrata_limit():
     dataset_id = "test_id"
     offset = 0
     chunk_size = 200000
     limit = 40000
 
-    with patch('sodapy.Socrata.get') as mock_get:
-        mock_get.return_value = [{"col1":"val1","col2":"val2"} for i in range(limit)]
+    with patch("sodapy.Socrata.get") as mock_get:
+        mock_get.return_value = [{"col1": "val1", "col2": "val2"} for i in range(limit)]
 
         # Create and test the hook
         hook = socrata_hook.SocrataHook(dataset_id=dataset_id)
-        results = hook.get_chunk(offset, chunk_size, limit)
+        results = list(hook.get_chunk(offset, chunk_size, limit))
         assert hook.SOCRATA_MAX_LIMIT >= limit, "Limit should match Socrata's max limit for this test case"
 
         assert len(results) == chunk_size
 
-        calls = [
-            call(dataset_id, limit=limit, offset=i*limit) for i in range(4)
-        ]
+        calls = [call(dataset_id, limit=limit, offset=i * limit, content_type="json") for i in range(4)]
         mock_get.assert_has_calls(calls, any_order=False)
 
 
@@ -114,15 +117,16 @@ def test_get_chunk_limit_bigger_than_socrata_limit():
     limit = 60000
 
     # Mock the Socrata client's get method directly
-    with patch('sodapy.Socrata.get') as mock_get:
+    with patch("sodapy.Socrata.get") as mock_get:
         hook = socrata_hook.SocrataHook(dataset_id=dataset_id)
-        mock_get.return_value = [{"col1":i, "col2":i} for i in range(hook.SOCRATA_MAX_LIMIT)]
-        results = hook.get_chunk(offset, chunk_size, limit)
+        mock_get.return_value = [{"col1": i, "col2": i} for i in range(hook.SOCRATA_MAX_LIMIT)]
+        results = list(hook.get_chunk(offset, chunk_size, limit))
         assert hook.SOCRATA_MAX_LIMIT < limit, "Limit must be bigger than Socrata's max limit for this test case"
 
         assert len(results) == chunk_size
 
         calls = [
-            call(dataset_id, limit=hook.SOCRATA_MAX_LIMIT, offset=hook.SOCRATA_MAX_LIMIT*i) for i in range(4)
+            call(dataset_id, limit=hook.SOCRATA_MAX_LIMIT, offset=hook.SOCRATA_MAX_LIMIT * i, content_type="json")
+            for i in range(4)
         ]
         mock_get.assert_has_calls(calls, any_order=False)
