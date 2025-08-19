@@ -1,7 +1,7 @@
 """operator for pulling socrata data and stashing into s3"""
 
 import re
-from collections.abc import Sequence
+from collections.abc import Collection
 from pathlib import Path
 
 from airflow.models import BaseOperator
@@ -11,7 +11,7 @@ from dags.common.hooks.socrata_hook import SocrataHook
 
 
 class SocrataToS3Operator(BaseOperator):
-    template_fields: Sequence[str] = ("s3_key",)
+    template_fields: Collection[str] = ("s3_key",)
 
     def __init__(
         self,

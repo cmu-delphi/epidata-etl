@@ -1,6 +1,6 @@
 """operator for pulling socrata data and stashing into s3"""
 
-from typing import Sequence
+from typing import Collection, Sequence
 
 from airflow.exceptions import AirflowFailException
 from airflow.models import BaseOperator
@@ -11,7 +11,7 @@ from dags.common.utils.data_loading import compress_json
 
 
 class BigQueryToS3Operator(BaseOperator):
-    template_fields = (
+    template_fields: Collection[str] = (
         "bigquery_sql",
         "s3_key",
     )

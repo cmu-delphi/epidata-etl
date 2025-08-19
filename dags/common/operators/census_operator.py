@@ -1,7 +1,7 @@
 """operator for pulling census data and stashing into s3"""
 
 import os
-from collections.abc import Sequence
+from typing import Collection
 
 from airflow.models import BaseOperator
 from airflow.providers.amazon.aws.hooks.s3 import S3Hook
@@ -11,7 +11,7 @@ from dags.common.utils.data_loading import compress_json
 
 
 class CensusOperator(BaseOperator):
-    template_fields: Sequence[str] = ("s3_key",)
+    template_fields: Collection[str] = ("s3_key",)
 
     def __init__(
         self,
