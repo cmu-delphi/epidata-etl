@@ -13,12 +13,8 @@ from dags.common.utils.data_loading import (
     sql_to_pandas_schema,
     sql_to_polars_schema,
     parse_json_gz_file,
-    read_json_gz_to_dict_iterator,
-    read_jsonl_gz_to_dict_iterator,
     read_csv_gz_to_list_iterator,
     read_csv_gz_to_dict_iterator,
-    write_dict_iterator_to_json_gz_path,
-    write_dict_iterator_to_jsonl_gz_path,
     write_list_iterator_to_csv_gz_path,
     write_dict_iterator_to_csv_gz_path,
 )
@@ -147,30 +143,6 @@ def test_read_write_csv_gz_with_repeating_header():
             test_data_transformed.append(new_row)
 
         assert list(output) == test_data_transformed
-
-
-def test_read_write_jsonl_gz():
-    """A roundtrip test for `_read_jsonl_gz_to_dict_iterator` and `_write_dict_iterator_to_jsonl_gz_path`."""
-    test_data = [{"key1": "value1", "key2": "value2", "key3": None, "key4": "", "key5": 123}]
-    with tempfile.NamedTemporaryFile(suffix=".jsonl.gz") as tmp:
-        # Write the data to a temporary file.
-        write_dict_iterator_to_jsonl_gz_path(iter(test_data), tmp.name)
-
-        # Read the data from the temporary file.
-        output = read_jsonl_gz_to_dict_iterator(tmp.name)
-        assert list(output) == test_data
-
-
-def test_read_write_json_gz():
-    """A roundtrip test for `_read_json_gz_to_dict_iterator` and `_write_dict_iterator_to_json_gz_path`."""
-    test_data = [{"key1": "value1", "key2": "value2", "key3": None, "key4": "", "key5": 123}]
-    with tempfile.NamedTemporaryFile(suffix=".json.gz") as tmp:
-        # Write the data to a temporary file.
-        write_dict_iterator_to_json_gz_path(iter(test_data), tmp.name)
-
-        # Read the data from the temporary file.
-        output = read_json_gz_to_dict_iterator(tmp.name)
-        assert output == test_data
 
 def test_read_write_csv_gz_with_dict_iterator():
     """A roundtrip test for `_read_csv_gz_to_dict_iterator` and `_write_dict_iterator_to_csv_gz_path`."""

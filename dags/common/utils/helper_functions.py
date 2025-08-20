@@ -2,9 +2,6 @@
 
 import json
 import sqlite3
-from collections.abc import Iterator
-from itertools import chain
-from typing import Any
 
 import pendulum
 import psycopg2
@@ -102,23 +99,3 @@ def get_dag_params(variable_key: str, default_params: dict | None = None) -> dic
     # Error on the rest
     except Exception as e:
         raise ValueError(f"Error retrieving Variable '{variable_key}': {e}")
-
-
-def peek_iterator(iterator: Iterator[Any]) -> tuple[Any, Iterator[Any]]:
-    """Peek at the first element of an iterator.
-
-    This is a way to check if an iterator is empty without loading all the data
-    into memory (like `len(list(iterator))` would).
-
-    Returns
-    -------
-    tuple[Any, Iterator[Any]]
-        The first element of the iterator and the iterator with the first element peeked.
-    """
-    try:
-        # Peek at the first row to see if we got any data.
-        out = next(iterator)
-        # Return first row and put the row back in the iterator.
-        return out, chain([out], iterator)
-    except StopIteration:
-        return None, iter([])

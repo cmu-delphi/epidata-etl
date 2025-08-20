@@ -12,11 +12,7 @@ from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 from dags.common.utils.data_loading import (
     compress_json,
     read_csv_gz_to_list_iterator,
-    read_json_gz_to_dict_iterator,
-    read_jsonl_gz_to_dict_iterator,
     sql_to_polars_schema,
-    write_dict_iterator_to_json_gz_path,
-    write_dict_iterator_to_jsonl_gz_path,
     write_list_iterator_to_csv_gz_path,
 )
 
@@ -121,14 +117,6 @@ class S3HookDelphi(S3Hook):
             }
             # Parquet self-describes its schema, so we don't need to specify it.
             df = pl.read_parquet(f"s3://{bucket}/{key}", storage_options=storage_options)
-        elif key.endswith(".jsonl") or key.endswith(".jsonl.gz"):
-            # TODO: Figure out if s3fs is used.
-            storage_options = {
-                "key": conn.login,
-                "secret": conn.password,
-                "client_kwargs": {"endpoint_url": conn.extra_dejson["endpoint_url"]},
-            }
-            df = pl.read_ndjson(f"s3://{bucket}/{key}", storage_options=storage_options)
         elif key.endswith(".json.gz"):
             with gzip.open(self.get_key(key, bucket).get()["Body"], "rb") as byte_stream:
                 if not schema_types:
@@ -160,23 +148,8 @@ class S3HookDelphi(S3Hook):
 
         return df
 
-    def s3_file_to_iterator(
-        self, key: str, bucket: str | None = None
-    ) -> Iterator[list[Any]] | Iterator[dict[str, Any]]:
-        """Read a file from S3 and return an iterator of lists."""
-        if key.endswith(".csv.gz"):
-            return self.s3_csv_gz_to_list_iterator(key, bucket)
-        elif key.endswith(".jsonl.gz"):
-            return self.s3_jsonl_gz_to_dict_iterator(key, bucket)
-        elif key.endswith(".json.gz"):
-            return self.s3_json_gz_to_dict_iterator(key, bucket)
-        else:
-            raise ValueError(f"Unsupported file type: {key}. Only .csv.gz, .jsonl.gz, and .json.gz are supported.")
-
     def s3_json_to_list_of_dicts(self, key: str, bucket: str | None = None) -> list[dict[str, Any]]:
         """Load a compressed JSON file from S3 and return it as a list of dictionaries.
-
-        This function loads all data to memory. Soon to be replaced.
 
         Parameters
         ----------
@@ -257,38 +230,6 @@ class S3HookDelphi(S3Hook):
 
         self.logger().info(f"Successfully read CSV data from S3: {key} in bucket {bucket}")
 
-    def s3_jsonl_gz_to_dict_iterator(self, key: str, bucket: str | None = None) -> Iterator[dict[str, Any]]:
-        """Read a compressed JSONL file from S3 and return an iterator of dictionaries."""
-        conn = self._get_aws_conn()
-        bucket = bucket or conn.extra_dejson.get("bucket_name")
-        if bucket is None:
-            raise ValueError("Bucket name not found in Airflow connection")
-
-        with tempfile.NamedTemporaryFile(suffix=".jsonl.gz") as tmp:
-            # Download the file to a temporary file.
-            self.download_file(key=key, bucket_name=bucket, filename=tmp.name)
-
-            # Read the file into an iterator of dictionaries.
-            yield from read_jsonl_gz_to_dict_iterator(tmp.name)
-
-        self.logger().info(f"Successfully read JSONL data from S3: {key} in bucket {bucket}")
-
-    def s3_json_gz_to_dict_iterator(self, key: str, bucket: str | None = None) -> Iterator[dict[str, Any]]:
-        """Read a compressed JSON file from S3 and return an iterator of dictionaries."""
-        conn = self._get_aws_conn()
-        bucket = bucket or conn.extra_dejson.get("bucket_name")
-        if bucket is None:
-            raise ValueError("Bucket name not found in Airflow connection")
-
-        with tempfile.NamedTemporaryFile(suffix=".json.gz") as tmp:
-            # Download the file to a temporary file.
-            self.download_file(key=key, bucket_name=bucket, filename=tmp.name)
-
-            # Read the file into an iterator of dictionaries.
-            yield from read_json_gz_to_dict_iterator(tmp.name)
-
-        self.logger().info(f"Successfully read JSON data from S3: {key} in bucket {bucket}")
-
     def list_iterator_to_s3_csv_gz(self, data: Iterator[list[Any]], key: str, bucket: str | None = None) -> None:
         """Stream an iterator of dictionaries to S3 as a compressed CSV file.
 
@@ -326,83 +267,3 @@ class S3HookDelphi(S3Hook):
             # Upload it to S3.
             self.load_file(filename=tmp.name, key=key, bucket_name=bucket, replace=True)
         self.logger().info(f"Successfully saved CSV data to S3: {key} in bucket {bucket}")
-
-    def dict_iterator_to_s3_jsonl_gz(self, data: Iterator[dict[str, Any]], key: str, bucket: str | None = None) -> None:
-        """Stream an iterator of dictionaries to S3 as a compressed JSONL file.
-
-        This is provided for convenience, but we encourage you to use the CSV
-        format, whenever possible.
-
-        This is a memory efficient way to write the data to S3. Avoids loading
-        all rows to memory, as long as the `data` iterator loads data
-        incrementally (e.g. `socrata_hook.get_data()`, which is set to load
-        50_000 rows at a time).
-
-        See: https://en.wikipedia.org/wiki/JSON_streaming#Newline-delimited_JSON
-
-        Parameters
-        ----------
-        data: Iterator[dict[str, Any]]
-            Iterator of dictionaries (each dict is a row, each key - value pair
-            is column name - value).
-        key: str
-            The rows will be saved to this S3 key.
-        bucket: str | None
-            The rows will be saved to this S3 bucket. If not provided, the
-            bucket will be inferred from the Airflow connection.
-
-        Returns
-        -------
-        None
-            Saves the data to S3.
-        """
-        conn = self._get_aws_conn()
-        bucket = bucket or conn.extra_dejson.get("bucket_name")
-        if bucket is None:
-            raise ValueError("Bucket name not found in Airflow connection")
-
-        with tempfile.NamedTemporaryFile(suffix=".jsonl.gz") as tmp:
-            write_dict_iterator_to_jsonl_gz_path(data, tmp.name)
-            self.load_file(filename=tmp.name, key=key, bucket_name=bucket, replace=True)
-        self.logger().info(f"Successfully saved JSONL data to S3: {key} in bucket {bucket}")
-
-    def dict_iterator_to_s3_json_gz(self, data: Iterator[dict[str, Any]], key: str, bucket: str | None = None) -> None:
-        """Stream an iterator of dictionaries to S3 as a compressed JSON file.
-
-        This is provided for convenience, but we encourage you to use the CSV
-        format, whenever possible. If you have to use JSON, we recommend using
-        JSONL, since parsing JSONL is streamable unlike JSON.
-
-        See: https://en.wikipedia.org/wiki/JSON_streaming#Newline-delimited_JSON
-
-        This is a memory efficient way to write the data to S3. Avoids loading
-        all rows to memory, as long as the `data` iterator loads data
-        incrementally (e.g. `socrata_hook.get_data()`, which is set to load
-        50_000 rows at a time).
-
-        Parameters
-        ----------
-        data: Iterator[dict[str, Any]]
-            Iterator of dictionaries (each dict is a row, each key - value pair
-            is column name - value).
-        key: str
-            The rows will be saved to this S3 key.
-        bucket: str | None
-            The rows will be saved to this S3 bucket. If not provided, the
-            bucket will be inferred from the Airflow connection.
-            from the Airflow connection.
-
-        Returns
-        -------
-        None
-            Saves the data to S3.
-        """
-        conn = self._get_aws_conn()
-        bucket = bucket or conn.extra_dejson.get("bucket_name")
-        if bucket is None:
-            raise ValueError("Bucket name not found in Airflow connection")
-
-        with tempfile.NamedTemporaryFile(suffix=".json.gz") as tmp:
-            write_dict_iterator_to_json_gz_path(data, tmp.name)
-            self.load_file(filename=tmp.name, key=key, bucket_name=bucket, replace=True)
-        self.logger().info(f"Successfully saved JSON data to S3: {key} in bucket {bucket}")

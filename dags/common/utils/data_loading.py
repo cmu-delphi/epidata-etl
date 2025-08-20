@@ -191,60 +191,6 @@ def write_dict_iterator_to_csv_gz_path(
         writer.writerows(data)
 
 
-def read_jsonl_gz_to_dict_iterator(path: str | Path | bytes) -> Iterator[dict[str, Any]]:
-    """Iterate over the rows of a compressed JSONL file.
-
-    This stub helps separate the core logic for testing.
-    """
-    with gzip.open(path, "rt", encoding="utf-8", newline="") as f:
-        for line in f:
-            yield json.loads(line)
-
-
-def write_dict_iterator_to_jsonl_gz_path(data: Iterator[dict[str, Any]], path: str | Path | bytes) -> None:
-    """Write an iterator of dictionaries to a compressed JSONL file.
-
-    This stub helps separate the core logic for testing.
-    """
-    with gzip.open(path, "wt", encoding="utf-8", newline="") as f:
-        for row in data:
-            json.dump(row, f)
-            f.write("\n")
-
-
-def read_json_gz_to_dict_iterator(path: str | Path | bytes) -> Iterator[dict[str, Any]]:
-    """Iterate over the rows of a compressed JSON file.
-
-    This stub helps separate the core logic for testing.
-    """
-    with gzip.open(path, "rt", encoding="utf-8", newline="") as f:
-        s = f.read()
-        if s:
-            return json.loads(s)
-        else:
-            return []
-
-
-def write_dict_iterator_to_json_gz_path(data: Iterator[dict[str, Any]], path: str | Path | bytes) -> None:
-    """Write an iterator of dictionaries to a compressed JSON file.
-
-    This stub helps separate the core logic for testing.
-    """
-    with gzip.open(path, "wt", encoding="utf-8", newline="") as f:
-        # Write as a JSON list.
-        f.write("[")
-        # Write all the rows to the list, separating them with a comma
-        # and newline.
-        first_row = True
-        for row in data:
-            if first_row:
-                first_row = False
-            else:
-                f.write(",\n")
-            json.dump(row, f)
-        f.write("]")
-
-
 def drop_n(x: str) -> str:
     """Tiny utility to grab everything before the first parenthesis.
 
