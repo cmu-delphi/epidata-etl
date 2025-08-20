@@ -94,6 +94,17 @@ def google_symptoms():
 
     get_dates = query_dates()
 
+    # Turns out that Postgres schema creation can have race conditions, so do it
+    # first (outside parallel tasks). See
+    # https://stackoverflow.com/questions/29900845/create-schema-if-not-exists-raises-duplicate-key-error
+    create_schema = SQLExecuteQueryOperator(
+        task_id=f"create_{DAG_ID}_schema",
+        conn_id="postgres_default",
+        sql=f"""
+            CREATE SCHEMA IF NOT EXISTS {DAG_ID};
+        """,
+    )
+
     # Pull data from API or file to Postgres. Create symptom set indicators.
     normalize_tasks = []
     for geo_level, table_suffix in GEO_LEVEL_TO_BQ_TABLES.items():
@@ -163,7 +174,12 @@ def google_symptoms():
                 "base_column_mapping": SOURCE_TO_DB_META_NAMES,
             },
         )
-        create_source_table >> determine_pull_method >> [pull_google_symptoms_from_api, pull_google_symptoms_from_file]
+        (
+            create_schema
+            >> create_source_table
+            >> determine_pull_method
+            >> [pull_google_symptoms_from_api, pull_google_symptoms_from_file]
+        )
         (
             get_dates
             >> pull_google_symptoms_from_api

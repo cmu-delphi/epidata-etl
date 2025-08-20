@@ -2,6 +2,7 @@
 
 import gzip
 import json
+from collections.abc import Generator
 from typing import Any
 
 import polars as pl
@@ -29,8 +30,10 @@ def compress_json(data: list[dict[str, Any]]) -> bytes:
     bytes
         Bytes object of compressed JSON data
     """
-
-    serialized_data = json.dumps(data, default=str)
+    if isinstance(data, Generator):
+        serialized_data = json.dumps(list(data), default=str)
+    else:
+        serialized_data = json.dumps(data, default=str)
     encoded_data = serialized_data.encode("utf-8")
     compressed_data = gzip.compress(encoded_data)
     return compressed_data
