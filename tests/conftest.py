@@ -257,6 +257,7 @@ def pg_hook_delphi(mock_airflow_connections):
     """Create a Postgres hook for testing or skip if not available."""
     try:
         pg_hook = PostgresHookDelphi()
+        pg_hook.get_conn() # Test the connection.
         pg_hook.run("CREATE SCHEMA IF NOT EXISTS test_schema;") # type: ignore
         yield pg_hook
         pg_hook.run("DROP SCHEMA IF EXISTS test_schema CASCADE;") # type: ignore

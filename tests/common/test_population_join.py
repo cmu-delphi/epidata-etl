@@ -20,14 +20,17 @@ def test_population_join():
         test_data_2023 = json.load(f)
     def switch_on_year(self, key_value: str, conn_id: str = "aws_default"):
         if "2022" in key_value:
-            return [2022, test_data_2022]
+            return test_data_2022
         elif "2023" in key_value:
-            return [2023, test_data_2023]
+            return test_data_2023
 
 
     with patch.object(S3HookDelphi, 's3_json_to_list_of_dicts', new=switch_on_year):
         records = pull_s3_join_years.function(
-            list_of_year_filenames=["DAG_ID/pull_data_pop_state_2022__ds_nodash.json.gz", "DAG_ID/pull_data_pop_state_2023__ds_nodash.json.gz"],
+            list_of_year_filenames=[
+                (2022, "DAG_ID/pull_data_pop_state_2022__ds_nodash.json.gz"),
+                (2023, "DAG_ID/pull_data_pop_state_2023__ds_nodash.json.gz"),
+            ],
             geo_level=("state", "state"),
             dataset_ids=dataset_ids,
             ds_nodash="20250615",

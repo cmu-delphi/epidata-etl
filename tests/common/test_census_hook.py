@@ -24,7 +24,7 @@ def test_census_hook(mock_airflow_connections):
         # Mock Census client and its get method
         mock_get.side_effect = switch_on_year
         record_2022 = hook.get_acs5_data({"B01003_001E": "population", "B01003_001M": "margin"}, ("state", "state"), year = 2022)
-        assert record_2022 == (2022, test_data_2022)
+        assert record_2022 == test_data_2022
 
         record_2023 = hook.get_acs5_data({"B01003_001E": "population", "B01003_001M": "margin"}, ("state", "state"), year = 2023)
-        assert record_2023 == (2023, test_data_2023)
+        assert record_2023 == test_data_2023

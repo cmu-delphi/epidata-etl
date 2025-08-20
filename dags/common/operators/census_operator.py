@@ -34,26 +34,18 @@ class CensusOperator(BaseOperator):
         self.geo_level = geo_level
         self.geo_limit = geo_limit
         self.year = year
-        self.s3_bucket = s3_bucket
-
-    def save_data(self, data):
-        compressed_bytes_data = compress_json(data)
-
-        s3_bucket = self.s3_bucket or os.getenv("AWS_S3_BUCKET")
-        if not s3_bucket:
-            msg = "AWS_S3_BUCKET environment variable is not set"
-            self.log.error(msg)
-            raise ValueError(msg)
-
-        s3_hook = S3Hook(aws_conn_id=self.aws_conn_id)
-        s3_hook.load_bytes(compressed_bytes_data, self.s3_key, bucket_name=s3_bucket, replace=True)
-        self.log.info("Successfully saved raw data to S3")
+        self.s3_bucket = s3_bucket or os.getenv("AWS_S3_BUCKET")
+        if not self.s3_bucket:
+            raise ValueError(
+                "s3_bucket is not set and AWS_S3_BUCKET environment variable is not set. Please set one or the other."
+            )
 
     def execute(self, context):  # Airflow requires `context` # noqa: ARG002
-        # Pull data from Census API into list of (year,data) tuples,
-        # each dict is a row, each key - value pair is column name - value
         hook = CensusHook(conn_id=self.census_conn_id)
         full_list = hook.get_acs5_data(self.dataset_ids, self.geo_level, self.year, self.geo_limit)
 
-        # Stash
-        self.save_data(full_list)
+        compressed_bytes_data = compress_json(full_list)
+
+        s3_hook = S3Hook(aws_conn_id=self.aws_conn_id)
+        s3_hook.load_bytes(compressed_bytes_data, self.s3_key, bucket_name=self.s3_bucket, replace=True)
+        self.log.info("Successfully saved raw Census data to S3")

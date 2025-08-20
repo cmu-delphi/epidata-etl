@@ -13,7 +13,7 @@ from dags.delphi_population.utils.constants import POPULATION_COLUMNS
 
 @task(trigger_rule=TriggerRule.NONE_FAILED_MIN_ONE_SUCCESS)
 def pull_s3_join_years(
-    list_of_year_filenames: list[str],
+    list_of_year_filenames: list[tuple[int, str]],
     geo_level: tuple[str, str],
     dataset_ids: dict[str, str],
     ds_nodash: str,
@@ -23,22 +23,18 @@ def pull_s3_join_years(
 
     Parameters
     ----------
-    list_of_year_filenames: a list of tuples of the form (year, json_result), as
-        created by a CensusOperator
+    list_of_year_filenames: a list of (year, s3_key) tuples, as created by a CensusOperator
     geo_level: the geo level used
     dataset_ids: the dictionary of dataset name mappings
     load: whether to return or load the value into postgres
     """
     pg_hook = PostgresHookDelphi(postgres_conn_id="postgres_default")
     s3_hook = S3HookDelphi(aws_conn_id="aws_default")
-    list_of_year_results = [
-        s3_hook.s3_json_to_list_of_dicts(filename, os.getenv("AWS_S3_BUCKET")) for filename in list_of_year_filenames
-    ]
 
     polars_results = []
     # translate each result into a DataFrame and add a year column
-    for year_res in list_of_year_results:
-        year, res = year_res
+    for year, s3_key in list_of_year_filenames:
+        res = s3_hook.s3_json_to_list_of_dicts(s3_key, os.getenv("AWS_S3_BUCKET"))
         single_polars = pl.from_dicts(res).with_columns(pl.lit(year).alias("year"))
         if geo_level[0] == "zip code tabulation area":
             single_polars = single_polars.drop("state", strict=False)

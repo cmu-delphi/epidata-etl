@@ -61,15 +61,13 @@ def population():
             @task_group(group_id=f"{geo[1]}_{dataset}")
             def pull_format():
                 year_jobs = []
-                year_names = []
+                list_of_year_filenames = []
                 for year in YEARS:
                     if (dataset, geo[1], year) in MISSING:
                         continue
                     task_str = f"{geo[1]}_{dataset}.{year}"
 
-                    @task_group(
-                        group_id=f"{year}",
-                    )
+                    @task_group(group_id=f"{year}")
                     def maybe_pull():
                         # do we already have this saved in the bucket?
                         should_pull = BranchPythonOperator(
@@ -97,11 +95,11 @@ def population():
                         should_pull >> [pull_data_from_api, pull_data_from_s3]  # type: ignore
 
                     year_jobs.append(maybe_pull())
-                    year_names.append(
-                        f"{DAG_ID}/pull_data_{task_str}_{'{{ ds_nodash }}'}.json.gz",
+                    list_of_year_filenames.append(
+                        (year, f"{DAG_ID}/pull_data_{task_str}_{'{{ ds_nodash }}'}.json.gz"),
                     )
                 joining_data = pull_s3_join_years(
-                    year_names,
+                    list_of_year_filenames,
                     geo,
                     dataset_dict,
                 )  # type: ignore
