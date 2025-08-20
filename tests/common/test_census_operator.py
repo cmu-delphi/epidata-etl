@@ -9,6 +9,11 @@ CENSUS_DATA_SAMPLE_ROOT = CONSTS.DATA_PATH_SAMPLE / "census"
 
 
 def test_census_operator(mock_context):
+    """Testing CensusOperator.
+
+    Just tests the operator interface, the internals are tested in
+    test_census_hook.py.
+    """
     mock_s3_csv_gz = mock.MagicMock()
     mock_census_hook = mock.MagicMock()
     mock_census_hook.get_acs5_data.return_value = [{"id1": "id1", "id2": "id2"}]

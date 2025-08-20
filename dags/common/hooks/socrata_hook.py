@@ -1,28 +1,61 @@
 """hook for socrata api"""
 
+from collections.abc import Generator
+from typing import Any, Literal
+
 from airflow.hooks.base import BaseHook
 from sodapy import Socrata
 
 
 class SocrataHook(BaseHook):
+    # 50,000 is the max limit for sodapy 2.2.0
+    # Note that Socrata API latest version does not have this limit
+    # but sodapy hasn't been updated to use it yet.
+    SOCRATA_MAX_LIMIT = 50_000
+
     def __init__(self, dataset_id, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.dataset_id = dataset_id
         self.client = Socrata(
             domain="data.cdc.gov",
             app_token=self.get_connection("socrata_conn_id").password,
-            timeout=30,  # default is 10. Increased to avoid timeouts on large datasets
+            timeout=30,  # Default is 10. Increased to avoid timeouts on large datasets.
         )
 
-    # 50,000 is the max limit for sodapy 2.2.0
-    # Note that Socrata API latest version does not have this limit
-    # but sodapy hasn't been updated to use it yet.
-    SOCRATA_MAX_LIMIT = 50000
+    def get_data(self, content_type: Literal["csv", "json"] = "json") -> Generator[list[Any] | dict[str, Any]]:
+        """Get all the data from the dataset.
 
-    def get_data(self):
+        It will hold at most SOCRATA_MAX_LIMIT (50,000) rows in memory at a
+        time.
+
+        Parameters
+        ----------
+        content_type: Literal["csv", "json"]
+            The format to request from Socrata. Note that CSV is the default
+            since it is more memory efficient.
+
+        Returns
+        -------
+        Generator[list[Any] | dict[str, Any]]
+            A generator with each entry representing a row in the dataset.
+            If `content_type` is "csv", then each entry is a list of values, e.g.
+
+                ["week_end", "fips", "value"]
+                ["2025-01-01", "1234567890", "value"]
+
+            If `content_type` is "json", then each entry is a dictionary, e.g.
+
+                {"week_end": "2025-01-01", "fips": "1234567890", "value": "value"}
+
+            Also note that the CSV format keeps returning the header row, every
+            time it calls for a new page. See:
+            https://github.com/afeld/sodapy/issues/107
+        """
         # This function pages through the dataset `limit`-many rows at a time.
-        # Default is 1000, which is very slow on large datasets.
-        return list(self.client.get_all(self.dataset_id, limit=self.SOCRATA_MAX_LIMIT))
+        # This is handy for processing the rows in chunks and for memory
+        # efficiency. Default limit is 1000, which is very slow on large
+        # datasets, so we increase the limit.
+        return self.client.get_all(self.dataset_id, content_type=content_type, limit=self.SOCRATA_MAX_LIMIT)
 
     def get_row_count(self):
         """
@@ -39,34 +72,55 @@ class SocrataHook(BaseHook):
                 f"Failed to retrieve row count for dataset {self.dataset_id}. Check for field changes in metadata. Error: {str(e)}"
             )
 
-    def get_chunk(self, offset, chunk_size, limit=SOCRATA_MAX_LIMIT):
+    def get_chunk(
+        self, offset, chunk_size, limit=SOCRATA_MAX_LIMIT, content_type: Literal["csv", "json"] = "json"
+    ) -> Generator[list[Any] | dict[str, Any]]:
         """
         Get a chunk of data from the dataset using pagination.
-        chunk_size: number of rows to fetch in total
-        offset: starting point for fetching rows (first number of rows in dataset to skip before starting to fetch)
-        limit: number of rows to fetch per page (max 50,000 for socrata api)
 
-        TODO: This needs good unit test
+        TODO: This needs good unit test.
+
+        Parameters
+        ----------
+        chunk_size: int
+            Number of rows to fetch in total.
+        offset: int
+            Starting point for fetching rows (first number of rows in dataset to
+            skip before starting to fetch).
+        limit: int
+            Number of rows to fetch per page (max 50,000 for socrata api).
+        content_type: Literal["csv", "json"]
+            The format to request from Socrata. Note that CSV is the default
+            since it is more memory efficient.
+
+        Returns
+        -------
+        Generator[list[Any] | dict[str, Any]]
+            A generator with each entry representing a row in the dataset. See
+            `get_data` for examples and details.
         """
 
-        results = []
+        # Threshold number of rows to fetch per page by Socrata API max limit.
         if limit > self.SOCRATA_MAX_LIMIT:
             limit = self.SOCRATA_MAX_LIMIT
+        # If chunk_size is less than limit, then we can just fetch the chunk_size
+        # number of rows.
         if chunk_size < limit:
             limit = chunk_size
         row_count = 0
 
         self.log.info(f"Fetching chunk with offset: {offset} and chunk size: {chunk_size} and limit: {limit}")
 
+        # Keep grabbing pages of size limit until we have the chunk_size number
+        # of rows.
         while row_count < chunk_size:
-            page = self.client.get(self.dataset_id, limit=limit, offset=offset)
+            # Since get() returns a generator, we can just yield from it. This
+            # avoids loading all the data into memory at once.
+            yield from self.client.get(self.dataset_id, limit=limit, offset=offset, content_type=content_type)
             row_count += limit
-            results.extend(page)
             offset += limit
             if (chunk_size - row_count) < limit:
                 limit = chunk_size - row_count
-        return results
 
     def get_metadata(self):
-        response = self.client.get_metadata(self.dataset_id)
-        return response
+        return self.client.get_metadata(self.dataset_id)

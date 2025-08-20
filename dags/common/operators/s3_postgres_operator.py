@@ -1,6 +1,6 @@
 """Fast operator for copying a file from S3 to a Postgres table."""
 
-from collections.abc import Sequence
+from collections.abc import Collection
 from inspect import getfullargspec
 from typing import Any, Literal
 
@@ -47,7 +47,7 @@ class S3ToPostgresOperator(BaseOperator):
         to the same table.
     """
 
-    template_fields: Sequence[str] = ("s3_key", "postgres_table_name")
+    template_fields: Collection[str] = ("s3_key", "postgres_table_name")
 
     def __init__(
         self,

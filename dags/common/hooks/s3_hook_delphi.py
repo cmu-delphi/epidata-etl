@@ -5,6 +5,7 @@ import json
 from typing import Any
 
 import polars as pl
+from airflow.models.connection import Connection
 from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 
 from dags.common.utils.data_loading import compress_json, sql_to_polars_schema
@@ -16,8 +17,12 @@ class S3HookDelphi(S3Hook):
     Adds convenience methods using the S3Hook class.
     """
 
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
+    def _get_aws_conn(self) -> Connection:
+        """Get the AWS connection."""
+        conn = self.get_connection(self.aws_conn_id) if self.aws_conn_id else None
+        if conn is None:
+            raise ValueError("AWS connection not found in Airflow. Please check your Airflow connection settings.")
+        return conn
 
     def read_file_to_polars(
         self,
@@ -70,9 +75,9 @@ class S3HookDelphi(S3Hook):
         datetime_kwargs = datetime_kwargs or {}
 
         # Get AWS credentials and config from Airflow connection.
-        conn = self.get_connection(self.aws_conn_id)
-        extras = json.loads(conn.extra)
-        bucket = bucket or extras.get("bucket_name")
+        conn = self._get_aws_conn()
+
+        bucket = bucket or conn.extra_dejson.get("bucket_name")
         if bucket is None:
             raise ValueError("Bucket name not found in Airflow connection")
 
@@ -80,12 +85,12 @@ class S3HookDelphi(S3Hook):
         # schema (keeping everything as strings). This is necessary so we can
         # manually control date and datetime parsing, along with schema
         # enforcement, later.
-        if key.endswith(".csv"):
+        if key.endswith(".csv") or key.endswith(".csv.gz"):
             # Polars CSV reader uses s3fs, which expects credentials in a specific format.
             storage_options = {
                 "key": conn.login,
                 "secret": conn.password,
-                "client_kwargs": {"endpoint_url": extras["endpoint_url"]},
+                "client_kwargs": {"endpoint_url": conn.extra_dejson["endpoint_url"]},
             }
             # Enforce no schema inference.
             df = pl.read_csv(f"s3://{bucket}/{key}", storage_options=storage_options, infer_schema=False)
@@ -94,17 +99,19 @@ class S3HookDelphi(S3Hook):
             storage_options = {
                 "aws_access_key_id": conn.login,
                 "aws_secret_access_key": conn.password,
-                "aws_endpoint_url": extras["endpoint_url"],
+                "aws_endpoint_url": conn.extra_dejson["endpoint_url"],
             }
             # Parquet self-describes its schema, so we don't need to specify it.
             df = pl.read_parquet(f"s3://{bucket}/{key}", storage_options=storage_options)
         elif key.endswith(".json.gz"):
             with gzip.open(self.get_key(key, bucket).get()["Body"], "rb") as byte_stream:
-                # Enforce no schema inference.
+                if not schema_types:
+                    raise ValueError("schema_types are required for JSON files")
                 df = pl.read_json(byte_stream, schema={key: pl.Utf8 for key in schema_types.keys()})
         elif key.endswith(".json"):
             with self.get_key(key, bucket).get()["Body"] as byte_stream:
-                # Enforce no schema inference.
+                if not schema_types:
+                    raise ValueError("schema_types are required for JSON files")
                 df = pl.read_json(byte_stream, schema={key: pl.Utf8 for key in schema_types.keys()})
         else:
             raise ValueError(f"Unsupported file type: {key}")
