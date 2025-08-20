@@ -4,6 +4,11 @@ from dags.common.operators.socrata_s3_operator import SocrataToS3Operator
 
 
 def test_socrata_to_s3_operator(mock_context):
+    """Testing SocrataToS3Operator.
+
+    Just tests the operator interface, the internals are tested in
+    test_socrata_hook.py.
+    """
     mock_s3_hook = mock.MagicMock()
     mock_socrata_hook = mock.MagicMock()
     mock_socrata_hook.get_data.return_value = iter([{"id": 1, "name": "test"}])
