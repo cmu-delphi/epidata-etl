@@ -1,0 +1,21 @@
+---
+services:
+  # Limit service resources to simulate memory constraints on Astro deployment.
+  # Scheduler and workers are the same, since we're using LocalExecutor. You can
+  # see the docker compose file that Astro generates with:
+  #   astro dev object export --compose
+  scheduler:
+    # This is the total CPU limit for the service. Not sure how exactly it
+    # handles fractional values, but doesn't matter, memory is the real limit.
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: "4g"
+
+  postgres:
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: "4g"

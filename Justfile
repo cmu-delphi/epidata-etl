@@ -76,6 +76,18 @@ respawn-astro-all: kill-astro-all
     docker volume prune -f
     just start-astro-all
 
+# Resource limited version
+start-astro-all-limits: start-registry touch-env
+    mv docker-compose.override.yml docker-compose.override.orig.yml
+    mv docker-compose.override-compose-limits.yml docker-compose.override.yml
+    -astro dev start --env {{env_dir}}/{{env_file}}
+    mv docker-compose.override.yml docker-compose.override-compose-limits.yml
+    mv docker-compose.override.orig.yml docker-compose.override.yml
+
+respawn-astro-all-limits: kill-astro-all
+    docker volume prune -f
+    just start-astro-all-limits
+
 #
 # Switch between Airflow and Astronomer
 #
