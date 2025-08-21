@@ -1,11 +1,10 @@
 """Delphi Postgres Hook."""
 
-import io
 import tempfile
+from io import TextIOWrapper
 from typing import Literal
 
 import polars as pl
-import psycopg2
 from airflow.providers.postgres.hooks.postgres import PostgresHook
 
 from dags.common.utils.data_loading import check_schema
@@ -54,18 +53,19 @@ class PostgresHookDelphi(PostgresHook):
         None
             Saves the data to PostgreSQL
         """
-        with tempfile.NamedTemporaryFile(delete=True) as temp_file:
+        check_schema(schema_types)
+        with tempfile.NamedTemporaryFile() as temp_file:
             # Write the data to a temporary CSV file to save memory.
             df.write_csv(temp_file.name)
-            with open(temp_file.name, "rb") as f:
-                self.upload_streaming_csv_to_postgres(f, postgres_table_name, mode=mode, schema_types=schema_types)
+            with open(temp_file.name, "rt", encoding="utf-8") as f:
+                self.write_csv_text_to_postgres(f, postgres_table_name, mode=mode, schema_types=schema_types)
 
-    def upload_streaming_csv_to_postgres(
+    def write_csv_text_to_postgres(
         self,
-        csv_stream: io.BytesIO,
+        csv_reader: TextIOWrapper,
         postgres_table_name: str,
         mode: Literal["create", "append", "truncate"],
-        schema_types: dict[str, str] | None = None,
+        schema_types: dict[str, str],
     ) -> None:
         """Efficiently upload a CSV into a postgres database.
 
@@ -101,13 +101,13 @@ class PostgresHookDelphi(PostgresHook):
         Example:
         ```python
         with open("data.csv", "rb") as f:
-            upload_streaming_csv_to_postgres(f, "my_table", "create", {"col1": "int", "col2": "str"})
+            write_csv_text_to_postgres(f, "my_table", "create", {"col1": "int", "col2": "str"})
         ```
 
         Parameters
         ----------
-        csv_stream: io.BytesIO
-            A stream of CSV bytes (e.g. from an open file, memory, or a network
+        csv_reader: TextIOWrapper
+            A CSV file-like object (e.g. from an open file, memory, or a network
             connection). It should be at the start of the file.
         postgres_table_name: str
             The specific table to upload to (including the schema). It must
@@ -121,10 +121,9 @@ class PostgresHookDelphi(PostgresHook):
             uploaded. If "append", the new data will be appended to the table or
             error if there is no such table. "create" will create the table if
             it doesn't exist and append if it does.
-        schema_types: dict[str, str] | None
+        schema_types: dict[str, str]
             A dictionary of column names and Postgres types to use when creating
-            the table. If None, the schema of the table is assumed to match the
-            CSV. If not in "create" mode, does nothing.
+            the table. If not in "create" mode, does nothing.
 
         Returns
         -------
@@ -158,40 +157,20 @@ class PostgresHookDelphi(PostgresHook):
             truncate_sql = f"TRUNCATE TABLE {postgres_table_name};"
             # Make full SQL to execute.
             sql_to_execute = f"{truncate_sql} {copy_sql}"
-        elif mode == "unique":
-            raise NotImplementedError("needs a better method of handling duplicate keys")
-            # Build a temporary table, delete the entries to overwrite, add the new
-            # table, then delete the temporary table.
-            unique_id = uuid.uuid1().hex[:5]
-            create_table = f"""
-                create table {table_name}__{unique_id}
-                (like {table_name} INCLUDING DEFAULTS INCLUDING CONSTRAINTS INCLUDING INDEXES);
-            """
-            sql_to_execute = f"""
-                {create_table}
-                COPY {table_name}__{unique_id} FROM STDIN (FORMAT CSV, HEADER);
-                INSERT INTO {table_name}
-                SELECT * FROM {table_name}__{unique_id}
-                ON CONFLICT {",".join(primary_key)} DO UPDATE;
-            """
         else:
             raise NotImplementedError(f"you gave the mode {mode}, which is not implemented")
 
         # Get a handle to the cursor so we can use copy_expert to submit
         # a user-provided COPY command. See
         # https://www.psycopg.org/docs/cursor.html#cursor.copy_expert
-        with self.get_conn() as conn, conn.cursor() as cursor:
-            try:
-                # Stream CSV bytes from buffer to postgres.
-                cursor.copy_expert(sql_to_execute, csv_stream)
-            # See https://www.psycopg.org/docs/errors.html for more details on
-            # the error codes.
-            except psycopg2.errors.DataError as e:
-                # TODO: Test this.
-                # Write a special error message to the user.
-                raise ValueError(
-                    f"Error inserting into Postgres table. Check that schema_types matches the table schema (row order, data types): {e.pgerror}"
-                )
-            except Exception as e:
-                # TODO: Test this.
-                raise ValueError(f"Error inserting into Postgres table: {e}")
+        conn = self.get_conn()
+        cursor = conn.cursor()
+        try:
+            # Stream CSV bytes from buffer to postgres.
+            cursor.copy_expert(sql_to_execute, csv_reader)
+        except Exception as e:
+            raise ValueError(f"Error inserting into Postgres table: {e}")
+        finally:
+            cursor.close()
+            conn.commit()
+            conn.close()

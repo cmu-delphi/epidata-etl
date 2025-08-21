@@ -7,7 +7,7 @@ details.
 
 Notes:
 - Seems important to actually test the copy_export commands in
-upload_streaming_csv_to_postgres rather than mocking it, so Postgres is required
+write_csv_text_to_postgres rather than mocking it, so Postgres is required
 for that.
 """
 
@@ -18,17 +18,17 @@ import polars as pl
 from tests.conftest import create_postgres_table, get_table_data
 
 
-def test_s3_to_postgres_csv_create(pg_hook_delphi, sample_csv_data, schema_types):
+def test_write_csv_text_to_postgres_truncate(pg_hook_delphi, sample_csv_data, schema_types):
     """Test CSV loading from S3 to Postgres."""
     schema = "test_schema" # This is created by the pg_hook_delphi fixture.
     table_name = "test_table"
 
     # We need a stream because the copy_export command requires a file-like object.
-    csv_stream = io.StringIO(sample_csv_data)
-    csv_stream.seek(0)
+    csv_reader = io.StringIO(sample_csv_data)
+    csv_reader.seek(0)
 
-    pg_hook_delphi.upload_streaming_csv_to_postgres(
-        csv_stream=csv_stream,
+    pg_hook_delphi.write_csv_text_to_postgres(
+        csv_reader=csv_reader,
         postgres_table_name=f"{schema}.{table_name}",
         schema_types=schema_types,
         mode="create",
@@ -40,7 +40,7 @@ def test_s3_to_postgres_csv_create(pg_hook_delphi, sample_csv_data, schema_types
     assert result == expected
 
 
-def test_s3_to_postgres_csv_append(pg_hook_delphi, sample_csv_data, schema_types):
+def test_write_csv_text_to_postgres_truncate(pg_hook_delphi, sample_csv_data, schema_types):
     """Test CSV loading from S3 to Postgres with append mode."""
     schema = "test_schema" # This is created by the pg_hook_delphi fixture.
     table_name = "test_table"
@@ -49,20 +49,20 @@ def test_s3_to_postgres_csv_append(pg_hook_delphi, sample_csv_data, schema_types
     create_postgres_table(pg_hook_delphi, schema_types, f"{schema}.{table_name}")
 
     # We need a stream because the copy_export command requires a file-like object.
-    csv_stream = io.StringIO(sample_csv_data)
-    csv_stream.seek(0)
+    csv_reader = io.StringIO(sample_csv_data)
+    csv_reader.seek(0)
 
     # write twice to make sure it is included twice
-    pg_hook_delphi.upload_streaming_csv_to_postgres(
-        csv_stream=csv_stream,
+    pg_hook_delphi.write_csv_text_to_postgres(
+        csv_reader=csv_reader,
         postgres_table_name=f"{schema}.{table_name}",
         schema_types=schema_types,
         mode="append",
     )
     # reset the stream
-    csv_stream.seek(0)
-    pg_hook_delphi.upload_streaming_csv_to_postgres(
-        csv_stream=csv_stream,
+    csv_reader.seek(0)
+    pg_hook_delphi.write_csv_text_to_postgres(
+        csv_reader=csv_reader,
         postgres_table_name=f"{schema}.{table_name}",
         schema_types=schema_types,
         mode="append",
@@ -75,7 +75,7 @@ def test_s3_to_postgres_csv_append(pg_hook_delphi, sample_csv_data, schema_types
 
 
 
-def test_s3_to_postgres_csv_truncate(pg_hook_delphi, sample_csv_data, schema_types):
+def test_write_csv_text_to_postgres_truncate(pg_hook_delphi, sample_csv_data, schema_types):
     """Test CSV loading from S3 to Postgres with truncate mode."""
     schema = "test_schema" # This is created by the pg_hook_delphi fixture.
     table_name = "test_table"
@@ -84,21 +84,21 @@ def test_s3_to_postgres_csv_truncate(pg_hook_delphi, sample_csv_data, schema_typ
     create_postgres_table(pg_hook_delphi, schema_types, f"{schema}.{table_name}")
 
     # We need a stream because the copy_export command requires a file-like object.
-    csv_stream = io.StringIO(sample_csv_data)
-    csv_stream.seek(0)
+    csv_reader = io.StringIO(sample_csv_data)
+    csv_reader.seek(0)
 
     # run twice to make sure it doesn't just append
-    pg_hook_delphi.upload_streaming_csv_to_postgres(
-        csv_stream=csv_stream,
+    pg_hook_delphi.write_csv_text_to_postgres(
+        csv_reader=csv_reader,
         postgres_table_name=f"{schema}.{table_name}",
         schema_types=schema_types,
         mode="truncate",
     )
 
     # reset the stream
-    csv_stream.seek(0)
-    pg_hook_delphi.upload_streaming_csv_to_postgres(
-        csv_stream=csv_stream,
+    csv_reader.seek(0)
+    pg_hook_delphi.write_csv_text_to_postgres(
+        csv_reader=csv_reader,
         postgres_table_name=f"{schema}.{table_name}",
         schema_types=schema_types,
         mode="truncate",
