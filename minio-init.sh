@@ -20,7 +20,8 @@ mc admin policy attach minio readwrite --user localdev
 
 # Load test data. Add data you want automatically loaded to the bucket here.
 # Placing something in minio/localdev/foo/bar.csv will make it available at
-# s3://localdev/foo/bar.csv (or http://minio:9000/localdev/foo/bar.csv).
+# s3://localdev/foo/bar.csv (or http://minio:9000/localdev/foo/bar.csv). Make
+# sure to update the Justfile `load-minio-test-data` command to match this.
 
 # Quartz-specific
 current_timestamp=$(date +"%Y_%m_%d_%H_%M")

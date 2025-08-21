@@ -70,8 +70,8 @@ def determine_pull_source(
 def get_dag_params(variable_key: str, default_params: dict | None = None) -> dict:
     """Safely get DAG parameters from Airflow Variables.
 
-    This function avoids calling Variable.get() at DAG parse time, which causes
-    issues in DAG load tests.
+    This function creates a fallback for when DAGs don't have access to Airflow
+    Variables (like in DAG load tests).
 
     Parameters
     ----------

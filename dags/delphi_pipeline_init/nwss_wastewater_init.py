@@ -17,7 +17,7 @@ ALL_SOCRATA_COLUMNS = []
 @dag(
     dag_id="nwss_wastewater_init",
     schedule=None,
-    # Note change the start date to first offical run?
+    # TODO: Need to settle this.
     start_date=datetime(2025, 6, 25),
     tags=["dev_env_init"],
     dagrun_timeout=timedelta(minutes=120),
