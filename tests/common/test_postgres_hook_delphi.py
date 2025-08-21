@@ -18,7 +18,7 @@ import polars as pl
 from tests.conftest import create_postgres_table, get_table_data
 
 
-def test_write_csv_text_to_postgres_truncate(pg_hook_delphi, sample_csv_data, schema_types):
+def test_write_csv_text_to_postgres_truncate(pg_hook_delphi, sample_csv_data, sample_schema_types):
     """Test CSV loading from S3 to Postgres."""
     schema = "test_schema" # This is created by the pg_hook_delphi fixture.
     table_name = "test_table"
@@ -30,7 +30,7 @@ def test_write_csv_text_to_postgres_truncate(pg_hook_delphi, sample_csv_data, sc
     pg_hook_delphi.write_csv_text_to_postgres(
         csv_reader=csv_reader,
         postgres_table_name=f"{schema}.{table_name}",
-        schema_types=schema_types,
+        schema_types=sample_schema_types,
         mode="create",
     )
 
@@ -40,13 +40,13 @@ def test_write_csv_text_to_postgres_truncate(pg_hook_delphi, sample_csv_data, sc
     assert result == expected
 
 
-def test_write_csv_text_to_postgres_truncate(pg_hook_delphi, sample_csv_data, schema_types):
+def test_write_csv_text_to_postgres_truncate(pg_hook_delphi, sample_csv_data, sample_schema_types):
     """Test CSV loading from S3 to Postgres with append mode."""
     schema = "test_schema" # This is created by the pg_hook_delphi fixture.
     table_name = "test_table"
 
     # Create table with the correct schema.
-    create_postgres_table(pg_hook_delphi, schema_types, f"{schema}.{table_name}")
+    create_postgres_table(pg_hook_delphi, sample_schema_types, f"{schema}.{table_name}")
 
     # We need a stream because the copy_export command requires a file-like object.
     csv_reader = io.StringIO(sample_csv_data)
@@ -56,7 +56,7 @@ def test_write_csv_text_to_postgres_truncate(pg_hook_delphi, sample_csv_data, sc
     pg_hook_delphi.write_csv_text_to_postgres(
         csv_reader=csv_reader,
         postgres_table_name=f"{schema}.{table_name}",
-        schema_types=schema_types,
+        schema_types=sample_schema_types,
         mode="append",
     )
     # reset the stream
@@ -64,7 +64,7 @@ def test_write_csv_text_to_postgres_truncate(pg_hook_delphi, sample_csv_data, sc
     pg_hook_delphi.write_csv_text_to_postgres(
         csv_reader=csv_reader,
         postgres_table_name=f"{schema}.{table_name}",
-        schema_types=schema_types,
+        schema_types=sample_schema_types,
         mode="append",
     )
 
@@ -75,13 +75,13 @@ def test_write_csv_text_to_postgres_truncate(pg_hook_delphi, sample_csv_data, sc
 
 
 
-def test_write_csv_text_to_postgres_truncate(pg_hook_delphi, sample_csv_data, schema_types):
+def test_write_csv_text_to_postgres_truncate(pg_hook_delphi, sample_csv_data, sample_schema_types):
     """Test CSV loading from S3 to Postgres with truncate mode."""
     schema = "test_schema" # This is created by the pg_hook_delphi fixture.
     table_name = "test_table"
 
     # Create table with the correct schema.
-    create_postgres_table(pg_hook_delphi, schema_types, f"{schema}.{table_name}")
+    create_postgres_table(pg_hook_delphi, sample_schema_types, f"{schema}.{table_name}")
 
     # We need a stream because the copy_export command requires a file-like object.
     csv_reader = io.StringIO(sample_csv_data)
@@ -91,7 +91,7 @@ def test_write_csv_text_to_postgres_truncate(pg_hook_delphi, sample_csv_data, sc
     pg_hook_delphi.write_csv_text_to_postgres(
         csv_reader=csv_reader,
         postgres_table_name=f"{schema}.{table_name}",
-        schema_types=schema_types,
+        schema_types=sample_schema_types,
         mode="truncate",
     )
 
@@ -100,7 +100,7 @@ def test_write_csv_text_to_postgres_truncate(pg_hook_delphi, sample_csv_data, sc
     pg_hook_delphi.write_csv_text_to_postgres(
         csv_reader=csv_reader,
         postgres_table_name=f"{schema}.{table_name}",
-        schema_types=schema_types,
+        schema_types=sample_schema_types,
         mode="truncate",
     )
 
@@ -110,14 +110,13 @@ def test_write_csv_text_to_postgres_truncate(pg_hook_delphi, sample_csv_data, sc
     assert result == expected
 
 
-
-def test_write_polars_df_to_postgres(pg_hook_delphi, sample_csv_data, schema_types):
+def test_write_polars_df_to_postgres(pg_hook_delphi, sample_csv_data, sample_schema_types):
     """Test writing a Polars DataFrame to Postgres."""
     schema = "test_schema" # This is created by the pg_hook_delphi fixture.
     table_name = "test_table"
 
     # Create table with the correct schema.
-    create_postgres_table(pg_hook_delphi, schema_types, f"{schema}.{table_name}")
+    create_postgres_table(pg_hook_delphi, sample_schema_types, f"{schema}.{table_name}")
 
     # Create a Polars DataFrame from the sample CSV data
     df = pl.read_csv(io.StringIO(sample_csv_data))
@@ -125,7 +124,7 @@ def test_write_polars_df_to_postgres(pg_hook_delphi, sample_csv_data, schema_typ
     pg_hook_delphi.write_polars_df_to_postgres(
         df=df,
         postgres_table_name=f"{schema}.{table_name}",
-        schema_types=schema_types,
+        schema_types=sample_schema_types,
         mode="create",
     )
 
@@ -135,13 +134,13 @@ def test_write_polars_df_to_postgres(pg_hook_delphi, sample_csv_data, schema_typ
     assert result == expected
 
 
-def test_get_df(pg_hook_delphi, sample_csv_data, schema_types):
+def test_get_df(pg_hook_delphi, sample_csv_data, sample_schema_types):
     """Test getting a Polars DataFrame from Postgres."""
     schema = "test_schema" # This is created by the pg_hook_delphi fixture.
     table_name = "test_table"
 
     # Create table with the correct schema.
-    create_postgres_table(pg_hook_delphi, schema_types, f"{schema}.{table_name}")
+    create_postgres_table(pg_hook_delphi, sample_schema_types, f"{schema}.{table_name}")
 
     # Create a Polars and Pandas DataFrame from the sample CSV data
     pl_df = pl.read_csv(io.StringIO(sample_csv_data))
@@ -150,7 +149,7 @@ def test_get_df(pg_hook_delphi, sample_csv_data, schema_types):
     pg_hook_delphi.write_polars_df_to_postgres(
         df=pl_df,
         postgres_table_name=f"{schema}.{table_name}",
-        schema_types=schema_types,
+        schema_types=sample_schema_types,
         mode="create",
     )
 

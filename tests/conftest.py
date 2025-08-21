@@ -290,12 +290,6 @@ def minio_client(mock_airflow_connections):
 
 
 @pytest.fixture
-def schema_types():
-    """Sample schema for testing"""
-    return {"id": "int4", "name": "text", "age": "int4", "score": "float8"}
-
-
-@pytest.fixture
 def sample_schema_types():
     """Sample schema for testing (alias for schema_types)"""
     return {"id": "int4", "name": "text", "age": "int4", "score": "float8"}
@@ -308,30 +302,6 @@ def sample_csv_data():
 1,Alice,25,95.5
 2,Bob,30,87.2
 3,Charlie,35,92.1"""
-
-
-@pytest.fixture
-def wrong_order_csv_data():
-    """CSV data with columns in different order than schema"""
-    return """score,name,id,age
-95.5,Alice,1,25
-87.2,Bob,2,30
-92.1,Charlie,3,35"""
-
-
-@pytest.fixture
-def date_schema_types():
-    """Sample date schema for testing. See csv_screwy_dates."""
-    return {"normal": "date", "slashes":"date", "slashes_extra":"date","datetime_treat_as_date":"date","datetime_treat_as":"timestamp"}
-
-@pytest.fixture
-def csv_screwy_dates():
-    """CSV data with dates and datetimes, each row being the same."""
-    return """normal,slashes,slashes_extra,datetime_treat_as_date,datetime_treat_as
-2025-05-01,2025/05/01,2025/05/01,2025-05-01T00:00:00.000,2025-05-01T00:00:00.000
-2008-02-29,2008/02/29,2008/02/29,2008-02-29T00:00:00.000,2008-02-29T00:00:00.000
-2007-02-28,2007/02/28,2007/02/28,2007-02-28T00:00:00.000,2007-02-28T00:00:00.000"""
-
 
 
 @pytest.fixture

@@ -70,7 +70,7 @@ def test_s3_csv_gz_to_list_iterator():
         )
 
 
-def test_s3_hook_delphi_read_csv_to_polars(sample_csv_data, schema_types):
+def test_s3_hook_delphi_read_csv_to_polars(sample_csv_data, sample_schema_types):
     """Test that the S3HookDelphi class can read a CSV file to a Polars DataFrame."""
     s3_key = "test/data.csv"
 
@@ -79,28 +79,39 @@ def test_s3_hook_delphi_read_csv_to_polars(sample_csv_data, schema_types):
 
     with mock.patch("polars.read_csv", return_value=expected):
         s3_hook = S3HookDelphi(aws_conn_id="aws_default")
-        df = s3_hook.read_file_to_polars(s3_key, schema_types=schema_types)
+        df = s3_hook.read_file_to_polars(s3_key, schema_types=sample_schema_types)
 
     assert df.equals(expected)
 
 
-def test_s3_hook_delphi_read_csv_to_polars_wrong_order(wrong_order_csv_data, schema_types):
+def test_s3_hook_delphi_read_csv_to_polars_wrong_order():
     """Test that the S3HookDelphi class can read a CSV file with wrong column order to a Polars DataFrame."""
+    wrong_order_csv_data = """score,name,id,age
+95.5,Alice,1,25
+87.2,Bob,2,30
+92.1,Charlie,3,35"""
+    wrong_order_schema_types = {"id": "int4", "name": "text", "age": "int4", "score": "float8"}
     s3_key = "test/data.csv"
 
     # Create DataFrame from wrong order CSV data, then reorder according to schema
     raw_df = pl.read_csv(io.StringIO(wrong_order_csv_data))
-    expected = raw_df.cast(sql_to_polars_schema(schema_types)).select(schema_types.keys())
+    expected = raw_df.cast(sql_to_polars_schema(wrong_order_schema_types)).select(wrong_order_schema_types.keys())
 
     with mock.patch("polars.read_csv", return_value=raw_df):
         s3_hook = S3HookDelphi(aws_conn_id="aws_default")
-        df = s3_hook.read_file_to_polars(s3_key, schema_types=schema_types)
+        df = s3_hook.read_file_to_polars(s3_key, schema_types=wrong_order_schema_types)
 
     assert df.equals(expected)
 
 
-def test_s3_hook_delphi_read_csv_to_polars_bad_dates(csv_screwy_dates, date_schema_types):
+def test_s3_hook_delphi_read_csv_to_polars_bad_dates():
     """Test that the S3HookDelphi class can read a CSV file to a Polars DataFrame."""
+    date_schema_types = {"normal": "date", "slashes":"date", "slashes_extra":"date","datetime_treat_as_date":"date","datetime_treat_as":"timestamp"}
+    csv_screwy_dates = """normal,slashes,slashes_extra,datetime_treat_as_date,datetime_treat_as
+2025-05-01,2025/05/01,2025/05/01,2025-05-01T00:00:00.000,2025-05-01T00:00:00.000
+2008-02-29,2008/02/29,2008/02/29,2008-02-29T00:00:00.000,2008-02-29T00:00:00.000
+2007-02-28,2007/02/28,2007/02/28,2007-02-28T00:00:00.000,2007-02-28T00:00:00.000"""
+
     s3_key = "test/data.csv"
 
     # Create expected DataFrame
@@ -129,7 +140,7 @@ def test_s3_hook_delphi_read_csv_to_polars_bad_dates(csv_screwy_dates, date_sche
     assert df.equals(expected)
 
 
-def test_s3_hook_delphi_read_parquet_to_polars(sample_parquet_data, schema_types):
+def test_s3_hook_delphi_read_parquet_to_polars(sample_parquet_data, sample_schema_types):
     """Test that the S3HookDelphi class can read a Parquet file to a Polars DataFrame."""
     s3_key = "test/data.parquet"
 
@@ -138,12 +149,12 @@ def test_s3_hook_delphi_read_parquet_to_polars(sample_parquet_data, schema_types
 
     with mock.patch("polars.read_parquet", return_value=expected):
         s3_hook = S3HookDelphi(aws_conn_id="aws_default")
-        df = s3_hook.read_file_to_polars(s3_key, schema_types=schema_types)
+        df = s3_hook.read_file_to_polars(s3_key, schema_types=sample_schema_types)
 
     assert df.equals(expected)
 
 
-def test_s3_hook_delphi_read_json_to_polars(sample_json_data, schema_types):
+def test_s3_hook_delphi_read_json_to_polars(sample_json_data, sample_schema_types):
     """Test that the S3HookDelphi class can read a JSON file to a Polars DataFrame."""
     s3_key = "test/data.json"
 
@@ -159,13 +170,13 @@ def test_s3_hook_delphi_read_json_to_polars(sample_json_data, schema_types):
         mock.patch.object(S3HookDelphi, "logger"),
     ):
         s3_hook = S3HookDelphi(aws_conn_id="aws_default")
-        df = s3_hook.read_file_to_polars(s3_key, schema_types=schema_types)
+        df = s3_hook.read_file_to_polars(s3_key, schema_types=sample_schema_types)
 
-    expected = pl.DataFrame(sample_json_data).cast(sql_to_polars_schema(schema_types)).select(schema_types.keys())
+    expected = pl.DataFrame(sample_json_data).cast(sql_to_polars_schema(sample_schema_types)).select(sample_schema_types.keys())
     assert df.equals(expected)
 
 
-def test_s3_hook_delphi_read_json_gz_to_polars(sample_json_data, schema_types):
+def test_s3_hook_delphi_read_json_gz_to_polars(sample_json_data, sample_schema_types):
     """Test that the S3HookDelphi class can read a JSON.gz file to a Polars DataFrame."""
     s3_key = "test/data.json.gz"
 
@@ -179,17 +190,17 @@ def test_s3_hook_delphi_read_json_gz_to_polars(sample_json_data, schema_types):
         mock.patch.object(S3HookDelphi, "logger"),
     ):
         s3_hook = S3HookDelphi(aws_conn_id="aws_default")
-        df = s3_hook.read_file_to_polars(s3_key, schema_types=schema_types)
+        df = s3_hook.read_file_to_polars(s3_key, schema_types=sample_schema_types)
 
-    expected = pl.DataFrame(sample_json_data).cast(sql_to_polars_schema(schema_types)).select(schema_types.keys())
+    expected = pl.DataFrame(sample_json_data).cast(sql_to_polars_schema(sample_schema_types)).select(sample_schema_types.keys())
     assert df.equals(expected)
 
 
-def test_s3_hook_delphi_read_unsupported_file_type(schema_types):
+def test_s3_hook_delphi_read_unsupported_file_type(sample_schema_types):
     """Test that the S3HookDelphi class raises an error for an unsupported file type."""
     s3_key = "test/data.txt"
 
     with mock.patch.object(S3HookDelphi, "logger"):
         s3_hook = S3HookDelphi(aws_conn_id="aws_default")
         with pytest.raises(ValueError, match="Unsupported file type"):
-            s3_hook.read_file_to_polars(s3_key, schema_types=schema_types)
+            s3_hook.read_file_to_polars(s3_key, schema_types=sample_schema_types)
