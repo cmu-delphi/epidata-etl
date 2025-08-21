@@ -133,6 +133,106 @@ def test_write_polars_df_to_postgres(pg_hook_delphi, sample_csv_data, sample_sch
     expected = [(1, "Alice", 25, 95.5), (2, "Bob", 30, 87.2), (3, "Charlie", 35, 92.1)]
     assert result == expected
 
+def test_write_csv_text_to_postgres2_append(pg_hook_delphi, sample_csv_data, sample_schema_types):
+    """Test writing a CSV file to Postgres."""
+    schema = "test_schema" # This is created by the pg_hook_delphi fixture.
+    table_name = "test_table"
+
+    # Create table with the correct schema.
+    create_postgres_table(pg_hook_delphi, sample_schema_types, f"{schema}.{table_name}")
+
+    # Create a CSV file from the sample CSV data
+    csv_reader = io.StringIO(sample_csv_data)
+    csv_reader.seek(0)
+
+    pg_hook_delphi.write_csv_text_to_postgres2(
+        csv_reader=csv_reader,
+        postgres_table_name=f"{schema}.{table_name}",
+        mode="append",
+    )
+
+    # Verify data was loaded correctly
+    result = get_table_data(pg_hook_delphi, f"{schema}.{table_name}", "records")
+    expected = [(1, "Alice", 25, 95.5), (2, "Bob", 30, 87.2), (3, "Charlie", 35, 92.1)]
+    assert result == expected
+
+def test_write_csv_text_to_postgres2_truncate(pg_hook_delphi, sample_csv_data, sample_schema_types):
+    """Test writing a CSV file to Postgres."""
+    schema = "test_schema" # This is created by the pg_hook_delphi fixture.
+    table_name = "test_table"
+
+    # Create table with the correct schema.
+    create_postgres_table(pg_hook_delphi, sample_schema_types, f"{schema}.{table_name}")
+
+    # Create a CSV file from the sample CSV data
+    csv_reader = io.StringIO(sample_csv_data)
+    csv_reader.seek(0)
+
+    pg_hook_delphi.write_csv_text_to_postgres2(
+        csv_reader=csv_reader,
+        postgres_table_name=f"{schema}.{table_name}",
+        mode="append",
+    )
+    csv_reader.seek(0)
+    pg_hook_delphi.write_csv_text_to_postgres2(
+        csv_reader=csv_reader,
+        postgres_table_name=f"{schema}.{table_name}",
+        mode="truncate",
+    )
+
+    # Verify data was loaded correctly
+    result = get_table_data(pg_hook_delphi, f"{schema}.{table_name}", "records")
+    expected = [(1, "Alice", 25, 95.5), (2, "Bob", 30, 87.2), (3, "Charlie", 35, 92.1)]
+    assert result == expected
+
+def test_write_csv_text_to_postgres2_create(pg_hook_delphi, sample_csv_data):
+    """Test writing a CSV file to Postgres."""
+    schema = "test_schema" # This is created by the pg_hook_delphi fixture.
+    table_name = "test_table"
+
+    # Create a CSV file from the sample CSV data
+    csv_reader = io.StringIO(sample_csv_data)
+    csv_reader.seek(0)
+
+    pg_hook_delphi.write_csv_text_to_postgres2(
+        csv_reader=csv_reader,
+        postgres_table_name=f"{schema}.{table_name}",
+        mode="create",
+    )
+
+    # Verify data was loaded correctly
+    result = get_table_data(pg_hook_delphi, f"{schema}.{table_name}", "records")
+    # All the data is strings.
+    expected = [("1", "Alice", "25", "95.5"), ("2", "Bob", "30", "87.2"), ("3", "Charlie", "35", "92.1")]
+    assert result == expected
+
+def test_write_csv_text_to_postgres2_wrong_order(pg_hook_delphi):
+    """Test writing a CSV file to Postgres."""
+    wrong_order_csv_data = """score,name,id,age
+95.5,Alice,1,25
+87.2,Bob,2,30
+92.1,Charlie,3,35"""
+    wrong_order_schema_types = {"id": "int4", "name": "text", "age": "int4", "score": "float8"}
+    schema = "test_schema" # This is created by the pg_hook_delphi fixture.
+    table_name = "test_table"
+
+    # Create table with the correct schema.
+    create_postgres_table(pg_hook_delphi, wrong_order_schema_types, f"{schema}.{table_name}")
+
+    # Create a CSV file from the sample CSV data
+    csv_reader = io.StringIO(wrong_order_csv_data)
+    csv_reader.seek(0)
+
+    pg_hook_delphi.write_csv_text_to_postgres2(
+        csv_reader=csv_reader,
+        postgres_table_name=f"{schema}.{table_name}",
+        mode="append",
+    )
+
+    # Verify data was loaded correctly
+    result = get_table_data(pg_hook_delphi, f"{schema}.{table_name}", "records")
+    expected = [(1, "Alice", 25, 95.5), (2, "Bob", 30, 87.2), (3, "Charlie", 35, 92.1)]
+    assert result == expected
 
 def test_get_df(pg_hook_delphi, sample_csv_data, sample_schema_types):
     """Test getting a Polars DataFrame from Postgres."""

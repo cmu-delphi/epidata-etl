@@ -79,7 +79,7 @@ class S3ToPostgresOperator(BaseOperator):
         self.postgres_table_name = postgres_table_name
         self.postgres_conn_id = postgres_conn_id
         self.schema_types = schema_types
-        self.mode = mode
+        self.table_mode = mode
         self.s3_bucket = s3_bucket
         self.date_formats = date_formats
         self.datetime_formats = datetime_formats
@@ -96,4 +96,11 @@ class S3ToPostgresOperator(BaseOperator):
             date_kwargs=self.date_kwargs,
             datetime_kwargs=self.datetime_kwargs,
         )
-        self.pg_hook_delphi.write_polars_df_to_postgres(df, self.postgres_table_name, self.schema_types, self.mode)
+        self.pg_hook_delphi.write_polars_df_to_postgres(
+            df, self.postgres_table_name, self.schema_types, self.table_mode
+        )
+
+        # TODO: This is the future implementation.
+        # with tempfile.NamedTemporaryFile(suffix=".csv.gz") as tmp:
+        #     self.s3_hook_delphi.download_file(self.s3_key, self.s3_bucket, tmp.name)
+        #     self.pg_hook_delphi.write_csv_file_to_postgres(tmp.name, self.postgres_table_name, self.table_mode)

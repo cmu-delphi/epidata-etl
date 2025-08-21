@@ -1,5 +1,6 @@
 """Delphi Postgres Hook."""
 
+import gzip
 import tempfile
 from io import TextIOWrapper
 from typing import Literal
@@ -59,6 +60,20 @@ class PostgresHookDelphi(PostgresHook):
             df.write_csv(temp_file.name)
             with open(temp_file.name, "rt", encoding="utf-8") as f:
                 self.write_csv_text_to_postgres(f, postgres_table_name, mode=mode, schema_types=schema_types)
+
+    def write_csv_file_to_postgres(
+        self,
+        csv_filepath: str,
+        postgres_table_name: str,
+        mode: Literal["create", "append", "truncate"],
+    ) -> None:
+        """Write a CSV file to a PostgreSQL table."""
+        if csv_filepath.endswith(".csv.gz"):
+            with gzip.open(csv_filepath, "rt", encoding="utf-8") as f:
+                self.write_csv_text_to_postgres2(f, postgres_table_name, mode=mode)
+        else:
+            with open(csv_filepath, "rt", encoding="utf-8") as f:
+                self.write_csv_text_to_postgres2(f, postgres_table_name, mode=mode)
 
     def write_csv_text_to_postgres(
         self,
@@ -155,5 +170,71 @@ class PostgresHookDelphi(PostgresHook):
             raise ValueError(f"Error inserting into Postgres table: {e}")
         finally:
             cursor.close()
+            conn.close()
+
+    def write_csv_text_to_postgres2(
+        self,
+        csv_reader: TextIOWrapper,
+        postgres_table_name: str,
+        mode: Literal["create", "append", "truncate"],
+    ) -> None:
+        """Efficiently upload a CSV into a postgres database.
+
+        Parameters
+        ----------
+        csv_reader: TextIOWrapper
+            An object that supports `read` (e.g. from an open file, memory, or a
+            network connection). Assumes the CSV has a header.
+        postgres_table_name: str
+            The table to upload to (e.g. "schema.table").
+        mode: Literal["create", "append", "truncate"]
+            If "truncate", the table will be emptied before the new data is
+            uploaded. If "append", the new data will be appended to the table or
+            error if there is no such table. If "create", will create the table
+            if it doesn't exist (all types will be text) and fall back to append
+            if it does.
+
+        Returns
+        -------
+            None
+        """
+        # Get the header from the CSV reader.
+        header = csv_reader.readline().split(",")
+        csv_reader.seek(0)
+        # The common COPY command, using the header from the CSV. If the CSV has
+        # a different column order, from the table, this will correct for it.
+        copy_sql = f"COPY {postgres_table_name} ({','.join(header)}) FROM STDIN (FORMAT CSV, HEADER);"
+
+        if mode == "append":
+            # Just copy the data into the table.
+            sql_to_execute = copy_sql
+        elif mode == "create":
+            # Check that the table name includes the schema name.
+            if "." not in postgres_table_name:
+                raise ValueError("postgres_table_name must include the schema name in create mode")
+            # Create the table.
+            column_defs = [f"{k} TEXT" for k in header]
+            create_table_sql = f"CREATE TABLE IF NOT EXISTS {postgres_table_name} ({', '.join(column_defs)});"
+            # Make full SQL to execute.
+            sql_to_execute = f"{create_table_sql} {copy_sql}"
+        elif mode == "truncate":
+            # Truncate the table.
+            truncate_sql = f"TRUNCATE TABLE {postgres_table_name};"
+            # Make full SQL to execute.
+            sql_to_execute = f"{truncate_sql} {copy_sql}"
+        else:
+            raise NotImplementedError(f"Postgres upload mode {mode} is not implemented")
+
+        # Use copy_expert to submit a user-provided COPY command. See
+        # https://www.psycopg.org/docs/cursor.html#cursor.copy_expert
+        conn = self.get_conn()
+        cursor = conn.cursor()
+        try:
+            # Stream CSV bytes from buffer to postgres.
+            cursor.copy_expert(sql_to_execute, csv_reader)
             conn.commit()
+        except Exception as e:
+            raise ValueError(f"Error inserting into Postgres table: {e}")
+        finally:
+            cursor.close()
             conn.close()
