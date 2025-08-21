@@ -9,13 +9,12 @@ from unittest import mock
 from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
 
 
-def test_S3ToPostgresOperator(mock_context):
+def test_S3ToPostgresOperator(mock_context, sample_schema_types):
     """Testing S3ToPostgresOperator.
 
     Just tests the operator interface, the internals are tested in
     test_data_loading.py.
     """
-    sample_schema_types = {"id": "Int32", "name": "string", "score": "float64", "is_active": "bool", "created_at": "datetime64[ns]"}
     with mock.patch("dags.common.operators.s3_postgres_operator.S3HookDelphi") as mock_s3_hook_delphi, \
             mock.patch("dags.common.operators.s3_postgres_operator.PostgresHookDelphi") as mock_pg_hook_delphi:
         operator = S3ToPostgresOperator(
