@@ -4,10 +4,9 @@ import os
 from typing import Collection
 
 from airflow.models import BaseOperator
-from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 
 from dags.common.hooks.census_hook import CensusHook
-from dags.common.utils.data_loading import compress_json
+from dags.common.hooks.s3_hook_delphi import S3HookDelphi
 
 
 class CensusOperator(BaseOperator):
@@ -44,8 +43,8 @@ class CensusOperator(BaseOperator):
         hook = CensusHook(conn_id=self.census_conn_id)
         full_list = hook.get_acs5_data(self.dataset_ids, self.geo_level, self.year, self.geo_limit)
 
-        compressed_bytes_data = compress_json(full_list)
-
-        s3_hook = S3Hook(aws_conn_id=self.aws_conn_id)
-        s3_hook.load_bytes(compressed_bytes_data, self.s3_key, bucket_name=self.s3_bucket, replace=True)
-        self.log.info("Successfully saved raw Census data to S3")
+        s3_hook = S3HookDelphi(aws_conn_id=self.aws_conn_id)
+        s3_hook.list_of_dicts_to_s3_json(data=iter(full_list), key=self.s3_key, bucket=self.s3_bucket)
+        # TODO: Switch to CSV format. Will require switching each DAG though.
+        # s3_hook.list_iterator_to_s3_csv_gz(data, self.s3_key, self.s3_bucket)
+        self.log.info("Successfully saved raw JSON data to S3")

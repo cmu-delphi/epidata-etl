@@ -1,6 +1,5 @@
 from unittest import mock
 
-from dags.common.utils.data_loading import compress_json
 from dags.common.operators.census_operator import CensusOperator
 
 from tests.conftest import CONSTS
@@ -18,7 +17,7 @@ def test_census_operator(mock_context):
     mock_census_hook = mock.MagicMock()
     mock_census_hook.get_acs5_data.return_value = [{"id1": "id1", "id2": "id2"}]
     with (
-        mock.patch("dags.common.operators.census_operator.S3Hook", return_value=mock_s3_csv_gz),
+        mock.patch("dags.common.operators.census_operator.S3HookDelphi", return_value=mock_s3_csv_gz),
         mock.patch("dags.common.operators.census_operator.CensusHook", return_value=mock_census_hook),
     ):
         cen_op = CensusOperator(
@@ -55,9 +54,9 @@ def test_census_operator(mock_context):
         assert call_args[3] == "*"
 
         # Verify S3Hook was called correctly
-        mock_s3_csv_gz.load_bytes.assert_called_once()
-        call_args = mock_s3_csv_gz.load_bytes.call_args[0]
-        call_kwargs = mock_s3_csv_gz.load_bytes.call_args[1]
-        assert call_args[0] == compress_json([{"id1": "id1", "id2": "id2"}])
-        assert call_args[1] == "test-key"
-        assert call_kwargs["bucket_name"] == "test-bucket"
+        mock_s3_csv_gz.list_of_dicts_to_s3_json.assert_called_once()
+        call_args = mock_s3_csv_gz.list_of_dicts_to_s3_json.call_args[0]
+        call_kwargs = mock_s3_csv_gz.list_of_dicts_to_s3_json.call_args[1]
+        assert list(call_kwargs["data"]) == [{"id1": "id1", "id2": "id2"}]
+        assert call_kwargs["key"] == "test-key"
+        assert call_kwargs["bucket"] == "test-bucket"

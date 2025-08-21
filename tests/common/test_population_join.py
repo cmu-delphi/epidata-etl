@@ -25,8 +25,7 @@ def test_population_join():
         elif "2023" in key_value:
             return test_data_2023
 
-
-    with patch.object(S3HookDelphi, 's3_json_to_list_of_dicts', new=switch_on_year):
+    with patch.object(S3HookDelphi, "s3_json_to_list_of_dicts", new=switch_on_year):
         records = pull_s3_join_years.function(
             list_of_year_filenames=[
                 (2022, "DAG_ID/pull_data_pop_state_2022__ds_nodash.json.gz"),

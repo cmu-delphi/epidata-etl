@@ -6,7 +6,10 @@ from unittest import mock
 import polars as pl
 import pytest
 from dags.common.hooks.s3_hook_delphi import S3HookDelphi
-from dags.common.utils.data_loading import compress_json, decompress_json, sql_to_polars_schema
+from dags.common.utils.data_loading import (
+    compress_json,
+    sql_to_polars_schema,
+)
 
 
 def test_s3_hook_delphi_init():
@@ -15,51 +18,56 @@ def test_s3_hook_delphi_init():
     assert s3_hook.aws_conn_id == "aws_default"
 
 
-def test_list_of_dicts_to_s3_json():
-    """Test saving list of dicts to S3 as compressed JSON."""
-    test_data = [{"key1": "value1", "key2": "value2", "key3": None, "key4": "", "key5": 123}]
+def test_list_iterator_to_s3_csv_gz():
+    """Test saving list of lists to S3 as compressed CSV.
 
-    with mock.patch.object(S3HookDelphi, 'load_bytes') as mock_load_bytes, \
-         mock.patch.object(S3HookDelphi, 'logger') as mock_logger:
+    Just tests the interface, the data core is tested in test_data_loading.py.
+    """
+    test_data = [["key1", "key2", "key3", "key4", "key5"], ["value1", "value2", None, "", 123]]
 
+    with (
+        mock.patch.object(S3HookDelphi, "load_file") as mock_load_file,
+        mock.patch.object(S3HookDelphi, "logger") as mock_logger,
+    ):
         s3_hook_delphi = S3HookDelphi(aws_conn_id="aws_default")
-        s3_hook_delphi.list_of_dicts_to_s3_json(data=test_data, key="test-key", bucket="test-bucket")
+        s3_hook_delphi.list_iterator_to_s3_csv_gz(data=iter(test_data), key="test-key", bucket="test-bucket")
 
-    # Verify load_bytes was called correctly
-    mock_load_bytes.assert_called_once()
-    call_args = mock_load_bytes.call_args
-    assert call_args[1]["key"] == "test-key"
-    assert call_args[1]["bucket_name"] == "test-bucket"
-    assert call_args[1]["replace"] is True
+        # Verify load_file was called correctly
+        mock_load_file.assert_called_once()
+        call_args = mock_load_file.call_args
+        assert call_args[1]["key"] == "test-key"
+        assert call_args[1]["bucket_name"] == "test-bucket"
+        assert call_args[1]["replace"] is True
 
-    # Verify the compressed data can be decompressed back to original
-    compressed_data = call_args[1]["bytes_data"]
-    decompressed_data = decompress_json(compressed_data)
-    assert decompressed_data == test_data
-
-    # Verify logger was called
-    mock_logger.return_value.info.assert_called_once_with("Successfully saved data to S3: test-key in bucket test-bucket")
+        # Verify logger was called
+        mock_logger.return_value.info.assert_called_once_with(
+            "Successfully saved CSV data to S3: test-key in bucket test-bucket"
+        )
 
 
-def test_s3_json_to_list_of_dicts():
-    """Test loading compressed JSON from S3 as list of dicts."""
-    # Create test data
-    test_data = [{"key1": "value1", "key2": "value2", "key3": None, "key4": "", "key5": 123}]
-    compressed_data = compress_json(test_data)
+def test_s3_csv_gz_to_list_iterator():
+    """Test downloading compressed CSV from S3 to a dict iterator.
 
-    # Mock S3 key object
-    mock_s3_key = mock.MagicMock()
-    mock_s3_key.get.return_value = {"Body": mock.MagicMock(read=lambda: compressed_data)}
-
-    with mock.patch.object(S3HookDelphi, 'get_key', return_value=mock_s3_key) as mock_get_key, \
-         mock.patch.object(S3HookDelphi, 'logger') as mock_logger:
-
+    Just tests the interface, the data core is tested in test_data_loading.py.
+    """
+    with (
+        mock.patch.object(S3HookDelphi, "download_file") as mock_download_file,
+        mock.patch.object(S3HookDelphi, "logger") as mock_logger,
+    ):
         s3_hook_delphi = S3HookDelphi(aws_conn_id="aws_default")
-        result = s3_hook_delphi.s3_json_to_list_of_dicts(key="test-key", bucket="test-bucket")
+        output = list(s3_hook_delphi.s3_csv_gz_to_list_iterator(key="test-key", bucket="test-bucket"))
 
-    assert result == test_data
-    mock_get_key.assert_called_once_with("test-key", "test-bucket")
-    mock_logger.return_value.info.assert_called_once_with("Successfully loaded data from S3: test-key in bucket test-bucket")
+        # Verify download_file was called correctly
+        mock_download_file.assert_called_once()
+        call_args = mock_download_file.call_args
+        assert call_args[1]["key"] == "test-key"
+        assert call_args[1]["bucket_name"] == "test-bucket"
+        assert call_args[1]["filename"].endswith(".csv.gz")
+
+        # Verify logger was called
+        mock_logger.return_value.info.assert_called_once_with(
+            "Successfully read CSV data from S3: test-key in bucket test-bucket"
+        )
 
 
 def test_s3_hook_delphi_read_csv_to_polars(sample_csv_data, schema_types):
@@ -91,7 +99,7 @@ def test_s3_hook_delphi_read_csv_to_polars_wrong_order(wrong_order_csv_data, sch
     assert df.equals(expected)
 
 
-def test_s3_hook_delphi_read_csv_to_polars(csv_screwy_dates, date_schema_types):
+def test_s3_hook_delphi_read_csv_to_polars_bad_dates(csv_screwy_dates, date_schema_types):
     """Test that the S3HookDelphi class can read a CSV file to a Polars DataFrame."""
     s3_key = "test/data.csv"
 

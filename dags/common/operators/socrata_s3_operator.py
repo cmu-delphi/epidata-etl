@@ -69,12 +69,12 @@ class SocrataToS3Operator(BaseOperator):
 
         if full_match or (chunked_match and chunk_count_total == 1 and chunk_current == 0):
             # Regular data pull.
-            self.log.info(f"Pulling full data from Socrata API in JSON format.")
-            data = socrata_hook.get_data(content_type="json")
+            self.log.info(f"Pulling full data from Socrata API in CSV format.")
+            data = socrata_hook.get_data()
         elif chunked_match:
             # Chunked data pull.
             self.log.info(
-                f"Pulling chunk index {chunk_current} of {chunk_count_total} total chunks from Socrata API in JSON format."
+                f"Pulling chunk index {chunk_current} of {chunk_count_total} total chunks from Socrata API in CSV format."
             )
             offset = chunk_current * self.chunk_size
             data = socrata_hook.get_chunk(
@@ -85,4 +85,8 @@ class SocrataToS3Operator(BaseOperator):
             raise ValueError(f"Filename {filename} does not match expected patterns")
 
         s3_hook = S3HookDelphi(aws_conn_id=self.aws_conn_id)
+
         s3_hook.list_of_dicts_to_s3_json(data, self.s3_key, self.s3_bucket)
+        # TODO: Switch to CSV format. Will require switching each DAG though.
+        # s3_hook.list_iterator_to_s3_csv_gz(data, self.s3_key, self.s3_bucket)
+        self.log.info("Successfully saved raw JSON data to S3")
