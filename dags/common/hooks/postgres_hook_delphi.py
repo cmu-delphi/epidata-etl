@@ -76,6 +76,7 @@ class PostgresHookDelphi(PostgresHook):
         of using INSERT INTO statements.
 
         Caveats:
+        - This method is deprecated. Use write_csv_file_to_postgres instead.
         - Currently supports CSV files.
         - You must specify the schema, since otherwise it can be very easy to insert
         the wrong data in the wrong columns. The load table schema must match
@@ -83,12 +84,6 @@ class PostgresHookDelphi(PostgresHook):
         SERIAL KEY id column for instance (unless your file also has that column);
         you will need to get the data into a loading table first and then move it to
         something more permanent.
-        - If you run into performance issues with memory, it is possible to stream
-        the data directly from S3 to Postgres (since boto3 returns a StreamingBody
-        object when getting an S3 object), however this removes the ability to
-        validate the schema and only works with CSV files. So the current methods
-        are prioritizing safety and broad file support. We can add methods for large
-        datasets as we encounter them.
 
         References:
         - Recommendation for a similar approach from Pandas:
@@ -98,17 +93,12 @@ class PostgresHookDelphi(PostgresHook):
         - S3ToSQLOperator's insert_rows method:
         https://github.com/apache/airflow/blob/8dd60798a762bd4676f4292ce97484c61cc20179/providers/common/sql/src/airflow/providers/common/sql/hooks/sql.py#L879
 
-        Example:
-        ```python
-        with open("data.csv", "rb") as f:
-            write_csv_text_to_postgres(f, "my_table", "create", {"col1": "int", "col2": "str"})
-        ```
-
         Parameters
         ----------
         csv_reader: TextIOWrapper
             A CSV file-like object (e.g. from an open file, memory, or a network
-            connection). It should be at the start of the file.
+            connection). It should be at the start of the file. Assumes the CSV
+            has a header.
         postgres_table_name: str
             The specific table to upload to (including the schema). It must
             match the columns and types of the streamed csv. There are no guard
@@ -136,22 +126,14 @@ class PostgresHookDelphi(PostgresHook):
             # Just copy the data into the table.
             sql_to_execute = copy_sql
         elif mode == "create":
-            # Extract the schema name from the table name, so we can create it.
-            # Otherwise, error.
+            # Check that the table name includes the schema name.
             if "." not in postgres_table_name:
                 raise ValueError("postgres_table_name must include the schema name in create mode")
-            schema_name = postgres_table_name.split(".")[0]
-            # Create the schema if it doesn't exist.
-            make_schema_sql = f"CREATE SCHEMA IF NOT EXISTS {schema_name};"
-            # We need the schema types to create the table.
-            if schema_types is None:
-                raise ValueError("schema_types must be provided in create mode")
-            check_schema(schema_types)
             # Create the table.
             column_defs = [f"{k} {v}" for k, v in schema_types.items()]
             create_table_sql = f"CREATE TABLE IF NOT EXISTS {postgres_table_name} ({', '.join(column_defs)});"
             # Make full SQL to execute.
-            sql_to_execute = f"{make_schema_sql} {create_table_sql} {copy_sql}"
+            sql_to_execute = f"{create_table_sql} {copy_sql}"
         elif mode == "truncate":
             # Truncate the table.
             truncate_sql = f"TRUNCATE TABLE {postgres_table_name};"
@@ -168,6 +150,7 @@ class PostgresHookDelphi(PostgresHook):
         try:
             # Stream CSV bytes from buffer to postgres.
             cursor.copy_expert(sql_to_execute, csv_reader)
+            conn.commit()
         except Exception as e:
             raise ValueError(f"Error inserting into Postgres table: {e}")
         finally:
