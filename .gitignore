@@ -58,3 +58,7 @@ coverage*.xml
 .pytest_cache
 *.pyc
 
+# Dmitry's files
+.vscode/*
+uv.lock
+dags/test/test_dag.py
