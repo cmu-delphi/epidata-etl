@@ -26,7 +26,7 @@ dev = [
     "ruff==0.11.12",
     "pre-commit==4.2.0",
     "wrapt==1.16",
-    "apache-airflow==3.0.4", # this should match the respective version specified by the docker image
+    "apache-airflow==3.0.4",      # this should match the respective version specified by the docker image
     "requests-mock==1.12.1",
     "ty"
 ]
@@ -36,6 +36,10 @@ pythonpath = ["dags"]
 
 [tool.pyright]
 pythonpath = ["dags"]
+
+[tool.ty.environment]
+root = ["./dags"]
+python = "./.venv"
 
 [tool.coverage.report]
 # dropped due to needing to get geomapper working ASAP
