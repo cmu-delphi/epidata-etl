@@ -20,7 +20,6 @@ from dags.delphi_google_symptoms.utils.constants import (
     NUM_EXPORT_DAYS,
     PAD_DAYS,
     SOURCE_META_SYMPTOM_COLTYPES,
-    SOURCE_META_SYMPTOM_COLTYPES_PANDAS,
     SOURCE_TO_DB_META_NAMES,
     SYMPTOM_COLTYPES,
     SYMPTOM_SETS_LONG,
