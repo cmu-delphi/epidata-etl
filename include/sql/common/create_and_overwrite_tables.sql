@@ -15,4 +15,4 @@ create table if not exists {{ params.source }}.{{ params.table_name }}_{{ ds_nod
     {% endfor %}
     )
 );
-TRUNCATE {{params.source }}. {{ params.table_name }}_{{ ds_nodash }};
+TRUNCATE {{params.source }}.{{ params.table_name }}_{{ ds_nodash }};

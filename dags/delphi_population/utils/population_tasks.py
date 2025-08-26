@@ -12,11 +12,11 @@ from dags.delphi_population.utils.constants import POPULATION_COLUMNS
 
 
 @task(trigger_rule=TriggerRule.NONE_FAILED_MIN_ONE_SUCCESS)
-def pull_s3_join_years(
+def join_years_upload_postgres(
     list_of_year_filenames: list[tuple[int, str]],
     geo_level: tuple[str, str],
     dataset_ids: dict[str, str],
-    ds_nodash: str,
+    postgres_table_name: str,
     load: bool = True,
 ):
     """Join multiple years of census results into a normalized DataFrame.
@@ -34,8 +34,9 @@ def pull_s3_join_years(
     polars_results = []
     # translate each result into a DataFrame and add a year column
     for year, s3_key in list_of_year_filenames:
-        res = s3_hook.s3_json_to_list_of_dicts(s3_key, os.getenv("AWS_S3_BUCKET"))
-        single_polars = pl.from_dicts(res).with_columns(pl.lit(year).alias("year"))
+        single_polars = s3_hook.read_file_to_polars(s3_key, bucket=os.getenv("AWS_S3_BUCKET")).with_columns(
+            pl.lit(year).alias("year")
+        )
         if geo_level[0] == "zip code tabulation area":
             single_polars = single_polars.drop("state", strict=False)
         polars_results.append(single_polars)
@@ -59,7 +60,7 @@ def pull_s3_join_years(
         pg_hook.write_polars_df_to_postgres(
             df=yearly_pop,
             schema_types=POPULATION_COLUMNS,
-            postgres_table_name=f"population.population_yearly_{ds_nodash}",
+            postgres_table_name=postgres_table_name,
             mode="create",
         )
         return None

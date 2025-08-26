@@ -44,7 +44,9 @@ class CensusOperator(BaseOperator):
         full_list = hook.get_acs5_data(self.dataset_ids, self.geo_level, self.year, self.geo_limit)
 
         s3_hook = S3HookDelphi(aws_conn_id=self.aws_conn_id)
-        s3_hook.list_of_dicts_to_s3_json(data=iter(full_list), key=self.s3_key, bucket=self.s3_bucket)
-        # TODO: Switch to CSV format. Will require switching each DAG though.
-        # s3_hook.list_iterator_to_s3_csv_gz(data, self.s3_key, self.s3_bucket)
+        s3_hook.dict_iterator_to_s3_csv_gz(
+            data=full_list,
+            key=self.s3_key,
+            bucket=self.s3_bucket,
+        )
         self.log.info("Successfully saved raw JSON data to S3")

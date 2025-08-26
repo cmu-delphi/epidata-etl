@@ -54,9 +54,9 @@ def test_census_operator(mock_context):
         assert call_args[3] == "*"
 
         # Verify S3Hook was called correctly
-        mock_s3_csv_gz.list_of_dicts_to_s3_json.assert_called_once()
-        call_args = mock_s3_csv_gz.list_of_dicts_to_s3_json.call_args[0]
-        call_kwargs = mock_s3_csv_gz.list_of_dicts_to_s3_json.call_args[1]
+        mock_s3_csv_gz.dict_iterator_to_s3_csv_gz.assert_called_once()
+        call_args = mock_s3_csv_gz.dict_iterator_to_s3_csv_gz.call_args[0]
+        call_kwargs = mock_s3_csv_gz.dict_iterator_to_s3_csv_gz.call_args[1]
         assert list(call_kwargs["data"]) == [{"id1": "id1", "id2": "id2"}]
         assert call_kwargs["key"] == "test-key"
         assert call_kwargs["bucket"] == "test-bucket"

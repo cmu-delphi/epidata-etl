@@ -44,6 +44,32 @@ def test_list_iterator_to_s3_csv_gz():
             "Successfully saved CSV data to S3: test-key in bucket test-bucket"
         )
 
+def test_dict_iterator_to_s3_csv_gz():
+    """Test saving list of lists to S3 as compressed CSV.
+
+    Just tests the interface, the data core is tested in test_data_loading.py.
+    """
+    test_data = [{"key1": "value1", "key2": "value2", "key3": "value3"}, {"key1": "value4", "key2": None, "key3": ""}]
+
+    with (
+        mock.patch.object(S3HookDelphi, "load_file") as mock_load_file,
+        mock.patch.object(S3HookDelphi, "logger") as mock_logger,
+    ):
+        s3_hook_delphi = S3HookDelphi(aws_conn_id="aws_default")
+        s3_hook_delphi.dict_iterator_to_s3_csv_gz(data=test_data, key="test-key", bucket="test-bucket")
+
+        # Verify load_file was called correctly
+        mock_load_file.assert_called_once()
+        call_args = mock_load_file.call_args
+        assert call_args[1]["key"] == "test-key"
+        assert call_args[1]["bucket_name"] == "test-bucket"
+        assert call_args[1]["replace"] is True
+
+        # Verify logger was called
+        mock_logger.return_value.info.assert_called_once_with(
+            "Successfully saved CSV data to S3: test-key in bucket test-bucket"
+        )
+
 
 def test_s3_csv_gz_to_list_iterator():
     """Test downloading compressed CSV from S3 to a dict iterator.

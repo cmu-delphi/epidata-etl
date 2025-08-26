@@ -13,6 +13,7 @@ from dags.common.utils.data_loading import (
     compress_json,
     read_csv_gz_to_list_iterator,
     sql_to_polars_schema,
+    write_dict_iterator_to_csv_gz_path,
     write_list_iterator_to_csv_gz_path,
 )
 
@@ -263,6 +264,47 @@ class S3HookDelphi(S3Hook):
         with tempfile.NamedTemporaryFile(suffix=".csv.gz") as tmp:
             # Write the data to a local gzipped CSV file.
             write_list_iterator_to_csv_gz_path(data, tmp.name, header)
+
+            # Upload it to S3.
+            self.load_file(filename=tmp.name, key=key, bucket_name=bucket, replace=True)
+        self.logger().info(f"Successfully saved CSV data to S3: {key} in bucket {bucket}")
+
+    def dict_iterator_to_s3_csv_gz(
+        self,
+        data: Iterator[dict[str, Any]] | list[dict[str, Any]],
+        key: str,
+        bucket: str | None = None,
+        header: list[Any] | None = None,
+    ) -> None:
+        """Stream an iterator of dictionaries to S3 as a compressed CSV file.
+
+        This function is written carefully to avoid loading all data into
+        memory. It will work correctly as long as the `data` iterator also loads
+        incrementally (like, for instance, `socrata_hook.get_data()` does).
+
+        Parameters
+        ----------
+        data: Iterator[dict[Any]]
+            Iterator of dicts (each dict is a row, each element is a column
+            value). We assume the first row is the header.
+        key: str
+            The rows will be saved to this S3 key.
+        bucket: str | None
+            The rows will be saved to this S3 bucket. If not provided, the
+            bucket will be inferred from the Airflow connection.
+
+        Returns
+        -------
+        None
+            Saves the data to S3.
+        """
+        bucket = self._get_bucket(bucket)
+
+        data = data if isinstance(data, Iterator) else iter(data)
+
+        with tempfile.NamedTemporaryFile(suffix=".csv.gz") as tmp:
+            # Write the data to a local gzipped CSV file.
+            write_dict_iterator_to_csv_gz_path(data, tmp.name, header)
 
             # Upload it to S3.
             self.load_file(filename=tmp.name, key=key, bucket_name=bucket, replace=True)
