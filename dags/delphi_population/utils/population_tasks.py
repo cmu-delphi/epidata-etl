@@ -1,7 +1,6 @@
 """Tasks composed of python functions exclusive to population."""
 
 import io
-import os
 
 import polars as pl
 from airflow.decorators import task
@@ -13,6 +12,9 @@ from dags.delphi_population.utils.constants import POPULATION_COLUMNS
 
 @task(trigger_rule=TriggerRule.NONE_FAILED_MIN_ONE_SUCCESS)
 def join_years_upload_postgres(
+    db_conn_id: str,
+    aws_conn_id: str,
+    s3_bucket: str,
     list_of_year_filenames: list[tuple[int, str]],
     geo_level: tuple[str, str],
     dataset_ids: dict[str, str],
@@ -28,15 +30,13 @@ def join_years_upload_postgres(
     dataset_ids: the dictionary of dataset name mappings
     load: whether to return or load the value into postgres
     """
-    pg_hook = PostgresHookDelphi(postgres_conn_id="postgres_default")
-    s3_hook = S3HookDelphi(aws_conn_id="aws_default")
+    pg_hook = PostgresHookDelphi(postgres_conn_id=db_conn_id)
+    s3_hook = S3HookDelphi(aws_conn_id=aws_conn_id)
 
     polars_results = []
     # translate each result into a DataFrame and add a year column
     for year, s3_key in list_of_year_filenames:
-        single_polars = s3_hook.read_file_to_polars(s3_key, bucket=os.getenv("AWS_S3_BUCKET")).with_columns(
-            pl.lit(year).alias("year")
-        )
+        single_polars = s3_hook.read_file_to_polars(s3_key, bucket=s3_bucket).with_columns(pl.lit(year).alias("year"))
         if geo_level[0] == "zip code tabulation area":
             single_polars = single_polars.drop("state", strict=False)
         polars_results.append(single_polars)

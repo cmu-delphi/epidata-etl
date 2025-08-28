@@ -166,19 +166,3 @@ polars_to_sql_type_dict = {
     pl.Time(): "time",
     pl.Duration(): "interval",
 }
-
-# Default parameters for when Variable doesn't exist.
-# Chosen arbitrarily, feel free to modify.
-DEFAULT_PARAMS = {
-    "schedule": "0 19 * * 5",
-    "start_date": "2020-02-01",
-    "geos": ["state_abbr", "hhs", "nation"],
-    "s3_bucket": "localdev",
-    "db_conn_id": "postgres_default",
-    "aws_conn_id": "aws_default",
-    "dataset_id": "placeholder_dataset_id",
-    "export_path": "/opt/airflow/stash/receiving",
-    "columns_to_keep": [],
-    "signals": {},
-    "catchup": False,
-}

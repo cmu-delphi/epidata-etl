@@ -29,6 +29,9 @@ jobs:
           cache-dependency-glob: |
             pyproject.toml
             requirements.txt
+      - name: Install Astronomer CLI
+        run: |
+          curl -sSL install.astronomer.io | sudo bash -s
       # uv will respect pyproject.toml's python version.
       - name: Install dependencies
         run: |
@@ -41,6 +44,9 @@ jobs:
       - name: Lint
         run: |
           uv run ruff format --check
+      - name: Parse DAGs to quickly check for errors
+        run: |
+          astro dev parse
       - name: Test with pytest
         run: |
           uv run pytest tests/common --cov=dags --cov-config=pyproject.toml

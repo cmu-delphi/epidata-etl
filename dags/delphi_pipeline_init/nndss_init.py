@@ -7,16 +7,12 @@ from airflow.decorators import dag
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from dotenv import load_dotenv
 
-from dags.common.utils.constants import DEFAULT_PARAMS
-from dags.common.utils.helper_functions import get_dag_params
-
 load_dotenv()
 
 AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
 sql_path = f"{AIRFLOW_HOME}/include/sql/nndss/"
 ALL_SOCRATA_COLUMNS = []
 DAG_ID = "nndss"
-params = get_dag_params("delphi_nndss", DEFAULT_PARAMS)
 
 
 @dag(

@@ -2,7 +2,6 @@
 
 import os
 from datetime import datetime, timedelta
-from pathlib import Path
 
 from airflow.decorators import dag, task_group
 from airflow.operators.python import BranchPythonOperator
@@ -13,22 +12,43 @@ from dotenv import load_dotenv
 from dags.common.operators.geomap_operator import GeomapOperator
 from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.operators.socrata_s3_operator import SocrataToS3Operator
-from dags.common.utils.constants import DEFAULT_PARAMS
-from dags.common.utils.helper_functions import check_updates_socrata, determine_pull_source, get_dag_params
+from dags.common.utils.helper_functions import check_updates_socrata, determine_pull_source
 from dags.delphi_nssp.utils.constants import ALL_SOCRATA_COLUMNS, SIGNALS_MAP
 
 load_dotenv()
 
+# Required constants, commonly used in most dags
 AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
-BASE_SQL_PATH = Path(AIRFLOW_HOME) / "include" / "sql"
+BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
+
+# connection ids
+AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET")
+PG_CONN_ID = "postgres_default"
+AWS_CONN_ID = "aws_default"
+
+# unique-ish per dag (some may share constants)
 DAG_ID = "nssp"
-CROSSWALK_VERSION = 20250709
-params = get_dag_params("delphi_nssp", DEFAULT_PARAMS)
+DATASET = "rdmq-nq56"
+S3_KEY = f"{DAG_ID}/pull_data_{'{{ ds_nodash }}'}"
+GEOS = ["nation", "state_abbr", "hhs", "hrr", "cbsa", "county", "zip"]
+CROSSWALK_VERSION = 20250701
+params = {
+    "signals": {
+        "percent_visits_combined": "pct_ed_visits_combined",
+        "percent_visits_covid": "pct_ed_visits_covid",
+        "percent_visits_influenza": "pct_ed_visits_influenza",
+        "percent_visits_rsv": "pct_ed_visits_rsv",
+        "percent_visits_smoothed": "smoothed_pct_ed_visits_combined",
+        "percent_visits_smoothed_1": "smoothed_pct_ed_visits_influenza",
+        "percent_visits_smoothed_covid": "smoothed_pct_ed_visits_covid",
+        "percent_visits_smoothed_rsv": "smoothed_pct_ed_visits_rsv",
+    }
+}
 
 
 @dag(
     dag_id=DAG_ID,
-    schedule=params["schedule"],
+    schedule=None,
     start_date=datetime(2024, 4, 17),
     catchup=False,
     tags=["indicator"],
@@ -40,9 +60,9 @@ params = get_dag_params("delphi_nssp", DEFAULT_PARAMS)
     # comment this out to speed up DAG execution.
     max_active_tasks=1,
     template_searchpath=[
-        str(BASE_SQL_PATH / "nssp"),
-        str(BASE_SQL_PATH / "common"),
-        str(BASE_SQL_PATH / "common" / "geomap"),
+        f"{BASE_SQL_PATH}/nssp",
+        f"{BASE_SQL_PATH}/common",
+        f"{BASE_SQL_PATH}/common/geomap",
     ],
 )
 def nssp():
@@ -50,13 +70,13 @@ def nssp():
     check_nssp_updates = PythonSensor(
         task_id=f"check_{DAG_ID}_updates",
         python_callable=check_updates_socrata,
-        op_kwargs={"dataset_id": params["dataset_id"]},
+        op_kwargs={"dataset_id": DATASET},
         mode="reschedule",
         timeout=60 * 10,
     )
     create_nssp_table = SQLExecuteQueryOperator(
         task_id="create_nssp_table",
-        conn_id="postgres_default",
+        conn_id=PG_CONN_ID,
         sql="create_source_tables.sql",
         params={
             "table_name": "pull_data",
@@ -71,8 +91,8 @@ def nssp():
         python_callable=determine_pull_source,
         op_kwargs={
             "source": DAG_ID,
-            "bucket": os.getenv("AWS_S3_BUCKET"),
-            "key_prefix": f"{DAG_ID}/pull_data_{'{{ ds_nodash }}'}",
+            "bucket": AWS_S3_BUCKET,
+            "key_prefix": S3_KEY,
             "pull_old_task_id": f"pull_{DAG_ID}_from_s3",
         },
         do_xcom_push=False,
@@ -80,20 +100,20 @@ def nssp():
 
     pull_nssp_from_api = SocrataToS3Operator(
         task_id=f"pull_{DAG_ID}_from_api",
-        dataset_id=params["dataset_id"],
-        s3_bucket=os.getenv("AWS_S3_BUCKET"),
-        s3_key=f"{DAG_ID}/pull_data_{'{{ ds_nodash }}'}.json.gz",
+        dataset_id=DATASET,
+        s3_bucket=AWS_S3_BUCKET,
+        s3_key=f"{S3_KEY}.json.gz",
         aws_conn_id="aws_default",
         trigger_rule="none_failed_min_one_success",
     )
     pull_nssp_from_s3 = S3ToPostgresOperator(
         task_id=f"pull_{DAG_ID}_from_s3",
-        s3_bucket=os.getenv("AWS_S3_BUCKET"),
-        s3_key=f"{DAG_ID}/pull_data_{'{{ ds_nodash }}'}.json.gz",
+        s3_bucket=AWS_S3_BUCKET,
+        s3_key=f"{S3_KEY}.json.gz",
         postgres_table_name=table_name_pulled + "_{{ ds_nodash }}",
         schema_types=ALL_SOCRATA_COLUMNS,
-        postgres_conn_id="postgres_default",
-        aws_conn_id="aws_default",
+        postgres_conn_id=PG_CONN_ID,
+        aws_conn_id=AWS_CONN_ID,
         # week_end comes in the format "2022-10-01T00:00:00.000"
         datetime_formats={"%Y-%m-%dT%H:%M:%S%.3f": "week_end"},
         mode="truncate",
@@ -104,7 +124,7 @@ def nssp():
     table_name_normalized = f"{DAG_ID}.pull_data_normalized"
     normalize_nssp_table = SQLExecuteQueryOperator(
         task_id="normalize_nssp_table",
-        conn_id="postgres_default",
+        conn_id=PG_CONN_ID,
         sql="normalize_nssp_table.sql",
         params={
             "from_table_name": table_name_pulled,
@@ -113,14 +133,14 @@ def nssp():
             "columns_to_check": list(SIGNALS_MAP.values()),
         },
     )
-    geomapping_tasks = nssp_geomapping_tasks(table_name_normalized)
+    geomapping_tasks = nssp_geomapping_tasks(PG_CONN_ID, table_name_normalized)
 
     create_nssp_table >> determine_pull_method >> [pull_nssp_from_api, pull_nssp_from_s3, check_nssp_updates]
     check_nssp_updates >> pull_nssp_from_api >> pull_nssp_from_s3 >> normalize_nssp_table >> geomapping_tasks
 
 
 @task_group
-def nssp_geomapping_tasks(table_name_normalized: str):
+def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str):
     "Geomapping tasks for NSSP."
     # Insert ds_nodash into f-strings, to avoid them dropping the curly braces.
     ds_nodash_str = "{{ ds_nodash }}"
@@ -133,7 +153,7 @@ def nssp_geomapping_tasks(table_name_normalized: str):
     # filter out the state and county data.
     map_nation = SQLExecuteQueryOperator(
         task_id="extract_nation_table",
-        conn_id="postgres_default",
+        conn_id=db_conn_id,
         sql=f"""
             DROP TABLE IF EXISTS {DAG_ID}.nation_{ds_nodash_str};
             CREATE TABLE {DAG_ID}.nation_{ds_nodash_str} AS
@@ -148,7 +168,7 @@ def nssp_geomapping_tasks(table_name_normalized: str):
     # filter out the state and national data.
     map_county = SQLExecuteQueryOperator(
         task_id="extract_county_table",
-        conn_id="postgres_default",
+        conn_id=db_conn_id,
         sql=f"""
             DROP TABLE IF EXISTS {DAG_ID}.county_{ds_nodash_str};
             CREATE TABLE {DAG_ID}.county_{ds_nodash_str} AS
@@ -160,7 +180,7 @@ def nssp_geomapping_tasks(table_name_normalized: str):
     )
 
     across_geos = [map_nation, map_county]
-    for geo_res in params.get("geos", []):
+    for geo_res in GEOS:
         # Nation and county are already handled above
         if geo_res in ["nation", "county"]:
             continue
@@ -177,7 +197,7 @@ def nssp_geomapping_tasks(table_name_normalized: str):
         for signal in SIGNALS_MAP.values():
             make_geo_table_fill_zero = GeomapOperator(
                 task_id=f"extract_{geo_res}_{signal}_table_fill_zero",
-                conn_id="postgres_default",
+                conn_id=db_conn_id,
                 rate_like=True,
                 missing_fill_ave=False,
                 from_table_name=table_name_normalized,
@@ -192,7 +212,7 @@ def nssp_geomapping_tasks(table_name_normalized: str):
             )
             make_geo_table_fill_ave = GeomapOperator(
                 task_id=f"extract_{geo_res}_{signal}_table_fill_ave",
-                conn_id="postgres_default",
+                conn_id=db_conn_id,
                 rate_like=True,
                 missing_fill_ave=True,
                 from_table_name=table_name_normalized,

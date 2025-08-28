@@ -1,8 +1,9 @@
 """Ingest quartz data into postgres."""
 
 import os
-from datetime import datetime, timedelta
+from datetime import timedelta
 
+import pendulum
 from airflow.decorators import dag, task
 from airflow.exceptions import AirflowFailException
 from airflow.providers.amazon.aws.hooks.s3 import S3Hook
@@ -10,8 +11,6 @@ from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from dotenv import load_dotenv
 
 from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
-from dags.common.utils.constants import DEFAULT_PARAMS
-from dags.common.utils.helper_functions import get_dag_params
 from dags.delphi_quartz_covid.utils.constants import ALL_SOURCE_COLUMNS
 
 load_dotenv()
@@ -19,19 +18,13 @@ load_dotenv()
 AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
 BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
 DAG_ID = "quartz_covid"
-
-# Priority order for params:
-# 1. Airflow Variables (if exists)
-# 2. DAG-specific modifications to DEFAULT_PARAMS
-# 3. DEFAULT_PARAMS
-DEFAULT_PARAMS |= {"quartz_stash_bucket_name": "localdev"}
-params = get_dag_params(f"delphi_{DAG_ID}", DEFAULT_PARAMS)
+params = {"quartz_stash_bucket_name": "localdev"}
 
 
 @dag(
     dag_id=DAG_ID,
-    schedule=params["schedule"],
-    start_date=datetime.strptime(params["start_date"], "%Y-%m-%d"),
+    schedule=None,
+    start_date=pendulum.DateTime(2020, 5, 26),
     catchup=False,
     tags=["indicator"],
     dagrun_timeout=timedelta(minutes=120),

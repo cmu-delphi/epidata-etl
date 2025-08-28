@@ -37,40 +37,47 @@ If you're debugging and want to compare with the load tables, comment out the
 `DROP TABLE` command in `insert_data_into_crosswalk_tables_task`.
 """
 
+import os
 import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import pendulum
 from airflow.decorators import dag, task, task_group
-from airflow.operators.latest_only import LatestOnlyOperator
 from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from airflow.providers.postgres.hooks.postgres import PostgresHook
+from airflow.providers.standard.operators.latest_only import LatestOnlyOperator
 
 from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
-from dags.common.utils.constants import DEFAULT_PARAMS
-from dags.common.utils.helper_functions import get_dag_params
 from dags.delphi_geomap.constants import GeoCrosswalkConstants
 
+# Required constants, commonly used in most dags
+AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
+BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
+
+# connection ids
+AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET")
+PG_CONN_ID = "postgres_default"
+AWS_CONN_ID = "aws_default"
+
+# unique-ish per dag (some may share constants)
+DAG_ID = "geomap"
 DAG_CONSTANTS = GeoCrosswalkConstants()
-# Priority order for params:
-# 1. Airflow Variables (if exists)
-# 2. DAG-specific modifications to DEFAULT_PARAMS
-# 3. DEFAULT_PARAMS
-DEFAULT_PARAMS |= {"db_schema_name": "geomap", "s3_prefix": "geomap"}
-params = get_dag_params("delphi_geomap", DEFAULT_PARAMS)
+S3_KEY = DAG_ID
+BACKDATE_CROSSWALK_VERSIONS = True
 
 
 @dag(
-    dag_id=DAG_CONSTANTS.DAG_ID,
+    dag_id=DAG_ID,
     schedule=None,
-    start_date=None,
+    start_date=pendulum.DateTime(year=2020, month=2, day=1),
     catchup=False,
     tags=["geo", "crosswalk", "data-management"],
     dagrun_timeout=timedelta(minutes=120),
     template_searchpath=[
-        f"{DAG_CONSTANTS.BASE_SQL_PATH}/geo_crosswalk_manager",
-        f"{DAG_CONSTANTS.BASE_SQL_PATH}/common",
+        f"{BASE_SQL_PATH}/geo_crosswalk_manager",
+        f"{BASE_SQL_PATH}/common",
     ],
     # We want to process one crosswalk file at a time to avoid load table
     # contention and overwrites. So we use max_active_tasks=1. See:
@@ -87,11 +94,11 @@ def geo_crosswalk_dag():
         task_id="db_init",
         sql="geo_crosswalk_manager_init.sql",
         params={
-            "schema_name": params["db_schema_name"],
+            "schema_name": DAG_ID,
             # We need to filter out the population column because it's not a geo column.
             "geo_cols": {k: v for k, v in DAG_CONSTANTS.RAW_LOAD_SCHEMA_DB.items() if k != "population"},
         },
-        conn_id=params["db_conn_id"],
+        conn_id=PG_CONN_ID,
     )
 
     # TODO: This is a sketch of how to handle schema migration: use a trigger to
@@ -105,19 +112,19 @@ def geo_crosswalk_dag():
 
     # Get the new crosswalk files.
     s3_paths_to_process = get_new_crosswalk_files_task(
-        s3_bucket=params["s3_bucket"],
-        s3_prefix=params["s3_prefix"],
-        db_schema_name=params["db_schema_name"],
-        db_conn_id=params["db_conn_id"],
-        aws_conn_id=params["aws_conn_id"],
+        s3_bucket=AWS_S3_BUCKET,
+        s3_prefix=S3_KEY,
+        db_schema_name=DAG_ID,
+        db_conn_id=PG_CONN_ID,
+        aws_conn_id=AWS_CONN_ID,
     )
 
     # Process each file.
     process_files = process_file_task_group.partial(
-        s3_bucket=params["s3_bucket"],
-        aws_conn_id=params["aws_conn_id"],
-        db_schema_name=params["db_schema_name"],
-        db_conn_id=params["db_conn_id"],
+        s3_bucket=AWS_S3_BUCKET,
+        aws_conn_id=AWS_CONN_ID,
+        db_schema_name=DAG_ID,
+        db_conn_id=PG_CONN_ID,
     ).expand(s3_path=s3_paths_to_process)
 
     (latest_only >> db_init >> s3_paths_to_process >> process_files)
@@ -249,7 +256,7 @@ def insert_data_into_crosswalk_tables_task(
     """Insert data into the crosswalk_data table."""
     pg_hook = PostgresHook(postgres_conn_id=db_conn_id)
     conn = pg_hook.get_conn()
-    if params["backdate_crosswalk_versions"]:
+    if BACKDATE_CROSSWALK_VERSIONS:
         # version_id has the form YYYYMMDD
         timestamp = datetime.strptime(version_id, "%Y%m%d").replace(tzinfo=timezone.utc)
     else:

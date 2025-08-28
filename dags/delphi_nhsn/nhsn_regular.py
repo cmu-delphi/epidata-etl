@@ -8,42 +8,48 @@ branching operator, or to have two separate DAGs.
 """
 
 import os
-from datetime import datetime, timedelta
-from pathlib import Path
+from datetime import timedelta
 
+import pendulum
 from airflow.decorators import dag, task, task_group
-from airflow.operators.python import BranchPythonOperator
 from airflow.providers.amazon.aws.transfers.sql_to_s3 import SqlToS3Operator
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from airflow.providers.postgres.hooks.postgres import PostgresHook
+from airflow.providers.standard.operators.python import BranchPythonOperator
 from airflow.providers.standard.sensors.python import PythonSensor
 from airflow.utils.context import Context
 from dags.common.operators.geomap_operator import GeomapOperator
 from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.operators.socrata_s3_operator import SocrataToS3Operator
-from dags.common.utils.constants import DEFAULT_PARAMS
-from dags.common.utils.helper_functions import check_updates_socrata, determine_pull_source, get_dag_params
+from dags.common.utils.helper_functions import check_updates_socrata, determine_pull_source
 from dags.delphi_nhsn.constants import NHSNConstants
 from dotenv import load_dotenv
 
 load_dotenv()
 
+# Required constants, commonly used in most dags
 AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
+BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
+AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET")
+
+# connection ids
+PG_CONN_ID = "postgres_default"
+AWS_CONN_ID = "aws_default"
+
+# unique-ish per dag (some may share constants)
 DAG_ID = "nhsn_regular"
+DATASET = "mpgq-jmmr"
 DAG_CONSTANTS = NHSNConstants()
-# Priority order for params:
-# 1. Airflow Variables (if exists)
-# 2. DAG-specific modifications to DEFAULT_PARAMS
-# 3. DEFAULT_PARAMS
-DEFAULT_PARAMS |= {"db_schema_name": DAG_ID, "s3_prefix": DAG_ID}
-params = get_dag_params(f"delphi_{DAG_ID}", DEFAULT_PARAMS)
+S3_KEY = f"{DAG_ID}/nhsn_{{ ds_nodash }}"
+DEFAULT_GEOS = "state_abbr,hhs,nation"
+GEOS = os.getenv("NHSN_REGULAR_GEOS", DEFAULT_GEOS)
 
 
 @dag(
     dag_id=DAG_ID,
-    schedule=params["schedule"],
-    start_date=datetime.strptime(params["start_date"], "%Y-%m-%d"),
-    catchup=params["catchup"],
+    schedule=None,
+    start_date=pendulum.DateTime(2020, 2, 1),
+    catchup=False,
     tags=["indicator"],
     dagrun_timeout=timedelta(minutes=120),
     # TODO: So on deploy, we run into memory issues when all the geo tasks run
@@ -57,10 +63,10 @@ params = get_dag_params(f"delphi_{DAG_ID}", DEFAULT_PARAMS)
 def nhsn_regular():
     db_init = SQLExecuteQueryOperator(
         task_id="db_init",
-        conn_id=params["db_conn_id"],
+        conn_id=PG_CONN_ID,
         sql="nhsn_init.sql",
         params={
-            "schema_name": params["db_schema_name"],
+            "schema_name": DAG_ID,
             "columns": DAG_CONSTANTS.RAW_SOURCE_SCHEMA_DB,
         },
     )
@@ -74,15 +80,13 @@ def nhsn_regular():
         timeout=60 * 60 * 6,
     )
 
-    s3_prefix = Path(params["s3_prefix"])
-    s3_key = s3_prefix / "nhsn_{{ ds_nodash }}.json.gz"
     determine_pull_method = BranchPythonOperator(
         task_id="determine_pull_method",
         python_callable=determine_pull_source,
         op_kwargs={
             "source": DAG_ID,
-            "bucket": params["s3_bucket"],
-            "key_prefix": str(s3_key),
+            "bucket": AWS_S3_BUCKET,
+            "key_prefix": f"{S3_KEY}.json.gz",
             "pull_fresh_task_id": "pull_socrata_to_s3",
             "pull_old_task_id": "upload_s3_to_postgres",
         },
@@ -91,24 +95,23 @@ def nhsn_regular():
     pull_socrata_to_s3 = SocrataToS3Operator(
         task_id="pull_socrata_to_s3",
         dataset_id=DAG_CONSTANTS.MAIN_DATASET_ID,
-        s3_key=str(s3_key),
-        s3_bucket=params["s3_bucket"],
-        aws_conn_id=params["aws_conn_id"],
+        s3_key=f"{S3_KEY}.json.gz",
+        s3_bucket=AWS_S3_BUCKET,
+        aws_conn_id=AWS_CONN_ID,
         trigger_rule="none_failed_min_one_success",
     )
     upload_s3_to_postgres = S3ToPostgresOperator(
         task_id="upload_s3_to_postgres",
-        s3_key=str(s3_key),
-        aws_conn_id=params["aws_conn_id"],
-        postgres_table_name=f"{params['db_schema_name']}.load_table_" + "{{ ds_nodash }}",
-        postgres_conn_id=params["db_conn_id"],
+        s3_key=f"{S3_KEY}.json.gz",
+        aws_conn_id=AWS_CONN_ID,
+        postgres_table_name=f"{DAG_ID}.load_table_" + "{{ ds_nodash }}",
+        postgres_conn_id=PG_CONN_ID,
         schema_types=DAG_CONSTANTS.RAW_SOURCE_SCHEMA_DB,
-        s3_bucket=params["s3_bucket"],
+        s3_bucket=AWS_S3_BUCKET,
         mode="truncate",
         trigger_rule="none_failed_min_one_success",
     )
 
-    s3_key = f"{DAG_ID}/" + "{{ ds_nodash }}"
     # This is a list of tuples that helps us look through all the tables we need
     # to union together to export. It's split into two parts, because state and
     # nation both don't need fill_method (since we don't aggregate them), but
@@ -129,13 +132,13 @@ def nhsn_regular():
         sql_conn_id="postgres_default",
         query="epidata_export_regular.sql",
         s3_bucket=os.getenv("AWS_S3_BUCKET"),
-        s3_key=s3_key,
+        s3_key=S3_KEY,
         replace=True,
         file_format="csv",
         pd_kwargs={"index": False},
         groupby_kwargs={"by": ["signal", "geo_type"]},
         params={
-            "schema_name": params["db_schema_name"],
+            "schema_name": DAG_ID,
             "signal_names_and_geo_types": signal_names_geo_types_fill_methods,
         },
     )
@@ -149,8 +152,8 @@ def nhsn_regular():
         signal_task_group = process_signal_task_group(
             raw_data_column_name=raw_data_column_name,
             signal_name=signal_name,
-            db_schema_name=params["db_schema_name"],
-            db_conn_id=params["db_conn_id"],
+            db_schema_name=DAG_ID,
+            db_conn_id=PG_CONN_ID,
         )
         # Once we have the data in the database, we can ingest it into the geo tables.
         upload_s3_to_postgres >> signal_task_group >> sql_to_s3_task_with_groupby
@@ -198,7 +201,7 @@ def process_signal_task_group(raw_data_column_name: str, signal_name: str, db_sc
     )
 
     across_geos = [map_state, map_nation]
-    for geo in params["geos"]:
+    for geo in GEOS.split(","):
         # Nation and state are already handled above.
         if geo in ["nation", "state_abbr"]:
             continue
@@ -206,11 +209,11 @@ def process_signal_task_group(raw_data_column_name: str, signal_name: str, db_sc
         # fill zero and fill average.
         geo_chunk_fill_zero = GeomapOperator(
             task_id=f"{signal_name}_{geo}_fill_zero",
-            conn_id="postgres_default",
+            conn_id=PG_CONN_ID,
             rate_like=False,
             missing_fill_ave=False,
-            from_table_name=f"{db_schema_name}.{signal_name}_state_abbr",
-            to_table_name=f"{db_schema_name}.{signal_name}_{geo}_fill_zero",
+            from_table_name=f"{DAG_ID}.{signal_name}_state_abbr",
+            to_table_name=f"{DAG_ID}.{signal_name}_{geo}_fill_zero",
             from_code="state_abbr",
             to_code=geo,
             data_col="val",
@@ -221,11 +224,11 @@ def process_signal_task_group(raw_data_column_name: str, signal_name: str, db_sc
         )
         geo_chunk_fill_ave = GeomapOperator(
             task_id=f"{signal_name}_{geo}_fill_ave",
-            conn_id="postgres_default",
+            conn_id=PG_CONN_ID,
             rate_like=False,
             missing_fill_ave=True,
-            from_table_name=f"{db_schema_name}.{signal_name}_state_abbr",
-            to_table_name=f"{db_schema_name}.{signal_name}_{geo}_fill_ave",
+            from_table_name=f"{DAG_ID}.{signal_name}_state_abbr",
+            to_table_name=f"{DAG_ID}.{signal_name}_{geo}_fill_ave",
             from_code="state_abbr",
             to_code=geo,
             data_col="val",

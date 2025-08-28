@@ -4,29 +4,33 @@ import os
 from datetime import datetime, timedelta
 
 from airflow.decorators import dag
-from airflow.operators.python import BranchPythonOperator
 from airflow.providers.amazon.aws.transfers.s3_to_sql import S3ToSqlOperator
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
+from airflow.providers.standard.operators.python import BranchPythonOperator
 from airflow.providers.standard.sensors.python import PythonSensor
 from dotenv import load_dotenv
 
 from dags.common.operators.socrata_s3_operator import SocrataToS3Operator
-from dags.common.utils.constants import DEFAULT_PARAMS
 from dags.common.utils.data_loading import parse_json_gz_file
-from dags.common.utils.helper_functions import check_updates_socrata, determine_pull_source, get_dag_params
+from dags.common.utils.helper_functions import check_updates_socrata, determine_pull_source
 from dags.delphi_nwss_wastewater.utils.constants import CONCENTRATION_ALL_SOCRATA_COLUMNS, METRIC_ALL_SOCRATA_COLUMNS
 
 load_dotenv()
 
+# Required constants, commonly used in most dags
 AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
 BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
+
+# connection ids
+AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET")
+PG_CONN_ID = "postgres_default"
+AWS_CONN_ID = "aws_default"
+
+# unique-ish per dag (some may share constants)
 DAG_ID = "nwss_wastewater"
-# Priority order for params:
-# 1. Airflow Variables (if exists)
-# 2. DAG-specific modifications to DEFAULT_PARAMS
-# 3. DEFAULT_PARAMS
-DEFAULT_PARAMS |= {"dataset_id": {"concentration": "g653-rqe2", "metric": "2ew6-ywp6"}}
-params = get_dag_params("delphi_nwss_wastewater", DEFAULT_PARAMS)
+
+# TODO need to split the datasets into 2
+params = {"dataset_id": {"concentration": "g653-rqe2", "metric": "2ew6-ywp6"}}
 
 
 def check_run_type(metric_key, conc_key, bucket, **context):
@@ -40,7 +44,7 @@ def check_run_type(metric_key, conc_key, bucket, **context):
 
 @dag(
     dag_id=DAG_ID,
-    schedule=params["schedule"],
+    schedule=None,
     start_date=datetime(2024, 7, 11),
     catchup=False,
     tags=["indicator"],
@@ -65,27 +69,27 @@ def nwss_wastewater():
 
     create_concentration_table = SQLExecuteQueryOperator(
         task_id="create_concentration_table",
-        conn_id="postgres_default",
+        conn_id=PG_CONN_ID,
         sql="create_source_tables.sql",
         params={
             "table_name": "concentration",
             "columns": CONCENTRATION_ALL_SOCRATA_COLUMNS,
-            "source": "nwss_wastewater",
+            "source": DAG_ID,
         },
     )
 
     create_metric_table = SQLExecuteQueryOperator(
         task_id="create_metric_table",
-        conn_id="postgres_default",
+        conn_id=PG_CONN_ID,
         sql="create_source_tables.sql",
-        params={"table_name": "metric", "columns": METRIC_ALL_SOCRATA_COLUMNS, "source": "nwss_wastewater"},
+        params={"table_name": "metric", "columns": METRIC_ALL_SOCRATA_COLUMNS, "source": DAG_ID},
     )
 
     determine_pull_method = BranchPythonOperator(
         task_id="determine_pull_method",
         python_callable=check_run_type,
         op_kwargs={
-            "bucket": os.getenv("AWS_S3_BUCKET"),
+            "bucket": AWS_S3_BUCKET,
             "metric_key": f"{DAG_ID}/metric_{'{{ ds_nodash }}'}",
             "conc_key": f"{DAG_ID}/concentration_{'{{ ds_nodash }}'}",
         },
@@ -96,8 +100,8 @@ def nwss_wastewater():
         task_id="pull_metric_from_api",
         dataset_id=params["dataset_id"]["metric"],
         s3_key=s3_metric_key,
-        s3_bucket=os.getenv("AWS_S3_BUCKET"),
-        aws_conn_id="aws_default",
+        s3_bucket=AWS_S3_BUCKET,
+        aws_conn_id=AWS_CONN_ID,
     )
 
     s3_concentration_key = f"{DAG_ID}/concentration_{'{{ ds_nodash }}'}.json.gz"
@@ -105,46 +109,46 @@ def nwss_wastewater():
         task_id="pull_concentration_from_api",
         dataset_id=params["dataset_id"]["concentration"],
         s3_key=s3_concentration_key,
-        s3_bucket=os.getenv("AWS_S3_BUCKET"),
-        aws_conn_id="aws_default",
+        s3_bucket=AWS_S3_BUCKET,
+        aws_conn_id=AWS_CONN_ID,
     )
 
     pull_metric_from_file = S3ToSqlOperator(
         task_id="pull_metric_from_file",
-        s3_bucket=os.getenv("AWS_S3_BUCKET"),
+        s3_bucket=AWS_S3_BUCKET,
         table=f"{DAG_ID}.metric_{'{{ ds_nodash }}'}",
         s3_key=s3_metric_key,
         column_list=list(METRIC_ALL_SOCRATA_COLUMNS.keys()),
-        sql_conn_id="postgres_default",
-        aws_conn_id="aws_default",
+        sql_conn_id=PG_CONN_ID,
+        aws_conn_id=AWS_CONN_ID,
         parser=lambda filepath: parse_json_gz_file(filepath, METRIC_ALL_SOCRATA_COLUMNS),
         trigger_rule="none_failed_min_one_success",
     )
 
     pull_concentration_from_file = S3ToSqlOperator(
         task_id="pull_concentration_from_file",
-        s3_bucket=os.getenv("AWS_S3_BUCKET"),
+        s3_bucket=AWS_S3_BUCKET,
         table=f"{DAG_ID}.concentration_{'{{ ds_nodash }}'}",
         s3_key=s3_concentration_key,
         column_list=list(CONCENTRATION_ALL_SOCRATA_COLUMNS.keys()),
-        sql_conn_id="postgres_default",
-        aws_conn_id="aws_default",
+        sql_conn_id=PG_CONN_ID,
+        aws_conn_id=AWS_CONN_ID,
         parser=lambda filepath: parse_json_gz_file(filepath, CONCENTRATION_ALL_SOCRATA_COLUMNS),
         trigger_rule="none_failed_min_one_success",
     )
 
     nwss_sql_metric_pipeline = SQLExecuteQueryOperator(
         task_id="nwss_sql_metric_pipeline",
-        conn_id="postgres_default",
+        conn_id=PG_CONN_ID,
         sql="metric_pipeline_run.sql",
-        params={"source": "nwss_wastewater"},
+        params={"source": DAG_ID},
     )
 
     nwss_sql_concentration_pipeline = SQLExecuteQueryOperator(
         task_id="nwss_sql_concentration_pipeline",
-        conn_id="postgres_default",
+        conn_id=PG_CONN_ID,
         sql="concentration_pipeline_run.sql",
-        params={"source": "nwss_wastewater"},
+        params={"source": DAG_ID},
     )
 
     check_concentration_updates >> create_concentration_table

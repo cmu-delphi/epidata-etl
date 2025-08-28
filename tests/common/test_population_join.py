@@ -33,6 +33,9 @@ def test_population_join():
             dataset_ids=dataset_ids,
             postgres_table_name = "population.unused",
             load=False,
+            db_conn_id="postgres_default",
+            aws_conn_id="aws_default",
+            s3_bucket="bucket"
         )
 
         # construct the expected result
