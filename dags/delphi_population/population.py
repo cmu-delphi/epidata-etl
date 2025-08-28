@@ -19,7 +19,7 @@ from dags.delphi_population.utils.constants import (
     POPULATION_COLUMNS,
     YEARS,
 )
-from dags.delphi_population.utils.population_tasks import pull_s3_join_years
+from dags.delphi_population.utils.population_tasks import join_years_upload_postgres
 
 load_dotenv()
 
@@ -98,7 +98,7 @@ def population():
                     list_of_year_filenames.append(
                         (year, f"{DAG_ID}/pull_data_{task_str}_{'{{ ds_nodash }}'}.json.gz"),
                     )
-                joining_data = pull_s3_join_years(
+                joining_data = join_years_upload_postgres(
                     list_of_year_filenames,
                     geo,
                     dataset_dict,
