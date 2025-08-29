@@ -17,6 +17,6 @@ jobs:
       uses: astronomer/deploy-action@v0.10.1
       with:
         deployment-id: cmdhym5wh1gmf01nbj7h2af1m # TODO - Should this be a secret?
-        parse: false # TODO - Depending on the CI step we may or may not want to parse. See: https://github.com/astronomer/deploy-action
-        force: true # TODO - We may need to force the deployment because of parse issues that stem from variables and or connections not being locally available when testing, ie are set in Env Manager. It may be safe to force a deployment assuming we've already run "dev parse"-based tests some other way.
+        parse: true
+        force: false
         wake-on-deploy: true # TODO - Remove this after testing with dev class deployment.
