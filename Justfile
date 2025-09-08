@@ -1,52 +1,14 @@
 #
-# Task commands for controlling Airflow/Astronomer and supporting infrastructure.
+# Task commands for controlling Astronomer and supporting infrastructure.
 #
 
 #
 # vars
 #
-# Airflow's docker-compose file.
-dcf := "docker-compose.airflow-dev.yaml"
 # Astronomer's .env file. You can modify this to suit your needs, though default
 # of .dev.env is suggested in most cases.
 env_dir := ".env"
 env_file := ".dev.env"
-
-#
-# Airflow controls
-#
-# Start up Airflow stack with local registry running.
-start-airflow-all: start-registry touch-env
-    docker compose -f {{dcf}} up airflow-init && \
-    docker compose -f {{dcf}} pull && \
-    docker compose -f {{dcf}} build --no-cache && \
-    docker compose -f {{dcf}} up --remove-orphans -d
-
-# Start up Airflow stack with local registry running and console logging.
-start-airflow-all-debug: start-registry touch-env
-    docker compose -f {{dcf}} up airflow-init && \
-    docker compose -f {{dcf}} pull && \
-    docker compose -f {{dcf}} build --no-cache && \
-    docker compose -f {{dcf}} up --remove-orphans
-
-# Stop Airflow stack, keep the local registry.
-stop-airflow:
-    docker compose -f {{dcf}} stop
-
-# Stop Airflow stack, remove the local registry.
-stop-airflow-all: stop-registry
-    docker compose -f {{dcf}} stop
-
-# Remove Airflow stack, remove the local registry.
-kill-airflow-all: kill-registry
-    docker compose -f {{dcf}} down
-
-# Remove Airflow stack, remove the local registry, remove all volumes, and remove all images.
-kill-airflow-all-nuclear: kill-registry
-    docker compose -f {{dcf}} down --volumes --remove-orphans --rmi all
-
-# Rebuild Airflow stack
-respawn-airflow-all: kill-airflow-all start-airflow-all
 
 #
 # Astronomer controls
@@ -89,26 +51,17 @@ respawn-astro-all-limits: kill-astro-all
     just start-astro-all-limits
 
 #
-# Switch between Airflow and Astronomer
-#
-# Switch to Airflow from Astronomer
-switch-to-airflow: kill-astro-all
-    docker volume prune -f
-    just start-airflow-all
-
-# Switch to Astronomer from Airflow
-switch-to-astro: kill-airflow-all
-    docker volume prune -f
-    just start-astro-all
-
-#
 # Registry
 #
 # Start just the local registry.
 start-registry:
     #!/usr/bin/env bash
-    if docker ps | grep -i registry; then
-        echo "Registry is already running."
+    if docker images -q registry; then # image exists
+        if docker ps | grep -i registry; then
+            echo "Registry is already running."
+        else
+            docker start registry
+        fi
     else
       docker run -d -p 127.0.0.1:5002:5000 --name registry registry:2
     fi
