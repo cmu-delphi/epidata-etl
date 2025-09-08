@@ -49,4 +49,4 @@ class CensusOperator(BaseOperator):
             key=self.s3_key,
             bucket=self.s3_bucket,
         )
-        self.log.info("Successfully saved raw csv data to S3")
+        self.log.info("Successfully saved raw JSON data to S3")

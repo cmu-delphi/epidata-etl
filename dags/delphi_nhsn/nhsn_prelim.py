@@ -40,7 +40,7 @@ AWS_CONN_ID = "aws_default"
 DAG_ID = "nhsn_prelim"
 DATASET = "ua7e-t2fy"
 DAG_CONSTANTS = NHSNConstants()
-S3_KEY = f"{DAG_ID}/nhsn_{{{{ ds_nodash }}}}.csv.gz"
+S3_KEY = f"{DAG_ID}/nhsn_{{ ds_nodash }}"
 DEFAULT_GEOS = "state_abbr,hhs,nation"
 GEOS = os.getenv("NHSN_PRELIM_GEOS", DEFAULT_GEOS)
 
@@ -87,7 +87,7 @@ def nhsn_prelim():
         op_kwargs={
             "source": DAG_ID,
             "bucket": AWS_S3_BUCKET,
-            "key_prefix": S3_KEY,
+            "key_prefix": f"{S3_KEY}.json.gz",
             "pull_fresh_task_id": "pull_socrata_to_s3",
             "pull_old_task_id": "upload_s3_to_postgres",
         },
@@ -96,14 +96,14 @@ def nhsn_prelim():
     pull_socrata_to_s3 = SocrataToS3Operator(
         task_id="pull_socrata_to_s3",
         dataset_id=DAG_CONSTANTS.PRELIM_DATASET_ID,
-        s3_key=S3_KEY,
-        s3_bucket=AWS_S3_BUCKET,
+        s3_key=f"{S3_KEY}.json.gz",
+        s3_bucket=DAG_ID,
         aws_conn_id=AWS_CONN_ID,
         trigger_rule="none_failed_min_one_success",
     )
     upload_s3_to_postgres = S3ToPostgresOperator(
         task_id="upload_s3_to_postgres",
-        s3_key=S3_KEY,
+        s3_key=f"{S3_KEY}.json.gz",
         aws_conn_id=AWS_CONN_ID,
         postgres_table_name=f"{DAG_ID}.load_table_" + "{{ ds_nodash }}",
         postgres_conn_id=PG_CONN_ID,

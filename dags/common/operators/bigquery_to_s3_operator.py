@@ -4,9 +4,10 @@ from typing import Collection, Sequence
 
 from airflow.exceptions import AirflowFailException
 from airflow.models import BaseOperator
+from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 from airflow.providers.google.cloud.hooks.bigquery import BigQueryHook
 
-from dags.common.hooks.s3_hook_delphi import S3HookDelphi
+from dags.common.utils.data_loading import compress_json
 
 
 class BigQueryToS3Operator(BaseOperator):
@@ -41,9 +42,9 @@ class BigQueryToS3Operator(BaseOperator):
 
         data = df.to_dict(orient="records")
 
-        s3_hook = S3HookDelphi(aws_conn_id=self.aws_conn_id)
-        s3_hook.dict_iterator_to_s3_csv_gz(data, self.s3_key, self.s3_bucket)
-
+        compressed_bytes_data = compress_json(data)
+        s3_hook = S3Hook(aws_conn_id=self.aws_conn_id)
+        s3_hook.load_bytes(bytes_data=compressed_bytes_data, key=self.s3_key, bucket_name=self.s3_bucket, replace=True)
         self.log.info(f"Successfully saved data to S3: {self.s3_key}")
 
         self.log.info("Processed properly")

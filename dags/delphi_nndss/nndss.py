@@ -16,7 +16,7 @@ from dotenv import load_dotenv
 
 from dags.common.hooks.socrata_hook import SocrataHook
 from dags.common.operators.socrata_s3_operator import SocrataToS3Operator
-from dags.common.utils.data_loading import read_csv_gz_to_list_iterator
+from dags.common.utils.data_loading import parse_json_gz_file
 from dags.common.utils.helper_functions import check_updates_socrata, determine_pull_source
 from dags.delphi_nndss.utils.constants import ALL_SOCRATA_COLUMNS
 
@@ -96,7 +96,7 @@ def nndss():
 
         keys = []
         for chunk in range(chunk_total):
-            keys.append(f"{DAG_ID}/pull_data_{now}_{chunk_total}_{chunk}.csv.gz")
+            keys.append(f"{DAG_ID}/pull_data_{now}_{chunk_total}_{chunk}.json.gz")
 
         task_logger.info(f"S3 keys to be used: {keys}")
         return keys
@@ -144,7 +144,7 @@ def nndss():
             column_list=list(ALL_SOCRATA_COLUMNS.keys()),
             sql_conn_id=PG_CONN_ID,
             aws_conn_id=AWS_CONN_ID,
-            parser=lambda filepath: read_csv_gz_to_list_iterator(filepath, ALL_SOCRATA_COLUMNS),
+            parser=lambda filepath: parse_json_gz_file(filepath, ALL_SOCRATA_COLUMNS),
             trigger_rule="all_done",
             commit_every=CHUNK_SIZE,
             retries=5,

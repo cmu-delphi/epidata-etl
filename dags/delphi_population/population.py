@@ -92,7 +92,7 @@ def population():
                         pull_data_from_api = CensusOperator(
                             task_id=f"pull_from_census_api",
                             aws_conn_id=AWS_CONN_ID,
-                            s3_key=f"{DAG_ID}/pull_data_{task_str}_{'{{ ds_nodash }}'}.csv.gz",
+                            s3_key=f"{DAG_ID}/pull_data_{task_str}_{'{{ ds_nodash }}'}.json.gz",
                             dataset_ids=dataset_dict,
                             census_conn_id=CENSUS_CONN_ID,
                             geo_level=geo,
@@ -105,7 +105,7 @@ def population():
 
                     year_jobs.append(maybe_pull())
                     list_of_year_filenames.append(
-                        (year, f"{DAG_ID}/pull_data_{task_str}_{'{{ ds_nodash }}'}.csv.gz"),
+                        (year, f"{DAG_ID}/pull_data_{task_str}_{'{{ ds_nodash }}'}.json.gz"),
                     )
                 joining_data = join_years_upload_postgres(
                     db_conn_id=PG_CONN_ID,
@@ -114,7 +114,7 @@ def population():
                     list_of_year_filenames=list_of_year_filenames,
                     geo_level=geo,
                     dataset_ids=dataset_dict,
-                    postgres_table_name=f"{DAG_ID}.{geo}",
+                    postgres_table_name=geo,
                 )  # type: ignore
                 # ignoring the ds_nodash arg b/c that is supplied to the task by airflow
                 year_jobs >> joining_data  # type: ignore
