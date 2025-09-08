@@ -11,7 +11,7 @@ concurrency:
 
 env:
   DEPLOYMENT_URL: ${{ vars.EPIDATA_ETL_STAGING_DEPLOYMENT_URL }}
-  ASTRO_API_TOKEN: ${{ secrets.EPIDATA_ETL_STAGING_ASTRO_DEPLOY_TOKEN }}
+  ASTRO_API_TOKEN: ${{ secrets.EPIDATA_ETL_DATA_OPS_WORKSPACE_AUTHOR_TOKEN }}
 
 jobs:
   set-start-timestamp:
