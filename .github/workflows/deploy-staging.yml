@@ -107,7 +107,7 @@ jobs:
           response=$(curl -s -w "%{http_code}" -X POST "https://${{ env.DEPLOYMENT_URL }}/api/v2/dags/${{ matrix.dag_id }}/dagRuns" \
               -H 'Content-Type: application/json' \
               -H 'Cache-Control: no-cache' \
-              -H "Authorization: Bearer ${{ secrets.EPIDATA_ETL_TEST_ASTRO_DEPLOY_TOKEN }}" \
+              -H "Authorization: Bearer ${{ env.ASTRO_API_TOKEN }}" \
               -d "{
                   \"logical_date\": \"$(date -u +'%Y-%m-%dT%H:%M:%SZ')\"
                   }")
@@ -144,7 +144,7 @@ jobs:
           while true; do
               response=$(curl -s -w "%{http_code}" -X GET "https://${{ env.DEPLOYMENT_URL }}/api/v2/dags/$dag_id/dagRuns/$dag_run_id" \
                   -H 'Cache-Control: no-cache' \
-                  -H "Authorization: Bearer ${{ secrets.EPIDATA_ETL_TEST_ASTRO_DEPLOY_TOKEN }}")
+                  -H "Authorization: Bearer ${{ env.ASTRO_API_TOKEN }}")
 
               http_code="${response: -3}"
               if [[ "$http_code" -ne 200 ]]; then
