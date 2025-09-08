@@ -20,7 +20,7 @@ from airflow.providers.standard.sensors.python import PythonSensor
 from dotenv import load_dotenv
 
 from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
-from dags.common.utils.data_loading import parse_json_gz_file
+from dags.common.utils.data_loading import read_csv_gz_to_list_iterator
 from dags.common.utils.helper_functions import determine_pull_source
 
 load_dotenv()
@@ -117,11 +117,11 @@ def source():
         task_id=f"pull_{DAG_ID}_from_file",
         s3_bucket=AWS_S3_BUCKET,
         table=f"{DAG_ID}.pull_data_{'{{ ds_nodash }}'}",
-        s3_key=f"{DAG_ID}/pull_data_{'{{ ds_nodash }}'}.json.gz",
+        s3_key=f"{DAG_ID}/pull_data_{'{{ ds_nodash }}'}.csv.gz",
         column_list=list(ALL_SOURCE_COLUMNS.keys()),
         sql_conn_id=PG_CONN_ID,
         aws_conn_id=AWS_CONN_ID,
-        parser=lambda filepath: parse_json_gz_file(filepath, ALL_SOURCE_COLUMNS),
+        parser=lambda filepath: read_csv_gz_to_list_iterator(filepath, skip_header=True)
     )
 
     pull_data_from_file2 = S3ToPostgresOperator(

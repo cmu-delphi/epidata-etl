@@ -19,10 +19,10 @@ class SocrataHook(BaseHook):
         self.client = Socrata(
             domain="data.cdc.gov",
             app_token=self.get_connection("socrata_conn_id").password,
-            timeout=30,  # Default is 10. Increased to avoid timeouts on large datasets.
+            timeout=50,  # Default is 10. Increased to avoid timeouts on large datasets.
         )
 
-    def get_data(self, content_type: Literal["csv", "json"] = "json") -> Generator[list[Any] | dict[str, Any]]:
+    def get_data(self, content_type: Literal["csv", "json"] = "csv") -> Generator[list[Any] | dict[str, Any]]:
         """Get all the data from the dataset.
 
         It will hold at most SOCRATA_MAX_LIMIT (50,000) rows in memory at a
@@ -73,7 +73,7 @@ class SocrataHook(BaseHook):
             )
 
     def get_chunk(
-        self, offset, chunk_size, limit=SOCRATA_MAX_LIMIT, content_type: Literal["csv", "json"] = "json"
+        self, offset, chunk_size, limit=SOCRATA_MAX_LIMIT, content_type: Literal["csv", "json"] = "csv"
     ) -> Generator[list[Any] | dict[str, Any]]:
         """
         Get a chunk of data from the dataset using pagination.

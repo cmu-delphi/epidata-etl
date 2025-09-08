@@ -13,7 +13,7 @@ from dotenv import load_dotenv
 
 from dags.common.operators.bigquery_to_s3_operator import BigQueryToS3Operator
 from dags.common.operators.geomap_operator import GeomapOperator
-from dags.common.utils.data_loading import parse_json_gz_file
+from dags.common.utils.data_loading import read_csv_gz_to_list_iterator
 from dags.common.utils.helper_functions import determine_pull_source
 from dags.delphi_google_symptoms.utils.constants import (
     DB_META_SSET_COLTYPES,
@@ -142,7 +142,7 @@ def google_symptoms():
             bigquery_sql="pull_from_bigquery.sql",
             # TODO decide what date to use in filename, query date or pulled date
             s3_bucket=AWS_S3_BUCKET,
-            s3_key=f"{DAG_ID}/{geo_level}_{'{{ ds_nodash }}'}.json.gz",
+            s3_key=f"{DAG_ID}/{geo_level}_{'{{ ds_nodash }}'}.csv.gz",
             params={
                 "symptom_cols": ", ".join(list(SYMPTOM_COLTYPES.keys())),
                 "table_suffix": table_suffix,
@@ -153,12 +153,12 @@ def google_symptoms():
             task_id=f"pull_{geo_level}_{DAG_ID}_from_file",
             s3_bucket=AWS_S3_BUCKET,
             table=f"{DAG_ID}.{geo_level}_{'{{ ds_nodash }}'}",
-            s3_key=f"{DAG_ID}/{geo_level}_{'{{ ds_nodash }}'}.json.gz",
+            s3_key=f"{DAG_ID}/{geo_level}_{'{{ ds_nodash }}'}.csv.gz",
             column_list=list(SOURCE_META_SYMPTOM_COLTYPES.keys()),
             sql_conn_id=PG_CONN_ID,
             aws_conn_id=AWS_CONN_ID,
             trigger_rule="none_failed_min_one_success",
-            parser=lambda filepath: parse_json_gz_file(filepath, SOURCE_META_SYMPTOM_COLTYPES_PANDAS),
+            parser=lambda filepath: read_csv_gz_to_list_iterator(filepath, skip_header=True),
         )
 
         create_normalized_table = SQLExecuteQueryOperator(

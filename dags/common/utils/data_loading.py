@@ -88,7 +88,7 @@ def parse_json_gz_file(filepath, column_dict):
         yield [get_safe_value(record, col) for col in cols]
 
 
-def read_csv_gz_to_list_iterator(path: str | Path | bytes) -> Iterator[list[Any]]:
+def read_csv_gz_to_list_iterator(path: str | Path | bytes, skip_header: bool = False) -> Iterator[list[Any]]:
     """Iterate over the rows of a compressed CSV file.
 
     This stub helps separate the core logic for testing.
@@ -106,8 +106,10 @@ def read_csv_gz_to_list_iterator(path: str | Path | bytes) -> Iterator[list[Any]
     """
     with gzip.open(path, "rt", encoding="utf-8", newline="") as f:
         reader = csv.reader(f)
+        if skip_header:
+            next(reader)
         for row in reader:
-            yield row
+            yield [None if x == "" else x for x in row]
 
 
 def write_list_iterator_to_csv_gz_path(

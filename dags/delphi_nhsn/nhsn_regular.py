@@ -30,9 +30,9 @@ load_dotenv()
 # Required constants, commonly used in most dags
 AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
 BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
-AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET")
 
 # connection ids
+AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET")
 PG_CONN_ID = "postgres_default"
 AWS_CONN_ID = "aws_default"
 
@@ -40,7 +40,7 @@ AWS_CONN_ID = "aws_default"
 DAG_ID = "nhsn_regular"
 DATASET = "mpgq-jmmr"
 DAG_CONSTANTS = NHSNConstants()
-S3_KEY = f"{DAG_ID}/nhsn_{{ ds_nodash }}"
+S3_KEY = f"{DAG_ID}/nhsn_{{{{ ds_nodash }}}}.csv.gz"
 DEFAULT_GEOS = "state_abbr,hhs,nation"
 GEOS = os.getenv("NHSN_REGULAR_GEOS", DEFAULT_GEOS)
 
@@ -75,7 +75,7 @@ def nhsn_regular():
     check_nhsn_regular_updates = PythonSensor(
         task_id=f"check_{DAG_ID}_updates",
         python_callable=check_updates_socrata,
-        op_kwargs={"dataset_id": DAG_CONSTANTS.MAIN_DATASET_ID},
+        op_kwargs={"dataset_id": DATASET},
         mode="reschedule",
         poke_interval=60 * 10,  # run the callable per poke interval
         timeout=60 * 60 * 6,
@@ -87,7 +87,7 @@ def nhsn_regular():
         op_kwargs={
             "source": DAG_ID,
             "bucket": AWS_S3_BUCKET,
-            "key_prefix": f"{S3_KEY}.json.gz",
+            "key_prefix": S3_KEY,
             "pull_fresh_task_id": "pull_socrata_to_s3",
             "pull_old_task_id": "upload_s3_to_postgres",
         },
@@ -96,14 +96,14 @@ def nhsn_regular():
     pull_socrata_to_s3 = SocrataToS3Operator(
         task_id="pull_socrata_to_s3",
         dataset_id=DAG_CONSTANTS.MAIN_DATASET_ID,
-        s3_key=f"{S3_KEY}.json.gz",
+        s3_key=S3_KEY,
         s3_bucket=AWS_S3_BUCKET,
         aws_conn_id=AWS_CONN_ID,
         trigger_rule="none_failed_min_one_success",
     )
     upload_s3_to_postgres = S3ToPostgresOperator(
         task_id="upload_s3_to_postgres",
-        s3_key=f"{S3_KEY}.json.gz",
+        s3_key=S3_KEY,
         aws_conn_id=AWS_CONN_ID,
         postgres_table_name=f"{DAG_ID}.load_table_" + "{{ ds_nodash }}",
         postgres_conn_id=PG_CONN_ID,
@@ -130,9 +130,9 @@ def nhsn_regular():
     ]
     sql_to_s3_task_with_groupby = SqlToS3Operator(
         task_id="nhsn_export_acquisition_data",
-        sql_conn_id="postgres_default",
+        sql_conn_id=PG_CONN_ID,
         query="epidata_export_regular.sql",
-        s3_bucket=os.getenv("AWS_S3_BUCKET"),
+        s3_bucket=AWS_S3_BUCKET,
         s3_key=S3_KEY,
         replace=True,
         file_format="csv",

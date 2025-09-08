@@ -105,14 +105,15 @@ def test_read_write_csv_gz_no_repeating_header():
         for row in test_data:
             new_row = []
             for entry in row:
-                if entry is None:
-                    new_row.append("")
-                elif not isinstance(entry, str):
+                if entry == "":
+                    new_row.append(None)
+                elif entry and not isinstance(entry, str):
                     new_row.append(str(entry))
                 else:
                     new_row.append(entry)
             test_data_transformed.append(new_row)
 
+        assert len(test_data_transformed) == 2
         assert list(output) == test_data_transformed
 
 def test_read_write_csv_gz_with_repeating_header():
@@ -134,14 +135,15 @@ def test_read_write_csv_gz_with_repeating_header():
             if row == test_data[0]:
                 continue
             for entry in row:
-                if entry is None:
-                    new_row.append("")
-                elif not isinstance(entry, str):
+                if entry == "":
+                    new_row.append(None)
+                elif entry and not isinstance(entry, str):
                     new_row.append(str(entry))
                 else:
                     new_row.append(entry)
             test_data_transformed.append(new_row)
 
+        assert len(test_data_transformed) == 3
         assert list(output) == test_data_transformed
 
 def test_read_write_csv_gz_with_dict_iterator():

@@ -12,7 +12,7 @@ from airflow.utils.trigger_rule import TriggerRule
 from dotenv import load_dotenv
 
 from dags.common.operators.socrata_s3_operator import SocrataToS3Operator
-from dags.common.utils.data_loading import parse_json_gz_file
+from dags.common.utils.data_loading import read_csv_gz_to_list_iterator
 from dags.common.utils.helper_functions import check_updates_socrata, determine_pull_source
 from dags.delphi_nwss_wastewater.utils.constants import METRIC_ALL_SOCRATA_COLUMNS
 
@@ -70,7 +70,7 @@ def nwss_wastewater():
         },
     )
 
-    s3_key = f"{DATASET_PREFIX}/metric_{'{{ ds_nodash }}'}.json.gz"
+    s3_key = f"{DATASET_PREFIX}/metric_{'{{ ds_nodash }}'}.csv.gz"
     pull_from_api = SocrataToS3Operator(
         task_id="pull_from_api",
         dataset_id=DATASET,
@@ -88,8 +88,15 @@ def nwss_wastewater():
         column_list=list(METRIC_ALL_SOCRATA_COLUMNS.keys()),
         sql_conn_id=PG_CONN_ID,
         aws_conn_id=AWS_CONN_ID,
-        parser=lambda filepath: parse_json_gz_file(filepath, METRIC_ALL_SOCRATA_COLUMNS),
+        parser=lambda filepath: read_csv_gz_to_list_iterator(filepath, skip_header=True),
         trigger_rule=TriggerRule.NONE_FAILED_MIN_ONE_SUCCESS,
+    )
+
+    sql_init = SQLExecuteQueryOperator(
+        task_id="nwss_sql_metric_init",
+        conn_id="postgres_default",
+        sql="metric_pipeline_init.sql",
+        params={"source": "nwss_wastewater"},
     )
 
     nwss_sql_pipeline = SQLExecuteQueryOperator(
@@ -103,7 +110,7 @@ def nwss_wastewater():
     determine_pull_method >> [pull_from_api, pull_from_file, check_updates]
     check_updates >> pull_from_api
     pull_from_api >> pull_from_file
-    pull_from_file >> nwss_sql_pipeline
+    pull_from_file >> sql_init >> nwss_sql_pipeline
 
 
 nwss_wastewater()
