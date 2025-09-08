@@ -68,7 +68,7 @@ def nndss():
     create_source_table = SQLExecuteQueryOperator(
         task_id="create_source_table",
         conn_id=PG_CONN_ID,
-        sql="create_source_tables.sql",
+        sql="create_and_overwrite_tables.sql",
         params={"table_name": "pull_data", "columns": ALL_SOCRATA_COLUMNS, "source": DAG_ID},
     )
 

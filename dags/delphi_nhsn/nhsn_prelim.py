@@ -64,9 +64,10 @@ def nhsn_prelim():
     db_init = SQLExecuteQueryOperator(
         task_id="db_init",
         conn_id=PG_CONN_ID,
-        sql="nhsn_init.sql",
+        sql="create_and_overwrite_tables.sql",
         params={
-            "schema_name": DAG_ID,
+            "source": DAG_ID,
+            "table_name": "load_table",
             "columns": DAG_CONSTANTS.RAW_SOURCE_SCHEMA_DB,
         },
     )
