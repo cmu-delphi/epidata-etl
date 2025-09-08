@@ -25,7 +25,7 @@ def test_socrata_hook_get_data(filepath):
             # Verify the results
             assert test_data == records
             mock_get_all.assert_called_once_with(
-                dataset_id, content_type="json", limit=socrata_hook.SocrataHook.SOCRATA_MAX_LIMIT
+                dataset_id, content_type="csv", limit=socrata_hook.SocrataHook.SOCRATA_MAX_LIMIT
             )
 
 
@@ -106,7 +106,7 @@ def test_get_chunk_limit_smaller_than_socrata_limit():
 
         assert len(results) == chunk_size
 
-        calls = [call(dataset_id, limit=limit, offset=i * limit, content_type="json") for i in range(4)]
+        calls = [call(dataset_id, limit=limit, offset=i * limit, content_type="csv") for i in range(4)]
         mock_get.assert_has_calls(calls, any_order=False)
 
 
@@ -126,7 +126,7 @@ def test_get_chunk_limit_bigger_than_socrata_limit():
         assert len(results) == chunk_size
 
         calls = [
-            call(dataset_id, limit=hook.SOCRATA_MAX_LIMIT, offset=hook.SOCRATA_MAX_LIMIT * i, content_type="json")
+            call(dataset_id, limit=hook.SOCRATA_MAX_LIMIT, offset=hook.SOCRATA_MAX_LIMIT * i, content_type="csv")
             for i in range(4)
         ]
         mock_get.assert_has_calls(calls, any_order=False)

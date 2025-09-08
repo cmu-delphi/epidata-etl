@@ -102,14 +102,14 @@ def nssp():
         task_id=f"pull_{DAG_ID}_from_api",
         dataset_id=DATASET,
         s3_bucket=AWS_S3_BUCKET,
-        s3_key=f"{S3_KEY}.json.gz",
+        s3_key=f"{S3_KEY}.csv.gz",
         aws_conn_id="aws_default",
         trigger_rule="none_failed_min_one_success",
     )
     pull_nssp_from_s3 = S3ToPostgresOperator(
         task_id=f"pull_{DAG_ID}_from_s3",
         s3_bucket=AWS_S3_BUCKET,
-        s3_key=f"{S3_KEY}.json.gz",
+        s3_key=f"{S3_KEY}.csv.gz",
         postgres_table_name=table_name_pulled + "_{{ ds_nodash }}",
         schema_types=ALL_SOCRATA_COLUMNS,
         postgres_conn_id=PG_CONN_ID,

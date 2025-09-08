@@ -54,6 +54,12 @@ class SocrataToS3Operator(BaseOperator):
         # row, each key - value pair is column name - value
         socrata_hook = SocrataHook(dataset_id=self.dataset_id)
         filename = Path(self.s3_key).name
+        if self.s3_key.endswith(".csv") or self.s3_key.endswith(".csv.gz"):
+            file_extension = "csv"
+        elif self.s3_key.endswith(".json") or self.s3_key.endswith(".json.gz"):
+            file_extension = "json"
+        else:
+            raise ValueError(f"File extension {self.s3_key} is not supported. Must be csv, csv.gz, json, or json.gz.")
 
         # Determine if we're in chunked mode or not.
         # Chunked files: `prefix_YYYYMMDD_<total_chunks>_<current_chunk>.suffix`
@@ -69,24 +75,27 @@ class SocrataToS3Operator(BaseOperator):
 
         if full_match or (chunked_match and chunk_count_total == 1 and chunk_current == 0):
             # Regular data pull.
-            self.log.info(f"Pulling full data from Socrata API in CSV format.")
-            data = socrata_hook.get_data()
+            self.log.info(f"Pulling full data from Socrata API in {file_extension} format.")
+            data = socrata_hook.get_data(content_type=file_extension)
         elif chunked_match:
             # Chunked data pull.
             self.log.info(
-                f"Pulling chunk index {chunk_current} of {chunk_count_total} total chunks from Socrata API in CSV format."
+                f"Pulling chunk index {chunk_current} of {chunk_count_total} total chunks from Socrata API in {file_extension} format."
             )
             offset = chunk_current * self.chunk_size
             data = socrata_hook.get_chunk(
                 offset=offset,
                 chunk_size=self.chunk_size,
+                content_type=file_extension,
             )
         else:
             raise ValueError(f"Filename {filename} does not match expected patterns")
 
         s3_hook = S3HookDelphi(aws_conn_id=self.aws_conn_id)
 
-        s3_hook.list_of_dicts_to_s3_json(data, self.s3_key, self.s3_bucket)
-        # TODO: Switch to CSV format. Will require switching each DAG though.
-        # s3_hook.list_iterator_to_s3_csv_gz(data, self.s3_key, self.s3_bucket)
-        self.log.info("Successfully saved raw JSON data to S3")
+        if file_extension == "csv":
+            s3_hook.list_iterator_to_s3_csv_gz(data, self.s3_key, self.s3_bucket)
+        elif file_extension == "json":
+            s3_hook.list_of_dicts_to_s3_json(data, self.s3_key, self.s3_bucket)
+        else:
+            raise ValueError(f"File extension {file_extension} is not supported. Must be csv or json.")
