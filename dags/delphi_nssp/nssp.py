@@ -31,7 +31,7 @@ DAG_ID = "nssp"
 DATASET = "rdmq-nq56"
 S3_KEY = f"{DAG_ID}/pull_data_{'{{ ds_nodash }}'}"
 GEOS = ["nation", "state_abbr", "hhs", "hrr", "cbsa", "county", "zip"]
-CROSSWALK_VERSION = 20250701
+CROSSWALK_VERSION = 20250709
 params = {
     "signals": {
         "percent_visits_combined": "pct_ed_visits_combined",
