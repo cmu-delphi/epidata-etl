@@ -58,7 +58,11 @@ GEOS = os.getenv("NHSN_PRELIM_GEOS", DEFAULT_GEOS)
     # task concurrency. If your local machine has plenty of memory, you may
     # comment this out to speed up DAG execution.
     max_active_tasks=1,
-    template_searchpath=[f"{AIRFLOW_HOME}/include/sql/nhsn/", f"{AIRFLOW_HOME}/include/sql/common/geomap"],
+    template_searchpath=[
+        f"{AIRFLOW_HOME}/include/sql/nhsn/",
+        f"{AIRFLOW_HOME}/include/sql/common/geomap",
+        f"{AIRFLOW_HOME}/include/sql/common",
+    ],
 )
 def nhsn_prelim():
     db_init = SQLExecuteQueryOperator(
