@@ -59,8 +59,12 @@ jobs:
               - 'dags/delphi_quartz_flu/**'
             nssp:
               - 'dags/delphi_nssp/**'
-            nwss_wastewater:
+            nwss_wastewater_concentration:
               - 'dags/delphi_nwss_wastewater/**'
+              - '!dags/delphi_nwss_wastewater/nwss_metric.py'
+            nwss_wastewater_metric:
+              - 'dags/delphi_nwss_wastewater/**'
+              - '!dags/delphi_nwss_wastewater/nwss_concentration.py'
             nndss:
               - 'dags/delphi_nndss/**'
             nhsn_prelim:
@@ -79,7 +83,7 @@ jobs:
           # Otherwise trigger only dags relevant to changes
           if [[ "${{ steps.changes.outputs.common }}" == "true" ]]; then
             echo "Changes detected in dags/common/ - triggering ALL relevant DAGs"
-            dag_ids='["quartz_covid","quartz_flu","nssp","nwss_wastewater","nndss","nhsn_prelim","nhsn_regular","google_symptoms"]'
+            dag_ids='["quartz_covid","quartz_flu","nssp","nwss_wastewater_concentration","nwss_wastewater_metric","nndss","nhsn_prelim","nhsn_regular","google_symptoms"]'
           else
             # reformat from [dag1,dag2] to ["dag1","dag2"]
             dag_ids="${{ steps.changes.outputs.changes }}"
@@ -196,11 +200,9 @@ jobs:
           aws-region: ${{ vars.EPIDATA_ETL_STAGING_S3_BUCKET_REGION }}
       - name: Cleanup .gz stash files
         run: |
-          # Deleting .gz files with exactly 1 slash prefix that was last modified/created in the past 20 minutes.
+          # Deleting .gz files with exactly 1 slash prefix that was last modified/created when workflow started.
 
           workflow_start_timestamp=${{ needs.set-start-timestamp.outputs.start_timestamp }}
-          echo "Workflow started at epoch: $workflow_start_timestamp"
-
           # List all .gz files with exactly 1 slash prefix with their LastModified timestamps
           aws s3api list-objects-v2 \
             --bucket ${{ vars.EPIDATA_ETL_STAGING_S3_BUCKET }} \
@@ -208,14 +210,12 @@ jobs:
             --output text | \
           while read -r key last_modified; do
             if [[ -n "$key" && "$key" != "None" ]]; then
-
               # Convert LastModified to epoch seconds
               file_time=$(date -u -d "${last_modified:0:19}" +"%s")
-
               # Check if file was created since workflow started, then delete
               if [[ $file_time -ge $workflow_start_timestamp ]]; then
-                echo "Deleting: $key, Last modified at: $last_modified"
                 aws s3 rm "s3://${{ vars.EPIDATA_ETL_STAGING_S3_BUCKET }}/$key"
+                echo "Last modified at: $last_modified"
                 if [ $? -eq 0 ]; then
                   echo "Successfully deleted: $key"
                 else
