@@ -29,7 +29,8 @@ jobs:
     - name: Deploy to epidata-etl-staging
       uses: astronomer/deploy-action@v0.10.1
       with:
-        deployment-id: ${{ vars.EPIDATA_ETL_STAGING_DEPLOYMENT_ID }}
+        deployment-name: epidata-etl-staging
+        workspace: data-ops
         parse: true
         force: false
         wake-on-deploy: true # TODO - Remove this after testing with dev class deployment.
@@ -103,6 +104,57 @@ jobs:
         matrix:
             dag_id: ${{ fromJson(needs.check-diff.outputs.dag_ids) }}
     steps:
+      - name: Reparse ${{ matrix.dag_id }}
+        id: reparse_dag
+        run: |
+          # Wait then Reparse DAG
+
+          # Wait 1 minute for dag to be ready post-deployment
+          sleep 60
+
+          # Get dag details
+          response=$(curl -s -w "%{http_code}" -X GET "https://${{ env.DEPLOYMENT_URL }}/api/v2/dags/${{ matrix.dag_id }}" \
+              -H 'Content-Type: application/json' \
+              -H 'Cache-Control: no-cache' \
+              -H "Authorization: Bearer ${{ env.ASTRO_API_TOKEN }}" \
+              -d "{
+                  \"logical_date\": \"$(date -u +'%Y-%m-%dT%H:%M:%SZ')\"
+                  }")
+
+          http_code="${response: -3}"
+          if [[ "$http_code" -ne 200 ]]; then
+              echo "ERROR: Failed to get dag details. HTTP code: $http_code"
+              echo "$response"
+              exit 1
+          fi
+
+          # Extract file_token from response
+          file_token=$(echo "$response" | grep -o '"file_token":"[^"]*"' | cut -d'"' -f4)
+          echo "File Token: $file_token"
+
+          if [ -z "$file_token" ] || [ "$file_token" = "null" ]; then
+              echo "ERROR: Failed to extract file_token from response"
+              echo "$response"
+              exit 1
+          fi
+
+          # Reparse DAG
+          echo "Reparsing DAG: ${{ matrix.dag_id }}"
+          response=$(curl -s -w "%{http_code}" -X PUT "https://${{ env.DEPLOYMENT_URL }}/api/v2/parseDagFile/${file_token}" \
+              -H 'Content-Type: application/json' \
+              -H 'Cache-Control: no-cache' \
+              -H "Authorization: Bearer ${{ env.ASTRO_API_TOKEN }}" \
+              -d "{
+                  \"logical_date\": \"$(date -u +'%Y-%m-%dT%H:%M:%SZ')\"
+                  }")
+
+          http_code="${response: -3}"
+          if [[ "$http_code" -ne 201 ]]; then
+              echo "ERROR: Failed to reparse DAG. HTTP code: $http_code"
+              echo "$response"
+              exit 1
+          fi
+
       - name: Trigger DAG run for ${{ matrix.dag_id }}
         id: trigger_dag
         run: |
@@ -137,7 +189,7 @@ jobs:
 
       - name: Monitor execution of ${{ matrix.dag_id }}
         id: monitor_dag
-        timeout-minutes: 20
+        timeout-minutes: 25
         run: |
           dag_run_id="${{ steps.trigger_dag.outputs.dag_run_id }}"
           dag_id="${{ matrix.dag_id }}"
