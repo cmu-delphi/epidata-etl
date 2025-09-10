@@ -113,13 +113,9 @@ jobs:
           sleep 60
 
           # Get dag details
-          response=$(curl -s -w "%{http_code}" -X GET "https://${{ env.DEPLOYMENT_URL }}/api/v2/dags/${{ matrix.dag_id }}" \
-              -H 'Content-Type: application/json' \
+          response=$(curl --fail --retry 5 --retry-delay 5 -s -w "%{http_code}" -X GET "https://${{ env.DEPLOYMENT_URL }}/api/v2/dags/${{ matrix.dag_id }}" \
               -H 'Cache-Control: no-cache' \
-              -H "Authorization: Bearer ${{ env.ASTRO_API_TOKEN }}" \
-              -d "{
-                  \"logical_date\": \"$(date -u +'%Y-%m-%dT%H:%M:%SZ')\"
-                  }")
+              -H "Authorization: Bearer ${{ env.ASTRO_API_TOKEN }}")
 
           http_code="${response: -3}"
           if [[ "$http_code" -ne 200 ]]; then
@@ -140,7 +136,7 @@ jobs:
 
           # Reparse DAG
           echo "Reparsing DAG: ${{ matrix.dag_id }}"
-          response=$(curl -s -w "%{http_code}" -X PUT "https://${{ env.DEPLOYMENT_URL }}/api/v2/parseDagFile/${file_token}" \
+          response=$(curl --fail --retry 5 --retry-delay 5 -s -w "%{http_code}" -X PUT "https://${{ env.DEPLOYMENT_URL }}/api/v2/parseDagFile/${file_token}" \
               -H 'Content-Type: application/json' \
               -H 'Cache-Control: no-cache' \
               -H "Authorization: Bearer ${{ env.ASTRO_API_TOKEN }}" \
@@ -160,7 +156,7 @@ jobs:
         run: |
           echo "Triggering DAG: ${{ matrix.dag_id }}"
 
-          response=$(curl -s -w "%{http_code}" -X POST "https://${{ env.DEPLOYMENT_URL }}/api/v2/dags/${{ matrix.dag_id }}/dagRuns" \
+          response=$(curl --fail --retry 5 --retry-delay 5 -s -w "%{http_code}" -X POST "https://${{ env.DEPLOYMENT_URL }}/api/v2/dags/${{ matrix.dag_id }}/dagRuns" \
               -H 'Content-Type: application/json' \
               -H 'Cache-Control: no-cache' \
               -H "Authorization: Bearer ${{ env.ASTRO_API_TOKEN }}" \
@@ -198,7 +194,7 @@ jobs:
           echo "Link to run: https://${{ env.DEPLOYMENT_URL }}/dags/$dag_id/runs/$dag_run_id"
 
           while true; do
-              response=$(curl -s -w "%{http_code}" -X GET "https://${{ env.DEPLOYMENT_URL }}/api/v2/dags/$dag_id/dagRuns/$dag_run_id" \
+              response=$(curl --fail --retry 5 --retry-delay 5 -s -w "%{http_code}" -X GET "https://${{ env.DEPLOYMENT_URL }}/api/v2/dags/$dag_id/dagRuns/$dag_run_id" \
                   -H 'Cache-Control: no-cache' \
                   -H "Authorization: Bearer ${{ env.ASTRO_API_TOKEN }}")
 
