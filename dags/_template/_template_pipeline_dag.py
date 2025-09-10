@@ -142,11 +142,11 @@ def source():
     pull_data_from_source >> pull_data_from_file
     '''
     Same dag dependencies, but with using the custom s3 to postgres operator
-    
+
     (create_source_table >> determine_pull_method >> [pull_data_from_source, pull_data_from_file2, check_updates])
     check_updates >> pull_data_from_source
     pull_data_from_source >> pull_data_from_file2
-    
+
     '''
 
 

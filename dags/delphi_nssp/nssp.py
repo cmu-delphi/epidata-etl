@@ -4,8 +4,8 @@ import os
 from datetime import datetime, timedelta
 
 from airflow.decorators import dag, task_group
-from airflow.operators.python import BranchPythonOperator
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
+from airflow.providers.standard.operators.python import BranchPythonOperator
 from airflow.providers.standard.sensors.python import PythonSensor
 from dotenv import load_dotenv
 

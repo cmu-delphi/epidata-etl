@@ -8,6 +8,10 @@ Some documentation for our custom operators.
 
 Still a bit of work to do for testing, validation, and documentation.
 
+- References
+  - A HackMD document diving into the math behind the imputation: https://hackmd.io/@dshemetov/rJ4ktQ4Igg/edit
+  - Geomapper Redesign PRD document: https://docs.google.com/document/d/18NpfznTvfTUvj4njkD1WNJ1hOLIkhB4fcLv2fWvRy-A/edit?tab=t.0
+  - Notes on meetings prior to redesign: https://docs.google.com/document/d/1KBXvR59HWfmfOEYO2gzIWjFASkREM5__B1qeIsJxLtg/edit?tab=t.0#heading=h.i0es0s1nnu4k
 - Documentation
   - [ ] Develop a set of validation tests for crosswalks. Example: positive populations in all intersections. Either hard-code these into crosswalk manager or provide a guidelines document for future stats devs.
   - [ ] Develop a set of validation tests for source data for geos specifically.

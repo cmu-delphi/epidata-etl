@@ -56,14 +56,12 @@ respawn-astro-all-limits: kill-astro-all
 # Start just the local registry.
 start-registry:
     #!/usr/bin/env bash
-    if docker images -q registry; then # image exists
-        if docker ps | grep -i registry; then
-            echo "Registry is already running."
-        else
-            docker start registry
-        fi
+    if docker ps | grep -i registry; then
+        echo "Registry is already running."
+    elif docker ps -a | grep -i registry; then
+        docker start registry
     else
-      docker run -d -p 127.0.0.1:5002:5000 --name registry registry:2
+        docker run -d -p 127.0.0.1:5002:5000 --name registry registry:2
     fi
 
 # Stop the local registry. Gets rid of built and tagged images as well, so be careful!
