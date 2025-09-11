@@ -139,6 +139,7 @@ def google_symptoms():
                 "bucket": os.getenv("AWS_S3_BUCKET"),
                 "key_prefix": f"{DAG_ID}/{geo_level}_{'{{ ds_nodash }}'}",
                 "pull_old_task_id": f"create_{geo_level}_source_table",
+                "pull_fresh_task_id": f"pull_{geo_level}_{DAG_ID}_from_api",
             },
         )
 
