@@ -18,7 +18,7 @@ load_dotenv()
 AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
 BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
 DAG_ID = "quartz_flu"
-params = {"quartz_stash_bucket_name": "localdev"}
+params = {"quartz_stash_s3_bucket": os.getenv("QUARTZ_STASH_S3_BUCKET")}
 
 
 @dag(
@@ -41,7 +41,12 @@ def quartz_flu():
     @task
     def get_s3_key(**context):
         # grab first csv given prefix
-        bucket_name = params["quartz_stash_bucket_name"]
+        bucket_name = params.get("quartz_stash_s3_bucket")
+        if not bucket_name:
+            raise AirflowFailException(
+                "Quartz stash S3 bucket name is not defined. Please check your environment variable configuration."
+            )
+
         s3_hook = S3Hook(aws_conn_id="quartz_stash")
         prefix = f"""quartz-flu/{context["ds"].replace("-", "_")}"""
         keys = s3_hook.list_keys(bucket_name=bucket_name, prefix=prefix)
@@ -63,7 +68,7 @@ def quartz_flu():
     pull_data_from_file = S3ToPostgresOperator(
         task_id=f"pull_{DAG_ID}_from_file",
         s3_key=s3_key,
-        s3_bucket=params["quartz_stash_bucket_name"],
+        s3_bucket=params.get("quartz_stash_s3_bucket"),
         aws_conn_id="quartz_stash",
         postgres_table_name=f"{DAG_ID}.pull_data_{'{{ ds_nodash }}'}",
         postgres_conn_id="postgres_default",
