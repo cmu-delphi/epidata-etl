@@ -8,7 +8,9 @@ from airflow.decorators import dag, task
 from airflow.models.baseoperator import chain
 from airflow.providers.amazon.aws.transfers.s3_to_sql import S3ToSqlOperator
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
+from airflow.providers.google.cloud.hooks.bigquery import BigQueryHook
 from airflow.providers.standard.operators.python import BranchPythonOperator
+from airflow.providers.standard.sensors.python import PythonSensor
 from dotenv import load_dotenv
 
 from dags.common.operators.bigquery_to_s3_operator import BigQueryToS3Operator
@@ -56,8 +58,10 @@ CROSSWALK_VERSION = 20250709
 
 @dag(
     dag_id=DAG_ID,
-    schedule=None,
-    start_date=pendulum.DateTime(2017, 8, 15),
+    schedule="0 1 * * *",
+    # need timezone for schedule to work
+    # TODO: need to figure out which timezone to use
+    start_date=pendulum.datetime(2017, 8, 15, tz="America/Detroit"),
     catchup=False,
     tags=["indicator"],
     dagrun_timeout=timedelta(minutes=120),
@@ -68,6 +72,18 @@ CROSSWALK_VERSION = 20250709
     ],
 )
 def google_symptoms():
+    def check_dataset_updates(table_suffix):
+        now = pendulum.now()
+        bq_hook = BigQueryHook(gcp_conn_id="gcp_conn_default", use_legacy_sql=False)
+        dataset = bq_hook.get_dataset(dataset_id="covid19_symptom_search", project_id="bigquery-public-data")
+        table_ref = dataset.table(table_suffix)
+        client = bq_hook.get_client()
+        table = client.get_table(table_ref)
+        last_modified = pendulum.instance(table.modified)
+        print(f"last_modified: {last_modified}")
+        print(f"now: {now} UTC")
+        return now.diff(last_modified).in_hours() < 24
+
     @task
     def query_dates(ds_nodash):
         """
@@ -115,23 +131,33 @@ def google_symptoms():
     # Pull data from API or file to Postgres. Create symptom set indicators.
     normalize_tasks = []
     for geo_level, table_suffix in GEO_LEVEL_TO_BQ_TABLES.items():
+        determine_pull_method = BranchPythonOperator(
+            task_id=f"determine_pull_method_for_{geo_level}",
+            python_callable=determine_pull_source,
+            op_kwargs={
+                "source": f"{geo_level}_{DAG_ID}",
+                "bucket": os.getenv("AWS_S3_BUCKET"),
+                "key_prefix": f"{DAG_ID}/{geo_level}_{'{{ ds_nodash }}'}",
+                "pull_old_task_id": f"create_{geo_level}_source_table",
+            },
+        )
+
         create_source_table = SQLExecuteQueryOperator(
             task_id=f"create_{geo_level}_source_table",
             conn_id=PG_CONN_ID,
             sql="create_source_tables.sql",
             params={"table_name": f"{geo_level}", "columns": SOURCE_META_SYMPTOM_COLTYPES, "source": DAG_ID},
+            trigger_rule="none_failed_min_one_success",
         )
 
-        determine_pull_method = BranchPythonOperator(
-            task_id=f"determine_pull_method_for_{geo_level}",
-            python_callable=determine_pull_source,
-            op_kwargs={
-                "source": DAG_ID,
-                "bucket": os.getenv("AWS_S3_BUCKET"),
-                "key_prefix": f"{DAG_ID}/{geo_level}_{'{{ ds_nodash }}'}",
-                "pull_fresh_task_id": f"pull_{geo_level}_{DAG_ID}_from_api",
-                "pull_old_task_id": f"pull_{geo_level}_{DAG_ID}_from_file",
-            },
+        check_google_symptoms_updates = PythonSensor(
+            task_id=f"check_{geo_level}_{DAG_ID}_updates",
+            python_callable=check_dataset_updates,
+            op_kwargs={"table_suffix": table_suffix},
+            mode="reschedule",
+            exponential_backoff=True,
+            poke_interval=60 * 5,  # retry after 5 minutes
+            timeout=60 * 60 * 1,  # fail after trying for 1 hour
         )
 
         pull_google_symptoms_from_api = BigQueryToS3Operator(
@@ -146,6 +172,7 @@ def google_symptoms():
                 "symptom_cols": ", ".join(list(SYMPTOM_COLTYPES.keys())),
                 "table_suffix": table_suffix,
             },
+            trigger_rule="none_failed_min_one_success",
         )
 
         pull_google_symptoms_from_file = S3ToSqlOperator(
@@ -183,17 +210,20 @@ def google_symptoms():
         )
         (
             create_schema
-            >> create_source_table
+            >> get_dates
             >> determine_pull_method
-            >> [pull_google_symptoms_from_api, pull_google_symptoms_from_file]
+            >> [check_google_symptoms_updates, pull_google_symptoms_from_api, create_source_table]
         )
+
         (
-            get_dates
+            check_google_symptoms_updates
             >> pull_google_symptoms_from_api
+            >> create_source_table
             >> pull_google_symptoms_from_file
             >> create_normalized_table
             >> normalize_source_table
         )
+
         normalize_tasks.append(normalize_source_table)
 
     @task
