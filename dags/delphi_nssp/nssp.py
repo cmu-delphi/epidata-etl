@@ -286,7 +286,7 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str):
                                 INSERT INTO {DAG_ID}.{LONG_TABLE_NAME}_{ds_nodash_str} (
                                     signal, geo_type, geo_value, fill_method, week_end, value
                                 )
-                                SELECT '{signal}' as signal, 'county' as geo_type, geo_value, '{fill_type}' as fill_method, week_end, {signal} as value
+                                SELECT '{signal}' as signal, '{geo_res}' as geo_type, geo_value, '{fill_type}' as fill_method, week_end, {signal} as value
                                 FROM {DAG_ID}.{signal}_{geo_res}_fill_{fill_type}_{ds_nodash_str};
                             """,
                         )
