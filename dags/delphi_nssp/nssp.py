@@ -44,6 +44,7 @@ params = {
         "percent_visits_smoothed_rsv": "smoothed_pct_ed_visits_rsv",
     }
 }
+LONG_TABLE_NAME = "nssp_long"
 
 
 @dag(
@@ -74,8 +75,9 @@ def nssp():
         mode="reschedule",
         timeout=60 * 10,
     )
+
     create_nssp_table = SQLExecuteQueryOperator(
-        task_id="create_nssp_table",
+        task_id="create_pull_table",
         conn_id=PG_CONN_ID,
         sql="create_and_overwrite_tables.sql",
         params={
@@ -83,6 +85,21 @@ def nssp():
             "table_name": "pull_data",
             "columns": ALL_SOCRATA_COLUMNS,
         },
+    )
+
+    create_long_table = SQLExecuteQueryOperator(
+        task_id="create_long_table",
+        conn_id=PG_CONN_ID,
+        sql=f"""CREATE TABLE IF NOT EXISTS {DAG_ID}.{LONG_TABLE_NAME}_{{{{ ds_nodash }}}} (
+            signal VARCHAR(255),
+            geo_type VARCHAR(255),
+            geo_value VARCHAR(255),
+            fill_method VARCHAR(255),
+            week_end DATE,
+            value DOUBLE PRECISION,
+            PRIMARY KEY (signal, geo_type, geo_value, fill_method, week_end)
+        );
+        TRUNCATE TABLE {DAG_ID}.{LONG_TABLE_NAME}_{{{{ ds_nodash }}}};""",
     )
 
     table_name_pulled = f"{DAG_ID}.pull_data"
@@ -133,10 +150,15 @@ def nssp():
             "columns_to_check": list(SIGNALS_MAP.values()),
         },
     )
-    geomapping_tasks = nssp_geomapping_tasks(PG_CONN_ID, table_name_normalized)
+    _geomapping_tasks = nssp_geomapping_tasks(PG_CONN_ID, table_name_normalized)
 
-    create_nssp_table >> determine_pull_method >> [pull_nssp_from_api, pull_nssp_from_s3, check_nssp_updates]
-    check_nssp_updates >> pull_nssp_from_api >> pull_nssp_from_s3 >> normalize_nssp_table >> geomapping_tasks
+    (
+        create_nssp_table
+        >> create_long_table
+        >> determine_pull_method
+        >> [pull_nssp_from_api, pull_nssp_from_s3, check_nssp_updates]
+    )
+    (check_nssp_updates >> pull_nssp_from_api >> pull_nssp_from_s3 >> normalize_nssp_table >> _geomapping_tasks)
 
 
 @task_group
@@ -151,41 +173,80 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str):
 
     # Since national-level data is already present in the data, we just need to
     # filter out the state and county data.
-    map_nation = SQLExecuteQueryOperator(
-        task_id="extract_nation_table",
-        conn_id=db_conn_id,
-        sql=f"""
-            DROP TABLE IF EXISTS {DAG_ID}.nation_{ds_nodash_str};
-            CREATE TABLE {DAG_ID}.nation_{ds_nodash_str} AS
-            SELECT week_end, 'us' as geo_value, {", ".join(SIGNALS_MAP.values())}
-            FROM {table_name_normalized}_{ds_nodash_str} data_table
-            WHERE data_table.geography = 'United States'
-            ORDER BY geo_value, week_end DESC;
-        """,
-    )
 
-    # Since county-level data is already present in the data, we just need to
-    # filter out the state and national data.
-    map_county = SQLExecuteQueryOperator(
-        task_id="extract_county_table",
-        conn_id=db_conn_id,
-        sql=f"""
-            DROP TABLE IF EXISTS {DAG_ID}.county_{ds_nodash_str};
-            CREATE TABLE {DAG_ID}.county_{ds_nodash_str} AS
-            SELECT week_end, data_table.fips as geo_value, {", ".join(SIGNALS_MAP.values())}
-            FROM {table_name_normalized}_{ds_nodash_str} data_table
-            WHERE data_table.county != 'All' AND data_table.geography != 'United States'
-            ORDER BY geo_value, week_end DESC;
-        """,
-    )
+    @task_group
+    def nation_tasks():
+        map_nation_tasks = []
+        extract_nation_tasks = []
+        for signal in SIGNALS_MAP.values():
+            table_name = f"{DAG_ID}.{signal}_nation_source_{ds_nodash_str}"
+            map_nation = SQLExecuteQueryOperator(
+                task_id=f"extract_{signal}_nation_table",
+                conn_id=db_conn_id,
+                sql=f"""
+                    DROP TABLE IF EXISTS {table_name};
+                    CREATE TABLE {table_name} AS
+                    SELECT week_end, 'us' as geo_value, {signal}
+                    FROM {table_name_normalized}_{ds_nodash_str} data_table
+                    WHERE data_table.geography = 'United States'
+                    ORDER BY geo_value, week_end DESC;
+                """,
+            )
 
-    across_geos = [map_nation, map_county]
+            move_to_single_table = SQLExecuteQueryOperator(
+                task_id=f"merge_{signal}_nation",
+                conn_id=PG_CONN_ID,
+                sql=f"""
+                    INSERT INTO {DAG_ID}.{LONG_TABLE_NAME}_{ds_nodash_str} (
+                        signal, geo_type, geo_value, fill_method, week_end, value
+                    )
+                    SELECT '{signal}' as signal, 'nation' as geo_type, geo_value, 'source' as fill_method, week_end, {signal} as value
+                    FROM {table_name};
+                """,
+            )
+            map_nation >> move_to_single_table
+            map_nation_tasks.append(map_nation)
+        return map_nation_tasks
+
+    @task_group
+    def county_tasks():
+        map_county_tasks = []
+        for signal in SIGNALS_MAP.values():
+            table_name = f"{DAG_ID}.{signal}_county_source_{ds_nodash_str}"
+            map_county = SQLExecuteQueryOperator(
+                task_id=f"extract_{signal}_county_table",
+                conn_id=db_conn_id,
+                sql=f"""
+                    DROP TABLE IF EXISTS {table_name};
+                    CREATE TABLE {table_name} AS
+                    SELECT week_end, data_table.fips as geo_value, {signal}
+                    FROM {table_name_normalized}_{ds_nodash_str} data_table
+                    WHERE data_table.county != 'All' AND data_table.geography != 'United States'
+                    ORDER BY geo_value, week_end DESC;
+                """,
+            )
+            move_to_single_table = SQLExecuteQueryOperator(
+                task_id=f"merge_{signal}_county",
+                conn_id=PG_CONN_ID,
+                sql=f"""
+                    INSERT INTO {DAG_ID}.{LONG_TABLE_NAME}_{ds_nodash_str} (
+                        signal, geo_type, geo_value, fill_method, week_end, value
+                    )
+                    SELECT '{signal}' as signal, 'county' as geo_type, geo_value, 'source' as fill_method, week_end, {signal} as value
+                    FROM {table_name};
+                """,
+            )
+            map_county >> move_to_single_table
+            map_county_tasks.append(map_county)
+        return map_county_tasks
+
+    across_geos = nation_tasks() + county_tasks()
     for geo_res in GEOS:
         # Nation and county are already handled above
         if geo_res in ["nation", "county"]:
             continue
             # TODO possibly add a sensor to auto-trigger the geo mapping portion if the relevant geo mapping tables change
-        elif geo_res == "hhs":
+        if geo_res == "hhs":
             from_code = "state_name"
             filter_condition = "data_table.county = 'All' AND data_table.geography != 'United States'"
             from_geo_col = "geography"
@@ -194,40 +255,49 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str):
             filter_condition = "data_table.county != 'All' AND data_table.geography != 'United States'"
             from_geo_col = "fips"
 
-        for signal in SIGNALS_MAP.values():
-            make_geo_table_fill_zero = GeomapOperator(
-                task_id=f"extract_{geo_res}_{signal}_table_fill_zero",
-                conn_id=db_conn_id,
-                rate_like=True,
-                missing_fill_ave=False,
-                from_table_name=table_name_normalized,
-                to_table_name=f"{DAG_ID}.{signal}_{geo_res}_fill_zero",
-                from_code=from_code,
-                to_code=geo_res,
-                data_col=signal,
-                group_by_cols=["week_end"],
-                filter_conditions=filter_condition,
-                from_geo_col=from_geo_col,
-                crosswalk_version_id=CROSSWALK_VERSION,
-            )
-            make_geo_table_fill_ave = GeomapOperator(
-                task_id=f"extract_{geo_res}_{signal}_table_fill_ave",
-                conn_id=db_conn_id,
-                rate_like=True,
-                missing_fill_ave=True,
-                from_table_name=table_name_normalized,
-                to_table_name=f"{DAG_ID}.{signal}_{geo_res}_fill_ave",
-                from_code=from_code,
-                to_code=geo_res,
-                data_col=signal,
-                group_by_cols=["week_end"],
-                filter_conditions=filter_condition,
-                from_geo_col=from_geo_col,
-                crosswalk_version_id=CROSSWALK_VERSION,
-            )
-            across_geos.append(make_geo_table_fill_zero)
-            across_geos.append(make_geo_table_fill_ave)
+        @task_group(group_id=f"{geo_res}_tasks")
+        def extract_geos(from_code, filter_condition):
+            geo_across_signals = []
+            for signal in SIGNALS_MAP.values():
 
+                @task_group(group_id=f"{signal}_tasks")
+                def extract_signals():
+                    make_tables = []
+                    for fill_type in ["zero", "ave"]:
+                        make_geo_table_fill = GeomapOperator(
+                            task_id=f"extract_{geo_res}_{signal}_table_fill_{fill_type}",
+                            conn_id=db_conn_id,
+                            rate_like=True,
+                            missing_fill_ave=False,
+                            from_table_name=table_name_normalized,
+                            to_table_name=f"{DAG_ID}.{signal}_{geo_res}_fill_{fill_type}",
+                            from_code=from_code,
+                            to_code=geo_res,
+                            data_col=signal,
+                            group_by_cols=["week_end"],
+                            filter_conditions=filter_condition,
+                            from_geo_col=from_geo_col,
+                            crosswalk_version_id=CROSSWALK_VERSION,
+                        )
+                        move_to_single_table = SQLExecuteQueryOperator(
+                            task_id=f"merge_{geo_res}_{signal}_{fill_type}",
+                            conn_id=PG_CONN_ID,
+                            sql=f"""
+                                INSERT INTO {DAG_ID}.{LONG_TABLE_NAME}_{ds_nodash_str} (
+                                    signal, geo_type, geo_value, fill_method, week_end, value
+                                )
+                                SELECT '{signal}' as signal, 'county' as geo_type, geo_value, '{fill_type}' as fill_method, week_end, {signal} as value
+                                FROM {DAG_ID}.{signal}_{geo_res}_fill_{fill_type}_{ds_nodash_str};
+                            """,
+                        )
+                        make_geo_table_fill >> move_to_single_table
+                        make_tables.append(make_geo_table_fill)
+                    return make_tables
+
+                geo_across_signals.append(extract_signals())
+            return geo_across_signals
+
+        across_geos.append(extract_geos(from_code, filter_condition))
     across_geos
 
 
