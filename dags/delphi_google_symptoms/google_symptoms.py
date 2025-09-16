@@ -42,17 +42,15 @@ GCP_CONN_ID = "gcp_conn_default"
 # unique-ish per dag
 DAG_ID = "google_symptoms"
 GEO_LEVEL_TO_BQ_TABLES = {"state": "symptom_search_sub_region_1_daily", "county": "symptom_search_sub_region_2_daily"}
-DEFAULT_GEOS = "county,cbsa,hrr,hhs,state,nation"
+
+# TODO figure out what to do with cbsa (omitting for demo)
+DEFAULT_GEOS = "county,hrr,hhs,state,nation"
+# DEFAULT_GEOS = "county,cbsa,hrr,hhs,state,nation"
+
 GEOS = os.getenv("GOOGLE_SYMPTOMS_GEOS", DEFAULT_GEOS)
 # These give a "to_code": "from_code" map.
-GEO_AGG_LEVELS = {
-    "county": "county",
-    "cbsa": "county",
-    "hrr": "county",
-    "hhs": "county",
-    "state": "state",
-    "nation": "state",
-}
+GEO_AGG_LEVELS = {geo: "state" if geo in ("nation", "hhs", "state") else "county" for geo in GEOS.split(",")}
+
 CROSSWALK_VERSION = 20250709
 
 
@@ -246,7 +244,7 @@ def google_symptoms():
 
         for signal in SYMPTOM_SETS_LONG.keys():
             task_id = f"geomap_{to_code}_{signal}"
-            to_table_name = f"{DAG_ID}.{signal}_{to_code}"
+            to_table_name = f"{DAG_ID}.{signal}_raw_search__{to_code}"
             from_table_name = f"{DAG_ID}.processed_{from_code}"
             if (from_code == "state" and to_code == "state") or (from_code == "county" and to_code == "county"):
                 # This is the simple case, where we just need to move the data
@@ -255,12 +253,12 @@ def google_symptoms():
                     task_id=task_id,
                     conn_id=PG_CONN_ID,
                     sql=f"""
-                        DROP TABLE IF EXISTS {to_table_name}_{ds_nodash_str};
-                        CREATE TABLE {to_table_name}_{ds_nodash_str} AS
+                        DROP TABLE IF EXISTS {to_table_name}__{ds_nodash_str};
+                        CREATE TABLE {to_table_name}__{ds_nodash_str} AS
                         SELECT
                             geo_value,
                             date,
-                            {signal}
+                            {signal} as val
                         FROM {from_table_name}_{ds_nodash_str}
                         ORDER BY geo_value, date DESC;
                     """,
@@ -281,16 +279,15 @@ def google_symptoms():
                     crosswalk_version_id=CROSSWALK_VERSION,
                 )
 
-            smoothed_col = f"{signal}_smoothed"
             calculate_seven_day_avg = SQLExecuteQueryOperator(
                 task_id=f"calculate_seven_day_avg_{to_code}_{signal}",
                 conn_id=PG_CONN_ID,
                 sql="calculate_seven_day_avg.sql",
                 params={
-                    "source_table_name": f"{signal}_{to_code}",
-                    "result_table_name": f"{smoothed_col}_{to_code}",
-                    "signal_col": signal,
-                    "smoothed_col": smoothed_col,
+                    "source_table_name": f"{signal}_raw_search__{to_code}",
+                    "result_table_name": f"{signal}_smoothed_search__{to_code}",
+                    "signal_col": "val",
+                    "smoothed_col": "val",
                     "source": DAG_ID,
                 },
             )

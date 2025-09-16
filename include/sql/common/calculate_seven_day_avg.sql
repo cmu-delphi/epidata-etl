@@ -1,6 +1,6 @@
-DROP TABLE IF EXISTS {{ params.source }}.{{ params.result_table_name }}_{{ ds_nodash }};
+DROP TABLE IF EXISTS {{ params.source }}.{{ params.result_table_name }}__{{ ds_nodash }};
 
-CREATE TABLE {{ params.source }}.{{ params.result_table_name }}_{{ ds_nodash }} AS
+CREATE TABLE {{ params.source }}.{{ params.result_table_name }}__{{ ds_nodash }} AS
 -- Generate a complete set of dates bounded by the earliest and latest dates
 -- seen in the source table.
 WITH full_date_range AS (
@@ -9,12 +9,12 @@ WITH full_date_range AS (
             (
                 SELECT
                     MIN(date)
-                    FROM {{ params.source }}.{{ params.source_table_name }}_{{ ds_nodash }}
+                    FROM {{ params.source }}.{{ params.source_table_name }}__{{ ds_nodash }}
             ),
             (
                 SELECT
                     MAX(date)
-                    FROM {{ params.source }}.{{ params.source_table_name }}_{{ ds_nodash }}
+                    FROM {{ params.source }}.{{ params.source_table_name }}__{{ ds_nodash }}
             ),
             '1 day'
         -- `generate_series` creates a list of datetimes. Cast back to date.
@@ -27,7 +27,7 @@ all_dates_all_geos AS (
     CROSS JOIN (
         SELECT
             DISTINCT(geo_value) AS geo_value
-        FROM {{ params.source }}.{{ params.source_table_name }}_{{ ds_nodash }}
+        FROM {{ params.source }}.{{ params.source_table_name }}__{{ ds_nodash }}
     ) as t
 ),
 -- Join the complete set of dates and the source table. Since the moving
@@ -41,7 +41,7 @@ source_with_all_dates AS (
         t.{{ params.signal_col }}
     FROM all_dates_all_geos as d
     LEFT JOIN
-        {{ params.source }}.{{ params.source_table_name }}_{{ ds_nodash }} AS t
+        {{ params.source }}.{{ params.source_table_name }}__{{ ds_nodash }} AS t
     ON
         d.date = t.date
         AND d.geo_value = t.geo_value
@@ -73,6 +73,6 @@ FROM (
 WHERE date >= (
     SELECT
         MIN(date)
-        FROM {{ params.source }}.{{ params.source_table_name }}_{{ ds_nodash }}
+        FROM {{ params.source }}.{{ params.source_table_name }}__{{ ds_nodash }}
 ) + 6
 ;
