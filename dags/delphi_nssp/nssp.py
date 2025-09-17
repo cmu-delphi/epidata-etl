@@ -268,7 +268,7 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str):
                             task_id=f"extract_{geo_res}_{signal}_table_fill_{fill_type}",
                             conn_id=db_conn_id,
                             rate_like=True,
-                            missing_fill_ave=False,
+                            missing_fill_ave=fill_type == "ave",
                             from_table_name=table_name_normalized,
                             to_table_name=f"{DAG_ID}.{signal}_{geo_res}_fill_{fill_type}",
                             from_code=from_code,
