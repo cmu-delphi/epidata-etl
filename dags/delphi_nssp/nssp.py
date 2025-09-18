@@ -97,7 +97,7 @@ def nssp():
             geo_value VARCHAR(255),
             fill_method VARCHAR(255),
             week_end DATE,
-            value DOUBLE PRECISION,
+            val DOUBLE PRECISION,
             PRIMARY KEY (signal, geo_type, geo_value, fill_method, week_end)
         );
         TRUNCATE TABLE {DAG_ID}.{LONG_TABLE_NAME}_{{{{ ds_nodash }}}};""",
@@ -187,7 +187,7 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str):
                 sql=f"""
                     DROP TABLE IF EXISTS {table_name};
                     CREATE TABLE {table_name} AS
-                    SELECT week_end, 'us' as geo_value, {signal}
+                    SELECT week_end, 'us' as geo_value, {signal} as val
                     FROM {table_name_normalized}_{ds_nodash_str} data_table
                     WHERE data_table.geography = 'United States'
                     ORDER BY geo_value, week_end DESC;
@@ -199,9 +199,9 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str):
                 conn_id=PG_CONN_ID,
                 sql=f"""
                     INSERT INTO {DAG_ID}.{LONG_TABLE_NAME}_{ds_nodash_str} (
-                        signal, geo_type, geo_value, fill_method, week_end, value
+                        signal, geo_type, geo_value, fill_method, week_end, val
                     )
-                    SELECT '{signal}' as signal, 'nation' as geo_type, geo_value, 'source' as fill_method, week_end, {signal} as value
+                    SELECT '{signal}' as signal, 'nation' as geo_type, geo_value, 'source' as fill_method, week_end, val
                     FROM {table_name};
                 """,
             )
@@ -220,7 +220,7 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str):
                 sql=f"""
                     DROP TABLE IF EXISTS {table_name};
                     CREATE TABLE {table_name} AS
-                    SELECT week_end, data_table.fips as geo_value, {signal}
+                    SELECT week_end, data_table.fips as geo_value, {signal} as val
                     FROM {table_name_normalized}_{ds_nodash_str} data_table
                     WHERE data_table.county != 'All' AND data_table.geography != 'United States'
                     ORDER BY geo_value, week_end DESC;
@@ -231,9 +231,9 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str):
                 conn_id=PG_CONN_ID,
                 sql=f"""
                     INSERT INTO {DAG_ID}.{LONG_TABLE_NAME}_{ds_nodash_str} (
-                        signal, geo_type, geo_value, fill_method, week_end, value
+                        signal, geo_type, geo_value, fill_method, week_end, val
                     )
-                    SELECT '{signal}' as signal, 'county' as geo_type, geo_value, 'source' as fill_method, week_end, {signal} as value
+                    SELECT '{signal}' as signal, 'county' as geo_type, geo_value, 'source' as fill_method, week_end, val
                     FROM {table_name};
                 """,
             )
@@ -285,10 +285,10 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str):
                             conn_id=PG_CONN_ID,
                             sql=f"""
                                 INSERT INTO {DAG_ID}.{LONG_TABLE_NAME}_{ds_nodash_str} (
-                                    signal, geo_type, geo_value, fill_method, week_end, value
+                                    signal, geo_type, geo_value, fill_method, week_end, val
                                 )
-                                SELECT '{signal}' as signal, '{geo_res}' as geo_type, geo_value, '{fill_type}' as fill_method, week_end, {signal} as value
-                                FROM {DAG_ID}.{signal}_{geo_res}_fill_{fill_type}_{ds_nodash_str};
+                                SELECT '{signal}' as signal, '{geo_res}' as geo_type, geo_value, '{fill_type}' as fill_method, week_end, val
+                                FROM {DAG_ID}.{signal}_{geo_res}_fill_{fill_type}__{ds_nodash_str};
                             """,
                         )
                         make_geo_table_fill >> move_to_single_table
