@@ -23,6 +23,7 @@ ALL_SOCRATA_COLUMNS = []
     dagrun_timeout=timedelta(minutes=120),
     template_searchpath=sql_path,
     catchup=False,
+    max_active_runs=1,
 )
 def sample_dag():
     init_nwss_sql_metric_pipeline = SQLExecuteQueryOperator(

@@ -68,6 +68,7 @@ CROSSWALK_VERSION = 20250709
         f"{BASE_SQL_PATH}/common",
         f"{BASE_SQL_PATH}/common/geomap",
     ],
+    max_active_runs=1,
 )
 def google_symptoms():
     def check_dataset_updates(table_suffix):

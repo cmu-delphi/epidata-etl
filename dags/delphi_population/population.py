@@ -48,6 +48,7 @@ MISSING = [("population", "zip", 2010), ("population", "zip", 2009)]
     tags=["indicator", "rate_conversion_data"],
     dagrun_timeout=timedelta(minutes=120),
     template_searchpath=[f"{BASE_SQL_PATH}/population", f"{BASE_SQL_PATH}/common"],
+    max_active_runs=1,
 )
 def population():
     create_source_table = SQLExecuteQueryOperator(

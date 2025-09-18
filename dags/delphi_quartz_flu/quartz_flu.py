@@ -29,6 +29,7 @@ params = {"quartz_stash_s3_bucket": os.getenv("QUARTZ_STASH_S3_BUCKET")}
     tags=["indicator"],
     dagrun_timeout=timedelta(minutes=120),
     template_searchpath=[f"{BASE_SQL_PATH}/{DAG_ID}", f"{BASE_SQL_PATH}/common"],
+    max_active_runs=1,
 )
 def quartz_flu():
     create_source_table = SQLExecuteQueryOperator(

@@ -63,6 +63,7 @@ GEOS = os.getenv("NHSN_REGULAR_GEOS", DEFAULT_GEOS)
         f"{AIRFLOW_HOME}/include/sql/common/geomap",
         f"{AIRFLOW_HOME}/include/sql/common",
     ],
+    max_active_runs=1,
 )
 def nhsn_regular():
     db_init = SQLExecuteQueryOperator(

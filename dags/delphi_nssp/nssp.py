@@ -65,6 +65,7 @@ LONG_TABLE_NAME = "nssp_long"
         f"{BASE_SQL_PATH}/common",
         f"{BASE_SQL_PATH}/common/geomap",
     ],
+    max_active_runs=1,
 )
 def nssp():
     # TODO this solution does not account for race conditions

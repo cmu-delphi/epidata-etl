@@ -41,6 +41,7 @@ DATASET = "2ew6-ywp6"
     tags=["indicator"],
     dagrun_timeout=timedelta(minutes=120),
     template_searchpath=[f"{BASE_SQL_PATH}/{DATASET_PREFIX}", f"{BASE_SQL_PATH}/common"],
+    max_active_runs=1,
 )
 def nwss_wastewater():
     check_updates = PythonSensor(

@@ -79,6 +79,7 @@ BACKDATE_CROSSWALK_VERSIONS = True
         f"{BASE_SQL_PATH}/geo_crosswalk_manager",
         f"{BASE_SQL_PATH}/common",
     ],
+    max_active_runs=1,
     # We want to process one crosswalk file at a time to avoid load table
     # contention and overwrites. So we use max_active_tasks=1. See:
     # https://airflow.apache.org/docs/apache-airflow/2.11.0/_api/airflow/models/dag/index.html#airflow.models.dag.DAG

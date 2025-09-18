@@ -46,6 +46,7 @@ CHUNK_SIZE = 500000
     tags=["indicator"],
     dagrun_timeout=timedelta(minutes=120),
     template_searchpath=[f"{BASE_SQL_PATH}/nndss", f"{BASE_SQL_PATH}/common"],
+    max_active_runs=1,
 )
 def nndss():
     # Static variable for current date (YYYYMMDD) to prevent day change in between tasks.

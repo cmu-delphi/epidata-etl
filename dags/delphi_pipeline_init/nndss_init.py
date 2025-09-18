@@ -24,6 +24,7 @@ DAG_ID = "nndss"
     dagrun_timeout=timedelta(minutes=120),
     template_searchpath=sql_path,
     catchup=False,
+    max_active_runs=1,
 )
 def nndss_init():
     init_nndss_sql_pipeline = SQLExecuteQueryOperator(
