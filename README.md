@@ -122,7 +122,7 @@ uv pip install -e ".[dev]"
 just test
 ```
 
-### Quickstart (with Astro)
+## Quickstart
 
 Onboarding can be a little tricky, but this should get you started with a local
 version of our pipelines using Astro.
@@ -163,9 +163,7 @@ just -l
   - [tests](tests) - Unit tests
 - Deployment/Operation Files
   - **!Proceed with Caution!** (unless you're doing DevOps, you shouldn't need to modify these)
-  - [docker-compose.airflow-dev.yaml](docker-compose.airflow-dev.yaml) - the main Docker compose file, contains many configurations
   - [docker-compose.override.yml](docker-compose.override.yml)
-  - [airflow-dev.Dockerfile](airflow-dev.Dockerfile) - local Airflow Dockerfile
   - [common-services.yaml](common-services.yaml)
   - [Dockerfile](Dockerfile) - local Astronomer Dockerfile
   - [minio-init.sh](minio-init.sh) - a script used by our containers to initialize the MinIO bucket (see [below](#minio))
@@ -188,11 +186,6 @@ Below we list the files used to set these variables (in approximate order of pre
   after changing `.envrc`). Downstream Docker Compose files will prefer these
   environment variables when configuring the containers. **Do not put your
   secrets in this file.**
-- `docker-compose.airflow-dev.yaml` - The main Docker Compose file, which
-  configures the containers. Many settings are default read from environment
-  variables. Many settings are hardcoded and don't need to be touched. It also
-  loads the `.env/.dev.env` file by default, though any environment variables
-  set in `.envrc` will override the `.dev.env` file.
 - `.env/` - This directory contains `.dev.env` and `.prod.env` files. These are
   `.gitignore`'d and are **used to store secrets**. The multiple `.env` files
   strategy is suggested by Astronomer
@@ -510,28 +503,6 @@ TODO.
 TODO.
 
 ## Other Workflows
-
-### Developing with Airflow (Docker)
-
-You can use the docker command to start the local Airflow rig, along with a
-potentially useful local container registry, command. This is useful in case you
-don't want to use Astro.
-
-```shell
-# Start all Airflow services.
-just start-airflow-all
-
-# Once services are running, access the Airflow web interface at
-# <http://localhost:8080/home> with the following credentials:
-# - u: airflow
-# - p: airflow
-
-# Respawn all Airflow services.
-just respawn-airflow-all
-
-# Stop all Airflow services.
-just stop-airflow-all
-```
 
 ### Developing Locally Without Docker !Not recommended!
 
