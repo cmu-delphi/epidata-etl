@@ -1,18 +1,13 @@
-CREATE SCHEMA if not exists {{ params.source }};
+CREATE SCHEMA IF NOT EXISTS {{ params.source }};
 
 
-create table if not exists {{ params.source }}.{{ params.table_name }}_{{ ds_nodash }}(
-    {% for key, value in params.columns.items() %}
-        {{ key }} {{ value }},
-    {% endfor %}
-    PRIMARY KEY(
-    {% for key in params.key_columns %}
-        {% if not loop.last %}
-            {{ key }},
-        {% else %}
-            {{ key }}
-        {% endif %}
-    {% endfor %}
-    )
+CREATE TABLE IF NOT EXISTS {{ params.source }}.{{ params.table_name }}_{{ ds_nodash }} (
+    {% for key, value in params.columns.items() -%}
+        {% if not loop.last -%}
+            {{ key }} {{ value }},
+        {% else -%}
+            {{ key }} {{ value }}
+        {% endif -%}
+    {% endfor -%}
 );
-TRUNCATE {{params.source }}. {{ params.table_name }}_{{ ds_nodash }};
+TRUNCATE {{params.source }}.{{ params.table_name }}_{{ ds_nodash }};

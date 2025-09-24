@@ -9,7 +9,7 @@ from airflow.exceptions import AirflowFailException
 from airflow.models import Variable
 from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 
-from common.hooks.socrata_hook import SocrataHook
+from dags.common.hooks.socrata_hook import SocrataHook
 
 
 # TODO this solution does not account for race conditions (there's a small delay when metadata and data get updated)
@@ -67,11 +67,11 @@ def determine_pull_source(
         return pull_old_task_id if key_present else f"check_{source}_updates"
 
 
-def get_dag_params(variable_key: str, default_params: dict = None) -> dict:
+def get_dag_params(variable_key: str, default_params: dict | None = None) -> dict:
     """Safely get DAG parameters from Airflow Variables.
 
-    This function avoids calling Variable.get() at DAG parse time, which causes
-    issues in DAG load tests.
+    This function creates a fallback for when DAGs don't have access to Airflow
+    Variables (like in DAG load tests).
 
     Parameters
     ----------

@@ -1,5 +1,10 @@
 SET search_path TO {{ params.source }};
 
+-- SELECT states, year, week, label, count(*)
+-- FROM nndss.pull_data_20250903
+-- group by states, year, week, label
+-- HAVING count(*) > 1 LIMIT 5;
+
 -- *** BEGIN PIPELINE ***
 DELETE FROM nndss_raw;
 -- Insert new data into current table

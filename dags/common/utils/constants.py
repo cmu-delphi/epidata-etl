@@ -62,9 +62,9 @@ sql_to_pandas_type_dict = {
     "bigserial": "Int64",
     # Floats
     "real": "float32",
+    "float": "float64",
     "float4": "float32",
     "float8": "float64",
-    "float": "float64",
     "double precision": "float64",
     "numeric": "float64",  # Arbitrary precision decimal. Will lose precision.
     "decimal": "float32",  # Arbitrary precision decimal. Will lose precision.
@@ -165,20 +165,4 @@ polars_to_sql_type_dict = {
     pl.Datetime(): "timestamp",
     pl.Time(): "time",
     pl.Duration(): "interval",
-}
-
-# Default parameters for when Variable doesn't exist.
-# Chosen arbitrarily, feel free to modify.
-DEFAULT_PARAMS = {
-    "schedule": "0 19 * * 5",
-    "start_date": "2020-02-01",
-    "geos": ["state_abbr", "hhs", "nation"],
-    "s3_bucket": "localdev",
-    "db_conn_id": "postgres_default",
-    "aws_conn_id": "aws_default",
-    "dataset_id": "placeholder_dataset_id",
-    "export_path": "/opt/airflow/stash/receiving",
-    "columns_to_keep": [],
-    "signals": {},
-    "catchup": False,
 }

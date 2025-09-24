@@ -6,6 +6,7 @@ from unittest.mock import patch
 import pytest
 from airflow.exceptions import AirflowFailException
 from airflow.models import DagRun
+import psycopg2
 
 from dags.common.utils.helper_functions import determine_pull_source, check_updates_socrata, get_dag_params
 from tests.conftest import SOCRATA_METADATA_FILEPATH
@@ -78,5 +79,15 @@ def test_determine_pull_source_failed(mock_s3_hook, mock_context, run_type):
         )
 
 def test_get_dag_params():
-    out = get_dag_params("non-existent-variable", {"default": "default"})
-    assert out == {"default": "default"}
+    default_params = {"default": "default"}
+    def mock_raise_db_error(*args, **kwargs):
+        raise psycopg2.OperationalError("test")
+    with patch("dags.common.utils.helper_functions.Variable.get", side_effect=mock_raise_db_error):
+        out = get_dag_params("non-existent-variable", default_params)
+        assert out == default_params
+
+    def mock_raise_value_error(*args, **kwargs):
+        raise ValueError("test")
+    with patch("dags.common.utils.helper_functions.Variable.get", side_effect=mock_raise_value_error):
+        with pytest.raises(ValueError):
+            out = get_dag_params("non-existent-variable", default_params)

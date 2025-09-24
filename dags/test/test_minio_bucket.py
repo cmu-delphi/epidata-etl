@@ -65,7 +65,6 @@ def curl_api_to_s3(**kwargs):
 curl_task = PythonOperator(
     task_id="curl_api_to_s3",
     python_callable=curl_api_to_s3,
-    provide_context=True,
     dag=dag,
 )
 

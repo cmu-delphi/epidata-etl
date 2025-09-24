@@ -1,44 +1,35 @@
 """Ingest quartz data into postgres."""
 
 import os
-from datetime import datetime, timedelta
+from datetime import timedelta
 
+import pendulum
 from airflow.decorators import dag, task
 from airflow.exceptions import AirflowFailException
 from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from dotenv import load_dotenv
 
-from common.notifiers.slack_notifier import SlackNotifier
-from common.operators.s3_postgres_operator import S3ToPostgresOperator
-from common.utils.constants import DEFAULT_PARAMS
-from common.utils.helper_functions import get_dag_params
-from delphi_quartz_covid.utils.constants import ALL_SOURCE_COLUMNS
+from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
+from dags.delphi_quartz_covid.utils.constants import ALL_SOURCE_COLUMNS
 
 load_dotenv()
 
 AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
 BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
 DAG_ID = "quartz_covid"
-
-# Priority order for params:
-# 1. Airflow Variables (if exists)
-# 2. DAG-specific modifications to DEFAULT_PARAMS
-# 3. DEFAULT_PARAMS
-DEFAULT_PARAMS |= {"quartz_stash_bucket_name": "localdev"}
-params = get_dag_params(f"delphi_{DAG_ID}", DEFAULT_PARAMS)
+params = {"quartz_stash_s3_bucket": os.getenv("QUARTZ_STASH_S3_BUCKET")}
 
 
 @dag(
     dag_id=DAG_ID,
-    schedule=params["schedule"],
-    start_date=datetime.strptime(params["start_date"], "%Y-%m-%d"),
+    schedule=None,
+    start_date=pendulum.DateTime(2020, 5, 26),
     catchup=False,
     tags=["indicator"],
     dagrun_timeout=timedelta(minutes=120),
-    on_success_callback=SlackNotifier("on_success_callback"),
-    on_failure_callback=SlackNotifier("on_failure_callback"),
     template_searchpath=[f"{BASE_SQL_PATH}/{DAG_ID}", f"{BASE_SQL_PATH}/common"],
+    max_active_runs=1,
 )
 def quartz_covid():
     create_source_table = SQLExecuteQueryOperator(
@@ -51,7 +42,12 @@ def quartz_covid():
     @task
     def get_s3_key(**context):
         # grab first csv given prefix
-        bucket_name = params["quartz_stash_bucket_name"]
+        bucket_name = params.get("quartz_stash_s3_bucket")
+        if not bucket_name:
+            raise AirflowFailException(
+                "Quartz stash S3 bucket name is not defined. Please check your environment variable configuration."
+            )
+
         s3_hook = S3Hook(aws_conn_id="quartz_stash")
         prefix = f"""quartz-sars/{context["ds"].replace("-", "_")}"""
         keys = s3_hook.list_keys(bucket_name=bucket_name, prefix=prefix)
@@ -72,11 +68,12 @@ def quartz_covid():
     pull_data_from_file = S3ToPostgresOperator(
         task_id=f"pull_{DAG_ID}_from_file",
         s3_key=s3_key,
-        s3_bucket=params["quartz_stash_bucket_name"],
+        s3_bucket=params.get("quartz_stash_s3_bucket"),
         aws_conn_id="quartz_stash",
         postgres_table_name=f"{DAG_ID}.pull_data_{'{{ ds_nodash }}'}",
         postgres_conn_id="postgres_default",
         schema_types=ALL_SOURCE_COLUMNS,
+        mode="truncate",
     )
 
     create_source_table >> s3_key >> pull_data_from_file

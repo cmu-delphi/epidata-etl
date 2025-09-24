@@ -1,52 +1,14 @@
 #
-# Task commands for controlling Airflow/Astronomer and supporting infrastructure.
+# Task commands for controlling Astronomer and supporting infrastructure.
 #
 
 #
 # vars
 #
-# Airflow's docker-compose file.
-dcf := "docker-compose.airflow-dev.yaml"
 # Astronomer's .env file. You can modify this to suit your needs, though default
 # of .dev.env is suggested in most cases.
 env_dir := ".env"
 env_file := ".dev.env"
-
-#
-# Airflow controls
-#
-# Start up Airflow stack with local registry running.
-start-airflow-all: start-registry touch-env
-    docker compose -f {{dcf}} up airflow-init && \
-    docker compose -f {{dcf}} pull && \
-    docker compose -f {{dcf}} build --no-cache && \
-    docker compose -f {{dcf}} up --remove-orphans -d
-
-# Start up Airflow stack with local registry running and console logging.
-start-airflow-all-debug: start-registry touch-env
-    docker compose -f {{dcf}} up airflow-init && \
-    docker compose -f {{dcf}} pull && \
-    docker compose -f {{dcf}} build --no-cache && \
-    docker compose -f {{dcf}} up --remove-orphans
-
-# Stop Airflow stack, keep the local registry.
-stop-airflow:
-    docker compose -f {{dcf}} stop
-
-# Stop Airflow stack, remove the local registry.
-stop-airflow-all: stop-registry
-    docker compose -f {{dcf}} stop
-
-# Remove Airflow stack, remove the local registry.
-kill-airflow-all: kill-registry
-    docker compose -f {{dcf}} down
-
-# Remove Airflow stack, remove the local registry, remove all volumes, and remove all images.
-kill-airflow-all-nuclear: kill-registry
-    docker compose -f {{dcf}} down --volumes --remove-orphans --rmi all
-
-# Rebuild Airflow stack
-respawn-airflow-all: kill-airflow-all start-airflow-all
 
 #
 # Astronomer controls
@@ -76,18 +38,17 @@ respawn-astro-all: kill-astro-all
     docker volume prune -f
     just start-astro-all
 
-#
-# Switch between Airflow and Astronomer
-#
-# Switch to Airflow from Astronomer
-switch-to-airflow: kill-astro-all
-    docker volume prune -f
-    just start-airflow-all
+# Resource limited version
+start-astro-all-limits: start-registry touch-env
+    mv docker-compose.override.yml docker-compose.override.orig.yml
+    mv docker-compose.override-compose-limits.yml docker-compose.override.yml
+    -astro dev start --env {{env_dir}}/{{env_file}}
+    mv docker-compose.override.yml docker-compose.override-compose-limits.yml
+    mv docker-compose.override.orig.yml docker-compose.override.yml
 
-# Switch to Astronomer from Airflow
-switch-to-astro: kill-airflow-all
+respawn-astro-all-limits: kill-astro-all
     docker volume prune -f
-    just start-astro-all
+    just start-astro-all-limits
 
 #
 # Registry
@@ -97,8 +58,10 @@ start-registry:
     #!/usr/bin/env bash
     if docker ps | grep -i registry; then
         echo "Registry is already running."
+    elif docker ps -a | grep -i registry; then
+        docker start registry
     else
-      docker run -d -p 127.0.0.1:5002:5000 --name registry registry:2
+        docker run -d -p 127.0.0.1:5002:5000 --name registry registry:2
     fi
 
 # Stop the local registry. Gets rid of built and tagged images as well, so be careful!
@@ -162,6 +125,7 @@ touch-env:
         echo "AWS_ACCESS_KEY_ID=localdev" >> {{env_dir}}/{{env_file}}
         echo "AWS_SECRET_ACCESS_KEY=localdev4321!" >> {{env_dir}}/{{env_file}}
         echo "AWS_S3_BUCKET=localdev" >> {{env_dir}}/{{env_file}}
+        echo "QUARTZ_STASH_S3_BUCKET=localdev" >> {{env_dir}}/{{env_file}}
         echo "{{env_dir}}/{{env_file}} created."
     else
         echo "{{env_dir}}/{{env_file}} already exists."

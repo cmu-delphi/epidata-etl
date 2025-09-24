@@ -1,58 +1,65 @@
 """'ETL' for population data."""
 
 import os
-from datetime import datetime, timedelta
+from datetime import timedelta
 
+import pendulum
 from airflow.decorators import dag, task_group
-from airflow.operators.empty import EmptyOperator
-from airflow.operators.python import BranchPythonOperator
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
+from airflow.providers.standard.operators.empty import EmptyOperator
+from airflow.providers.standard.operators.python import BranchPythonOperator
 from dotenv import load_dotenv
 
-from common.utils.constants import DEFAULT_PARAMS
-from dags.common.notifiers.slack_notifier import SlackNotifier
 from dags.common.operators.census_operator import CensusOperator
-from dags.common.utils.helper_functions import determine_pull_source, get_dag_params
+from dags.common.utils.helper_functions import determine_pull_source
 from dags.delphi_population.utils.constants import (
-    DATASET_IDS,
     GEOS,
-    KEY_COLUMNS,
     POPULATION_COLUMNS,
     YEARS,
 )
-from dags.delphi_population.utils.population_tasks import pull_s3_join_years
+from dags.delphi_population.utils.population_tasks import join_years_upload_postgres
 
 load_dotenv()
 
+# Required constants, commonly used in most dags
 AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
 BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
+
+# connection ids
+AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET")
+PG_CONN_ID = "postgres_default"
+AWS_CONN_ID = "aws_default"
+CENSUS_CONN_ID = "census_default"
+
+# unique-ish per dag (some may share constants)
+DAG_ID = "population"
+DATASET_IDS = [{"B01003_001E": "population"}]
+DB_SCHEMA = "geomap"
+KEY_COLUMNS = ("geo_type", "geo_value", "year")
 # tuples of dataset+geo+year that aren't present in the census; these are by names in the table, not the API
 MISSING = [("population", "zip", 2010), ("population", "zip", 2009)]
-DAG_ID = "population"
-params = get_dag_params(f"delphi_{DAG_ID}", DEFAULT_PARAMS)
 
 
 @dag(
     dag_id=DAG_ID,
-    schedule=params["schedule"],
-    start_date=datetime.strptime(params["start_date"], "%Y-%m-%d"),
+    schedule=None,
+    start_date=pendulum.DateTime(2020, 2, 1),
     catchup=False,
     tags=["indicator", "rate_conversion_data"],
     dagrun_timeout=timedelta(minutes=120),
-    on_success_callback=SlackNotifier("on_success_callback"),
-    on_failure_callback=SlackNotifier("on_failure_callback"),
     template_searchpath=[f"{BASE_SQL_PATH}/population", f"{BASE_SQL_PATH}/common"],
+    max_active_runs=1,
 )
 def population():
     create_source_table = SQLExecuteQueryOperator(
         task_id=f"create_{DAG_ID}_table",
-        conn_id="postgres_default",
-        sql="create_and_overwrite_tables.sql",
+        conn_id=PG_CONN_ID,
+        sql="create_and_overwrite_keyed_tables.sql",
         params={
             "table_name": "population_yearly",
             "columns": POPULATION_COLUMNS,
             "key_columns": KEY_COLUMNS,
-            "source": "population",
+            "source": DAG_ID,
         },
     )
 
@@ -64,15 +71,13 @@ def population():
             @task_group(group_id=f"{geo[1]}_{dataset}")
             def pull_format():
                 year_jobs = []
-                year_names = []
+                list_of_year_filenames = []
                 for year in YEARS:
                     if (dataset, geo[1], year) in MISSING:
                         continue
                     task_str = f"{geo[1]}_{dataset}.{year}"
 
-                    @task_group(
-                        group_id=f"{year}",
-                    )
+                    @task_group(group_id=f"{year}")
                     def maybe_pull():
                         # do we already have this saved in the bucket?
                         should_pull = BranchPythonOperator(
@@ -87,10 +92,10 @@ def population():
                         )
                         pull_data_from_api = CensusOperator(
                             task_id=f"pull_from_census_api",
-                            aws_conn_id="aws_default",
-                            s3_key=f"{DAG_ID}/pull_data_{task_str}_{'{{ ds_nodash }}'}.json.gz",
+                            aws_conn_id=AWS_CONN_ID,
+                            s3_key=f"{DAG_ID}/pull_data_{task_str}_{'{{ ds_nodash }}'}.csv.gz",
                             dataset_ids=dataset_dict,
-                            census_conn_id="census_default",
+                            census_conn_id=CENSUS_CONN_ID,
                             geo_level=geo,
                             geo_limit="*",
                             year=year,
@@ -100,13 +105,17 @@ def population():
                         should_pull >> [pull_data_from_api, pull_data_from_s3]  # type: ignore
 
                     year_jobs.append(maybe_pull())
-                    year_names.append(
-                        f"{DAG_ID}/pull_data_{task_str}_{'{{ ds_nodash }}'}.json.gz",
+                    list_of_year_filenames.append(
+                        (year, f"{DAG_ID}/pull_data_{task_str}_{'{{ ds_nodash }}'}.csv.gz"),
                     )
-                joining_data = pull_s3_join_years(
-                    year_names,
-                    geo,
-                    dataset_dict,
+                joining_data = join_years_upload_postgres(
+                    db_conn_id=PG_CONN_ID,
+                    aws_conn_id=AWS_CONN_ID,
+                    s3_bucket=AWS_S3_BUCKET,
+                    list_of_year_filenames=list_of_year_filenames,
+                    geo_level=geo,
+                    dataset_ids=dataset_dict,
+                    postgres_table_name=f"{DAG_ID}.{geo}",
                 )  # type: ignore
                 # ignoring the ds_nodash arg b/c that is supplied to the task by airflow
                 year_jobs >> joining_data  # type: ignore

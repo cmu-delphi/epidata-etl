@@ -7,27 +7,24 @@ from airflow.decorators import dag
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from dotenv import load_dotenv
 
-from common.utils.constants import DEFAULT_PARAMS
-from common.utils.helper_functions import get_dag_params
-
 load_dotenv()
 
 AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
 sql_path = f"{AIRFLOW_HOME}/include/sql/nndss/"
 ALL_SOCRATA_COLUMNS = []
 DAG_ID = "nndss"
-params = get_dag_params("delphi_nndss", DEFAULT_PARAMS)
 
 
 @dag(
     dag_id="nndss_init",
     schedule=None,
-    # Note change the start date to first official run?
+    # TODO: Need to settle this.
     start_date=datetime(2025, 6, 25),
     tags=["dev_env_init"],
     dagrun_timeout=timedelta(minutes=120),
     template_searchpath=sql_path,
     catchup=False,
+    max_active_runs=1,
 )
 def nndss_init():
     init_nndss_sql_pipeline = SQLExecuteQueryOperator(

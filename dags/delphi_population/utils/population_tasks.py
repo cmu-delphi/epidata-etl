@@ -1,43 +1,42 @@
 """Tasks composed of python functions exclusive to population."""
 
 import io
-import os
 
 import polars as pl
 from airflow.decorators import task
+from airflow.utils.trigger_rule import TriggerRule
 from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.hooks.s3_hook_delphi import S3HookDelphi
 from dags.delphi_population.utils.constants import POPULATION_COLUMNS
 
 
-@task(trigger_rule="none_failed_or_skipped")
-def pull_s3_join_years(
-    list_of_year_filenames: list[str],
+@task(trigger_rule=TriggerRule.NONE_FAILED_MIN_ONE_SUCCESS)
+def join_years_upload_postgres(
+    db_conn_id: str,
+    aws_conn_id: str,
+    s3_bucket: str,
+    list_of_year_filenames: list[tuple[int, str]],
     geo_level: tuple[str, str],
     dataset_ids: dict[str, str],
-    ds_nodash: str,
+    postgres_table_name: str,
     load: bool = True,
 ):
     """Join multiple years of census results into a normalized DataFrame.
 
     Parameters
     ----------
-    list_of_year_filenames: a list of tuples of the form (year, json_result), as created by a CensusOperator
+    list_of_year_filenames: a list of (year, s3_key) tuples, as created by a CensusOperator
     geo_level: the geo level used
     dataset_ids: the dictionary of dataset name mappings
     load: whether to return or load the value into postgres
     """
-    pg_hook = PostgresHookDelphi(postgres_conn_id="postgres_default")
-    s3_hook = S3HookDelphi(aws_conn_id="aws_default")
-    list_of_year_results = [
-        s3_hook.s3_json_to_list_of_dicts(filename, os.getenv("AWS_S3_BUCKET")) for filename in list_of_year_filenames
-    ]
+    pg_hook = PostgresHookDelphi(postgres_conn_id=db_conn_id)
+    s3_hook = S3HookDelphi(aws_conn_id=aws_conn_id)
 
     polars_results = []
     # translate each result into a DataFrame and add a year column
-    for year_res in list_of_year_results:
-        year, res = year_res
-        single_polars = pl.from_dicts(res).with_columns(pl.lit(year).alias("year"))
+    for year, s3_key in list_of_year_filenames:
+        single_polars = s3_hook.read_file_to_polars(s3_key, bucket=s3_bucket).with_columns(pl.lit(year).alias("year"))
         if geo_level[0] == "zip code tabulation area":
             single_polars = single_polars.drop("state", strict=False)
         polars_results.append(single_polars)
@@ -61,7 +60,7 @@ def pull_s3_join_years(
         pg_hook.write_polars_df_to_postgres(
             df=yearly_pop,
             schema_types=POPULATION_COLUMNS,
-            postgres_table_name=f"population_yearly_{ds_nodash}",
+            postgres_table_name=postgres_table_name,
             mode="create",
         )
         return None

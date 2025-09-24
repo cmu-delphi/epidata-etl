@@ -25,7 +25,6 @@ ALL_SOCRATA_COLUMNS = {
     "percent_visits_smoothed_1": "float4",
     "percent_visits_smoothed_rsv": "float4",
 }
-NONGEO_KEYS = ["week_end"]
 
 ALL_SOCRATA_COLUMNS_PANDAS = {
     key: sql_to_pandas_type_dict["varchar"] if "varchar" in value else sql_to_pandas_type_dict[value]

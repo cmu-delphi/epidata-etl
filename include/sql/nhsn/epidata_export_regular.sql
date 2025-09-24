@@ -1,83 +1,17 @@
+-- We need to pull data from many tables and union them together. Currently,
+-- this doesn't take into account the different missing value fill methods.
+{% for signal_name, geo_type, fill_method in params.signal_names_and_geo_types %}
 SELECT
     'nhsn' as source,
-    'confirmed_admissions_covid_ew' as signal,
-    CASE WHEN geo_id = 'usa' THEN 'nation'
-         WHEN geo_type = 'state_abbr' THEN 'state'
-    ELSE geo_type END as geo_type,
+    '{{ signal_name }}' as signal,
+    '{{ geo_type }}' as geo_type,
     geo_id as geo_value,
-    REPLACE(LEFT(CAST(timestamp AS VARCHAR), 10), '-' , '') as time_value,
+    REPLACE(LEFT(CAST(time_value AS VARCHAR), 10), '-' , '') as time_value,
     val as value,
     NULL as sample_size,
     NULL as se
-FROM nhsn_regular.confirmed_admissions_covid_ew
-WHERE geo_id NOT LIKE 'region%'
+FROM {{ params.schema_name }}.{{ signal_name }}_{{ geo_type }}{{ fill_method }}_{{ ds_nodash }}
+{% if not loop.last %}
 UNION
-SELECT
-    'nhsn' as source,
-    'confirmed_admissions_flu_ew' as signal,
-    CASE WHEN geo_id = 'usa' THEN 'nation'
-         WHEN geo_type = 'state_abbr' THEN 'state'
-    ELSE geo_type END as geo_type,
-    geo_id as geo_value,
-    REPLACE(LEFT(CAST(timestamp AS VARCHAR), 10), '-' , '') as time_value,
-    val as value,
-    NULL as sample_size,
-    NULL as se
-FROM nhsn_regular.confirmed_admissions_flu_ew
-WHERE geo_id NOT LIKE 'region%'
-UNION
-SELECT
-    'nhsn' as source,
-    'confirmed_admissions_rsv_ew' as signal,
-    CASE WHEN geo_id = 'usa' THEN 'nation'
-         WHEN geo_type = 'state_abbr' THEN 'state'
-    ELSE geo_type END as geo_type,
-    geo_id as geo_value,
-    REPLACE(LEFT(CAST(timestamp AS VARCHAR), 10), '-' , '') as time_value,
-    val as value,
-    NULL as sample_size,
-    NULL as se
-FROM nhsn_regular.confirmed_admissions_rsv_ew
-WHERE geo_id NOT LIKE 'region%'
-UNION
-SELECT
-    'nhsn' as source,
-    'hosprep_confirmed_admissions_covid_ew' as signal,
-    CASE WHEN geo_id = 'usa' THEN 'nation'
-         WHEN geo_type = 'state_abbr' THEN 'state'
-    ELSE geo_type END as geo_type,
-    geo_id as geo_value,
-    REPLACE(LEFT(CAST(timestamp AS VARCHAR), 10), '-' , '') as time_value,
-    val as value,
-    NULL as sample_size,
-    NULL as se
-FROM nhsn_regular.hosprep_confirmed_admissions_covid_ew
-WHERE geo_id NOT LIKE 'region%'
-UNION
-SELECT
-    'nhsn' as source,
-    'hosprep_confirmed_admissions_flu_ew' as signal,
-    CASE WHEN geo_id = 'usa' THEN 'nation'
-         WHEN geo_type = 'state_abbr' THEN 'state'
-    ELSE geo_type END as geo_type,
-    geo_id as geo_value,
-    REPLACE(LEFT(CAST(timestamp AS VARCHAR), 10), '-' , '') as time_value,
-    val as value,
-    NULL as sample_size,
-    NULL as se
-FROM nhsn_regular.hosprep_confirmed_admissions_flu_ew
-WHERE geo_id NOT LIKE 'region%'
-UNION
-SELECT
-    'nhsn' as source,
-    'hosprep_confirmed_admissions_rsv_ew' as signal,
-    CASE WHEN geo_id = 'usa' THEN 'nation'
-         WHEN geo_type = 'state_abbr' THEN 'state'
-    ELSE geo_type END as geo_type,
-    geo_id as geo_value,
-    REPLACE(LEFT(CAST(timestamp AS VARCHAR), 10), '-' , '') as time_value,
-    val as value,
-    NULL as sample_size,
-    NULL as se
-FROM nhsn_regular.hosprep_confirmed_admissions_rsv_ew
-WHERE geo_id NOT LIKE 'region%'
+{% endif %}
+{% endfor %}

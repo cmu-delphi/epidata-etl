@@ -1,13 +1,10 @@
 # Astro Runtime includes the following pre-installed providers packages: https://www.astronomer.io/docs/astro/runtime-image-architecture#provider-packages
 apache-airflow-providers-amazon==9.8.0
-apache-airflow-providers-openlineage==2.0.0
 apache-airflow-providers-postgres==6.0.0
 apache-airflow-providers-slack==9.0.2
+apache-airflow-providers-google==16.1.0
 census==0.8.24
 epiweeks==2.3.0
-importlib_resources==6.5.2
-numpy==2.2.4
-pandas==2.2.3
 polars==1.30.0
 python-dotenv==1.1.0
 s3fs==2025.5.1 # Needed for Polars to read from S3

@@ -1,12 +1,12 @@
 """Fast operator for copying a file from S3 to a Postgres table."""
 
-from collections.abc import Sequence
+from collections.abc import Collection
 from inspect import getfullargspec
 from typing import Any, Literal
 
 from airflow.models import BaseOperator
 
-from common.hooks.postgres_hook_delphi import PostgresHookDelphi
+from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.hooks.s3_hook_delphi import S3HookDelphi
 
 
@@ -18,7 +18,7 @@ class S3ToPostgresOperator(BaseOperator):
     dictionaries and using prepared INSERT INTO statements. Since we have some
     control over our S3 file format and our database is Postgres, we can use
     COPY from a CSV file, which is many times faster. See the docstring on
-    PostgresHookDelphi.upload_streaming_csv_to_postgres for more details.
+    PostgresHookDelphi.write_csv_text_to_postgres for more details.
 
     Parameters
     ----------
@@ -42,10 +42,12 @@ class S3ToPostgresOperator(BaseOperator):
         of columns on the file being loaded.
     mode: Literal["create", "append", "truncate"]
         Whether to create the table before loading the data, truncate it, or
-        append to it.
+        append to it. Note of warning: if using truncate and you have multiple
+        Airflow workers running load operations, make sure they're not writing
+        to the same table.
     """
 
-    template_fields: Sequence[str] = ("s3_key", "postgres_table_name")
+    template_fields: Collection[str] = ("s3_key", "postgres_table_name")
 
     def __init__(
         self,
@@ -54,12 +56,12 @@ class S3ToPostgresOperator(BaseOperator):
         postgres_table_name: str,
         postgres_conn_id: str,
         schema_types: dict[str, str],
+        mode: Literal["create", "append", "truncate"],
         s3_bucket: str | None = None,
         date_formats: dict[str, str | list[str]] | None = None,
         datetime_formats: dict[str, str | list[str]] | None = None,
         date_kwargs: dict[str, Any] | None = None,
         datetime_kwargs: dict[str, Any] | None = None,
-        mode: Literal["create", "append", "truncate"] = "truncate",
         *args,
         **kwargs,
     ):
@@ -77,12 +79,12 @@ class S3ToPostgresOperator(BaseOperator):
         self.postgres_table_name = postgres_table_name
         self.postgres_conn_id = postgres_conn_id
         self.schema_types = schema_types
+        self.table_mode = mode
+        self.s3_bucket = s3_bucket
         self.date_formats = date_formats
         self.datetime_formats = datetime_formats
         self.date_kwargs = date_kwargs
         self.datetime_kwargs = datetime_kwargs
-        self.mode = mode
-        self.s3_bucket = s3_bucket
 
     def execute(self, context):  # Airflow requires `context` # noqa: ARG002
         df = self.s3_hook_delphi.read_file_to_polars(
@@ -94,4 +96,11 @@ class S3ToPostgresOperator(BaseOperator):
             date_kwargs=self.date_kwargs,
             datetime_kwargs=self.datetime_kwargs,
         )
-        self.pg_hook_delphi.write_polars_df_to_postgres(df, self.postgres_table_name, self.schema_types, self.mode)
+        self.pg_hook_delphi.write_polars_df_to_postgres(
+            df, self.postgres_table_name, self.schema_types, self.table_mode
+        )
+
+        # TODO: This is the future implementation.
+        # with tempfile.NamedTemporaryFile(suffix=".csv.gz") as tmp:
+        #     self.s3_hook_delphi.download_file(self.s3_key, self.s3_bucket, tmp.name)
+        #     self.pg_hook_delphi.write_csv_file_to_postgres(tmp.name, self.postgres_table_name, self.table_mode)

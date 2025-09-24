@@ -5,9 +5,11 @@ crosswalks into a single table. This script does that.
 
 Usage: python scripts/consolidate_geomapper.py
 
-Consolidates files from `dags/common/utils/data` (both years), writes to
-`FILE_PATH/geomapper_crosswalk_{year}.parquet`. Tries to match column names
-with GeoCorr 2022 output (see `convert_geocorr_parquet.py`).
+Consolidates data files (both 2019 and 2020) from the old delphi_utils repo:
+https://github.com/cmu-delphi/covidcast-indicators/tree/main/_delphi_utils_python/delphi_utils/data
+
+Writes to `OUTPUT_FILE_PATH/geomapper_crosswalk_{year}.parquet`. Tries to match column
+names with GeoCorr 2022 output (see `convert_geocorr_parquet.py`).
 
 Ignores CHNG-FIPS (ChangeHealthcare data source doesn't update anymore and
 unclear if it ever will).
@@ -17,12 +19,14 @@ from pathlib import Path
 
 import polars as pl
 
-FILE_PATH = Path("tests/data/full/geomap/")
+# The old delphi_utils repo.
+DATA_FILE_PATH = "https://raw.githubusercontent.com/cmu-delphi/covidcast-indicators/refs/heads/main/_delphi_utils_python/delphi_utils/data/"
+OUTPUT_FILE_PATH = Path("tests/data/full/geomap/")
 
 
 def consolidate_crosswalks(year: int):
-    geomapper_data_path = Path("dags/common/utils/data") / str(year)
-    output_path = FILE_PATH / f"geomapper_crosswalk_{year}0101.parquet"
+    geomapper_data_path = DATA_FILE_PATH + str(year) + "/"
+    output_path = OUTPUT_FILE_PATH / f"geomapper_crosswalk_{year}0101.parquet"
     schema_overrides = {
         "fips": pl.String(),
         "zip": pl.String(),
@@ -60,6 +64,8 @@ def consolidate_crosswalks(year: int):
         "hrr",
         "hsa",
         "hhs",
+        # National
+        "nation",
         # Additional info
         "county_name",
         "zip_name",
@@ -71,32 +77,32 @@ def consolidate_crosswalks(year: int):
     ]
     # Get FIPS-ZIP crosswalk file.
     fips_zip_crosswalk = pl.read_csv(
-        geomapper_data_path / "fips_zip_table.csv",
+        geomapper_data_path + "fips_zip_table.csv",
         schema_overrides=schema_overrides,
     )
     # Get FIPS population data.
-    fips_pop_data = pl.read_csv(geomapper_data_path / "fips_pop.csv", schema_overrides=schema_overrides)
+    fips_pop_data = pl.read_csv(geomapper_data_path + "fips_pop.csv", schema_overrides=schema_overrides)
     # Derive intersection FIPS-ZIP pop.
     fips_zip_pop = fips_zip_crosswalk.join(fips_pop_data, on="fips", how="left").with_columns(
         population=(pl.col("weight") * pl.col("pop")).round(0).cast(pl.Int64())
     )
     # Stack on other GeoCodes.
     # HRR
-    zip_hrr_crosswalk = pl.read_csv(geomapper_data_path / "zip_hrr_table.csv", schema_overrides=schema_overrides)
+    zip_hrr_crosswalk = pl.read_csv(geomapper_data_path + "zip_hrr_table.csv", schema_overrides=schema_overrides)
     fips_zip_pop = fips_zip_pop.join(zip_hrr_crosswalk, on="zip", how="left")
     # HHS
-    fips_hhs_crosswalk = pl.read_csv(geomapper_data_path / "fips_hhs_table.csv", schema_overrides=schema_overrides)
+    fips_hhs_crosswalk = pl.read_csv(geomapper_data_path + "fips_hhs_table.csv", schema_overrides=schema_overrides)
     fips_zip_pop = fips_zip_pop.join(fips_hhs_crosswalk, on="fips", how="left")
     # MSA
-    fips_msa_crosswalk = pl.read_csv(geomapper_data_path / "fips_msa_table.csv", schema_overrides=schema_overrides)
+    fips_msa_crosswalk = pl.read_csv(geomapper_data_path + "fips_msa_table.csv", schema_overrides=schema_overrides)
     fips_zip_pop = fips_zip_pop.join(fips_msa_crosswalk, on="fips", how="left")
     fips_zip_pop = fips_zip_pop.with_columns(cbsa_type=pl.lit("Metro"))
     # HSA
-    zip_hsa_crosswalk = pl.read_csv(geomapper_data_path / "zip_hsa_table.csv", schema_overrides=schema_overrides)
+    zip_hsa_crosswalk = pl.read_csv(geomapper_data_path + "zip_hsa_table.csv", schema_overrides=schema_overrides)
     fips_zip_pop = fips_zip_pop.join(zip_hsa_crosswalk, on="zip", how="left")
     # State
     fips_state_crosswalk = pl.read_csv(
-        geomapper_data_path / "fips_state_table.csv",
+        geomapper_data_path + "fips_state_table.csv",
         schema_overrides=schema_overrides,
     )
     # Additional info to match GeoCorr (leaving blank for now)
@@ -125,14 +131,14 @@ def consolidate_crosswalks(year: int):
 def generate_small_test_crosswalks():
     """Generate small test crosswalks for testing."""
     # CA
-    df = pl.read_parquet(FILE_PATH / "geomapper_crosswalk_20190101.parquet")
+    df = pl.read_parquet(OUTPUT_FILE_PATH / "geomapper_crosswalk_20190101.parquet")
     df = df.filter(pl.col("state_abbr").str.contains("ca"))
-    df.write_csv(FILE_PATH / "geomapper_crosswalk_20190101_ca.csv")
+    df.write_csv(OUTPUT_FILE_PATH / "geomapper_crosswalk_20190101_ca.csv")
 
     # AZ
-    df = pl.read_parquet(FILE_PATH / "geomapper_crosswalk_20200101.parquet")
+    df = pl.read_parquet(OUTPUT_FILE_PATH / "geomapper_crosswalk_20200101.parquet")
     df = df.filter(pl.col("state_abbr").str.contains("az"))
-    df.write_csv(FILE_PATH / "geomapper_crosswalk_20200101_az.csv")
+    df.write_csv(OUTPUT_FILE_PATH / "geomapper_crosswalk_20200101_az.csv")
 
 
 if __name__ == "__main__":

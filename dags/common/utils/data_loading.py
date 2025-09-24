@@ -1,12 +1,15 @@
 """Functions for moving data between different storage systems."""
 
+import csv
 import gzip
 import json
-from typing import Any
+from collections.abc import Generator
+from pathlib import Path
+from typing import Any, Iterator
 
 import polars as pl
 
-from common.utils.constants import (
+from dags.common.utils.constants import (
     pandas_to_sql_type_dict,
     polars_to_sql_type_dict,
     postgres_types,
@@ -16,8 +19,9 @@ from common.utils.constants import (
 
 
 def compress_json(data: list[dict[str, Any]]) -> bytes:
-    """
-    Compress JSON (expressed as a list of dictionaries) using gzip.
+    """Compress JSON (expressed as a list of dictionaries) using gzip.
+
+    Warning: this function loads ~three copies of the data in memory.
 
     Parameters
     ----------
@@ -29,8 +33,10 @@ def compress_json(data: list[dict[str, Any]]) -> bytes:
     bytes
         Bytes object of compressed JSON data
     """
-
-    serialized_data = json.dumps(data, default=str)
+    if isinstance(data, Generator):
+        serialized_data = json.dumps(list(data), default=str)
+    else:
+        serialized_data = json.dumps(data, default=str)
     encoded_data = serialized_data.encode("utf-8")
     compressed_data = gzip.compress(encoded_data)
     return compressed_data
@@ -39,6 +45,8 @@ def compress_json(data: list[dict[str, Any]]) -> bytes:
 def decompress_json(data: bytes) -> list[dict[str, Any]]:
     """
     Decompress JSON (expressed as a list of dictionaries) using gzip.
+
+    Warning: this function loads ~two copies of the data in memory.
 
     Parameters
     ----------
@@ -56,8 +64,8 @@ def decompress_json(data: bytes) -> list[dict[str, Any]]:
 
 
 def get_safe_value(dictionary: dict[str, Any], key: str) -> str | None:
-    """
-    Get the value from a dictionary given its key.
+    """Get the value from a dictionary given its key.
+
     Returns said value in str format if it exists, else None.
     """
     value = dictionary.get(key)
@@ -65,8 +73,9 @@ def get_safe_value(dictionary: dict[str, Any], key: str) -> str | None:
 
 
 def parse_json_gz_file(filepath, column_dict):
-    """
-    Parse data from compressed json file to list of lists.
+    """Parse data from compressed json file to list of lists.
+
+    Warning: this function loads ~two copies of the data in memory.
     """
     with open(filepath, "rb") as file:
         compressed_data = file.read()
@@ -79,13 +88,109 @@ def parse_json_gz_file(filepath, column_dict):
         yield [get_safe_value(record, col) for col in cols]
 
 
-def drop_n(x: str) -> str:
-    """Tiny utility to grab everything before the first parenthesis.
+def read_csv_gz_to_list_iterator(path: str | Path | bytes, skip_header: bool = False) -> Iterator[list[Any]]:
+    """Iterate over the rows of a compressed CSV file.
 
-    Almost doesn't deserve to be a function, but it's used in three functions
-    below.
+    This stub helps separate the core logic for testing.
+
+    Parameters
+    ----------
+    path: str
+        The path to the file to read from.
+
+    Returns
+    -------
+    Iterator[list[Any]]
+        Iterator of lists (each list is a row, each element is a column
+        value). We assume the first row is the header.
     """
-    return x.split("(")[0]
+    with gzip.open(path, "rt", encoding="utf-8", newline="") as f:
+        reader = csv.reader(f)
+        if skip_header:
+            next(reader)
+        for row in reader:
+            yield [None if x == "" else x for x in row]
+
+
+def write_list_iterator_to_csv_gz_path(
+    data: Iterator[list[Any]], path: str | Path | bytes, header: list[Any] | None = None
+) -> None:
+    """Write an iterator of lists to a compressed CSV file.
+
+    This stub helps separate the core logic for testing.
+
+    Parameters
+    ----------
+    data: Iterator[list[Any]]
+        Iterator of lists (each list is a row). We assume the first row is the
+        header.
+    path: str
+        The path to the file to write to.
+    header: list[Any] | None
+        The header of the CSV file. If None, the header will not be
+        written. If provided, the header will be written once, and then
+        skipped for the rest of the data. See:
+        https://github.com/afeld/sodapy/issues/107
+
+    Returns
+    -------
+    None
+        Writes the data to a local gzipped CSV file.
+    """
+    with gzip.open(path, "wt", encoding="utf-8", newline="") as f:
+        writer = csv.writer(f)
+        # Write the header if provided.
+        if header:
+            writer.writerow(header)
+        for row in data:
+            # Skip the header if it comes around again.
+            if row == header:
+                continue
+            writer.writerow(row)
+
+
+def read_csv_gz_to_dict_iterator(path: str | Path | bytes) -> Iterator[dict[str, Any]]:
+    """Iterate over the rows of a compressed CSV file as dictionaries.
+
+    This stub helps separate the core logic for testing.
+    """
+    with gzip.open(path, "rt", encoding="utf-8", newline="") as f:
+        reader = csv.DictReader(f)
+        for row in reader:
+            yield row
+
+
+def write_dict_iterator_to_csv_gz_path(
+    data: Iterator[dict[str, Any]], path: str | Path | bytes, header: list[Any] | None = None
+) -> None:
+    """Write an iterator of dictionaries to a compressed CSV file.
+
+    This stub helps separate the core logic for testing.
+
+    Parameters
+    ----------
+    data: Iterator[dict[str, Any]]
+        Iterator of dictionaries (each dict is a row).
+    path: str
+        The path to the file to write to.
+    header: list[Any] | None
+        The header of the CSV file.
+
+    Returns
+    -------
+    None
+        Writes the data to a local gzipped CSV file.
+    """
+    with gzip.open(path, "wt", encoding="utf-8", newline="") as f:
+        # Look at the first row to get the header.
+        first_row = next(data)
+        # The given header takes precedence over what's found in the first row.
+        header = header or list(first_row.keys())
+        # Write header, first row, and the rest.
+        writer = csv.DictWriter(f, fieldnames=header)
+        writer.writeheader()
+        writer.writerow(first_row)
+        writer.writerows(data)
 
 
 def drop_n(x: str) -> str:
