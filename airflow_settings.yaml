@@ -21,11 +21,7 @@ airflow:
       conn_extra: >
         {
           "endpoint_url": "http://minio:9000",
-          "service_config": {
-            "s3": {
-              "bucket_name": "localdev"
-            }
-          }
+          "bucket_name": "localdev"
         }
     - conn_id: quartz_stash
       conn_type: aws
