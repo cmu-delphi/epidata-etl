@@ -1,25 +1,43 @@
 """Converting GeoCorr data to Parquet.
 
 Usage: python scripts/convert_geocorr_parquet.py
-
-See dags/delphi_geomap/geomap.py for the Airflow DAG that uses this data. The
-output Parquet schema should match the schema in `consolidate_geomapper.py`.
+Requires: Polars.
+Input: CSV from GeoCorr (see instructions to generate below).
+Output: Parquet file with schema matching `consolidate_geomapper.py`.
+Constraints:
+- the schema_overrides need to match the column names in the Parquet file
+- the rename_map.values() need to match schema (in order) in
+  `consolidate_geomapper.py`
+- the rename_map.values() need to match schema (in order) in
+  `dags/delphi_geomap/constants.py`
 
 Input CSV obtained from https://mcdc.missouri.edu/applications/geocorr2022.html.
-Selected: State, County, ZIP/ZCTA, CBSA, CBSA Type, HSA, HRR.
-
-Default filename output from GeoCorr is geocorr2022_2514705059. The timestamp
-appears to be YY HH MM XXXX where XXXX is a random job ID number.
-
-Ran into some non-UTF8 characters in the data (a few PR and NM and CO counties).
-Used `iconv -f utf-8 -t utf-8 -c input.csv > output.csv` to skip those
-characters. "geocorr2022_2514705059_clean.csv" is the output of the script.
+Further instructions:
+- Select all states in the first box (use shift-click).
+- Select the following in both of the next boxes:
+  - State
+  - County / county equivalent
+  - ZIP/ZCTA
+  - Core-based Statistical Area (CBSA) [under the 2023 dropdown]
+  - CBSA Type (metro or micro) [under the 2023 dropdown]
+  - Metropolitan division [under the 2023 dropdown]
+  - Hospital service area (2019) [under other geographies]
+  - Hospital referral region (2019) [under other geographies]
+- All other settings are kept default (weight variable is population, ignore
+  census blocks of value 0 for weighting).
+- Default filename output from GeoCorr is geocorr2022_2514705059. The timestamp
+  appears to be YY HH MM XXXX where XXXX is a random job ID number.
+- You might run into some non-UTF8 characters in the data (a few PR and NM and
+  CO counties). You can use `iconv -f utf-8 -t utf-8 -c input.csv > output.csv`
+  to skip those characters.
 """
 
 from pathlib import Path
 
 import polars as pl
 
+INPUT_FILE_PATH = Path("tests/data/full/geomap/")
+INPUT_FILE_NAME = "geocorr2022_2514705059_clean.csv"
 OUTPUT_FILE_PATH = Path("tests/data/full/geomap/")
 # Change this to the name of the file you want to write.
 OUTPUT_FILE_NAME = "geomapper_crosswalk_20250709.parquet"
@@ -70,7 +88,7 @@ def convert_geocorr_to_parquet():
         # Population
         "pop20": "population",
     }
-    df = pl.read_csv(OUTPUT_FILE_PATH / "geocorr2022_2514705059_clean.csv", schema_overrides=schema_overrides)
+    df = pl.read_csv(INPUT_FILE_PATH / INPUT_FILE_NAME, schema_overrides=schema_overrides)
     state_codes = pl.read_csv(
         "https://raw.githubusercontent.com/cmu-delphi/covidcast-indicators/refs/heads/main/_delphi_utils_python/delphi_utils/data/2020/state_codes_table.csv",
         schema_overrides=schema_overrides,

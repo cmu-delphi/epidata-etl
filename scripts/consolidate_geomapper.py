@@ -1,18 +1,23 @@
 """Consolidate GeoMapper crosswalks to a single table.
 
-To match future GeoCorr implementation, we want to consolidate all GeoMapper
-crosswalks into a single table. This script does that.
-
 Usage: python scripts/consolidate_geomapper.py
+Requires: Polars.
+Input: CSVs from GeoMapper (pulled via network from GitHub).
+Output: two Parquet files with schema matching `convert_geocorr_parquet.py`.
+Constraints:
+- the `schema_overrides` need to match the column names in the CSV files
+- the `selected_cols` need to match schema (in order) in
+  `convert_geocorr_parquet.py`
+- the `selected_cols` need to match schema (in order) in
+  `dags/delphi_geomap/constants.py`
 
-Consolidates data files (both 2019 and 2020) from the old delphi_utils repo:
-https://github.com/cmu-delphi/covidcast-indicators/tree/main/_delphi_utils_python/delphi_utils/data
-
-Writes to `OUTPUT_FILE_PATH/geomapper_crosswalk_{year}.parquet`. Tries to match column
-names with GeoCorr 2022 output (see `convert_geocorr_parquet.py`).
-
-Ignores CHNG-FIPS (ChangeHealthcare data source doesn't update anymore and
-unclear if it ever will).
+Notes:
+- Consolidates data files (both 2019 and 2020) from the old delphi_utils repo:
+  https://github.com/cmu-delphi/covidcast-indicators/tree/main/_delphi_utils_python/delphi_utils/data
+- Writes to `OUTPUT_FILE_PATH/geomapper_crosswalk_{year}.parquet`. Tries to match column
+  names with GeoCorr 2022 output (see `convert_geocorr_parquet.py`).
+- Ignores CHNG-FIPS (ChangeHealthcare data source doesn't update anymore and
+  unclear if it ever will).
 """
 
 from pathlib import Path
@@ -20,12 +25,12 @@ from pathlib import Path
 import polars as pl
 
 # The old delphi_utils repo.
-DATA_FILE_PATH = "https://raw.githubusercontent.com/cmu-delphi/covidcast-indicators/refs/heads/main/_delphi_utils_python/delphi_utils/data/"
+INPUT_FILE_PATH = "https://raw.githubusercontent.com/cmu-delphi/covidcast-indicators/refs/heads/main/_delphi_utils_python/delphi_utils/data/"
 OUTPUT_FILE_PATH = Path("tests/data/full/geomap/")
 
 
 def consolidate_crosswalks(year: int):
-    geomapper_data_path = DATA_FILE_PATH + str(year) + "/"
+    geomapper_data_path = INPUT_FILE_PATH + str(year) + "/"
     output_path = OUTPUT_FILE_PATH / f"geomapper_crosswalk_{year}0101.parquet"
     schema_overrides = {
         "fips": pl.String(),
