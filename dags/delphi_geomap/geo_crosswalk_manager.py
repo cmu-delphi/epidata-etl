@@ -1,40 +1,35 @@
 """Geocrosswalk Manager DAG.
 
-This DAG's main goal is to load crosswalk data into the database. It also
-manages the versioning of the crosswalk data.
+This DAG's main goal is to load crosswalk data into the database.
 
-It is designed with the following workflow in mind:
+Notes on running the DAG:
 - All runs should be triggered manually.
 - On initial run, the DAG will load all crosswalk files from an S3 bucket into
   the database and backdate them to the date in the file name. This initial run
-  requires the "backdate_crosswalk_versions" Variable to be set to True.
+  requires the BACKDATE_CROSSWALK_VERSIONS = True in the DAG (see below).
 - On subsequent runs the DAG will only load new crosswalk files.
 - The crosswalk files are expected to be in the format
   "geo_crosswalk_YYYYMMDDvN.parquet" where YYYYMMDD is the date of the crosswalk
   and N is a version number.
-- These crosswalk files will be updated once a year or so. A statistical developer
-  will need to manually produce the new crosswalk file and place it into S3.
-- An additional set of utilities will provide simple access to this crosswalk
-  data.
 - We strongly suggest that every indicator DAG pin the crosswalk version ID and
   migrate it mindfully and intentionally.
-- See `include/sql/geo_crosswalk_manager/` for the SQL files that are used to
-  manage the crosswalk data and the schema of the tables.
+- The existing crosswalk files are assumed to be in `tests/data/full/geomap`.
+  Ask a team member if you need the files. They can be loaded into Minio S3 with
+  `just load-minio-test-data`.
+- The schema of the crosswalk files is expected to match exactly. If the schema
+  needs to be updated (likely if we add new geo codes, which will add new
+  columns), a manual intervention will be required to adjust the tables. Likely
+  a statistical developer will need to run a bunch of analysis beforehand.
 
-We assume that each crosswalk file appearing in S3 will have been pulled from an
-outside source manually by someone familiar with GIS data and then processed
-(validated, normalized, etc.) before uploading to S3. For the current crosswalk
-files, the preprocessing was done with scripts/consolidate_geomapper.py and
-scripts/convert_geocorr_parquet.py. In practice, these files should only be
-updated about once every few years. The resulting files should be found in
-`tests/data/full/geomap`. To make them available to this DAG, run `just
-load-minio-test-data`.
-
-The data processed is lightweight: each crosswalk file is ~84k rows and ~12MB as
-a CSV file.
-
-If you're debugging and want to compare with the load tables, comment out the
-`DROP TABLE` command in `insert_data_into_crosswalk_tables_task`.
+Notes on crosswalk data:
+- These crosswalk files will be updated once a year or so. A statistical developer
+  will need to manually produce the new crosswalk file and place it into S3. Two
+  scripts are provided in script/, that generated the initial crosswalk files. See
+  the documentation in those scripts for more details.
+- We assume that each crosswalk file appearing in S3 will have been pulled from an
+  outside source manually by someone familiar with GIS data and then processed
+  (validated, normalized, etc.) before uploading to S3.
+- Each crosswalk file is ~84k rows, ~16 columns, and ~12MB as a CSV file.
 """
 
 import os
@@ -101,15 +96,6 @@ def geo_crosswalk_dag():
         },
         conn_id=PG_CONN_ID,
     )
-
-    # TODO: This is a sketch of how to handle schema migration: use a trigger to
-    # check for new columns in the crosswalk_data table and run a migration
-    # script, if there are.
-    # check_for_new_columns = SQLExecuteQueryOperator(
-    #     task_id="check_for_new_columns",
-    #     sql="geo_crosswalk_manager_check_for_new_columns.sql",
-    #     params={"schema_name": params["db_schema_name"]},
-    # )
 
     # Get the new crosswalk files.
     s3_paths_to_process = get_new_crosswalk_files_task(

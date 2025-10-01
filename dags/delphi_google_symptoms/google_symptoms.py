@@ -13,6 +13,7 @@ from airflow.providers.standard.operators.python import BranchPythonOperator
 from airflow.providers.standard.sensors.python import PythonSensor
 from dotenv import load_dotenv
 
+from dags.common.operators.acq_operator import AcquisitionOperator
 from dags.common.operators.bigquery_to_s3_operator import BigQueryToS3Operator
 from dags.common.operators.geomap_operator import GeomapOperator
 from dags.common.utils.data_loading import read_csv_gz_to_list_iterator
@@ -233,6 +234,11 @@ def google_symptoms():
     finish_normalize_tasks = synchronize()
     chain(normalize_tasks, finish_normalize_tasks)
 
+    # the final step that loads data into the API; all signal processing Tasks should ultimately chain to this:
+    acquisition_task = AcquisitionOperator(
+        postgres_conn_id=PG_CONN_ID, ssh_conn_id="acquisition_ssh_default", cronicle_conn_id="cronicle_default"
+    )
+
     # Transformations.
     ds_nodash_str = "{{ ds_nodash }}"
     for to_code, from_code in GEO_AGG_LEVELS.items():
@@ -293,7 +299,7 @@ def google_symptoms():
                 },
             )
 
-            (finish_normalize_tasks >> geomap_task >> calculate_seven_day_avg)
+            (finish_normalize_tasks >> geomap_task >> calculate_seven_day_avg >> acquisition_task)
 
 
 google_symptoms()
