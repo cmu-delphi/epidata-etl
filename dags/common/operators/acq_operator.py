@@ -1,0 +1,255 @@
+# TODO: try some 'weekly' source/signal(s), write automated tests, maybe do some detailed error handling
+
+from math import ceil
+import os
+import secrets
+import time
+
+from airflow.models import BaseOperator
+from airflow.providers.http.hooks.http import HttpHook
+from airflow.providers.postgres.hooks.postgres import PostgresHook
+from airflow.providers.ssh.hooks.ssh import SSHHook
+
+from epiweeks import Week
+from scp import SCPClient
+import structlog
+
+
+DEBUG = True
+nonce_len = 7
+
+
+class AcquisitionOperator(BaseOperator):
+    """
+    expects tables have already been created with a few conventions:
+      - tables are in a schema named f"{DAG_ID}", which matches the covidcast notion of "source"
+      - tables are named in a pattern matching f"{signal}__{geo_type}__{issue}", using the covidcast notion of those three terms, seperated by double underscores
+        - "issue" is equal to (and taken from) the DAG run's f"{ds_nodash}"  value
+        - no other tables' names should follow the pattern of 3 strings delimited w/ "__", unless they are intended to be processed by this Operator
+      - tables should have 3 columns for "date" (datetime/timestamp), "geo_value" (string, covidcast notion), and the payload "val" (float)
+    """
+
+    def __init__(self, postgres_conn_id, ssh_conn_id, cronicle_conn_id, *args, time_type="day", **kwargs):
+        self.postgres_conn_id = postgres_conn_id
+        self.ssh_conn_id = ssh_conn_id
+        # ssh Connection should be of `ssh` type with (optional) extra field "acq_dir_prefix" for path to recieve CSV files
+        self.cronicle_conn_id = cronicle_conn_id
+        # cronicle Connection should be of `http` type with extra fields "acq_event_id" (~11 char alpha string specifying cronicle event) and "api_key"
+
+        self.time_type = time_type
+
+        if "task_id" not in kwargs:
+            kwargs["task_id"] = "AcquisitionTask"
+
+        self.logger = structlog.get_logger("acquisitionOperator")
+
+        super().__init__(*args, **kwargs)
+
+    def execute(self, **kwargs):
+        ## create CSV files from data produced before this Task, transfer them to an "acquisition" machine, then start an acquisition job via Cronicle
+        ##########
+        # final full structure should look like this (w/ multiple CSV files) :
+        #   ( "./acquisition_operator__scheduled_2025-09-01T12:00:00/issue_{issue:YYYYMMDD}/{source}/" +
+        #     "{time_value:YYYYMMDD}_{geo_type}_{signal}.csv" )
+        # filenames for weekly data should look like: "weekly_{time_value:YYYYWW}_{geo_type}_{signal}.csv"
+        # TODO: should we put these in some specific scratch directory location, or is the local CWD ok?
+
+        # get run parameters:
+        context = kwargs["context"]
+        source = context["task_instance"].dag_id
+        run_id = context["run_id"]
+        issue_date = context["ds_nodash"]
+        # generate unique identifier for this run, a string of `nonce_len` hexidecimal chars:
+        nonce = secrets.token_hex(ceil(nonce_len / 2))[:nonce_len]
+
+        # create local directories:
+        base_dir = f"acquisition_operator__{source}__{run_id}__{nonce}"
+        csv_dir = f"{base_dir}/issue_{issue_date}/{source}"
+        os.mkdir(base_dir)  # seperate call because it should fail if dir already exists
+        os.makedirs(csv_dir)  # recursively creates ultimate CSV location directory
+        self.logger.info("Local CSV directory created", csv_dir=csv_dir)
+
+        self._create_local_csv_files(source, issue_date, csv_dir, nonce)
+
+        dest_dir = self._send_csv_files(base_dir)
+
+        self._trigger_cronicle_job(dest_dir)
+
+        self.logger.info("Acquisition Task complete")
+
+    def _create_local_csv_files(self, source, issue_date, csv_dir, nonce):
+        ## create local CSV files from DB contents
+
+        cursor = PostgresHook(self.postgres_conn_id).get_conn().cursor()
+        load_table = f"{source}.epidata_load_{issue_date}_{nonce}"
+
+        # Create long table for this schema
+        # TODO: consider changing `time_value` to INTEGER type
+        create_epidata_table = f"""
+            DROP TABLE IF EXISTS {load_table};
+            CREATE TABLE {load_table} (
+                time_value VARCHAR NOT NULL,
+                geo_type VARCHAR NOT NULL,
+                geo_value VARCHAR NOT NULL,
+                signal VARCHAR NOT NULL,
+                value FLOAT
+            );
+        """
+        cursor.execute(create_epidata_table)
+        self.logger.info("Table created", table_name=load_table)
+
+        # Get all of the tables in this schema that need to be concatenated
+        tables_query = f"""
+            SELECT
+                table_name
+            FROM information_schema.tables
+            WHERE
+            table_schema='{source}'
+            AND table_name LIKE '%\\_\\_%\\_\\_{issue_date}';"""  # NOTE: underscores are escaped, otherwise they are used as single-char wildcards in sql LIKE
+        cursor.execute(tables_query)
+        tables = [table[0] for table in cursor.fetchall()]
+        self.logger.info("Processing signal*geotype tables...", num_tables=len(tables))
+
+        # Insert all of the tables into the long table
+        for table in tables:
+            signal, geo_type, _ = table.split("__")  # NOTE: empty var is redundant, same as `issue_date`
+            insert_table = f"""
+                INSERT INTO {load_table}
+                SELECT
+                    REPLACE(CAST(date AS VARCHAR), '-', '') as time_value,
+                    '{geo_type}' as geo_type,
+                    geo_value,
+                    '{signal}' as signal,
+                    val
+                FROM {source}.{table}"""
+            cursor.execute(insert_table)
+        cursor.connection.commit()
+        self.logger.info("Individual signal*geotype tables combined")
+
+        cursor.execute(f"SELECT DISTINCT time_value FROM {load_table}")
+        time_values = [time[0] for time in cursor.fetchall()]
+        cursor.execute(f"SELECT DISTINCT signal FROM {load_table}")
+        signals = [signal[0] for signal in cursor.fetchall()]
+        cursor.execute(f"SELECT DISTINCT geo_type FROM {load_table}")
+        geo_types = [geo_type[0] for geo_type in cursor.fetchall()]
+        self.logger.info(
+            "Creating output CSV files...", time_vals=len(time_values), signals=len(signals), geo_types=len(geo_types)
+        )
+
+        filecount = 0
+        for signal in signals:
+            for geo_type in geo_types:
+                for time_value in time_values:
+                    # produce CSV format as expected by delphi-epidata's "covidcast" acquisition process
+                    query = f"""
+                        COPY
+                        (SELECT
+                            geo_value AS geo_id,
+                            value AS val,
+                            NULL AS se,
+                            NULL AS sample_size
+                        FROM {load_table}
+                        WHERE
+                        signal = '{signal}'
+                        AND geo_type = '{geo_type}'
+                        AND time_value = '{time_value}')
+                        TO STDOUT WITH CSV HEADER;"""
+
+                    if self.time_type == "week":
+                        # replace YYYYMMDD `time_value` with YYYYWW, and prepend "weekly_" to the CSV file name
+                        # NOTE: this assumes only one day/date "`time_value`" from within a particular epiweek exists (per geo & signal)
+                        #       or some data points can be lost, but that assumption is inherent in "week"-type signals.
+                        # TODO: pretty sure this next line wont work, as the argument is of the wrong type
+                        time_value = f"weekly_{Week.fromdate(time_value)}"
+                        # TODO: this may not the best place to do this conversion,
+                        #       an alternative is during the `load_table` population
+                        #       but that happens in SQL and itll be harder to use the epiweeks library there.
+                        #       its also kinda hacky to replace the `time_value` variable, but itll work.
+                    with open(f"{csv_dir}/{time_value}_{geo_type}_{signal}.csv", "w") as csv_file:
+                        cursor.copy_expert(query, csv_file)
+                    # TODO: maybe skip (or delete after the fact) any empty files?
+                    filecount += 1
+        self.logger.info("CSV files created", num_files=filecount)
+        # TODO: delete load_table?  close cursor/connection?
+
+    def _send_csv_files(self, base_dir):
+        ## scp full directory structure to prod server:
+
+        # TODO: maybe .tgz the dir first?  will have to decompress later. SSHHook uses compression by default: https://github.com/apache/airflow/blob/providers-ssh/4.1.3/providers/ssh/src/airflow/providers/ssh/hooks/ssh.py#L141
+        ssh_hook = SSHHook(ssh_conn_id=self.ssh_conn_id)
+        paramiko_client = ssh_hook.get_conn()
+        scp_client = SCPClient(paramiko_client.get_transport())
+        ssh_extra = ssh_hook.get_connection(ssh_hook.ssh_conn_id).extra_dejson
+        if ssh_extra and "acq_dir_prefix" in ssh_extra and ssh_extra["acq_dir_prefix"]:
+            pfx = ssh_extra["acq_dir_prefix"]
+            if pfx[-1] != "/":
+                pfx = pfx + "/"
+            dest_dir = pfx + base_dir
+        else:
+            dest_dir = f"~{paramiko_client.username}/" + base_dir
+
+        self.logger.info("Transferring CSV files...", remote_host=ssh_hook.remote_host, remote_dir=dest_dir)
+
+        if DEBUG:
+            import subprocess
+
+            # a ~reasonable approximation of the total bytes we are about to send
+            shell_cmd = subprocess.run(
+                f'du -sk "{base_dir}"', shell=True, check=True, capture_output=True, encoding="utf-8"
+            )
+            total_kibytes = int(shell_cmd.stdout.split("\t")[0])
+
+        start_time = time.time()
+        scp_client.put(base_dir, dest_dir, recursive=True)
+        elapsed_s = time.time() - start_time
+
+        if DEBUG:
+            # "net" kibibytes per second (as opposed to "gross") because the transfer is (or should be) over a compressed channel
+            self.logger.info(
+                "SCP throughput metrics",
+                total_bytes=1024 * total_kibytes,
+                elapsed_s=elapsed_s,
+                net_kibps=total_kibytes / elapsed_s,
+            )
+
+        paramiko_client.close()
+        self.logger.info("CSV files transferred", elapsed_s=elapsed_s)
+        # TODO: delete files?  i presume the working directory is erased when a worker exits, but that should probably be verified.
+
+        return dest_dir
+
+    def _trigger_cronicle_job(self, dest_dir):
+        ## trigger Cronicle Acquisition job w/ arg/ref to new directory:
+
+        # see: https://github.com/jhuckaby/Cronicle/blob/master/docs/APIReference.md#run_event
+        cronicle_hook = HttpHook(http_conn_id=self.cronicle_conn_id)
+        croni_conn = cronicle_hook.get_connection(cronicle_hook.http_conn_id)
+        croni_extra = croni_conn.extra_dejson
+        # got `acq_event_id` from: https://cronicle-prod-01.delphi.cmu.edu/#Schedule?sub=edit_event&id=emfljblgrit
+        # got `api_key` from: https://cronicle-prod-01.delphi.cmu.edu/#Admin?sub=edit_api_key&id=kmfls0392jk
+        resp = cronicle_hook.run(
+            "api/app/run_event/v1",
+            json={
+                "id": croni_extra["acq_event_id"],
+                "api_key": croni_extra["api_key"],
+                "params": {"acq_path": dest_dir},
+            },
+        )
+        resp_json = resp.json()
+        self.logger.info(
+            "Cronicle run_event request complete",
+            status_code=resp.status_code,
+            url=resp.url,
+            dest_dir=dest_dir,
+            acq_event_id=croni_extra["acq_event_id"],
+            resp=resp_json,
+        )
+        if resp_json and "code" in resp_json and resp_json["code"] == 0:
+            self.logger.info(
+                "Cronicle trigger success",
+                croni_job_uri=f"https://{croni_conn.host}/#JobDetails?id={resp_json['ids'][0]}",
+            )
+        else:
+            self.logger.error("Cronicle trigger failure?!?!")
+        cronicle_hook.check_response(resp)
+        # TODO: edit script on Cronicle to properly use directory/path argument.

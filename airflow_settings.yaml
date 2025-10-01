@@ -1,9 +1,5 @@
 # This file allows you to configure Airflow Connections, Pools, and Variables in a single place for local development only.
-# NOTE: json dicts can be added to the conn_extra field as yaml key value pairs. See the example below.
-
 # For more information, refer to our docs: https://www.astronomer.io/docs/astro/cli/develop-project#configure-airflow_settingsyaml-local-development-only
-# For questions, reach out to: https://support.astronomer.io
-# For issues create an issue ticket here: https://github.com/astronomer/astro-cli/issues
 
 airflow:
   connections:
@@ -37,7 +33,20 @@ airflow:
       conn_type: gcpbigquery
       conn_extra: >
         {
-          "extra__google_cloud_platform__keyfile_dict": "cred_json_here"
+          "extra__google_cloud_platform__keyfile_dict": {
+            "auth_provider_x509_cert_url": "https://www.googleapis.com/oauth2/v1/certs",
+            "auth_uri": "https://accounts.google.com/o/oauth2/auth",
+            "token_uri": "https://oauth2.googleapis.com/token",
+            "type": "service_account",
+
+            "project_id": "REPLACE_THIS_FILLER_TEXT",
+            "client_email": "REPLACE_THIS_FILLER_TEXT@REPLACE_THIS_FILLER_TEXT.iam.gserviceaccount.com",
+            "client_x509_cert_url": "https://www.googleapis.com/robot/v1/metadata/x509/REPLACE_THIS_FILLER_TEXT%40REPLACE_THIS_FILLER_TEXT.iam.gserviceaccount.com",
+            "client_id": "REPLACE_THIS_FILLER_TEXT",
+            "private_key_id": "REPLACE_THIS_FILLER_TEXT",
+            "private_key": "-----BEGIN PRIVATE KEY-----\nREPLACE_THIS_FILLER_TEXT\n-----END PRIVATE KEY-----\n"
+
+          }
         }
     - conn_id: census_conn_id
       conn_type: http
@@ -48,7 +57,21 @@ airflow:
         }
     - conn_id: census_default
       conn_type: generic
-  pools:
-    - pool_name:
-      pool_slot:
-      pool_description:
+    - conn_id: cronicle_default
+      conn_type: http
+      conn_schema: https
+      conn_host: cronicle-prod-01.delphi.cmu.edu
+      conn_extra:
+        acq_event_id: emfljblgrit
+        api_key: REPLACE_THIS_FILLER_TEXT
+    - conn_id: acquisition_ssh_default
+      conn_type: ssh
+      conn_host: app-mono-dev-01.delphi.cmu.edu
+      conn_login: astro_acq
+      conn_extra:
+        XXhost_key: ''
+        acq_dir_prefix: '/home/astro_acq/acquisition_files'
+        private_key: |
+          -----BEGIN PRIVATE KEY-----
+          REPLACE_THIS_FILLER_TEXT
+          -----END PRIVATE KEY-----

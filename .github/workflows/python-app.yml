@@ -43,10 +43,10 @@ jobs:
           uv pip install -e ".[dev]"
       - name: Lint
         run: |
-          uv run ruff format --check
-      - name: Parse DAGs to quickly check for errors
-        run: |
-          astro dev parse
+          uv run ruff format --diff
       - name: Test with pytest
         run: |
           uv run pytest tests/common --cov=dags --cov-config=pyproject.toml
+      - name: Parse DAGs to quickly check for errors
+        run: |
+          astro dev parse

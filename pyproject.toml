@@ -55,8 +55,6 @@ omit = [
     "tests/*",
     "test/*",
     "*/_template/*",
-    # TODO remove export_operator.py depricate
-    "export_operator.py",
     # dags need to be tested with integrations
     "dags/delphi_*/*.py",
     # ignore our test dags folder
