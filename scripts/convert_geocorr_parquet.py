@@ -101,7 +101,7 @@ def convert_geocorr_to_parquet():
         schema_overrides=schema_overrides,
     )
     df = (
-        df.with_columns(state=pl.col("stab").str.to_lowercase())
+        df.with_columns(state=pl.col("state").str.to_lowercase())
         .rename(rename_map)
         .filter(pl.col("population").is_not_null())
         .filter(pl.col("cbsatype20").eq(pl.lit("Metro")))  # filtering out micro cbsa type while using msa only
