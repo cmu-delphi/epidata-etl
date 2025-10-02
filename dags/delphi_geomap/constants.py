@@ -17,16 +17,16 @@ class GeoCrosswalkConstants:
     def __post_init__(self):
         # Should match include/sql/geo_crosswalk_manager/geo_crosswalk_manager_init.sql
         # for the schema of the crosswalk_raw table.
+        # NOTE: the order of the column needs to match the crosswalk parquet file
         self.RAW_LOAD_SCHEMA_DB = {
             # Geographic identifiers
             "county": "text",
             "zip": "text",
-            "state_abbr": "text",
+            "state": "text",
             "state_name": "text",
             "state_num": "text",
             # Metropolitan areas
-            "cbsa": "text",
-            "cbsa_type": "text",
+            "msa": "text",
             # Health regions
             "hrr": "text",
             "hsa": "text",
@@ -36,7 +36,7 @@ class GeoCrosswalkConstants:
             # Additional info
             "county_name": "text",
             "zip_name": "text",
-            "cbsa_name": "text",
+            "msa_name": "text",
             "hsa_name": "text",
             "hrr_name": "text",
             # Population

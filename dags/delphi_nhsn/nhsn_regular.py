@@ -12,12 +12,12 @@ from datetime import timedelta
 
 import pendulum
 from airflow.decorators import dag, task, task_group
-from airflow.providers.amazon.aws.transfers.sql_to_s3 import SqlToS3Operator
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from airflow.providers.postgres.hooks.postgres import PostgresHook
 from airflow.providers.standard.operators.python import BranchPythonOperator
 from airflow.providers.standard.sensors.python import PythonSensor
 from airflow.utils.context import Context
+from dags.common.operators.acq_operator import AcquisitionOperator
 from dags.common.operators.geomap_operator import GeomapOperator
 from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.operators.socrata_s3_operator import SocrataToS3Operator
@@ -37,11 +37,12 @@ PG_CONN_ID = "postgres_default"
 AWS_CONN_ID = "aws_default"
 
 # unique-ish per dag (some may share constants)
-DAG_ID = "nhsn_regular"
+SOURCE = "nhsn"
+DAG_ID = f"{SOURCE}_regular"
 DATASET = "mpgq-jmmr"
 DAG_CONSTANTS = NHSNConstants()
 S3_KEY = f"{DAG_ID}/nhsn_{{{{ ds_nodash }}}}.csv.gz"
-DEFAULT_GEOS = "state_abbr,hhs,nation"
+DEFAULT_GEOS = "state,hhs,nation"
 GEOS = os.getenv("NHSN_REGULAR_GEOS", DEFAULT_GEOS)
 
 
@@ -71,8 +72,8 @@ def nhsn_regular():
         conn_id=PG_CONN_ID,
         sql="create_and_overwrite_tables.sql",
         params={
-            "source": DAG_ID,
-            "table_name": "load_table",
+            "source": SOURCE,
+            "table_name": f"{DAG_ID}_load_table",
             "columns": DAG_CONSTANTS.RAW_SOURCE_SCHEMA_DB,
         },
     )
@@ -110,7 +111,7 @@ def nhsn_regular():
         task_id="upload_s3_to_postgres",
         s3_key=S3_KEY,
         aws_conn_id=AWS_CONN_ID,
-        postgres_table_name=f"{DAG_ID}.load_table_" + "{{ ds_nodash }}",
+        postgres_table_name=f"{SOURCE}.{DAG_ID}_load_table_" + "{{ ds_nodash }}",
         postgres_conn_id=PG_CONN_ID,
         schema_types=DAG_CONSTANTS.RAW_SOURCE_SCHEMA_DB,
         s3_bucket=AWS_S3_BUCKET,
@@ -118,130 +119,114 @@ def nhsn_regular():
         trigger_rule="none_failed_min_one_success",
     )
 
-    # This is a list of tuples that helps us look through all the tables we need
-    # to union together to export. It's split into two parts, because state and
-    # nation both don't need fill_method (since we don't aggregate them), but
-    # hhs does support two fill_methods.
-    signal_names_geo_types_fill_methods = [
-        (signal_name, geo_type, fill_method)
-        for signal_name in DAG_CONSTANTS.SIGNALS_RENAME_MAP_REGULAR.values()
-        for geo_type in ["state_abbr", "nation"]
-        for fill_method in [""]
-    ] + [
-        (signal_name, geo_type, fill_method)
-        for signal_name in DAG_CONSTANTS.SIGNALS_RENAME_MAP_REGULAR.values()
-        for geo_type in ["hhs"]
-        for fill_method in ["_fill_zero", "_fill_ave"]
-    ]
-    sql_to_s3_task_with_groupby = SqlToS3Operator(
-        task_id="nhsn_export_acquisition_data",
-        sql_conn_id=PG_CONN_ID,
-        query="epidata_export_regular.sql",
-        s3_bucket=AWS_S3_BUCKET,
-        s3_key=S3_KEY,
-        replace=True,
-        file_format="csv",
-        pd_kwargs={"index": False},
-        groupby_kwargs={"by": ["signal", "geo_type"]},
-        params={
-            "schema_name": DAG_ID,
-            "signal_names_and_geo_types": signal_names_geo_types_fill_methods,
-        },
-    )
-
     # Either get data from the API or from S3.
     db_init >> determine_pull_method >> [pull_socrata_to_s3, upload_s3_to_postgres, check_nhsn_regular_updates]
     check_nhsn_regular_updates >> pull_socrata_to_s3 >> upload_s3_to_postgres
+
+    # the final step that loads data into the API; all signal processing Tasks should ultimately chain to this:
+    acquisition_task = AcquisitionOperator(
+        postgres_conn_id=PG_CONN_ID, ssh_conn_id="acquisition_ssh_default", cronicle_conn_id="cronicle_default"
+    )
 
     # Create signal processing tasks for each signal
     for raw_data_column_name, signal_name in DAG_CONSTANTS.SIGNALS_RENAME_MAP_REGULAR.items():
         signal_task_group = process_signal_task_group(
             raw_data_column_name=raw_data_column_name,
-            signal_name=signal_name,
-            db_schema_name=DAG_ID,
+            source_table_prefix=f"{DAG_ID}_load_table",
+            table_prefix=signal_name,
+            db_schema_name=SOURCE,
             db_conn_id=PG_CONN_ID,
         )
         # Once we have the data in the database, we can ingest it into the geo tables.
-        upload_s3_to_postgres >> signal_task_group >> sql_to_s3_task_with_groupby
+        upload_s3_to_postgres >> signal_task_group >> acquisition_task
 
 
 @task_group
-def process_signal_task_group(raw_data_column_name: str, signal_name: str, db_schema_name: str, db_conn_id: str):
+def process_signal_task_group(
+    raw_data_column_name: str, source_table_prefix: str, table_prefix: str, db_schema_name: str, db_conn_id: str
+):
     # Insert ds_nodash into f-strings, to avoid them dropping the curly braces.
     ds_nodash_str = "{{ ds_nodash }}"
     # Take the specific signal from the load table and produce a normalized signal table.
-    normalize_data_task = normalize_signal_data(raw_data_column_name, signal_name, db_schema_name, db_conn_id)
+    normalize_data_task = normalize_signal_data(
+        raw_data_column_name, source_table_prefix, table_prefix, db_schema_name, db_conn_id
+    )
 
     # The lowest resolution of the data is state, so we just need to filter the
     # normalized data to get it.
+    state_export_table_prefix = f"{table_prefix}__state"
     map_state = SQLExecuteQueryOperator(
-        task_id=f"{signal_name}_state_abbr",
+        task_id=f"{table_prefix}_state",
         conn_id=db_conn_id,
         sql=f"""
-            DROP TABLE IF EXISTS {db_schema_name}.{signal_name}_state_abbr_{ds_nodash_str};
-            CREATE TABLE {db_schema_name}.{signal_name}_state_abbr_{ds_nodash_str} AS
+            DROP TABLE IF EXISTS {db_schema_name}.{state_export_table_prefix}__{ds_nodash_str};
+            CREATE TABLE {db_schema_name}.{state_export_table_prefix}__{ds_nodash_str} AS
             SELECT
-                geo_id,
+                geo_value,
                 time_value,
                 val
-            FROM {db_schema_name}.{signal_name}_{ds_nodash_str}
-            WHERE lower(geo_id) != 'usa' AND lower(geo_id) NOT LIKE '%region%'
-            ORDER BY geo_id, time_value DESC;
+            FROM {db_schema_name}.{table_prefix}_{ds_nodash_str}
+            WHERE lower(geo_value) != 'usa' AND lower(geo_value) NOT LIKE '%region%'
+            ORDER BY geo_value, time_value DESC;
         """,
     )
     # National resolution is already reported, so we just need to filter the normalized data to get it.
+    nation_export_table_name = f"{table_prefix}__nation__{ds_nodash_str}"
+
     map_nation = SQLExecuteQueryOperator(
-        task_id=f"{signal_name}_nation",
+        task_id=f"{table_prefix}_nation",
         conn_id=db_conn_id,
         sql=f"""
-            DROP TABLE IF EXISTS {db_schema_name}.{signal_name}_nation_{ds_nodash_str};
-            CREATE TABLE {db_schema_name}.{signal_name}_nation_{ds_nodash_str} AS
+            DROP TABLE IF EXISTS {db_schema_name}.{nation_export_table_name};
+            CREATE TABLE {db_schema_name}.{nation_export_table_name} AS
             SELECT
-                geo_id,
+                geo_value,
                 time_value,
                 val
-            FROM {db_schema_name}.{signal_name}_{ds_nodash_str}
-            WHERE lower(geo_id) = 'usa'
-            ORDER BY geo_id, time_value DESC;
+            FROM {db_schema_name}.{table_prefix}_{ds_nodash_str}
+            WHERE lower(geo_value) = 'usa'
+            ORDER BY geo_value, time_value DESC;
         """,
     )
 
     across_geos = [map_state, map_nation]
     for geo in GEOS.split(","):
         # Nation and state are already handled above.
-        if geo in ["nation", "state_abbr"]:
+        if geo in ["nation", "state"]:
             continue
         # Aggregate from state to the other supported geographies, with both
         # fill zero and fill average.
         geo_chunk_fill_zero = GeomapOperator(
-            task_id=f"{signal_name}_{geo}_fill_zero",
+            task_id=f"{table_prefix}_{geo}_fill_zero",
             conn_id=PG_CONN_ID,
             rate_like=False,
             missing_fill_ave=False,
-            from_table_name=f"{DAG_ID}.{signal_name}_state_abbr",
-            to_table_name=f"{DAG_ID}.{signal_name}_{geo}_fill_zero",
-            from_code="state_abbr",
+            source=SOURCE,
+            from_table_name=f"{state_export_table_prefix}",
+            to_table_name=f"{table_prefix}_fz__{geo}",
+            from_code="state",
             to_code=geo,
             data_col="val",
             group_by_cols=["time_value"],
             crosswalk_version_id=DAG_CONSTANTS.CROSSWALK_VERSION,
-            from_geo_col="geo_id",
-            to_geo_col="geo_id",
+            from_geo_col="geo_value",
+            to_geo_col="geo_value",
         )
         geo_chunk_fill_ave = GeomapOperator(
-            task_id=f"{signal_name}_{geo}_fill_ave",
+            task_id=f"{table_prefix}_{geo}_fill_ave",
             conn_id=PG_CONN_ID,
             rate_like=False,
             missing_fill_ave=True,
-            from_table_name=f"{DAG_ID}.{signal_name}_state_abbr",
-            to_table_name=f"{DAG_ID}.{signal_name}_{geo}_fill_ave",
-            from_code="state_abbr",
+            source=SOURCE,
+            from_table_name=f"{state_export_table_prefix}",
+            to_table_name=f"{table_prefix}_fa__{geo}",
+            from_code="state",
             to_code=geo,
             data_col="val",
             group_by_cols=["time_value"],
             crosswalk_version_id=DAG_CONSTANTS.CROSSWALK_VERSION,
-            from_geo_col="geo_id",
-            to_geo_col="geo_id",
+            from_geo_col="geo_value",
+            to_geo_col="geo_value",
         )
         # Need to make sure the state table is created before we can use it for mapping.
         map_state >> geo_chunk_fill_zero
@@ -254,23 +239,28 @@ def process_signal_task_group(raw_data_column_name: str, signal_name: str, db_sc
 
 @task
 def normalize_signal_data(
-    raw_data_column_name: str, signal_name: str, db_schema_name: str, db_conn_id: str, **context: Context
+    raw_data_column_name: str,
+    source_table_prefix: str,
+    table_prefix: str,
+    db_schema_name: str,
+    db_conn_id: str,
+    **context: Context,
 ):
     """Convert from load table to normalized signal table in the database."""
     # Swap these if you want to recreate the table.
-    drop_sql = f"""DROP TABLE IF EXISTS {db_schema_name}.{signal_name};"""
+    drop_sql = f"""DROP TABLE IF EXISTS {db_schema_name}.{table_prefix};"""
     # drop_sql = ""
     ds_nodash = context["ds_nodash"]
-    create_normalized_sql = f"""CREATE TABLE IF NOT EXISTS {db_schema_name}.{signal_name}_{ds_nodash} (
-        geo_id text,
+    create_normalized_sql = f"""CREATE TABLE IF NOT EXISTS {db_schema_name}.{table_prefix}_{ds_nodash} (
+        geo_value text,
         time_value timestamp,
         val float
     );"""
-    insert_normalized_sql = f"""INSERT INTO {db_schema_name}.{signal_name}_{ds_nodash} (geo_id, time_value, val)
-        SELECT lower(jurisdiction) as geo_id,
+    insert_normalized_sql = f"""INSERT INTO {db_schema_name}.{table_prefix}_{ds_nodash} (geo_value, time_value, val)
+        SELECT lower(jurisdiction) as geo_value,
             weekendingdate as time_value,
             {raw_data_column_name} as val
-        FROM {db_schema_name}.load_table_{ds_nodash};
+        FROM {db_schema_name}.{source_table_prefix}_{ds_nodash};
     """
 
     pg_hook = PostgresHook(postgres_conn_id=db_conn_id)

@@ -20,12 +20,12 @@ def county_state_crosswalk(pg_hook_delphi):
         {
             "version_id": [20231229] * 7,
             "county": ["0101", "0102", "0201", "0202", "0301", "0401", "0402"],
-            "state_abbr": ["al", "al", "ca", "ca", "nd", "me", "me"],
+            "state": ["al", "al", "ca", "ca", "nd", "me", "me"],
             "population": [10, 11, 20, 21, 30, 40, 41],
         },
         strict=False,
     )
-    crosswalk_schema = {"version_id": "int4", "county": "varchar(4)", "state_abbr": "varchar(2)", "population": "int8"}
+    crosswalk_schema = {"version_id": "int4", "county": "varchar(4)", "state": "varchar(2)", "population": "int8"}
     pg_hook_delphi.write_polars_df_to_postgres(
         crosswalk,
         "test_schema.county_state_crosswalk",
@@ -132,7 +132,7 @@ def test_many_one_no_missing(
             from_table_name="test_schema.many_to_one_dataset",
             to_table_name="test_schema.no_fill",
             from_code="county",
-            to_code="state_abbr",
+            to_code="state",
             data_col=col,
             group_by_cols=["time_value"],
             from_geo_col="geo_value",
@@ -154,7 +154,7 @@ def test_many_one_no_missing(
             from_table_name="test_schema.many_to_one_dataset",
             to_table_name="test_schema.ave_fill",
             from_code="county",
-            to_code="state_abbr",
+            to_code="state",
             data_col=col,
             group_by_cols=["time_value"],
             from_geo_col="geo_value",
@@ -346,7 +346,7 @@ def test_many_one_missing_data(
             from_table_name="test_schema.many_to_one_nan_dataset",
             to_table_name="test_schema.all_output",
             from_code="county",
-            to_code="state_abbr",
+            to_code="state",
             data_col=["a", "b", "c"],
             group_by_cols=["time_value"],
             from_geo_col="geo_value",
@@ -365,7 +365,7 @@ def test_many_one_missing_data(
             from_table_name="test_schema.many_to_one_nan_dataset",
             to_table_name=f"test_schema.{col}_output",
             from_code="county",
-            to_code="state_abbr",
+            to_code="state",
             data_col=col,
             group_by_cols=["time_value"],
             from_geo_col="geo_value",

@@ -1,5 +1,6 @@
 """indicator pipeline for nssp"""
 
+import copy
 import os
 from datetime import datetime, timedelta
 
@@ -9,11 +10,12 @@ from airflow.providers.standard.operators.python import BranchPythonOperator
 from airflow.providers.standard.sensors.python import PythonSensor
 from dotenv import load_dotenv
 
+from dags.common.operators.acq_operator import AcquisitionOperator
 from dags.common.operators.geomap_operator import GeomapOperator
 from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.operators.socrata_s3_operator import SocrataToS3Operator
 from dags.common.utils.helper_functions import check_updates_socrata, determine_pull_source
-from dags.delphi_nssp.utils.constants import ALL_SOCRATA_COLUMNS, SIGNALS_MAP
+from dags.delphi_nssp.utils.constants import ALL_SOCRATA_COLUMNS, DATE_COLUMN_NAME, SIGNALS_MAP
 
 load_dotenv()
 
@@ -30,8 +32,8 @@ AWS_CONN_ID = "aws_default"
 DAG_ID = "nssp"
 DATASET = "rdmq-nq56"
 S3_KEY = f"{DAG_ID}/pull_data_{'{{ ds_nodash }}'}"
-GEOS = ["nation", "state_abbr", "hhs", "hrr", "cbsa", "county", "zip"]
-CROSSWALK_VERSION = 20250709
+GEOS = ["nation", "state", "hhs", "hrr", "msa", "county"]
+CROSSWALK_VERSION = 20250922
 params = {
     "signals": {
         "percent_visits_combined": "pct_ed_visits_combined",
@@ -96,14 +98,14 @@ def nssp():
             geo_type VARCHAR(255),
             geo_value VARCHAR(255),
             fill_method VARCHAR(255),
-            week_end DATE,
+            time_value DATE,
             val DOUBLE PRECISION,
-            PRIMARY KEY (signal, geo_type, geo_value, fill_method, week_end)
+            PRIMARY KEY (signal, geo_type, geo_value, fill_method, time_value)
         );
         TRUNCATE TABLE {DAG_ID}.{LONG_TABLE_NAME}_{{{{ ds_nodash }}}};""",
     )
 
-    table_name_pulled = f"{DAG_ID}.pull_data"
+    table_name_pulled = "pull_data"
     determine_pull_method = BranchPythonOperator(
         task_id="determine_pull_method",
         python_callable=determine_pull_source,
@@ -128,7 +130,7 @@ def nssp():
         task_id=f"pull_{DAG_ID}_from_s3",
         s3_bucket=AWS_S3_BUCKET,
         s3_key=f"{S3_KEY}.csv.gz",
-        postgres_table_name=table_name_pulled + "_{{ ds_nodash }}",
+        postgres_table_name=f"{DAG_ID}.{table_name_pulled}" + "_{{ ds_nodash }}",
         schema_types=ALL_SOCRATA_COLUMNS,
         postgres_conn_id=PG_CONN_ID,
         aws_conn_id=AWS_CONN_ID,
@@ -139,18 +141,27 @@ def nssp():
     )
 
     # TODO: Standardize this across DAGs?
-    table_name_normalized = f"{DAG_ID}.pull_data_normalized"
+    table_name_normalized = "pull_data_normalized"
+    rename_mapping = copy.deepcopy(SIGNALS_MAP)
+    rename_mapping[DATE_COLUMN_NAME] = "time_value"
     normalize_nssp_table = SQLExecuteQueryOperator(
         task_id="normalize_nssp_table",
         conn_id=PG_CONN_ID,
         sql="normalize_nssp_table.sql",
         params={
+            "source": DAG_ID,
             "from_table_name": table_name_pulled,
             "to_table_name": table_name_normalized,
-            "signals_map": list(SIGNALS_MAP.items()),
+            "rename_column_mapping": list(rename_mapping.items()),
             "columns_to_check": list(SIGNALS_MAP.values()),
         },
     )
+
+    # the final step that loads data into the API; all signal processing Tasks should ultimately chain to this:
+    acquisition_task = AcquisitionOperator(
+        postgres_conn_id=PG_CONN_ID, ssh_conn_id="acquisition_ssh_default", cronicle_conn_id="cronicle_default"
+    )
+
     _geomapping_tasks = nssp_geomapping_tasks(PG_CONN_ID, table_name_normalized)
 
     (
@@ -160,6 +171,8 @@ def nssp():
         >> [pull_nssp_from_api, pull_nssp_from_s3, check_nssp_updates]
     )
     (check_nssp_updates >> pull_nssp_from_api >> pull_nssp_from_s3 >> normalize_nssp_table >> _geomapping_tasks)
+
+    _geomapping_tasks >> acquisition_task
 
 
 @task_group
@@ -180,17 +193,17 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str):
         map_nation_tasks = []
         extract_nation_tasks = []
         for signal in SIGNALS_MAP.values():
-            table_name = f"{DAG_ID}.{signal}_nation_source_{ds_nodash_str}"
+            table_name = f"{signal}__nation__{ds_nodash_str}"
             map_nation = SQLExecuteQueryOperator(
                 task_id=f"extract_{signal}_nation_table",
                 conn_id=db_conn_id,
                 sql=f"""
-                    DROP TABLE IF EXISTS {table_name};
-                    CREATE TABLE {table_name} AS
-                    SELECT week_end, 'us' as geo_value, {signal} as val
-                    FROM {table_name_normalized}_{ds_nodash_str} data_table
+                    DROP TABLE IF EXISTS {DAG_ID}.{table_name};
+                    CREATE TABLE {DAG_ID}.{table_name} AS
+                    SELECT time_value, 'us' as geo_value, {signal} as val
+                    FROM {DAG_ID}.{table_name_normalized}_{ds_nodash_str} data_table
                     WHERE data_table.geography = 'United States'
-                    ORDER BY geo_value, week_end DESC;
+                    ORDER BY geo_value, time_value DESC;
                 """,
             )
 
@@ -199,10 +212,10 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str):
                 conn_id=PG_CONN_ID,
                 sql=f"""
                     INSERT INTO {DAG_ID}.{LONG_TABLE_NAME}_{ds_nodash_str} (
-                        signal, geo_type, geo_value, fill_method, week_end, val
+                        signal, geo_type, geo_value, fill_method, time_value, val
                     )
-                    SELECT '{signal}' as signal, 'nation' as geo_type, geo_value, 'source' as fill_method, week_end, val
-                    FROM {table_name};
+                    SELECT '{signal}' as signal, 'nation' as geo_type, geo_value, 'source' as fill_method, time_value, val
+                    FROM {DAG_ID}.{table_name};
                 """,
             )
             map_nation >> move_to_single_table
@@ -213,17 +226,17 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str):
     def county_tasks():
         map_county_tasks = []
         for signal in SIGNALS_MAP.values():
-            table_name = f"{DAG_ID}.{signal}_county_source_{ds_nodash_str}"
+            table_name = f"{signal}__county__{ds_nodash_str}"
             map_county = SQLExecuteQueryOperator(
                 task_id=f"extract_{signal}_county_table",
                 conn_id=db_conn_id,
                 sql=f"""
-                    DROP TABLE IF EXISTS {table_name};
-                    CREATE TABLE {table_name} AS
-                    SELECT week_end, data_table.fips as geo_value, {signal} as val
-                    FROM {table_name_normalized}_{ds_nodash_str} data_table
+                    DROP TABLE IF EXISTS {DAG_ID}.{table_name};
+                    CREATE TABLE {DAG_ID}.{table_name} AS
+                    SELECT time_value, data_table.fips as geo_value, {signal} as val
+                    FROM {DAG_ID}.{table_name_normalized}_{ds_nodash_str} data_table
                     WHERE data_table.county != 'All' AND data_table.geography != 'United States'
-                    ORDER BY geo_value, week_end DESC;
+                    ORDER BY geo_value, time_value DESC;
                 """,
             )
             move_to_single_table = SQLExecuteQueryOperator(
@@ -231,10 +244,10 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str):
                 conn_id=PG_CONN_ID,
                 sql=f"""
                     INSERT INTO {DAG_ID}.{LONG_TABLE_NAME}_{ds_nodash_str} (
-                        signal, geo_type, geo_value, fill_method, week_end, val
+                        signal, geo_type, geo_value, fill_method, time_value, val
                     )
-                    SELECT '{signal}' as signal, 'county' as geo_type, geo_value, 'source' as fill_method, week_end, val
-                    FROM {table_name};
+                    SELECT '{signal}' as signal, 'county' as geo_type, geo_value, 'source' as fill_method, time_value, val
+                    FROM {DAG_ID}.{table_name};
                 """,
             )
             map_county >> move_to_single_table
@@ -265,17 +278,19 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str):
                 def extract_signals():
                     make_tables = []
                     for fill_type in ["zero", "ave"]:
+                        to_table_name = f"{signal}_f{fill_type[0]}__{geo_res}"
                         make_geo_table_fill = GeomapOperator(
                             task_id=f"extract_{geo_res}_{signal}_table_fill_{fill_type}",
                             conn_id=db_conn_id,
                             rate_like=True,
                             missing_fill_ave=fill_type == "ave",
+                            source=DAG_ID,
                             from_table_name=table_name_normalized,
-                            to_table_name=f"{DAG_ID}.{signal}_{geo_res}_fill_{fill_type}",
+                            to_table_name=to_table_name,
                             from_code=from_code,
                             to_code=geo_res,
                             data_col=signal,
-                            group_by_cols=["week_end"],
+                            group_by_cols=["time_value"],
                             filter_conditions=filter_condition,
                             from_geo_col=from_geo_col,
                             crosswalk_version_id=CROSSWALK_VERSION,
@@ -285,10 +300,10 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str):
                             conn_id=PG_CONN_ID,
                             sql=f"""
                                 INSERT INTO {DAG_ID}.{LONG_TABLE_NAME}_{ds_nodash_str} (
-                                    signal, geo_type, geo_value, fill_method, week_end, val
+                                    signal, geo_type, geo_value, fill_method, time_value, val
                                 )
-                                SELECT '{signal}' as signal, '{geo_res}' as geo_type, geo_value, '{fill_type}' as fill_method, week_end, val
-                                FROM {DAG_ID}.{signal}_{geo_res}_fill_{fill_type}__{ds_nodash_str};
+                                SELECT '{signal}' as signal, '{geo_res}' as geo_type, geo_value, '{fill_type}' as fill_method, time_value, val
+                                FROM {DAG_ID}.{to_table_name}__{ds_nodash_str};
                             """,
                         )
                         make_geo_table_fill >> move_to_single_table

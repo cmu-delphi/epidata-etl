@@ -9,7 +9,8 @@ class NHSNConstants:
 
     MAIN_DATASET_ID: str = "ua7e-t2fy"
     PRELIM_DATASET_ID: str = "mpgq-jmmr"
-    CROSSWALK_VERSION: int = 20250709
+    CROSSWALK_VERSION: int = 20250922
+
     NUMERIC_COLUMNS: list[str] = field(default_factory=list)
     SIGNALS_RENAME_MAP_REGULAR: dict[str, str] = field(default_factory=dict)
     SIGNALS_RENAME_MAP_PRELIM: dict[str, str] = field(default_factory=dict)

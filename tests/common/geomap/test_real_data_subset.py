@@ -197,13 +197,13 @@ def polars_geo_aggregate(
 
 
 @pytest.mark.parametrize("rate_like,missing_fill_ave,from_code,to_code,from_code_col,to_code_col", [
-    (False, False, "county", "state_abbr", "county", "state_abbr"),
+    (False, False, "county", "state", "county", "state"),
     (False, False, "county", "zip", "county", "zip"),
-    (False, True, "county", "state_abbr", "county", "state_abbr"),
+    (False, True, "county", "state", "county", "state"),
     (False, True, "county", "zip", "county", "zip"),
-    (True, False, "county", "state_abbr", "county", "state_abbr"),
+    (True, False, "county", "state", "county", "state"),
     (True, False, "county", "zip", "county", "zip"),
-    (True, True, "county", "state_abbr", "county", "state_abbr"),
+    (True, True, "county", "state", "county", "state"),
     (True, True, "county", "zip", "county", "zip"),
 ])
 def test_geomap_aggregation_real_data(pg_hook_delphi, test_dataset, load_reduced_crosswalk_df, mock_context, rate_like, missing_fill_ave, from_code, to_code, from_code_col, to_code_col):

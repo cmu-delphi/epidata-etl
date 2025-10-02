@@ -2,8 +2,10 @@
 
 from dags.common.utils.constants import sql_to_pandas_type_dict
 
+DATE_COLUMN_NAME = "week_end"
+
 ALL_SOCRATA_COLUMNS = {
-    "week_end": "date",
+    DATE_COLUMN_NAME: "date",
     "geography": "varchar(54)",
     "county": "varchar(54)",
     "fips": "varchar(54)",
