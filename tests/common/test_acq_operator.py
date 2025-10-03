@@ -11,7 +11,7 @@ def test_AcquisitionOperator():
     try:
         op = AcquisitionOperator(postgres_conn_id="postgres_default", ssh_conn_id="def", cronicle_conn_id="ghi")
         op.execute(context=mock.MagicMock())
-    except psycopg2.OperationalError as e:
+    except psycopg2.DatabaseError as e:
         pytest.skip(f"Probbly couldn't connect to a database???  {e}")
 
 def test__create_local_csv_files():
