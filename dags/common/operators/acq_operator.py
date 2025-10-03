@@ -1,19 +1,17 @@
 # TODO: try some 'weekly' source/signal(s), write automated tests, maybe do some detailed error handling
 
-from math import ceil
 import os
 import secrets
 import time
+from math import ceil
 
+import structlog
 from airflow.models import BaseOperator
 from airflow.providers.http.hooks.http import HttpHook
 from airflow.providers.postgres.hooks.postgres import PostgresHook
 from airflow.providers.ssh.hooks.ssh import SSHHook
-
 from epiweeks import Week
 from scp import SCPClient
-import structlog
-
 
 DEBUG = True
 nonce_len = 7
@@ -116,7 +114,7 @@ class AcquisitionOperator(BaseOperator):
             insert_table = f"""
                 INSERT INTO {load_table}
                 SELECT
-                    REPLACE(CAST(date AS VARCHAR), '-', '') as time_value,
+                    REPLACE(CAST(time_value AS VARCHAR), '-', '') as time_value,
                     '{geo_type}' as geo_type,
                     geo_value,
                     '{signal}' as signal,

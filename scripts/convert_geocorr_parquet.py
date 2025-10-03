@@ -34,13 +34,17 @@ Further instructions:
 
 from pathlib import Path
 
+import pendulum
 import polars as pl
 
+PROJECT_DIR = Path(__file__).resolve().parents[1]
 INPUT_FILE_PATH = Path("tests/data/full/geomap/")
 INPUT_FILE_NAME = "geocorr2022_2514705059_clean.csv"
-OUTPUT_FILE_PATH = Path("tests/data/full/geomap/")
+OUTPUT_FILE_PATH = Path(f"{PROJECT_DIR}/tests/data/full/geomap/")
+
 # Change this to the name of the file you want to write.
-OUTPUT_FILE_NAME = "geomapper_crosswalk_20250709.parquet"
+today = pendulum.now().format("YYYYMMDD")
+OUTPUT_FILE_NAME = f"geomapper_crosswalk_{today}.parquet"
 
 
 def convert_geocorr_to_parquet():
@@ -67,12 +71,11 @@ def convert_geocorr_to_parquet():
         # Geographic identifiers
         "county": "county",
         "zcta": "zip",
-        "stab": "state_abbr",
+        "stab": "state",
         "state_name": "state_name",
         "state": "state_num",
         # Metropolitan areas
-        "cbsa20": "cbsa",
-        "cbsatype20": "cbsa_type",
+        "cbsa20": "msa",
         # Health regions
         "hrr19": "hrr",
         "hsa19": "hsa",
@@ -82,7 +85,7 @@ def convert_geocorr_to_parquet():
         # Additional info
         "CountyName": "county_name",
         "ZIPName": "zip_name",
-        "CBSAName20": "cbsa_name",
+        "CBSAName20": "msa_name",
         "HSAName": "hsa_name",
         "HRRName": "hrr_name",
         # Population
@@ -98,9 +101,10 @@ def convert_geocorr_to_parquet():
         schema_overrides=schema_overrides,
     )
     df = (
-        df.with_columns(stab=pl.col("stab").str.to_lowercase())
+        df.with_columns(state=pl.col("state").str.to_lowercase())
         .rename(rename_map)
         .filter(pl.col("population").is_not_null())
+        .filter(pl.col("cbsatype20").eq(pl.lit("Metro")))  # filtering out micro cbsa type while using msa only
         .join(state_codes, left_on="state_num", right_on="state_code")
         .join(hhs_codes, left_on="state_num", right_on="state_code")
         .with_columns(nation=pl.lit("us"))

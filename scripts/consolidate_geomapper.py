@@ -26,7 +26,8 @@ import polars as pl
 
 # The old delphi_utils repo.
 INPUT_FILE_PATH = "https://raw.githubusercontent.com/cmu-delphi/covidcast-indicators/refs/heads/main/_delphi_utils_python/delphi_utils/data/"
-OUTPUT_FILE_PATH = Path("tests/data/full/geomap/")
+PROJECT_DIR = Path(__file__).resolve().parents[1]
+OUTPUT_FILE_PATH = Path(f"{PROJECT_DIR}/tests/data/full/geomap/")
 
 
 def consolidate_crosswalks(year: int):
@@ -51,20 +52,19 @@ def consolidate_crosswalks(year: int):
         "hrr": "hrr",
         "hsa": "hsa",
         "hhs": "hhs",
-        "msa": "cbsa",
-        "state_id": "state_abbr",
+        "msa": "msa",
+        "state_id": "state",
         "state_code": "state_num",
     }
     selected_cols = [
         # Geographic identifiers
         "county",
         "zip",
-        "state_abbr",
-        "state_num",
+        "state",
         "state_name",
-        # Metropolitan areas
-        "cbsa",
-        "cbsa_type",
+        "state_num",
+        # Metropolitan areas (the newest term is cbsa, but currently using msa for compatiblity with api)
+        "msa",
         # Health regions
         "hrr",
         "hsa",
@@ -74,7 +74,7 @@ def consolidate_crosswalks(year: int):
         # Additional info
         "county_name",
         "zip_name",
-        "cbsa_name",
+        "msa_name",
         "hsa_name",
         "hrr_name",
         # Population
@@ -101,7 +101,6 @@ def consolidate_crosswalks(year: int):
     # MSA
     fips_msa_crosswalk = pl.read_csv(geomapper_data_path + "fips_msa_table.csv", schema_overrides=schema_overrides)
     fips_zip_pop = fips_zip_pop.join(fips_msa_crosswalk, on="fips", how="left")
-    fips_zip_pop = fips_zip_pop.with_columns(cbsa_type=pl.lit("Metro"))
     # HSA
     zip_hsa_crosswalk = pl.read_csv(geomapper_data_path + "zip_hsa_table.csv", schema_overrides=schema_overrides)
     fips_zip_pop = fips_zip_pop.join(zip_hsa_crosswalk, on="zip", how="left")
@@ -114,7 +113,7 @@ def consolidate_crosswalks(year: int):
     fips_zip_pop = (
         fips_zip_pop.with_columns(
             county_name=pl.lit(""),
-            cbsa_name=pl.lit(""),
+            msa_name=pl.lit(""),
             zip_name=pl.lit(""),
             hsa_name=pl.lit(""),
             hrr_name=pl.lit(""),
@@ -137,12 +136,12 @@ def generate_small_test_crosswalks():
     """Generate small test crosswalks for testing."""
     # CA
     df = pl.read_parquet(OUTPUT_FILE_PATH / "geomapper_crosswalk_20190101.parquet")
-    df = df.filter(pl.col("state_abbr").str.contains("ca"))
+    df = df.filter(pl.col("state").str.contains("ca"))
     df.write_csv(OUTPUT_FILE_PATH / "geomapper_crosswalk_20190101_ca.csv")
 
     # AZ
     df = pl.read_parquet(OUTPUT_FILE_PATH / "geomapper_crosswalk_20200101.parquet")
-    df = df.filter(pl.col("state_abbr").str.contains("az"))
+    df = df.filter(pl.col("state").str.contains("az"))
     df.write_csv(OUTPUT_FILE_PATH / "geomapper_crosswalk_20200101_az.csv")
 
 

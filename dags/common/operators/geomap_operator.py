@@ -9,16 +9,16 @@ from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 LIT_GEO_TYPES = Literal[
     "county",
     "zip",
-    "state_abbr",
+    "state",
     "state_num",
     "state_name",
-    "cbsa",
+    "msa",
     "hrr",
     "hsa",
     "hhs",
     "county_name",
     "zip_name",
-    "cbsa_name",
+    "msa_name",
     "hsa_name",
     "hrr_name",
     "nation",
@@ -34,6 +34,8 @@ class GeomapOperator(SQLExecuteQueryOperator):
 
     Parameters
     ----------
+    source: str
+        data source name used to specify the data schema
     rate_like: bool
         Are the numerical values in this data to be treated like rates or
         counts? Rate-like data is normalized data, like data scaled by
@@ -54,7 +56,7 @@ class GeomapOperator(SQLExecuteQueryOperator):
         the source of data, e.g. "delphi_nssp.pull_data".
     to_table_name: str
         The name of the table (we will suffix `ds_nodash` to it) to be used as
-        the target of data, e.g. "delphi_nssp.pull_data_state_abbr".
+        the target of data, e.g. "delphi_nssp.pull_data_state".
     from_code: str
         The geo code type we are converting from. Must be one of the geo_types
         supported; see `LIT_GEO_TYPES` for a list.
@@ -99,6 +101,7 @@ class GeomapOperator(SQLExecuteQueryOperator):
     # define the .__init__() method that runs when the DAG is parsed
     def __init__(
         self,
+        source: str,
         rate_like: bool,
         missing_fill_ave: bool,
         from_table_name: str,
@@ -141,6 +144,7 @@ class GeomapOperator(SQLExecuteQueryOperator):
             "to_geo_col": to_geo_col,
             "filter_conditions": filter_conditions,
             "crosswalk_version": crosswalk_version_id,
+            "source": source,
         }
         # Determine which SQL file to use based on the class variables
         if self.rate_like and self.missing_fil_ave:

@@ -44,15 +44,13 @@ GCP_CONN_ID = "gcp_conn_default"
 DAG_ID = "google_symptoms"
 GEO_LEVEL_TO_BQ_TABLES = {"state": "symptom_search_sub_region_1_daily", "county": "symptom_search_sub_region_2_daily"}
 
-# TODO figure out what to do with cbsa (omitting for demo)
-DEFAULT_GEOS = "county,hrr,hhs,state,nation"
-# DEFAULT_GEOS = "county,cbsa,hrr,hhs,state,nation"
+DEFAULT_GEOS = "county,msa,hrr,hhs,state,nation"
 
 GEOS = os.getenv("GOOGLE_SYMPTOMS_GEOS", DEFAULT_GEOS)
 # These give a "to_code": "from_code" map.
 GEO_AGG_LEVELS = {geo: "state" if geo in ("nation", "hhs", "state") else "county" for geo in GEOS.split(",")}
 
-CROSSWALK_VERSION = 20250709
+CROSSWALK_VERSION = 20250922
 
 
 @dag(
@@ -251,37 +249,46 @@ def google_symptoms():
 
         for signal in SYMPTOM_SETS_LONG.keys():
             task_id = f"geomap_{to_code}_{signal}"
-            to_table_name = f"{DAG_ID}.{signal}_raw_search__{to_code}"
-            from_table_name = f"{DAG_ID}.processed_{from_code}"
-            if (from_code == "state" and to_code == "state") or (from_code == "county" and to_code == "county"):
+            from_table_name = f"processed_{from_code}"
+            no_mapping = (from_code == "state" and to_code == "state") or (
+                from_code == "county" and to_code == "county"
+            )
+            geo_mapped_table_name = ""
+            smoothed_table_name = ""
+            if no_mapping:
                 # This is the simple case, where we just need to move the data
                 # from one table to another.
+                geo_mapped_table_name = f"{signal}_raw_search__{to_code}"
+                smoothed_table_name = f"{signal}_smoothed_search__{to_code}"
                 geomap_task = SQLExecuteQueryOperator(
                     task_id=task_id,
                     conn_id=PG_CONN_ID,
                     sql=f"""
-                        DROP TABLE IF EXISTS {to_table_name}__{ds_nodash_str};
-                        CREATE TABLE {to_table_name}__{ds_nodash_str} AS
+                        DROP TABLE IF EXISTS {DAG_ID}.{geo_mapped_table_name}__{ds_nodash_str};
+                        CREATE TABLE {DAG_ID}.{geo_mapped_table_name}__{ds_nodash_str} AS
                         SELECT
                             geo_value,
-                            date,
+                            time_value,
                             {signal} as val
-                        FROM {from_table_name}_{ds_nodash_str}
-                        ORDER BY geo_value, date DESC;
+                        FROM {DAG_ID}.{from_table_name}_{ds_nodash_str}
+                        ORDER BY geo_value, time_value DESC;
                     """,
                 )
             else:
+                geo_mapped_table_name = f"{signal}_raw_search_fa__{to_code}"
+                smoothed_table_name = f"{signal}_smoothed_search_fa__{to_code}"
                 geomap_task = GeomapOperator(
                     task_id=task_id,
                     conn_id=PG_CONN_ID,
                     rate_like=True,
                     missing_fill_ave=True,
+                    source=DAG_ID,
                     from_table_name=from_table_name,
-                    to_table_name=to_table_name,
-                    from_code="state_abbr" if from_code == "state" else "county",
+                    to_table_name=geo_mapped_table_name,
+                    from_code="state" if from_code == "state" else "county",
                     to_code=to_code,
                     data_col=signal,
-                    group_by_cols=["date"],
+                    group_by_cols=["time_value"],
                     from_geo_col="geo_value",
                     crosswalk_version_id=CROSSWALK_VERSION,
                 )
@@ -291,11 +298,12 @@ def google_symptoms():
                 conn_id=PG_CONN_ID,
                 sql="calculate_seven_day_avg.sql",
                 params={
-                    "source_table_name": f"{signal}_raw_search__{to_code}",
-                    "result_table_name": f"{signal}_smoothed_search__{to_code}",
+                    "source_table_name": geo_mapped_table_name,
+                    "result_table_name": smoothed_table_name,
                     "signal_col": "val",
                     "smoothed_col": "val",
                     "source": DAG_ID,
+                    "fill_type": None if no_mapping else "fa",
                 },
             )
 

@@ -49,7 +49,7 @@ SOURCE_META_COLTYPES = {
 # Map descriptive-column names as provided by source to Delphi-preferred names
 SOURCE_TO_DB_META_NAMES = {
     "open_covid_region_code": "geo_value",
-    "date": "date",
+    "date": "time_value",
 }
 
 # {... , "s06": "numeric", ...}
