@@ -114,7 +114,7 @@ class AcquisitionOperator(BaseOperator):
             insert_table = f"""
                 INSERT INTO {load_table}
                 SELECT
-                    time_value,
+                    REPLACE(CAST(time_value AS VARCHAR), '-', '') as time_value,
                     '{geo_type}' as geo_type,
                     geo_value,
                     '{signal}' as signal,
