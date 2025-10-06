@@ -105,7 +105,7 @@ class AcquisitionOperator(BaseOperator):
             table_schema='{source}'
             AND table_name LIKE '%\\_\\_%\\_\\_{issue_date}';"""  # NOTE: underscores are escaped, otherwise they are used as single-char wildcards in sql LIKE
         cursor.execute(tables_query)
-        tables = [table[0] for table in cursor.fetchall()]
+        tables = {table[0] for table in cursor.fetchall()}
         self.logger.info("Processing signal*geotype tables...", num_tables=len(tables))
 
         # Insert all of the tables into the long table
@@ -124,19 +124,26 @@ class AcquisitionOperator(BaseOperator):
         cursor.connection.commit()
         self.logger.info("Individual signal*geotype tables combined")
 
-        cursor.execute(f"SELECT DISTINCT time_value FROM {load_table}")
-        time_values = [time[0] for time in cursor.fetchall()]
+        cursor.execute(f"SELECT COUNT(DISTINCT time_value) FROM {load_table}")
+        time_values_count = cursor.fetchone()[0]
         cursor.execute(f"SELECT DISTINCT signal FROM {load_table}")
         signals = [signal[0] for signal in cursor.fetchall()]
         cursor.execute(f"SELECT DISTINCT geo_type FROM {load_table}")
         geo_types = [geo_type[0] for geo_type in cursor.fetchall()]
         self.logger.info(
-            "Creating output CSV files...", time_vals=len(time_values), signals=len(signals), geo_types=len(geo_types)
+            "Creating output CSV files...", time_vals=time_values_count, signals=len(signals), geo_types=len(geo_types)
         )
 
         filecount = 0
         for signal in signals:
             for geo_type in geo_types:
+                if f"{signal}__{geo_type}__{issue_date}" not in tables:
+                    # we have no data for this combination and thus can skip it
+                    continue
+                cursor.execute(
+                    f"SELECT DISTINCT time_value FROM {load_table} WHERE signal='{signal}' AND geo_type='{geo_type}'"
+                )
+                time_values = [time[0] for time in cursor.fetchall()]
                 for time_value in time_values:
                     # produce CSV format as expected by delphi-epidata's "covidcast" acquisition process
                     query = f"""
@@ -165,7 +172,6 @@ class AcquisitionOperator(BaseOperator):
                         #       its also kinda hacky to replace the `time_value` variable, but itll work.
                     with open(f"{csv_dir}/{time_value}_{geo_type}_{signal}.csv", "w") as csv_file:
                         cursor.copy_expert(query, csv_file)
-                    # TODO: maybe skip (or delete after the fact) any empty files?
                     filecount += 1
         self.logger.info("CSV files created", num_files=filecount)
         # TODO: delete load_table?  close cursor/connection?
