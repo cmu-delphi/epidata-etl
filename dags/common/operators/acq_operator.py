@@ -1,10 +1,8 @@
-# TODO: try some 'weekly' source/signal(s), write automated tests, maybe do some detailed error handling
-
 import os
 import secrets
-import time
 from math import ceil
 
+import pendulum
 import structlog
 from airflow.models import BaseOperator
 from airflow.providers.http.hooks.http import HttpHook
@@ -164,8 +162,7 @@ class AcquisitionOperator(BaseOperator):
                         # replace YYYYMMDD `time_value` with YYYYWW, and prepend "weekly_" to the CSV file name
                         # NOTE: this assumes only one day/date "`time_value`" from within a particular epiweek exists (per geo & signal)
                         #       or some data points can be lost, but that assumption is inherent in "week"-type signals.
-                        # TODO: pretty sure this next line wont work, as the argument is of the wrong type
-                        time_value = f"weekly_{Week.fromdate(time_value)}"
+                        time_value = f"weekly_{Week.fromdate(pendulum.from_format(time_value, 'YYYYMMDD'))}"
                         # TODO: this may not the best place to do this conversion,
                         #       an alternative is during the `load_table` population
                         #       but that happens in SQL and itll be harder to use the epiweeks library there.
@@ -203,9 +200,10 @@ class AcquisitionOperator(BaseOperator):
             )
             total_kibytes = int(shell_cmd.stdout.split("\t")[0])
 
-        start_time = time.time()
+        start_time = pendulum.now()
         scp_client.put(base_dir, dest_dir, recursive=True)
-        elapsed_s = time.time() - start_time
+        end_time = pendulum.now()
+        elapsed_s = end_time.timestamp() - start_time.timestamp()
 
         if DEBUG:
             # "net" kibibytes per second (as opposed to "gross") because the transfer is (or should be) over a compressed channel
