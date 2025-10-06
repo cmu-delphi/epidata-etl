@@ -60,7 +60,7 @@ class AcquisitionOperator(BaseOperator):
 
         # create local directories:
         base_dir = f"acquisition_operator__{source}__{run_id}__{nonce}"
-        csv_dir = f"{base_dir}/issue_{issue_date}/{source}"
+        csv_dir = f"{base_dir}/issue_{issue_date}/beta_{source}"
         os.mkdir(base_dir)  # seperate call because it should fail if dir already exists
         os.makedirs(csv_dir)  # recursively creates ultimate CSV location directory
         self.logger.info("Local CSV directory created", csv_dir=csv_dir)
