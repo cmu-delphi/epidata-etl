@@ -90,6 +90,7 @@ class AcquisitionOperator(BaseOperator):
                 signal VARCHAR NOT NULL,
                 value FLOAT
             );
+            CREATE INDEX ON {load_table} (geo_type, signal, time_value);
         """
         cursor.execute(create_epidata_table)
         self.logger.info("Table created", table_name=load_table)
