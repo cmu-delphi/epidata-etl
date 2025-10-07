@@ -1,7 +1,7 @@
 CREATE SCHEMA IF NOT EXISTS {{ params.source }};
 
 
-CREATE TABLE IF NOT EXISTS {{ params.source }}.{{ params.table_name }}_{{ ds_nodash }}(
+CREATE TABLE IF NOT EXISTS {{ params.source }}.{{ params.table_name }}(
     {% for key, value in params.columns.items() %}
         {{ key }} {{ value }},
     {% endfor %}
@@ -15,4 +15,4 @@ CREATE TABLE IF NOT EXISTS {{ params.source }}.{{ params.table_name }}_{{ ds_nod
     {% endfor %}
     )
 );
-TRUNCATE {{params.source }}.{{ params.table_name }}_{{ ds_nodash }};
+TRUNCATE {{params.source }}.{{ params.table_name }};

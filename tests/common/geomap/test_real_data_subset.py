@@ -25,7 +25,7 @@ def get_test_dataset():
         {
             "time_value": date(2025, 1, 3),
             "geo_value": ["04001", "04003", "04005", "04007", "04011", "04012", "04013"],
-            "a": [1, 0, 1, 2, 3, 4, 5],
+            "val": [1, 0, 1, 2, 3, 4, 5],
         },
         strict=False,
     )
@@ -38,9 +38,10 @@ def test_dataset(pg_hook_delphi):
     # fmt: skip
     df = get_test_dataset()
     df_schema = {"time_value": "date", "geo_value": "varchar(5)", "a": "float8"}
+    # for airflow run this is generated through sqlexecuteoperator which has the context
     pg_hook_delphi.write_polars_df_to_postgres(
         df,
-        f"test_schema.test_dataset_{CONSTS.DEFAULT_DS_NODASH}",
+        f"test_schema.test_dataset__{CONSTS.DEFAULT_DS_NODASH}",
         df_schema,
         mode="create",
     )
@@ -217,13 +218,15 @@ def test_geomap_aggregation_real_data(pg_hook_delphi, test_dataset, load_reduced
     else:
         test_type = "count_fill_zero"
 
+    to_table_prefix = f"{from_code}_{to_code}_transformed_{test_type}"
     geo = GeomapOperator(
         task_id=f"test_geomap_aggregation_{test_type}_{from_code}_{to_code}",
         conn_id="postgres_default",
         rate_like=rate_like,
+        source="test_schema",
         missing_fill_ave=missing_fill_ave,
-        from_table_name="test_schema.test_dataset",
-        to_table_name=f"test_schema.{from_code}_{to_code}_transformed_{test_type}",
+        from_table_name=f"test_dataset__{'{{ ds_nodash }}'}",
+        to_table_name=f"{to_table_prefix}__{'{{ ds_nodash }}'}",
         from_code=from_code,
         to_code=to_code,
         data_col="a",
@@ -233,7 +236,7 @@ def test_geomap_aggregation_real_data(pg_hook_delphi, test_dataset, load_reduced
     )
     run_geomap_operator(geo, mock_context)
     sql_aggregated_df = get_table_data(
-        pg_hook_delphi, f"test_schema.{from_code}_{to_code}_transformed_{test_type}_{CONSTS.DEFAULT_DS_NODASH}", "polars"
+        pg_hook_delphi, f"test_schema.{to_table_prefix}__{CONSTS.DEFAULT_DS_NODASH}", "polars"
     )
     sql_aggregated_df = sql_aggregated_df.rename({"geo_value": to_code_col})
     crosswalk_df = get_crosswalk_data(pg_hook_delphi, "test_schema.crosswalk_data", 20200101, "polars")
@@ -243,7 +246,7 @@ def test_geomap_aggregation_real_data(pg_hook_delphi, test_dataset, load_reduced
         rate_like=rate_like,
         missing_fill_ave=missing_fill_ave,
         df=test_dataset,
-        data_col="a",
+        data_col="val",
         group_by_cols=["time_value"],
         from_code=from_code,
         to_code=to_code,
@@ -253,8 +256,8 @@ def test_geomap_aggregation_real_data(pg_hook_delphi, test_dataset, load_reduced
         version_id=20200101
     )
 
-    sql_result = sql_aggregated_df.select([to_code_col, "time_value", "a"])
-    python_result = python_aggregated_df.select([to_code_col, "time_value", "a"])
+    sql_result = sql_aggregated_df.select([to_code_col, "time_value", "val"])
+    python_result = python_aggregated_df.select([to_code_col, "time_value", "val"])
     # Make sure we're getting non-trivial output.
     assert len(sql_result) > 0
     assert len(python_result) > 0
@@ -274,6 +277,6 @@ def test_geomap_aggregation_real_data(pg_hook_delphi, test_dataset, load_reduced
     # print(f"Python dtypes: {python_result.dtypes}")
 
     # Use close comparison instead of exact equality
-    sql_values = sql_result.select("a").to_series().to_numpy()
-    python_values = python_result.select("a").to_series().to_numpy()
+    sql_values = sql_result.select("val").to_series().to_numpy()
+    python_values = python_result.select("val").to_series().to_numpy()
     assert np.allclose(sql_values, python_values, rtol=1e-10)

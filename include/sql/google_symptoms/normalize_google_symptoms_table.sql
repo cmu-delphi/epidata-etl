@@ -1,5 +1,5 @@
 -- Group symptom sets together into signals.
-INSERT INTO {{ params.source }}.{{ params.result_table_name }}_{{ ds_nodash }} (
+INSERT INTO {{ params.source }}.{{ params.result_table_name }} (
     {% for col in params.base_column_mapping.values() -%}
         {{ col }},
     {% endfor -%}
@@ -36,14 +36,14 @@ INSERT INTO {{ params.source }}.{{ params.result_table_name }}_{{ ds_nodash }} (
         END as {{ signal }}
         {{ ", " if not loop.last else "" }}
     {% endfor -%}
-FROM {{ params.source }}.{{ params.source_table_name }}_{{ ds_nodash }} as t;
+FROM {{ params.source }}.{{ params.source_table_name }} as t;
 
 -- Handle state codes which are prefixed with "US-", e.g. "US-AK".
-UPDATE {{ params.source }}.{{ params.result_table_name }}_{{ ds_nodash }}
+UPDATE {{ params.source }}.{{ params.result_table_name }}
 SET geo_value = LOWER(SUBSTRING(geo_value, 4))
 WHERE LENGTH(geo_value) = 5;
 
 -- Handle FIPS codes which are prefixed with "US-XX-", e.g. "US-AK-02020".
-UPDATE {{ params.source }}.{{ params.result_table_name }}_{{ ds_nodash }}
+UPDATE {{ params.source }}.{{ params.result_table_name }}
 SET geo_value = LPAD(SUBSTRING(geo_value, 7), 5, '0')
 WHERE LENGTH(geo_value) = 11;

@@ -1,6 +1,7 @@
 """module for commonly used functions"""
 
 import json
+import re
 import sqlite3
 
 import pendulum
@@ -9,7 +10,42 @@ from airflow.exceptions import AirflowFailException
 from airflow.models import Variable
 from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 
+from dags.common.hooks.s3_hook_delphi import S3HookDelphi
 from dags.common.hooks.socrata_hook import SocrataHook
+from dags.common.utils.constants import TIMESTAMP_FORMAT, TIMESTAMP_REGEX
+
+
+def get_s3_latest_file_date(
+    pipeline_id: str, aws_conn_id: str, bucket_name: str, date_to_check: str | None = None
+) -> dict:
+    """Identify the most recently uploaded data for a given date the given pipeline.
+    `date_to_check=None` means check across all dates.
+
+    TODO:
+    figure out a way to map the specific file for backfill
+    the current behavior always grabs the latest available file in a date
+
+    Note: using the run_id as a part of the prefix was explored,
+    but due to the difficulties of matching manual runs for backfill, is not being considered at the time
+    """
+    s3_hook = S3HookDelphi(aws_conn_id=aws_conn_id)
+    if date_to_check is None:
+        file_prefix = pipeline_id
+    else:
+        file_prefix = pipeline_id + "/" + date_to_check
+    list_of_files = s3_hook.list_keys(bucket_name=bucket_name, prefix=file_prefix)
+    latest_file = ""
+    # Constant 3 AD (absurdly early date to ensure first file is always the latest).
+    latest_timestamp = pendulum.from_format("0003-01-01T00-00", "YYYY-MM-DDTHH-mm", tz="UTC")
+    for filename in list_of_files:
+        print(filename)
+        matched = re.search(TIMESTAMP_REGEX, filename)
+        if matched is not None:
+            file_date = pendulum.from_format(matched.group(0), TIMESTAMP_FORMAT, tz="UTC")
+            if file_date > latest_timestamp:
+                latest_timestamp = file_date
+                latest_file = filename
+    return {"filename": latest_file, "file_date": latest_timestamp}
 
 
 # TODO this solution does not account for race conditions (there's a small delay when metadata and data get updated)

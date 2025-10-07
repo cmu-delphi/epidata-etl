@@ -34,6 +34,10 @@ def render_template(op: BaseOperator | None, path: Path, sql: str, params: dict)
     template = Template(sql)
     return template.render({"params": params})
 
+def render_twice(op: BaseOperator | None, path: Path, sql: str, params: dict):
+    first_render_sql = render_template(op=op, path=path, sql=sql, params=params)
+    return render_template(op=op, path=path, sql=first_render_sql, params=params)
+
 
 @pytest.fixture
 def backup_airflow_home():
@@ -52,7 +56,7 @@ def run_geomap_operator(geo, context):
     DAG, since that both needs a local DAG instance and ends up polluting the
     namespace with tests.
     """
-    geo.sql = render_template(geo, GEOMAP_SQL_ROOT, geo.sql, geo.params)
+    geo.sql = render_twice(geo, GEOMAP_SQL_ROOT, geo.raw_sql, geo.params)
     geo.execute(context)
 
 
@@ -84,7 +88,7 @@ def load_reduced_crosswalk_df(pg_hook_delphi, backup_airflow_home):
     )
     # Imitating geo_crosswalk_manager.py:
     # 0. Create the schema and tables.
-    templated_sql = render_template(
+    templated_sql = render_twice(
         None,
         CROSSWALK_SQL_ROOT,
         "geo_crosswalk_manager_init.sql",
@@ -105,10 +109,10 @@ def load_reduced_crosswalk_df(pg_hook_delphi, backup_airflow_home):
         INSERT INTO
         test_schema.crosswalk_data (version_id, county, zip, state, state_name, state_num, msa,
                 hrr, hsa, hhs, nation, county_name, zip_name,
-                cbsa_name, hsa_name, hrr_name, population)
+                msa_name, hsa_name, hrr_name, population)
         SELECT '20200101', county, zip, state, state_name, state_num, msa,
                 hrr, hsa, hhs, nation, county_name, zip_name,
-                cbsa_name, hsa_name, hrr_name, population
+                msa_name, hsa_name, hrr_name, population
         FROM test_schema.geomapper_crosswalk_20200101_load;
     """)
     # 3. Drop the load table.

@@ -35,7 +35,7 @@ class SocrataToS3Operator(BaseOperator):
 
         This operator handles both regular data pulls and chunked data pulls.
         This is determined by the s3_key argument. If the s3_key has the format
-        `prefix_YYYYMMDD_<total_chunks>_<current_chunk>.suffix`, then we are in
+        `prefix_YYYYMMDD_chunk_<total_chunks>_<current_chunk>.suffix`, then we are in
         chunked mode (and we pull the current chunk, determined by chunk_size).
         If the s3_key has the format `prefix_YYYYMMDD.suffix`, then we are in
         regular mode (and we pull the full dataset).
@@ -62,18 +62,18 @@ class SocrataToS3Operator(BaseOperator):
             raise ValueError(f"File extension {self.s3_key} is not supported. Must be csv, csv.gz, json, or json.gz.")
 
         # Determine if we're in chunked mode or not.
-        # Chunked files: `prefix_YYYYMMDD_<total_chunks>_<current_chunk>.suffix`
+        # Chunked files: `prefix_chunk_<total_chunks>_<current_chunk>.suffix`
         # note that `current_chunk` is 0-indexed, `total_chunks` is count
-        chunked_pattern = r".*_(\d{8})_(\d+)_(\d+)\..*"
+        chunked_pattern = r".*_chunk_(\d+)_(\d+)\..*"
         chunked_match = re.match(chunked_pattern, filename)
         if chunked_match:
-            chunk_count_total = int(chunked_match.group(2))
-            chunk_current = int(chunked_match.group(3))
-        # Regular files: `prefix_YYYYMMDD.suffix`
-        full_pattern = r".*_(\d{8})\..*"
-        full_match = re.match(full_pattern, filename)
+            chunk_count_total = int(chunked_match.group(1))
+            chunk_current = int(chunked_match.group(2))
+            chunked = True
+        else:
+            chunked = False
 
-        if full_match or (chunked_match and chunk_count_total == 1 and chunk_current == 0):
+        if not chunked or (chunk_count_total == 1 and chunk_current == 0):
             # Regular data pull.
             self.log.info(f"Pulling full data from Socrata API in {file_extension} format.")
             data = socrata_hook.get_data(content_type=file_extension)

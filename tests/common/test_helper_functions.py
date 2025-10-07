@@ -3,12 +3,14 @@ import time
 from unittest import mock
 from unittest.mock import patch
 
+import pendulum
 import pytest
 from airflow.exceptions import AirflowFailException
 from airflow.models import DagRun
 import psycopg2
 
-from dags.common.utils.helper_functions import determine_pull_source, check_updates_socrata, get_dag_params
+from dags.common.utils.constants import TIMESTAMP_FORMAT, TIMESTAMP_REGEX
+from dags.common.utils.helper_functions import determine_pull_source, check_updates_socrata, get_dag_params, get_s3_latest_file_date
 from tests.conftest import SOCRATA_METADATA_FILEPATH
 
 
@@ -91,3 +93,31 @@ def test_get_dag_params():
     with patch("dags.common.utils.helper_functions.Variable.get", side_effect=mock_raise_value_error):
         with pytest.raises(ValueError):
             out = get_dag_params("non-existent-variable", default_params)
+
+# example key lists
+normal_key_latest = {
+    "filename": "source/20200101/pull_data_2023-01-01T00-00.json.gz",
+    "file_date": pendulum.from_format("2023-01-01T00-00", TIMESTAMP_FORMAT, tz="UTC"),
+}
+# the logical date is later for these, but we should take the latest timestamp
+# regardless (since date_to_check is None)
+normal_key_list = ["source/20220203/pull_data_2020-01-01T00-33_chunk_35_3.json.gz", normal_key_latest["filename"], "source/20220203/pull_data_2020-01-01T00-33_chunk_35_2.json.gz", "source/20220205/pull_data_2022-02-03T00-35.json.gz", "source/20428372/some_unrelated_file.csv"]
+nothing_latest = {
+    "filename": "",
+    "file_date": pendulum.from_format("0003-01-01T00-00", "YYYY-MM-DDTHH-mm", tz="UTC"),
+}
+nothing_list = []
+@pytest.mark.parametrize("returned_list,expected_latest", [(normal_key_list, normal_key_latest), (nothing_list, nothing_latest)])
+@mock.patch("airflow.providers.amazon.aws.hooks.s3.S3Hook.list_keys")
+def test_get_s3_latest_file_date(mock_list_keys, mock_context, returned_list, expected_latest):
+    mock_list_keys.return_value = returned_list
+
+    pipeline_id = "source"
+    bucket = "bucket"
+    aws_conn_id = "aws_default"
+    latest_file = get_s3_latest_file_date(pipeline_id, aws_conn_id, bucket, None)
+    assert latest_file == expected_latest
+
+    mock_list_keys.assert_called_once_with(
+        prefix="source", bucket_name=bucket
+    )
