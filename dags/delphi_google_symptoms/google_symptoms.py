@@ -107,9 +107,6 @@ def google_symptoms():
             "start_date": start_date.format("YYYY-MM-DD"),
             "end_date": export_end_date.format("YYYY-MM-DD"),
         }
-        # TODO: Fix data to February. Figure out Airflow range handling.
-        query_date_dict["start_date"] = "2025-02-10"
-        query_date_dict["end_date"] = "2025-02-18"
 
         return query_date_dict
 
