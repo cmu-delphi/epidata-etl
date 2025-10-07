@@ -1,10 +1,8 @@
-# TODO: try some 'weekly' source/signal(s), write automated tests, maybe do some detailed error handling
-
 import os
 import secrets
-import time
 from math import ceil
 
+import pendulum
 import structlog
 from airflow.models import BaseOperator
 from airflow.providers.http.hooks.http import HttpHook
@@ -62,7 +60,7 @@ class AcquisitionOperator(BaseOperator):
 
         # create local directories:
         base_dir = f"acquisition_operator__{source}__{run_id}__{nonce}"
-        csv_dir = f"{base_dir}/issue_{issue_date}/{source}"
+        csv_dir = f"{base_dir}/issue_{issue_date}/beta_{source}"
         os.mkdir(base_dir)  # seperate call because it should fail if dir already exists
         os.makedirs(csv_dir)  # recursively creates ultimate CSV location directory
         self.logger.info("Local CSV directory created", csv_dir=csv_dir)
@@ -92,6 +90,7 @@ class AcquisitionOperator(BaseOperator):
                 signal VARCHAR NOT NULL,
                 value FLOAT
             );
+            CREATE INDEX ON {load_table} (geo_type, signal, time_value);
         """
         cursor.execute(create_epidata_table)
         self.logger.info("Table created", table_name=load_table)
@@ -105,7 +104,7 @@ class AcquisitionOperator(BaseOperator):
             table_schema='{source}'
             AND table_name LIKE '%\\_\\_%\\_\\_{issue_date}';"""  # NOTE: underscores are escaped, otherwise they are used as single-char wildcards in sql LIKE
         cursor.execute(tables_query)
-        tables = [table[0] for table in cursor.fetchall()]
+        tables = {table[0] for table in cursor.fetchall()}
         self.logger.info("Processing signal*geotype tables...", num_tables=len(tables))
 
         # Insert all of the tables into the long table
@@ -124,19 +123,26 @@ class AcquisitionOperator(BaseOperator):
         cursor.connection.commit()
         self.logger.info("Individual signal*geotype tables combined")
 
-        cursor.execute(f"SELECT DISTINCT time_value FROM {load_table}")
-        time_values = [time[0] for time in cursor.fetchall()]
+        cursor.execute(f"SELECT COUNT(DISTINCT time_value) FROM {load_table}")
+        time_values_count = cursor.fetchone()[0]
         cursor.execute(f"SELECT DISTINCT signal FROM {load_table}")
         signals = [signal[0] for signal in cursor.fetchall()]
         cursor.execute(f"SELECT DISTINCT geo_type FROM {load_table}")
         geo_types = [geo_type[0] for geo_type in cursor.fetchall()]
         self.logger.info(
-            "Creating output CSV files...", time_vals=len(time_values), signals=len(signals), geo_types=len(geo_types)
+            "Creating output CSV files...", time_vals=time_values_count, signals=len(signals), geo_types=len(geo_types)
         )
 
         filecount = 0
         for signal in signals:
             for geo_type in geo_types:
+                if f"{signal}__{geo_type}__{issue_date}" not in tables:
+                    # we have no data for this combination and thus can skip it
+                    continue
+                cursor.execute(
+                    f"SELECT DISTINCT time_value FROM {load_table} WHERE signal='{signal}' AND geo_type='{geo_type}'"
+                )
+                time_values = [time[0] for time in cursor.fetchall()]
                 for time_value in time_values:
                     # produce CSV format as expected by delphi-epidata's "covidcast" acquisition process
                     query = f"""
@@ -157,15 +163,13 @@ class AcquisitionOperator(BaseOperator):
                         # replace YYYYMMDD `time_value` with YYYYWW, and prepend "weekly_" to the CSV file name
                         # NOTE: this assumes only one day/date "`time_value`" from within a particular epiweek exists (per geo & signal)
                         #       or some data points can be lost, but that assumption is inherent in "week"-type signals.
-                        # TODO: pretty sure this next line wont work, as the argument is of the wrong type
-                        time_value = f"weekly_{Week.fromdate(time_value)}"
+                        time_value = f"weekly_{Week.fromdate(pendulum.from_format(time_value, 'YYYYMMDD'))}"
                         # TODO: this may not the best place to do this conversion,
                         #       an alternative is during the `load_table` population
                         #       but that happens in SQL and itll be harder to use the epiweeks library there.
                         #       its also kinda hacky to replace the `time_value` variable, but itll work.
                     with open(f"{csv_dir}/{time_value}_{geo_type}_{signal}.csv", "w") as csv_file:
                         cursor.copy_expert(query, csv_file)
-                    # TODO: maybe skip (or delete after the fact) any empty files?
                     filecount += 1
         self.logger.info("CSV files created", num_files=filecount)
         # TODO: delete load_table?  close cursor/connection?
@@ -197,9 +201,10 @@ class AcquisitionOperator(BaseOperator):
             )
             total_kibytes = int(shell_cmd.stdout.split("\t")[0])
 
-        start_time = time.time()
+        start_time = pendulum.now()
         scp_client.put(base_dir, dest_dir, recursive=True)
-        elapsed_s = time.time() - start_time
+        end_time = pendulum.now()
+        elapsed_s = end_time.timestamp() - start_time.timestamp()
 
         if DEBUG:
             # "net" kibibytes per second (as opposed to "gross") because the transfer is (or should be) over a compressed channel

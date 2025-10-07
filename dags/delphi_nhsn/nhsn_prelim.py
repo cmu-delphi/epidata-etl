@@ -125,7 +125,10 @@ def nhsn_prelim():
 
     # the final step that loads data into the API; all signal processing Tasks should ultimately chain to this:
     acquisition_task = AcquisitionOperator(
-        postgres_conn_id=PG_CONN_ID, ssh_conn_id="acquisition_ssh_default", cronicle_conn_id="cronicle_default"
+        postgres_conn_id=PG_CONN_ID,
+        ssh_conn_id="acquisition_ssh_default",
+        cronicle_conn_id="cronicle_default",
+        time_type="week",
     )
 
     # Create signal processing tasks for each signal
