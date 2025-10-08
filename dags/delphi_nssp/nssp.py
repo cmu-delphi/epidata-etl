@@ -52,11 +52,11 @@ SOURCE_TABLE_NAME = "pull_data_{{ ds_nodash }}"
 
 @dag(
     dag_id=DAG_ID,
-    schedule=None,
+    schedule="0 15 * * 5",
     start_date=datetime(2024, 4, 17),
     catchup=False,
     tags=["indicator"],
-    dagrun_timeout=timedelta(minutes=120),
+    dagrun_timeout=timedelta(minutes=240),
     # TODO: So on deploy, we run into memory issues when all the geo tasks run
     # together. Using max_active_tis_per_dag=1 on GeomapOperator doesn't do
     # enough, since they still run in parallel. This is a blunt way to limit
@@ -77,7 +77,8 @@ def nssp():
         python_callable=check_updates_socrata,
         op_kwargs={"dataset_id": DATASET},
         mode="reschedule",
-        timeout=60 * 10,
+        poke_interval=60 * 20,
+        timeout=60 * 60 * 6,
     )
 
     create_nssp_table = SQLExecuteQueryDoubleOperator(

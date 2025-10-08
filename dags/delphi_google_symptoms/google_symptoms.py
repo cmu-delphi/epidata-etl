@@ -54,13 +54,12 @@ CROSSWALK_VERSION = 20250922
 
 @dag(
     dag_id=DAG_ID,
-    schedule="0 1 * * *",
-    # need timezone for schedule to work
-    # TODO: need to figure out which timezone to use
-    start_date=pendulum.datetime(2017, 8, 15, tz="America/Detroit"),
+    # TODO: Switch to "15 20 * * *" after data compare #361
+    schedule="15 0 * * *",
+    start_date=pendulum.datetime(2017, 8, 15, tz="America/New_York"),
     catchup=False,
     tags=["indicator"],
-    dagrun_timeout=timedelta(minutes=120),
+    dagrun_timeout=timedelta(minutes=180),
     template_searchpath=[
         f"{BASE_SQL_PATH}/google_symptoms",
         f"{BASE_SQL_PATH}/common",
@@ -154,9 +153,9 @@ def google_symptoms():
             python_callable=check_dataset_updates,
             op_kwargs={"table_suffix": table_suffix},
             mode="reschedule",
-            exponential_backoff=True,
-            poke_interval=60 * 5,  # retry after 5 minutes
-            timeout=60 * 60 * 1,  # fail after trying for 1 hour
+            exponential_backoff=False,
+            poke_interval=60 * 15,  # retry after 15 minutes
+            timeout=60 * 60 * 2,  # fail after trying for 2 hours
         )
 
         pull_google_symptoms_from_api = BigQueryToS3Operator(
