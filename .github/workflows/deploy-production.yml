@@ -6,8 +6,7 @@ on:
       - main
 
 env:
-  # TODO - Maybe use a Workspace token if we don't need per-deployment access?
-  ASTRO_API_TOKEN: ${{ secrets.EPIDATA_ETL_PRODUCTION_ASTRO_DEPLOY_TOKEN }}
+  ASTRO_API_TOKEN: ${{ secrets.EPIDATA_ETL_DATA_OPS_WORKSPACE_AUTHOR_TOKEN }}
 
 jobs:
   deploy:
@@ -16,7 +15,8 @@ jobs:
     - name: Deploy to epidata-etl-production
       uses: astronomer/deploy-action@v0.10.1
       with:
-        deployment-id: cmdhym5wh1gmf01nbj7h2af1m # TODO - Should this be a secret?
+        deployment-name: epidata-etl-production
+        workspace: data-ops
         parse: true
         force: false
         wake-on-deploy: true # TODO - Remove this after testing with dev class deployment.
