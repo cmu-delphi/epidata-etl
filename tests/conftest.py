@@ -303,6 +303,15 @@ def sample_csv_data():
 2,Bob,30,87.2
 3,Charlie,35,92.1"""
 
+@pytest.fixture
+def sample_ragged_csv_data():
+    """Sample dirty CSV data for testing"""
+    return """id,name,age,score
+1,Alice,25,95.5
+2,Bob,30,87.2,Test
+3,Charlie,35,92.1,
+5,Manny,34,2,Test,0,0.3"""
+
 
 @pytest.fixture
 def sample_json_data():

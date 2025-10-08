@@ -1,0 +1,345 @@
+"""indicator pipeline for nssp from github"""
+
+import copy
+import os
+from datetime import datetime, timedelta
+
+import pendulum
+from airflow.decorators import dag, task_group
+from airflow.providers.http.hooks.http import HttpHook
+from airflow.providers.standard.operators.python import BranchPythonOperator
+from airflow.providers.standard.sensors.python import PythonSensor
+from dotenv import load_dotenv
+
+from dags.common.operators.acq_operator import AcquisitionOperator
+from dags.common.operators.geomap_operator import GeomapOperator
+from dags.common.operators.http_to_s3_operator import HttpToS3Operator
+from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
+from dags.common.operators.sql_double_template import SQLExecuteQueryDoubleOperator
+from dags.common.utils.helper_functions import determine_pull_source
+from dags.delphi_nssp.utils.constants import ALL_GITHUB_COLUMNS, DATE_COLUMN_NAME, GITHUB_SIGNALS_MAP
+
+load_dotenv()
+
+# Required constants, commonly used in most dags
+AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
+BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
+
+# connection ids
+AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET")
+PG_CONN_ID = "postgres_default"
+AWS_CONN_ID = "aws_default"
+
+# unique-ish per dag (some may share constants)
+DAG_ID = "nssp_github"
+S3_KEY = f"{DAG_ID}/pull_data_{'{{ ds_nodash }}'}.csv.gz"
+GEOS = ["nation", "state", "hhs", "hrr", "msa", "county"]
+CROSSWALK_VERSION = 20250922
+params = {
+    "signals": {
+        "percent_visits_covid": "pct_ed_visits_covid",
+        "percent_visits_influenza": "pct_ed_visits_influenza",
+        "percent_visits_rsv": "pct_ed_visits_rsv",
+    }
+}
+LONG_TABLE_NAME = "nssp_long_{{ ds_nodash }}"
+SOURCE_TABLE_NAME = "pull_data_{{ ds_nodash }}"
+
+
+@dag(
+    dag_id=DAG_ID,
+    schedule=None,
+    start_date=datetime(2024, 4, 17),
+    catchup=False,
+    tags=["indicator"],
+    dagrun_timeout=timedelta(minutes=120),
+    # TODO: So on deploy, we run into memory issues when all the geo tasks run
+    # together. Using max_active_tis_per_dag=1 on GeomapOperator doesn't do
+    # enough, since they still run in parallel. This is a blunt way to limit
+    # task concurrency. If your local machine has plenty of memory, you may
+    # comment this out to speed up DAG execution.
+    max_active_tasks=1,
+    template_searchpath=[
+        f"{BASE_SQL_PATH}/nssp",
+        f"{BASE_SQL_PATH}/common",
+        f"{BASE_SQL_PATH}/common/geomap",
+    ],
+    max_active_runs=1,
+)
+def nssp():
+    def check_updates(owner, repo, path):
+        """
+        hits github api for checking latest file update from cdc github repo
+        """
+        http_hook = HttpHook(http_conn_id="github")
+        endpoint = f"repos/{owner}/{repo}/commits?path={path}&per_page=1"
+
+        response = http_hook.run(endpoint)
+        if response.status_code == 200:
+            data = response.json()[0]
+            commiter_update_str = data["commit"]["author"]["date"]
+            updated_ts = pendulum.parse(commiter_update_str)
+            return updated_ts.diff(pendulum.now()).in_hours() < 24
+        else:
+            return False
+
+    # TODO this solution does not account for race conditions
+    check_nssp_updates = PythonSensor(
+        task_id=f"check_{DAG_ID}_updates",
+        python_callable=check_updates,
+        op_kwargs={
+            "owner": "CDCgov",
+            "repo": "covid19-forecast-hub",
+            "path": "auxiliary-data/nssp-raw-data",
+        },
+        mode="reschedule",
+        timeout=60 * 10,
+    )
+
+    create_nssp_table = SQLExecuteQueryDoubleOperator(
+        task_id="create_pull_table",
+        conn_id=PG_CONN_ID,
+        sql="create_and_overwrite_tables.sql",
+        params={
+            "source": DAG_ID,
+            "table_name": SOURCE_TABLE_NAME,
+            "columns": ALL_GITHUB_COLUMNS,
+        },
+    )
+
+    create_long_table = SQLExecuteQueryDoubleOperator(
+        task_id="create_long_table",
+        conn_id=PG_CONN_ID,
+        sql=f"""CREATE TABLE IF NOT EXISTS {DAG_ID}.{LONG_TABLE_NAME} (
+            signal VARCHAR(255),
+            geo_type VARCHAR(255),
+            geo_value VARCHAR(255),
+            fill_method VARCHAR(255),
+            time_value DATE,
+            val DOUBLE PRECISION,
+            PRIMARY KEY (signal, geo_type, geo_value, fill_method, time_value)
+        );
+        TRUNCATE TABLE {DAG_ID}.{LONG_TABLE_NAME};""",
+    )
+
+    determine_pull_method = BranchPythonOperator(
+        task_id="determine_pull_method",
+        python_callable=determine_pull_source,
+        op_kwargs={
+            "source": DAG_ID,
+            "bucket": AWS_S3_BUCKET,
+            "key_prefix": S3_KEY,
+            "pull_old_task_id": f"pull_{DAG_ID}_from_s3",
+        },
+        do_xcom_push=False,
+    )
+    owner = "CDCgov"
+    repo = "covid19-forecast-hub"
+    path = "auxiliary-data/nssp-raw-data/latest.csv"
+
+    pull_nssp_from_api = HttpToS3Operator(
+        task_id=f"pull_{DAG_ID}_from_api",
+        http_conn_id="github_raw_content_default",
+        endpoint=f"/{owner}/{repo}/refs/heads/main/{path}",
+        response_type="csv",
+        s3_bucket=AWS_S3_BUCKET,
+        s3_key=S3_KEY,
+        aws_conn_id="aws_default",
+        trigger_rule="none_failed_min_one_success",
+    )
+    pull_nssp_from_s3 = S3ToPostgresOperator(
+        task_id=f"pull_{DAG_ID}_from_s3",
+        s3_bucket=AWS_S3_BUCKET,
+        s3_key=S3_KEY,
+        postgres_table_name=f"{DAG_ID}.{SOURCE_TABLE_NAME}",
+        schema_types=ALL_GITHUB_COLUMNS,
+        postgres_conn_id=PG_CONN_ID,
+        aws_conn_id=AWS_CONN_ID,
+        # week_end comes in the format "2022-10-01T00:00:00.000"
+        datetime_formats={"%Y-%m-%d": "week_end"},
+        mode="truncate",
+        truncate_ragged_lines=True,
+        trigger_rule="none_failed_min_one_success",
+    )
+
+    # TODO: Standardize this across DAGs?
+    table_name_normalized = "pull_data_normalized_{{ ds_nodash }}"
+    rename_mapping = copy.deepcopy(GITHUB_SIGNALS_MAP)
+    rename_mapping[DATE_COLUMN_NAME] = "time_value"
+    normalize_nssp_table = SQLExecuteQueryDoubleOperator(
+        task_id="normalize_nssp_table",
+        conn_id=PG_CONN_ID,
+        sql="normalize_nssp_table.sql",
+        params={
+            "source": DAG_ID,
+            "from_table_name": SOURCE_TABLE_NAME,
+            "to_table_name": table_name_normalized,
+            "rename_column_mapping": list(rename_mapping.items()),
+            "columns_to_check": list(GITHUB_SIGNALS_MAP.values()),
+        },
+    )
+
+    # the final step that loads data into the API; all signal processing Tasks should ultimately chain to this:
+    acquisition_task = AcquisitionOperator(
+        postgres_conn_id=PG_CONN_ID, ssh_conn_id="acquisition_ssh_default", cronicle_conn_id="cronicle_default"
+    )
+
+    _geomapping_tasks = nssp_geomapping_tasks(PG_CONN_ID, table_name_normalized)
+
+    (
+        create_nssp_table
+        >> create_long_table
+        >> determine_pull_method
+        >> [pull_nssp_from_api, pull_nssp_from_s3, check_nssp_updates]
+    )
+    (check_nssp_updates >> pull_nssp_from_api >> pull_nssp_from_s3 >> normalize_nssp_table >> _geomapping_tasks)
+
+    _geomapping_tasks >> acquisition_task
+
+
+@task_group
+def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str):
+    "Geomapping tasks for NSSP."
+    # Insert ds_nodash into f-strings, to avoid them dropping the curly braces.
+    ds_nodash_str = "{{ ds_nodash }}"
+
+    # TODO: Our schema isn't consistent. The nation and state tables contain every signal
+    # in a single table, but the rest of the geographies have a table for each signal.
+    # We should standardize this.
+
+    # Since national-level data is already present in the data, we just need to
+    # filter out the state and county data.
+
+    @task_group
+    def nation_tasks():
+        map_nation_tasks = []
+        extract_nation_tasks = []
+        for signal in GITHUB_SIGNALS_MAP.values():
+            table_name = f"{signal}__nation" + "__{{ ds_nodash }}"
+            map_nation = SQLExecuteQueryDoubleOperator(
+                task_id=f"extract_{signal}_nation_table",
+                conn_id=db_conn_id,
+                sql=f"""
+                    DROP TABLE IF EXISTS {DAG_ID}.{table_name};
+                    CREATE TABLE {DAG_ID}.{table_name} AS
+                    SELECT time_value, 'us' as geo_value, {signal} as val
+                    FROM {DAG_ID}.{table_name_normalized} data_table
+                    WHERE data_table.geography = 'United States'
+                    ORDER BY geo_value, time_value DESC;
+                """,
+            )
+
+            move_to_single_table = SQLExecuteQueryDoubleOperator(
+                task_id=f"merge_{signal}_nation",
+                conn_id=PG_CONN_ID,
+                sql=f"""
+                    INSERT INTO {DAG_ID}.{LONG_TABLE_NAME} (
+                        signal, geo_type, geo_value, fill_method, time_value, val
+                    )
+                    SELECT '{signal}' as signal, 'nation' as geo_type, geo_value, 'source' as fill_method, time_value, val
+                    FROM {DAG_ID}.{table_name};
+                """,
+            )
+            map_nation >> move_to_single_table
+            map_nation_tasks.append(map_nation)
+        return map_nation_tasks
+
+    @task_group
+    def county_tasks():
+        map_county_tasks = []
+        for signal in GITHUB_SIGNALS_MAP.values():
+            table_name = f"{signal}__county" + "__{{ ds_nodash }}"
+            map_county = SQLExecuteQueryDoubleOperator(
+                task_id=f"extract_{signal}_county_table",
+                conn_id=db_conn_id,
+                sql=f"""
+                    DROP TABLE IF EXISTS {DAG_ID}.{table_name};
+                    CREATE TABLE {DAG_ID}.{table_name} AS
+                    SELECT time_value, data_table.fips as geo_value, {signal} as val
+                    FROM {DAG_ID}.{table_name_normalized} data_table
+                    WHERE data_table.county != 'All' AND data_table.geography != 'United States'
+                    ORDER BY geo_value, time_value DESC;
+                """,
+            )
+            move_to_single_table = SQLExecuteQueryDoubleOperator(
+                task_id=f"merge_{signal}_county",
+                conn_id=PG_CONN_ID,
+                sql=f"""
+                    INSERT INTO {DAG_ID}.{LONG_TABLE_NAME} (
+                        signal, geo_type, geo_value, fill_method, time_value, val
+                    )
+                    SELECT '{signal}' as signal, 'county' as geo_type, geo_value, 'source' as fill_method, time_value, val
+                    FROM {DAG_ID}.{table_name};
+                """,
+            )
+            map_county >> move_to_single_table
+            map_county_tasks.append(map_county)
+        return map_county_tasks
+
+    across_geos = nation_tasks() + county_tasks()
+    for geo_res in GEOS:
+        # Nation and county are already handled above
+        if geo_res in ["nation", "county"]:
+            continue
+            # TODO possibly add a sensor to auto-trigger the geo mapping portion if the relevant geo mapping tables change
+        if geo_res == "hhs":
+            from_code = "state_name"
+            filter_condition = "data_table.county = 'All' AND data_table.geography != 'United States'"
+            from_geo_col = "geography"
+        else:
+            from_code = "county"
+            filter_condition = "data_table.county != 'All' AND data_table.geography != 'United States'"
+            from_geo_col = "fips"
+
+        @task_group(group_id=f"{geo_res}_tasks")
+        def extract_geos(from_code, filter_condition):
+            geo_across_signals = []
+            for signal in GITHUB_SIGNALS_MAP.values():
+
+                @task_group(group_id=f"{signal}_tasks")
+                def extract_signals():
+                    make_tables = []
+                    for fill_type in ["zero", "ave"]:
+                        to_table_name = f"{signal}_f{fill_type[0]}__{geo_res}" + "__{{ ds_nodash }}"
+                        make_geo_table_fill = GeomapOperator(
+                            task_id=f"extract_{geo_res}_{signal}_table_fill_{fill_type}",
+                            conn_id=db_conn_id,
+                            rate_like=True,
+                            missing_fill_ave=fill_type == "ave",
+                            source=DAG_ID,
+                            from_table_name=table_name_normalized,
+                            to_table_name=to_table_name,
+                            from_code=from_code,
+                            to_code=geo_res,
+                            data_col=signal,
+                            group_by_cols=["time_value"],
+                            filter_conditions=filter_condition,
+                            from_geo_col=from_geo_col,
+                            crosswalk_version_id=CROSSWALK_VERSION,
+                        )
+                        move_to_single_table = SQLExecuteQueryDoubleOperator(
+                            task_id=f"merge_{geo_res}_{signal}_{fill_type}",
+                            conn_id=PG_CONN_ID,
+                            sql=f"""
+                                INSERT INTO {DAG_ID}.{LONG_TABLE_NAME} (
+                                    signal, geo_type, geo_value, fill_method, time_value, val
+                                )
+                                SELECT '{signal}' as signal, '{geo_res}' as geo_type, geo_value, '{fill_type}' as fill_method, time_value, val
+                                FROM {DAG_ID}.{to_table_name};
+                            """,
+                        )
+                        make_geo_table_fill >> move_to_single_table
+                        make_tables.append(make_geo_table_fill)
+                    return make_tables
+
+                geo_across_signals.append(extract_signals())
+            return geo_across_signals
+
+        across_geos.append(extract_geos(from_code, filter_condition))
+    across_geos
+
+
+nssp()
+
+if __name__ == "__main__":
+    nssp().test()

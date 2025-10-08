@@ -6,7 +6,6 @@ from datetime import timedelta
 import pendulum
 from airflow.decorators import dag, task
 from airflow.models.baseoperator import chain
-from airflow.providers.amazon.aws.transfers.s3_to_sql import S3ToSqlOperator
 from airflow.providers.google.cloud.hooks.bigquery import BigQueryHook
 from airflow.providers.standard.operators.python import BranchPythonOperator
 from airflow.providers.standard.sensors.python import PythonSensor
@@ -15,8 +14,8 @@ from dotenv import load_dotenv
 from dags.common.operators.acq_operator import AcquisitionOperator
 from dags.common.operators.bigquery_to_s3_operator import BigQueryToS3Operator
 from dags.common.operators.geomap_operator import GeomapOperator
+from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.operators.sql_double_template import SQLExecuteQueryDoubleOperator
-from dags.common.utils.data_loading import read_csv_gz_to_list_iterator
 from dags.common.utils.helper_functions import determine_pull_source
 from dags.delphi_google_symptoms.utils.constants import (
     DB_META_SSET_COLTYPES,
@@ -175,27 +174,24 @@ def google_symptoms():
             trigger_rule="none_failed_min_one_success",
         )
 
-        pull_google_symptoms_from_file = S3ToSqlOperator(
+        pull_google_symptoms_from_file = S3ToPostgresOperator(
             task_id=f"pull_{geo_level}_{DAG_ID}_from_file",
             s3_bucket=AWS_S3_BUCKET,
-            table=f"{DAG_ID}.{geo_level}_{'{{ ds_nodash }}'}",
             s3_key=f"{DAG_ID}/{geo_level}_{'{{ ds_nodash }}'}.csv.gz",
-            column_list=list(SOURCE_META_SYMPTOM_COLTYPES.keys()),
-            sql_conn_id=PG_CONN_ID,
+            postgres_table_name=f"{DAG_ID}.{geo_level}_{'{{ ds_nodash }}'}",
+            schema_types=SOURCE_META_SYMPTOM_COLTYPES,
+            postgres_conn_id=PG_CONN_ID,
             aws_conn_id=AWS_CONN_ID,
+            datetime_formats={"%Y-%m-%d": "date"},
+            mode="truncate",
             trigger_rule="none_failed_min_one_success",
-            parser=lambda filepath: read_csv_gz_to_list_iterator(filepath, skip_header=True),
         )
 
         create_normalized_table = SQLExecuteQueryDoubleOperator(
             task_id=f"create_{geo_level}_normalized_table",
             conn_id=PG_CONN_ID,
             sql="create_source_tables.sql",
-            params={
-                "table_name": f"processed_{geo_level}_{'{{ ds_nodash }}'}",
-                "columns": DB_META_SSET_COLTYPES,
-                "source": DAG_ID,
-            },
+            params={"table_name": f"processed_{geo_level}", "columns": DB_META_SSET_COLTYPES, "source": DAG_ID},
             trigger_rule="none_failed_min_one_success",
         )
 

@@ -57,6 +57,14 @@ airflow:
         }
     - conn_id: census_default
       conn_type: generic
+    - conn_id: github_api_default
+      conn_type: http
+      conn_schema: https
+      conn_host: api.github.com
+    - conn_id: github_raw_content_default
+      conn_type: http
+      conn_schema: https
+      conn_host: raw.githubusercontent.com
     - conn_id: cronicle_default
       conn_type: http
       conn_schema: https

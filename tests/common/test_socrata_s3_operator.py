@@ -21,7 +21,7 @@ def test_socrata_to_s3_operator(mock_context, content_type, s3_key, expected_met
     mock_socrata_hook.get_data.return_value = iter(expected_data)
 
     with (
-        mock.patch("dags.common.operators.socrata_s3_operator.S3HookDelphi", return_value=mock_s3_hook),
+        mock.patch("dags.common.operators.delphi_s3_transfer_operator.S3HookDelphi", return_value=mock_s3_hook),
         mock.patch("dags.common.operators.socrata_s3_operator.SocrataHook", return_value=mock_socrata_hook),
     ):
         operator = SocrataToS3Operator(
@@ -61,7 +61,7 @@ def test_socrata_to_s3_operator_chunking(mock_context):
     mock_socrata_hook.get_chunk.return_value = iter([{"id": 1, "name": "test"}])
 
     with (
-        mock.patch("dags.common.operators.socrata_s3_operator.S3HookDelphi", return_value=mock_s3_hook),
+        mock.patch("dags.common.operators.delphi_s3_transfer_operator.S3HookDelphi", return_value=mock_s3_hook),
         mock.patch("dags.common.operators.socrata_s3_operator.SocrataHook", return_value=mock_socrata_hook),
     ):
         total_chunks = 15

@@ -15,7 +15,7 @@ from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.operators.socrata_s3_operator import SocrataToS3Operator
 from dags.common.operators.sql_double_template import SQLExecuteQueryDoubleOperator
 from dags.common.utils.helper_functions import check_updates_socrata, determine_pull_source
-from dags.delphi_nssp.utils.constants import ALL_SOCRATA_COLUMNS, DATE_COLUMN_NAME, SIGNALS_MAP
+from dags.delphi_nssp.utils.constants import ALL_SOCRATA_COLUMNS, DATE_COLUMN_NAME, SOCRATA_SIGNALS_MAP
 
 load_dotenv()
 
@@ -31,7 +31,7 @@ AWS_CONN_ID = "aws_default"
 # unique-ish per dag (some may share constants)
 DAG_ID = "nssp"
 DATASET = "rdmq-nq56"
-S3_KEY = f"{DAG_ID}/pull_data_{'{{ ds_nodash }}'}"
+S3_KEY = f"{DAG_ID}/pull_data_{'{{ ds_nodash }}'}.csv.gz"
 GEOS = ["nation", "state", "hhs", "hrr", "msa", "county"]
 CROSSWALK_VERSION = 20250922
 params = {
@@ -122,14 +122,14 @@ def nssp():
         task_id=f"pull_{DAG_ID}_from_api",
         dataset_id=DATASET,
         s3_bucket=AWS_S3_BUCKET,
-        s3_key=f"{S3_KEY}.csv.gz",
+        s3_key=S3_KEY,
         aws_conn_id="aws_default",
         trigger_rule="none_failed_min_one_success",
     )
     pull_nssp_from_s3 = S3ToPostgresOperator(
         task_id=f"pull_{DAG_ID}_from_s3",
         s3_bucket=AWS_S3_BUCKET,
-        s3_key=f"{S3_KEY}.csv.gz",
+        s3_key=S3_KEY,
         postgres_table_name=f"{DAG_ID}.{SOURCE_TABLE_NAME}",
         schema_types=ALL_SOCRATA_COLUMNS,
         postgres_conn_id=PG_CONN_ID,
@@ -142,7 +142,7 @@ def nssp():
 
     # TODO: Standardize this across DAGs?
     table_name_normalized = "pull_data_normalized_{{ ds_nodash }}"
-    rename_mapping = copy.deepcopy(SIGNALS_MAP)
+    rename_mapping = copy.deepcopy(SOCRATA_SIGNALS_MAP)
     rename_mapping[DATE_COLUMN_NAME] = "time_value"
     normalize_nssp_table = SQLExecuteQueryDoubleOperator(
         task_id="normalize_nssp_table",
@@ -153,7 +153,7 @@ def nssp():
             "from_table_name": SOURCE_TABLE_NAME,
             "to_table_name": table_name_normalized,
             "rename_column_mapping": list(rename_mapping.items()),
-            "columns_to_check": list(SIGNALS_MAP.values()),
+            "columns_to_check": list(SOCRATA_SIGNALS_MAP.values()),
         },
     )
 
@@ -191,7 +191,7 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str):
     @task_group
     def nation_tasks():
         map_nation_tasks = []
-        for signal in SIGNALS_MAP.values():
+        for signal in SOCRATA_SIGNALS_MAP.values():
             table_name = f"{signal}__nation" + "__{{ ds_nodash }}"
             map_nation = SQLExecuteQueryDoubleOperator(
                 task_id=f"extract_{signal}_nation_table",
@@ -224,7 +224,7 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str):
     @task_group
     def county_tasks():
         map_county_tasks = []
-        for signal in SIGNALS_MAP.values():
+        for signal in SOCRATA_SIGNALS_MAP.values():
             table_name = f"{signal}__county" + "__{{ ds_nodash }}"
             map_county = SQLExecuteQueryDoubleOperator(
                 task_id=f"extract_{signal}_county_table",
@@ -271,7 +271,7 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str):
         @task_group(group_id=f"{geo_res}_tasks")
         def extract_geos(from_code, filter_condition):
             geo_across_signals = []
-            for signal in SIGNALS_MAP.values():
+            for signal in SOCRATA_SIGNALS_MAP.values():
 
                 @task_group(group_id=f"{signal}_tasks")
                 def extract_signals():
