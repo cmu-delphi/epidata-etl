@@ -48,6 +48,7 @@ class S3HookDelphi(S3Hook):
         datetime_formats: dict[str, str | list[str]] | None = None,
         date_kwargs: dict[str, Any] | None = None,
         datetime_kwargs: dict[str, Any] | None = None,
+        truncate_ragged_lines: bool = False,
     ) -> pl.DataFrame:
         """Read a file from S3 and return a Polars DataFrame.
 
@@ -108,7 +109,12 @@ class S3HookDelphi(S3Hook):
                 "client_kwargs": {"endpoint_url": conn.extra_dejson["endpoint_url"]},
             }
             # Enforce no schema inference.
-            df = pl.read_csv(f"s3://{bucket}/{key}", storage_options=storage_options, infer_schema=False)
+            df = pl.read_csv(
+                f"s3://{bucket}/{key}",
+                truncate_ragged_lines=truncate_ragged_lines,
+                storage_options=storage_options,
+                infer_schema=False,
+            )
         elif key.endswith(".parquet"):
             # Polars Parquet reader uses a different reader, with a different format.
             storage_options = {

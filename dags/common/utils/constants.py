@@ -166,3 +166,11 @@ polars_to_sql_type_dict = {
     pl.Time(): "time",
     pl.Duration(): "interval",
 }
+
+# Timestamp used in file path generation. Note that these contain no tz information, but our
+# convention is to always use UTC. Make sure to be explicit i.e. pendulum.now(tz='UTC')
+# datetime format string (likely unused, here for reference)
+# TIMESTAMP_FORMAT = "%Y-%m-%dT%H-%M"
+# pendulum format string
+TIMESTAMP_FORMAT = "YYYY-MM-DDTHH-mm"
+TIMESTAMP_REGEX = r"\d{4}-\d{2}-\d{2}T\d{2}-\d{2}"

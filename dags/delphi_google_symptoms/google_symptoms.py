@@ -6,8 +6,6 @@ from datetime import timedelta
 import pendulum
 from airflow.decorators import dag, task
 from airflow.models.baseoperator import chain
-from airflow.providers.amazon.aws.transfers.s3_to_sql import S3ToSqlOperator
-from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from airflow.providers.google.cloud.hooks.bigquery import BigQueryHook
 from airflow.providers.standard.operators.python import BranchPythonOperator
 from airflow.providers.standard.sensors.python import PythonSensor
@@ -16,7 +14,8 @@ from dotenv import load_dotenv
 from dags.common.operators.acq_operator import AcquisitionOperator
 from dags.common.operators.bigquery_to_s3_operator import BigQueryToS3Operator
 from dags.common.operators.geomap_operator import GeomapOperator
-from dags.common.utils.data_loading import read_csv_gz_to_list_iterator
+from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
+from dags.common.operators.sql_double_template import SQLExecuteQueryDoubleOperator
 from dags.common.utils.helper_functions import determine_pull_source
 from dags.delphi_google_symptoms.utils.constants import (
     DB_META_SSET_COLTYPES,
@@ -55,13 +54,12 @@ CROSSWALK_VERSION = 20250922
 
 @dag(
     dag_id=DAG_ID,
-    schedule="0 1 * * *",
-    # need timezone for schedule to work
-    # TODO: need to figure out which timezone to use
-    start_date=pendulum.datetime(2017, 8, 15, tz="America/Detroit"),
+    # TODO: Switch to "15 20 * * *" after data compare #361
+    schedule="15 0 * * *",
+    start_date=pendulum.datetime(2017, 8, 15, tz="America/New_York"),
     catchup=False,
     tags=["indicator"],
-    dagrun_timeout=timedelta(minutes=120),
+    dagrun_timeout=timedelta(minutes=180),
     template_searchpath=[
         f"{BASE_SQL_PATH}/google_symptoms",
         f"{BASE_SQL_PATH}/common",
@@ -71,7 +69,7 @@ CROSSWALK_VERSION = 20250922
 )
 def google_symptoms():
     def check_dataset_updates(table_suffix):
-        now = pendulum.now()
+        now = pendulum.now(tz="UTC")
         bq_hook = BigQueryHook(gcp_conn_id="gcp_conn_default", use_legacy_sql=False)
         dataset = bq_hook.get_dataset(dataset_id="covid19_symptom_search", project_id="bigquery-public-data")
         table_ref = dataset.table(table_suffix)
@@ -107,9 +105,6 @@ def google_symptoms():
             "start_date": start_date.format("YYYY-MM-DD"),
             "end_date": export_end_date.format("YYYY-MM-DD"),
         }
-        # TODO: Fix data to February. Figure out Airflow range handling.
-        query_date_dict["start_date"] = "2025-02-10"
-        query_date_dict["end_date"] = "2025-02-18"
 
         return query_date_dict
 
@@ -118,7 +113,7 @@ def google_symptoms():
     # Turns out that Postgres schema creation can have race conditions, so do it
     # first (outside parallel tasks). See
     # https://stackoverflow.com/questions/29900845/create-schema-if-not-exists-raises-duplicate-key-error
-    create_schema = SQLExecuteQueryOperator(
+    create_schema = SQLExecuteQueryDoubleOperator(
         task_id=f"create_{DAG_ID}_schema",
         conn_id="postgres_default",
         sql=f"""
@@ -141,11 +136,15 @@ def google_symptoms():
             },
         )
 
-        create_source_table = SQLExecuteQueryOperator(
+        create_source_table = SQLExecuteQueryDoubleOperator(
             task_id=f"create_{geo_level}_source_table",
             conn_id=PG_CONN_ID,
             sql="create_source_tables.sql",
-            params={"table_name": f"{geo_level}", "columns": SOURCE_META_SYMPTOM_COLTYPES, "source": DAG_ID},
+            params={
+                "table_name": f"{geo_level}" + "_{{ ds_nodash }}",
+                "columns": SOURCE_META_SYMPTOM_COLTYPES,
+                "source": DAG_ID,
+            },
             trigger_rule="none_failed_min_one_success",
         )
 
@@ -154,9 +153,9 @@ def google_symptoms():
             python_callable=check_dataset_updates,
             op_kwargs={"table_suffix": table_suffix},
             mode="reschedule",
-            exponential_backoff=True,
-            poke_interval=60 * 5,  # retry after 5 minutes
-            timeout=60 * 60 * 1,  # fail after trying for 1 hour
+            exponential_backoff=False,
+            poke_interval=60 * 15,  # retry after 15 minutes
+            timeout=60 * 60 * 2,  # fail after trying for 2 hours
         )
 
         pull_google_symptoms_from_api = BigQueryToS3Operator(
@@ -174,19 +173,20 @@ def google_symptoms():
             trigger_rule="none_failed_min_one_success",
         )
 
-        pull_google_symptoms_from_file = S3ToSqlOperator(
+        pull_google_symptoms_from_file = S3ToPostgresOperator(
             task_id=f"pull_{geo_level}_{DAG_ID}_from_file",
             s3_bucket=AWS_S3_BUCKET,
-            table=f"{DAG_ID}.{geo_level}_{'{{ ds_nodash }}'}",
             s3_key=f"{DAG_ID}/{geo_level}_{'{{ ds_nodash }}'}.csv.gz",
-            column_list=list(SOURCE_META_SYMPTOM_COLTYPES.keys()),
-            sql_conn_id=PG_CONN_ID,
+            postgres_table_name=f"{DAG_ID}.{geo_level}_{'{{ ds_nodash }}'}",
+            schema_types=SOURCE_META_SYMPTOM_COLTYPES,
+            postgres_conn_id=PG_CONN_ID,
             aws_conn_id=AWS_CONN_ID,
+            datetime_formats={"%Y-%m-%d": "date"},
+            mode="truncate",
             trigger_rule="none_failed_min_one_success",
-            parser=lambda filepath: read_csv_gz_to_list_iterator(filepath, skip_header=True),
         )
 
-        create_normalized_table = SQLExecuteQueryOperator(
+        create_normalized_table = SQLExecuteQueryDoubleOperator(
             task_id=f"create_{geo_level}_normalized_table",
             conn_id=PG_CONN_ID,
             sql="create_source_tables.sql",
@@ -194,13 +194,13 @@ def google_symptoms():
             trigger_rule="none_failed_min_one_success",
         )
 
-        normalize_source_table = SQLExecuteQueryOperator(
+        normalize_source_table = SQLExecuteQueryDoubleOperator(
             task_id=f"normalize_{geo_level}_table",
             conn_id=PG_CONN_ID,
             sql="normalize_google_symptoms_table.sql",
             params={
-                "source_table_name": geo_level,
-                "result_table_name": f"processed_{geo_level}",
+                "source_table_name": f"{geo_level}_{'{{ ds_nodash }}'}",
+                "result_table_name": f"processed_{geo_level}_{'{{ ds_nodash }}'}",
                 "columns": DB_META_SSET_COLTYPES,
                 "source": DAG_ID,
                 "signal_mapping": SYMPTOM_SETS_LONG,
@@ -249,7 +249,7 @@ def google_symptoms():
 
         for signal in SYMPTOM_SETS_LONG.keys():
             task_id = f"geomap_{to_code}_{signal}"
-            from_table_name = f"processed_{from_code}"
+            from_table_name = f"processed_{from_code}_{'{{ ds_nodash }}'}"
             no_mapping = (from_code == "state" and to_code == "state") or (
                 from_code == "county" and to_code == "county"
             )
@@ -258,25 +258,25 @@ def google_symptoms():
             if no_mapping:
                 # This is the simple case, where we just need to move the data
                 # from one table to another.
-                geo_mapped_table_name = f"{signal}_raw_search__{to_code}"
-                smoothed_table_name = f"{signal}_smoothed_search__{to_code}"
-                geomap_task = SQLExecuteQueryOperator(
+                geo_mapped_table_name = f"{signal}_raw_search__{to_code}__{'{{ ds_nodash }}'}"
+                smoothed_table_name = f"{signal}_smoothed_search__{to_code}__{'{{ ds_nodash }}'}"
+                geomap_task = SQLExecuteQueryDoubleOperator(
                     task_id=task_id,
                     conn_id=PG_CONN_ID,
                     sql=f"""
-                        DROP TABLE IF EXISTS {DAG_ID}.{geo_mapped_table_name}__{ds_nodash_str};
-                        CREATE TABLE {DAG_ID}.{geo_mapped_table_name}__{ds_nodash_str} AS
+                        DROP TABLE IF EXISTS {DAG_ID}.{geo_mapped_table_name};
+                        CREATE TABLE {DAG_ID}.{geo_mapped_table_name} AS
                         SELECT
                             geo_value,
                             time_value,
                             {signal} as val
-                        FROM {DAG_ID}.{from_table_name}_{ds_nodash_str}
+                        FROM {DAG_ID}.{from_table_name}
                         ORDER BY geo_value, time_value DESC;
                     """,
                 )
             else:
-                geo_mapped_table_name = f"{signal}_raw_search_fa__{to_code}"
-                smoothed_table_name = f"{signal}_smoothed_search_fa__{to_code}"
+                geo_mapped_table_name = f"{signal}_raw_search_fa__{to_code}__{'{{ ds_nodash }}'}"
+                smoothed_table_name = f"{signal}_smoothed_search_fa__{to_code}__{'{{ ds_nodash }}'}"
                 geomap_task = GeomapOperator(
                     task_id=task_id,
                     conn_id=PG_CONN_ID,
@@ -293,7 +293,7 @@ def google_symptoms():
                     crosswalk_version_id=CROSSWALK_VERSION,
                 )
 
-            calculate_seven_day_avg = SQLExecuteQueryOperator(
+            calculate_seven_day_avg = SQLExecuteQueryDoubleOperator(
                 task_id=f"calculate_seven_day_avg_{to_code}_{signal}",
                 conn_id=PG_CONN_ID,
                 sql="calculate_seven_day_avg.sql",

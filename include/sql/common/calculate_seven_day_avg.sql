@@ -1,6 +1,6 @@
-DROP TABLE IF EXISTS {{ params.source }}.{{ params.result_table_name }}__{{ ds_nodash }};
+DROP TABLE IF EXISTS {{ params.source }}.{{ params.result_table_name }};
 
-CREATE TABLE {{ params.source }}.{{ params.result_table_name }}__{{ ds_nodash }} AS
+CREATE TABLE {{ params.source }}.{{ params.result_table_name }} AS
 -- Generate a complete set of time_values bounded by the earliest and latest time_values
 -- seen in the source table.
 WITH full_date_range AS (
@@ -9,12 +9,12 @@ WITH full_date_range AS (
             (
                 SELECT
                     MIN(time_value)
-                    FROM {{ params.source }}.{{ params.source_table_name }}__{{ ds_nodash }}
+                    FROM {{ params.source }}.{{ params.source_table_name }}
             ),
             (
                 SELECT
                     MAX(time_value)
-                    FROM {{ params.source }}.{{ params.source_table_name }}__{{ ds_nodash }}
+                    FROM {{ params.source }}.{{ params.source_table_name }}
             ),
             '1 day'
         -- `generate_series` creates a list of datetimes. Cast back to date.
@@ -27,7 +27,7 @@ all_dates_all_geos AS (
     CROSS JOIN (
         SELECT
             DISTINCT(geo_value) AS geo_value
-        FROM {{ params.source }}.{{ params.source_table_name }}__{{ ds_nodash }}
+        FROM {{ params.source }}.{{ params.source_table_name }}
     ) as t
 ),
 -- Join the complete set of dates and the source table. Since the moving
@@ -41,7 +41,7 @@ source_with_all_dates AS (
         t.{{ params.signal_col }}
     FROM all_dates_all_geos as d
     LEFT JOIN
-        {{ params.source }}.{{ params.source_table_name }}__{{ ds_nodash }} AS t
+        {{ params.source }}.{{ params.source_table_name }} AS t
     ON
         d.time_value = t.time_value
         AND d.geo_value = t.geo_value
@@ -73,6 +73,6 @@ FROM (
 WHERE time_value >= (
     SELECT
         MIN(time_value)
-        FROM {{ params.source }}.{{ params.source_table_name }}__{{ ds_nodash }}
+        FROM {{ params.source }}.{{ params.source_table_name }}
 ) + 6
 ;

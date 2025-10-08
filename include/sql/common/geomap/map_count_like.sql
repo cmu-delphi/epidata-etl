@@ -12,9 +12,9 @@
 -- SET work_mem = '32MB';
 
 -- Drop the load table if it exists to prevent errors.
-DROP TABLE IF EXISTS {{ params.source }}.{{ params.to_table_name }}__{{ ds_nodash }};
+DROP TABLE IF EXISTS {{ params.source }}.{{ params.to_table_name }};
 
-CREATE TABLE {{ params.source }}.{{ params.to_table_name }}__{{ ds_nodash }} AS
+CREATE TABLE {{ params.source }}.{{ params.to_table_name }} AS
 -- Crosswalk table rows are at the census tract level. Group these up to (likely
 -- larger) regions  in the intersection of from/to geocodes.
 WITH crosswalk AS (
@@ -61,7 +61,7 @@ SELECT
       {% endif -%}
     {% endfor -%}
 FROM
-    {{ params.source }}.{{ params.from_table_name }}__{{ ds_nodash }} data_table
+    {{ params.source }}.{{ params.from_table_name }} data_table
 RIGHT JOIN
     crosswalk
 ON

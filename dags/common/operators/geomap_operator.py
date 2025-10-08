@@ -4,7 +4,8 @@ from collections.abc import Sequence
 from typing import Literal, get_args
 
 import psycopg2
-from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
+
+from dags.common.operators.sql_double_template import SQLExecuteQueryDoubleOperator
 
 LIT_GEO_TYPES = Literal[
     "county",
@@ -26,7 +27,7 @@ LIT_GEO_TYPES = Literal[
 geo_types = get_args(LIT_GEO_TYPES)
 
 
-class GeomapOperator(SQLExecuteQueryOperator):
+class GeomapOperator(SQLExecuteQueryDoubleOperator):
     """Extend the SQL operator to replace a geocode.
 
     Note that there are more parameters not listed which operate the same as

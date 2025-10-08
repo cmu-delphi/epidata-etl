@@ -109,6 +109,19 @@ def test_s3_hook_delphi_read_csv_to_polars(sample_csv_data, sample_schema_types)
 
     assert df.equals(expected)
 
+def test_s3_hook_delphi_read_csv_to_polars_ragged(sample_ragged_csv_data, sample_schema_types):
+    """Test that the S3HookDelphi class can read a CSV file to a Polars DataFrame."""
+    s3_key = "test/data.csv"
+
+    # Create expected DataFrame
+    expected = pl.read_csv(io.StringIO(sample_ragged_csv_data), truncate_ragged_lines=True)
+
+    with mock.patch("polars.read_csv", return_value=expected):
+        s3_hook = S3HookDelphi(aws_conn_id="aws_default")
+        df = s3_hook.read_file_to_polars(s3_key, schema_types=sample_schema_types, truncate_ragged_lines=True)
+
+    assert df.equals(expected)
+
 
 def test_s3_hook_delphi_read_csv_to_polars_wrong_order():
     """Test that the S3HookDelphi class can read a CSV file with wrong column order to a Polars DataFrame."""

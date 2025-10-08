@@ -35,7 +35,7 @@ AWS_CONN_ID = "aws_default"
 DAG_ID = "nndss"
 DATASET = "x9gk-5huc"
 S3_KEY = f"{DAG_ID}/nndss_{{ ds_nodash }}"
-CHUNK_SIZE = 500000
+CHUNK_SIZE = 500_000
 
 
 @dag(
@@ -97,7 +97,7 @@ def nndss():
 
         keys = []
         for chunk in range(chunk_total):
-            keys.append(f"{DAG_ID}/pull_data_{now}_{chunk_total}_{chunk}.csv.gz")
+            keys.append(f"{DAG_ID}/pull_data_{now}_chunk_{chunk_total}_{chunk}.csv.gz")
 
         task_logger.info(f"S3 keys to be used: {keys}")
         return keys

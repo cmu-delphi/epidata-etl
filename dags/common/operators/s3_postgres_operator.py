@@ -58,6 +58,7 @@ class S3ToPostgresOperator(BaseOperator):
         schema_types: dict[str, str],
         mode: Literal["create", "append", "truncate"],
         s3_bucket: str | None = None,
+        truncate_ragged_lines: bool = False,
         date_formats: dict[str, str | list[str]] | None = None,
         datetime_formats: dict[str, str | list[str]] | None = None,
         date_kwargs: dict[str, Any] | None = None,
@@ -85,6 +86,7 @@ class S3ToPostgresOperator(BaseOperator):
         self.datetime_formats = datetime_formats
         self.date_kwargs = date_kwargs
         self.datetime_kwargs = datetime_kwargs
+        self.truncate_ragged_lines = truncate_ragged_lines
 
     def execute(self, context):  # Airflow requires `context` # noqa: ARG002
         df = self.s3_hook_delphi.read_file_to_polars(
@@ -95,6 +97,7 @@ class S3ToPostgresOperator(BaseOperator):
             datetime_formats=self.datetime_formats,
             date_kwargs=self.date_kwargs,
             datetime_kwargs=self.datetime_kwargs,
+            truncate_ragged_lines=self.truncate_ragged_lines,
         )
         self.pg_hook_delphi.write_polars_df_to_postgres(
             df, self.postgres_table_name, self.schema_types, self.table_mode

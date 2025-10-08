@@ -6,10 +6,13 @@ the Operator is calling the function correctly.
 
 from unittest import mock
 
+import pytest
+
 from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
 
 
-def test_S3ToPostgresOperator(mock_context, sample_schema_types):
+@pytest.mark.parametrize("ragged", [False, True])
+def test_S3ToPostgresOperator(mock_context, sample_schema_types, ragged):
     """Testing S3ToPostgresOperator.
 
     Just tests the operator interface, the internals are tested in
@@ -25,6 +28,7 @@ def test_S3ToPostgresOperator(mock_context, sample_schema_types):
             schema_types=sample_schema_types,
             mode="truncate",
             postgres_conn_id="postgres_default",
+            truncate_ragged_lines=ragged
         )
         operator.execute(mock_context)
         mock_s3_hook_delphi.assert_called_once()
@@ -37,6 +41,7 @@ def test_S3ToPostgresOperator(mock_context, sample_schema_types):
             datetime_formats=None,
             date_kwargs=None,
             datetime_kwargs=None,
+            truncate_ragged_lines=ragged
         )
         mock_pg_hook_delphi.assert_called_once()
         mock_pg_hook_delphi.assert_called_with(postgres_conn_id="postgres_default", default_args= {}, task_id = "test_s3_to_postgres_operator")
