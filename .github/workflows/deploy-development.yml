@@ -1,16 +1,16 @@
-name: Deploy staging to epidata-etl-staging
+name: Deploy development to epidata-etl-development
 
 on:
   push:
     branches:
-      - staging
+      - development
 
 concurrency:
-  group: deploy-staging
+  group: deploy-development
   cancel-in-progress: false
 
 env:
-  DEPLOYMENT_URL: ${{ vars.EPIDATA_ETL_STAGING_DEPLOYMENT_URL }}
+  DEPLOYMENT_URL: ${{ vars.EPIDATA_ETL_DEVELOPMENT_DEPLOYMENT_URL }}
   ASTRO_API_TOKEN: ${{ secrets.EPIDATA_ETL_DATA_OPS_WORKSPACE_AUTHOR_TOKEN }}
 
 jobs:
@@ -26,10 +26,10 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
-    - name: Deploy to epidata-etl-staging
+    - name: Deploy to epidata-etl-development
       uses: astronomer/deploy-action@v0.10.1
       with:
-        deployment-name: epidata-etl-staging
+        deployment-name: epidata-etl-development
         workspace: data-ops
         parse: true
         force: false
@@ -48,8 +48,8 @@ jobs:
         uses: dorny/paths-filter@v3
         id: changes
         with:
-          base: 'staging'
-          ref: 'staging'
+          base: 'development'
+          ref: 'development'
           predicate-quantifier: 'every'
           filters: |
             common:
@@ -243,9 +243,9 @@ jobs:
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          aws-access-key-id: ${{ secrets.EPIDATA_ETL_STAGING_AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.EPIDATA_ETL_STAGING_AWS_SECRET_ACCESS_KEY }}
-          aws-region: ${{ vars.EPIDATA_ETL_STAGING_S3_BUCKET_REGION }}
+          aws-access-key-id: ${{ secrets.EPIDATA_ETL_DEVELOPMENT_AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.EPIDATA_ETL_DEVELOPMENT_AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ vars.EPIDATA_ETL_DEVELOPMENT_S3_BUCKET_REGION }}
       - name: Cleanup .gz stash files
         run: |
           # Deleting .gz files with exactly 1 slash prefix that was last modified/created when workflow started.
@@ -253,7 +253,7 @@ jobs:
           workflow_start_timestamp=${{ needs.set-start-timestamp.outputs.start_timestamp }}
           # List all .gz files with exactly 1 slash prefix with their LastModified timestamps
           aws s3api list-objects-v2 \
-            --bucket ${{ vars.EPIDATA_ETL_STAGING_S3_BUCKET }} \
+            --bucket ${{ vars.EPIDATA_ETL_DEVELOPMENT_S3_BUCKET }} \
             --query 'Contents[?ends_with(Key, `.gz`) && contains(Key, `/`)][].[Key, LastModified]' \
             --output text | \
           while read -r key last_modified; do
@@ -262,7 +262,7 @@ jobs:
               file_time=$(date -u -d "${last_modified:0:19}" +"%s")
               # Check if file was created since workflow started, then delete
               if [[ $file_time -ge $workflow_start_timestamp ]]; then
-                aws s3 rm "s3://${{ vars.EPIDATA_ETL_STAGING_S3_BUCKET }}/$key"
+                aws s3 rm "s3://${{ vars.EPIDATA_ETL_DEVELOPMENT_S3_BUCKET }}/$key"
                 echo "Last modified at: $last_modified"
                 if [ $? -eq 0 ]; then
                   echo "Successfully deleted: $key"

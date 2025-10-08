@@ -1,0 +1,22 @@
+name: Deploy staging to epidata-etl-staging
+
+on:
+  push:
+    branches:
+      - staging
+
+env:
+  ASTRO_API_TOKEN: ${{ secrets.EPIDATA_ETL_DATA_OPS_WORKSPACE_AUTHOR_TOKEN }}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+    - name: Deploy to epidata-etl-staging
+      uses: astronomer/deploy-action@v0.10.1
+      with:
+        deployment-name: epidata-etl-staging
+        workspace: data-ops
+        parse: true
+        force: false
+        wake-on-deploy: true # TODO - Remove this after testing with dev class deployment.
