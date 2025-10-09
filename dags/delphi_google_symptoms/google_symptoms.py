@@ -190,7 +190,11 @@ def google_symptoms():
             task_id=f"create_{geo_level}_normalized_table",
             conn_id=PG_CONN_ID,
             sql="create_source_tables.sql",
-            params={"table_name": f"processed_{geo_level}", "columns": DB_META_SSET_COLTYPES, "source": DAG_ID},
+            params={
+                "table_name": f"processed_{geo_level}_{'{{ ds_nodash }}'}",
+                "columns": DB_META_SSET_COLTYPES,
+                "source": DAG_ID,
+            },
             trigger_rule="none_failed_min_one_success",
         )
 
