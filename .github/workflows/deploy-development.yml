@@ -1,0 +1,275 @@
+name: Deploy development to epidata-etl-development
+
+on:
+  push:
+    branches:
+      - development
+
+concurrency:
+  group: deploy-development
+  cancel-in-progress: false
+
+env:
+  DEPLOYMENT_URL: ${{ vars.EPIDATA_ETL_DEVELOPMENT_DEPLOYMENT_URL }}
+  ASTRO_API_TOKEN: ${{ secrets.EPIDATA_ETL_DATA_OPS_WORKSPACE_AUTHOR_TOKEN }}
+
+jobs:
+  set-start-timestamp:
+    runs-on: ubuntu-latest
+    outputs:
+      start_timestamp: ${{ steps.set_start_timestamp.outputs.start_timestamp }}
+    steps:
+      - name: Set workflow start timestamp
+        id: set_start_timestamp
+        run: echo "start_timestamp=$(date -u +%s)" >> $GITHUB_OUTPUT
+
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+    - name: Deploy to epidata-etl-development
+      uses: astronomer/deploy-action@v0.10.1
+      with:
+        deployment-name: epidata-etl-development
+        workspace: data-ops
+        parse: true
+        force: false
+        wake-on-deploy: true # TODO - Remove this after testing with dev class deployment.
+
+  check-diff:
+    runs-on: ubuntu-latest
+    needs: deploy
+    outputs:
+      dag_ids: ${{ steps.determine_dag_ids.outputs.dag_ids }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Check for changes in DAG paths
+        uses: dorny/paths-filter@v3
+        id: changes
+        with:
+          base: 'development'
+          ref: 'development'
+          predicate-quantifier: 'every'
+          filters: |
+            common:
+              - 'dags/common/**'
+            quartz_covid:
+              - 'dags/delphi_quartz_covid/**'
+            quartz_flu:
+              - 'dags/delphi_quartz_flu/**'
+            nssp:
+              - 'dags/delphi_nssp/**'
+            nwss_wastewater_concentration:
+              - 'dags/delphi_nwss_wastewater/**'
+              - '!dags/delphi_nwss_wastewater/nwss_metric.py'
+            nwss_wastewater_metric:
+              - 'dags/delphi_nwss_wastewater/**'
+              - '!dags/delphi_nwss_wastewater/nwss_concentration.py'
+            nndss:
+              - 'dags/delphi_nndss/**'
+            nhsn_prelim:
+              - 'dags/delphi_nhsn/**'
+              - '!dags/delphi_nhsn/nhsn_regular.py'
+            nhsn_regular:
+              - 'dags/delphi_nhsn/**'
+              - '!dags/delphi_nhsn/nhsn_prelim.py'
+            google_symptoms:
+              - 'dags/delphi_google_symptoms/**'
+
+      - name: Determine DAG IDs to trigger
+        id: determine_dag_ids
+        run: |
+          # If common files changed, trigger all DAGs
+          # Otherwise trigger only dags relevant to changes
+          if [[ "${{ steps.changes.outputs.common }}" == "true" ]]; then
+            echo "Changes detected in dags/common/ - triggering ALL relevant DAGs"
+            dag_ids='["quartz_covid","quartz_flu","nssp","nwss_wastewater_concentration","nwss_wastewater_metric","nndss","nhsn_prelim","nhsn_regular","google_symptoms"]'
+          else
+            # reformat from [dag1,dag2] to ["dag1","dag2"]
+            dag_ids="${{ steps.changes.outputs.changes }}"
+            dag_ids=$(echo "$dag_ids" | tr -d '[]' | tr ',' '\n' | awk '{printf "\"%s\",", $0}' | sed 's/,$//')
+            dag_ids="[$dag_ids]"
+          fi
+
+          echo "dag_ids=$dag_ids" >> $GITHUB_OUTPUT
+          echo "DAG IDs to trigger: $dag_ids"
+
+  run-dags:
+    runs-on: ubuntu-latest
+    needs: [deploy, check-diff]
+    if: ${{ needs.check-diff.outputs.dag_ids != '[""]' }}
+    strategy:
+        fail-fast: false
+        matrix:
+            dag_id: ${{ fromJson(needs.check-diff.outputs.dag_ids) }}
+    steps:
+      - name: Reparse ${{ matrix.dag_id }}
+        id: reparse_dag
+        run: |
+          # Wait then Reparse DAG
+
+          # Wait 1 minute for dag to be ready post-deployment
+          sleep 60
+
+          # Get dag details
+          response=$(curl --fail --retry 5 --retry-delay 5 -s -w "%{http_code}" -X GET "https://${{ env.DEPLOYMENT_URL }}/api/v2/dags/${{ matrix.dag_id }}" \
+              -H 'Cache-Control: no-cache' \
+              -H "Authorization: Bearer ${{ env.ASTRO_API_TOKEN }}")
+
+          http_code="${response: -3}"
+          if [[ "$http_code" -ne 200 ]]; then
+              echo "ERROR: Failed to get dag details. HTTP code: $http_code"
+              echo "$response"
+              exit 1
+          fi
+
+          # Extract file_token from response
+          file_token=$(echo "$response" | grep -o '"file_token":"[^"]*"' | cut -d'"' -f4)
+          echo "File Token: $file_token"
+
+          if [ -z "$file_token" ] || [ "$file_token" = "null" ]; then
+              echo "ERROR: Failed to extract file_token from response"
+              echo "$response"
+              exit 1
+          fi
+
+          # Reparse DAG
+          echo "Reparsing DAG: ${{ matrix.dag_id }}"
+          response=$(curl --fail --retry 5 --retry-delay 5 -s -w "%{http_code}" -X PUT "https://${{ env.DEPLOYMENT_URL }}/api/v2/parseDagFile/${file_token}" \
+              -H 'Content-Type: application/json' \
+              -H 'Cache-Control: no-cache' \
+              -H "Authorization: Bearer ${{ env.ASTRO_API_TOKEN }}" \
+              -d "{
+                  \"logical_date\": \"$(date -u +'%Y-%m-%dT%H:%M:%SZ')\"
+                  }")
+
+          http_code="${response: -3}"
+          if [[ "$http_code" -ne 201 ]]; then
+              echo "ERROR: Failed to reparse DAG. HTTP code: $http_code"
+              echo "$response"
+              exit 1
+          fi
+
+      - name: Trigger DAG run for ${{ matrix.dag_id }}
+        id: trigger_dag
+        run: |
+          echo "Triggering DAG: ${{ matrix.dag_id }}"
+
+          response=$(curl --fail --retry 5 --retry-delay 5 -s -w "%{http_code}" -X POST "https://${{ env.DEPLOYMENT_URL }}/api/v2/dags/${{ matrix.dag_id }}/dagRuns" \
+              -H 'Content-Type: application/json' \
+              -H 'Cache-Control: no-cache' \
+              -H "Authorization: Bearer ${{ env.ASTRO_API_TOKEN }}" \
+              -d "{
+                  \"logical_date\": \"$(date -u +'%Y-%m-%dT%H:%M:%SZ')\"
+                  }")
+
+          http_code="${response: -3}"
+          if [[ "$http_code" -ne 200 ]]; then
+              echo "ERROR: Failed to trigger DAG. HTTP code: $http_code"
+              echo "$response"
+              exit 1
+          fi
+
+          # Extract dag_run_id from response
+          dag_run_id=$(echo "$response" | grep -o '"dag_run_id":"[^"]*"' | cut -d'"' -f4)
+
+          if [ -z "$dag_run_id" ] || [ "$dag_run_id" = "null" ]; then
+              echo "ERROR: Failed to extract dag_run_id from response"
+              echo "$response"
+              exit 1
+          fi
+
+          echo "DAG triggered successfully with run ID: $dag_run_id"
+          echo "dag_run_id=$dag_run_id" >> $GITHUB_OUTPUT
+
+      - name: Monitor execution of ${{ matrix.dag_id }}
+        id: monitor_dag
+        timeout-minutes: 25
+        run: |
+          dag_run_id="${{ steps.trigger_dag.outputs.dag_run_id }}"
+          dag_id="${{ matrix.dag_id }}"
+
+          echo "Monitoring DAG execution: $dag_id (run: $dag_run_id)"
+          echo "Link to run: https://${{ env.DEPLOYMENT_URL }}/dags/$dag_id/runs/$dag_run_id"
+
+          while true; do
+              response=$(curl --fail --retry 5 --retry-delay 5 -s -w "%{http_code}" -X GET "https://${{ env.DEPLOYMENT_URL }}/api/v2/dags/$dag_id/dagRuns/$dag_run_id" \
+                  -H 'Cache-Control: no-cache' \
+                  -H "Authorization: Bearer ${{ env.ASTRO_API_TOKEN }}")
+
+              http_code="${response: -3}"
+              if [[ "$http_code" -ne 200 ]]; then
+                  echo "ERROR: Failed to get DAG status. HTTP code: $http_code"
+                  echo "$response"
+                  exit 1
+              fi
+
+              # Extract status from response
+              status=$(echo "$response" | grep -o '"state":"[^"]*"' | cut -d'"' -f4)
+              echo "Current status: $status"
+              if [[ "$status" == "success" || "$status" == "failed" ]]; then
+                  break
+              fi
+
+              sleep 30
+          done
+
+          echo "status=$status" >> $GITHUB_OUTPUT
+          echo "Final status: $status"
+
+      - name: ${{ matrix.dag_id }} execution result
+        run: |
+          status="${{ steps.monitor_dag.outputs.status }}"
+          dag_id="${{ matrix.dag_id }}"
+          dag_run_id="${{ steps.trigger_dag.outputs.dag_run_id }}"
+          
+          if [[ "$status" == "success" ]]; then
+              echo "SUCCESS: DAG '$dag_id' executed successfully!"
+          else
+              echo "FAILURE: DAG '$dag_id' failed with status: $status"
+              echo "Check details at:"
+              echo "https://${{ env.DEPLOYMENT_URL }}/dags/$dag_id/runs/$dag_run_id"
+              exit 1
+          fi
+
+  cleanup:
+    runs-on: ubuntu-latest
+    # Cleanup should run after run-dags have completed, regardless of whether run-dags was successful.
+    # https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#example-not-requiring-successful-dependent-jobs
+    needs: [set-start-timestamp, run-dags]
+    if: always()
+    steps:
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.EPIDATA_ETL_DEVELOPMENT_AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.EPIDATA_ETL_DEVELOPMENT_AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ vars.EPIDATA_ETL_DEVELOPMENT_S3_BUCKET_REGION }}
+      - name: Cleanup .gz stash files
+        run: |
+          # Deleting .gz files with exactly 1 slash prefix that was last modified/created when workflow started.
+
+          workflow_start_timestamp=${{ needs.set-start-timestamp.outputs.start_timestamp }}
+          # List all .gz files with exactly 1 slash prefix with their LastModified timestamps
+          aws s3api list-objects-v2 \
+            --bucket ${{ vars.EPIDATA_ETL_DEVELOPMENT_S3_BUCKET }} \
+            --query 'Contents[?ends_with(Key, `.gz`) && contains(Key, `/`)][].[Key, LastModified]' \
+            --output text | \
+          while read -r key last_modified; do
+            if [[ -n "$key" && "$key" != "None" ]]; then
+              # Convert LastModified to epoch seconds
+              file_time=$(date -u -d "${last_modified:0:19}" +"%s")
+              # Check if file was created since workflow started, then delete
+              if [[ $file_time -ge $workflow_start_timestamp ]]; then
+                aws s3 rm "s3://${{ vars.EPIDATA_ETL_DEVELOPMENT_S3_BUCKET }}/$key"
+                echo "Last modified at: $last_modified"
+                if [ $? -eq 0 ]; then
+                  echo "Successfully deleted: $key"
+                else
+                  echo "Failed to delete: $key"
+                  exit 1
+                fi
+              fi
+            fi
+          done
