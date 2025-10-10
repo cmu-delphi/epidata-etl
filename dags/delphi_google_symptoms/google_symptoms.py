@@ -50,6 +50,7 @@ GEOS = os.getenv("GOOGLE_SYMPTOMS_GEOS", DEFAULT_GEOS)
 GEO_AGG_LEVELS = {geo: "state" if geo in ("nation", "hhs", "state") else "county" for geo in GEOS.split(",")}
 
 CROSSWALK_VERSION = 20250922
+S3_PREFIX = f"{DAG_ID}/{'{{ ds_nodash }}'}"
 
 
 @dag(
@@ -130,7 +131,7 @@ def google_symptoms():
             op_kwargs={
                 "source": f"{geo_level}_{DAG_ID}",
                 "bucket": os.getenv("AWS_S3_BUCKET"),
-                "key_prefix": f"{DAG_ID}/{geo_level}_{'{{ ds_nodash }}'}",
+                "key_prefix": f"{S3_PREFIX}/{geo_level}_{'{{ data_interval_start | ts_nodash }}'}",
                 "pull_old_task_id": f"create_{geo_level}_source_table",
                 "pull_fresh_task_id": f"pull_{geo_level}_{DAG_ID}_from_api",
             },
@@ -165,7 +166,7 @@ def google_symptoms():
             bigquery_sql="pull_from_bigquery.sql",
             # TODO decide what date to use in filename, query date or pulled date
             s3_bucket=AWS_S3_BUCKET,
-            s3_key=f"{DAG_ID}/{geo_level}_{'{{ ds_nodash }}'}.csv.gz",
+            s3_key=f"{S3_PREFIX}/{geo_level}_{'{{ data_interval_start | ts_nodash }}'}.csv.gz",
             params={
                 "symptom_cols": ", ".join(list(SYMPTOM_COLTYPES.keys())),
                 "table_suffix": table_suffix,
@@ -176,7 +177,7 @@ def google_symptoms():
         pull_google_symptoms_from_file = S3ToPostgresOperator(
             task_id=f"pull_{geo_level}_{DAG_ID}_from_file",
             s3_bucket=AWS_S3_BUCKET,
-            s3_key=f"{DAG_ID}/{geo_level}_{'{{ ds_nodash }}'}.csv.gz",
+            s3_key=f"{S3_PREFIX}/{geo_level}_{'{{ data_interval_start | ts_nodash }}'}.csv.gz",
             postgres_table_name=f"{DAG_ID}.{geo_level}_{'{{ ds_nodash }}'}",
             schema_types=SOURCE_META_SYMPTOM_COLTYPES,
             postgres_conn_id=PG_CONN_ID,

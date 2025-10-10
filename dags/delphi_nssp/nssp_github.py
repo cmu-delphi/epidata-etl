@@ -32,16 +32,9 @@ AWS_CONN_ID = "aws_default"
 
 # unique-ish per dag (some may share constants)
 DAG_ID = "nssp_github"
-S3_KEY = f"{DAG_ID}/pull_data_{'{{ ds_nodash }}'}.csv.gz"
+S3_KEY = f"{DAG_ID}/{'{{ ds_nodash }}'}/pull_data_{'{{ data_interval_start | ts_nodash }}'}.csv.gz"
 GEOS = ["nation", "state", "hhs", "hrr", "msa", "county"]
 CROSSWALK_VERSION = 20250922
-params = {
-    "signals": {
-        "percent_visits_covid": "pct_ed_visits_covid",
-        "percent_visits_influenza": "pct_ed_visits_influenza",
-        "percent_visits_rsv": "pct_ed_visits_rsv",
-    }
-}
 LONG_TABLE_NAME = "nssp_long_{{ ds_nodash }}"
 SOURCE_TABLE_NAME = "pull_data_{{ ds_nodash }}"
 

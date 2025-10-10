@@ -34,7 +34,7 @@ AWS_CONN_ID = "aws_default"
 # unique-ish per dag (some may share constants)
 DAG_ID = "nndss"
 DATASET = "x9gk-5huc"
-S3_KEY = f"{DAG_ID}/nndss_{{ ds_nodash }}"
+S3_KEY = f"{DAG_ID}/{'{{ ds_nodash }}'}/nndss_{'{{ data_interval_start | ts_nodash }}'}"
 CHUNK_SIZE = 500_000
 
 
