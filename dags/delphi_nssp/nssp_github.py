@@ -60,11 +60,11 @@ SOURCE_TABLE_NAME = "pull_data_{{ ds_nodash }}"
     max_active_runs=1,
 )
 def nssp():
-    def check_updates(owner, repo, path):
+    def check_updates(conn_id, owner, repo, path):
         """
         hits github api for checking latest file update from cdc github repo
         """
-        http_hook = HttpHook(http_conn_id="github")
+        http_hook = HttpHook(http_conn_id=conn_id, method="GET")
         endpoint = f"repos/{owner}/{repo}/commits?path={path}&per_page=1"
 
         response = http_hook.run(endpoint)
@@ -81,6 +81,7 @@ def nssp():
         task_id=f"check_{DAG_ID}_updates",
         python_callable=check_updates,
         op_kwargs={
+            "conn_id": "github_api_default",
             "owner": "CDCgov",
             "repo": "covid19-forecast-hub",
             "path": "auxiliary-data/nssp-raw-data",
