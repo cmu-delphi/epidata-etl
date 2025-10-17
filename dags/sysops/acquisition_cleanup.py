@@ -5,6 +5,7 @@ import pendulum
 from airflow.decorators import dag
 from airflow.providers.ssh.operators.ssh import SSHOperator
 
+
 @dag(
     dag_id="acquisition_cleanup",
     schedule="0 6 * * 0",
@@ -15,7 +16,6 @@ from airflow.providers.ssh.operators.ssh import SSHOperator
     max_active_runs=1,
 )
 def acquisition_cleanup():
-
     list_files_in_acq_dir = SSHOperator(
         task_id="list_files_in_acq_dir",
         ssh_conn_id="acquisition_ssh_default",
@@ -49,6 +49,7 @@ def acquisition_cleanup():
     )
 
     list_files_in_acq_dir >> check_leftover_csv >> delete_data
+
 
 acquisition_cleanup()
 
