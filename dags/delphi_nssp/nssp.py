@@ -223,6 +223,43 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str):
         return map_nation_tasks
 
     @task_group
+    def state_tasks():
+        map_state_tasks = []
+        for signal in SOCRATA_SIGNALS_MAP.values():
+            table_name = f"{signal}__state" + "__{{ ds_nodash }}"
+            # mapping from a full english name (e.g. Texas) to a letter one (e.g. TX)
+            map_state = GeomapOperator(
+                task_id=f"extract_state_{signal}_table",
+                conn_id=db_conn_id,
+                rate_like=True,
+                missing_fill_ave=False,
+                source=DAG_ID,
+                from_table_name=table_name_normalized,
+                to_table_name=table_name,
+                from_code="state_name",
+                to_code="state",
+                data_col=signal,
+                group_by_cols=["time_value"],
+                filter_conditions="data_table.county = 'All' AND data_table.geography != 'United States'",
+                from_geo_col="geography",
+                crosswalk_version_id=CROSSWALK_VERSION,
+            )
+            move_to_single_table = SQLExecuteQueryDoubleOperator(
+                task_id=f"merge_{signal}_state",
+                conn_id=PG_CONN_ID,
+                sql=f"""
+                    INSERT INTO {DAG_ID}.{LONG_TABLE_NAME} (
+                        signal, geo_type, geo_value, fill_method, time_value, val
+                    )
+                    SELECT '{signal}' as signal, 'state' as geo_type, geo_value, 'source' as fill_method, time_value, val
+                    FROM {DAG_ID}.{table_name};
+                """,
+            )
+            map_state >> move_to_single_table
+            map_state_tasks.append(map_state)
+        return map_state_tasks
+
+    @task_group
     def county_tasks():
         map_county_tasks = []
         for signal in SOCRATA_SIGNALS_MAP.values():
@@ -254,10 +291,10 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str):
             map_county_tasks.append(map_county)
         return map_county_tasks
 
-    across_geos = nation_tasks() + county_tasks()
+    across_geos = nation_tasks() + state_tasks() + county_tasks()
     for geo_res in GEOS:
         # Nation and county are already handled above
-        if geo_res in ["nation", "county"]:
+        if geo_res in ["nation", "state", "county"]:
             continue
             # TODO possibly add a sensor to auto-trigger the geo mapping portion if the relevant geo mapping tables change
         if geo_res == "hhs":
