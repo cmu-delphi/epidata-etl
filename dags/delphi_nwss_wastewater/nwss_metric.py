@@ -22,6 +22,7 @@ load_dotenv()
 AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
 BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
 AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET")
+ENV = os.getenv("ENV")
 
 # connection ids
 PG_CONN_ID = "postgres_default"
@@ -57,7 +58,12 @@ def nwss_wastewater():
         task_id="create_table",
         conn_id=PG_CONN_ID,
         sql="create_and_overwrite_tables.sql",
-        params={"table_name": "metric", "columns": METRIC_ALL_SOCRATA_COLUMNS, "source": DATASET_PREFIX},
+        params={
+            "table_name": "metric",
+            "columns": METRIC_ALL_SOCRATA_COLUMNS,
+            "source": DATASET_PREFIX,
+            "environment": ENV,
+        },
     )
 
     determine_pull_method = BranchPythonOperator(

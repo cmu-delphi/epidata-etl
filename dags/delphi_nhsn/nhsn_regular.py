@@ -30,6 +30,7 @@ load_dotenv()
 # Required constants, commonly used in most dags
 AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
 BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
+ENV = os.getenv("ENV")
 
 # connection ids
 AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET")
@@ -76,6 +77,7 @@ def nhsn_regular():
             "source": SOURCE,
             "table_name": SOURCE_TABLE_NAME,
             "columns": DAG_CONSTANTS.RAW_SOURCE_SCHEMA_DB,
+            "environment": ENV,
         },
     )
 
