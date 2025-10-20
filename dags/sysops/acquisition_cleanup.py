@@ -24,7 +24,7 @@ def acquisition_cleanup():
 
     # Acquisition turns csv files that got ingested properly into csv.gz files.
     # Therefore, we should not have any leftover .csv files in the acquisition directory when this cleanup runs.
-    # If there are any csv files, it indicates acquisition is running or there is an issue in the acquisition 
+    # If there are any csv files, it indicates acquisition is running or there is an issue in the acquisition
     # process that needs to be addressed.
     # Cleanup will not proceed in this scenario.
     check_leftover_csv = SSHOperator(
