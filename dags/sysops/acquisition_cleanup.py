@@ -19,7 +19,7 @@ def acquisition_cleanup():
     list_files_in_acq_dir = SSHOperator(
         task_id="list_files_in_acq_dir",
         ssh_conn_id="acquisition_ssh_default",
-        command="find {{ conn.acquisition_ssh_default.extra_dejson.acq_dir_prefix }} -type f -maxdepth 2",
+        command="find {{ conn.acquisition_ssh_default.extra_dejson.acq_dir_prefix }} -maxdepth 3",
     )
 
     # Acquisition turns csv files that got ingested properly into csv.gz files.
@@ -46,7 +46,7 @@ def acquisition_cleanup():
     delete_data = SSHOperator(
         task_id="delete_data",
         ssh_conn_id="acquisition_ssh_default",
-        command="rm -rf {{ conn.acquisition_ssh_default.extra_dejson.acq_dir_prefix }}/*",
+        command="rm -rf {{ conn.acquisition_ssh_default.extra_dejson.acq_dir_prefix }}/acquisition_operator*",
     )
 
     list_files_in_acq_dir >> check_leftover_csv >> delete_data
