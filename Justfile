@@ -16,6 +16,7 @@ env_file := ".dev.env"
 # Start up Astronomer stack with local registry running.
 start-astro-all: start-registry touch-env
     astro dev start --env {{env_dir}}/{{env_file}}
+    just load-minio-test-data
 
 # Start up Astronomer stack with local registry running and console logging.
 start-astro-all-debug: start-registry touch-env
@@ -75,22 +76,32 @@ kill-registry:
 #
 # Minio
 #
-# If you want to reload the test data without restarting the stack, run this.
-# Currently just manually copying what minio-init.sh does.
+# Places test data in the Minio bucket. Auto runs on Astro start.
 load-minio-test-data:
     #!/usr/bin/env bash
     # Quartz-specific
     current_timestamp=$(date +"%Y_%m_%d_%H_%M")
     aws s3 cp tests/data/sample/quartz/fakequartzdata.csv s3://localdev/quartz-sars/${current_timestamp}/
+    aws s3 cp tests/data/sample/quartz/fakequartzdata.csv s3://localdev/quartz-flu/${current_timestamp}/
     # Geomap-specific
     for file in tests/data/full/geomap/*.parquet; do
         aws s3 cp $file s3://localdev/geomap/
+    done
+    # Versioning NSSP-specific
+    for file in tests/data/full/nssp/*.csv.gz; do
+        aws s3 cp $file s3://localdev/nssp/
     done
 
 # Clear existing bucket. Not always needed, but sometimes handy.
 clear-minio-test-data:
     #!/usr/bin/env bash
     aws s3 rm "s3://localdev" --recursive
+
+# Use use this to reload the bucket without restarting the stack.
+reload-minio-test-data:
+    #!/usr/bin/env bash
+    just clear-minio-test-data
+    just load-minio-test-data
 
 #
 # Troubleshooting
