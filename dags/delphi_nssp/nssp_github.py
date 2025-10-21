@@ -16,7 +16,7 @@ from dags.common.operators.geomap_operator import GeomapOperator
 from dags.common.operators.http_to_s3_operator import HttpToS3Operator
 from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.operators.sql_double_template import SQLExecuteQueryDoubleOperator
-from dags.common.utils.helper_functions import determine_pull_source
+from dags.common.utils.helper_functions import determine_pull_source, generate_s3_key
 from dags.delphi_nssp.utils.constants import ALL_GITHUB_COLUMNS, DATE_COLUMN_NAME, GITHUB_SIGNALS_MAP
 
 load_dotenv()
@@ -33,7 +33,7 @@ AWS_CONN_ID = "aws_default"
 
 # unique-ish per dag (some may share constants)
 DAG_ID = "nssp_github"
-S3_KEY = f"{DAG_ID}/{'{{ ds_nodash }}'}/pull_data_{'{{ data_interval_start | ts_nodash }}'}.csv.gz"
+S3_KEY = "{{ ti.xcom_pull(task_ids='generate_s3_key') }}"
 GEOS = ["nation", "state", "hhs", "hrr", "msa", "county"]
 CROSSWALK_VERSION = 20250922
 LONG_TABLE_NAME = "nssp_long_{{ ds_nodash }}"
@@ -118,13 +118,15 @@ def nssp():
         TRUNCATE TABLE {DAG_ID}.{LONG_TABLE_NAME};""",
     )
 
+    s3_key = generate_s3_key(DAG_ID, AWS_CONN_ID, AWS_S3_BUCKET)
+
     determine_pull_method = BranchPythonOperator(
         task_id="determine_pull_method",
         python_callable=determine_pull_source,
         op_kwargs={
             "source": DAG_ID,
             "bucket": AWS_S3_BUCKET,
-            "key_prefix": S3_KEY,
+            "aws_conn_id": AWS_CONN_ID,
             "pull_old_task_id": f"pull_{DAG_ID}_from_s3",
         },
         do_xcom_push=False,
@@ -185,6 +187,7 @@ def nssp():
     (
         create_nssp_table
         >> create_long_table
+        >> s3_key
         >> determine_pull_method
         >> [pull_nssp_from_api, pull_nssp_from_s3, check_nssp_updates]
     )

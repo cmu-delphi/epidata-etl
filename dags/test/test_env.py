@@ -11,7 +11,8 @@ Re-running the DAG with no interference means both the staging job will fail.
 """
 
 import os
-from datetime import datetime, timedelta
+from datetime import datetime
+
 from airflow.decorators import dag
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 

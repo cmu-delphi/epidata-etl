@@ -21,7 +21,7 @@ from dags.common.operators.geomap_operator import GeomapOperator
 from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.operators.socrata_s3_operator import SocrataToS3Operator
 from dags.common.operators.sql_double_template import SQLExecuteQueryDoubleOperator
-from dags.common.utils.helper_functions import check_updates_socrata, determine_pull_source
+from dags.common.utils.helper_functions import check_updates_socrata, determine_pull_source, generate_s3_key
 from dags.delphi_nhsn.constants import NHSNConstants
 from dotenv import load_dotenv
 
@@ -42,7 +42,7 @@ SOURCE = "nhsn"
 DAG_ID = f"{SOURCE}_prelim"
 DATASET = "ua7e-t2fy"
 DAG_CONSTANTS = NHSNConstants()
-S3_KEY = f"{DAG_ID}/{'{{ ds_nodash }}'}/nhsn_{'{{ data_interval_start | ts_nodash }}'}.csv.gz"
+S3_KEY = "{{ ti.xcom_pull(task_ids='generate_s3_key') }}"
 DEFAULT_GEOS = "state,hhs,nation"
 GEOS = os.getenv("NHSN_PRELIM_GEOS", DEFAULT_GEOS)
 SOURCE_TABLE_NAME = f"{DAG_ID}_load_table_{'{{ ds_nodash }}'}"
@@ -89,14 +89,15 @@ def nhsn_prelim():
         poke_interval=60 * 10,  # run the callable per poke interval
         timeout=60 * 60 * 6,
     )
+    s3_key = generate_s3_key(DAG_ID, AWS_CONN_ID, AWS_S3_BUCKET)
 
     determine_pull_method = BranchPythonOperator(
         task_id="determine_pull_method",
         python_callable=determine_pull_source,
         op_kwargs={
             "source": DAG_ID,
+            "aws_conn_id": AWS_CONN_ID,
             "bucket": AWS_S3_BUCKET,
-            "key_prefix": S3_KEY,
             "pull_fresh_task_id": "pull_socrata_to_s3",
             "pull_old_task_id": "upload_s3_to_postgres",
         },
@@ -123,7 +124,7 @@ def nhsn_prelim():
     )
 
     # Either get data from the API or from S3.
-    db_init >> determine_pull_method >> [pull_socrata_to_s3, upload_s3_to_postgres, check_nhsn_prelim_updates]
+    db_init >> s3_key >> determine_pull_method >> [pull_socrata_to_s3, upload_s3_to_postgres, check_nhsn_prelim_updates]
     check_nhsn_prelim_updates >> pull_socrata_to_s3 >> upload_s3_to_postgres
 
     # the final step that loads data into the API; all signal processing Tasks should ultimately chain to this:
