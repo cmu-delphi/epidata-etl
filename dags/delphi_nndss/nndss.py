@@ -25,7 +25,7 @@ load_dotenv()
 # Required constants, commonly used in most dags
 AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
 BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
-ENV = os.getenv("ENV")
+RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT")
 
 # connection ids
 AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET")
@@ -71,7 +71,12 @@ def nndss():
         task_id="create_source_table",
         conn_id=PG_CONN_ID,
         sql="create_and_overwrite_tables.sql",
-        params={"table_name": "pull_data", "columns": ALL_SOCRATA_COLUMNS, "source": DAG_ID, "environment": ENV},
+        params={
+            "table_name": "pull_data",
+            "columns": ALL_SOCRATA_COLUMNS,
+            "source": DAG_ID,
+            "runtime_environment": RUNTIME_ENVIRONMENT,
+        },
     )
 
     determine_pull_method = BranchPythonOperator(

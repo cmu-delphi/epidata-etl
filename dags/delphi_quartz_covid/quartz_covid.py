@@ -19,7 +19,7 @@ AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
 BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
 DAG_ID = "quartz_covid"
 params = {"quartz_stash_s3_bucket": os.getenv("QUARTZ_STASH_S3_BUCKET")}
-ENV = os.getenv("ENV")
+RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT")
 
 
 @dag(
@@ -37,7 +37,12 @@ def quartz_covid():
         task_id="create_source_table",
         conn_id="postgres_default",
         sql="create_and_overwrite_tables.sql",
-        params={"table_name": "pull_data", "columns": ALL_SOURCE_COLUMNS, "source": DAG_ID, "environment": ENV},
+        params={
+            "table_name": "pull_data",
+            "columns": ALL_SOURCE_COLUMNS,
+            "source": DAG_ID,
+            "runtime_environment": RUNTIME_ENVIRONMENT,
+        },
     )
 
     @task

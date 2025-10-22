@@ -33,7 +33,7 @@ load_dotenv()
 AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
 BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
 AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET")
-ENV = os.getenv("ENV")
+RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT")
 
 # connection id
 PG_CONN_ID = "postgres_default"
@@ -150,7 +150,7 @@ def google_symptoms():
                 "table_name": f"{geo_level}" + "_{{ ds_nodash }}",
                 "columns": SOURCE_META_SYMPTOM_COLTYPES,
                 "source": DAG_ID,
-                "environment": ENV,
+                "runtime_environment": RUNTIME_ENVIRONMENT,
             },
             trigger_rule="none_failed_min_one_success",
         )
@@ -201,7 +201,7 @@ def google_symptoms():
                 "table_name": f"processed_{geo_level}_{'{{ ds_nodash }}'}",
                 "columns": DB_META_SSET_COLTYPES,
                 "source": DAG_ID,
-                "environment": ENV,
+                "runtime_environment": RUNTIME_ENVIRONMENT,
             },
             trigger_rule="none_failed_min_one_success",
         )

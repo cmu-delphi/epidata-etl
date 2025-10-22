@@ -29,7 +29,7 @@ load_dotenv()
 AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
 BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
 AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET")
-ENV = os.getenv("ENV")
+RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT")
 
 # connection ids
 PG_CONN_ID = "postgres_default"
@@ -72,7 +72,7 @@ def source():
             "table_name": "source.pull_data",
             "columns": ALL_SOURCE_COLUMNS,
             "source": DAG_ID,
-            "environment": ENV,
+            "runtime_environment": RUNTIME_ENVIRONMENT,
         },
     )
 
