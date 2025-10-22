@@ -13,4 +13,3 @@ CREATE TABLE {{ params.source }}.{{ params.table_name }} (
         {% endif -%}
     {% endfor -%}
 );
-TRUNCATE {{params.source }}.{{ params.table_name }};
