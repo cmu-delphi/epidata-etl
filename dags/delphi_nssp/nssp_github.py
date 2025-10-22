@@ -16,7 +16,7 @@ from dags.common.operators.geomap_operator import GeomapOperator
 from dags.common.operators.http_to_s3_operator import HttpToS3Operator
 from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.operators.sql_double_template import SQLExecuteQueryDoubleOperator
-from dags.common.utils.helper_functions import determine_pull_source
+from dags.common.utils.helper_functions import determine_pull_source, generate_s3_key
 from dags.delphi_nssp.utils.constants import ALL_GITHUB_COLUMNS, DATE_COLUMN_NAME, GITHUB_SIGNALS_MAP
 
 load_dotenv()
@@ -24,6 +24,7 @@ load_dotenv()
 # Required constants, commonly used in most dags
 AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
 BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
+RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT")
 
 # connection ids
 AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET")
@@ -32,23 +33,17 @@ AWS_CONN_ID = "aws_default"
 
 # unique-ish per dag (some may share constants)
 DAG_ID = "nssp_github"
-S3_KEY = f"{DAG_ID}/pull_data_{'{{ ds_nodash }}'}.csv.gz"
+S3_KEY = "{{ ti.xcom_pull(task_ids='generate_s3_key') }}"
 GEOS = ["nation", "state", "hhs", "hrr", "msa", "county"]
 CROSSWALK_VERSION = 20250922
-params = {
-    "signals": {
-        "percent_visits_covid": "pct_ed_visits_covid",
-        "percent_visits_influenza": "pct_ed_visits_influenza",
-        "percent_visits_rsv": "pct_ed_visits_rsv",
-    }
-}
 LONG_TABLE_NAME = "nssp_long_{{ ds_nodash }}"
 SOURCE_TABLE_NAME = "pull_data_{{ ds_nodash }}"
+POKE_INTERVAL_MINUTES = 15
 
 
 @dag(
     dag_id=DAG_ID,
-    schedule=None,
+    schedule="0 0 * * *",
     start_date=datetime(2024, 4, 17),
     catchup=False,
     tags=["indicator"],
@@ -58,20 +53,21 @@ SOURCE_TABLE_NAME = "pull_data_{{ ds_nodash }}"
     # enough, since they still run in parallel. This is a blunt way to limit
     # task concurrency. If your local machine has plenty of memory, you may
     # comment this out to speed up DAG execution.
-    max_active_tasks=1,
+    max_active_tasks=2,
     template_searchpath=[
         f"{BASE_SQL_PATH}/nssp",
         f"{BASE_SQL_PATH}/common",
         f"{BASE_SQL_PATH}/common/geomap",
     ],
-    max_active_runs=1,
+    # TODO: Lower to 1 after env-based scheduling is implemented
+    max_active_runs=2,
 )
 def nssp():
-    def check_updates(owner, repo, path):
+    def check_updates(conn_id, owner, repo, path):
         """
         hits github api for checking latest file update from cdc github repo
         """
-        http_hook = HttpHook(http_conn_id="github")
+        http_hook = HttpHook(http_conn_id=conn_id, method="GET")
         endpoint = f"repos/{owner}/{repo}/commits?path={path}&per_page=1"
 
         response = http_hook.run(endpoint)
@@ -79,7 +75,7 @@ def nssp():
             data = response.json()[0]
             commiter_update_str = data["commit"]["author"]["date"]
             updated_ts = pendulum.parse(commiter_update_str)
-            return updated_ts.diff(pendulum.now()).in_hours() < 24
+            return updated_ts.diff(pendulum.now()).in_minutes() < POKE_INTERVAL_MINUTES
         else:
             return False
 
@@ -88,12 +84,14 @@ def nssp():
         task_id=f"check_{DAG_ID}_updates",
         python_callable=check_updates,
         op_kwargs={
+            "conn_id": "github_api_default",
             "owner": "CDCgov",
             "repo": "covid19-forecast-hub",
             "path": "auxiliary-data/nssp-raw-data",
         },
         mode="reschedule",
-        timeout=60 * 10,
+        poke_interval=60 * POKE_INTERVAL_MINUTES,
+        timeout=60 * 60 * 24,
     )
 
     create_nssp_table = SQLExecuteQueryDoubleOperator(
@@ -104,6 +102,7 @@ def nssp():
             "source": DAG_ID,
             "table_name": SOURCE_TABLE_NAME,
             "columns": ALL_GITHUB_COLUMNS,
+            "runtime_environment": RUNTIME_ENVIRONMENT,
         },
     )
 
@@ -122,13 +121,15 @@ def nssp():
         TRUNCATE TABLE {DAG_ID}.{LONG_TABLE_NAME};""",
     )
 
+    s3_key = generate_s3_key(DAG_ID, AWS_CONN_ID, AWS_S3_BUCKET)
+
     determine_pull_method = BranchPythonOperator(
         task_id="determine_pull_method",
         python_callable=determine_pull_source,
         op_kwargs={
             "source": DAG_ID,
             "bucket": AWS_S3_BUCKET,
-            "key_prefix": S3_KEY,
+            "aws_conn_id": AWS_CONN_ID,
             "pull_old_task_id": f"pull_{DAG_ID}_from_s3",
         },
         do_xcom_push=False,
@@ -189,6 +190,7 @@ def nssp():
     (
         create_nssp_table
         >> create_long_table
+        >> s3_key
         >> determine_pull_method
         >> [pull_nssp_from_api, pull_nssp_from_s3, check_nssp_updates]
     )

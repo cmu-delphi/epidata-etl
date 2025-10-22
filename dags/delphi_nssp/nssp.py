@@ -14,7 +14,7 @@ from dags.common.operators.geomap_operator import GeomapOperator
 from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.operators.socrata_s3_operator import SocrataToS3Operator
 from dags.common.operators.sql_double_template import SQLExecuteQueryDoubleOperator
-from dags.common.utils.helper_functions import check_updates_socrata, determine_pull_source
+from dags.common.utils.helper_functions import check_updates_socrata, determine_pull_source, generate_s3_key
 from dags.delphi_nssp.utils.constants import ALL_SOCRATA_COLUMNS, DATE_COLUMN_NAME, SOCRATA_SIGNALS_MAP
 
 load_dotenv()
@@ -22,6 +22,7 @@ load_dotenv()
 # Required constants, commonly used in most dags
 AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
 BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
+RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT")
 
 # connection ids
 AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET")
@@ -31,7 +32,7 @@ AWS_CONN_ID = "aws_default"
 # unique-ish per dag (some may share constants)
 DAG_ID = "nssp"
 DATASET = "rdmq-nq56"
-S3_KEY = f"{DAG_ID}/pull_data_{'{{ ds_nodash }}'}.csv.gz"
+S3_KEY = "{{ ti.xcom_pull(task_ids='generate_s3_key') }}"
 GEOS = ["nation", "state", "hhs", "hrr", "msa", "county"]
 CROSSWALK_VERSION = 20250922
 params = {
@@ -48,11 +49,12 @@ params = {
 }
 LONG_TABLE_NAME = "nssp_long_{{ ds_nodash }}"
 SOURCE_TABLE_NAME = "pull_data_{{ ds_nodash }}"
+POKE_INTERVAL_MINUTES = 15
 
 
 @dag(
     dag_id=DAG_ID,
-    schedule="0 15 * * 5",
+    schedule="0 0 * * *",
     start_date=datetime(2024, 4, 17),
     catchup=False,
     tags=["indicator"],
@@ -62,23 +64,24 @@ SOURCE_TABLE_NAME = "pull_data_{{ ds_nodash }}"
     # enough, since they still run in parallel. This is a blunt way to limit
     # task concurrency. If your local machine has plenty of memory, you may
     # comment this out to speed up DAG execution.
-    max_active_tasks=1,
+    max_active_tasks=2,
     template_searchpath=[
         f"{BASE_SQL_PATH}/nssp",
         f"{BASE_SQL_PATH}/common",
         f"{BASE_SQL_PATH}/common/geomap",
     ],
-    max_active_runs=1,
+    # TODO: Lower to 1 after env-based scheduling is implemented
+    max_active_runs=2,
 )
 def nssp():
     # TODO this solution does not account for race conditions
     check_nssp_updates = PythonSensor(
         task_id=f"check_{DAG_ID}_updates",
         python_callable=check_updates_socrata,
-        op_kwargs={"dataset_id": DATASET},
+        op_kwargs={"dataset_id": DATASET, "diff_in_minutes": POKE_INTERVAL_MINUTES},
         mode="reschedule",
-        poke_interval=60 * 20,
-        timeout=60 * 60 * 6,
+        poke_interval=60 * POKE_INTERVAL_MINUTES,
+        timeout=60 * 60 * 24,
     )
 
     create_nssp_table = SQLExecuteQueryDoubleOperator(
@@ -89,6 +92,7 @@ def nssp():
             "source": DAG_ID,
             "table_name": SOURCE_TABLE_NAME,
             "columns": ALL_SOCRATA_COLUMNS,
+            "runtime_environment": RUNTIME_ENVIRONMENT,
         },
     )
 
@@ -107,18 +111,19 @@ def nssp():
         TRUNCATE TABLE {DAG_ID}.{LONG_TABLE_NAME};""",
     )
 
+    s3_key = generate_s3_key(DAG_ID, AWS_CONN_ID, AWS_S3_BUCKET)
+
     determine_pull_method = BranchPythonOperator(
         task_id="determine_pull_method",
         python_callable=determine_pull_source,
         op_kwargs={
             "source": DAG_ID,
+            "aws_conn_id": AWS_CONN_ID,
             "bucket": AWS_S3_BUCKET,
-            "key_prefix": S3_KEY,
             "pull_old_task_id": f"pull_{DAG_ID}_from_s3",
         },
         do_xcom_push=False,
     )
-
     pull_nssp_from_api = SocrataToS3Operator(
         task_id=f"pull_{DAG_ID}_from_api",
         dataset_id=DATASET,
@@ -169,7 +174,8 @@ def nssp():
     _geomapping_tasks = nssp_geomapping_tasks(PG_CONN_ID, table_name_normalized)
 
     (
-        create_nssp_table
+        s3_key
+        >> create_nssp_table
         >> create_long_table
         >> determine_pull_method
         >> [pull_nssp_from_api, pull_nssp_from_s3, check_nssp_updates]
@@ -223,6 +229,43 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str):
         return map_nation_tasks
 
     @task_group
+    def state_tasks():
+        map_state_tasks = []
+        for signal in SOCRATA_SIGNALS_MAP.values():
+            table_name = f"{signal}__state" + "__{{ ds_nodash }}"
+            # mapping from a full english name (e.g. Texas) to a letter one (e.g. TX)
+            map_state = GeomapOperator(
+                task_id=f"extract_state_{signal}_table",
+                conn_id=db_conn_id,
+                rate_like=True,
+                missing_fill_ave=False,
+                source=DAG_ID,
+                from_table_name=table_name_normalized,
+                to_table_name=table_name,
+                from_code="state_name",
+                to_code="state",
+                data_col=signal,
+                group_by_cols=["time_value"],
+                filter_conditions="data_table.county = 'All' AND data_table.geography != 'United States'",
+                from_geo_col="geography",
+                crosswalk_version_id=CROSSWALK_VERSION,
+            )
+            move_to_single_table = SQLExecuteQueryDoubleOperator(
+                task_id=f"merge_{signal}_state",
+                conn_id=PG_CONN_ID,
+                sql=f"""
+                    INSERT INTO {DAG_ID}.{LONG_TABLE_NAME} (
+                        signal, geo_type, geo_value, fill_method, time_value, val
+                    )
+                    SELECT '{signal}' as signal, 'state' as geo_type, geo_value, 'source' as fill_method, time_value, val
+                    FROM {DAG_ID}.{table_name};
+                """,
+            )
+            map_state >> move_to_single_table
+            map_state_tasks.append(map_state)
+        return map_state_tasks
+
+    @task_group
     def county_tasks():
         map_county_tasks = []
         for signal in SOCRATA_SIGNALS_MAP.values():
@@ -254,10 +297,10 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str):
             map_county_tasks.append(map_county)
         return map_county_tasks
 
-    across_geos = nation_tasks() + county_tasks()
+    across_geos = nation_tasks() + state_tasks() + county_tasks()
     for geo_res in GEOS:
         # Nation and county are already handled above
-        if geo_res in ["nation", "county"]:
+        if geo_res in ["nation", "state", "county"]:
             continue
             # TODO possibly add a sensor to auto-trigger the geo mapping portion if the relevant geo mapping tables change
         if geo_res == "hhs":

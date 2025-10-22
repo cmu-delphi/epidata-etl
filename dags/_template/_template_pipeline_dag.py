@@ -29,6 +29,7 @@ load_dotenv()
 AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
 BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
 AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET")
+RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT")
 
 # connection ids
 PG_CONN_ID = "postgres_default"
@@ -66,11 +67,12 @@ def source():
     create_source_table = SQLExecuteQueryOperator(
         task_id=f"create_{DAG_ID}_table",
         conn_id=PG_CONN_ID,
-        sql="create_source_tables.sql",
+        sql="create_and_overwrite_tables.sql",
         params={
             "table_name": "source.pull_data",
             "columns": ALL_SOURCE_COLUMNS,
             "source": DAG_ID,
+            "runtime_environment": RUNTIME_ENVIRONMENT,
         },
     )
 

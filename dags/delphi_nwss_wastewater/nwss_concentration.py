@@ -22,6 +22,7 @@ load_dotenv()
 AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
 BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
 AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET")
+RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT")
 
 # connection ids
 PG_CONN_ID = "postgres_default"
@@ -31,6 +32,7 @@ AWS_CONN_ID = "aws_default"
 DATASET_PREFIX = "nwss_wastewater"
 DAG_ID = f"{DATASET_PREFIX}_concentration"
 DATASET = "g653-rqe2"
+S3_KEY = f"{DATASET_PREFIX}/{'{{ ds_nodash }}'}/concentration_{'{{ data_interval_start | ts_nodash }}'}.csv.gz"
 
 
 @dag(
@@ -60,6 +62,7 @@ def nwss_wastewater():
             "table_name": "concentration",
             "columns": CONCENTRATION_ALL_SOCRATA_COLUMNS,
             "source": DATASET_PREFIX,
+            "runtime_environment": RUNTIME_ENVIRONMENT,
         },
     )
 
@@ -75,11 +78,10 @@ def nwss_wastewater():
         },
     )
 
-    s3_key = f"{DATASET_PREFIX}/concentration_{'{{ ds_nodash }}'}.csv.gz"
     pull_from_api = SocrataToS3Operator(
         task_id="pull_from_api",
         dataset_id=DATASET,
-        s3_key=s3_key,
+        s3_key=S3_KEY,
         s3_bucket=os.getenv("AWS_S3_BUCKET"),
         aws_conn_id=AWS_CONN_ID,
         trigger_rule=TriggerRule.NONE_FAILED_MIN_ONE_SUCCESS,
@@ -89,7 +91,7 @@ def nwss_wastewater():
         task_id="pull_from_file",
         s3_bucket=os.getenv("AWS_S3_BUCKET"),
         table=f"{DATASET_PREFIX}.concentration_{'{{ ds_nodash }}'}",
-        s3_key=s3_key,
+        s3_key=S3_KEY,
         column_list=list(CONCENTRATION_ALL_SOCRATA_COLUMNS.keys()),
         sql_conn_id=PG_CONN_ID,
         aws_conn_id=AWS_CONN_ID,
