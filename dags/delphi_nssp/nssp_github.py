@@ -24,7 +24,7 @@ load_dotenv()
 # Required constants, commonly used in most dags
 AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
 BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
-ENV = os.getenv("ENV")
+RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT")
 
 # connection ids
 AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET")
@@ -99,7 +99,7 @@ def nssp():
             "source": DAG_ID,
             "table_name": SOURCE_TABLE_NAME,
             "columns": ALL_GITHUB_COLUMNS,
-            "environment": ENV,
+            "runtime_environment": RUNTIME_ENVIRONMENT,
         },
     )
 
