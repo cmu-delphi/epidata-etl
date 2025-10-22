@@ -38,11 +38,12 @@ GEOS = ["nation", "state", "hhs", "hrr", "msa", "county"]
 CROSSWALK_VERSION = 20250922
 LONG_TABLE_NAME = "nssp_long_{{ ds_nodash }}"
 SOURCE_TABLE_NAME = "pull_data_{{ ds_nodash }}"
+POKE_INTERVAL_MINUTES = 15
 
 
 @dag(
     dag_id=DAG_ID,
-    schedule=None,
+    schedule="0 0 * * *",
     start_date=datetime(2024, 4, 17),
     catchup=False,
     tags=["indicator"],
@@ -52,13 +53,14 @@ SOURCE_TABLE_NAME = "pull_data_{{ ds_nodash }}"
     # enough, since they still run in parallel. This is a blunt way to limit
     # task concurrency. If your local machine has plenty of memory, you may
     # comment this out to speed up DAG execution.
-    max_active_tasks=1,
+    max_active_tasks=2,
     template_searchpath=[
         f"{BASE_SQL_PATH}/nssp",
         f"{BASE_SQL_PATH}/common",
         f"{BASE_SQL_PATH}/common/geomap",
     ],
-    max_active_runs=1,
+    # TODO: Lower to 1 after env-based scheduling is implemented
+    max_active_runs=2,
 )
 def nssp():
     def check_updates(conn_id, owner, repo, path):
@@ -73,7 +75,7 @@ def nssp():
             data = response.json()[0]
             commiter_update_str = data["commit"]["author"]["date"]
             updated_ts = pendulum.parse(commiter_update_str)
-            return updated_ts.diff(pendulum.now()).in_hours() < 24
+            return updated_ts.diff(pendulum.now()).in_minutes() < POKE_INTERVAL_MINUTES
         else:
             return False
 
@@ -88,7 +90,8 @@ def nssp():
             "path": "auxiliary-data/nssp-raw-data",
         },
         mode="reschedule",
-        timeout=60 * 10,
+        poke_interval=60 * POKE_INTERVAL_MINUTES,
+        timeout=60 * 60 * 24,
     )
 
     create_nssp_table = SQLExecuteQueryDoubleOperator(

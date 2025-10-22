@@ -49,14 +49,14 @@ def get_s3_latest_file(
 
 
 # TODO this solution does not account for race conditions (there's a small delay when metadata and data get updated)
-def check_updates_socrata(dataset_id):
+def check_updates_socrata(dataset_id, diff_in_minutes=15):
     """determines if socrata data source was updated within 24 hours. Used for http sensors"""
     socrata_hook = SocrataHook(dataset_id=dataset_id)
     resp = socrata_hook.get_metadata()
     # TODO confirm that viewLastModified is update time for the data
     updated_ts = pendulum.from_timestamp(int(resp["viewLastModified"]), tz="UTC")
     print(f"Updated timestamp: {updated_ts}")
-    return updated_ts.diff(pendulum.now()).in_hours() < 24
+    return updated_ts.diff(pendulum.now()).in_minutes() < diff_in_minutes
 
 
 @task
