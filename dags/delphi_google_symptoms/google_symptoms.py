@@ -16,7 +16,7 @@ from dags.common.operators.bigquery_to_s3_operator import BigQueryToS3Operator
 from dags.common.operators.geomap_operator import GeomapOperator
 from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.operators.sql_double_template import SQLExecuteQueryDoubleOperator
-from dags.common.utils.helper_functions import determine_pull_source
+from dags.common.utils.helper_functions import determine_pull_source, generate_s3_key
 from dags.delphi_google_symptoms.utils.constants import (
     DB_META_SSET_COLTYPES,
     NUM_EXPORT_DAYS,
@@ -33,6 +33,7 @@ load_dotenv()
 AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
 BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
 AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET")
+RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT")
 
 # connection id
 PG_CONN_ID = "postgres_default"
@@ -124,13 +125,18 @@ def google_symptoms():
     # Pull data from API or file to Postgres. Create symptom set indicators.
     normalize_tasks = []
     for geo_level, table_suffix in GEO_LEVEL_TO_BQ_TABLES.items():
+        s3_key = generate_s3_key.override(task_id=f"generate_s3_key_for_{geo_level}")(
+            DAG_ID, AWS_CONN_ID, AWS_S3_BUCKET, file_prefix=geo_level
+        )
+
         determine_pull_method = BranchPythonOperator(
             task_id=f"determine_pull_method_for_{geo_level}",
             python_callable=determine_pull_source,
             op_kwargs={
                 "source": f"{geo_level}_{DAG_ID}",
                 "bucket": os.getenv("AWS_S3_BUCKET"),
-                "key_prefix": f"{DAG_ID}/{geo_level}_{'{{ ds_nodash }}'}",
+                "aws_conn_id": AWS_CONN_ID,
+                "file_prefix": geo_level,
                 "pull_old_task_id": f"create_{geo_level}_source_table",
                 "pull_fresh_task_id": f"pull_{geo_level}_{DAG_ID}_from_api",
             },
@@ -139,11 +145,12 @@ def google_symptoms():
         create_source_table = SQLExecuteQueryDoubleOperator(
             task_id=f"create_{geo_level}_source_table",
             conn_id=PG_CONN_ID,
-            sql="create_source_tables.sql",
+            sql="create_and_overwrite_tables.sql",
             params={
                 "table_name": f"{geo_level}" + "_{{ ds_nodash }}",
                 "columns": SOURCE_META_SYMPTOM_COLTYPES,
                 "source": DAG_ID,
+                "runtime_environment": RUNTIME_ENVIRONMENT,
             },
             trigger_rule="none_failed_min_one_success",
         )
@@ -165,7 +172,7 @@ def google_symptoms():
             bigquery_sql="pull_from_bigquery.sql",
             # TODO decide what date to use in filename, query date or pulled date
             s3_bucket=AWS_S3_BUCKET,
-            s3_key=f"{DAG_ID}/{geo_level}_{'{{ ds_nodash }}'}.csv.gz",
+            s3_key="{{ ti.xcom_pull(task_ids='generate_s3_key_for_" + geo_level + "') }}",
             params={
                 "symptom_cols": ", ".join(list(SYMPTOM_COLTYPES.keys())),
                 "table_suffix": table_suffix,
@@ -176,7 +183,7 @@ def google_symptoms():
         pull_google_symptoms_from_file = S3ToPostgresOperator(
             task_id=f"pull_{geo_level}_{DAG_ID}_from_file",
             s3_bucket=AWS_S3_BUCKET,
-            s3_key=f"{DAG_ID}/{geo_level}_{'{{ ds_nodash }}'}.csv.gz",
+            s3_key="{{ ti.xcom_pull(task_ids='generate_s3_key_for_" + geo_level + "') }}",
             postgres_table_name=f"{DAG_ID}.{geo_level}_{'{{ ds_nodash }}'}",
             schema_types=SOURCE_META_SYMPTOM_COLTYPES,
             postgres_conn_id=PG_CONN_ID,
@@ -189,11 +196,12 @@ def google_symptoms():
         create_normalized_table = SQLExecuteQueryDoubleOperator(
             task_id=f"create_{geo_level}_normalized_table",
             conn_id=PG_CONN_ID,
-            sql="create_source_tables.sql",
+            sql="create_and_overwrite_tables.sql",
             params={
                 "table_name": f"processed_{geo_level}_{'{{ ds_nodash }}'}",
                 "columns": DB_META_SSET_COLTYPES,
                 "source": DAG_ID,
+                "runtime_environment": RUNTIME_ENVIRONMENT,
             },
             trigger_rule="none_failed_min_one_success",
         )
@@ -214,6 +222,7 @@ def google_symptoms():
         (
             create_schema
             >> get_dates
+            >> s3_key
             >> determine_pull_method
             >> [check_google_symptoms_updates, pull_google_symptoms_from_api, create_source_table]
         )
