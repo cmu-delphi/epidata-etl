@@ -32,6 +32,7 @@ class AcquisitionOperator(BaseOperator):
         self.cronicle_conn_id = cronicle_conn_id
         # cronicle Connection should be of `http` type with extra fields "acq_event_id" (~11 char alpha string specifying cronicle event) and "api_key"
 
+        # time_type should be either "day" or "week"
         self.time_type = time_type
 
         if "task_id" not in kwargs:
