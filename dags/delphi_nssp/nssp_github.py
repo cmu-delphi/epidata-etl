@@ -47,7 +47,7 @@ POKE_INTERVAL_MINUTES = 15
     start_date=datetime(2024, 4, 17),
     catchup=False,
     tags=["indicator"],
-    dagrun_timeout=timedelta(minutes=120),
+    dagrun_timeout=timedelta(hours=24),
     # TODO: So on deploy, we run into memory issues when all the geo tasks run
     # together. Using max_active_tis_per_dag=1 on GeomapOperator doesn't do
     # enough, since they still run in parallel. This is a blunt way to limit
