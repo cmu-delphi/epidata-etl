@@ -133,7 +133,7 @@ def google_symptoms():
             task_id=f"determine_pull_method_for_{geo_level}",
             python_callable=determine_pull_source,
             op_kwargs={
-                "source": DAG_ID,
+                "source": f"{geo_level}_{DAG_ID}",
                 "bucket": os.getenv("AWS_S3_BUCKET"),
                 "aws_conn_id": AWS_CONN_ID,
                 "file_prefix": geo_level,
