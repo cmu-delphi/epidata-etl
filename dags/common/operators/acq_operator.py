@@ -249,10 +249,16 @@ class AcquisitionOperator(BaseOperator):
             resp=resp_json,
         )
         if resp_json and "code" in resp_json and resp_json["code"] == 0:
-            self.logger.info(
-                "Cronicle trigger success",
-                croni_job_uri=f"https://{croni_conn.host}/#JobDetails?id={resp_json['ids'][0]}",
-            )
+            if "queue" in resp_json:
+                self.logger.info(
+                    "Cronicle trigger success (queued)",
+                    position=resp_json["queue"],
+                )
+            else:
+                self.logger.info(
+                    "Cronicle trigger success (running)",
+                    croni_job_uri=f"https://{croni_conn.host}/#JobDetails?id={resp_json['ids'][0]}",
+                )
         else:
             self.logger.error("Cronicle trigger failure?!?!")
         cronicle_hook.check_response(resp)
