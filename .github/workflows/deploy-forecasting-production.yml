@@ -1,0 +1,33 @@
+name: Deploy staging branch to data-ops/forecast-production Astro
+
+on:
+  workflow_dispatch:
+    inputs:
+      deployment_comment:
+        description: 'Optional comment for this deployment'
+        required: false
+        default: 'Deploying staging branch to data-ops/forecasting-production Astro'
+
+env:
+  ASTRO_API_TOKEN: ${{ secrets.EPIDATA_ETL_DATA_OPS_WORKSPACE_AUTHOR_TOKEN }}
+
+jobs:
+  set-airflowignore:
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/staging'
+    steps:
+    - name: Update .airflowignore for forecasting-production deployment
+      working-directory: ./dags
+      run: |
+        echo "Updating .airflowignore for forecasting-production deployment"
+        cat .airflowignore-forecasting-production >> .airflowignore
+  deploy:
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/staging'
+    steps:
+    - name: Deploy staging branch to data-ops/forecasting-production Astro
+      uses: astronomer/deploy-action@v0.10.1
+      with:
+        deployment-name: forecasting-production
+        workspace: data-ops
+        wake-on-deploy: true # TODO - Remove this after testing with dev class deployment.
