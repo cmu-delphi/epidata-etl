@@ -1,4 +1,4 @@
-name: Deploy staging branch to data-ops/forecasting-production Astro
+name: Manual deploy staging branch to data-ops/forecasting-production Astro
 
 on:
   workflow_dispatch:
@@ -12,7 +12,7 @@ env:
   ASTRO_API_TOKEN: ${{ secrets.EPIDATA_ETL_DATA_OPS_WORKSPACE_AUTHOR_TOKEN }}
 
 jobs:
-  set-airflowignore:
+  update-airflowignore:
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/staging'
     steps:
@@ -30,4 +30,4 @@ jobs:
       with:
         deployment-name: forecasting-production
         workspace: data-ops
-        wake-on-deploy: true # TODO - Remove this after testing with dev class deployment.
+        wake-on-deploy: true
