@@ -1,4 +1,4 @@
-name: Deploy staging branch to data-ops/forecast-production Astro
+name: Deploy staging branch to data-ops/forecasting-production Astro
 
 on:
   workflow_dispatch:
