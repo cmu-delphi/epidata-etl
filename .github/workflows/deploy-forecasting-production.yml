@@ -1,4 +1,4 @@
-name: Manual deploy staging branch to data-ops/forecasting-production Astro
+name: Manual - Deploy staging to data-ops/forecasting-production Astro
 
 on:
   workflow_dispatch:
@@ -6,7 +6,7 @@ on:
       deployment_comment:
         description: 'Optional comment for this deployment'
         required: false
-        default: 'Deploying staging branch to data-ops/forecasting-production Astro'
+        default: 'Deploying staging to data-ops/forecasting-production Astro'
 
 env:
   ASTRO_API_TOKEN: ${{ secrets.EPIDATA_ETL_DATA_OPS_WORKSPACE_AUTHOR_TOKEN }}
@@ -25,7 +25,7 @@ jobs:
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/add-forecasting-deployment-workflow'
     steps:
-    - name: Deploy staging branch to data-ops/forecasting-production Astro
+    - name: Deploy staging to data-ops/forecasting-production Astro
       uses: astronomer/deploy-action@v0.10.1
       with:
         deployment-name: forecasting-production
