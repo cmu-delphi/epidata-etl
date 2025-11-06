@@ -1,0 +1,20 @@
+# Add DAGs that should be ignored for the forecasting-production deployment.
+# These are appended to .airflowignore file during CI-based deployment.
+
+# TODO: We _should_ be able to do something with exclusion ("*") and ("!") whitelisting, but this
+# does not seem to work as expected. We should try to use the below pattern if/when possible:
+#
+# *                 # exclude all
+# !dag_to_deploy1/* # whitelist
+# !dag_to_deploy2/* # whitelist
+
+delphi_google_symptoms/*
+delphi_nhsn/*
+delphi_nndss/*
+delphi_nwss_wastewater/*
+delphi_pipeline_init/*
+delphi_population/*
+delphi_quartz_covid/*
+delphi_quartz_flu/*
+test/*
+delphi_nssp/*
