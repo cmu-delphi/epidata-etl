@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       deployment_comment:
-        description: 'Optional comment for this deployment'
+        description: 'Comment for this deployment (optional)'
         required: false
         default: 'Deploying staging to data-ops/forecasting-production Astro'
 
