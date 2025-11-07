@@ -33,8 +33,9 @@ AWS_CONN_ID = "aws_default"
 DAG_ID = "nssp"
 DATASET = "rdmq-nq56"
 S3_KEY = "{{ ti.xcom_pull(task_ids='generate_s3_key') }}"
-GEOS = ["nation", "state", "hhs", "hrr", "msa", "county"]
-CROSSWALK_VERSION = 20250922
+GEOS = ["nation", "state", "hhs", "hrr", "msa", "county", "hsanci"]
+CROSSWALK_VERSION = 20251017
+
 params = {
     "signals": {
         "percent_visits_combined": "pct_ed_visits_combined",
@@ -233,7 +234,8 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str):
         map_state_tasks = []
         for signal in SOCRATA_SIGNALS_MAP.values():
             table_name = f"{signal}__state" + "__{{ ds_nodash }}"
-            # mapping from a full english name (e.g. Texas) to a letter one (e.g. TX)
+            # The whole point here is just to go from state_name to state (e.g.
+            # Texas to TX). It's 1-to-1 mapping, so no aggregation is done.
             map_state = GeomapOperator(
                 task_id=f"extract_state_{signal}_table",
                 conn_id=db_conn_id,
@@ -297,10 +299,47 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str):
             map_county_tasks.append(map_county)
         return map_county_tasks
 
-    across_geos = nation_tasks() + state_tasks() + county_tasks()
+    @task_group
+    def hsa_nci_tasks():
+        map_hsa_nci_tasks = []
+        for signal in SOCRATA_SIGNALS_MAP.values():
+            table_name = f"{signal}__hsanci" + "__{{ ds_nodash }}"
+            map_hsa_nci = SQLExecuteQueryDoubleOperator(
+                task_id=f"extract_{signal}_hsa_nci_table",
+                conn_id=db_conn_id,
+                # We use MIN here just to pick a representative value, since all
+                # the values in a given HSA-NCI level are the same (the data is
+                # reported at the HSA-NCI level). We could use ANY_VALUE, if our
+                # Postgres was 16+, it's 12 on our local dev.
+                sql=f"""
+                    DROP TABLE IF EXISTS {DAG_ID}.{table_name};
+                    CREATE TABLE {DAG_ID}.{table_name} AS
+                    SELECT time_value, data_table.hsa_nci_id as geo_value, MIN(data_table.{signal}) as val
+                    FROM {DAG_ID}.{table_name_normalized} data_table
+                    WHERE data_table.hsa_nci_id IS NOT NULL AND data_table.hsa_nci_id != 'All'
+                    GROUP BY time_value, geo_value
+                    ORDER BY geo_value, time_value DESC;
+                """,
+            )
+            move_to_single_table = SQLExecuteQueryDoubleOperator(
+                task_id=f"merge_{signal}_hsa_nci",
+                conn_id=PG_CONN_ID,
+                sql=f"""
+                    INSERT INTO {DAG_ID}.{LONG_TABLE_NAME} (
+                        signal, geo_type, geo_value, fill_method, time_value, val
+                    )
+                    SELECT '{signal}' as signal, 'hsanci' as geo_type, geo_value, 'source' as fill_method, time_value, val
+                    FROM {DAG_ID}.{table_name};
+                """,
+            )
+            map_hsa_nci >> move_to_single_table
+            map_hsa_nci_tasks.append(map_hsa_nci)
+        return map_hsa_nci_tasks
+
+    across_geos = nation_tasks() + state_tasks() + county_tasks() + hsa_nci_tasks()
     for geo_res in GEOS:
-        # Nation and county are already handled above
-        if geo_res in ["nation", "state", "county"]:
+        # Nation state hsa_nci and county are already handled above
+        if geo_res in ["nation", "state", "county", "hsanci"]:
             continue
             # TODO possibly add a sensor to auto-trigger the geo mapping portion if the relevant geo mapping tables change
         if geo_res == "hhs":

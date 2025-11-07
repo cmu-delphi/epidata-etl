@@ -16,11 +16,13 @@ LIT_GEO_TYPES = Literal[
     "msa",
     "hrr",
     "hsa",
+    "hsa_nci",
     "hhs",
     "county_name",
     "zip_name",
     "msa_name",
     "hsa_name",
+    "hsa_nci_name",
     "hrr_name",
     "nation",
 ]
