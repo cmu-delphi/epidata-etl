@@ -1,4 +1,4 @@
-"""indicator pipeline for nssp from github"""
+"""NSSP (Github) indicator pipeline."""
 
 import copy
 import os
@@ -16,7 +16,14 @@ from dags.common.operators.geomap_operator import GeomapOperator
 from dags.common.operators.http_to_s3_operator import HttpToS3Operator
 from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.operators.sql_double_template import SQLExecuteQueryDoubleOperator
-from dags.common.utils.helper_functions import determine_pull_source, generate_s3_key
+from dags.common.task_groups.versioning import make_versioning_tasks
+from dags.common.utils.constants import VERSIONING_DAG_RUN_PARAMS
+from dags.common.utils.helper_functions import (
+    determine_pull_source,
+    generate_s3_key,
+    get_report_ts_actual,
+    get_report_ts_nominal,
+)
 from dags.delphi_nssp.utils.constants import ALL_GITHUB_COLUMNS, DATE_COLUMN_NAME, GITHUB_SIGNALS_MAP
 
 load_dotenv()
@@ -39,6 +46,11 @@ CROSSWALK_VERSION = 20251017
 LONG_TABLE_NAME = "nssp_long_{{ ds_nodash }}"
 SOURCE_TABLE_NAME = "pull_data_{{ ds_nodash }}"
 POKE_INTERVAL_MINUTES = 15
+# If "day", then the second report in a day will be treated as a patch. If
+# "week", then the second report in a week will be treated as a patch. If
+# "hour", then the second report in an hour will be treated as a patch. And so
+# on.
+DAG_REPORT_CADENCE = "day"
 
 
 @dag(
@@ -53,12 +65,14 @@ POKE_INTERVAL_MINUTES = 15
     # enough, since they still run in parallel. This is a blunt way to limit
     # task concurrency. If your local machine has plenty of memory, you may
     # comment this out to speed up DAG execution.
-    max_active_tasks=2,
+    max_active_tasks=20,
     template_searchpath=[
         f"{BASE_SQL_PATH}/nssp",
         f"{BASE_SQL_PATH}/common",
+        f"{BASE_SQL_PATH}/common/versioning",
         f"{BASE_SQL_PATH}/common/geomap",
     ],
+    params={**VERSIONING_DAG_RUN_PARAMS},
     # TODO: Lower to 1 after env-based scheduling is implemented
     max_active_runs=2,
 )
@@ -109,16 +123,20 @@ def nssp():
     create_long_table = SQLExecuteQueryDoubleOperator(
         task_id="create_long_table",
         conn_id=PG_CONN_ID,
-        sql=f"""CREATE TABLE IF NOT EXISTS {DAG_ID}.{LONG_TABLE_NAME} (
-            signal VARCHAR(255),
-            geo_type VARCHAR(255),
-            geo_value VARCHAR(255),
-            fill_method VARCHAR(255),
-            time_value DATE,
-            val DOUBLE PRECISION,
-            PRIMARY KEY (signal, geo_type, geo_value, fill_method, time_value)
-        );
-        TRUNCATE TABLE {DAG_ID}.{LONG_TABLE_NAME};""",
+        sql="create_and_overwrite_tables.sql",
+        params={
+            "source": DAG_ID,
+            "table_name": LONG_TABLE_NAME,
+            "columns": {
+                "signal": "VARCHAR(255)",
+                "geo_type": "VARCHAR(255)",
+                "geo_value": "VARCHAR(255)",
+                "fill_method": "VARCHAR(255)",
+                "time_value": "DATE",
+                "val": "DOUBLE PRECISION",
+            },
+            "runtime_environment": RUNTIME_ENVIRONMENT,
+        },
     )
 
     s3_key = generate_s3_key(DAG_ID, AWS_CONN_ID, AWS_S3_BUCKET)
@@ -134,10 +152,21 @@ def nssp():
         },
         do_xcom_push=False,
     )
+
+    # This task is only used to cleanup empty tables during backfill, if we
+    # encounter a day without an S3 file.
+    cleanup_unused_tables = SQLExecuteQueryDoubleOperator(
+        task_id="cleanup_unused_tables",
+        conn_id=PG_CONN_ID,
+        sql=f"""
+            DROP TABLE IF EXISTS {DAG_ID}.{LONG_TABLE_NAME};
+            DROP TABLE IF EXISTS {DAG_ID}.pull_data_{{{{ ds_nodash }}}};
+        """,
+    )
+
     owner = "CDCgov"
     repo = "covid19-forecast-hub"
     path = "auxiliary-data/nssp-raw-data/latest.csv"
-
     pull_nssp_from_api = HttpToS3Operator(
         task_id=f"pull_{DAG_ID}_from_api",
         http_conn_id="github_raw_content_default",
@@ -162,7 +191,6 @@ def nssp():
         truncate_ragged_lines=True,
         trigger_rule="none_failed_min_one_success",
     )
-
     # TODO: Standardize this across DAGs?
     table_name_normalized = "pull_data_normalized_{{ ds_nodash }}"
     rename_mapping = copy.deepcopy(GITHUB_SIGNALS_MAP)
@@ -180,6 +208,8 @@ def nssp():
         },
     )
 
+    geomapping_tasks = nssp_geomapping_tasks(PG_CONN_ID, table_name_normalized)
+
     # the final step that loads data into the API; all signal processing Tasks should ultimately chain to this:
     acquisition_task = AcquisitionOperator(
         postgres_conn_id=PG_CONN_ID,
@@ -188,26 +218,45 @@ def nssp():
         time_type="week",
     )
 
-    _geomapping_tasks = nssp_geomapping_tasks(PG_CONN_ID, table_name_normalized)
-
     (
-        create_nssp_table
+        s3_key
+        >> create_nssp_table
         >> create_long_table
-        >> s3_key
         >> determine_pull_method
-        >> [pull_nssp_from_api, pull_nssp_from_s3, check_nssp_updates]
+        >> [pull_nssp_from_api, pull_nssp_from_s3, check_nssp_updates, cleanup_unused_tables]
     )
-    (check_nssp_updates >> pull_nssp_from_api >> pull_nssp_from_s3 >> normalize_nssp_table >> _geomapping_tasks)
+    check_nssp_updates >> pull_nssp_from_api >> pull_nssp_from_s3 >> normalize_nssp_table >> geomapping_tasks
 
-    _geomapping_tasks >> acquisition_task
+    # Versioning MVP.
+    # 1. Create long table of all the data: signal, week_end, geo_value, fill_method, value. (done above)
+    # 2. Setup versioning tables and triggers.
+    # 3. Load everything from the single table into the versioned table.
+    versioning_tasks = make_versioning_tasks(
+        PG_CONN_ID,
+        DAG_ID,
+        column_types={
+            "signal": "VARCHAR(255)",
+            "geo_type": "VARCHAR(255)",
+            "geo_value": "VARCHAR(255)",
+            "fill_method": "VARCHAR(255)",
+            "time_value": "DATE",
+            "val": "DOUBLE PRECISION",
+        },
+        primary_keys=["signal", "geo_type", "geo_value", "fill_method", "time_value"],
+        source_table_name=LONG_TABLE_NAME,
+        report_ts_nominal=get_report_ts_nominal(DAG_REPORT_CADENCE),
+        report_ts_actual=get_report_ts_actual(),
+        raw_file_name=s3_key,
+        value_column="val",
+    )
+
+    geomapping_tasks >> versioning_tasks["before_group"]
+    geomapping_tasks >> acquisition_task
 
 
 @task_group
 def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str):
     "Geomapping tasks for NSSP."
-    # Insert ds_nodash into f-strings, to avoid them dropping the curly braces.
-    ds_nodash_str = "{{ ds_nodash }}"
-
     # TODO: Our schema isn't consistent. The nation and state tables contain every signal
     # in a single table, but the rest of the geographies have a table for each signal.
     # We should standardize this.
@@ -218,7 +267,6 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str):
     @task_group
     def nation_tasks():
         map_nation_tasks = []
-        extract_nation_tasks = []
         for signal in GITHUB_SIGNALS_MAP.values():
             table_name = f"{signal}__nation" + "__{{ ds_nodash }}"
             map_nation = SQLExecuteQueryDoubleOperator(
@@ -356,10 +404,10 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str):
             map_hsa_nci_tasks.append(map_hsa_nci)
         return map_hsa_nci_tasks
 
-    across_geos = nation_tasks() + county_tasks() + state_tasks() + hsa_nci_tasks()
+    across_geos = nation_tasks() + state_tasks() + county_tasks() + hsa_nci_tasks()
     for geo_res in GEOS:
         # Nation and county are already handled above
-        if geo_res in ["nation", "county", "state", "hsanci"]:
+        if geo_res in ["nation", "state", "county", "hsanci"]:
             continue
             # TODO possibly add a sensor to auto-trigger the geo mapping portion if the relevant geo mapping tables change
         if geo_res == "hhs":

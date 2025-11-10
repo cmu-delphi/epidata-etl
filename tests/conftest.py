@@ -7,6 +7,7 @@ from typing import Any, Literal, cast
 from unittest.mock import MagicMock, patch
 
 import boto3
+import jinja2
 import pandas as pd
 import polars as pl
 import psycopg2
@@ -363,6 +364,26 @@ def get_table_data_query(pg_hook, query, output_type: Literal["records", "pandas
         return cast(pl.DataFrame, pg_hook.get_df(query, df_type="polars"))
     else:
         raise ValueError(f"Invalid type: {output_type}")
+
+
+# Template an SQL file.
+def template_sql_file(sql_file: Path, params: dict):
+    with open(sql_file, "r") as f:
+        sql = f.read()
+    return jinja2.Template(sql).render(**params)
+
+
+# Template and run an SQL file.
+def run_sql_file(pg_hook, sql_file: Path, params: dict):
+    pg_hook.run(template_sql_file(sql_file, params))
+
+
+# Load raw CSV file into a Postgres table.
+def load_csv_to_postgres(pg_hook, file_name: Path, source_table_name: str, cast_columns: dict[str, str] | None = None):
+    pg_hook.write_csv_file_to_postgres(file_name.as_posix(), source_table_name, "create")
+    if cast_columns:
+        for column, type in cast_columns.items():
+            pg_hook.run(f"ALTER TABLE {source_table_name} ALTER COLUMN {column} TYPE {type} USING {column}::{type};")
 
 
 def create_minio_bucket(minio_client, bucket_name):

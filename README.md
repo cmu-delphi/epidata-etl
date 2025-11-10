@@ -7,27 +7,32 @@ epidemiological data using Airflow and Astronomer.
 
 <!-- TOC -->
 
-- [Learning Airflow and Astronomer](#learning-airflow-and-astronomer)
-- [Development](#development)
-  - [Setup](#setup)
+- [Delphi Epi-Indicator Pipeline](#delphi-epi-indicator-pipeline)
+  - [Table of Contents](#table-of-contents)
+  - [Learning Airflow and Astronomer](#learning-airflow-and-astronomer)
+  - [Development](#development)
+    - [Setup](#setup)
   - [Quickstart](#quickstart)
-- [Repo Organization](#repo-organization)
-  - [Configuration Files, Settings, and Secrets](#configuration-files-settings-and-secrets)
-- [Testing](#testing)
-  - [Testing Overview](#testing-overview)
-  - [Running Tests](#running-tests)
-  - [Organizing Test Data Files](#organizing-test-data-files)
-  - [Notes on Fixtures and Mocks](#notes-on-fixtures-and-mocks)
-- [Troubleshooting](#troubleshooting)
-- [Additional Services](#additional-services)
-  - [MinIO](#minio)
-  - [Pre-commit hooks](#pre-commit-hooks)
-- [Profiling](#profiling)
-  - [Memory Profiling](#memory-profiling)
-  - [CPU Profiling](#cpu-profiling)
-  - [Other Profiling](#other-profiling)
-- [Production Deployment](#production-deployment)
-- [Other Workflows](#other-workflows)
+  - [Repo Organization](#repo-organization)
+    - [Overview](#overview)
+    - [Configuration Files, Settings, and Secrets](#configuration-files-settings-and-secrets)
+  - [Testing](#testing)
+    - [Testing Overview](#testing-overview)
+    - [Running Tests](#running-tests)
+    - [Organizing Test Data Files](#organizing-test-data-files)
+    - [Notes on Fixtures and Mocks](#notes-on-fixtures-and-mocks)
+  - [Troubleshooting](#troubleshooting)
+  - [Additional Services](#additional-services)
+    - [MinIO](#minio)
+    - [Pre-commit hooks](#pre-commit-hooks)
+  - [Getting test data](#getting-test-data)
+  - [Profiling](#profiling)
+    - [Memory Profiling](#memory-profiling)
+    - [CPU Profiling](#cpu-profiling)
+    - [Other Profiling](#other-profiling)
+  - [Production Deployment](#production-deployment)
+  - [Other Workflows](#other-workflows)
+    - [Developing Locally Without Docker !Not recommended!](#developing-locally-without-docker-not-recommended)
 
 <!-- TOC -->
 
@@ -81,6 +86,7 @@ Follow the instructions at the links below to setup your development environment
   - [**Astronomer CLI**](https://www.astronomer.io/docs/astro/cli/install-cli/), the recommended method of Airflow container management.
   - [**direnv**](https://direnv.net/docs/installation.html), a local environment manager used for development environment configuration.
   - [**Just**](https://github.com/casey/just?tab=readme-ov-file#installation), a handy tool for running tasks and creating simple start/stop commands for complicated things.
+  - [**AWS CLI**](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) for interacting with AWS services, like S3. See [documentation](https://awscli.amazonaws.com/v2/documentation/api/latest/index.html).
 - Optional Tools
   - Python version and environment management.
     - [**pyenv**](https://github.com/pyenv/pyenv) and
@@ -93,10 +99,6 @@ Follow the instructions at the links below to setup your development environment
     [Mac](https://docs.docker.com/desktop/setup/install/mac-install/),
     [Windows](https://docs.docker.com/desktop/setup/install/windows-install/),
     [Linux](https://docs.docker.com/desktop/setup/install/linux/).
-  - **AWS CLI** - for interacting with AWS services, like S3. See [installation
-    instructions](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html)
-    and
-    [documentation](https://awscli.amazonaws.com/v2/documentation/api/latest/index.html).
 
 You will need a local Python environment for running tests, formatting, etc.
 
@@ -302,7 +304,10 @@ Here are some guidelines on test data file use and storage.
   [astro cli
   config](https://www.astronomer.io/docs/astro/cli/configure-cli/#set-global-configurations),
   for example (this will modify the global config, which is stored in `~/.astro/config.yaml`):
-  -  with airflow 3, there is additional component called api-server which is the sole access point for metadata DB for tasks and workers more information [here](https://airflow.apache.org/docs/apache-airflow/stable/installation/upgrading_to_airflow3.html)  
+
+- With airflow 3, there is additional component called api-server which is the
+  sole access point for metadata DB for tasks and workers more information
+  [here](https://airflow.apache.org/docs/apache-airflow/stable/installation/upgrading_to_airflow3.html)
 
   ```sh
   # For DB (default is 5432):
@@ -311,6 +316,7 @@ Here are some guidelines on test data file use and storage.
   astro config set -g webserver.port 8081 # (8080 -> 8081)
   astro config set -g api-server.port 8081
   ```
+
 - Helpful commands for debugging containers:
 
   ```sh
@@ -350,7 +356,7 @@ Here are some guidelines on test data file use and storage.
 ## Additional Services
 
 ### MinIO
-  
+
 [MinIO](https://github.com/minio/minio) is a mock S3 service for local
 development. It is started by default along with Airflow/Astro. The intent is to
 make it easier to develop against S3-type resources locally, and to emulate S3
@@ -432,20 +438,22 @@ ruff-format..............................................................Passed
 git commit --no-verify
 ```
 
-
 ## Getting test data
+
 There are a number of datasets which need to be present in min-io/S3 to run
 certain DAGs/Operators:
+
 1. Both the `geomap` DAG and the related geo-mapping operators require crosswalk tables, which we construct. This will also be needed in production in some way.
 2. Quartz pulls data from an S3 bucket as it's ingestion step, so we need to add it to the bucket for development purposes.
 
-The process for adding these into the 
+The process for adding these into the
+
 1. Put the appropriate files in
    `tests/data/full/geomap/geomapper_crosswalk_{relevant_date}.parquet`, or
    `tests/data/sample/quartz/fakequartzdata.csv`. Ask a team member about
    getting a hold of these files, or for the geomapper, you can generate them
    yourself using `python scripts/convert_geocorr_parquet.py` and `python
-   scripts/consolidate_geomapper.py` from the directory root.
+scripts/consolidate_geomapper.py` from the directory root.
 2. run `just load-minio-test-data` to get them from your file-system into min-io; alternatively, it will load as part of the startup process for min-io
 3. run the appropriate DAG to add them to the database (`geomap` or `quartz`)
 4. run any DAGs that use geomapping (e.g. NSSP or NHSN)

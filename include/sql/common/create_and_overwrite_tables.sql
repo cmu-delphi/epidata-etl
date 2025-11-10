@@ -1,7 +1,8 @@
 CREATE SCHEMA IF NOT EXISTS {{ params.source }};
 
 {% if params.runtime_environment in ['local', 'development'] %}
-    DROP TABLE IF EXISTS {{ params.source }}.{{ params.table_name }};
+-- You should only see this in local and development environments.
+DROP TABLE IF EXISTS {{ params.source }}.{{ params.table_name }};
 {% endif %}
 
 CREATE TABLE {{ params.source }}.{{ params.table_name }} (
@@ -12,4 +13,12 @@ CREATE TABLE {{ params.source }}.{{ params.table_name }} (
             {{ key }} {{ value }}
         {% endif -%}
     {% endfor -%}
+    {% if params.primary_keys is defined %}
+    ,
+    PRIMARY KEY (
+    {% for key in params.primary_keys %}
+        {{ key }}{% if not loop.last %},{% endif %}
+    {% endfor %}
+    )
+    {% endif %}
 );
