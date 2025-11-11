@@ -1,5 +1,23 @@
 # Tools
 
+## Geo Crosswalk CLI
+
+This tool is used to manage the geo crosswalk data.
+
+```sh
+uv run tools/geo_cli.py --help
+```
+
+The crosswalks 20190101 and 20200101 can be generated purely with online data.
+The crosswalk 20251017 depends on geocorr data `tests/data/full/geomap/geocorr2022_2514705059_clean.csv` (ask Dmitry) and online data.
+
+The script tools/geo_cli.py can generate these crosswalks with (uses uv, but you can use the tool your prefer, the cli requires polars and pendulum)
+
+```sh
+uv run tools/geo_cli.py make-legacy-crosswalks
+uv run tools/geo_cli.py make-geocorr-crosswalk
+```
+
 ## Generate Versioning Test Cases
 
 This tool generates versioning test case CSV files from declarative scenario definitions.

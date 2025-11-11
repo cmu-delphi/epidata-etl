@@ -327,8 +327,9 @@ def convert_geocorr_to_parquet():
     # Select and order the columns to match the schema in `dags/delphi_geomap/constants.py`.
     df = df.select(selected_cols)
 
-    # Write output file (note you can hard-code the date if you want).
-    today = pendulum.now().format("YYYYMMDD")
+    # Write output file, either hard-code or not.
+    # today = pendulum.now().format("YYYYMMDD")
+    today = "20251017"
     df.write_parquet(OUTPUT_FILE_PATH / f"geomapper_crosswalk_{today}.parquet")
     print(
         f"Wrote Parquet file to {OUTPUT_FILE_PATH / f'geomapper_crosswalk_{today}.parquet'}. Here are the first 5 rows:"
