@@ -105,14 +105,10 @@ def load_reduced_crosswalk_df(pg_hook_delphi, backup_airflow_home):
         VALUES ('20200101', 'geomapper_crosswalk_20200101_az.csv', '1234567890', '2020-01-01');
     """)
     # 2. Copy raw → versioned table.
-    pg_hook_delphi.run("""
-        INSERT INTO
-        test_schema.crosswalk_data (version_id, county, zip, state, state_name, state_num, msa,
-                hrr, hsa, hhs, nation, county_name, zip_name,
-                msa_name, hsa_name, hrr_name, population)
-        SELECT '20200101', county, zip, state, state_name, state_num, msa,
-                hrr, hsa, hhs, nation, county_name, zip_name,
-                msa_name, hsa_name, hrr_name, population
+    columns = ", ".join([f"{k}" for k in DAG_CONSTANTS.RAW_LOAD_SCHEMA_DB.keys()])
+    pg_hook_delphi.run(f"""
+        INSERT INTO test_schema.crosswalk_data (version_id, {columns})
+        SELECT '20200101', {columns}
         FROM test_schema.geomapper_crosswalk_20200101_load;
     """)
     # 3. Drop the load table.

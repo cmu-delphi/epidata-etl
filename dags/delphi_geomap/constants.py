@@ -29,7 +29,7 @@ class GeoCrosswalkConstants:
             "msa": "text",
             # Health regions
             "hrr": "text",
-            "hsa": "text",
+            "hsa_dha": "text",
             "hsa_nci": "text",
             "hhs": "text",
             # National
@@ -38,7 +38,7 @@ class GeoCrosswalkConstants:
             "county_name": "text",
             "zip_name": "text",
             "msa_name": "text",
-            "hsa_name": "text",
+            "hsa_dha_name": "text",
             "hsa_nci_name": "text",
             "hrr_name": "text",
             # Population

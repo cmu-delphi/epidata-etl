@@ -41,7 +41,7 @@ AWS_CONN_ID = "aws_default"
 # unique-ish per dag (some may share constants)
 DAG_ID = "nssp_github"
 S3_KEY = "{{ ti.xcom_pull(task_ids='generate_s3_key') }}"
-GEOS = ["nation", "state", "hhs", "hrr", "msa", "county", "hsanci"]
+GEOS = ["nation", "state", "hhs", "hrr", "msa", "county", "hsa_nci"]
 CROSSWALK_VERSION = 20251017
 LONG_TABLE_NAME = "nssp_long_{{ ds_nodash }}"
 SOURCE_TABLE_NAME = "pull_data_{{ ds_nodash }}"
@@ -371,7 +371,7 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str):
     def hsa_nci_tasks():
         map_hsa_nci_tasks = []
         for signal in GITHUB_SIGNALS_MAP.values():
-            table_name = f"{signal}__hsanci" + "__{{ ds_nodash }}"
+            table_name = f"{signal}__hsa_nci" + "__{{ ds_nodash }}"
             map_hsa_nci = SQLExecuteQueryDoubleOperator(
                 task_id=f"extract_{signal}_hsa_nci_table",
                 conn_id=db_conn_id,
@@ -396,7 +396,7 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str):
                     INSERT INTO {DAG_ID}.{LONG_TABLE_NAME} (
                         signal, geo_type, geo_value, fill_method, time_value, val
                     )
-                    SELECT '{signal}' as signal, 'hsanci' as geo_type, geo_value, 'source' as fill_method, time_value, val
+                    SELECT '{signal}' as signal, 'hsa_nci' as geo_type, geo_value, 'source' as fill_method, time_value, val
                     FROM {DAG_ID}.{table_name};
                 """,
             )
@@ -407,7 +407,7 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str):
     across_geos = nation_tasks() + state_tasks() + county_tasks() + hsa_nci_tasks()
     for geo_res in GEOS:
         # Nation and county are already handled above
-        if geo_res in ["nation", "state", "county", "hsanci"]:
+        if geo_res in ["nation", "state", "county", "hsa_nci"]:
             continue
             # TODO possibly add a sensor to auto-trigger the geo mapping portion if the relevant geo mapping tables change
         if geo_res == "hhs":

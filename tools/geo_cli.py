@@ -20,6 +20,7 @@ import polars as pl
 
 PROJECT_DIR = Path(__file__).resolve().parents[1]
 OUTPUT_FILE_PATH = Path(f"{PROJECT_DIR}/tests/data/full/geomap/")
+SAMPLE_FILE_PATH = Path(f"{PROJECT_DIR}/tests/data/sample/geomap/")
 
 
 def consolidate_crosswalks(year: int):
@@ -65,6 +66,7 @@ def consolidate_crosswalks(year: int):
         "fips": "county",
         "state_id": "state",
         "state_code": "state_num",
+        "hsa": "hsa_dha",
     }
     # These are the columns that will be selected for the output.
     selected_cols = [
@@ -78,7 +80,7 @@ def consolidate_crosswalks(year: int):
         "msa",
         # Health regions
         "hrr",
-        "hsa",
+        "hsa_dha",
         "hsa_nci",
         "hhs",
         # National
@@ -87,7 +89,7 @@ def consolidate_crosswalks(year: int):
         "county_name",
         "zip_name",
         "msa_name",
-        "hsa_name",
+        "hsa_dha_name",
         "hsa_nci_name",
         "hrr_name",
         # Population
@@ -129,7 +131,7 @@ def consolidate_crosswalks(year: int):
             county_name=pl.lit(""),
             msa_name=pl.lit(""),
             zip_name=pl.lit(""),
-            hsa_name=pl.lit(""),
+            hsa_dha_name=pl.lit(""),
             hrr_name=pl.lit(""),
             nation=pl.lit("us"),
         )
@@ -184,10 +186,10 @@ def consolidate_crosswalks(year: int):
 
     # Write test crosswalks into test directory.
     fips_zip_pop.filter(pl.col("state").str.contains("ca")).write_csv(
-        OUTPUT_FILE_PATH / "geomapper_crosswalk_20190101_ca.csv"
+        SAMPLE_FILE_PATH / "geomapper_crosswalk_20190101_ca.csv"
     )
     fips_zip_pop.filter(pl.col("state").str.contains("az")).write_csv(
-        OUTPUT_FILE_PATH / "geomapper_crosswalk_20200101_az.csv"
+        SAMPLE_FILE_PATH / "geomapper_crosswalk_20200101_az.csv"
     )
 
 
@@ -257,7 +259,7 @@ def convert_geocorr_to_parquet():
         "cbsa20": "msa",
         # Health regions
         "hrr19": "hrr",
-        "hsa19": "hsa",
+        "hsa19": "hsa_dha",
         "hsa_nci": "hsa_nci",
         "hhs": "hhs",
         # National
@@ -266,7 +268,7 @@ def convert_geocorr_to_parquet():
         "CountyName": "county_name",
         "ZIPName": "zip_name",
         "CBSAName20": "msa_name",
-        "HSAName": "hsa_name",
+        "HSAName": "hsa_dha_name",
         "hsa_nci_name": "hsa_nci_name",
         "HRRName": "hrr_name",
         # Population
