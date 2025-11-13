@@ -38,11 +38,11 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pendulum
-from airflow.decorators import dag, task, task_group
 from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from airflow.providers.postgres.hooks.postgres import PostgresHook
 from airflow.providers.standard.operators.latest_only import LatestOnlyOperator
+from airflow.sdk import dag, task, task_group
 
 from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.delphi_geomap.constants import GeoCrosswalkConstants
@@ -160,14 +160,18 @@ def process_file_task_group(
         load_table_name=load_table_name,
     )
     # this is technically redundant, just included to make the dependence above explicit
-    version_id >> load_table_name >> load_crosswalk_file >> insert_data_into_crosswalk_data
+    (version_id >> load_table_name >> load_crosswalk_file >> insert_data_into_crosswalk_data)
     valid_crosswalk >> insert_data_into_crosswalk_data
     source_file_etag >> insert_data_into_crosswalk_data
 
 
 @task
 def get_new_crosswalk_files_task(
-    s3_bucket: str, s3_prefix: str, db_schema_name: str, db_conn_id: str, aws_conn_id: str
+    s3_bucket: str,
+    s3_prefix: str,
+    db_schema_name: str,
+    db_conn_id: str,
+    aws_conn_id: str,
 ) -> list[str]:
     """Get list of new crosswalk files in S3.
 

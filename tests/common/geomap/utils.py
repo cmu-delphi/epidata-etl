@@ -5,8 +5,8 @@ import numpy as np
 import pandas as pd
 import polars as pl
 import pytest
-from airflow.models.baseoperator import BaseOperator
-from airflow.models.param import ParamsDict
+from airflow.sdk import BaseOperator
+from airflow.sdk.definitions.param import ParamsDict
 from airflow.providers.postgres.hooks.postgres import PostgresHook
 from airflow.utils.context import Context
 from dags.common.utils.data_loading import sql_to_polars_schema

@@ -4,9 +4,9 @@ import copy
 import os
 from datetime import datetime, timedelta
 
-from airflow.decorators import dag, task_group
 from airflow.providers.standard.operators.python import BranchPythonOperator
 from airflow.providers.standard.sensors.python import PythonSensor
+from airflow.sdk import dag, task_group
 from dotenv import load_dotenv
 
 from dags.common.operators.acq_operator import AcquisitionOperator

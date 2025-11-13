@@ -171,7 +171,7 @@ def test_s3_hook_delphi_read_csv_to_polars_bad_dates():
             date_formats={
                 "%Y/%m/%d": ["slashes", "slashes_extra"],
                 "%Y-%m-%d": "datetime_treat_as_date",
-                "%Y-%m-%dT%H:%M:%S.%f": "datetime_treat_as",
+                "%Y-%m-%dT%H:%M:%S%.f": "datetime_treat_as",
             },
             date_kwargs={"exact": False},
         )

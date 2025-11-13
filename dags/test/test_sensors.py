@@ -10,8 +10,8 @@ from pprint import pprint
 
 import pendulum
 import requests
-from airflow.decorators import dag, task
 from airflow.providers.standard.sensors.python import PythonSensor
+from airflow.sdk import dag, task
 from pendulum import datetime
 
 

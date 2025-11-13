@@ -4,10 +4,10 @@ import os
 from datetime import timedelta
 
 import pendulum
-from airflow.decorators import dag, task
 from airflow.exceptions import AirflowFailException
 from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
+from airflow.sdk import dag, task
 from dotenv import load_dotenv
 
 from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator

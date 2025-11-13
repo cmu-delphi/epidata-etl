@@ -6,7 +6,7 @@ from datetime import datetime
 import boto3
 import requests
 from airflow import DAG
-from airflow.operators.python import PythonOperator
+from airflow.providers.standard.operators.python import PythonOperator
 
 # Default arguments for the DAG
 default_args = {

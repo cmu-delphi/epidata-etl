@@ -11,10 +11,10 @@ import os
 from datetime import timedelta
 
 import pendulum
-from airflow.decorators import dag, task, task_group
 from airflow.providers.postgres.hooks.postgres import PostgresHook
 from airflow.providers.standard.operators.python import BranchPythonOperator
 from airflow.providers.standard.sensors.python import PythonSensor
+from airflow.sdk import dag, task, task_group
 from airflow.utils.context import Context
 from dags.common.operators.acq_operator import AcquisitionOperator
 from dags.common.operators.geomap_operator import GeomapOperator

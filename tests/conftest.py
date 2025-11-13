@@ -111,7 +111,7 @@ def mock_airflow_connections():
         # way. See:
         # https://nedbatchelder.com/blog/201908/why_your_mock_doesnt_work.html
         # Built-in hooks:
-        patch('airflow.hooks.base.BaseHook.get_connection', side_effect=mock_get_connection),
+        patch('airflow.sdk.bases.hook.BaseHook.get_connection', side_effect=mock_get_connection),
         patch('airflow.providers.amazon.aws.hooks.s3.S3Hook.get_connection', side_effect=mock_get_connection),
         patch('airflow.providers.postgres.hooks.postgres.PostgresHook.get_connection', side_effect=mock_get_connection),
         patch('airflow.providers.common.sql.hooks.sql.DbApiHook.get_connection', side_effect=mock_get_connection),

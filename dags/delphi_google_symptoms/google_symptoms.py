@@ -4,11 +4,11 @@ import os
 from datetime import timedelta
 
 import pendulum
-from airflow.decorators import dag, task
 from airflow.models.baseoperator import chain
 from airflow.providers.google.cloud.hooks.bigquery import BigQueryHook
 from airflow.providers.standard.operators.python import BranchPythonOperator
 from airflow.providers.standard.sensors.python import PythonSensor
+from airflow.sdk import dag, task
 from dotenv import load_dotenv
 
 from dags.common.operators.acq_operator import AcquisitionOperator

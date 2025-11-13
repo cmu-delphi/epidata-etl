@@ -4,8 +4,8 @@ import math
 import sys
 from pathlib import Path
 
-from airflow.decorators import task, task_group
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
+from airflow.sdk import task, task_group
 from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
 
 

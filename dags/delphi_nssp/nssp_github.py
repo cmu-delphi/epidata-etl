@@ -5,10 +5,10 @@ import os
 from datetime import datetime, timedelta
 
 import pendulum
-from airflow.decorators import dag, task_group
 from airflow.providers.http.hooks.http import HttpHook
 from airflow.providers.standard.operators.python import BranchPythonOperator
 from airflow.providers.standard.sensors.python import PythonSensor
+from airflow.sdk import dag, task_group
 from dotenv import load_dotenv
 
 from dags.common.operators.acq_operator import AcquisitionOperator
@@ -24,7 +24,11 @@ from dags.common.utils.helper_functions import (
     get_report_ts_actual,
     get_report_ts_nominal,
 )
-from dags.delphi_nssp.utils.constants import ALL_GITHUB_COLUMNS, DATE_COLUMN_NAME, GITHUB_SIGNALS_MAP
+from dags.delphi_nssp.utils.constants import (
+    ALL_GITHUB_COLUMNS,
+    DATE_COLUMN_NAME,
+    GITHUB_SIGNALS_MAP,
+)
 
 load_dotenv()
 
@@ -223,9 +227,14 @@ def nssp():
         >> create_nssp_table
         >> create_long_table
         >> determine_pull_method
-        >> [pull_nssp_from_api, pull_nssp_from_s3, check_nssp_updates, cleanup_unused_tables]
+        >> [
+            pull_nssp_from_api,
+            pull_nssp_from_s3,
+            check_nssp_updates,
+            cleanup_unused_tables,
+        ]
     )
-    check_nssp_updates >> pull_nssp_from_api >> pull_nssp_from_s3 >> normalize_nssp_table >> geomapping_tasks
+    (check_nssp_updates >> pull_nssp_from_api >> pull_nssp_from_s3 >> normalize_nssp_table >> geomapping_tasks)
 
     # Versioning MVP.
     # 1. Create long table of all the data: signal, week_end, geo_value, fill_method, value. (done above)

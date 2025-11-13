@@ -5,13 +5,13 @@ import os
 from datetime import datetime, timedelta
 
 import pendulum
-from airflow.decorators import dag, task, task_group
 from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 from airflow.providers.amazon.aws.transfers.s3_to_sql import S3ToSqlOperator
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from airflow.providers.standard.operators.python import BranchPythonOperator
 from airflow.providers.standard.sensors.python import PythonSensor
-from airflow.utils.trigger_rule import TriggerRule
+from airflow.sdk import dag, task, task_group
+from airflow.task.trigger_rule import TriggerRule
 from dotenv import load_dotenv
 
 from dags.common.hooks.socrata_hook import SocrataHook
