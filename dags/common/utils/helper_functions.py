@@ -3,6 +3,7 @@
 import json
 import re
 import sqlite3
+import time
 
 import pendulum
 import psycopg2
@@ -15,9 +16,9 @@ from dags.common.hooks.socrata_hook import SocrataHook
 from dags.common.utils.constants import TIMESTAMP_FORMAT, TIMESTAMP_REGEX
 
 
-def get_s3_latest_file(
-    pipeline_id: str, aws_conn_id: str, bucket_name: str, date_to_check: str, file_prefix="pull_data"
-) -> dict:
+def get_s3_all_files_metadata(
+    pipeline_id: str, aws_conn_id: str, bucket_name: str, date_to_check: str | None = None
+) -> list[dict]:
     """Identify the most recently uploaded data for a given date the given pipeline.
     `date_to_check=None` means check across all dates.
 
@@ -30,29 +31,40 @@ def get_s3_latest_file(
     """
     s3_hook = S3HookDelphi(aws_conn_id=aws_conn_id)
 
-    file_prefix = f"{pipeline_id}/{date_to_check}"
-    print("Looking for S3 files with prefix: ", file_prefix)
+    file_prefix = f"{pipeline_id}/{date_to_check}" if date_to_check is not None else pipeline_id
+    print(file_prefix)
     list_of_files = s3_hook.list_keys(bucket_name=bucket_name, prefix=file_prefix)
-    print("Found S3 files: ", list_of_files)
-
-    file_dict = dict()
-    # Constant 3 AD (absurdly early date to ensure first file is always the latest).
-    latest_timestamp = pendulum.from_format("00030101T000000", TIMESTAMP_FORMAT, tz="UTC")
+    file_dicts = []
     for filename in list_of_files:
-        print(f"Iterating through file: {filename}. Current latest timestamp: {latest_timestamp}")
+        print(f"filename: {filename}")
         matched = re.search(TIMESTAMP_REGEX, filename)
-        if matched is not None and file_prefix in filename:
+        if matched is not None:
             file_date = pendulum.from_format(matched.group(0), TIMESTAMP_FORMAT, tz="UTC")
-            if file_date > latest_timestamp:
-                file_dict["filename"] = filename
-                file_dict["file_date"] = file_date
-    return file_dict
+            file_metadata = filename.split("/")[2].split("__")[0]
+            file_dicts.append(
+                {
+                    "filename": filename,
+                    "ts": file_date,
+                    "metadata": file_metadata,
+                }
+            )
+    file_dicts.sort(key=lambda x: x["ts"])
+    return file_dicts
+
+
+def get_s3_latest_file_metadata(
+    pipeline_id: str, aws_conn_id: str, bucket_name: str, date_to_check: str | None = None
+) -> dict | None:
+    """Identify the most recently uploaded data for a given date the given pipeline.
+    `date_to_check=None` means check across all dates.
+    """
+    list_of_file_dicts = get_s3_all_files_metadata(pipeline_id, aws_conn_id, bucket_name, date_to_check)
+
+    return list_of_file_dicts[-1] if list_of_file_dicts else None
 
 
 def check_updates_socrata(dataset_id, diff_in_minutes=15):
     """determines if socrata data source was updated within 24 hours. Used for http sensors"""
-    import time
-
     socrata_hook = SocrataHook(dataset_id=dataset_id)
     resp = socrata_hook.get_metadata()
     # TODO confirm that viewLastModified is update time for the data
@@ -79,7 +91,7 @@ def generate_s3_key(dag_id, aws_conn_id, bucket, file_prefix="pull_data", **cont
     if run_type == "scheduled":
         return new_s3_key
     else:
-        prev_file = get_s3_latest_file(dag_id, aws_conn_id, bucket, ds_nodash, file_prefix).get("filename")
+        prev_file = get_s3_latest_file_metadata(dag_id, aws_conn_id, bucket, ds_nodash, file_prefix).get("filename")
         return prev_file if prev_file else new_s3_key
 
 
@@ -143,8 +155,8 @@ def determine_pull_source(
     # NOTE this function is run for the second time, because many of our components use operators
     # which makes passing return values from taskflow api difficult.
     # this is temporary as we convert the dags to use assets
-    key = get_s3_latest_file(source, aws_conn_id, bucket, context["ds_nodash"], file_prefix=file_prefix)
-    print("Latest S3 file data: ", key)
+    key = get_s3_latest_file_metadata(source, aws_conn_id, bucket, context["ds_nodash"], file_prefix=file_prefix)
+    print(key)
     key = key.get("filename")
     if run_type == "backfill":
         # Pull from file if possible, else stop backfill
@@ -194,3 +206,13 @@ def get_dag_params(variable_key: str, default_params: dict | None = None) -> dic
     # Error on the rest
     except Exception as e:
         raise ValueError(f"Error retrieving Variable '{variable_key}': {e}")
+
+
+def get_asset(inlet_events, asset_obj, metadata_name):
+    """Adding default warnings and potentially other processing to getting asset info."""
+    asset_inlet = inlet_events[asset_obj]
+    if len(asset_inlet) == 0:
+        raise ValueError(
+            f"There are no events for this asset, {asset_obj}. Run the dag that generates this asset or manually add one."
+        )
+    return asset_inlet[-1].extra[metadata_name]

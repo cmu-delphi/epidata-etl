@@ -1,7 +1,6 @@
 """operator for pulling socrata data and stashing into s3"""
 
 import re
-from collections.abc import Collection
 from pathlib import Path
 
 from dags.common.hooks.socrata_hook import SocrataHook
@@ -9,8 +8,6 @@ from dags.common.operators.delphi_s3_transfer_operator import DelphiS3TransferOp
 
 
 class SocrataToS3Operator(DelphiS3TransferOperator):
-    template_fields: Collection[str] = ("s3_key",)
-
     def __init__(
         self,
         dataset_id,
@@ -27,9 +24,9 @@ class SocrataToS3Operator(DelphiS3TransferOperator):
 
         This operator handles both regular data pulls and chunked data pulls.
         This is determined by the s3_key argument. If the s3_key has the format
-        `prefix_YYYYMMDD_chunk_<total_chunks>_<current_chunk>.suffix`, then we are in
+        `[dag_id]/[ds_nodash]/[prefix]__[run_timestamp]_chunk_[n_chunks]_[chunk].[ext]`, then we are in
         chunked mode (and we pull the current chunk, determined by chunk_size).
-        If the s3_key has the format `prefix_YYYYMMDD.suffix`, then we are in
+        If the s3_key has the format `[dag_id]/[ds_nodash]/[prefix]__[run_timestamp].[ext]`, then we are in
         regular mode (and we pull the full dataset).
 
         Parameters
@@ -48,7 +45,7 @@ class SocrataToS3Operator(DelphiS3TransferOperator):
         filename = Path(self.s3_key).name
 
         # Determine if we're in chunked mode or not.
-        # Chunked files: `prefix_chunk_<total_chunks>_<current_chunk>.suffix`
+        # Chunked files: `[dag_id]/[ds_nodash]/[prefix]__[run_timestamp]_chunk_[n_chunks]_[chunk].[ext]`
         # note that `current_chunk` is 0-indexed, `total_chunks` is count
         chunked_pattern = r".*_chunk_(\d+)_(\d+)\..*"
         chunked_match = re.match(chunked_pattern, filename)

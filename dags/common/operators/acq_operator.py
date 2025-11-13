@@ -1,5 +1,8 @@
+"Export data as csv's via ssh."
+
 import os
 import secrets
+from collections.abc import Collection
 from math import ceil
 
 import pendulum
@@ -25,7 +28,18 @@ class AcquisitionOperator(BaseOperator):
       - tables should have 3 columns for "date" (datetime/timestamp), "geo_value" (string, covidcast notion), and the payload "val" (float)
     """
 
-    def __init__(self, postgres_conn_id, ssh_conn_id, cronicle_conn_id, *args, time_type="day", **kwargs):
+    template_fields: Collection[str] = ("issue_date",)
+
+    def __init__(
+        self,
+        postgres_conn_id,
+        ssh_conn_id,
+        cronicle_conn_id,
+        *args,
+        time_type="day",
+        issue_date: str | None = None,
+        **kwargs,
+    ):
         self.postgres_conn_id = postgres_conn_id
         self.ssh_conn_id = ssh_conn_id
         # ssh Connection should be of `ssh` type with (optional) extra field "acq_dir_prefix" for path to recieve CSV files
@@ -39,6 +53,7 @@ class AcquisitionOperator(BaseOperator):
             kwargs["task_id"] = "AcquisitionTask"
 
         self.logger = structlog.get_logger("acquisitionOperator")
+        self.issue_date = issue_date
 
         super().__init__(*args, **kwargs)
 
@@ -55,7 +70,7 @@ class AcquisitionOperator(BaseOperator):
         context = kwargs["context"]
         source = context["task_instance"].dag_id
         run_id = context["run_id"]
-        issue_date = context["ds_nodash"]
+        issue_date = self.issue_date or context["ds_nodash"]
         # generate unique identifier for this run, a string of `nonce_len` hexidecimal chars:
         nonce = secrets.token_hex(ceil(nonce_len / 2))[:nonce_len]
 

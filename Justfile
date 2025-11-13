@@ -14,12 +14,19 @@ env_file := ".dev.env"
 # Astronomer controls
 #
 # Start up Astronomer stack with local registry running.
+
+
+build-templates:
+    python scripts/generate_dags_from_template.py
+
 start-astro-all: start-registry touch-env
+    python scripts/generate_dags_from_template.py
     astro dev start --env {{env_dir}}/{{env_file}}
     just load-minio-test-data
 
 # Start up Astronomer stack with local registry running and console logging.
 start-astro-all-debug: start-registry touch-env
+    python scripts/generate_dags_from_template.py
     astro dev start --env {{env_dir}}/{{env_file}} --verbosity debug
 
 # Stop Astronomer stack, keep the local registry.

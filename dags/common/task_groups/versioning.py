@@ -4,9 +4,9 @@ import math
 import sys
 from pathlib import Path
 
-from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
-from airflow.sdk import task, task_group
+from airflow.decorators import task, task_group
 from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
+from dags.common.operators.sql_double_template import SQLExecuteQueryDoubleOperator
 
 
 @task_group
@@ -47,7 +47,7 @@ def make_versioning_tasks(
     #     conn_id=PG_CONN_ID,
     #     sql=f"""CLUSTER {DAG_ID}.{source_table_name} USING {source_table_name}_pkey;""",
     # )
-    versioning_setup = SQLExecuteQueryOperator(
+    versioning_setup = SQLExecuteQueryDoubleOperator(
         task_id="versioning_setup",
         conn_id=PG_CONN_ID,
         sql="initialize.sql",
@@ -60,7 +60,7 @@ def make_versioning_tasks(
             "source_table_name": f"{DAG_ID}.{source_table_name}",
         },
     )
-    versioning_triggers = SQLExecuteQueryOperator(
+    versioning_triggers = SQLExecuteQueryDoubleOperator(
         task_id="versioning_triggers",
         conn_id=PG_CONN_ID,
         sql="triggers.sql",
