@@ -171,7 +171,7 @@ class GeomapOperator(SQLExecuteQueryDoubleOperator):
         # Tiny test query to make sure the crosswalk data is loaded.
         try:
             hook = self.get_db_hook()
-            hook.get_conn().cursor().execute("SELECT * FROM geomap.crosswalk_data LIMIT 1;")
+            hook.get_conn().cursor().execute(f"SELECT * FROM {self.params['crosswalk_table_name']} LIMIT 1;")
         except psycopg2.errors.UndefinedTable:
             raise ValueError(
                 "Error executing GeomapOperator: crosswalk data is not loaded. "

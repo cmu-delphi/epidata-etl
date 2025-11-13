@@ -9,7 +9,6 @@ from tests.common.geomap.utils import (
     get_crosswalk_data,
     run_geomap_operator,
     load_reduced_crosswalk_df,
-    backup_airflow_home,
 )
 from tests.conftest import CONSTS, get_table_data
 
