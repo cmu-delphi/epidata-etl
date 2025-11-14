@@ -42,18 +42,19 @@ def get_s3_all_files_metadata(
                     "metadata": file_metadata,
                 }
             )
-    file_dicts.sort(key=lambda x: x["ts"])
+    if len(file_dicts) > 0:
+        file_dicts.sort(key=lambda x: x["ts"])
     return file_dicts
 
 
 def get_s3_latest_file_metadata(
     pipeline_id: str, aws_conn_id: str, bucket_name: str, date_to_check: str | None = None
-) -> dict | None:
+) -> dict:
     """Identify the most recently uploaded data for a given date the given pipeline.
     `date_to_check=None` means check across all dates.
     """
     list_of_file_dicts = get_s3_all_files_metadata(pipeline_id, aws_conn_id, bucket_name, date_to_check)
-    return list_of_file_dicts[-1] if list_of_file_dicts else None
+    return list_of_file_dicts[-1] if list_of_file_dicts else dict()
 
 
 def get_updates_socrata(dataset_id: str) -> pendulum.DateTime:

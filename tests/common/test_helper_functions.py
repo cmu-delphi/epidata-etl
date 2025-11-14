@@ -90,7 +90,7 @@ normal_key_latest = {
 # regardless (since date_to_check is None)
 normal_key_list = ["source/20220203/foo_bar__20200101T020304_chunk_35_3.json.gz", normal_key_latest["filename"], "source/20220203/pull_data__20200101T003300_chunk_35_2.json.gz", "source/20220205/pull_data__20220203T003500.json.gz", "source/20428372/some_unrelated_file.csv"]
 nothing_list = []
-@pytest.mark.parametrize("returned_list,expected_latest", [(normal_key_list, normal_key_latest), (nothing_list, None)])
+@pytest.mark.parametrize("returned_list,expected_latest", [(normal_key_list, normal_key_latest), (nothing_list, dict())])
 @mock.patch("airflow.providers.amazon.aws.hooks.s3.S3Hook.list_keys")
 def test_get_s3_latest_file_date(mock_list_keys, mock_context, returned_list, expected_latest):
     mock_list_keys.return_value = returned_list
