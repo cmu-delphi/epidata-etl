@@ -4,6 +4,7 @@ import os
 from datetime import timedelta
 
 import pendulum
+import structlog
 from airflow.exceptions import AirflowFailException
 from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
@@ -48,6 +49,7 @@ def quartz_flu():
     @task
     def get_s3_key(**context):
         # grab first csv given prefix
+        logger = structlog.get_logger("get_s3_key")
         bucket_name = params.get("quartz_stash_s3_bucket")
         if not bucket_name:
             raise AirflowFailException(
@@ -59,7 +61,7 @@ def quartz_flu():
         keys = s3_hook.list_keys(bucket_name=bucket_name, prefix=prefix)
         if keys:
             if len(keys) == 1 and keys[0].endswith(".csv"):
-                print(f"Found single CSV file: {keys[0]}")
+                logger.info("Found single CSV file: ", keys[0])
                 return keys[0]
             else:
                 raise AirflowFailException(

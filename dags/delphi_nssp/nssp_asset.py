@@ -5,15 +5,14 @@ import re
 from datetime import datetime
 
 import pendulum
-from airflow.decorators import dag, task
+import structlog
 from airflow.exceptions import AirflowFailException
-from airflow.sdk import Asset, Label, Metadata, task
+from airflow.sdk import Asset, Label, Metadata, dag, task
 from dotenv import load_dotenv
 
-from dags.common.hooks.socrata_hook import SocrataHook
 from dags.common.operators.socrata_s3_operator import SocrataToS3Operator
 from dags.common.utils.constants import TIMESTAMP_FORMAT
-from dags.common.utils.helper_functions import get_s3_latest_file_metadata
+from dags.common.utils.helper_functions import get_s3_latest_file_metadata, get_updates_socrata
 from dags.delphi_nssp.utils.constants import (
     ASSET_NAME,
     AWS_CONN_ID,
@@ -74,22 +73,20 @@ def nssp_asset():
         mode="reschedule",
     )
     # TODO keep an eye on how much compute cost and consider deferrable operator (http sensor out of box)
-    def check_if_api_updated(dataset_id, diff_in_min=POKE_INTERVAL_IN_MIN):
+    def check_if_api_updated(dataset_id):
+        logger = structlog.get_logger("airflow.task")
         # Get the latest file from S3.
         latest_s3_file = get_s3_latest_file_metadata(PIPELINE_ID, AWS_CONN_ID, AWS_S3_BUCKET, None)
         if latest_s3_file is None:
-            print("no archived data")
+            logger.info("No S3 files found in archive. Assuming API is updated.")
             return True
         latest_s3_file_timestamp = latest_s3_file["file_date"]
-        print(f"Latest S3 file timestamp: {latest_s3_file_timestamp}")
+        logger.info("Latest S3 file timestamp: ", ts=latest_s3_file_timestamp)
         # Get the metadata update time from Socrata.
-        socrata_hook = SocrataHook(dataset_id=dataset_id)
-        resp = socrata_hook.get_metadata()
-        # TODO confirm that viewLastModified is update time for the data
-        latest_api_timestamp = pendulum.from_timestamp(int(resp["viewLastModified"]), tz="UTC")
-        print(f"Latest API timestamp: {latest_api_timestamp}")
+        latest_api_timestamp = get_updates_socrata(dataset_id)
+        logger.info("Latest API update timestamp: ", ts=latest_api_timestamp, dataset_id=dataset_id)
         # Compare timestamps
-        return latest_api_timestamp.diff(latest_s3_file_timestamp).in_minutes() > diff_in_min
+        return latest_api_timestamp > latest_s3_file_timestamp
 
     @task(trigger_rule="none_failed_min_one_success")
     def generate_new_raw_filename():

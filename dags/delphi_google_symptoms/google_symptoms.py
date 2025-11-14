@@ -4,11 +4,11 @@ import os
 from datetime import timedelta
 
 import pendulum
-from airflow.models.baseoperator import chain
+import structlog
 from airflow.providers.google.cloud.hooks.bigquery import BigQueryHook
 from airflow.providers.standard.operators.python import BranchPythonOperator
 from airflow.providers.standard.sensors.python import PythonSensor
-from airflow.sdk import dag, task
+from airflow.sdk import chain, dag, task
 from dotenv import load_dotenv
 
 from dags.common.operators.acq_operator import AcquisitionOperator
@@ -71,6 +71,7 @@ S3_PREFIX = f"{DAG_ID}/{'{{ ds_nodash }}'}"
 )
 def google_symptoms():
     def check_dataset_updates(table_suffix):
+        logger = structlog.get_logger("airflow.task")
         now = pendulum.now(tz="UTC")
         bq_hook = BigQueryHook(gcp_conn_id="gcp_conn_default", use_legacy_sql=False)
         dataset = bq_hook.get_dataset(dataset_id="covid19_symptom_search", project_id="bigquery-public-data")
@@ -78,8 +79,8 @@ def google_symptoms():
         client = bq_hook.get_client()
         table = client.get_table(table_ref)
         last_modified = pendulum.instance(table.modified)
-        print(f"last_modified: {last_modified}")
-        print(f"now: {now} UTC")
+        logger.info("Dataset last modified timestamp: ", last_modified=last_modified, tz="UTC")
+        logger.info("Current time timestamp: ", now=now, tz="UTC")
         return now.diff(last_modified).in_hours() < 24
 
     @task
@@ -137,7 +138,6 @@ def google_symptoms():
                 "source": f"{geo_level}_{DAG_ID}",
                 "bucket": os.getenv("AWS_S3_BUCKET"),
                 "aws_conn_id": AWS_CONN_ID,
-                "file_prefix": geo_level,
                 "pull_old_task_id": f"create_{geo_level}_source_table",
                 "pull_fresh_task_id": f"pull_{geo_level}_{DAG_ID}_from_api",
             },
@@ -252,7 +252,6 @@ def google_symptoms():
     )
 
     # Transformations.
-    ds_nodash_str = "{{ ds_nodash }}"
     for to_code, from_code in GEO_AGG_LEVELS.items():
         # Geo aggregation.
         # TODO: This is an MVP of geo aggregation. All the table management stuff is

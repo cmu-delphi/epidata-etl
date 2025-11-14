@@ -1,14 +1,13 @@
 "Each run represents a backfill of the dag_id_to_replace files in the S3 bucket."
 
 import itertools
-import logging
 import os
 from datetime import datetime
 
 import pendulum
-from airflow.decorators import dag, task
+import structlog
 from airflow.exceptions import AirflowSkipException
-from airflow.sdk import Asset, Metadata, Param
+from airflow.sdk import Asset, Metadata, Param, dag, task
 from croniter import croniter
 from dags.common.utils.helper_functions import get_s3_all_files_metadata, get_s3_latest_file_metadata
 
@@ -38,8 +37,8 @@ AWS_CONN_ID = "aws_default"
 def dag_id_to_replace_backfill_dag():
     @task
     def calculate_dates(**context):
-        logger = logging.getLogger("airflow.task")
-        logger.info(context["params"])
+        logger = structlog.get_logger("airflow.task")
+        logger.info("Context params: ", params=context["params"])
 
         start_date = pendulum.parse(context["params"]["start_date"])
         end_date = pendulum.parse(context["params"]["end_date"])
@@ -55,12 +54,13 @@ def dag_id_to_replace_backfill_dag():
 
     @task(map_index_template="{{ target_date }}")
     def list_files_per_date(target_date: str, **context):
+        logger = structlog.get_logger("airflow.task")
         if context["params"]["load_all_files"]:
             all_files = get_s3_all_files_metadata(PIPELINE_ID, AWS_CONN_ID, AWS_S3_BUCKET, target_date)
             # do nothing if there aren't files for this day
-            if len(all_files) == 0:
+            if all_files is None or len(all_files) == 0:
                 raise AirflowSkipException
-            print(f"all_files is {all_files}")
+            logger.info("All files for date: ", target_date=target_date, all_files=all_files)
             for file_dict in all_files:
                 # append whether or not this run is patching
                 file_dict["patching"] = context["params"]["patching"]
@@ -68,7 +68,7 @@ def dag_id_to_replace_backfill_dag():
             return all_files
         else:
             file_dict = get_s3_latest_file_metadata(PIPELINE_ID, AWS_CONN_ID, AWS_S3_BUCKET, target_date)
-            if file_dict["filename"] == "":
+            if file_dict is None or file_dict.get("filename") == "":
                 raise AirflowSkipException
             file_dict["patching"] = context["params"]["patching"]
             file_dict["ds_nodash"] = target_date

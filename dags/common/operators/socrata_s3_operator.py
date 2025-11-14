@@ -3,6 +3,8 @@
 import re
 from pathlib import Path
 
+import structlog
+
 from dags.common.hooks.socrata_hook import SocrataHook
 from dags.common.operators.delphi_s3_transfer_operator import DelphiS3TransferOperator
 
@@ -18,6 +20,7 @@ class SocrataToS3Operator(DelphiS3TransferOperator):
         super(SocrataToS3Operator, self).__init__(*args, **kwargs)
         self.dataset_id = dataset_id
         self.chunk_size = chunk_size
+        self.logger = structlog.get_logger("socrata_s3_operator")
 
     def get_data(self, context):  # Airflow requires `context` # noqa: ARG002
         """Pull data from Socrata API.
@@ -58,12 +61,18 @@ class SocrataToS3Operator(DelphiS3TransferOperator):
 
         if not chunked or (chunk_count_total == 1 and chunk_current == 0):
             # Regular data pull.
-            self.log.info(f"Pulling full data from Socrata API in {self.file_extension} format.")
+            self.logger.info(
+                "Pulling full data from Socrata API.", file_extension=self.file_extension, dataset_id=self.dataset_id
+            )
             return socrata_hook.get_data(content_type=self.file_extension)
         elif chunked_match:
             # Chunked data pull.
-            self.log.info(
-                f"Pulling chunk index {chunk_current} of {chunk_count_total} total chunks from Socrata API in {self.file_extension} format."
+            self.logger.info(
+                "Pulling chunks from Socrata API.",
+                chunk_current=chunk_current,
+                chunk_count_total=chunk_count_total,
+                file_extension=self.file_extension,
+                dataset_id=self.dataset_id,
             )
             offset = chunk_current * self.chunk_size
             return socrata_hook.get_chunk(

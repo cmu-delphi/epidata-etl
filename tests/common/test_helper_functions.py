@@ -10,7 +10,7 @@ from airflow.models import DagRun
 import psycopg2
 
 from dags.common.utils.constants import TIMESTAMP_FORMAT, TIMESTAMP_REGEX
-from dags.common.utils.helper_functions import determine_pull_source, check_updates_socrata, get_dag_params, get_s3_latest_file_metadata, get_s3_all_files_metadata
+from dags.common.utils.helper_functions import determine_pull_source, check_updates_socrata, get_s3_latest_file_metadata, get_s3_all_files_metadata
 from tests.conftest import SOCRATA_METADATA_FILEPATH, CONSTS
 
 
@@ -58,7 +58,7 @@ def test_determine_pull_source(mock_list_keys, mock_context, run_type, response)
                 assert task_id == f"check_{source}_updates"
 
     mock_list_keys.assert_called_once_with(
-        source,aws_conn_id, bucket, CONSTS.DEFAULT_DS_NODASH, file_prefix="pull_data"
+        source,aws_conn_id, bucket, CONSTS.DEFAULT_DS_NODASH
     )
 
 @pytest.mark.parametrize("run_type", ["backfill", "scheduled", "manual"])
@@ -79,20 +79,6 @@ def test_determine_pull_source_failed(mock_s3_hook, mock_context, run_type):
         assert mock_s3_hook.head_object.assert_called_with(
             key=f"{key_prefix}_{mock_context['ds_nodash']}.parquet", bucket_name=bucket
         )
-
-def test_get_dag_params():
-    default_params = {"default": "default"}
-    def mock_raise_db_error(*args, **kwargs):
-        raise psycopg2.OperationalError("test")
-    with patch("dags.common.utils.helper_functions.Variable.get", side_effect=mock_raise_db_error):
-        out = get_dag_params("non-existent-variable", default_params)
-        assert out == default_params
-
-    def mock_raise_value_error(*args, **kwargs):
-        raise ValueError("test")
-    with patch("dags.common.utils.helper_functions.Variable.get", side_effect=mock_raise_value_error):
-        with pytest.raises(ValueError):
-            out = get_dag_params("non-existent-variable", default_params)
 
 # example key lists
 normal_key_latest = {
@@ -116,7 +102,7 @@ def test_get_s3_latest_file_date(mock_list_keys, mock_context, returned_list, ex
     assert latest_file == expected_latest
 
     mock_list_keys.assert_called_once_with(
-        prefix="source", bucket_name=bucket
+        prefix="source/", bucket_name=bucket
     )
 
 list_one_day = ["source/20220203/foo_bar__20200101T020304_chunk_35_3.json.gz", "source/20220203/pull_data__20200101T003300_chunk_35_2.json.gz", "source/20220205/pull_data__20220203T003500.json.gz"]
@@ -159,7 +145,7 @@ def test_get_s3_all_files_date(mock_list_keys, mock_context, target_date, return
     if target_date is not None:
         prefix = f"source/{target_date}"
     else:
-        prefix = "source"
+        prefix = "source/"
     mock_list_keys.assert_called_once_with(
         bucket_name=bucket, prefix=prefix
     )

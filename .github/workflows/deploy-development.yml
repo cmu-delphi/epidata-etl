@@ -26,18 +26,18 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
-    - name: Run script to dynamically generate dags
-      id: generate_dags_from_template
-      run: |
-          python scripts/generate_dags_from_template.py
-    - name: Deploy to epidata-etl-development
-      uses: astronomer/deploy-action@v0.10.1
-      with:
-        deployment-name: epidata-etl-development
-        workspace: data-ops
-        parse: true
-        force: false
-        wake-on-deploy: true # TODO - Remove this after testing with dev class deployment.
+      - name: Run script to dynamically generate dags
+        id: generate_dags_from_template
+        run: |
+          python tools/generate_dags_from_template.py
+      - name: Deploy to epidata-etl-development
+        uses: astronomer/deploy-action@v0.10.1
+        with:
+          deployment-name: epidata-etl-development
+          workspace: data-ops
+          parse: true
+          force: false
+          wake-on-deploy: true # TODO - Remove this after testing with dev class deployment.
 
   check-diff:
     runs-on: ubuntu-latest
@@ -52,9 +52,9 @@ jobs:
         uses: dorny/paths-filter@v3
         id: changes
         with:
-          base: 'development'
-          ref: 'development'
-          predicate-quantifier: 'every'
+          base: "development"
+          ref: "development"
+          predicate-quantifier: "every"
           filters: |
             common:
               - 'dags/common/**'
@@ -108,9 +108,9 @@ jobs:
     needs: [deploy, check-diff]
     if: ${{ needs.check-diff.outputs.dag_ids != '[""]' }}
     strategy:
-        fail-fast: false
-        matrix:
-            dag_id: ${{ fromJson(needs.check-diff.outputs.dag_ids) }}
+      fail-fast: false
+      matrix:
+        dag_id: ${{ fromJson(needs.check-diff.outputs.dag_ids) }}
     steps:
       - name: Reparse ${{ matrix.dag_id }}
         id: reparse_dag
@@ -231,7 +231,7 @@ jobs:
           status="${{ steps.monitor_dag.outputs.status }}"
           dag_id="${{ matrix.dag_id }}"
           dag_run_id="${{ steps.trigger_dag.outputs.dag_run_id }}"
-          
+
           if [[ "$status" == "success" ]]; then
               echo "SUCCESS: DAG '$dag_id' executed successfully!"
           else

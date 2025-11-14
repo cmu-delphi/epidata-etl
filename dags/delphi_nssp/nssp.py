@@ -4,8 +4,7 @@ import copy
 import os
 from datetime import datetime, timedelta
 
-from airflow.decorators import dag, task, task_group
-from airflow.sdk import Asset, task
+from airflow.sdk import Asset, dag, task, task_group
 from dotenv import load_dotenv
 
 from dags.common.operators.acq_operator import AcquisitionOperator
@@ -70,12 +69,6 @@ DAG_REPORT_CADENCE = "day"
     catchup=False,
     tags=["indicator", "nssp"],
     dagrun_timeout=timedelta(minutes=240),
-    # TODO: So on deploy, we run into memory issues when all the geo tasks run
-    # together. Using max_active_tis_per_dag=1 on GeomapOperator doesn't do
-    # enough, since they still run in parallel. This is a blunt way to limit
-    # task concurrency. If your local machine has plenty of memory, you may
-    # comment this out to speed up DAG execution.
-    max_active_tasks=1,
     template_searchpath=[
         f"{BASE_SQL_PATH}/nssp",
         f"{BASE_SQL_PATH}/common",
@@ -83,7 +76,6 @@ DAG_REPORT_CADENCE = "day"
         f"{BASE_SQL_PATH}/common/geomap",
     ],
     params={**VERSIONING_DAG_RUN_PARAMS},
-    # TODO: Lower to 1 after env-based scheduling is implemented
     max_active_runs=1,
 )
 def nssp():

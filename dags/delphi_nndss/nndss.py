@@ -1,10 +1,10 @@
 """indicator pipeline for nndss (notifiable diease)"""
 
-import logging
 import os
 from datetime import datetime, timedelta
 
 import pendulum
+import structlog
 from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 from airflow.providers.amazon.aws.transfers.s3_to_sql import S3ToSqlOperator
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
@@ -56,7 +56,7 @@ def nndss():
     # TODO: test and adjust chunk_size accordingly.
     # point is to make chunk_size big enought to be worthy of spawning another worker,
     # but small enough that we're minimizing time spent pulling in total
-    task_logger = logging.getLogger("airflow.task")
+    task_logger = structlog.get_logger("airflow.task")
 
     # TODO this solution does not account for race conditions
     check_nndss_updates = PythonSensor(
@@ -83,9 +83,9 @@ def nndss():
         task_id="determine_pull_method",
         python_callable=determine_pull_source,
         op_kwargs={
+            "aws_conn_id": AWS_CONN_ID,
             "source": DAG_ID,
             "bucket": AWS_S3_BUCKET,
-            "key_prefix": f"{DAG_ID}/pull_data_{now}",
             "pull_fresh_task_id": "api.determine_S3_keys_from_api",
             "pull_old_task_id": "S3.determine_S3_keys_from_S3",
         },
