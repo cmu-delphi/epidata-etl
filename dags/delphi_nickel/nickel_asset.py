@@ -5,16 +5,14 @@ import re
 from datetime import datetime
 
 import pendulum
-import structlog
 from airflow.exceptions import AirflowFailException
 from airflow.sdk import Asset, Label, Metadata, dag, task
 from dotenv import load_dotenv
 
-from dags.common.operators.socrata_s3_operator import SocrataToS3Operator
+from dags.common.operators.sftp_s3_operator import SFTPToS3Operator
 from dags.common.utils.constants import TIMESTAMP_FORMAT
-from dags.common.utils.helper_functions import get_s3_latest_file_metadata, get_updates_socrata
+from dags.common.utils.helper_functions import get_s3_latest_file_metadata
 from dags.delphi_nssp.utils.constants import (
-    ASSET_NAME,
     AWS_CONN_ID,
     AWS_S3_BUCKET,
     PIPELINE_ID,
@@ -25,6 +23,7 @@ load_dotenv()
 
 # connection ids
 AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET")
+AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
 PG_CONN_ID = "postgres_default"
 AWS_CONN_ID = "aws_default"
 RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT")
@@ -47,7 +46,7 @@ SCHEDULE = "@continuous" if RUNTIME_ENVIRONMENT in ("production", "staging") els
     max_active_runs=1,
 )
 def nickel_asset():
-    nickel_asset = Asset(ASSET_NAME)
+    nickel_asset = Asset("nickel_asset")
 
     @task.branch
     def branch_on_run_type(**context):
@@ -72,29 +71,30 @@ def nickel_asset():
         timeout=24 * 60 * 60,
         mode="reschedule",
     )
-
+    def check_if_api_updated():
+        return True
 
     @task(trigger_rule="none_failed_min_one_success")
     def generate_new_raw_filename():
         now = pendulum.now()
         timestamp_str = now.format(TIMESTAMP_FORMAT)
         date_str = now.format("YYYYMMDD")
-        return f"{PIPELINE_ID}/{date_str}/pull_data_{timestamp_str}.csv.gz"
+        return f"nickel_asset/{date_str}/pull_data_{timestamp_str}.parquet"
 
     new_raw_filename = generate_new_raw_filename()
 
-    pull_nickel_from_api = SocrataToS3Operator(
+    pull_nickel_from_api = SFTPToS3Operator(
         task_id="pull_from_api",
-        dataset_id=SOCRATA_DATASET,
         s3_bucket=AWS_S3_BUCKET,
         s3_key=new_raw_filename,
         aws_conn_id="aws_default",
+        ssh_conn_id="acquisition_ssh_default",
+        src_path="/home/amarissi/data.parquet",
+        temp_path=f"{AIRFLOW_HOME}/{new_raw_filename}",
         outlets=[nickel_asset],
         trigger_rule="none_failed_min_one_success",
+        create_intermediate_dirs=True,
         retries=10,
-        retry_delay=pendulum.duration(seconds=10),
-        retry_exponential_backoff=True,
-        max_retry_delay=pendulum.duration(minutes=5),
     )
 
     @task(

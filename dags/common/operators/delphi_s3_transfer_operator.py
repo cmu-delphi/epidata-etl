@@ -1,5 +1,6 @@
 """operator base operator to transfer source data into s3"""
 
+import os
 from abc import ABC, abstractmethod
 from collections.abc import Collection
 
@@ -30,6 +31,7 @@ class DelphiS3TransferOperator(BaseOperator, ABC):
         s3_key,
         s3_bucket,
         aws_conn_id,
+        is_file=False,
         *args,
         **kwargs,
     ):
@@ -37,6 +39,7 @@ class DelphiS3TransferOperator(BaseOperator, ABC):
         self.s3_key = s3_key
         self.s3_bucket = s3_bucket
         self.aws_conn_id = aws_conn_id
+        self.is_file = is_file
 
     def execute(self, context):  # Airflow requires `context` # noqa: ARG002
         """
@@ -55,15 +58,23 @@ class DelphiS3TransferOperator(BaseOperator, ABC):
             self.file_extension = "csv"
         elif self.s3_key.endswith(".json") or self.s3_key.endswith(".json.gz"):
             self.file_extension = "json"
+        elif self.s3_key.endswith(".parquet"):
+            self.file_extension = "parquet"
         else:
             raise ValueError(f"File extension {self.s3_key} is not supported. Must be csv, csv.gz, json, or json.gz.")
 
         self.data = self.get_data(context)
         s3_hook = S3HookDelphi(aws_conn_id=self.aws_conn_id)
-        if self.file_extension == "csv":
-            s3_hook.list_iterator_to_s3_csv_gz(self.data, self.s3_key, self.s3_bucket)
-        elif self.file_extension == "json":
-            s3_hook.list_of_dicts_to_s3_json(self.data, self.s3_key, self.s3_bucket)
+
+        if self.is_file:
+            s3_hook.load_file(self.data, self.s3_key, self.s3_bucket)
+            os.remove(self.data)
+
+        else:
+            if self.file_extension == "csv":
+                s3_hook.list_iterator_to_s3_csv_gz(self.data, self.s3_key, self.s3_bucket)
+            elif self.file_extension == "json":
+                s3_hook.list_of_dicts_to_s3_json(self.data, self.s3_key, self.s3_bucket)
 
     @abstractmethod
     def get_data(self, context):
