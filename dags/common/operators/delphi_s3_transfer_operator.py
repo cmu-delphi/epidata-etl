@@ -62,17 +62,17 @@ class DelphiS3TransferOperator(BaseOperator, ABC):
         else:
             raise ValueError(f"File extension {self.s3_key} is not supported. Must be csv, csv.gz, json, or json.gz.")
 
-        self.result = self.get_data_or_path(context)
+        result = self.get_data_or_path(context)
 
         s3_hook = S3HookDelphi(aws_conn_id=self.aws_conn_id)
-        if isinstance(self.result, Path):
-            s3_hook.load_file(filename=self.result, key=self.s3_key, bucket_name=self.s3_bucket)
-            os.remove(self.result)
+        if isinstance(result, Path):
+            s3_hook.load_file(filename=result, key=self.s3_key, bucket_name=self.s3_bucket)
+            os.remove(result)
         else:
             if self.file_extension == "csv":
-                s3_hook.list_iterator_to_s3_csv_gz(self.result, self.s3_key, self.s3_bucket)
+                s3_hook.list_iterator_to_s3_csv_gz(result, self.s3_key, self.s3_bucket)
             elif self.file_extension == "json":
-                s3_hook.list_of_dicts_to_s3_json(self.result, self.s3_key, self.s3_bucket)
+                s3_hook.list_of_dicts_to_s3_json(result, self.s3_key, self.s3_bucket)
 
     @abstractmethod
     def get_data_or_path(self, context):
