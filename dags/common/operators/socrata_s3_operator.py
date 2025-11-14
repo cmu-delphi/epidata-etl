@@ -22,7 +22,7 @@ class SocrataToS3Operator(DelphiS3TransferOperator):
         self.chunk_size = chunk_size
         self.logger = structlog.get_logger("socrata_s3_operator")
 
-    def get_data(self, context):  # Airflow requires `context` # noqa: ARG002
+    def get_data_or_path(self, context):  # Airflow requires `context` # noqa: ARG002
         """Pull data from Socrata API.
 
         This operator handles both regular data pulls and chunked data pulls.

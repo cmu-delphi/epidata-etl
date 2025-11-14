@@ -37,7 +37,7 @@ class HttpToS3Operator(DelphiS3TransferOperator):
         self.response_type = response_type
         self.chunk_size = chunk_size
 
-    def get_data(self, context) -> Union[List[List], List[Dict]]:  # Airflow requires `context` # noqa: ARG002
+    def get_data_or_path(self, context) -> Union[List[List], List[Dict]]:  # Airflow requires `context` # noqa: ARG002
         if self.response_type == "csv":
             return self.parse_csv_response()
         else:

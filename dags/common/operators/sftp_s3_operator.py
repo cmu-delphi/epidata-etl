@@ -29,11 +29,11 @@ class SFTPToS3Operator(DelphiS3TransferOperator):
         self.create_intermediate_dirs = create_intermediate_dirs
         self.is_file = True
 
-    def get_data(self, context):  # Airflow requires `context` # noqa: ARG002
+    def get_data_or_path(self, context):  # Airflow requires `context` # noqa: ARG002
         sftp_hook = SFTPHook(ssh_conn_id=self.ssh_conn_id)
         if self.create_intermediate_dirs:
             dest_path = Path(self.temp_path).parent
             dest_path.mkdir(parents=True, exist_ok=True)
 
         sftp_hook.retrieve_file(self.src_path, self.temp_path)
-        return self.temp_path
+        return Path(self.temp_path)

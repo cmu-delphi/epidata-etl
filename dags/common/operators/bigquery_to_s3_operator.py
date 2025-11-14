@@ -26,7 +26,7 @@ class BigQueryToS3Operator(DelphiS3TransferOperator):
         self.gcp_conn_id = gcp_conn_id
         self.bigquery_sql = bigquery_sql
 
-    def get_data(self, context) -> List[List]:  # Airflow requires `context` # noqa: ARG002
+    def get_data_or_path(self, context) -> List[List]:  # Airflow requires `context` # noqa: ARG002
         bg_hook = BigQueryHook(gcp_conn_id=self.gcp_conn_id, use_legacy_sql=False)
         df = bg_hook.get_pandas_df(sql=self.bigquery_sql)
         if df.empty:
