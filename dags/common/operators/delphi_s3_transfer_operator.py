@@ -59,8 +59,12 @@ class DelphiS3TransferOperator(BaseOperator, ABC):
             self.file_extension = "csv"
         elif self.s3_key.endswith(".json") or self.s3_key.endswith(".json.gz"):
             self.file_extension = "json"
+        elif self.s3_key.endswith(".parquet"):
+            self.file_extension = "parquet"
         else:
-            raise ValueError(f"File extension {self.s3_key} is not supported. Must be csv, csv.gz, json, or json.gz.")
+            raise ValueError(
+                f"File extension {self.s3_key} is not supported. Must be csv, csv.gz, json, json.gz, or parquet."
+            )
 
         result = self.get_data_or_path(context)
 

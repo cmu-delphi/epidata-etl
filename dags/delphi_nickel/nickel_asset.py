@@ -12,11 +12,11 @@ from dotenv import load_dotenv
 from dags.common.operators.sftp_s3_operator import SFTPToS3Operator
 from dags.common.utils.constants import TIMESTAMP_FORMAT
 from dags.common.utils.helper_functions import get_s3_latest_file_metadata
-from dags.delphi_nssp.utils.constants import (
+from dags.delphi_nickel.utils.constants import (
+    ASSET_NAME,
     AWS_CONN_ID,
     AWS_S3_BUCKET,
     PIPELINE_ID,
-    SOCRATA_DATASET,
 )
 
 load_dotenv()
@@ -46,7 +46,7 @@ SCHEDULE = "@continuous" if RUNTIME_ENVIRONMENT in ("production", "staging") els
     max_active_runs=1,
 )
 def nickel_asset():
-    nickel_asset = Asset("nickel_asset")
+    nickel_asset = Asset(ASSET_NAME)
 
     @task.branch
     def branch_on_run_type(**context):
@@ -71,7 +71,7 @@ def nickel_asset():
         timeout=24 * 60 * 60,
         mode="reschedule",
     )
-    def check_if_api_updated():
+    def check_if_file_dropped():
         return True
 
     @task(trigger_rule="none_failed_min_one_success")
@@ -131,11 +131,11 @@ def nickel_asset():
                 raise ValueError(f"Unexpected run_id: {context['run_id']}")
 
     run_type = branch_on_run_type()
-    api_updated = check_if_api_updated(SOCRATA_DATASET)
+    file_dropped = check_if_file_dropped()
     asset_metadata = add_asset_metadata(new_raw_filename)
 
     # Scheduled run, try to pull from API and load to S3.
-    run_type >> Label("scheduled") >> api_updated >> new_raw_filename >> pull_nickel_from_api >> asset_metadata
+    run_type >> Label("scheduled") >> file_dropped >> new_raw_filename >> pull_nickel_from_api >> asset_metadata
     # Manual run, pull from API and upload to S3.
     run_type >> Label("manual, pull from api") >> new_raw_filename >> pull_nickel_from_api >> asset_metadata
     # Manual run, but data is already in S3.
