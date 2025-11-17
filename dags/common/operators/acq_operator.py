@@ -17,6 +17,8 @@ from scp import SCPClient
 DEBUG = True
 nonce_len = 7
 
+RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT")
+
 
 class AcquisitionOperator(BaseOperator):
     """
@@ -83,9 +85,12 @@ class AcquisitionOperator(BaseOperator):
 
         self._create_local_csv_files(source, issue_date, csv_dir, nonce)
 
-        dest_dir = self._send_csv_files(base_dir)
+        if RUNTIME_ENVIRONMENT == "local":
+            self.logger.warning("local runtime environment detected, skipping file transfer and acquisition job trigger.")
+        else:
+            dest_dir = self._send_csv_files(base_dir)
 
-        self._trigger_cronicle_job(dest_dir)
+            self._trigger_cronicle_job(dest_dir)
 
         self.logger.info("Acquisition Task complete")
 

@@ -38,8 +38,9 @@ PG_CONN_ID = "postgres_default"
 AWS_CONN_ID = "aws_default"
 
 # unique-ish per dag (some may share constants)
-SOURCE = "nhsn"
-DAG_ID = f"{SOURCE}_regular"
+# currently the same as DAG_ID because the acquisition operator won't be able to distinguish regular and prelim otherwise
+SOURCE = "nhsn_regular"
+DAG_ID = SOURCE
 DATASET = "mpgq-jmmr"
 DAG_CONSTANTS = NHSNConstants()
 S3_KEY = "{{ ti.xcom_pull(task_ids='generate_s3_key') }}"
