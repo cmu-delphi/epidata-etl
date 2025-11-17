@@ -10,7 +10,7 @@ from dags.common.operators.delphi_s3_transfer_operator import DelphiS3TransferOp
 
 
 class SFTPToS3Operator(DelphiS3TransferOperator):
-    template_fields: Collection[str] = ["src_path", "temp_path", "s3_key", "s3_bucket", "aws_conn_id"]
+    template_fields: Collection[str] = ["src_path", "temp_path", "s3_key", "s3_bucket", "aws_conn_id", "src_path"]
 
     def __init__(
         self,

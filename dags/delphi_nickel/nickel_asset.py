@@ -32,9 +32,7 @@ RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT")
 FORCE_DOWNLOAD_NEW = False
 
 POKE_INTERVAL_IN_MIN = 60  # todo refactor acquisition to just take the long table
-# TODO:
-# - handle chunking (possibly just implement it)
-
+SRC_PATH_PREFIX = "/to_cmu"
 SCHEDULE = "@continuous" if RUNTIME_ENVIRONMENT in ("production", "staging") else None
 
 
@@ -47,6 +45,13 @@ SCHEDULE = "@continuous" if RUNTIME_ENVIRONMENT in ("production", "staging") els
 )
 def nickel_asset():
     nickel_asset = Asset(ASSET_NAME)
+
+    @task(trigger_rule="none_failed_min_one_success")
+    def generate_source_full_path(source_type="encountertype_pathogens"):
+        now = pendulum.now()
+        date_str = "20251107"  # now.format("YYYYMMDD")
+        file_name = "data.parquet"  # f"{date_str}_{source_type}_000.parquet"
+        return f"{SRC_PATH_PREFIX}/{source_type}/{date_str}/{file_name}"
 
     @task.branch
     def branch_on_run_type(**context):
@@ -66,12 +71,16 @@ def nickel_asset():
         elif re.search("backfill", context["run_id"]):
             raise AirflowFailException("Backfill should be run with nickel_backfill_assets")
 
-    @task.sensor(
+    source_path = generate_source_full_path()
+
+    @task.sftp_sensor(
         poke_interval=POKE_INTERVAL_IN_MIN * 60,
+        path=source_path,
         timeout=24 * 60 * 60,
         mode="reschedule",
     )
     def check_if_file_dropped():
+        print(source_path)
         return True
 
     @task(trigger_rule="none_failed_min_one_success")
@@ -88,13 +97,12 @@ def nickel_asset():
         s3_bucket=AWS_S3_BUCKET,
         s3_key=new_raw_filename,
         aws_conn_id="aws_default",
-        ssh_conn_id="acquisition_ssh_default",
-        src_path="/home/amarissi/data.parquet",
+        ssh_conn_id="nickel_default",
+        src_path=source_path,
         temp_path=f"{AIRFLOW_HOME}/{new_raw_filename}",
         outlets=[nickel_asset],
         trigger_rule="none_failed_min_one_success",
         create_intermediate_dirs=True,
-        retries=10,
     )
 
     @task(
@@ -133,6 +141,8 @@ def nickel_asset():
     run_type = branch_on_run_type()
     file_dropped = check_if_file_dropped()
     asset_metadata = add_asset_metadata(new_raw_filename)
+
+    source_path >> run_type
 
     # Scheduled run, try to pull from API and load to S3.
     run_type >> Label("scheduled") >> file_dropped >> new_raw_filename >> pull_nickel_from_api >> asset_metadata
