@@ -86,7 +86,9 @@ class AcquisitionOperator(BaseOperator):
         self._create_local_csv_files(source, issue_date, csv_dir, nonce)
 
         if RUNTIME_ENVIRONMENT == "local":
-            self.logger.warning("local runtime environment detected, skipping file transfer and acquisition job trigger.")
+            self.logger.warning(
+                "local runtime environment detected, skipping file transfer and acquisition job trigger."
+            )
         else:
             dest_dir = self._send_csv_files(base_dir)
 

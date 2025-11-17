@@ -1,6 +1,7 @@
 """operator for pulling socrata data and stashing into s3"""
 
 import re
+from collections.abc import Collection
 from pathlib import Path
 
 import structlog
@@ -10,6 +11,8 @@ from dags.common.operators.delphi_s3_transfer_operator import DelphiS3TransferOp
 
 
 class SocrataToS3Operator(DelphiS3TransferOperator):
+    template_fields: Collection[str] = ("s3_key",)
+
     def __init__(
         self,
         dataset_id,

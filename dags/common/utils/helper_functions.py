@@ -14,7 +14,7 @@ from dags.common.utils.constants import TIMESTAMP_FORMAT, TIMESTAMP_REGEX
 
 
 def get_s3_all_files_metadata(
-    pipeline_id: str, aws_conn_id: str, bucket_name: str, date_to_check: str | None = None
+    pipeline_id: str, aws_conn_id: str, bucket_name: str | None, date_to_check: str | None = None
 ) -> list[dict]:
     """Get all the files metadata for a given date the given pipeline.
     `date_to_check=None` means check across all dates.
@@ -22,6 +22,9 @@ def get_s3_all_files_metadata(
     Note: using the run_id as a part of the prefix was explored,
     but due to the difficulties of matching manual runs for backfill, is not being considered at the time
     """
+    if bucket_name is None:
+        raise ValueError("the environment doesn't have a bucket defined")
+
     s3_hook = S3HookDelphi(aws_conn_id=aws_conn_id)
     logger = structlog.get_logger("get_s3_latest_file")
 
@@ -48,7 +51,7 @@ def get_s3_all_files_metadata(
 
 
 def get_s3_latest_file_metadata(
-    pipeline_id: str, aws_conn_id: str, bucket_name: str, date_to_check: str | None = None
+    pipeline_id: str, aws_conn_id: str, bucket_name: str | None, date_to_check: str | None = None
 ) -> dict:
     """Identify the most recently uploaded data for a given date the given pipeline.
     `date_to_check=None` means check across all dates.
@@ -122,8 +125,8 @@ def get_report_ts_actual():
 
 def determine_pull_source(
     aws_conn_id: str,
-    source: str | None = None,
-    bucket: str | None = None,
+    source: str,
+    bucket: str,
     pull_old_task_id: str | None = None,
     pull_fresh_task_id: str | None = None,
     file_not_found_task_id: str | None = None,
