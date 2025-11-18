@@ -8,6 +8,7 @@ import structlog
 from airflow.exceptions import AirflowFailException
 from airflow.sdk import task
 
+import dags.common.utils.constants as GLOBAL_CONST
 from dags.common.hooks.s3_hook_delphi import S3HookDelphi
 from dags.common.hooks.socrata_hook import SocrataHook
 from dags.common.utils.constants import TIMESTAMP_FORMAT, TIMESTAMP_REGEX
@@ -176,11 +177,35 @@ def determine_pull_source(
         return pull_old_task_id if key else f"check_{source}_updates"
 
 
-def get_asset(inlet_events, asset_obj, metadata_name):
+def get_asset(triggering_asset_events, asset_obj, metadata_name):
     """Adding default warnings and potentially other processing to getting asset info."""
-    asset_inlet = inlet_events[asset_obj]
-    if len(asset_inlet) == 0:
+    asset_event = triggering_asset_events[asset_obj]
+    if len(asset_event) == 0:
         raise ValueError(
             f"There are no events for this asset, {asset_obj}. Run the dag that generates this asset or manually add one."
         )
-    return asset_inlet[-1].extra[metadata_name]
+    return asset_event[-1].extra[metadata_name]
+
+
+def print_asset_metadata(triggering_asset_events, asset_obj, logger, asset_index: int = -1):
+    """print the metadata of the asset.
+
+    Parameters
+    ----------
+    triggering_asset_events: the context argument from a task of the same name
+    asset_obj: the asset as constructed by `Asset(asset_name)`
+    logger: the logger
+    asset_index: for each asset, triggering_asset_events records all of the
+        events that happen leading up to this trigger. E.g. If a DAG depends on
+        assets A AND B, and A triggers 3 times before B does, for asset A,
+        `asset_index` indexes the 3 different events.
+    """
+    logger.info("asset metadata:")
+    asset_event = triggering_asset_events[asset_obj][asset_index]
+    print(asset_event)
+    logger.info(f"    source_dag_id: {asset_event.source_dag_id}")
+    logger.info(f"    source_id: {asset_event.source_task_id}")
+    logger.info(f"    runtime: {pendulum.instance(asset_event.timestamp).format(GLOBAL_CONST.TIMESTAMP_FORMAT)}")
+    for name, item in asset_event.extra.items():
+        logger.info(f"    {name}: {item}")
+    print("")

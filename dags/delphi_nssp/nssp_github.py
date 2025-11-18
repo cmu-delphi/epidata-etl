@@ -259,7 +259,7 @@ def nssp():
         value_column="val",
     )
 
-    geomapping_tasks >> versioning_tasks["before_group"]
+    geomapping_tasks >> versioning_tasks["before"]
     geomapping_tasks >> acquisition_task
 
 

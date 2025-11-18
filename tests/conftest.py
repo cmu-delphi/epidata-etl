@@ -16,7 +16,7 @@ from datetime import datetime
 from airflow.providers.postgres.hooks.postgres import PostgresHook
 from botocore.exceptions import ClientError
 from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
-from airflow.models.dag import DAG
+from airflow.sdk import DAG
 
 
 @dataclass

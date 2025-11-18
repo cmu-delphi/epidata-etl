@@ -76,14 +76,9 @@ data_keys AS (
     -- Filter conditions applied to data table.
     -- {{ params.filter_conditions }} AND
     -- Also filter out nulls and NaNs.
-    {% for data_col in params.data_cols -%}
-      {% if not loop.last -%}
+    {% for data_col, data_col_to in params.data_cols -%}
         {{ data_col }} IS NOT NULL AND
-        CAST({{ data_col }} AS float4) != 'NaN' AND
-      {% else -%}
-        {{ data_col }} IS NOT NULL AND
-        CAST({{ data_col }} AS float4) != 'NaN'
-      {% endif -%}
+        CAST({{ data_col }} AS float4) != 'NaN'{{"" if loop.last else " AND" }}
     {% endfor -%}
 ),
 -- Get the total population in the target code so we can re-normalize later,
@@ -123,12 +118,8 @@ SELECT
     {% endfor -%}
     crosswalk.{{ params.to_code }} AS {{ params.to_geo_col }},
     -- weight the sum by population, and divide by the total
-    {% for data_col in params.data_cols -%}
-      {% if not loop.last -%}
-        SUM(NULLIF(CAST({{ data_col }} AS float8), 'NaN') / source_pop.pop * crosswalk.pop / target_nonmissing_pop.pop * target_pop.pop) AS val,
-      {% else -%}
-        SUM(NULLIF(CAST({{ data_col }} AS float8), 'NaN') / source_pop.pop * crosswalk.pop / target_nonmissing_pop.pop * target_pop.pop) AS val
-      {% endif -%}
+    {% for data_col, data_col_to in params.data_cols -%}
+        SUM(NULLIF(CAST({{ data_col }} AS float8), 'NaN') / source_pop.pop * crosswalk.pop / target_nonmissing_pop.pop * target_pop.pop) AS {{ data_col_to }}{{ "" if loop.last else ", " }}
     {% endfor -%}
 FROM
     {{ params.source }}.{{ params.from_table_name }} data_table

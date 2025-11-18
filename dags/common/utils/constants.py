@@ -1,7 +1,7 @@
 """module for commonly used constants"""
 
 import polars as pl
-from airflow.models.param import Param
+from airflow.sdk import Param
 
 # Metadata parameters for a given DAG run.
 VERSIONING_DAG_RUN_PARAMS = {
@@ -14,6 +14,11 @@ VERSIONING_DAG_RUN_PARAMS = {
         default="",
         type=["null", "string"],
         description="A free-form metadata comment about the pipeline run.",
+    ),
+    "add_versioning_debug_comments": Param(
+        default=False,
+        type="boolean",
+        description="Useful for debugging insertion operations. For each operation that happens on the table, this adds a brief comment on what operations have occured.",
     ),
 }
 

@@ -8,7 +8,10 @@ class SQLExecuteQueryDoubleOperator(SQLExecuteQueryOperator):
     """Literally just SQLExecuteQueryOperator, but it can render params in the sql"""
 
     def __init__(self, *args, **kwargs):
-        raw_sql = kwargs["sql"]
+        if "raw_sql" in kwargs:
+            raw_sql = kwargs["raw_sql"]
+        else:
+            raw_sql = kwargs["sql"]
         kwargs["sql"] = self.render_twice
         super().__init__(*args, **kwargs)
         self.raw_sql = raw_sql

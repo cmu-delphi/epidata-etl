@@ -4,7 +4,7 @@ from collections.abc import Collection
 from inspect import getfullargspec
 from typing import Any, Literal
 
-from airflow.models import BaseOperator
+from airflow.sdk import BaseOperator
 
 from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.hooks.s3_hook_delphi import S3HookDelphi
