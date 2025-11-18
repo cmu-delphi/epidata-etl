@@ -56,7 +56,7 @@ def nickel_backfill_dag():
                 CONST.PIPELINE_ID, CONST.AWS_CONN_ID, CONST.AWS_S3_BUCKET, target_date
             )
             # do nothing if there aren't files for this day
-            if all_files is None or len(all_files) == 0:
+            if len(all_files) == 0:
                 raise AirflowSkipException
             logger.info("All files for date: ", target_date=target_date, all_files=all_files)
             for file_dict in all_files:
@@ -68,7 +68,7 @@ def nickel_backfill_dag():
             file_dict = get_s3_latest_file_metadata(
                 CONST.PIPELINE_ID, CONST.AWS_CONN_ID, CONST.AWS_S3_BUCKET, target_date
             )
-            if file_dict is None or file_dict.get("filename") == "":
+            if not file_dict:
                 raise AirflowSkipException
             file_dict["patching"] = context["params"]["patching"]
             file_dict["ds_nodash"] = target_date

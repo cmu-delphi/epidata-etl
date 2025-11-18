@@ -82,7 +82,7 @@ def nickel_asset():
         now = pendulum.now()
         timestamp_str = now.format(TIMESTAMP_FORMAT)
         date_str = now.format("YYYYMMDD")
-        return f"nickel_asset/{date_str}/pull_data_{timestamp_str}.parquet"
+        return f"{CONST.PIPELINE_ID}/{date_str}/pull_data_{timestamp_str}.parquet"
 
     new_raw_filename = generate_new_raw_filename()
 
