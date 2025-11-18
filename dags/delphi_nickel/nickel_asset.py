@@ -43,7 +43,7 @@ def nickel_asset():
     def generate_source_full_path(source_type="encountertype_pathogens"):
         now = pendulum.now()
         date_str = "20251107"  # now.format("YYYYMMDD")
-        file_name = "data.parquet"  # f"{date_str}_{source_type}_000.parquet"
+        file_name = f"{date_str}_{source_type}_000.parquet"  # "data.parquet" is a small sample I made
         return f"{SRC_PATH_PREFIX}/{source_type}/{date_str}/{file_name}"
 
     @task.branch
@@ -78,7 +78,7 @@ def nickel_asset():
         print(source_path)
         return True
 
-    @task(trigger_rule="all_done_min_one_success")
+    @task(trigger_rule="none_failed_min_one_success")
     def generate_new_raw_filename():
         now = pendulum.now()
         timestamp_str = now.format(TIMESTAMP_FORMAT)
@@ -102,7 +102,7 @@ def nickel_asset():
 
     @task(
         outlets=[nickel_asset],
-        trigger_rule="all_done_min_one_success",
+        trigger_rule="none_failed_min_one_success",
     )
     def add_asset_metadata(filename: str | None, **context):
         # note that this will also create the asset event even if SocrataToS3 isn't run
@@ -116,8 +116,9 @@ def nickel_asset():
             )
         else:
             try:
+                now = pendulum.now().format("YYYYMMDD")
                 latest_file = get_s3_latest_file_metadata(
-                    CONST.PIPELINE_ID, CONST.AWS_CONN_ID, CONST.AWS_S3_BUCKET, None
+                    CONST.PIPELINE_ID, CONST.AWS_CONN_ID, CONST.AWS_S3_BUCKET, now
                 )
                 latest_filename = latest_file["filename"]
                 matched_ds_nodash = re.search(r"\d{8}", latest_filename)
