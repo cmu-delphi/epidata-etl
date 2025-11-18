@@ -39,6 +39,6 @@ class TestHTTPToS3Operator:
             pull_from_http.execute(mock_context)
 
             expected_data = [line.decode("utf-8").split(",") for line in csv_lines]
-            assert pull_from_http.data == expected_data
+            assert pull_from_http.get_data_or_path(mock_context) == expected_data
 
 
