@@ -115,8 +115,6 @@ def nickel():
         schema_types=CONST.SOURCE_COLUMNS,
         postgres_conn_id=CONST.PG_CONN_ID,
         aws_conn_id=CONST.AWS_CONN_ID,
-        # week_end comes in the format "2022-10-01T00:00:00.000"
-        datetime_formats={"%Y-%m-%d": "reference_date"},
         mode="truncate",
         trigger_rule="none_failed_min_one_success",
     )
