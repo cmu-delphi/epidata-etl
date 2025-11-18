@@ -6,19 +6,12 @@ from datetime import datetime, timedelta
 from airflow.sdk import Asset, dag, task
 from dotenv import load_dotenv
 
+import dags.delphi_nickel.utils.constants as CONST
 from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.operators.sql_double_template import SQLExecuteQueryDoubleOperator
 from dags.common.utils.constants import VERSIONING_DAG_RUN_PARAMS
 from dags.common.utils.helper_functions import (
     get_asset,
-)
-from dags.delphi_nickel.utils.constants import (
-    ASSET_NAME,
-    AWS_CONN_ID,
-    AWS_S3_BUCKET,
-    PG_CONN_ID,
-    PIPELINE_ID,
-    SOURCE_COLUMNS,
 )
 
 load_dotenv()
@@ -41,8 +34,8 @@ DAG_REPORT_CADENCE = "day"
 
 
 @dag(
-    dag_id=PIPELINE_ID,
-    schedule=Asset(ASSET_NAME),
+    dag_id=CONST.PIPELINE_ID,
+    schedule=Asset(CONST.ASSET_NAME),
     start_date=datetime(2024, 4, 17),
     render_template_as_native_obj=True,
     catchup=False,
@@ -58,7 +51,7 @@ DAG_REPORT_CADENCE = "day"
     max_active_runs=1,
 )
 def nickel():
-    nickel_asset = Asset(ASSET_NAME)
+    nickel_asset = Asset(CONST.ASSET_NAME)
 
     @task(inlets=[nickel_asset])
     def get_filename(inlet_events):
@@ -83,23 +76,23 @@ def nickel():
 
     create_nickel_table = SQLExecuteQueryDoubleOperator(
         task_id="create_pull_table",
-        conn_id=PG_CONN_ID,
+        conn_id=CONST.PG_CONN_ID,
         sql="create_and_overwrite_tables.sql",
         inlets=[nickel_asset],
         params={
             "table_name": f"{SOURCE_TABLE_PREFIX}_{ds_nodash_str}",
-            "columns": SOURCE_COLUMNS,
+            "columns": CONST.SOURCE_COLUMNS,
             "runtime_environment": RUNTIME_ENVIRONMENT,
-            "source": PIPELINE_ID,
+            "source": CONST.PIPELINE_ID,
         },
     )
 
     create_long_table = SQLExecuteQueryDoubleOperator(
         task_id="create_long_table",
-        conn_id=PG_CONN_ID,
+        conn_id=CONST.PG_CONN_ID,
         sql="create_and_overwrite_tables.sql",
         params={
-            "source": PIPELINE_ID,
+            "source": CONST.PIPELINE_ID,
             "table_name": f"{LONG_TABLE_PREFIX}_{ds_nodash_str}",
             "columns": {
                 "signal": "VARCHAR(255)",
@@ -115,13 +108,13 @@ def nickel():
     )
 
     pull_nickel_from_s3 = S3ToPostgresOperator(
-        task_id=f"pull_{PIPELINE_ID}_from_s3",
-        s3_bucket=AWS_S3_BUCKET,
+        task_id=f"pull_{CONST.PIPELINE_ID}_from_s3",
+        s3_bucket=CONST.AWS_S3_BUCKET,
         s3_key=filename,
-        postgres_table_name=f"{PIPELINE_ID}.{SOURCE_TABLE_PREFIX}_{ds_nodash_str}",
-        schema_types=SOURCE_COLUMNS,
-        postgres_conn_id=PG_CONN_ID,
-        aws_conn_id=AWS_CONN_ID,
+        postgres_table_name=f"{CONST.PIPELINE_ID}.{SOURCE_TABLE_PREFIX}_{ds_nodash_str}",
+        schema_types=CONST.SOURCE_COLUMNS,
+        postgres_conn_id=CONST.PG_CONN_ID,
+        aws_conn_id=CONST.AWS_CONN_ID,
         # week_end comes in the format "2022-10-01T00:00:00.000"
         datetime_formats={"%Y-%m-%d": "reference_date"},
         mode="truncate",

@@ -9,23 +9,16 @@ from airflow.exceptions import AirflowFailException
 from airflow.sdk import Asset, Label, Metadata, dag, task
 from dotenv import load_dotenv
 
+import dags.delphi_nickel.utils.constants as CONST
 from dags.common.operators.sftp_s3_operator import SFTPToS3Operator
 from dags.common.utils.constants import TIMESTAMP_FORMAT
 from dags.common.utils.helper_functions import get_s3_latest_file_metadata
-from dags.delphi_nickel.utils.constants import (
-    ASSET_NAME,
-    AWS_CONN_ID,
-    AWS_S3_BUCKET,
-    PIPELINE_ID,
-)
 
 load_dotenv()
 
 # connection ids
-AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET")
 AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
 PG_CONN_ID = "postgres_default"
-AWS_CONN_ID = "aws_default"
 RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT")
 
 # If True, will pull from API.
@@ -44,7 +37,7 @@ SCHEDULE = "@continuous" if RUNTIME_ENVIRONMENT in ("production", "staging") els
     max_active_runs=1,
 )
 def nickel_asset():
-    nickel_asset = Asset(ASSET_NAME)
+    nickel_asset = Asset(CONST.ASSET_NAME)
 
     @task(trigger_rule="none_failed_min_one_success")
     def generate_source_full_path(source_type="encountertype_pathogens"):
@@ -56,8 +49,9 @@ def nickel_asset():
     @task.branch
     def branch_on_run_type(**context):
         if re.search("manual", context["run_id"]):
-            latest_file = get_s3_latest_file_metadata(PIPELINE_ID, AWS_CONN_ID, AWS_S3_BUCKET, None)
-            if FORCE_DOWNLOAD_NEW or latest_file is None:
+            now = pendulum.now().format("YYYYMMDD")
+            latest_file = get_s3_latest_file_metadata(CONST.PIPELINE_ID, CONST.AWS_CONN_ID, CONST.AWS_S3_BUCKET, now)
+            if FORCE_DOWNLOAD_NEW or not latest_file:
                 # If manual and there's no data file in S3, pull from API.
                 return "generate_new_raw_filename"
             else:
@@ -94,7 +88,7 @@ def nickel_asset():
 
     pull_nickel_from_api = SFTPToS3Operator(
         task_id="pull_from_api",
-        s3_bucket=AWS_S3_BUCKET,
+        s3_bucket=CONST.AWS_S3_BUCKET,
         s3_key=new_raw_filename,
         aws_conn_id="aws_default",
         ssh_conn_id="nickel_default",
@@ -121,7 +115,9 @@ def nickel_asset():
             )
         else:
             try:
-                latest_file = get_s3_latest_file_metadata(PIPELINE_ID, AWS_CONN_ID, AWS_S3_BUCKET, None)
+                latest_file = get_s3_latest_file_metadata(
+                    CONST.PIPELINE_ID, CONST.AWS_CONN_ID, CONST.AWS_S3_BUCKET, None
+                )
                 latest_filename = latest_file["filename"]
                 matched_ds_nodash = re.search(r"\d{8}", latest_filename)
                 matched_ts_nodash = re.search(r"\d{8}T\d{6}", latest_filename)
