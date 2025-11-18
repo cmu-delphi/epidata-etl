@@ -10,23 +10,14 @@ from airflow.exceptions import AirflowFailException
 from airflow.sdk import Asset, Label, Metadata, dag, task
 from dotenv import load_dotenv
 
+import dags.delphi_nssp.utils.constants as CONST
 from dags.common.operators.socrata_s3_operator import SocrataToS3Operator
 from dags.common.utils.constants import TIMESTAMP_FORMAT
 from dags.common.utils.helper_functions import get_s3_latest_file_metadata, get_updates_socrata
-from dags.delphi_nssp.utils.constants import (
-    ASSET_NAME,
-    AWS_CONN_ID,
-    AWS_S3_BUCKET,
-    PIPELINE_ID,
-    SOCRATA_DATASET,
-)
 
 load_dotenv()
 
 # connection ids
-AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET")
-PG_CONN_ID = "postgres_default"
-AWS_CONN_ID = "aws_default"
 RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT")
 
 # If True, will pull from API.
@@ -47,12 +38,12 @@ SCHEDULE = "@continuous" if RUNTIME_ENVIRONMENT in ("production", "staging") els
     max_active_runs=1,
 )
 def nssp_asset():
-    nssp_asset = Asset(ASSET_NAME)
+    nssp_asset = Asset(CONST.ASSET_NAME)
 
     @task.branch
     def branch_on_run_type(**context):
         if re.search("manual", context["run_id"]):
-            latest_file = get_s3_latest_file_metadata(PIPELINE_ID, AWS_CONN_ID, AWS_S3_BUCKET, None)
+            latest_file = get_s3_latest_file_metadata(CONST.PIPELINE_ID, CONST.AWS_CONN_ID, CONST.AWS_S3_BUCKET, None)
             if FORCE_DOWNLOAD_NEW or latest_file is None:
                 # If manual and there's no data file in S3, pull from API.
                 return "generate_new_raw_filename"
@@ -76,7 +67,7 @@ def nssp_asset():
     def check_if_api_updated(dataset_id):
         logger = structlog.get_logger("airflow.task")
         # Get the latest file from S3.
-        latest_s3_file = get_s3_latest_file_metadata(PIPELINE_ID, AWS_CONN_ID, AWS_S3_BUCKET, None)
+        latest_s3_file = get_s3_latest_file_metadata(CONST.PIPELINE_ID, CONST.AWS_CONN_ID, CONST.AWS_S3_BUCKET, None)
         if latest_s3_file is None:
             logger.info("No S3 files found in archive. Assuming API is updated.")
             return True
@@ -93,14 +84,14 @@ def nssp_asset():
         now = pendulum.now()
         timestamp_str = now.format(TIMESTAMP_FORMAT)
         date_str = now.format("YYYYMMDD")
-        return f"{PIPELINE_ID}/{date_str}/pull_data_{timestamp_str}.csv.gz"
+        return f"{CONST.PIPELINE_ID}/{date_str}/pull_data_{timestamp_str}.csv.gz"
 
     new_raw_filename = generate_new_raw_filename()
 
     pull_nssp_from_api = SocrataToS3Operator(
         task_id="pull_from_api",
-        dataset_id=SOCRATA_DATASET,
-        s3_bucket=AWS_S3_BUCKET,
+        dataset_id=CONST.SOCRATA_DATASET,
+        s3_bucket=CONST.AWS_S3_BUCKET,
         s3_key=new_raw_filename,
         aws_conn_id="aws_default",
         outlets=[nssp_asset],
@@ -123,11 +114,17 @@ def nssp_asset():
             matched_ts_nodash = re.search(r"\d{8}T\d{6}", filename)
             yield Metadata(
                 nssp_asset,
-                {"filename": filename, "ds_nodash": file_timestamp, "ts": pendulum.parse(matched_ts_nodash.group(0))},
+                {
+                    "filename": filename,
+                    "ds_nodash": file_timestamp,
+                    "ts": pendulum.parse(matched_ts_nodash.group(0)),
+                },
             )
         else:
             try:
-                latest_file = get_s3_latest_file_metadata(PIPELINE_ID, AWS_CONN_ID, AWS_S3_BUCKET, None)
+                latest_file = get_s3_latest_file_metadata(
+                    CONST.PIPELINE_ID, CONST.AWS_CONN_ID, CONST.AWS_S3_BUCKET, None
+                )
                 latest_filename = latest_file["filename"]
                 matched_ds_nodash = re.search(r"\d{8}", latest_filename)
                 matched_ts_nodash = re.search(r"\d{8}T\d{6}", latest_filename)
@@ -145,7 +142,7 @@ def nssp_asset():
                 raise ValueError(f"Unexpected run_id: {context['run_id']}")
 
     run_type = branch_on_run_type()
-    api_updated = check_if_api_updated(SOCRATA_DATASET)
+    api_updated = check_if_api_updated(CONST.SOCRATA_DATASET)
     asset_metadata = add_asset_metadata(new_raw_filename)
 
     # Scheduled run, try to pull from API and load to S3.

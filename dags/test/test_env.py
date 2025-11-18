@@ -13,8 +13,8 @@ Re-running the DAG with no interference means both the staging job will fail.
 import os
 from datetime import datetime
 
-from airflow.decorators import dag
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
+from airflow.sdk import dag
 
 AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
 BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
