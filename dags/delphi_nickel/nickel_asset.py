@@ -72,12 +72,13 @@ def nickel_asset():
         path=source_path,
         timeout=24 * 60 * 60,
         mode="reschedule",
+        trigger_rule="all_done_min_one_success",
     )
     def check_if_file_dropped():
         print(source_path)
         return True
 
-    @task(trigger_rule="none_failed_min_one_success")
+    @task(trigger_rule="all_done_min_one_success")
     def generate_new_raw_filename():
         now = pendulum.now()
         timestamp_str = now.format(TIMESTAMP_FORMAT)
@@ -95,13 +96,13 @@ def nickel_asset():
         src_path=source_path,
         temp_path=f"{AIRFLOW_HOME}/{new_raw_filename}",
         outlets=[nickel_asset],
-        trigger_rule="none_failed_min_one_success",
+        trigger_rule="all_done_min_one_success",
         create_intermediate_dirs=True,
     )
 
     @task(
         outlets=[nickel_asset],
-        trigger_rule="none_failed_min_one_success",
+        trigger_rule="all_done_min_one_success",
     )
     def add_asset_metadata(filename: str | None, **context):
         # note that this will also create the asset event even if SocrataToS3 isn't run
