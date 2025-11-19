@@ -54,11 +54,11 @@ def population():
     create_source_table = SQLExecuteQueryOperator(
         task_id=f"create_{DAG_ID}_table",
         conn_id=PG_CONN_ID,
-        sql="create_and_overwrite_keyed_tables.sql",
+        sql="create_and_overwrite_tables.sql",
         params={
             "table_name": "population_yearly",
             "columns": POPULATION_COLUMNS,
-            "key_columns": KEY_COLUMNS,
+            "primary_keys": KEY_COLUMNS,
             "source": DAG_ID,
         },
     )

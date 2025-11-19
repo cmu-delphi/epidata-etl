@@ -1,4 +1,4 @@
-"""indicator pipeline for nssp"""
+"""NSSP indicator pipeline."""
 
 import copy
 import os
@@ -14,7 +14,15 @@ from dags.common.operators.geomap_operator import GeomapOperator
 from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.operators.socrata_s3_operator import SocrataToS3Operator
 from dags.common.operators.sql_double_template import SQLExecuteQueryDoubleOperator
-from dags.common.utils.helper_functions import check_updates_socrata, determine_pull_source, generate_s3_key
+from dags.common.task_groups.versioning import make_versioning_tasks
+from dags.common.utils.constants import VERSIONING_DAG_RUN_PARAMS
+from dags.common.utils.helper_functions import (
+    check_updates_socrata,
+    determine_pull_source,
+    generate_s3_key,
+    get_report_ts_actual,
+    get_report_ts_nominal,
+)
 from dags.delphi_nssp.utils.constants import ALL_SOCRATA_COLUMNS, DATE_COLUMN_NAME, SOCRATA_SIGNALS_MAP
 
 load_dotenv()
@@ -33,8 +41,9 @@ AWS_CONN_ID = "aws_default"
 DAG_ID = "nssp"
 DATASET = "rdmq-nq56"
 S3_KEY = "{{ ti.xcom_pull(task_ids='generate_s3_key') }}"
-GEOS = ["nation", "state", "hhs", "hrr", "msa", "county"]
-CROSSWALK_VERSION = 20250922
+GEOS = ["nation", "state", "hhs", "hrr", "msa", "county", "hsa_nci"]
+CROSSWALK_VERSION = 20251017
+
 params = {
     "signals": {
         "percent_visits_combined": "pct_ed_visits_combined",
@@ -50,6 +59,11 @@ params = {
 LONG_TABLE_NAME = "nssp_long_{{ ds_nodash }}"
 SOURCE_TABLE_NAME = "pull_data_{{ ds_nodash }}"
 POKE_INTERVAL_MINUTES = 15
+# If "day", then the second report in a day will be treated as a patch. If
+# "week", then the second report in a week will be treated as a patch. If
+# "hour", then the second report in an hour will be treated as a patch. And so
+# on.
+DAG_REPORT_CADENCE = "day"
 
 
 @dag(
@@ -64,17 +78,18 @@ POKE_INTERVAL_MINUTES = 15
     # enough, since they still run in parallel. This is a blunt way to limit
     # task concurrency. If your local machine has plenty of memory, you may
     # comment this out to speed up DAG execution.
-    max_active_tasks=2,
+    max_active_tasks=20,
     template_searchpath=[
         f"{BASE_SQL_PATH}/nssp",
         f"{BASE_SQL_PATH}/common",
+        f"{BASE_SQL_PATH}/common/versioning",
         f"{BASE_SQL_PATH}/common/geomap",
     ],
+    params={**VERSIONING_DAG_RUN_PARAMS},
     # TODO: Lower to 1 after env-based scheduling is implemented
-    max_active_runs=2,
+    max_active_runs=1,
 )
 def nssp():
-    # TODO this solution does not account for race conditions
     check_nssp_updates = PythonSensor(
         task_id=f"check_{DAG_ID}_updates",
         python_callable=check_updates_socrata,
@@ -99,16 +114,21 @@ def nssp():
     create_long_table = SQLExecuteQueryDoubleOperator(
         task_id="create_long_table",
         conn_id=PG_CONN_ID,
-        sql=f"""CREATE TABLE IF NOT EXISTS {DAG_ID}.{LONG_TABLE_NAME} (
-            signal VARCHAR(255),
-            geo_type VARCHAR(255),
-            geo_value VARCHAR(255),
-            fill_method VARCHAR(255),
-            time_value DATE,
-            val DOUBLE PRECISION,
-            PRIMARY KEY (signal, geo_type, geo_value, fill_method, time_value)
-        );
-        TRUNCATE TABLE {DAG_ID}.{LONG_TABLE_NAME};""",
+        sql="create_and_overwrite_tables.sql",
+        params={
+            "source": DAG_ID,
+            "table_name": LONG_TABLE_NAME,
+            "columns": {
+                "signal": "VARCHAR(255)",
+                "geo_type": "VARCHAR(255)",
+                "geo_value": "VARCHAR(255)",
+                "fill_method": "VARCHAR(255)",
+                "time_value": "DATE",
+                "val": "DOUBLE PRECISION",
+            },
+            "primary_keys": ["signal", "geo_type", "geo_value", "fill_method", "time_value"],
+            "runtime_environment": RUNTIME_ENVIRONMENT,
+        },
     )
 
     s3_key = generate_s3_key(DAG_ID, AWS_CONN_ID, AWS_S3_BUCKET)
@@ -121,9 +141,22 @@ def nssp():
             "aws_conn_id": AWS_CONN_ID,
             "bucket": AWS_S3_BUCKET,
             "pull_old_task_id": f"pull_{DAG_ID}_from_s3",
+            "file_not_found_task_id": "cleanup_unused_tables",
         },
         do_xcom_push=False,
     )
+
+    # This task is only used to cleanup empty tables during backfill, if we
+    # encounter a day without an S3 file.
+    cleanup_unused_tables = SQLExecuteQueryDoubleOperator(
+        task_id="cleanup_unused_tables",
+        conn_id=PG_CONN_ID,
+        sql=f"""
+            DROP TABLE IF EXISTS {DAG_ID}.{LONG_TABLE_NAME};
+            DROP TABLE IF EXISTS {DAG_ID}.pull_data_{{{{ ds_nodash }}}};
+        """,
+    )
+
     pull_nssp_from_api = SocrataToS3Operator(
         task_id=f"pull_{DAG_ID}_from_api",
         dataset_id=DATASET,
@@ -131,6 +164,8 @@ def nssp():
         s3_key=S3_KEY,
         aws_conn_id="aws_default",
         trigger_rule="none_failed_min_one_success",
+        retries=3,
+        retry_delay=timedelta(seconds=10),
     )
     pull_nssp_from_s3 = S3ToPostgresOperator(
         task_id=f"pull_{DAG_ID}_from_s3",
@@ -145,7 +180,6 @@ def nssp():
         mode="truncate",
         trigger_rule="none_failed_min_one_success",
     )
-
     # TODO: Standardize this across DAGs?
     table_name_normalized = "pull_data_normalized_{{ ds_nodash }}"
     rename_mapping = copy.deepcopy(SOCRATA_SIGNALS_MAP)
@@ -163,6 +197,8 @@ def nssp():
         },
     )
 
+    geomapping_tasks = nssp_geomapping_tasks(PG_CONN_ID, table_name_normalized)
+
     # the final step that loads data into the API; all signal processing Tasks should ultimately chain to this:
     acquisition_task = AcquisitionOperator(
         postgres_conn_id=PG_CONN_ID,
@@ -171,18 +207,40 @@ def nssp():
         time_type="week",
     )
 
-    _geomapping_tasks = nssp_geomapping_tasks(PG_CONN_ID, table_name_normalized)
-
     (
         s3_key
         >> create_nssp_table
         >> create_long_table
         >> determine_pull_method
-        >> [pull_nssp_from_api, pull_nssp_from_s3, check_nssp_updates]
+        >> [pull_nssp_from_api, pull_nssp_from_s3, check_nssp_updates, cleanup_unused_tables]
     )
-    (check_nssp_updates >> pull_nssp_from_api >> pull_nssp_from_s3 >> normalize_nssp_table >> _geomapping_tasks)
+    check_nssp_updates >> pull_nssp_from_api >> pull_nssp_from_s3 >> normalize_nssp_table >> geomapping_tasks
 
-    _geomapping_tasks >> acquisition_task
+    # Versioning MVP.
+    # 1. Create long table of all the data: signal, week_end, geo_value, fill_method, value. (done above)
+    # 2. Setup versioning tables and triggers.
+    # 3. Load everything from the single table into the versioned table.
+    versioning_tasks = make_versioning_tasks(
+        PG_CONN_ID,
+        DAG_ID,
+        column_types={
+            "signal": "VARCHAR(255)",
+            "geo_type": "VARCHAR(255)",
+            "geo_value": "VARCHAR(255)",
+            "fill_method": "VARCHAR(255)",
+            "time_value": "DATE",
+            "val": "DOUBLE PRECISION",
+        },
+        primary_keys=["signal", "geo_type", "geo_value", "fill_method", "time_value"],
+        source_table_name=LONG_TABLE_NAME,
+        report_ts_nominal=get_report_ts_nominal(DAG_REPORT_CADENCE),
+        report_ts_actual=get_report_ts_actual(),
+        raw_file_name=s3_key,
+        value_column="val",
+    )
+
+    geomapping_tasks >> versioning_tasks["before_group"]
+    geomapping_tasks >> acquisition_task
 
 
 @task_group
@@ -233,7 +291,8 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str):
         map_state_tasks = []
         for signal in SOCRATA_SIGNALS_MAP.values():
             table_name = f"{signal}__state" + "__{{ ds_nodash }}"
-            # mapping from a full english name (e.g. Texas) to a letter one (e.g. TX)
+            # The whole point here is just to go from state_name to state (e.g.
+            # Texas to TX). It's 1-to-1 mapping, so no aggregation is done.
             map_state = GeomapOperator(
                 task_id=f"extract_state_{signal}_table",
                 conn_id=db_conn_id,
@@ -297,10 +356,47 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str):
             map_county_tasks.append(map_county)
         return map_county_tasks
 
-    across_geos = nation_tasks() + state_tasks() + county_tasks()
+    @task_group
+    def hsa_nci_tasks():
+        map_hsa_nci_tasks = []
+        for signal in SOCRATA_SIGNALS_MAP.values():
+            table_name = f"{signal}__hsa_nci" + "__{{ ds_nodash }}"
+            map_hsa_nci = SQLExecuteQueryDoubleOperator(
+                task_id=f"extract_{signal}_hsa_nci_table",
+                conn_id=db_conn_id,
+                # We use MIN here just to pick a representative value, since all
+                # the values in a given HSA-NCI level are the same (the data is
+                # reported at the HSA-NCI level). We could use ANY_VALUE, if our
+                # Postgres was 16+, it's 12 on our local dev.
+                sql=f"""
+                    DROP TABLE IF EXISTS {DAG_ID}.{table_name};
+                    CREATE TABLE {DAG_ID}.{table_name} AS
+                    SELECT time_value, data_table.hsa_nci_id as geo_value, MIN(data_table.{signal}) as val
+                    FROM {DAG_ID}.{table_name_normalized} data_table
+                    WHERE data_table.hsa_nci_id IS NOT NULL AND data_table.hsa_nci_id != 'All'
+                    GROUP BY time_value, geo_value
+                    ORDER BY geo_value, time_value DESC;
+                """,
+            )
+            move_to_single_table = SQLExecuteQueryDoubleOperator(
+                task_id=f"merge_{signal}_hsa_nci",
+                conn_id=PG_CONN_ID,
+                sql=f"""
+                    INSERT INTO {DAG_ID}.{LONG_TABLE_NAME} (
+                        signal, geo_type, geo_value, fill_method, time_value, val
+                    )
+                    SELECT '{signal}' as signal, 'hsa_nci' as geo_type, geo_value, 'source' as fill_method, time_value, val
+                    FROM {DAG_ID}.{table_name};
+                """,
+            )
+            map_hsa_nci >> move_to_single_table
+            map_hsa_nci_tasks.append(map_hsa_nci)
+        return map_hsa_nci_tasks
+
+    across_geos = nation_tasks() + state_tasks() + county_tasks() + hsa_nci_tasks()
     for geo_res in GEOS:
-        # Nation and county are already handled above
-        if geo_res in ["nation", "state", "county"]:
+        # Nation state hsa_nci and county are already handled above
+        if geo_res in ["nation", "state", "county", "hsa_nci"]:
             continue
             # TODO possibly add a sensor to auto-trigger the geo mapping portion if the relevant geo mapping tables change
         if geo_res == "hhs":

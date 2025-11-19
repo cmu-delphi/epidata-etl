@@ -31,14 +31,15 @@ def get_s3_latest_file(
     s3_hook = S3HookDelphi(aws_conn_id=aws_conn_id)
 
     file_prefix = f"{pipeline_id}/{date_to_check}"
-    print(file_prefix)
+    print("Looking for S3 files with prefix: ", file_prefix)
     list_of_files = s3_hook.list_keys(bucket_name=bucket_name, prefix=file_prefix)
-    print(list_of_files)
+    print("Found S3 files: ", list_of_files)
+
     file_dict = dict()
     # Constant 3 AD (absurdly early date to ensure first file is always the latest).
     latest_timestamp = pendulum.from_format("00030101T000000", TIMESTAMP_FORMAT, tz="UTC")
     for filename in list_of_files:
-        print("filename", filename)
+        print(f"Iterating through file: {filename}. Current latest timestamp: {latest_timestamp}")
         matched = re.search(TIMESTAMP_REGEX, filename)
         if matched is not None and file_prefix in filename:
             file_date = pendulum.from_format(matched.group(0), TIMESTAMP_FORMAT, tz="UTC")
@@ -48,14 +49,17 @@ def get_s3_latest_file(
     return file_dict
 
 
-# TODO this solution does not account for race conditions (there's a small delay when metadata and data get updated)
 def check_updates_socrata(dataset_id, diff_in_minutes=15):
     """determines if socrata data source was updated within 24 hours. Used for http sensors"""
+    import time
+
     socrata_hook = SocrataHook(dataset_id=dataset_id)
     resp = socrata_hook.get_metadata()
     # TODO confirm that viewLastModified is update time for the data
     updated_ts = pendulum.from_timestamp(int(resp["viewLastModified"]), tz="UTC")
-    print(f"Updated timestamp: {updated_ts}")
+    print(f"Socrata dataset {dataset_id} last updated timestamp: {updated_ts} (in UTC)")
+    # Add small delay to mitigate race conditions (metadata can change before data is updated).
+    time.sleep(3)
     return updated_ts.diff(pendulum.now()).in_minutes() < diff_in_minutes
 
 
@@ -79,6 +83,32 @@ def generate_s3_key(dag_id, aws_conn_id, bucket, file_prefix="pull_data", **cont
         return prev_file if prev_file else new_s3_key
 
 
+@task
+def get_report_ts_nominal(resolution: str, **context):
+    """Get the nominal timestamp for the report.
+
+    Should be approximately the logical date, but rounded to the DAG-appropriate
+    resolution, i.e. for daily DAGs, round it to the start of the day, for hourly
+    DAGs, round it to the start of the hour, for weekly DAGs, round it to the
+    start of the week, etc.
+    """
+    # TODO: Being extra safe with the timezone here, but we might want to always
+    # use UTC.
+    from airflow.settings import TIMEZONE
+
+    return pendulum.parse(context["ts"], tz=TIMEZONE).start_of(resolution).to_datetime_string()
+
+
+@task
+def get_report_ts_actual():
+    """Get the actual timestamp for the report.
+
+    Should generally be the timestamp of the pipeline run.
+    """
+    # TODO: Double check the timezone here.
+    return pendulum.now().to_datetime_string()
+
+
 def determine_pull_source(
     aws_conn_id: str,
     source: str | None = None,
@@ -86,6 +116,7 @@ def determine_pull_source(
     pull_old_task_id: str | None = None,
     pull_fresh_task_id: str | None = None,
     file_prefix: str | None = "pull_data",
+    file_not_found_task_id: str | None = None,
     **context,
 ) -> str | None:
     """Determine pulling source data from api or file stash.
@@ -97,9 +128,11 @@ def determine_pull_source(
     source: name of data being pulled (may be the source name or dataset type). Only needed if `pull_*_task_id` is `None`.
     pull_old_task_id:   A unique identifier for subsequent tasks that would pull from archive (files)
     pull_fresh_task_id: A unique identifier for subsequent tasks that would pull fresh source data (api)
+    file_not_found_task_id: A unique identifier for subsequent tasks that would be run if the file is not found (cleanup work)
     """
     dag_run = context["dag_run"]
     run_type = dag_run.run_type
+
     # use default task_id naming paradigm
     if pull_old_task_id is None:
         pull_old_task_id = f"pull_{source}_from_file"
@@ -111,13 +144,16 @@ def determine_pull_source(
     # which makes passing return values from taskflow api difficult.
     # this is temporary as we convert the dags to use assets
     key = get_s3_latest_file(source, aws_conn_id, bucket, context["ds_nodash"], file_prefix=file_prefix)
-    print(key)
+    print("Latest S3 file data: ", key)
     key = key.get("filename")
     if run_type == "backfill":
         # Pull from file if possible, else stop backfill
         if key:
             return pull_old_task_id
         else:
+            # If there is cleanup work to do, do it. Otherwise, fail the backfill.
+            if file_not_found_task_id is not None:
+                return file_not_found_task_id
             raise AirflowFailException("No files to backfill")
     elif run_type == "manual":
         return pull_old_task_id if key else pull_fresh_task_id

@@ -1,6 +1,21 @@
 """module for commonly used constants"""
 
 import polars as pl
+from airflow.models.param import Param
+
+# Metadata parameters for a given DAG run.
+VERSIONING_DAG_RUN_PARAMS = {
+    "userid": Param(
+        default="root",
+        type="string",
+        description="A free-form field for identifying the user who ran the pipeline.",
+    ),
+    "version_history_comment": Param(
+        default="",
+        type=["null", "string"],
+        description="A free-form metadata comment about the pipeline run.",
+    ),
+}
 
 # Tried to be comprehensive. Add here as needed.
 # https://www.postgresql.org/docs/current/datatype.html

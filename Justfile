@@ -87,9 +87,21 @@ load-minio-test-data:
     for file in tests/data/full/geomap/*.parquet; do
         aws s3 cp $file s3://localdev/geomap/
     done
-    # Versioning NSSP-specific
+    # Versioning NSSP-specific. Comment out the line below, depending on the
+    # format of your files.
     for file in tests/data/full/nssp/*.csv.gz; do
-        aws s3 cp $file s3://localdev/nssp/
+        # If the file is named like pull_data_20250117T000000.csv.gz, then
+        # extract the date for the folder, and reuse the filename. If the file
+        # name is like pull_data_20250117.csv.gz, then extract the date for the
+        # folder, but add a T150000 to the end of the filename.
+        if [[ $file == *"T"* ]]; then
+            extract_date=$(basename $file | sed -E 's/pull_data_([0-9]{8})T[0-9]{6}.*\.csv\.gz/\1/')
+            s3_file_name=$(basename $file)
+        else
+            extract_date=$(basename $file | sed -E 's/pull_data_([0-9]{8})\.csv\.gz/\1/')
+            s3_file_name="pull_data_${extract_date}T150000.csv.gz"
+        fi
+        aws s3 cp $file s3://localdev/nssp/${extract_date}/${s3_file_name}
     done
 
 # Clear existing bucket. Not always needed, but sometimes handy.
@@ -146,3 +158,72 @@ touch-env:
 # Reload airflow_settings.yaml while Airflow is running.
 reload-settings-yaml:
     astro dev object import
+
+# Queue up many DAG runs using Astro CLI and a file containing a list of dates.
+#
+# Usage example: `just make-dag-runs nssp tests/data/full/nssp/pull_data_*.csv.gz`
+# For instance: from a list of all the dates in tests/data/full/nssp/pull_data_YYYYMMDD.csv.gz format.
+# ls -d tests/data/full/nssp/pull_data_*.csv.gz | grep -oE '[0-9]{8}' > dates.txt
+make-dag-runs dag_id dates_file:
+    #!/usr/bin/env bash
+    if [ -z {{dag_id}} ]; then
+        echo "Error: dag_id is not provided."
+        exit 1
+    fi
+
+    if [ -z {{dates_file}} ]; then
+        echo "Error: dates_file is not provided."
+        exit 1
+    fi
+
+    # This didn't work for some reason, but on the plus side, "is_patch" is only
+    # metadata.
+    # if [ {{{{is_patch}} -eq 1 ]; then
+    #     CONF="--conf '{\"is_patch\": true}'"
+    # else
+    #     CONF=""
+    # fi
+
+    # Note that if a run was already triggered for a given date, it will be
+    # skipped if triggered again. To get around this in a very overkill way, use
+    # the following command to delete all runs for a given DAG. There might be a
+    # better way to do this, but it gets the job done in dev.
+    # astro dev run dags delete -y {{dag_id}}
+
+    # Using `airflow dags trigger` instead of `airflow backfill create` because
+    # the latter won't allow you to queue more than one run at a time. These
+    # runs are classified as manual triggers in the UI, rather than backfill
+    # triggers, but our pipelines are fine with that, since patching mode is
+    # determined by file date rather than run type.
+    for date in $(cat {{dates_file}}); do
+        astro dev run dags trigger --logical-date "$date" $CONF {{dag_id}}
+    done
+
+    # Saving the backfill approach for posterity.
+    # for date in $(cat dates.txt); do
+    #     start_date=$date
+    #     end_date=$(date -d "$date +1 day" +%Y%m%d)
+    #     astro dev run backfill create --dag-id nssp --from-date $start_date --to-date $end_date --max-active-runs 1 # --dry-run
+    # done
+
+# This one takes an NSSP csv file and tweaks the percent_visits_influenza column to 0.5.
+tweak-pull-file-versioning:
+    #!/usr/bin/env bash
+    cat tests/data/full/nssp/pull_data_20250606.csv.gz | \
+        uv run python -c "import sys, polars as pl; df = pl.read_csv(sys.stdin.buffer).with_columns(percent_visits_influenza = pl.lit(0.25)).write_csv(sys.stdout.buffer)" | \
+        gzip | \
+        aws s3 cp - s3://localdev/nssp/20250606/pull_data_20250606T150000.csv.gz
+
+# Generates versioning test scenarios, runs them with pytest, and visualizes the results.
+test-versioning-scenarios:
+    #!/usr/bin/env bash
+    # Generate all scenarios.
+    uv run tools/generate_test_cases.py generate -s all
+    # Visualize each scenario.
+    for scenario_name in $(ls tests/data/full/versioning); do
+        echo "Visualizing scenario: $scenario_name"
+        scenario_path="tests/data/full/versioning/$scenario_name"
+        uv run tools/visualize_versioning.py $scenario_path $scenario_path/expected_timeline.csv $scenario_path/visualization.html
+    done
+    # Run pytest with coverage.
+    uv run pytest tests/common/test_versioning_scenarios.py --cov=dags --cov-config=pyproject.toml --cov-report=term-missing -v
