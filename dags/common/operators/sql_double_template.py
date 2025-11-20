@@ -13,5 +13,6 @@ class SQLExecuteQueryDoubleOperator(SQLExecuteQueryOperator):
         self.raw_sql = raw_sql
 
     def render_twice(self, context, jinja_env):
+        print("SQLDoubleTemplate Params: ", context["params"])
         first_pass = context["task"].render_template(self.raw_sql, context, jinja_env)
         return context["task"].render_template(first_pass, context, jinja_env)

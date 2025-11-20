@@ -7,17 +7,11 @@ import pytest
 from dags.common.operators.geomap_operator import GeomapOperator
 from tests.common.geomap.utils import (
     get_crosswalk_data,
-    backup_airflow_home,
-    load_reduced_crosswalk_df,
     run_geomap_operator,
+    load_reduced_crosswalk_df,
+    backup_airflow_home,
 )
 from tests.conftest import CONSTS, get_table_data
-
-# TODO: Temporary code to suppress airflow logging (otherwise it's really noisy,
-# fully printing all SQL queries).
-# import logging
-# logging.getLogger("airflow.task").setLevel(logging.ERROR)
-
 
 def get_test_dataset():
     """Get the test dataset."""
@@ -217,6 +211,9 @@ def test_geomap_aggregation_real_data(pg_hook_delphi, test_dataset, load_reduced
         test_type = "count_fill_ave"
     else:
         test_type = "count_fill_zero"
+
+    # This disables Airflow splatting all SQL to the logs. Re-enable for debugging.
+    pg_hook_delphi.log_sql = False
 
     to_table_prefix = f"{from_code}_{to_code}_transformed_{test_type}"
     geo = GeomapOperator(

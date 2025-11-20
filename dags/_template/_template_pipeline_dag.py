@@ -1,13 +1,12 @@
 """
+'''
 Starter code for future dags.
 
 This file also serves as high level documentation of how our pipeline works.
 
 Any changes that would impact the pipeline (eg: pipeline design, changes in common)
 should reflect the changes in this file.
-
-"""
-
+'''
 import os
 from datetime import datetime, timedelta
 
@@ -158,3 +157,4 @@ source()
 
 if __name__ == "__main__":
     source().test()
+"""

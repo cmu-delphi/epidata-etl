@@ -3,10 +3,14 @@
 import gzip
 import tempfile
 from io import TextIOWrapper
+from pathlib import Path
 from typing import Literal
 
 import polars as pl
+import structlog
 from airflow.providers.postgres.hooks.postgres import PostgresHook
+from airflow.utils.helpers import render_template
+from jinja2 import Template
 
 from dags.common.utils.data_loading import check_schema
 
@@ -26,6 +30,7 @@ class PostgresHookDelphi(PostgresHook):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.logger = structlog.get_logger("postgres_hook_delphi")
 
     def write_polars_df_to_postgres(
         self,
@@ -238,3 +243,27 @@ class PostgresHookDelphi(PostgresHook):
         finally:
             cursor.close()
             conn.close()
+
+    def run_template(self, sql: str | Path, params: dict, context: dict, *args, **kwargs):
+        """Render a template and run the resulting SQL.
+
+        A simple extension to the base DBHook run that finds the relevant text
+        in the template searchpath. It does *not* render anything defined
+        outside of params, so you will have to pass e.g. ds_nodash in through
+        that.
+        """
+        if isinstance(sql, Path):
+            sql = sql.read_text()
+
+        jinja_template = Template(sql)
+        context_plus = context.copy()
+        # Make sure the parameters are also rendered with the context.
+        rendered_params = {key: context["ti"].task.render_template(value, context) for key, value in params.items()}
+        context_plus["params"] = rendered_params
+        self.logger.info("Context and rendered params: ", context_plus)
+        sql = render_template(
+            jinja_template,
+            context_plus,
+            native=True,
+        )
+        self.run(sql, *args, **kwargs)

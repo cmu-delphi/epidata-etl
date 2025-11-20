@@ -50,7 +50,8 @@ GEOS = os.getenv("GOOGLE_SYMPTOMS_GEOS", DEFAULT_GEOS)
 # These give a "to_code": "from_code" map.
 GEO_AGG_LEVELS = {geo: "state" if geo in ("nation", "hhs", "state") else "county" for geo in GEOS.split(",")}
 
-CROSSWALK_VERSION = 20250922
+CROSSWALK_VERSION = 20251017
+S3_PREFIX = f"{DAG_ID}/{'{{ ds_nodash }}'}"
 
 
 @dag(
