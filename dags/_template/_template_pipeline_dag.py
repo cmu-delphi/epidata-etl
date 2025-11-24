@@ -10,12 +10,12 @@ should reflect the changes in this file.
 import os
 from datetime import datetime, timedelta
 
-from airflow.decorators import dag
 from airflow.providers.standard.operators.empty import EmptyOperator
 from airflow.providers.standard.operators.python import BranchPythonOperator
 from airflow.providers.amazon.aws.transfers.s3_to_sql import S3ToSqlOperator
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from airflow.providers.standard.sensors.python import PythonSensor
+from airflow.sdk import dag
 from dotenv import load_dotenv
 
 from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator

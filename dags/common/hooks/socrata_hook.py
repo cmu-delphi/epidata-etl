@@ -3,7 +3,8 @@
 from collections.abc import Generator
 from typing import Any, Literal
 
-from airflow.hooks.base import BaseHook
+import structlog
+from airflow.sdk.bases.hook import BaseHook
 from sodapy import Socrata
 
 
@@ -21,6 +22,7 @@ class SocrataHook(BaseHook):
             app_token=self.get_connection("socrata_conn_id").password,
             timeout=50,  # Default is 10. Increased to avoid timeouts on large datasets.
         )
+        self.logger = structlog.get_logger("socrata_hook")
 
     def get_data(self, content_type: Literal["csv", "json"] = "csv") -> Generator[list[Any] | dict[str, Any]]:
         """Get all the data from the dataset.
@@ -109,7 +111,7 @@ class SocrataHook(BaseHook):
             limit = chunk_size
         row_count = 0
 
-        self.log.info(f"Fetching chunk with offset: {offset} and chunk size: {chunk_size} and limit: {limit}")
+        self.logger.info(f"Fetching chunk with offset: {offset} and chunk size: {chunk_size} and limit: {limit}")
 
         # Keep grabbing pages of size limit until we have the chunk_size number
         # of rows.

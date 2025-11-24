@@ -3,6 +3,7 @@
 import os
 from typing import Collection
 
+import structlog
 from airflow.models import BaseOperator
 
 from dags.common.hooks.census_hook import CensusHook
@@ -38,6 +39,7 @@ class CensusOperator(BaseOperator):
             raise ValueError(
                 "s3_bucket is not set and AWS_S3_BUCKET environment variable is not set. Please set one or the other."
             )
+        self.logger = structlog.get_logger("census_operator")
 
     def execute(self, context):  # Airflow requires `context` # noqa: ARG002
         hook = CensusHook(conn_id=self.census_conn_id)
@@ -49,4 +51,4 @@ class CensusOperator(BaseOperator):
             key=self.s3_key,
             bucket=self.s3_bucket,
         )
-        self.log.info("Successfully saved raw csv data to S3")
+        self.logger.info("Successfully saved raw csv data to S3", s3_key=self.s3_key, s3_bucket=self.s3_bucket)

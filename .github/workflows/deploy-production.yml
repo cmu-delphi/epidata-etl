@@ -12,11 +12,11 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
-    - name: Deploy to epidata-etl-production
-      uses: astronomer/deploy-action@v0.10.1
-      with:
-        deployment-name: epidata-etl-production
-        workspace: data-ops
-        parse: true
-        force: false
-        wake-on-deploy: true # TODO - Remove this after testing with dev class deployment.
+      - name: Deploy to epidata-etl-production
+        uses: astronomer/deploy-action@v0.10.1
+        with:
+          deployment-name: epidata-etl-production
+          workspace: data-ops
+          parse: true
+          force: false
+          wake-on-deploy: true # TODO - Remove this after testing with dev class deployment.

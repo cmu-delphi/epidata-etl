@@ -137,7 +137,7 @@ class S3HookDelphi(S3Hook):
         else:
             raise ValueError(f"Unsupported file type: {key}")
 
-        self.logger().info(f"Successfully loaded data to Polars from S3: {key} in bucket {bucket}")
+        self.log.info(f"Successfully loaded data to Polars from S3: {key} in bucket {bucket}")
 
         # Convert the columns listed to the specified date format.
         # PS. Dates are the devil.
@@ -151,7 +151,7 @@ class S3HookDelphi(S3Hook):
         # Enforce the schema and order of columns.
         if schema_types:
             df = df.cast(sql_to_polars_schema(schema_types)).select(schema_types.keys())
-            self.logger().info(f"Successfully casted data to schema: {schema_types}")
+            self.log.info(f"Successfully casted data to schema: {schema_types}")
 
         return df
 
@@ -177,7 +177,7 @@ class S3HookDelphi(S3Hook):
             raise ValueError("Bucket name not found in Airflow connection")
 
         decompressed_data = gzip.decompress(self.get_key(key, bucket).get()["Body"].read())
-        self.logger().info(f"Successfully loaded data from S3: {key} in bucket {bucket}")
+        self.log.info(f"Successfully loaded data from S3: {key} in bucket {bucket}")
         return json.loads(decompressed_data)
 
     def list_of_dicts_to_s3_json(self, data: list[dict[str, Any]], key: str, bucket: str | None = None) -> None:
@@ -204,7 +204,7 @@ class S3HookDelphi(S3Hook):
         bucket = self._get_bucket(bucket)
 
         self.load_bytes(bytes_data=compressed_bytes_data, key=key, bucket_name=bucket, replace=True)
-        self.logger().info(f"Successfully saved data to S3: {key} in bucket {bucket}")
+        self.log.info(f"Successfully saved data to S3: {key} in bucket {bucket}")
 
     def s3_csv_gz_to_list_iterator(self, key: str, bucket: str | None = None) -> Iterator[list[Any]]:
         """Read a compressed CSV file from S3 and return an iterator of lists.
@@ -235,7 +235,7 @@ class S3HookDelphi(S3Hook):
             # Read the file into an iterator of lists.
             yield from read_csv_gz_to_list_iterator(tmp.name)
 
-        self.logger().info(f"Successfully read CSV data from S3: {key} in bucket {bucket}")
+        self.log.info(f"Successfully read CSV data from S3: {key} in bucket {bucket}")
 
     def list_iterator_to_s3_csv_gz(self, data: Iterator[list[Any]], key: str, bucket: str | None = None) -> None:
         """Stream an iterator of dictionaries to S3 as a compressed CSV file.
@@ -273,7 +273,7 @@ class S3HookDelphi(S3Hook):
 
             # Upload it to S3.
             self.load_file(filename=tmp.name, key=key, bucket_name=bucket, replace=True)
-        self.logger().info(f"Successfully saved CSV data to S3: {key} in bucket {bucket}")
+        self.log.info(f"Successfully saved CSV data to S3: {key} in bucket {bucket}")
 
     def dict_iterator_to_s3_csv_gz(
         self,
@@ -314,4 +314,4 @@ class S3HookDelphi(S3Hook):
 
             # Upload it to S3.
             self.load_file(filename=tmp.name, key=key, bucket_name=bucket, replace=True)
-        self.logger().info(f"Successfully saved CSV data to S3: {key} in bucket {bucket}")
+        self.log.info(f"Successfully saved CSV data to S3: {key} in bucket {bucket}")

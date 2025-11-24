@@ -1,31 +1,66 @@
+"copy data from postgres into csv files, transfer those csv's to the covidcast acquisition server, and then start the covidcast acquisition routine."
+
+import datetime
 import os
 import secrets
+from collections.abc import Sequence
 from math import ceil
 
 import pendulum
 import structlog
-from airflow.models import BaseOperator
 from airflow.providers.http.hooks.http import HttpHook
 from airflow.providers.postgres.hooks.postgres import PostgresHook
 from airflow.providers.ssh.hooks.ssh import SSHHook
+from airflow.sdk import BaseOperator
 from epiweeks import Week
 from scp import SCPClient
 
 DEBUG = True
 nonce_len = 7
 
+RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT")
+
 
 class AcquisitionOperator(BaseOperator):
     """
-    expects tables have already been created with a few conventions:
+    expects that either the data has already been collated into a load table as
+    described in `include/sql/common/create_long_table.sql`, or there is a
+    family of tables matching the following description that will be used to
+    populate it:
       - tables are in a schema named f"{DAG_ID}", which matches the covidcast notion of "source"
       - tables are named in a pattern matching f"{signal}__{geo_type}__{issue}", using the covidcast notion of those three terms, seperated by double underscores
         - "issue" is equal to (and taken from) the DAG run's f"{ds_nodash}"  value
         - no other tables' names should follow the pattern of 3 strings delimited w/ "__", unless they are intended to be processed by this Operator
       - tables should have 3 columns for "date" (datetime/timestamp), "geo_value" (string, covidcast notion), and the payload "val" (float)
+
+    Parameters
+    ----------
+    load_table: a source.table name. If None, we create a new load table using
+    the logic above. Otherwise we assume that the named table has the correct
+    format.
+
+    issue_date: the date when this version was first available to access (ie,
+    when the data was first "issued"). If None, set to be the context's
+    `ds_nodash`.
+
+    Returns
+    -------
+    None
     """
 
-    def __init__(self, postgres_conn_id, ssh_conn_id, cronicle_conn_id, *args, time_type="day", **kwargs):
+    template_fields: Sequence[str] = ("load_table", "issue_date")
+
+    def __init__(
+        self,
+        postgres_conn_id: str,
+        ssh_conn_id: str,
+        cronicle_conn_id: str,
+        *args,
+        time_type: str = "day",
+        issue_date: str | None = None,
+        load_table: str | None = None,
+        **kwargs,
+    ):
         self.postgres_conn_id = postgres_conn_id
         self.ssh_conn_id = ssh_conn_id
         # ssh Connection should be of `ssh` type with (optional) extra field "acq_dir_prefix" for path to recieve CSV files
@@ -34,11 +69,14 @@ class AcquisitionOperator(BaseOperator):
 
         # time_type should be either "day" or "week"
         self.time_type = time_type
+        self.issue_date = issue_date
+        self.load_table = load_table
 
         if "task_id" not in kwargs:
             kwargs["task_id"] = "AcquisitionTask"
 
         self.logger = structlog.get_logger("acquisitionOperator")
+        self.issue_date = issue_date
 
         super().__init__(*args, **kwargs)
 
@@ -55,46 +93,62 @@ class AcquisitionOperator(BaseOperator):
         context = kwargs["context"]
         source = context["task_instance"].dag_id
         run_id = context["run_id"]
-        issue_date = context["ds_nodash"]
+        issue_date = self.issue_date or context["ds_nodash"]
         # generate unique identifier for this run, a string of `nonce_len` hexidecimal chars:
         nonce = secrets.token_hex(ceil(nonce_len / 2))[:nonce_len]
 
         # create local directories:
         base_dir = f"acquisition_operator__{source}__{run_id}__{nonce}"
-        csv_dir = f"{base_dir}/issue_{issue_date}/beta_{source}"
+        csv_dir = f"{base_dir}/issue_{self.issue_date}/beta_{source}"
         os.mkdir(base_dir)  # seperate call because it should fail if dir already exists
         os.makedirs(csv_dir)  # recursively creates ultimate CSV location directory
         self.logger.info("Local CSV directory created", csv_dir=csv_dir)
 
-        self._create_local_csv_files(source, issue_date, csv_dir, nonce)
+        pg_conn = PostgresHook(self.postgres_conn_id).get_conn()
+        with pg_conn:  # sets transaction boundary
+            cursor = pg_conn.cursor()
 
-        dest_dir = self._send_csv_files(base_dir)
+            # if the data hasn't already been collated, do that
+            if self.load_table is None:
+                self.load_table = f"{source}.epidata_load_{self.issue_date}_{nonce}"
+                self._collate_load_table(source, cursor)
 
-        self._trigger_cronicle_job(dest_dir)
+            self._create_local_csv_files(csv_dir, cursor)
+
+            if not DEBUG:
+                # effectively remove the table created during _collate_load_table()
+                # (which is good for housekeeping, but maybe not so good for debugging)
+                pg_conn.rollback()
+                self.logger.info("transaction rollback complete")
+        pg_conn.close()
+
+        if RUNTIME_ENVIRONMENT == "local":
+            self.logger.warning(
+                "local runtime environment detected, skipping file transfer and acquisition job trigger."
+            )
+        else:
+            dest_dir = self._send_csv_files(base_dir)
+
+            self._trigger_cronicle_job(dest_dir)
 
         self.logger.info("Acquisition Task complete")
 
-    def _create_local_csv_files(self, source, issue_date, csv_dir, nonce):
-        ## create local CSV files from DB contents
-
-        cursor = PostgresHook(self.postgres_conn_id).get_conn().cursor()
-        load_table = f"{source}.epidata_load_{issue_date}_{nonce}"
-
+    def _collate_load_table(self, source, cursor):
         # Create long table for this schema
         # TODO: consider changing `time_value` to INTEGER type
         create_epidata_table = f"""
-            DROP TABLE IF EXISTS {load_table};
-            CREATE TABLE {load_table} (
+            DROP TABLE IF EXISTS {self.load_table};
+            CREATE TABLE {self.load_table} (
                 time_value VARCHAR NOT NULL,
                 geo_type VARCHAR NOT NULL,
                 geo_value VARCHAR NOT NULL,
                 signal VARCHAR NOT NULL,
                 value FLOAT
             );
-            CREATE INDEX ON {load_table} (geo_type, signal, time_value);
+            CREATE INDEX ON {self.load_table} (geo_type, signal, time_value);
         """
         cursor.execute(create_epidata_table)
-        self.logger.info("Table created", table_name=load_table)
+        self.logger.info("Table created", table_name=self.load_table)
 
         # Get all of the tables in this schema that need to be concatenated
         tables_query = f"""
@@ -103,16 +157,16 @@ class AcquisitionOperator(BaseOperator):
             FROM information_schema.tables
             WHERE
             table_schema='{source}'
-            AND table_name LIKE '%\\_\\_%\\_\\_{issue_date}';"""  # NOTE: underscores are escaped, otherwise they are used as single-char wildcards in sql LIKE
+            AND table_name LIKE '%\\_\\_%\\_\\_{self.issue_date}';"""  # NOTE: underscores are escaped, otherwise they are used as single-char wildcards in sql LIKE
         cursor.execute(tables_query)
         tables = {table[0] for table in cursor.fetchall()}
         self.logger.info("Processing signal*geotype tables...", num_tables=len(tables))
 
         # Insert all of the tables into the long table
         for table in tables:
-            signal, geo_type, _ = table.split("__")  # NOTE: empty var is redundant, same as `issue_date`
+            signal, geo_type, _ = table.split("__")  # NOTE: empty var is redundant, same as `self.issue_date`
             insert_table = f"""
-                INSERT INTO {load_table}
+                INSERT INTO {self.load_table}
                 SELECT
                     REPLACE(CAST(time_value AS VARCHAR), '-', '') as time_value,
                     '{geo_type}' as geo_type,
@@ -124,56 +178,64 @@ class AcquisitionOperator(BaseOperator):
         cursor.connection.commit()
         self.logger.info("Individual signal*geotype tables combined")
 
-        cursor.execute(f"SELECT COUNT(DISTINCT time_value) FROM {load_table}")
+    def _create_local_csv_files(self, csv_dir, cursor):
+        ## create local CSV files from DB contents
+
+        cursor.execute(f"SELECT DISTINCT signal, geo_type FROM {self.load_table}")
+        signals_geotypes = cursor.fetchall()
+
+        cursor.execute(f"SELECT COUNT(DISTINCT time_value) FROM {self.load_table}")
         time_values_count = cursor.fetchone()[0]
-        cursor.execute(f"SELECT DISTINCT signal FROM {load_table}")
-        signals = [signal[0] for signal in cursor.fetchall()]
-        cursor.execute(f"SELECT DISTINCT geo_type FROM {load_table}")
-        geo_types = [geo_type[0] for geo_type in cursor.fetchall()]
+        signals_count = len(
+            {row[0] for row in signals_geotypes}
+        )  # NOTE: set comprehension used here to get unique values for proper count
+        g_types_count = len({row[1] for row in signals_geotypes})
         self.logger.info(
-            "Creating output CSV files...", time_vals=time_values_count, signals=len(signals), geo_types=len(geo_types)
+            "Creating output CSV files...", time_vals=time_values_count, signals=signals_count, geo_types=g_types_count
         )
 
         filecount = 0
-        for signal in signals:
-            for geo_type in geo_types:
-                if f"{signal}__{geo_type}__{issue_date}" not in tables:
-                    # we have no data for this combination and thus can skip it
-                    continue
-                cursor.execute(
-                    f"SELECT DISTINCT time_value FROM {load_table} WHERE signal='{signal}' AND geo_type='{geo_type}'"
-                )
-                time_values = [time[0] for time in cursor.fetchall()]
-                for time_value in time_values:
-                    # produce CSV format as expected by delphi-epidata's "covidcast" acquisition process
-                    query = f"""
-                        COPY
-                        (SELECT
-                            geo_value AS geo_id,
-                            value AS val,
-                            NULL AS se,
-                            NULL AS sample_size
-                        FROM {load_table}
-                        WHERE
-                        signal = '{signal}'
-                        AND geo_type = '{geo_type}'
-                        AND time_value = '{time_value}')
-                        TO STDOUT WITH CSV HEADER;"""
+        for signal, geo_type in signals_geotypes:
+            cursor.execute(
+                f"SELECT DISTINCT time_value FROM {self.load_table} WHERE signal='{signal}' AND geo_type='{geo_type}'"
+            )
+            time_values = [time[0] for time in cursor.fetchall()]
+            for time_value in time_values:
+                # produce CSV format as expected by delphi-epidata's "covidcast" acquisition process
+                query = f"""
+                    COPY
+                    (SELECT
+                        geo_value AS geo_id,
+                        value AS val,
+                        NULL AS se,
+                        NULL AS sample_size
+                    FROM {self.load_table}
+                    WHERE
+                    signal = '{signal}'
+                    AND geo_type = '{geo_type}'
+                    AND time_value = '{time_value}')
+                    TO STDOUT WITH CSV HEADER;"""
 
-                    if self.time_type == "week":
-                        # replace YYYYMMDD `time_value` with YYYYWW, and prepend "weekly_" to the CSV file name
-                        # NOTE: this assumes only one day/date "`time_value`" from within a particular epiweek exists (per geo & signal)
-                        #       or some data points can be lost, but that assumption is inherent in "week"-type signals.
-                        time_value = f"weekly_{Week.fromdate(pendulum.from_format(time_value, 'YYYYMMDD'))}"
-                        # TODO: this may not the best place to do this conversion,
-                        #       an alternative is during the `load_table` population
-                        #       but that happens in SQL and itll be harder to use the epiweeks library there.
-                        #       its also kinda hacky to replace the `time_value` variable, but itll work.
-                    with open(f"{csv_dir}/{time_value}_{geo_type}_{signal}.csv", "w") as csv_file:
-                        cursor.copy_expert(query, csv_file)
-                    filecount += 1
+                # convert time_value to 8-digit str, if necessary
+                match type(time_value):
+                    case pendulum.datetime | pendulum.date:
+                        time_value = time_value.format("YYYYMMDD")
+                    case datetime.datetime | datetime.date:
+                        time_value = time_value.strftime("%Y%m%d")
+
+                if self.time_type == "week":
+                    # replace YYYYMMDD `time_value` with YYYYWW, and prepend "weekly_" to the CSV file name
+                    # NOTE: this assumes only one day/date "`time_value`" from within a particular epiweek exists (per geo & signal)
+                    #       or some data points can be lost, but that assumption is inherent in "week"-type signals.
+                    time_value = f"weekly_{Week.fromdate(pendulum.from_format(time_value, 'YYYYMMDD'))}"
+                    # TODO: this may not the best place to do this conversion,
+                    #       an alternative is during the `load_table` population
+                    #       but that happens in SQL and itll be harder to use the epiweeks library there.
+
+                with open(f"{csv_dir}/{time_value}_{geo_type}_{signal}.csv", "w") as csv_file:
+                    cursor.copy_expert(query, csv_file)
+                filecount += 1
         self.logger.info("CSV files created", num_files=filecount)
-        # TODO: delete load_table?  close cursor/connection?
 
     def _send_csv_files(self, base_dir):
         ## scp full directory structure to prod server:

@@ -6,7 +6,7 @@ import os
 import pytest
 
 from airflow.models import DagBag, Connection
-from airflow.hooks.base import BaseHook
+from airflow.sdk.bases.hook import BaseHook
 from airflow.utils.db import initdb
 
 # init airflow database

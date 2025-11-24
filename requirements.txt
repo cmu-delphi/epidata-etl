@@ -12,3 +12,4 @@ s3fs==2025.5.1 # Needed for Polars to read from S3
 scp
 sodapy==2.2.0
 us==3.2.0
+xmlsec

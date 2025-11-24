@@ -1,5 +1,16 @@
 """module used to hold constants used by delphi_nssp."""
 
+import os
+
+PIPELINE_ID = "nssp"
+SOCRATA_DATASET = "rdmq-nq56"
+ASSET_NAME = "nssp_raw_asset"
+
+# connection ids
+AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET")
+PG_CONN_ID = "postgres_default"
+AWS_CONN_ID = "aws_default"
+
 DATE_COLUMN_NAME = "week_end"
 
 COMMON_SOURCE_COLUMNS = {

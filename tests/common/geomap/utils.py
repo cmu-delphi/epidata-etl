@@ -5,8 +5,8 @@ import numpy as np
 import pandas as pd
 import polars as pl
 import pytest
-from airflow.models.baseoperator import BaseOperator
-from airflow.models.param import ParamsDict
+from airflow.sdk import BaseOperator
+from airflow.sdk.definitions.param import ParamsDict
 from airflow.providers.postgres.hooks.postgres import PostgresHook
 from airflow.utils.context import Context
 from dags.common.utils.data_loading import sql_to_polars_schema
@@ -39,16 +39,6 @@ def render_twice(op: BaseOperator | None, path: Path, sql: str, params: dict):
     return render_template(op=op, path=path, sql=first_render_sql, params=params)
 
 
-@pytest.fixture
-def backup_airflow_home():
-    """Backup Airflow home."""
-    import os
-    backup_airflow_home = os.environ["AIRFLOW_HOME"]
-    os.environ["AIRFLOW_HOME"] = str(CONSTS.PROJ_DIR)
-    yield
-    os.environ["AIRFLOW_HOME"] = backup_airflow_home
-
-
 def run_geomap_operator(geo, context):
     """Template and then execute.
 
@@ -67,7 +57,7 @@ def print_polars_df(df: pl.DataFrame):
 
 
 @pytest.fixture
-def load_reduced_crosswalk_df(pg_hook_delphi, backup_airflow_home):
+def load_reduced_crosswalk_df(pg_hook_delphi):
     """Geomapper crosswalk for all states on 2020-01-01."""
     from dags.delphi_geomap.constants import GeoCrosswalkConstants
     DAG_CONSTANTS = GeoCrosswalkConstants()

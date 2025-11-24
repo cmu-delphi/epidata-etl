@@ -4,6 +4,8 @@ import re
 from collections.abc import Collection
 from pathlib import Path
 
+import structlog
+
 from dags.common.hooks.socrata_hook import SocrataHook
 from dags.common.operators.delphi_s3_transfer_operator import DelphiS3TransferOperator
 
@@ -21,15 +23,16 @@ class SocrataToS3Operator(DelphiS3TransferOperator):
         super(SocrataToS3Operator, self).__init__(*args, **kwargs)
         self.dataset_id = dataset_id
         self.chunk_size = chunk_size
+        self.logger = structlog.get_logger("socrata_s3_operator")
 
     def get_data(self, context):  # Airflow requires `context` # noqa: ARG002
         """Pull data from Socrata API.
 
         This operator handles both regular data pulls and chunked data pulls.
         This is determined by the s3_key argument. If the s3_key has the format
-        `prefix_YYYYMMDD_chunk_<total_chunks>_<current_chunk>.suffix`, then we are in
+        `[dag_id]/[ds_nodash]/[prefix]__[run_timestamp]_chunk_[n_chunks]_[chunk].[ext]`, then we are in
         chunked mode (and we pull the current chunk, determined by chunk_size).
-        If the s3_key has the format `prefix_YYYYMMDD.suffix`, then we are in
+        If the s3_key has the format `[dag_id]/[ds_nodash]/[prefix]__[run_timestamp].[ext]`, then we are in
         regular mode (and we pull the full dataset).
 
         Parameters
@@ -48,7 +51,7 @@ class SocrataToS3Operator(DelphiS3TransferOperator):
         filename = Path(self.s3_key).name
 
         # Determine if we're in chunked mode or not.
-        # Chunked files: `prefix_chunk_<total_chunks>_<current_chunk>.suffix`
+        # Chunked files: `[dag_id]/[ds_nodash]/[prefix]__[run_timestamp]_chunk_[n_chunks]_[chunk].[ext]`
         # note that `current_chunk` is 0-indexed, `total_chunks` is count
         chunked_pattern = r".*_chunk_(\d+)_(\d+)\..*"
         chunked_match = re.match(chunked_pattern, filename)
@@ -61,12 +64,18 @@ class SocrataToS3Operator(DelphiS3TransferOperator):
 
         if not chunked or (chunk_count_total == 1 and chunk_current == 0):
             # Regular data pull.
-            self.log.info(f"Pulling full data from Socrata API in {self.file_extension} format.")
+            self.logger.info(
+                "Pulling full data from Socrata API.", file_extension=self.file_extension, dataset_id=self.dataset_id
+            )
             return socrata_hook.get_data(content_type=self.file_extension)
         elif chunked_match:
             # Chunked data pull.
-            self.log.info(
-                f"Pulling chunk index {chunk_current} of {chunk_count_total} total chunks from Socrata API in {self.file_extension} format."
+            self.logger.info(
+                "Pulling chunks from Socrata API.",
+                chunk_current=chunk_current,
+                chunk_count_total=chunk_count_total,
+                file_extension=self.file_extension,
+                dataset_id=self.dataset_id,
             )
             offset = chunk_current * self.chunk_size
             return socrata_hook.get_chunk(

@@ -14,7 +14,7 @@ LANGUAGE PLPGSQL AS $$
 BEGIN
 
     -- Record insert command
-    INSERT INTO {{ params.dag_schema }}_versioned.audit
+    INSERT INTO {{ params.dag_schema }}_versioned.{{ params.sub_source}}_audit
     (
         -- specific to nndss
         report_ts_nominal_start,
@@ -44,12 +44,10 @@ BEGIN
     RETURN NULL;
 END;
 $$;
--- Drop old trigger.
-DROP TRIGGER IF EXISTS after_insert_{{ params.dag_schema }} ON {{ params.dag_schema }}_versioned.main;
 -- Set new trigger.
-CREATE TRIGGER after_insert_{{ params.dag_schema }}
+CREATE TRIGGER after_insert_{{ params.dag_schema }}_{{ params.sub_source }}
 AFTER INSERT
-ON {{ params.dag_schema }}_versioned.main
+ON {{ params.dag_schema }}_versioned.{{ params.sub_source }}
 REFERENCING NEW TABLE AS NEW_VERSION
 FOR EACH STATEMENT
 EXECUTE FUNCTION after_insert_function_{{ params.dag_schema }}();
@@ -59,10 +57,10 @@ CREATE OR REPLACE FUNCTION after_update_function_{{ params.dag_schema }}()
 RETURNS TRIGGER
 LANGUAGE PLPGSQL AS $$
 BEGIN
-    RAISE NOTICE '{{ params.dag_schema }}_versioned.main_versions_audit update: %, %', NEW, NOW();
+    RAISE NOTICE '{{ params.dag_schema }}_versioned.{{ params.sub_source }}_versions_audit update: %, %', NEW, NOW();
 
     -- Record update command
-    INSERT INTO {{ params.dag_schema }}_versioned.audit
+    INSERT INTO {{ params.dag_schema }}_versioned.{{ params.sub_source}}_audit
 
     (
         report_ts_nominal_start,
@@ -92,12 +90,10 @@ BEGIN
 
 END;
 $$;
--- Drop old trigger.
-DROP TRIGGER IF EXISTS after_update_{{ params.dag_schema }} ON {{ params.dag_schema }}_versioned.main;
 -- Set new trigger.
-CREATE TRIGGER after_update_{{ params.dag_schema }}
+CREATE TRIGGER after_update_{{ params.dag_schema }}_{{ params.sub_source }}
 AFTER UPDATE
-ON {{ params.dag_schema }}_versioned.main
+ON {{ params.dag_schema }}_versioned.{{ params.sub_source }}
 REFERENCING NEW TABLE AS NEW_VERSION
 FOR EACH STATEMENT
 EXECUTE FUNCTION after_update_function_{{ params.dag_schema }}();
@@ -110,15 +106,13 @@ AS
 $$
     BEGIN
 
-        REFRESH MATERIALIZED VIEW {{ params.dag_schema }}_versioned.latest;
+        REFRESH MATERIALIZED VIEW {{ params.dag_schema }}_versioned.{{ params.sub_source }}_latest;
         RETURN NULL;
     END;
 $$;
--- Drop old trigger.
-DROP TRIGGER IF EXISTS after_anything_{{ params.dag_schema }} ON {{ params.dag_schema }}_versioned.main;
 -- Set new trigger.
-CREATE TRIGGER after_anything_{{ params.dag_schema }}
+CREATE TRIGGER after_anything_{{ params.dag_schema }}_{{ params.sub_source }}
 AFTER INSERT OR UPDATE OR DELETE
-ON {{ params.dag_schema }}_versioned.main
+ON {{ params.dag_schema }}_versioned.{{ params.sub_source }}
 FOR EACH STATEMENT
 EXECUTE FUNCTION after_anything_{{ params.dag_schema }}();
