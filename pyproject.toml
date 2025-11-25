@@ -29,6 +29,7 @@ dev = [
     "wrapt==1.16",
     "apache-airflow==3.1.2",      # this should match the respective version specified by the docker image (need to upgrade for structlog issue)
     "requests-mock==1.12.1",
+    "gitpython",
     "ty",
 ]
 
