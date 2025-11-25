@@ -71,7 +71,7 @@ def nssp_asset():
         if not latest_s3_file:
             logger.info("No S3 files found in archive. Assuming API is updated.")
             return True
-        latest_s3_file_timestamp = latest_s3_file["file_date"]
+        latest_s3_file_timestamp = latest_s3_file["ts"]
         logger.info("Latest S3 file timestamp: ", ts=latest_s3_file_timestamp)
         # Get the metadata update time from Socrata.
         latest_api_timestamp = get_updates_socrata(dataset_id)
