@@ -3,6 +3,7 @@
 # /usr/bin/env python3
 import os
 import re
+import sys
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Literal
@@ -18,15 +19,15 @@ from git import Repo
 os.getcwd()
 os.chdir("/home/dsweber/allHail/delphi/epidata-etl")
 load_dotenv(".env/.dev.env")
-BACKFILL_START_DATE = "2024-09-12T00:00:00Z"
-BACKFILL_END_DATE = "2024-09-13T00:00:00Z"
+BACKFILL_START_DATE = "2024-09-13T00:00:00Z"
+BACKFILL_END_DATE = "2024-09-14T00:00:00Z"
 GITHUB_ACTION = os.getenv("IN_GITHUB_ACTION", False)
 DEPLOYMENT_URL = os.getenv("EPIDATA_ETL_DEVELOPMENT_DEPLOYMENT_URL", "localhost")
 MAX_RUN_TIME_MIN = 25
 PING_INTERVAL_SEC = 10
 PORT = os.getenv("AIRFLOW__API__PORT", "8080")
 ASTRO_API_TOKEN = os.getenv("EPIDATA_ETL_DATA_OPS_WORKSPACE_AUTHOR_TOKEN")
-SCRIPT_START_TIME = datetime.now(tz=timezone(timedelta(0))).strftime(GLOBAL_CONST.VERBOSE_TIMESTAMP_FORMAT_DATETIME)
+SCRIPT_START_TIME = datetime.now(tz=timezone(timedelta(0))).strftime(GLOBAL_CONST.VERBOSE_TIMESTAMP_DATETIME_FORMAT)
 # switch the context based on the deployment url
 if DEPLOYMENT_URL != "localhost":
     ASTRO_API_TOKEN = os.getenv("EPIDATA_ETL_DATA_OPS_WORKSPACE_AUTHOR_TOKEN")
@@ -45,11 +46,6 @@ else:
     # no need to wait for files to upload if we're on localhost
     FILE_UPLOAD_DELAY_SEC = 0
 DEFAULT_HEADERS = {"Accept": "application/json", "Authorization": f"Bearer {ASTRO_API_TOKEN}"}
-# Second request: use the token to list DAGs
-dags_response = requests.get(
-    f"{http}://{DEPLOYMENT_URL}:{PORT}/api/v2/dags",
-    headers=DEFAULT_HEADERS,
-)
 
 
 @click.group()
@@ -58,13 +54,13 @@ def cli():
 
 
 def to_datetime(timestamp: str) -> datetime:
-    return datetime.strptime(timestamp, GLOBAL_CONST.VERBOSE_TIMESTAMP_FORMAT_DATETIME).replace(
+    return datetime.strptime(timestamp, GLOBAL_CONST.VERBOSE_TIMESTAMP_DATETIME_FORMAT).replace(
         tzinfo=timezone(timedelta(0))
     )
 
 
 def from_datetime(timestamp: datetime) -> str:
-    return timestamp.strftime(GLOBAL_CONST.VERBOSE_TIMESTAMP_FORMAT_DATETIME)
+    return timestamp.strftime(GLOBAL_CONST.VERBOSE_TIMESTAMP_DATETIME_FORMAT)
 
 
 def str_to_date(timestamp: str) -> str:
@@ -106,6 +102,11 @@ def classify_dags(unique_directories: set, run_all: bool, verbose=False):
         # dag["tags"] is a list of dictionaries with dag names in it as well, for
         # whatever reason; drop those and just get a list of the tags
         dag["tag_names"] = [dag_tag["name"] for dag_tag in dag["tags"]]
+
+        # we don't actually want to run development tests on deprecated or known faulty DAGs, so pass over them
+        if GLOBAL_CONST.TAG_DEPRECATED in dag["tag_names"] or GLOBAL_CONST.TAG_UNDER_CONSTRUCTION in dag["tag_names"]:
+            continue
+
         # TODO this match isn't quite right; what if the utils in a subdirectory change w/out the main files changing?
         dag["source_directory"] = os.path.dirname(dag["relative_fileloc"])
         if run_all:
@@ -142,10 +143,15 @@ def classify_dags(unique_directories: set, run_all: bool, verbose=False):
     return dags_to_run_backfill, dags_to_run_asset, dags_to_watch
 
 
-# TODO before doing any of these, check to see if any jobs have started since the CI/CD script started, and if they have, chill out until they finish, and then set the run time
 @cli.command()
 @click.argument("dag_id")
 def start_single_backfill_run(dag_id):
+    """start running dag_id as backfill"""
+    _start_single_backfill_run(dag_id)
+
+
+def _start_single_backfill_run(dag_id):
+    """start running dag_id as backfill"""
     backfill_response = requests.post(
         f"{http}://{DEPLOYMENT_URL}:{PORT}/api/v2/backfills",
         headers=DEFAULT_HEADERS,
@@ -156,6 +162,15 @@ def start_single_backfill_run(dag_id):
             "reprocess_behavior": "completed",
         },
     )
+    # unprocessable, describe typical case
+    if backfill_response.status_code == 422:
+        raise ValueError(
+            "Error 422: this probably means `schedule=None`, so backfill isn't a valid operation.",
+        )
+    elif backfill_response.status_code == 409:
+        raise ValueError(
+            "Error 409: this means there's already a backfill running, and only one can be scheduled at a time."
+        )
     backfill_response.raise_for_status()
     backfill_setup = backfill_response.json()
     return backfill_setup
@@ -164,6 +179,12 @@ def start_single_backfill_run(dag_id):
 @cli.command()
 @click.argument("dag_id")
 def start_single_asset_run(dag_id: str):
+    """create a backfill asset for dag_id."""
+    return _start_single_asset_run(dag_id)
+
+
+def _start_single_asset_run(dag_id: str):
+    """create a backfill asset for dag_id."""
     backfill_response = requests.post(
         f"{http}://{DEPLOYMENT_URL}:{PORT}/api/v2/dags/{dag_id}/dagRuns",
         headers=DEFAULT_HEADERS,
@@ -181,76 +202,78 @@ def start_single_asset_run(dag_id: str):
     return backfill_setup
 
 
-def wait_for_previous_run_to_end(
+def check_for_previous_run_to_end(
     dag_id: str,
-    run_type: Literal["backfill", "asset_triggered"],
+    run_type: Literal["backfill", "manual", "asset"],
     ran_after: str,
-    max_wait_time_min: int = MAX_RUN_TIME_MIN,
     verbose: bool = False,
-) -> str:
+) -> None:
     """Check to see if there's a run already happening, and if so error out."""
     existing_run = get_relevant_run(dag_id, run_type, ran_after)
     if existing_run is None:
         if verbose:
             click.echo("no previous job")
-        return ran_after
-
-    state = existing_run["state"]
-    if state in ["success", "failed"]:
-        if verbose:
-            click.echo("Previous job has succeeded/failed.")
-        return datetime.now(tz=timezone(timedelta(0)))
-
-    if verbose:
-        click.echo("Previous job is running or scheduled, so wait.")
-    # there's an existing run which isn't done, so we need to wait it out.
-    sec_elapsed = 0
-    while sec_elapsed < max_wait_time_min * 60:
-        existing_run = get_relevant_run(dag_id, run_type, ran_after)
-        if existing_run is None:
-            return datetime.now(tz=timezone(timedelta(0)))
-
-        state = existing_run["state"]
-        if state in ["success", "failed"]:
-            return datetime.now(tz=timezone(timedelta(0)))
-
-    raise ValueError("There is an existing job that is continuing to run.")
+        return
+    else:
+        ValueError("Existing Dag run started since this script started. Re-run after it has completed.")
 
 
 @cli.command()
 @click.argument("dag_id")
 @click.option(
-    "--ran_after",
+    "--ran-after",
     "run_time",
     help="A datetime with the format YYYY-MM-DDTHH:MM:SS, giving the time after which jobs should be considered running, and we should wait for them to finish.",
 )
+@click.argument("run_type")
 def watch_run(
     dag_id,
     ran_after: str,
+    run_type: Literal["asset_triggered", "rest_api", "backfill", "manual"],
     max_wait_time_min: int = MAX_RUN_TIME_MIN,
     ping_interval_sec: int = PING_INTERVAL_SEC,
 ) -> bool:
+    """observe dag_id for a completion state"""
+    return _watch_run(dag_id, ran_after, run_type, max_wait_time_min, ping_interval_sec)
+
+
+def _watch_run(
+    dag_id,
+    ran_after: str,
+    run_type: Literal["asset_triggered", "backfill", "manual"],
+    max_wait_time_min: int = MAX_RUN_TIME_MIN,
+    ping_interval_sec: int = PING_INTERVAL_SEC,
+    verbose: bool = False,
+) -> bool:
+    """observe dag_id for a completion state"""
     sec_elapsed = 0
     while sec_elapsed < max_wait_time_min * 60:
-        rel_run = get_relevant_run(dag_id, "backfill", ran_after)
+        rel_run = get_relevant_run(dag_id, run_type, ran_after, verbose=verbose)
         if rel_run is not None:
             state = rel_run["state"]
         else:
             state = "Not yet started."
+            click.echo(state)
         if state == "success":
             return True
         elif state == "failed":
+            if GITHUB_ACTION:
+                sys.exit(1)
             return False
+        if verbose:
+            click.echo(f"sec: {sec_elapsed}, {state}")
         # those are the only finished states; if we don't get them, we wait for
         # it to finish
         time.sleep(ping_interval_sec)
         sec_elapsed += ping_interval_sec
+    if GITHUB_ACTION:
+        sys.exit(1)
     return False
 
 
 def get_relevant_run(
     dag_id: str,
-    run_type: Literal["backfill", "asset_triggered"],
+    run_type: Literal["asset_triggered", "backfill", "manual"],
     ran_after: str,
 ) -> dict | None:
     """Get the runs for `dag_id` of the given `run_type` that happened after `ran_after`.
@@ -267,16 +290,12 @@ def get_relevant_run(
     all_runs.raise_for_status()
     # convert to a datetime
     ran_after_dt = to_datetime(ran_after)
-
     for given_run in all_runs.json()["dag_runs"]:
         # getting the queued time in the right timezone is surprisingly complicated
         queued_at = to_datetime(given_run["queued_at"][:-8])
         # we assume that only one run is relevant
-        if (
-            queued_at > ran_after_dt
-            and given_run["triggered_by"] == run_type
-            and given_run["logical_date"] == BACKFILL_END_DATE
-        ):
+
+        if queued_at >= ran_after_dt and given_run["run_type"] == run_type:
             return given_run
     # it may have simply not started yet, in which case return a None
     return None
@@ -309,7 +328,12 @@ def reparse_dag(dag_id: str) -> None:
     help="Should we run all indicators, regardless of whether they have changed or not?",
 )
 @click.option("--verbose", is_flag=True, help="print messages")
-def get_dag_groups(run_all, verbose=False):
+def get_dag_groups(run_all: bool, verbose: bool):
+    """Classify the indicator dags by how and if they should be run."""
+    _get_dag_groups(run_all, verbose)
+
+
+def _get_dag_groups(run_all: bool, verbose: bool):
     """Classify the indicator dags by how and if they should be run."""
     # 1. get the folders where files have changed
     unique_directories = get_updated_directories()
@@ -329,36 +353,41 @@ def get_dag_groups(run_all, verbose=False):
     help="A datetime with the format YYYY-MM-DDTHH:MM:SS, giving the time after which jobs should be considered running, and we should wait for them to finish.",
 )
 @click.option("--verbose", is_flag=True, help="print messages")
-def setup_dag(dag_id: str, ran_after: str, verbose: bool):
+def setup_dag(dag_id: str, ran_after: str, verbose: bool) -> None:
+    """parse the dags and check if it's running."""
+    _setup_dag(dag_id, ran_after, verbose)
+
+
+def _setup_dag(dag_id: str, ran_after: str, verbose: bool) -> None:
+    """parse the dags and check if it's running."""
     if verbose:
         click.echo(f"reparsing {dag_id}")
     # reparse to make sure the latest code is actually being used
     reparse_dag(dag_id)
     # make sure there isn't anything actively running so we're not colliding with other runs
-    ran_after_this = wait_for_previous_run_to_end(dag_id, "backfill", verbose=verbose)
-    ran_after = from_datetime(
-        max(
-            to_datetime(ran_after),
-            to_datetime(ran_after_this),
-        )
-    )
-    if GITHUB_ACTION or verbose:
-        click.echo(f"ran_after={ran_after}")
-    return ran_after
+    check_for_previous_run_to_end(dag_id, "backfill", ran_after, verbose=verbose)
 
 
 @cli.command()
-@click.option("--all", "run_all", is_flag=True)
+@click.option("--all", "run_all", is_flag=True, help="runn all indicators, regardless of whether they have updated")
 @click.option("--verbose", is_flag=True, help="print messages")
-def local_run(run_all, verbose):
+def local_run(run_all: bool, verbose: bool) -> None:
     """Replicate the behavior in CI.
 
     We don't use this function in CI so we can separate out components to debug what's wrong where a bit easier
     """
+    if verbose:
+        click.echo(f"starting at {SCRIPT_START_TIME}")
+        click.echo(
+            "Note that this may run better if you set DEFAULT_LOCAL_SCHEDULE to DEFAULT_DEVELOPMENT_SCHEDULE if you are in a local rather than development environment."
+        )
     ran_after = SCRIPT_START_TIME
 
     click.echo("finding the updated directories")
-    dags_to_run_backfill, dags_to_run_asset, dags_to_watch = get_dag_groups(run_all, verbose)
+    # 1. get the folders where files have changed
+    # 2. use tags to classify whether it depends/creates assets and those which
+    # don't
+    dags_to_run_backfill, dags_to_run_asset, dags_to_watch = _get_dag_groups(run_all, verbose)
     click.echo(f"running direct backfill on {dags_to_run_backfill}")
     click.echo(f"running a backfill asset on {dags_to_run_asset}")
     click.echo(f"watching {dags_to_watch}")
@@ -366,25 +395,30 @@ def local_run(run_all, verbose):
     # 3. reparse to make sure the latest code is actually being used
     # all of them need to be reparsed
     for dag_id in dags_to_watch:
-        setup_dag(dag_id, ran_after, verbose)
+        _setup_dag(dag_id, ran_after, verbose)
 
     # 4. actually start them running
     # 4a. pipelines not using assets use a standard backfill run
     for dag_id in dags_to_run_backfill:
         click.echo(f"running backfill on {dag_id}")
-        backfill_setup = start_single_backfill_run(dag_id)
+        backfill_setup = _start_single_backfill_run(dag_id)
 
     # 4b. pipelines with assets have a separate dag for running backfill, and we're triggering a new run of that
-    for dag_id in dags_to_run_backfill:
+    for dag_id in dags_to_run_asset:
         click.echo(f"creating backfill asset on {dag_id}")
-        backfill_setup = start_single_asset_run(dag_id, ran_after)
+        backfill_setup = _start_single_asset_run(dag_id)
 
     # 5. wait for the dags to finish, and make sure they've all succeeded
     for dag_id in dags_to_watch:
         click.echo(f"watching {dag_id} for completion")
-        assert watch_run(dag_id, ran_after)
-
-    return True
+        if dag_id in dags_to_run_backfill:
+            run_type = "backfill"
+        elif dag_id in dags_to_run_asset:
+            run_type = "manual"
+        else:
+            # runs triggered indirectly via assets
+            run_type = "asset_triggered"
+        assert _watch_run(dag_id, ran_after, run_type, verbose=verbose)
 
 
 if __name__ == "__main__":

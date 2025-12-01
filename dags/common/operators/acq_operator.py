@@ -125,9 +125,9 @@ class AcquisitionOperator(BaseOperator):
                 self.logger.info("transaction rollback complete")
         pg_conn.close()
 
-        if RUNTIME_ENVIRONMENT == "local":
+        if RUNTIME_ENVIRONMENT in ["local", "development"]:
             self.logger.warning(
-                "local runtime environment detected, skipping file transfer and acquisition job trigger."
+                "local/development runtime environment detected, skipping file transfer and acquisition job trigger."
             )
         else:
             dest_dir = self._send_csv_files(base_dir)

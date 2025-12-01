@@ -8,6 +8,7 @@ import pendulum
 from airflow.sdk import Asset, Metadata, Param, dag, task
 from croniter import croniter
 
+import dags.common.utils.constants as GLOBAL_CONST
 from dags.common.utils.helper_functions import get_s3_all_files_metadata, get_s3_latest_file_metadata
 
 PIPELINE_ID = "nssp"
@@ -21,7 +22,7 @@ AWS_CONN_ID = "aws_default"
     schedule=None,
     start_date=datetime(2024, 4, 17),
     catchup=False,
-    tags=["indicator", "nssp", "backfill"],
+    tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, "nssp", GLOBAL_CONST.TAG_BACKFILL, GLOBAL_CONST.TAG_ASSET_GENERATOR],
     params={
         "start_date": Param(type="string", format="date"),
         "end_date": Param(type="string", format="date"),

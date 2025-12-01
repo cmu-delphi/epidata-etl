@@ -1,5 +1,6 @@
 name: Deploy development to epidata-etl-development
 
+# see a run of this for an example of the inter-job dependency graph.
 on:
   push:
     branches:
@@ -21,7 +22,7 @@ jobs:
     steps:
       - name: Set workflow start timestamp
         id: set_start_timestamp
-        run: echo "start_timestamp=$(date -u +%s)" >> $GITHUB_OUTPUT
+        run: echo "start_timestamp=$(date -u +'%Y-%m-%dT%H:%M:%S')" >> $GITHUB_OUTPUT
 
   deploy:
     runs-on: ubuntu-latest
@@ -35,213 +36,111 @@ jobs:
           force: false
           wake-on-deploy: true # TODO - Remove this after testing with dev class deployment.
 
-  check-diff:
+  get-dags-run-and-watch:
     runs-on: ubuntu-latest
     needs: deploy
     outputs:
-      dag_ids: ${{ steps.determine_dag_ids.outputs.dag_ids }}
+      dags_to_run_backfill: ${{ steps.determine_dag_ids.outputs.dags_to_run_backfill }}
+      dags_to_run_asset: ${{ steps.determine_dag_ids.outputs.dags_to_run_asset }}
+      dags_to_watch: ${{ steps.determine_dag_ids.outputs.dags_to_watch }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Check for changes in DAG paths
-        uses: dorny/paths-filter@v3
-        id: changes
-        with:
-          base: "development"
-          ref: "development"
-          predicate-quantifier: "every"
-          filters: |
-            common:
-              - 'dags/common/**'
-            quartz_covid:
-              - 'dags/delphi_quartz_covid/**'
-            quartz_flu:
-              - 'dags/delphi_quartz_flu/**'
-            nssp:
-              - 'dags/delphi_nssp/**'
-              - '!dags/delphi_nssp/nssp_github.py'
-            nssp_github:
-              - 'dags/delphi_nssp/**'
-              - '!dags/delphi_nssp/nssp.py'
-            nwss_wastewater_concentration:
-              - 'dags/delphi_nwss_wastewater/**'
-              - '!dags/delphi_nwss_wastewater/nwss_metric.py'
-            nwss_wastewater_metric:
-              - 'dags/delphi_nwss_wastewater/**'
-              - '!dags/delphi_nwss_wastewater/nwss_concentration.py'
-            nndss:
-              - 'dags/delphi_nndss/**'
-            nhsn_prelim:
-              - 'dags/delphi_nhsn/**'
-              - '!dags/delphi_nhsn/nhsn_regular.py'
-            nhsn_regular:
-              - 'dags/delphi_nhsn/**'
-              - '!dags/delphi_nhsn/nhsn_prelim.py'
-            google_symptoms:
-              - 'dags/delphi_google_symptoms/**'
+      - name: Setup python
+        uses: ./.github/workflows/python-setup.yml
 
       - name: Determine DAG IDs to trigger
         id: determine_dag_ids
         run: |
-          # If common files changed, trigger all DAGs
-          # Otherwise trigger only dags relevant to changes
-          if [[ "${{ steps.changes.outputs.common }}" == "true" ]]; then
-            echo "Changes detected in dags/common/ - triggering ALL relevant DAGs"
-            dag_ids='["quartz_covid","quartz_flu","nssp","nssp_github","nwss_wastewater_concentration","nwss_wastewater_metric","nndss","nhsn_prelim","nhsn_regular","google_symptoms"]'
-          else
-            # reformat from [dag1,dag2] to ["dag1","dag2"]
-            dag_ids="${{ steps.changes.outputs.changes }}"
-            dag_ids=$(echo "$dag_ids" | tr -d '[]' | tr ',' '\n' | awk '{printf "\"%s\",", $0}' | sed 's/,$//')
-            dag_ids="[$dag_ids]"
-          fi
+          uv run tools/deploy_development.py get_dag_groups >> $GITHUB_OUTPUT
 
-          echo "dag_ids=$dag_ids" >> $GITHUB_OUTPUT
-          echo "DAG IDs to trigger: $dag_ids"
-
-  run-dags:
+  parse-and-wait:
     runs-on: ubuntu-latest
-    needs: [deploy, check-diff]
-    if: ${{ needs.check-diff.outputs.dag_ids != '[""]' }}
+    needs: [set-start-timestamp, get-dags-run-and-watch]
+    if: ${{ needs.get-dags-run-and-watch.outputs.dags_to_watch != '[""]' }}
+    strategy:
+      fail-fast: true
+      matrix:
+        dag_id: ${{ fromJson(needs.get-dags-run-and-watch.outputs.dags_to_watch) }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup python
+        uses: ./.github/workflows/python-setup.yml
+
+      - name: Setup DAG ${{ matrix.dag_id }}
+        id: setup_dag
+        run: |
+          uv run tools/deploy_development.py setup-dag --ran-after ${{ needs.set-start-timestamp.outputs.start_timestamp }} --verbose
+
+  run-backfill-dags:
+    runs-on: ubuntu-latest
+    needs: [parse-and-wait, get-dags-run-and-watch]
+    if: ${{ needs.get-dags-run-and-watch.outputs.dags_to_run_backfill != '[""]' }}
     strategy:
       fail-fast: false
       matrix:
-        dag_id: ${{ fromJson(needs.check-diff.outputs.dag_ids) }}
+        dag_id: ${{ fromJson(needs.get-dags-run-and-watch.outputs.dags_to_run_backfill) }}
     steps:
-      - name: Reparse ${{ matrix.dag_id }}
-        id: reparse_dag
-        run: |
-          # Wait then Reparse DAG
+      - name: Checkout code
+        uses: actions/checkout@v4
 
-          # Wait 1 minute for dag to be ready post-deployment
-          sleep 60
-
-          # Get dag details
-          response=$(curl --fail --retry 5 --retry-delay 5 -s -w "%{http_code}" -X GET "https://${{ env.DEPLOYMENT_URL }}/api/v2/dags/${{ matrix.dag_id }}" \
-              -H 'Cache-Control: no-cache' \
-              -H "Authorization: Bearer ${{ env.ASTRO_API_TOKEN }}")
-
-          http_code="${response: -3}"
-          if [[ "$http_code" -ne 200 ]]; then
-              echo "ERROR: Failed to get dag details. HTTP code: $http_code"
-              echo "$response"
-              exit 1
-          fi
-
-          # Extract file_token from response
-          file_token=$(echo "$response" | grep -o '"file_token":"[^"]*"' | cut -d'"' -f4)
-          echo "File Token: $file_token"
-
-          if [ -z "$file_token" ] || [ "$file_token" = "null" ]; then
-              echo "ERROR: Failed to extract file_token from response"
-              echo "$response"
-              exit 1
-          fi
-
-          # Reparse DAG
-          echo "Reparsing DAG: ${{ matrix.dag_id }}"
-          response=$(curl --fail --retry 5 --retry-delay 5 -s -w "%{http_code}" -X PUT "https://${{ env.DEPLOYMENT_URL }}/api/v2/parseDagFile/${file_token}" \
-              -H 'Content-Type: application/json' \
-              -H 'Cache-Control: no-cache' \
-              -H "Authorization: Bearer ${{ env.ASTRO_API_TOKEN }}" \
-              -d "{
-                  \"logical_date\": \"$(date -u +'%Y-%m-%dT%H:%M:%SZ')\"
-                  }")
-
-          http_code="${response: -3}"
-          if [[ "$http_code" -ne 201 ]]; then
-              echo "ERROR: Failed to reparse DAG. HTTP code: $http_code"
-              echo "$response"
-              exit 1
-          fi
+      - name: Setup python
+        uses: ./.github/workflows/python-setup.yml
 
       - name: Trigger DAG run for ${{ matrix.dag_id }}
         id: trigger_dag
         run: |
-          echo "Triggering DAG: ${{ matrix.dag_id }}"
+          uv run tools/deploy_development.py start-single-backfill-run ${{ matrix.dag_id }}
 
-          response=$(curl --fail --retry 5 --retry-delay 5 -s -w "%{http_code}" -X POST "https://${{ env.DEPLOYMENT_URL }}/api/v2/dags/${{ matrix.dag_id }}/dagRuns" \
-              -H 'Content-Type: application/json' \
-              -H 'Cache-Control: no-cache' \
-              -H "Authorization: Bearer ${{ env.ASTRO_API_TOKEN }}" \
-              -d "{
-                  \"logical_date\": \"$(date -u +'%Y-%m-%dT%H:%M:%SZ')\"
-                  }")
+  run-asset-dags:
+    runs-on: ubuntu-latest
+    needs: [parse-and-wait, get-dags-run-and-watch]
+    if: ${{ needs.get-dags-run-and-watch.outputs.dags_to_run_asset != '[""]' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        dag_id: ${{ fromJson(needs.get-dags-run-and-watch.outputs.dags_to_run_asset) }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
 
-          http_code="${response: -3}"
-          if [[ "$http_code" -ne 200 ]]; then
-              echo "ERROR: Failed to trigger DAG. HTTP code: $http_code"
-              echo "$response"
-              exit 1
-          fi
+      - name: Setup python
+        uses: ./.github/workflows/python-setup.yml
 
-          # Extract dag_run_id from response
-          dag_run_id=$(echo "$response" | grep -o '"dag_run_id":"[^"]*"' | cut -d'"' -f4)
-
-          if [ -z "$dag_run_id" ] || [ "$dag_run_id" = "null" ]; then
-              echo "ERROR: Failed to extract dag_run_id from response"
-              echo "$response"
-              exit 1
-          fi
-
-          echo "DAG triggered successfully with run ID: $dag_run_id"
-          echo "dag_run_id=$dag_run_id" >> $GITHUB_OUTPUT
-
-      - name: Monitor execution of ${{ matrix.dag_id }}
-        id: monitor_dag
-        timeout-minutes: 25
+      - name: Trigger DAG run for ${{ matrix.dag_id }}
+        id: trigger_dag
         run: |
-          dag_run_id="${{ steps.trigger_dag.outputs.dag_run_id }}"
-          dag_id="${{ matrix.dag_id }}"
+          uv run tools/deploy_development.py start-single-asset-run ${{ matrix.dag_id }}
 
-          echo "Monitoring DAG execution: $dag_id (run: $dag_run_id)"
-          echo "Link to run: https://${{ env.DEPLOYMENT_URL }}/dags/$dag_id/runs/$dag_run_id"
+  watch-all-dags:
+    runs-on: ubuntu-latest
+    needs: [set-start-timestamp, run-asset-dags, run-backfill-dags]
+    if: ${{ needs.get-dags-run-and-watch.outputs.dags_to_watch != '[""]' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        dag_id: ${{ fromJson(needs.get-dags-run-and-watch.outputs.dags_to_watch) }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
 
-          while true; do
-              response=$(curl --fail --retry 5 --retry-delay 5 -s -w "%{http_code}" -X GET "https://${{ env.DEPLOYMENT_URL }}/api/v2/dags/$dag_id/dagRuns/$dag_run_id" \
-                  -H 'Cache-Control: no-cache' \
-                  -H "Authorization: Bearer ${{ env.ASTRO_API_TOKEN }}")
+      - name: Setup python
+        uses: ./.github/workflows/python-setup.yml
 
-              http_code="${response: -3}"
-              if [[ "$http_code" -ne 200 ]]; then
-                  echo "ERROR: Failed to get DAG status. HTTP code: $http_code"
-                  echo "$response"
-                  exit 1
-              fi
-
-              # Extract status from response
-              status=$(echo "$response" | grep -o '"state":"[^"]*"' | cut -d'"' -f4)
-              echo "Current status: $status"
-              if [[ "$status" == "success" || "$status" == "failed" ]]; then
-                  break
-              fi
-
-              sleep 30
-          done
-
-          echo "status=$status" >> $GITHUB_OUTPUT
-          echo "Final status: $status"
-
-      - name: ${{ matrix.dag_id }} execution result
+      - name: Trigger DAG run for ${{ matrix.dag_id }}
+        id: trigger_dag
         run: |
-          status="${{ steps.monitor_dag.outputs.status }}"
-          dag_id="${{ matrix.dag_id }}"
-          dag_run_id="${{ steps.trigger_dag.outputs.dag_run_id }}"
-
-          if [[ "$status" == "success" ]]; then
-              echo "SUCCESS: DAG '$dag_id' executed successfully!"
-          else
-              echo "FAILURE: DAG '$dag_id' failed with status: $status"
-              echo "Check details at:"
-              echo "https://${{ env.DEPLOYMENT_URL }}/dags/$dag_id/runs/$dag_run_id"
-              exit 1
-          fi
+          uv run tools/deploy_development.py watch-run ${{ matrix.dag_id }} --ran-after ${{ needs.set-start-timestamp.outputs.start_timestamp }}
 
   cleanup:
     runs-on: ubuntu-latest
-    # Cleanup should run after run-dags have completed, regardless of whether run-dags was successful.
+    # Cleanup should run after watch-dags have completed, regardless of whether run-dags or watch-dags was successful.
     # https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#example-not-requiring-successful-dependent-jobs
-    needs: [set-start-timestamp, run-dags]
+    needs:
+      [set-start-timestamp, run-asset-dags, run-backfill-dags, watch-all-dags]
     if: always()
     steps:
       - name: Configure AWS credentials

@@ -1,5 +1,9 @@
 """module used to hold constants used by delphi_nwss_wastewater."""
 
+import os
+
+import dags.common.utils.constants as GLOBAL_CONST
+
 METRIC_ALL_SOCRATA_COLUMNS = {
     "wwtp_jurisdiction": "varchar(54)",
     "wwtp_id": "varchar(54)",
@@ -25,3 +29,12 @@ CONCENTRATION_ALL_SOCRATA_COLUMNS = {
     "pcr_conc_lin": "float",
     "normalization": "varchar(54)",
 }
+
+RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT")
+match RUNTIME_ENVIRONMENT:
+    case "production" | "staging":
+        SCHEDULE = "0 0 * * 5"
+    case "development":
+        SCHEDULE = GLOBAL_CONST.DEFAULT_DEVELOPMENT_SCHEDULE
+    case "local" | _:
+        SCHEDULE = GLOBAL_CONST.DEFAULT_LOCAL_SCHEDULE

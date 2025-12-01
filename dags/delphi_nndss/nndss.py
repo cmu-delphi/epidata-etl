@@ -14,6 +14,7 @@ from airflow.sdk import dag, task, task_group
 from airflow.task.trigger_rule import TriggerRule
 from dotenv import load_dotenv
 
+import dags.common.utils.constants as GLOBAL_CONST
 from dags.common.hooks.socrata_hook import SocrataHook
 from dags.common.operators.socrata_s3_operator import SocrataToS3Operator
 from dags.common.utils.data_loading import read_csv_gz_to_list_iterator
@@ -37,14 +38,26 @@ DAG_ID = "nndss"
 DATASET = "x9gk-5huc"
 S3_KEY = f"{DAG_ID}/{'{{ ds_nodash }}'}/nndss_{'{{ data_interval_start | ts_nodash }}'}"
 CHUNK_SIZE = 500_000
+RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT")
+
+match RUNTIME_ENVIRONMENT:
+    case "production" | "staging":
+        SCHEDULE = "0 0 * * 5"
+    case "development":
+        SCHEDULE = GLOBAL_CONST.DEFAULT_DEVELOPMENT_SCHEDULE
+    case "local" | _:
+        SCHEDULE = GLOBAL_CONST.DEFAULT_LOCAL_SCHEDULE
 
 
 @dag(
     dag_id=DAG_ID,
-    schedule=None,
+    schedule=SCHEDULE,
     start_date=datetime(2025, 2, 13),
     catchup=False,
-    tags=["indicator"],
+    tags=[
+        GLOBAL_CONST.TAG_REAL_INDICATOR,
+        GLOBAL_CONST.TAG_UNDER_CONSTRUCTION,
+    ],
     dagrun_timeout=timedelta(minutes=120),
     template_searchpath=[f"{BASE_SQL_PATH}/nndss", f"{BASE_SQL_PATH}/common"],
     max_active_runs=1,

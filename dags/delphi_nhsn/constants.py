@@ -1,6 +1,9 @@
 """A collection of constants for the NHSN DAG."""
 
+import os
 from dataclasses import dataclass, field
+
+import dags.common.utils.constants as GLOBAL_CONST
 
 
 @dataclass
@@ -15,6 +18,15 @@ class NHSNConstants:
     SIGNALS_RENAME_MAP_REGULAR: dict[str, str] = field(default_factory=dict)
     SIGNALS_RENAME_MAP_PRELIM: dict[str, str] = field(default_factory=dict)
     RAW_SOURCE_SCHEMA_DB: dict[str, str] = field(default_factory=dict)
+
+    RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT")
+    match RUNTIME_ENVIRONMENT:
+        case "production" | "staging":
+            SCHEDULE = "0 0 * * 5"
+        case "development":
+            SCHEDULE = GLOBAL_CONST.DEFAULT_DEVELOPMENT_SCHEDULE
+        case "local" | _:
+            SCHEDULE = GLOBAL_CONST.DEFAULT_DEVELOPMENT_SCHEDULE
 
     def __post_init__(self):
         self.SIGNALS_RENAME_MAP_REGULAR = {

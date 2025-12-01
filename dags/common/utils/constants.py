@@ -1,7 +1,17 @@
 """module for commonly used constants"""
 
+import pendulum
 import polars as pl
 from airflow.sdk import Param
+from airflow.timetables.events import EventsTimetable
+
+# useful tags
+TAG_ASSET_CONSUMER = "asset_consumer"
+TAG_ASSET_GENERATOR = "asset_generator"
+TAG_BACKFILL = "backfill"
+TAG_REAL_INDICATOR = "indicator"
+TAG_UNDER_CONSTRUCTION = "under_construction"
+TAG_DEPRECATED = "deprecated"
 
 # Metadata parameters for a given DAG run.
 VERSIONING_DAG_RUN_PARAMS = {
@@ -193,4 +203,15 @@ polars_to_sql_type_dict = {
 # TIMESTAMP_FORMAT = "%Y%m%dT%H%M%s"
 # pendulum format string
 TIMESTAMP_FORMAT = "YYYYMMDDTHHmmss"
+VERBOSE_TIMESTAMP_FORMAT = "YYYY-MM-DDTHH:mm:ss"
+VERBOSE_TIMESTAMP_DATETIME_FORMAT = "%Y-%m-%dT%H:%M:%S"
 TIMESTAMP_REGEX = r"\d{4}\d{2}\d{2}T\d{2}\d{2}\d{2}"
+
+# General development test date; this is a single date to avoid a bunch of spurious runs
+DEVELOPMENT_BACKFILL_DATE = "2024-09-13T12:00:00"
+
+DEFAULT_DEVELOPMENT_SCHEDULE = EventsTimetable(
+    event_dates=[pendulum.from_format(DEVELOPMENT_BACKFILL_DATE, VERBOSE_TIMESTAMP_FORMAT)]
+)
+# if you want to replicate the development CI/CD behavior, set this to DEFAULT_DEVELOPMENT_SCHEDULE
+DEFAULT_LOCAL_SCHEDULE = None
