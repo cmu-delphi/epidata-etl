@@ -1,0 +1,18 @@
+# setup a python environment
+steps:
+  - uses: actions/checkout@v4
+  # Fast Python project manager.
+  # https://docs.astral.sh/uv/guides/integration/github/#installation
+  - name: Set up uv Python manager
+    uses: astral-sh/setup-uv@v7
+    with:
+      version: "0.9.5"
+  - name: Install Astronomer CLI
+    run: |
+      curl -sSL install.astronomer.io | sudo bash -s
+  # uv will respect pyproject.toml's python version.
+  - name: Install dependencies
+    run: |
+      # Make a venv.
+      uv venv
+      uv pip install -e ".[dev]"

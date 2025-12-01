@@ -11,14 +11,10 @@ from typing import Literal
 import click
 import dags.common.utils.constants as GLOBAL_CONST
 import requests
-from dotenv import load_dotenv
 from git import Repo
 
 # to understand this script, it is probably useful to reference the Airflow REST API documentation at https://airflow.apache.org/docs/apache-airflow/stable/stable-rest-api-ref.html#operation/bulk_variables
 
-os.getcwd()
-os.chdir("/home/dsweber/allHail/delphi/epidata-etl")
-load_dotenv(".env/.dev.env")
 BACKFILL_START_DATE = "2024-09-13T00:00:00Z"
 BACKFILL_END_DATE = "2024-09-14T00:00:00Z"
 GITHUB_ACTION = os.getenv("IN_GITHUB_ACTION", False)
@@ -248,7 +244,7 @@ def _watch_run(
     """observe dag_id for a completion state"""
     sec_elapsed = 0
     while sec_elapsed < max_wait_time_min * 60:
-        rel_run = get_relevant_run(dag_id, run_type, ran_after, verbose=verbose)
+        rel_run = get_relevant_run(dag_id, run_type, ran_after)
         if rel_run is not None:
             state = rel_run["state"]
         else:
