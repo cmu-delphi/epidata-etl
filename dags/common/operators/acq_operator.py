@@ -8,6 +8,7 @@ from math import ceil
 
 import pendulum
 import structlog
+from airflow.exceptions import AirflowSkipException
 from airflow.providers.http.hooks.http import HttpHook
 from airflow.providers.postgres.hooks.postgres import PostgresHook
 from airflow.providers.ssh.hooks.ssh import SSHHook
@@ -81,6 +82,8 @@ class AcquisitionOperator(BaseOperator):
         super().__init__(*args, **kwargs)
 
     def execute(self, **kwargs):
+        if os.getenv("SKIP_ACQUISITION_TASK") == "True":
+            raise AirflowSkipException("Skipping task due to SKIP_ACQUISITION_TASK==True.")
         ## create CSV files from data produced before this Task, transfer them to an "acquisition" machine, then start an acquisition job via Cronicle
         ##########
         # final full structure should look like this (w/ multiple CSV files) :
