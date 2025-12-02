@@ -60,9 +60,9 @@ match RUNTIME_ENVIRONMENT:
     case "production" | "staging":
         SCHEDULE = "0 0 * * *"
     case "development":
-        SCHEDULE = GLOBAL_CONST.DEFAULT_DEVELOPMENT_SCHEDULE
+        SCHEDULE = GLOBAL_CONST.DEVELOPMENT_SCHEDULE_DICT[DAG_ID]
     case "local" | _:
-        SCHEDULE = GLOBAL_CONST.DEFAULT_DEVELOPMENT_SCHEDULE
+        SCHEDULE = None
 
 
 @dag(

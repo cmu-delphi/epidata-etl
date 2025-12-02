@@ -20,7 +20,7 @@ match RUNTIME_ENVIRONMENT:
     case "production" | "staging":
         SCHEDULE = CronTriggerTimetable("0 8,20 * * *", timezone="UTC")
     case "development":
-        SCHEDULE = GLOBAL_CONST.DEFAULT_DEVELOPMENT_SCHEDULE
+        SCHEDULE = GLOBAL_CONST.DEVELOPMENT_SCHEDULE_DICT[CONST.PIPELINE_ID]
     case "local" | _:
         SCHEDULE = None
 

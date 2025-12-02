@@ -137,6 +137,10 @@ pytest:
 astro-pytest:
     astro dev pytest --env .env/.dev.env
 
+# Run development CI/CD tests
+local-development-cicd:
+    uv run tools/deploy_development.py local-run --verbose --all
+
 #
 # Environment variables
 #

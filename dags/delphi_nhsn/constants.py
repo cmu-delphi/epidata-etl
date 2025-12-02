@@ -1,6 +1,7 @@
 """A collection of constants for the NHSN DAG."""
 
 import os
+from collections import defaultdict
 from dataclasses import dataclass, field
 
 import dags.common.utils.constants as GLOBAL_CONST
@@ -22,11 +23,11 @@ class NHSNConstants:
     RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT")
     match RUNTIME_ENVIRONMENT:
         case "production" | "staging":
-            SCHEDULE = "0 0 * * 5"
+            SCHEDULE_DICT = defaultdict(lambda: "0 0 * * 5")
         case "development":
-            SCHEDULE = GLOBAL_CONST.DEFAULT_DEVELOPMENT_SCHEDULE
+            SCHEDULE_DICT = GLOBAL_CONST.DEVELOPMENT_SCHEDULE_DICT
         case "local" | _:
-            SCHEDULE = GLOBAL_CONST.DEFAULT_DEVELOPMENT_SCHEDULE
+            SCHEDULE_DICT = defaultdict(lambda: GLOBAL_CONST.DEFAULT_LOCAL_SCHEDULE)
 
     def __post_init__(self):
         self.SIGNALS_RENAME_MAP_REGULAR = {

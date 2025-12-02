@@ -37,7 +37,7 @@ S3_KEY = f"{DATASET_PREFIX}/{'{{ ds_nodash }}'}/concentration_{'{{ data_interval
 
 @dag(
     dag_id=DAG_ID,
-    schedule=CONST.SCHEDULE,
+    schedule=CONST.SCHEDULE_DICT[DAG_ID],
     start_date=datetime(2024, 7, 11),
     catchup=False,
     tags=[

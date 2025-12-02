@@ -5,7 +5,6 @@ import tempfile
 from pathlib import Path
 
 import dags.delphi_claims.utils.constants as CONST
-from airflow.decorators import task
 from airflow.exceptions import AirflowFailException, AirflowSkipException
 from airflow.providers.ssh.hooks.ssh import SSHHook
 from airflow.sdk import Asset, task, task_group
@@ -38,7 +37,7 @@ def load_ftp_data_into_postgres(table_postfix):
                     "source": CONST.PIPELINE_ID,
                     "table_name": "raw_" + table_postfix,
                     "columns": CONST.SOURCE_COLTYPES,
-                    "runtime_environment": "local",
+                    "runtime_environment": CONST.RUNTIME_ENVIRONMENT,
                 },
                 context=context,
             )

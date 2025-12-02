@@ -51,7 +51,7 @@ SOURCE_TABLE_NAME = f"{DAG_ID}_load_table_{'{{ ds_nodash }}'}"
 
 @dag(
     dag_id=DAG_ID,
-    schedule=NHSNConstants.SCHEDULE,
+    schedule=NHSNConstants.SCHEDULE_DICT[DAG_ID],
     start_date=datetime(2020, 2, 1),
     catchup=False,
     tags=[

@@ -1,5 +1,7 @@
 """module for commonly used constants"""
 
+from collections import defaultdict
+
 import pendulum
 import polars as pl
 from airflow.sdk import Param
@@ -208,10 +210,17 @@ VERBOSE_TIMESTAMP_DATETIME_FORMAT = "%Y-%m-%dT%H:%M:%S"
 TIMESTAMP_REGEX = r"\d{4}\d{2}\d{2}T\d{2}\d{2}\d{2}"
 
 # General development test date; this is a single date to avoid a bunch of spurious runs
-DEVELOPMENT_BACKFILL_DATE = "2024-09-13T12:00:00"
+# if there is a pipeline that needs a different time, identify it using the pipeline_id
+DEVELOPMENT_BACKFILL_DATE_DICT = defaultdict(lambda: "2024-09-13T12:00:00")
 
-DEFAULT_DEVELOPMENT_SCHEDULE = EventsTimetable(
-    event_dates=[pendulum.from_format(DEVELOPMENT_BACKFILL_DATE, VERBOSE_TIMESTAMP_FORMAT)]
+DEVELOPMENT_SCHEDULE_DICT = defaultdict(
+    lambda: EventsTimetable(
+        event_dates=[pendulum.from_format(DEVELOPMENT_BACKFILL_DATE_DICT["default"], VERBOSE_TIMESTAMP_FORMAT)]
+    )
 )
+for key, item in DEVELOPMENT_BACKFILL_DATE_DICT.items():
+    DEVELOPMENT_SCHEDULE_DICT[key] = EventsTimetable(
+        event_dates=[pendulum.from_format(DEVELOPMENT_BACKFILL_DATE_DICT["default"], VERBOSE_TIMESTAMP_FORMAT)]
+    )
 # if you want to replicate the development CI/CD behavior, set this to DEFAULT_DEVELOPMENT_SCHEDULE
-DEFAULT_LOCAL_SCHEDULE = None
+DEFAULT_LOCAL_SCHEDULE = DEVELOPMENT_SCHEDULE_DICT["default"]

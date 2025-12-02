@@ -73,3 +73,5 @@ KEY_COLUMNS = {
 }
 # renames of key columns effectively
 EXTRA_COLUMNS = {"pathrrname": "hrr_name"}
+
+RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT")
