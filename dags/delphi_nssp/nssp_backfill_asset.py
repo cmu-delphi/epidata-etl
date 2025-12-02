@@ -6,9 +6,7 @@ import os
 from datetime import datetime
 
 import pendulum
-from airflow.decorators import dag, task
-from airflow.exceptions import AirflowSkipException
-from airflow.sdk import Asset, Metadata, Param
+from airflow.sdk import Asset, Metadata, Param, dag, task
 from croniter import croniter
 
 from dags.common.utils.helper_functions import get_s3_all_files_metadata, get_s3_latest_file_metadata
@@ -38,46 +36,50 @@ AWS_CONN_ID = "aws_default"
 )
 def nssp_backfill_dag():
     @task
-    def calculate_dates(**context):
-        logger = logging.getLogger("airflow.task")
-        logger.info(context["params"])
+    def get_files_list(**context):
+        logger = logging.getLogger("nssp_backfill_dag.get_files_list")
+        logger.info("Starting to get files list for backfill.")
 
+        # First we get a list of dates to backfill using a daily cron schedule
         start_date = pendulum.parse(context["params"]["start_date"])
         end_date = pendulum.parse(context["params"]["end_date"])
         dates = []
-
         schedule = croniter("0 0 * * *", start_date)
         current_date = start_date
         while current_date <= end_date:
             current_date = schedule.get_next(datetime)
             dates.append(str(current_date).split(" ")[0].replace("-", ""))
 
-        return dates
+        # Next we iterate through each date and get a list of relevant files from S3
+        files_dicts = []
+        for date in dates:
+            # If load_all_files is true, get all files per date, otherwise
+            # just get the latest file per date
+            if context["params"]["load_all_files"]:
+                s3_files_dicts = get_s3_all_files_metadata(PIPELINE_ID, AWS_CONN_ID, AWS_S3_BUCKET, date)
 
-    @task(map_index_template="{{ target_date }}")
-    def list_files_per_date(target_date: str, **context):
-        if context["params"]["load_all_files"]:
-            all_files = get_s3_all_files_metadata(PIPELINE_ID, AWS_CONN_ID, AWS_S3_BUCKET, target_date)
-            # do nothing if there aren't files for this day
-            if len(all_files) == 0:
-                raise AirflowSkipException
-            print(f"all_files is {all_files}")
-            for file_dict in all_files:
-                # append whether or not this run is patching
+                for file_dict in s3_files_dicts:
+                    # Add metadata: date and patching mode.
+                    file_dict["patching"] = context["params"]["patching"]
+                    file_dict["ds_nodash"] = date
+                    files_dicts.append(file_dict)
+            else:
+                s3_files_dicts = get_s3_latest_file_metadata(PIPELINE_ID, AWS_CONN_ID, AWS_S3_BUCKET, date)
+
+                if not s3_files_dicts:
+                    logger.info(f"No files found for date {date}, skipping.")
+                    continue
+
+                file_dict = s3_files_dicts
                 file_dict["patching"] = context["params"]["patching"]
-                file_dict["ds_nodash"] = target_date
-            return all_files
-        else:
-            file_dict = get_s3_latest_file_metadata(PIPELINE_ID, AWS_CONN_ID, AWS_S3_BUCKET, target_date)
-            if file_dict.get("filename") is None:
-                raise AirflowSkipException
-            file_dict["patching"] = context["params"]["patching"]
-            file_dict["ds_nodash"] = target_date
-            return [file_dict]
+                file_dict["ds_nodash"] = date
+                files_dicts.append(file_dict)
 
-    @task(trigger_rule="none_failed_min_one_success")
-    def join_files(all_files: list[list[dict]]):
-        return list(itertools.chain(*all_files))
+        logger.info(f"Total files to backfill: {len(files_dicts)}")
+        logger.info(f"Files: {[file['filename'] for file in files_dicts]}")
+
+        # Finally we join together all the lists of files for each date into a single list
+        return list(itertools.chain(*files_dicts))
 
     # Throttle concurrency to avoid creating too many Asset Events at once and
     # running into https://github.com/apache/airflow/issues/54659
@@ -88,8 +90,7 @@ def nssp_backfill_dag():
         time.sleep(1)
         yield Metadata(Asset(ASSET), file_dict)
 
-    all_files = join_files(list_files_per_date.expand(target_date=calculate_dates()))
-    create_asset_events.expand(file_dict=all_files)
+    create_asset_events.expand(file_dict=get_files_list())
 
 
 nssp_backfill_dag()
