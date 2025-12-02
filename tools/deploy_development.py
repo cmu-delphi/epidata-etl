@@ -397,7 +397,7 @@ def local_run(run_all: bool, verbose: bool) -> None:
     # 4a. pipelines not using assets use a standard backfill run
     for dag_id in dags_to_run_backfill:
         click.echo(f"running backfill on {dag_id}")
-        backfill_setup = _start_single_backfill_run(dag_id)
+        _start_single_backfill_run(dag_id)
 
     # 4b. pipelines with assets have a separate dag for running backfill, and we're triggering a new run of that
     for dag_id in dags_to_run_asset:
