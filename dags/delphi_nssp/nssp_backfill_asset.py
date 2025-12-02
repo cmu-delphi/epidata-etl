@@ -79,8 +79,13 @@ def nssp_backfill_dag():
     def join_files(all_files: list[list[dict]]):
         return list(itertools.chain(*all_files))
 
-    @task(outlets=[Asset(ASSET)], map_index_template="{{ file_dict['filename'] }}")
+    # Throttle concurrency to avoid creating too many Asset Events at once and
+    # running into https://github.com/apache/airflow/issues/54659
+    @task(outlets=[Asset(ASSET)], map_index_template="{{ file_dict['filename'] }}", max_active_tis_per_dag=1)
     def create_asset_events(file_dict):
+        import time
+
+        time.sleep(1)
         yield Metadata(Asset(ASSET), file_dict)
 
     all_files = join_files(list_files_per_date.expand(target_date=calculate_dates()))
