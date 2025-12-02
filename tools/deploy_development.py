@@ -402,7 +402,7 @@ def local_run(run_all: bool, verbose: bool) -> None:
     # 4b. pipelines with assets have a separate dag for running backfill, and we're triggering a new run of that
     for dag_id in dags_to_run_asset:
         click.echo(f"creating backfill asset on {dag_id}")
-        backfill_setup = _start_single_asset_run(dag_id)
+        _start_single_asset_run(dag_id)
 
     # 5. wait for the dags to finish, and make sure they've all succeeded
     for dag_id in dags_to_watch:
