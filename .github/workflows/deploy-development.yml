@@ -27,6 +27,9 @@ jobs:
         id: set_start_timestamp
         run: echo "start_timestamp=$(date -u +'%Y-%m-%dT%H:%M:%S')" >> $GITHUB_OUTPUT
 
+      - name: Checkout code
+        uses: actions/checkout@v4
+
       # Fast Python project manager.
       # https://docs.astral.sh/uv/guides/integration/github/#installation
       - name: Set up uv Python manager
@@ -52,6 +55,8 @@ jobs:
     runs-on: ubuntu-latest
     environment: deploy-development
     steps:
+      - name: this errors
+        run: echo wea
       - name: Deploy to epidata-etl-development
         uses: astronomer/deploy-action@v0.10.1
         with:
