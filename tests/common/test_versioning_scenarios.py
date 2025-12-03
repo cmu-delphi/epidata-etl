@@ -225,6 +225,7 @@ def test_versioning_scenario(pg_hook_delphi, scenario: Scenario):
         "params": {
             "pipeline_run_schema": f"test_versioning_{scenario.name}",
             "dag_schema": f"test_schema_{scenario.name}",
+            "sub_source": "pytest_sub_source",
             "column_types": {
                 "key": "VARCHAR(25)",
                 "value": "INT",
@@ -242,7 +243,7 @@ def test_versioning_scenario(pg_hook_delphi, scenario: Scenario):
     clear_tables(pg_hook_delphi, params)
 
     # Initialize versioning schema.
-    pg_hook_delphi.run(f"""CREATE SCHEMA IF NOT EXISTS {params['params']['dag_schema']};""")
+    pg_hook_delphi.run(f"""CREATE SCHEMA IF NOT EXISTS {params["params"]["dag_schema"]};""")
     run_sql_file(pg_hook_delphi, SQL_DIR / "initialize.sql", params)
     run_sql_file(pg_hook_delphi, SQL_DIR / "triggers.sql", params)
 
@@ -257,10 +258,12 @@ def test_versioning_scenario(pg_hook_delphi, scenario: Scenario):
         )
 
     # Extract data from the versioned table.
-    dag_schema = params['params']['dag_schema']
-    result_timeline = get_table_data(pg_hook_delphi, f"{dag_schema}_versioned.main", "polars")
+    dag_schema = params["params"]["dag_schema"]
+    result_timeline = get_table_data(
+        pg_hook_delphi, f"{dag_schema}_versioned.{params['params']['sub_source']}", "polars"
+    )
     # Shut linter up.
-    result_timeline = cast(pl.DataFrame, result_timeline)
+    result_timeline = cast("pl.DataFrame", result_timeline)
     # Subselect columns.
     result_timeline = result_timeline.select(
         [
@@ -283,17 +286,17 @@ def test_versioning_scenario(pg_hook_delphi, scenario: Scenario):
         result_timeline.write_csv(output_path)
 
         # Print detailed comparison
-        print(f"\n{'='*80}")
+        print(f"\n{'=' * 80}")
         print(f"SCENARIO: {scenario.name}")
         print(f"Description: {scenario.description}")
         print(f"Category: {scenario.category}")
-        print(f"{'='*80}\n")
+        print(f"{'=' * 80}\n")
         print("EXPECTED:")
         print(expected_timeline)
         print("\nACTUAL:")
         print(result_timeline)
         print(f"\nActual results written to: {output_path}")
-        print(f"{'='*80}\n")
+        print(f"{'=' * 80}\n")
         raise AssertionError(f"Scenario '{scenario.name}' failed: {e}") from e
 
 

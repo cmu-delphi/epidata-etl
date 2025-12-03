@@ -193,9 +193,10 @@ def nssp():
         report_ts_actual=get_report_ts_actual(),
         raw_file_name=filename,
         value_column="val",
+        triggering_asset=None,
     )
 
-    geomapping_tasks >> versioning_tasks["before_group"]
+    geomapping_tasks >> versioning_tasks["before"]
     geomapping_tasks >> acquisition_task
 
 

@@ -60,6 +60,4 @@ omit = [
     "dags/delphi_*/*.py",
     # ignore our test dags folder
     "dags/test/*",
-    # TODO: Temporarily exclude the geomap operator from coverage.
-    "dags/common/operators/geo_mapper.py",
 ]

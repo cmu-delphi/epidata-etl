@@ -14,10 +14,19 @@ def test_AcquisitionOperator():
     except psycopg2.DatabaseError as e:
         pytest.skip(f"Probbly couldn't connect to a database???  {e}")
 
+def test_collate_load_table():
+    with mock.patch("dags.common.operators.acq_operator.PostgresHook") as pgh:
+        op = AcquisitionOperator(postgres_conn_id="abc", ssh_conn_id="def", cronicle_conn_id="ghi")
+        pg_conn = pgh(op.postgres_conn_id).get_conn()
+        cursor = pg_conn.cursor()
+        op._collate_load_table("source", cursor)
+
 def test__create_local_csv_files():
     with mock.patch("dags.common.operators.acq_operator.PostgresHook") as pgh:
         op = AcquisitionOperator(postgres_conn_id="abc", ssh_conn_id="def", cronicle_conn_id="ghi")
-        op._create_local_csv_files("source", "issue_date", "csv_dir", "nonce")
+        pg_conn = pgh(op.postgres_conn_id).get_conn()
+        cursor = pg_conn.cursor()
+        op._create_local_csv_files("csv_dir", cursor)
 
 def test__send_csv_files():
     debug = acq_op_module.DEBUG

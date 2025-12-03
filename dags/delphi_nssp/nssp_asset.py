@@ -44,7 +44,7 @@ def nssp_asset():
     def branch_on_run_type(**context):
         if re.search("manual", context["run_id"]):
             latest_file = get_s3_latest_file_metadata(CONST.PIPELINE_ID, CONST.AWS_CONN_ID, CONST.AWS_S3_BUCKET, None)
-            if FORCE_DOWNLOAD_NEW or latest_file is None:
+            if FORCE_DOWNLOAD_NEW or not latest_file:
                 # If manual and there's no data file in S3, pull from API.
                 return "generate_new_raw_filename"
             else:
@@ -68,10 +68,10 @@ def nssp_asset():
         logger = structlog.get_logger("airflow.task")
         # Get the latest file from S3.
         latest_s3_file = get_s3_latest_file_metadata(CONST.PIPELINE_ID, CONST.AWS_CONN_ID, CONST.AWS_S3_BUCKET, None)
-        if latest_s3_file is None:
+        if not latest_s3_file:
             logger.info("No S3 files found in archive. Assuming API is updated.")
             return True
-        latest_s3_file_timestamp = latest_s3_file["file_date"]
+        latest_s3_file_timestamp = latest_s3_file["ts"]
         logger.info("Latest S3 file timestamp: ", ts=latest_s3_file_timestamp)
         # Get the metadata update time from Socrata.
         latest_api_timestamp = get_updates_socrata(dataset_id)

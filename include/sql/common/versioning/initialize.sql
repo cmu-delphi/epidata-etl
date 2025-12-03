@@ -30,7 +30,7 @@ CREATE TABLE IF NOT EXISTS {{ params.pipeline_run_schema }}.pipeline_runs (
 -- TBD: do we track github code version here?
 );
 
-CREATE TABLE IF NOT EXISTS {{ params.dag_schema }}_versioned.main (
+CREATE TABLE IF NOT EXISTS {{ params.dag_schema }}_versioned.{{ params.sub_source }} (
     report_ts_nominal_start TIMESTAMP NOT NULL,
     report_ts_nominal_end TIMESTAMP NULL,
     {% for name, type in params.column_types.items() -%}
@@ -40,7 +40,7 @@ CREATE TABLE IF NOT EXISTS {{ params.dag_schema }}_versioned.main (
     report_ts_actual TIMESTAMP,
     is_deleted BOOLEAN NOT NULL DEFAULT FALSE,
     comments VARCHAR(2000),
-    CONSTRAINT main_pipeline_runs
+    CONSTRAINT {{ params.sub_source }}_pipeline_runs
     FOREIGN KEY(pipeline_run_id)
         REFERENCES {{ params.pipeline_run_schema }}.pipeline_runs(pipeline_run_id),
 
@@ -55,14 +55,14 @@ CREATE TABLE IF NOT EXISTS {{ params.dag_schema }}_versioned.main (
 
 -- or should this index just be on report_ts_nominal_end date?
 -- DROP INDEX IF EXISTS main_indexed_report_ts_nominal_end;
-CREATE INDEX IF NOT EXISTS main_indexed_report_ts_nominal_end ON {{ params.dag_schema }}_versioned.main (
+CREATE INDEX IF NOT EXISTS {{ params.sub_source }}_indexed_report_ts_nominal_end ON {{ params.dag_schema }}_versioned.{{ params.sub_source }} (
     {% for key in params.primary_keys -%}
         {{ key }},
     {% endfor -%}
     report_ts_nominal_end
 );
 
-CREATE TABLE IF NOT EXISTS {{ params.dag_schema }}_versioned.audit (
+CREATE TABLE IF NOT EXISTS {{ params.dag_schema }}_versioned.{{ params.sub_source }}_audit (
     report_ts_nominal_start TIMESTAMP NULL,
     report_ts_nominal_end TIMESTAMP NULL,
     {% for name, type in params.column_types.items() -%}
@@ -83,13 +83,13 @@ CREATE TABLE IF NOT EXISTS {{ params.dag_schema }}_versioned.audit (
     --         pipeline_run_id,
     --         command
     -- ), -- do we even need a primary key here? an index might do
-    CONSTRAINT audit_pipeline_runs
+    CONSTRAINT {{ params.dag_schema }}_audit_pipeline_runs
     FOREIGN KEY(pipeline_run_id)
         REFERENCES {{ params.pipeline_run_schema }}.pipeline_runs(pipeline_run_id)
 );
 
 -- DROP INDEX IF EXISTS audit_indexed_keys;
-CREATE INDEX IF NOT EXISTS audit_indexed_keys ON {{ params.dag_schema }}_versioned.audit(
+CREATE INDEX IF NOT EXISTS {{ params.sub_source}}_audit_indexed_keys ON {{ params.dag_schema }}_versioned.{{ params.sub_source}}_audit(
     {% for key in params.primary_keys -%}
         {{ key }},
     {% endfor -%}
@@ -99,13 +99,13 @@ CREATE INDEX IF NOT EXISTS audit_indexed_keys ON {{ params.dag_schema }}_version
     command
 );
 
-CREATE MATERIALIZED VIEW IF NOT EXISTS {{ params.dag_schema }}_versioned.latest AS
+CREATE MATERIALIZED VIEW IF NOT EXISTS {{ params.dag_schema }}_versioned.{{ params.sub_source }}_latest AS
 SELECT
     {% for key in params.all_columns -%}
         {{ key }} {{ "" if loop.last else ", " }}
     {% endfor -%}
 FROM
-    {{ params.dag_schema }}_versioned.main
+    {{ params.dag_schema }}_versioned.{{ params.sub_source }}
 WHERE
     is_deleted IS FALSE AND
     report_ts_nominal_end IS NULL

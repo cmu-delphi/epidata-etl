@@ -16,6 +16,7 @@
 -- * raw_file_name : the name of the raw file
 -- * userid : the user who ran the pipeline
 -- * version_history_comment : the comments for the pipeline run
+-- * add_versioning_debug_comments : determines whether to include comments
 
 -- Expectations:
 -- * Source table already exists at dag_schema.source_table_name
@@ -104,7 +105,7 @@ CREATE TEMPORARY TABLE previous_version AS (
         )
         *
         FROM
-            {{ params.dag_schema }}_versioned.main AS main
+            {{ params.dag_schema }}_versioned.{{ params.sub_source }} AS main
         CROSS JOIN is_latest
         WHERE
             is_latest.is_latest = 0 AND
@@ -121,7 +122,7 @@ CREATE TEMPORARY TABLE previous_version AS (
     SELECT
         *
     FROM
-        {{ params.dag_schema }}_versioned.main AS main
+        {{ params.dag_schema }}_versioned.{{ params.sub_source }} AS main
     CROSS JOIN is_latest
     WHERE
         is_latest.is_latest = 1
@@ -218,7 +219,7 @@ WITH rows_to_update AS (
     FROM enriched_raw_table
     WHERE case_type != 'new_key'
 )
-UPDATE {{ params.dag_schema }}_versioned.main AS main
+UPDATE {{ params.dag_schema }}_versioned.{{ params.sub_source }} AS main
 SET
     -- We choose to always shrink the existing range.
     report_ts_nominal_end = CASE
@@ -235,7 +236,12 @@ SET
     END,
     pipeline_run_id = r.pipeline_run_id,
     report_ts_actual = r.current_report_ts_actual,
-    comments = main.comments || ' Updated (' || r.case_type || '): ' || CAST(r.pipeline_run_id AS TEXT)
+    comments =
+        {% if params.add_versioning_debug_comments -%}
+        main.comments || ' Updated (' || r.case_type || '): ' || CAST(r.pipeline_run_id AS TEXT)
+        {% else -%}
+        main.comments
+        {% endif -%}
 FROM rows_to_update AS r
 WHERE
     {% for key in params.primary_keys -%}
@@ -260,7 +266,11 @@ WITH rows_to_insert AS (
         pipeline_run_id,
         FALSE as is_deleted,
         current_report_ts_actual as report_ts_actual,
+        {% if params.add_versioning_debug_comments -%}
         'Inserted (' || case_type || '): ' || pipeline_run_id as comments
+        {% else -%}
+        '' as comments
+        {% endif -%}
     FROM enriched_raw_table
     WHERE case_type IN ('new_key', 'split_left', 'split_middle')
     UNION ALL
@@ -276,11 +286,15 @@ WITH rows_to_insert AS (
         pipeline_run_id,
         FALSE as is_deleted,
         current_report_ts_actual as report_ts_actual,
+        {% if params.add_versioning_debug_comments -%}
         'Inserted (' || case_type || '): ' || pipeline_run_id as comments
+        {% else -%}
+        '' as comments
+        {% endif -%}
     FROM enriched_raw_table
     WHERE case_type IN ('split_right', 'split_middle')
 )
-INSERT INTO {{ params.dag_schema }}_versioned.main
+INSERT INTO {{ params.dag_schema }}_versioned.{{ params.sub_source }}
 (
     report_ts_nominal_start,
     report_ts_nominal_end,
@@ -315,7 +329,7 @@ WITH delete_me AS (
         v.{{ key }},
     {% endfor -%}
     v.report_ts_nominal_start
-    FROM {{ params.dag_schema }}_versioned.main AS v
+    FROM {{ params.dag_schema }}_versioned.{{ params.sub_source }} AS v
         -- Join to raw data and verify a difference.
         LEFT OUTER JOIN {{ params.dag_schema }}.{{ params.source_table_name }} AS r ON
         {% for key in params.primary_keys -%}
@@ -334,7 +348,7 @@ WITH delete_me AS (
     -- only delete if we're not on latest data
     is_latest.is_latest = 0
 )
-UPDATE {{ params.dag_schema }}_versioned.main AS main
+UPDATE {{ params.dag_schema }}_versioned.{{ params.sub_source }} AS main
 SET
     pipeline_run_id = current_pipeline.id,
     is_deleted = TRUE

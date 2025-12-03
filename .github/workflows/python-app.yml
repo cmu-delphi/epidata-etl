@@ -51,6 +51,9 @@ jobs:
       - name: Lint
         run: |
           uv run ruff format --diff
+      - name: Generate versioning tests
+        run: |
+          uv run tools/generate_test_cases.py generate -s all
       - name: Test with pytest
         run: |
           uv run pytest tests/common --cov=dags --cov-config=pyproject.toml
