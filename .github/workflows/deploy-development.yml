@@ -44,9 +44,6 @@ jobs:
       dags_to_run_asset: ${{ steps.determine_dag_ids.outputs.dags_to_run_asset }}
       dags_to_watch: ${{ steps.determine_dag_ids.outputs.dags_to_watch }}
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
       - name: Setup python
         uses: ./.github/workflows_steps/python-setup.yml
 
@@ -64,9 +61,6 @@ jobs:
       matrix:
         dag_id: ${{ fromJson(needs.get-dags-run-and-watch.outputs.dags_to_watch) }}
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
       - name: Setup python
         uses: ./.github/workflows_steps/python-setup.yml
 
@@ -84,9 +78,6 @@ jobs:
       matrix:
         dag_id: ${{ fromJson(needs.get-dags-run-and-watch.outputs.dags_to_run_backfill) }}
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
       - name: Setup python
         uses: ./.github/workflows_steps/python-setup.yml
 
@@ -104,9 +95,6 @@ jobs:
       matrix:
         dag_id: ${{ fromJson(needs.get-dags-run-and-watch.outputs.dags_to_run_asset) }}
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
       - name: Setup python
         uses: ./.github/workflows_steps/python-setup.yml
 
@@ -124,9 +112,6 @@ jobs:
       matrix:
         dag_id: ${{ fromJson(needs.get-dags-run-and-watch.outputs.dags_to_watch) }}
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
       - name: Setup python
         uses: ./.github/workflows_steps/python-setup.yml
 
