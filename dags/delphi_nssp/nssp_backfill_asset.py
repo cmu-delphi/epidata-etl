@@ -1,6 +1,5 @@
 "Each run represents a backfill of the nssp files in the S3 bucket."
 
-import itertools
 import logging
 import os
 from datetime import datetime
@@ -79,7 +78,7 @@ def nssp_backfill_dag():
         logger.info(f"Files: {[file['filename'] for file in files_dicts]}")
 
         # Finally we join together all the lists of files for each date into a single list
-        return list(itertools.chain(*files_dicts))
+        return files_dicts
 
     # Throttle concurrency to avoid creating too many Asset Events at once and
     # running into https://github.com/apache/airflow/issues/54659
