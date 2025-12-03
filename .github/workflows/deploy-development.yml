@@ -19,6 +19,7 @@ env:
 jobs:
   set-start-timestamp:
     runs-on: ubuntu-latest
+    environment: deploy-development
     outputs:
       start_timestamp: ${{ steps.set_start_timestamp.outputs.start_timestamp }}
     steps:
@@ -28,6 +29,7 @@ jobs:
 
   deploy:
     runs-on: ubuntu-latest
+    environment: deploy-development
     steps:
       - name: Deploy to epidata-etl-development
         uses: astronomer/deploy-action@v0.10.1
@@ -40,6 +42,7 @@ jobs:
 
   get-dags-run-and-watch:
     runs-on: ubuntu-latest
+    environment: deploy-development
     needs: deploy
     outputs:
       dags_to_run_backfill: ${{ steps.determine_dag_ids.outputs.dags_to_run_backfill }}
@@ -74,6 +77,7 @@ jobs:
 
   parse-and-wait:
     runs-on: ubuntu-latest
+    environment: deploy-development
     needs: [set-start-timestamp, get-dags-run-and-watch]
     if: ${{ needs.get-dags-run-and-watch.outputs.dags_to_watch != '[""]' }}
     strategy:
@@ -109,6 +113,7 @@ jobs:
 
   run-backfill-dags:
     runs-on: ubuntu-latest
+    environment: deploy-development
     needs: [parse-and-wait, get-dags-run-and-watch]
     if: ${{ needs.get-dags-run-and-watch.outputs.dags_to_run_backfill != '[""]' }}
     strategy:
@@ -144,6 +149,7 @@ jobs:
 
   run-asset-dags:
     runs-on: ubuntu-latest
+    environment: deploy-development
     needs: [parse-and-wait, get-dags-run-and-watch]
     if: ${{ needs.get-dags-run-and-watch.outputs.dags_to_run_asset != '[""]' }}
     strategy:
@@ -179,6 +185,7 @@ jobs:
 
   watch-all-dags:
     runs-on: ubuntu-latest
+    environment: deploy-development
     needs: [set-start-timestamp, run-asset-dags, run-backfill-dags]
     if: ${{ needs.get-dags-run-and-watch.outputs.dags_to_watch != '[""]' }}
     strategy:
@@ -214,6 +221,7 @@ jobs:
 
   cleanup:
     runs-on: ubuntu-latest
+    environment: deploy-development
     # Cleanup should run after watch-dags have completed, regardless of whether run-dags or watch-dags was successful.
     # https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#example-not-requiring-successful-dependent-jobs
     needs:
