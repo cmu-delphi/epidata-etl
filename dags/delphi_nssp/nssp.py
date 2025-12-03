@@ -27,7 +27,7 @@ BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
 RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT")
 
 S3_KEY = "{{ ti.xcom_pull(task_ids='generate_s3_key') }}"
-GEOS = ["nation", "state", "hhs", "hrr", "msa", "county", "hsa_nci"]
+GEOS = os.getenv("NSSP_GEOS", "nation,state,hhs,hrr,msa,county,hsa_nci").split(",")
 CROSSWALK_VERSION = 20251017
 
 params = {
@@ -67,7 +67,6 @@ DAG_REPORT_CADENCE = "day"
         f"{BASE_SQL_PATH}/common/geomap",
     ],
     params={**VERSIONING_DAG_RUN_PARAMS},
-    max_active_runs=1,
 )
 def nssp():
     nssp_asset = Asset(CONST.ASSET_NAME)
@@ -226,6 +225,7 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str, ds_nodash
                     WHERE data_table.geography = 'United States'
                     ORDER BY geo_value, time_value DESC;
                 """,
+                pool="geomap_pool",
             )
 
             move_to_single_table = SQLExecuteQueryDoubleOperator(
@@ -238,6 +238,7 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str, ds_nodash
                     SELECT '{signal}' as signal, 'nation' as geo_type, geo_value, 'source' as fill_method, time_value, val
                     FROM {CONST.PIPELINE_ID}.{table_name};
                 """,
+                pool="geomap_pool",
             )
             map_nation >> move_to_single_table
             map_nation_tasks.append(map_nation)
@@ -265,6 +266,7 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str, ds_nodash
                 filter_conditions="data_table.county = 'All' AND data_table.geography != 'United States'",
                 from_geo_col="geography",
                 crosswalk_version_id=CROSSWALK_VERSION,
+                pool="geomap_pool",
             )
             move_to_single_table = SQLExecuteQueryDoubleOperator(
                 task_id=f"merge_{signal}_state",
@@ -276,6 +278,7 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str, ds_nodash
                     SELECT '{signal}' as signal, 'state' as geo_type, geo_value, 'source' as fill_method, time_value, val
                     FROM {CONST.PIPELINE_ID}.{table_name};
                 """,
+                pool="geomap_pool",
             )
             map_state >> move_to_single_table
             map_state_tasks.append(map_state)
@@ -297,6 +300,7 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str, ds_nodash
                     WHERE data_table.county != 'All' AND data_table.geography != 'United States'
                     ORDER BY geo_value, time_value DESC;
                 """,
+                pool="geomap_pool",
             )
             move_to_single_table = SQLExecuteQueryDoubleOperator(
                 task_id=f"merge_{signal}_county",
@@ -308,6 +312,7 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str, ds_nodash
                     SELECT '{signal}' as signal, 'county' as geo_type, geo_value, 'source' as fill_method, time_value, val
                     FROM {CONST.PIPELINE_ID}.{table_name};
                 """,
+                pool="geomap_pool",
             )
             map_county >> move_to_single_table
             map_county_tasks.append(map_county)
@@ -334,6 +339,7 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str, ds_nodash
                     GROUP BY time_value, geo_value
                     ORDER BY geo_value, time_value DESC;
                 """,
+                pool="geomap_pool",
             )
             move_to_single_table = SQLExecuteQueryDoubleOperator(
                 task_id=f"merge_{signal}_hsa_nci",
@@ -345,6 +351,7 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str, ds_nodash
                     SELECT '{signal}' as signal, 'hsa_nci' as geo_type, geo_value, 'source' as fill_method, time_value, val
                     FROM {CONST.PIPELINE_ID}.{table_name};
                 """,
+                pool="geomap_pool",
             )
             map_hsa_nci >> move_to_single_table
             map_hsa_nci_tasks.append(map_hsa_nci)
@@ -390,6 +397,7 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str, ds_nodash
                             filter_conditions=filter_condition,
                             from_geo_col=from_geo_col,
                             crosswalk_version_id=CROSSWALK_VERSION,
+                            pool="geomap_pool",
                         )
                         move_to_single_table = SQLExecuteQueryDoubleOperator(
                             task_id=f"merge_{geo_res}_{signal}_{fill_type}",
@@ -401,6 +409,7 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str, ds_nodash
                                 SELECT '{signal}' as signal, '{geo_res}' as geo_type, geo_value, '{fill_type}' as fill_method, time_value, val
                                 FROM {CONST.PIPELINE_ID}.{to_table_name};
                             """,
+                            pool="geomap_pool",
                         )
                         make_geo_table_fill >> move_to_single_table
                         make_tables.append(make_geo_table_fill)

@@ -44,11 +44,9 @@ GCP_CONN_ID = "gcp_conn_default"
 DAG_ID = "google_symptoms"
 GEO_LEVEL_TO_BQ_TABLES = {"state": "symptom_search_sub_region_1_daily", "county": "symptom_search_sub_region_2_daily"}
 
-DEFAULT_GEOS = "county,msa,hrr,hhs,state,nation"
-
-GEOS = os.getenv("GOOGLE_SYMPTOMS_GEOS", DEFAULT_GEOS)
+GEOS = os.getenv("GOOGLE_SYMPTOMS_GEOS", "county,msa,hrr,hhs,state,nation").split(",")
 # These give a "to_code": "from_code" map.
-GEO_AGG_LEVELS = {geo: "state" if geo in ("nation", "hhs", "state") else "county" for geo in GEOS.split(",")}
+GEO_AGG_LEVELS = {geo: "state" if geo in ("nation", "hhs", "state") else "county" for geo in GEOS}
 
 CROSSWALK_VERSION = 20251017
 S3_PREFIX = f"{DAG_ID}/{'{{ ds_nodash }}'}"
@@ -304,6 +302,7 @@ def google_symptoms():
                     group_by_cols=["time_value"],
                     from_geo_col="geo_value",
                     crosswalk_version_id=CROSSWALK_VERSION,
+                    pool="geomap_pool",
                 )
 
             calculate_seven_day_avg = SQLExecuteQueryDoubleOperator(
