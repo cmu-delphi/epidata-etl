@@ -32,11 +32,8 @@ jobs:
           - 5432:5432
 
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
       - name: Setup python
-        uses: ./.github/workflows_steps/python-setup.yml
+        uses: ./.github/workflows_steps/python-setup
 
       - name: Lint
         run: |
