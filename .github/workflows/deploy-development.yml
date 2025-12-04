@@ -110,7 +110,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
-        fetch-depth: 2
+        with:
+          fetch-depth: 2
 
       # Fast Python project manager.
       # https://docs.astral.sh/uv/guides/integration/github/#installation
