@@ -354,7 +354,10 @@ def setup_dag(dag_id: str, ran_after: str, verbose: bool) -> None:
 
 
 def _setup_dag(dag_id: str, ran_after: str, verbose: bool) -> None:
-    """parse the dags and check if it's running."""
+    """
+    Parse the dags and make sure there's no running dag.
+    Errors out if there is any running dag in current environment. 
+    """
     if verbose:
         click.echo(f"reparsing {dag_id}")
     # reparse to make sure the latest code is actually being used
