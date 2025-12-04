@@ -38,7 +38,7 @@ jobs:
         id: create_geomap_pool
         run: |
           echo "Creating geomap_pool with 20 slots"
-          response=$(curl --fail --retry 5 --retry-delay 5 -s -w "%{http_code}" -X POST "https://${{ env.DEPLOYMENT_URL }}/api/v2/pools" \
+          response=$(curl --retry 5 --retry-delay 5 -s -w "%{http_code}" -X POST "https://${{ env.DEPLOYMENT_URL }}/api/v2/pools" \
               -H 'Content-Type: application/json' \
               -H 'Cache-Control: no-cache' \
               -H "Authorization: Bearer ${{ env.ASTRO_API_TOKEN }}" \
@@ -49,10 +49,15 @@ jobs:
                   }')
 
           http_code="${response: -3}"
-          if [[ "$http_code" -ne 201 ]]; then
+          if [[ "$http_code" -ne 201 && "$http_code" -ne 409 ]]; then
               echo "ERROR: Failed to create geomap_pool. HTTP code: $http_code"
               echo "$response"
               exit 1
+          fi
+
+          if [[ "$http_code" -eq 409 ]]; then
+              echo "Pool already exists - continuing"
+              echo "$response"
           fi
 
   check-diff:
@@ -137,7 +142,7 @@ jobs:
           sleep 60
 
           # Get dag details
-          response=$(curl --fail --retry 5 --retry-delay 5 -s -w "%{http_code}" -X GET "https://${{ env.DEPLOYMENT_URL }}/api/v2/dags/${{ matrix.dag_id }}" \
+          response=$(curl --retry 5 --retry-delay 5 -s -w "%{http_code}" -X GET "https://${{ env.DEPLOYMENT_URL }}/api/v2/dags/${{ matrix.dag_id }}" \
               -H 'Cache-Control: no-cache' \
               -H "Authorization: Bearer ${{ env.ASTRO_API_TOKEN }}")
 
@@ -160,7 +165,7 @@ jobs:
 
           # Reparse DAG
           echo "Reparsing DAG: ${{ matrix.dag_id }}"
-          response=$(curl --fail --retry 5 --retry-delay 5 -s -w "%{http_code}" -X PUT "https://${{ env.DEPLOYMENT_URL }}/api/v2/parseDagFile/${file_token}" \
+          response=$(curl --retry 5 --retry-delay 5 -s -w "%{http_code}" -X PUT "https://${{ env.DEPLOYMENT_URL }}/api/v2/parseDagFile/${file_token}" \
               -H 'Content-Type: application/json' \
               -H 'Cache-Control: no-cache' \
               -H "Authorization: Bearer ${{ env.ASTRO_API_TOKEN }}" \
@@ -180,7 +185,7 @@ jobs:
         run: |
           echo "Triggering DAG: ${{ matrix.dag_id }}"
 
-          response=$(curl --fail --retry 5 --retry-delay 5 -s -w "%{http_code}" -X POST "https://${{ env.DEPLOYMENT_URL }}/api/v2/dags/${{ matrix.dag_id }}/dagRuns" \
+          response=$(curl --retry 5 --retry-delay 5 -s -w "%{http_code}" -X POST "https://${{ env.DEPLOYMENT_URL }}/api/v2/dags/${{ matrix.dag_id }}/dagRuns" \
               -H 'Content-Type: application/json' \
               -H 'Cache-Control: no-cache' \
               -H "Authorization: Bearer ${{ env.ASTRO_API_TOKEN }}" \
@@ -218,7 +223,7 @@ jobs:
           echo "Link to run: https://${{ env.DEPLOYMENT_URL }}/dags/$dag_id/runs/$dag_run_id"
 
           while true; do
-              response=$(curl --fail --retry 5 --retry-delay 5 -s -w "%{http_code}" -X GET "https://${{ env.DEPLOYMENT_URL }}/api/v2/dags/$dag_id/dagRuns/$dag_run_id" \
+              response=$(curl --retry 5 --retry-delay 5 -s -w "%{http_code}" -X GET "https://${{ env.DEPLOYMENT_URL }}/api/v2/dags/$dag_id/dagRuns/$dag_run_id" \
                   -H 'Cache-Control: no-cache' \
                   -H "Authorization: Bearer ${{ env.ASTRO_API_TOKEN }}")
 
