@@ -46,10 +46,10 @@ jobs:
         id: create_geomap_pool
         run: |
           echo "Creating geomap_pool with 20 slots"
-          response=$(curl --retry 5 --retry-delay 5 -s -w "%{http_code}" -X POST "https://${{ env.DEPLOYMENT_URL }}/api/v2/pools" \
+          response=$(curl --retry 5 --retry-delay 5 -s -w "%{http_code}" -X POST "https://${{ env.EPIDATA_ETL_DEVELOPMENT_DEPLOYMENT_URL }}/api/v2/pools" \
               -H 'Content-Type: application/json' \
               -H 'Cache-Control: no-cache' \
-              -H "Authorization: Bearer ${{ env.ASTRO_API_TOKEN }}" \
+              -H "Authorization: Bearer ${{ env.EPIDATA_ETL_DATA_OPS_WORKSPACE_AUTHOR_TOKEN }}" \
               -d '{
                   "name": "geomap_pool",
                   "slots": 20,
