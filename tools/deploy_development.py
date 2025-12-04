@@ -36,13 +36,15 @@ DEPLOYMENT_URL = os.getenv("EPIDATA_ETL_DEVELOPMENT_DEPLOYMENT_URL", "localhost"
 MAX_RUN_TIME_MIN = 25
 PING_INTERVAL_SEC = 10
 PORT = os.getenv("AIRFLOW__API__PORT", "8080")
+if PORT is not None and PORT != "":
+    PORT = ":" + PORT
 SCRIPT_START_TIME = datetime.now(tz=timezone(timedelta(0))).strftime(GLOBAL_CONST.VERBOSE_TIMESTAMP_DATETIME_FORMAT)
 ASTRO_API_TOKEN = os.getenv("EPIDATA_ETL_DATA_OPS_WORKSPACE_AUTHOR_TOKEN", None)
 # switch the context based on the deployment url
 if ASTRO_API_TOKEN is None:
     # if this is local, we need to make our own token
     auth_response = requests.post(
-        f"http://{DEPLOYMENT_URL}:{PORT}/auth/token",
+        f"http://{DEPLOYMENT_URL}{PORT}/auth/token",
         headers={"Content-Type": "application/x-www-form-urlencoded"},
         # these are the default for local deployments
         data={"username": "admin", "password": "admin"},
@@ -147,7 +149,7 @@ def classify_dags(updated_directories: set, run_all: bool, verbose=False):
     if verbose:
         click.echo(f"Running everything? {run_all}")
     dags_response = requests.get(
-        f"{http}://{DEPLOYMENT_URL}:{PORT}/api/v2/dags",
+        f"{http}://{DEPLOYMENT_URL}{PORT}/api/v2/dags",
         headers=DEFAULT_HEADERS,
     )
     dags_response.raise_for_status()
@@ -218,7 +220,7 @@ def _start_single_backfill_run(dag_id):
     run at a time per DAG.
     """
     backfill_response = requests.post(
-        f"{http}://{DEPLOYMENT_URL}:{PORT}/api/v2/backfills",
+        f"{http}://{DEPLOYMENT_URL}{PORT}/api/v2/backfills",
         headers=DEFAULT_HEADERS,
         json={
             "dag_id": dag_id,
@@ -256,7 +258,7 @@ def _start_single_asset_backfill_run(dag_id: str):
     need special backfill handling.
     """
     backfill_response = requests.post(
-        f"{http}://{DEPLOYMENT_URL}:{PORT}/api/v2/dags/{dag_id}/dagRuns",
+        f"{http}://{DEPLOYMENT_URL}{PORT}/api/v2/dags/{dag_id}/dagRuns",
         headers=DEFAULT_HEADERS,
         json={
             "logical_date": datetime.now(tz=timezone(timedelta(0))).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -435,7 +437,7 @@ def get_relevant_run(
         The DAG run information if found, None if no matching run exists
     """
     all_runs = requests.get(
-        f"{http}://{DEPLOYMENT_URL}:{PORT}/api/v2/dags/{dag_id}/dagRuns",
+        f"{http}://{DEPLOYMENT_URL}{PORT}/api/v2/dags/{dag_id}/dagRuns",
         headers=DEFAULT_HEADERS,
     )
     all_runs.raise_for_status()
@@ -464,14 +466,14 @@ def reparse_dag(dag_id: str) -> None:
     # wait for the files to sync to the remote
     time.sleep(FILE_UPLOAD_DELAY_SEC)
     details_response = requests.get(
-        f"{http}://{DEPLOYMENT_URL}:{PORT}/api/v2/dags/{dag_id}/details",
+        f"{http}://{DEPLOYMENT_URL}{PORT}/api/v2/dags/{dag_id}/details",
         headers=DEFAULT_HEADERS,
     )
     details_response.raise_for_status()
     file_token = details_response.json()["file_token"]
 
     reparse_response = requests.put(
-        f"{http}://{DEPLOYMENT_URL}:{PORT}/api/v2/parseDagFile/{file_token}",
+        f"{http}://{DEPLOYMENT_URL}{PORT}/api/v2/parseDagFile/{file_token}",
         headers=DEFAULT_HEADERS | {"Cache-Control": "no-cache"},
     )
     reparse_response.raise_for_status()
