@@ -97,7 +97,7 @@ jobs:
       - name: Determine DAG IDs to trigger
         id: determine_dag_ids
         run: |
-          uv run tools/deploy_development.py get_dag_groups >> $GITHUB_OUTPUT
+          uv run tools/deploy_development.py get-dag-groups >> $GITHUB_OUTPUT
 
   parse-and-wait:
     runs-on: ubuntu-latest
