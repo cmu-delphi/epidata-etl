@@ -170,12 +170,12 @@ def nssp():
 
     owner = "CDCgov"
     repo = "covid19-forecast-hub"
-    path = "auxiliary-data/nssp-raw-data/latest.csv"
+    path = "auxiliary-data/nssp-raw-data/latest.parquet"
     pull_nssp_from_api = HttpToS3Operator(
         task_id=f"pull_{DAG_ID}_from_api",
         http_conn_id="github_raw_content_default",
         endpoint=f"/{owner}/{repo}/refs/heads/main/{path}",
-        response_type="csv",
+        response_type="parquet",
         s3_bucket=AWS_S3_BUCKET,
         s3_key=S3_KEY,
         aws_conn_id="aws_default",
