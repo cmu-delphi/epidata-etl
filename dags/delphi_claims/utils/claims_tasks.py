@@ -114,7 +114,7 @@ def create_long_table(table_postfix, **context):
 
 
 @task
-def censor_ratio_and_insert(geo_level, table_postfix, **context):
+def censor_ratio_and_insert(geo_level, table_postfix, indicator_source, **context):
     """remove the entries which have fewer than CENSOR_THRESHOLD entries."""
     pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
     pg_hook.run_template(
@@ -127,6 +127,7 @@ def censor_ratio_and_insert(geo_level, table_postfix, **context):
             "unknown_signal_start_date": CONST.UNKNOWN_SIGNAL_START_DATE,
             "covid_includes_unknown_end_date": CONST.COVID_INCLUDES_UNKNOWN_END_DATE,
             "geo_level": geo_level,
+            "indicator_source": indicator_source,
         },
         context=context,
     )
@@ -145,7 +146,7 @@ def get_relevant_file_dicts(date_range: tuple[str, str], **context):
     Returns
     -------
     list_of_file_dicts: a dictionary with the entries
-    filenames, date, metadata, chunk, table_pre-exists
+    filenames, date, source, chunk, table_pre-exists
     """
     start_date, end_date = date_range
     ssh_hook = SSHHook(ssh_conn_id=CONST.FTP_CONN_ID)

@@ -5,29 +5,29 @@ WHERE denominator < {{ params.censor_threshold }} OR denominator IS NULL;
 
 -- 2. ratio
 -- add ratio columns for the targets
-ALTER TABLE {{ params.pipeline_id }}.{{ params.source_table }} ADD COLUMN IF NOT EXISTS covid_ratio NUMERIC;
-ALTER TABLE {{ params.pipeline_id }}.{{ params.source_table }} ADD COLUMN IF NOT EXISTS flu_ratio NUMERIC;
-ALTER TABLE {{ params.pipeline_id }}.{{ params.source_table }} ADD COLUMN IF NOT EXISTS ari_lower_nos NUMERIC;
+ALTER TABLE {{ params.pipeline_id }}.{{ params.source_table }} ADD COLUMN IF NOT EXISTS pct_covid NUMERIC;
+ALTER TABLE {{ params.pipeline_id }}.{{ params.source_table }} ADD COLUMN IF NOT EXISTS pct_flu NUMERIC;
+ALTER TABLE {{ params.pipeline_id }}.{{ params.source_table }} ADD COLUMN IF NOT EXISTS pct_ari_other NUMERIC;
 
 ----------------------------- CORE LOGIC -----------------------------
 -- covid is covid_like and the two unknowns during the pandemic
 UPDATE {{ params.pipeline_id }}.{{ params.source_table }}
-SET covid_ratio = (covid_like + flu_like) / denominator
+SET pct_covid = (covid_like + flu_like) / denominator * 100
 WHERE time_value < '{{ params.covid_includes_unknown_end_date }}';
 
 -- after the worst of the pandemic the unknown codes weren't really used for covid, so covid is just covid_like
 UPDATE {{ params.pipeline_id }}.{{ params.source_table }}
-SET covid_ratio = covid_like / denominator
+SET pct_covid = covid_like / denominator * 100
 WHERE time_value >= '{{ params.covid_includes_unknown_end_date }}';
 
 -- unknown (acute lower respiratory infection, unspecified) remains as it was (it just means covid during the covid19 pandemic)
 UPDATE {{ params.pipeline_id }}.{{ params.source_table }}
-SET ari_lower_nos = (mixed + flu_like) / denominator
+SET pct_ari_other = (mixed + flu_like) / denominator * 100
 WHERE time_value >= '{{ params.unknown_signal_start_date }}';
 
 -- flu is flu1
 UPDATE {{ params.pipeline_id }}.{{ params.source_table }}
-SET flu_ratio = flu1 / denominator;
+SET pct_flu = flu1 / denominator * 100;
 ----------------------------- CORE LOGIC -----------------------------
 
 
@@ -36,20 +36,20 @@ SET flu_ratio = flu1 / denominator;
 INSERT INTO {{ params.pipeline_id }}.{{ params.long_table }} (
     signal, geo_type, geo_value, fill_method, time_value, "value"
 )
-SELECT 'covid_ratio' as signal, '{{ params.geo_level }}' as geo_type, geo_value, '{{ params.fill_method }}' as fill_method, time_value, covid_ratio as val
+SELECT 'claims_{{ params.indicator_source }}_pct_claims_covid' as signal, '{{ params.geo_level }}' as geo_type, geo_value, '{{ params.fill_method }}' as fill_method, time_value, pct_covid as val
 FROM {{ params.pipeline_id }}.{{ params.source_table }};
 
 -- inserting flu_like
 INSERT INTO {{ params.pipeline_id }}.{{ params.long_table }} (
     signal, geo_type, geo_value, fill_method, time_value, "value"
 )
-SELECT 'flu_ratio' as signal, '{{ params.geo_level }}' as geo_type, geo_value, '{{ params.fill_method }}' as fill_method, time_value, flu_ratio as val
+SELECT 'claims_{{ params.indicator_source }}_pct_claims_flu' as signal, '{{ params.geo_level }}' as geo_type, geo_value, '{{ params.fill_method }}' as fill_method, time_value, pct_flu as val
 FROM {{ params.pipeline_id }}.{{ params.source_table }};
 
 -- inserting unknown
 INSERT INTO {{ params.pipeline_id }}.{{ params.long_table }} (
     signal, geo_type, geo_value, fill_method, time_value, "value"
 )
-SELECT 'ari_lower_nos' as signal, '{{ params.geo_level }}' as geo_type, geo_value, '{{ params.fill_method }}' as fill_method, time_value, ari_lower_nos as "value"
+SELECT 'claims_{{ params.indicator_source }}_pct_ari_other' as signal, '{{ params.geo_level }}' as geo_type, geo_value, '{{ params.fill_method }}' as fill_method, time_value, pct_ari_other as "value"
 FROM {{ params.pipeline_id }}.{{ params.source_table }}
-WHERE ari_lower_nos IS NOT NULL;
+WHERE pct_ari_other IS NOT NULL;

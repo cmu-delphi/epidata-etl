@@ -90,8 +90,16 @@ def process_county_or_hrr(geo_level, raw_geo_level, table_postfix):
         geo_level=geo_level, table_postfix=normalization
     )
 
+    @task(inlets=[claims_asset])
+    def get_source(triggering_asset_events):
+        return get_asset(triggering_asset_events, claims_asset, "source")
+
+    source = get_source()
+    normalization >> source
     insert_in_long_table = censor_ratio_and_insert.override(task_id=f"{geo_level}_censor_ratio_insert")(
-        geo_level=geo_level, table_postfix=table_postfix
+        geo_level=geo_level,
+        table_postfix=table_postfix,
+        indicator_source=source,
     )
     normalization >> seven_day_sum >> insert_in_long_table
 
@@ -125,8 +133,17 @@ def process_other_geo(geo_level, table_postfix):
         geo_level=geo_level, table_postfix=f"{geo_level}_{table_postfix}"
     )
     geomapped >> geo_7dsum
+
+    @task(inlets=[claims_asset])
+    def get_source(triggering_asset_events):
+        return get_asset(triggering_asset_events, claims_asset, "source")
+
+    source = get_source()
+    geo_7dsum >> source
     insert_in_long_table = censor_ratio_and_insert.override(task_id=f"{geo_level}_censor_ratio_insert")(
-        geo_level=geo_level, table_postfix=table_postfix
+        geo_level=geo_level,
+        table_postfix=table_postfix,
+        indicator_source=source,
     )
     geo_7dsum >> insert_in_long_table
     return {
@@ -149,6 +166,7 @@ def get_acquisition_group(long_table):
         cronicle_conn_id=CONST.CRON_CONN_ID,
         load_table=f"{CONST.PIPELINE_ID}.{long_table}",
         issue_date=ds_nodash,
+        source="health_system_partners",
     )
     return {
         "before": ds_nodash,
@@ -161,7 +179,7 @@ def get_versioning_group(long_table: str, table_postfix: str):
     @task(inlets=[claims_asset])
     def get_source(triggering_asset_events):
         """should be either inpatient or outpatient."""
-        return get_asset(triggering_asset_events, claims_asset, "metadata")
+        return get_asset(triggering_asset_events, claims_asset, "source")
 
     @task(inlets=[claims_asset])
     def get_ingestion_date(triggering_asset_events):
@@ -224,9 +242,9 @@ def get_versioning_group(long_table: str, table_postfix: str):
 
     @task.branch
     def which_versioning_branch(source):
-        if source == "inpatient":
+        if source == "inpatient_adm":
             return "get_versioning_group.inpatient_versioning"
-        elif source == "outpatient":
+        elif source == "outpatient_dv":
             return "get_versioning_group.outpatient_versioning"
         else:
             raise AirflowFailException()

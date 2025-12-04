@@ -8,6 +8,7 @@ from math import ceil
 
 import pendulum
 import structlog
+from airflow.exceptions import AirflowSkipException
 from airflow.providers.http.hooks.http import HttpHook
 from airflow.providers.postgres.hooks.postgres import PostgresHook
 from airflow.providers.ssh.hooks.ssh import SSHHook
@@ -48,7 +49,7 @@ class AcquisitionOperator(BaseOperator):
     None
     """
 
-    template_fields: Sequence[str] = ("load_table", "issue_date")
+    template_fields: Sequence[str] = ("load_table", "issue_date", "source")
 
     def __init__(
         self,
@@ -59,6 +60,7 @@ class AcquisitionOperator(BaseOperator):
         time_type: str = "day",
         issue_date: str | None = None,
         load_table: str | None = None,
+        source: str | None = None,
         **kwargs,
     ):
         self.postgres_conn_id = postgres_conn_id
@@ -71,6 +73,7 @@ class AcquisitionOperator(BaseOperator):
         self.time_type = time_type
         self.issue_date = issue_date
         self.load_table = load_table
+        self.source = source
 
         if "task_id" not in kwargs:
             kwargs["task_id"] = "AcquisitionTask"
@@ -81,6 +84,8 @@ class AcquisitionOperator(BaseOperator):
         super().__init__(*args, **kwargs)
 
     def execute(self, **kwargs):
+        if os.getenv("SKIP_ACQUISITION_TASK") == "True":
+            raise AirflowSkipException("Skipping task due to SKIP_ACQUISITION_TASK==True.")
         ## create CSV files from data produced before this Task, transfer them to an "acquisition" machine, then start an acquisition job via Cronicle
         ##########
         # final full structure should look like this (w/ multiple CSV files) :
@@ -91,7 +96,7 @@ class AcquisitionOperator(BaseOperator):
 
         # get run parameters:
         context = kwargs["context"]
-        source = context["task_instance"].dag_id
+        source = self.source or context["task_instance"].dag_id
         run_id = context["run_id"]
         issue_date = self.issue_date or context["ds_nodash"]
         # generate unique identifier for this run, a string of `nonce_len` hexidecimal chars:

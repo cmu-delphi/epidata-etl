@@ -89,3 +89,10 @@ airflow:
           -----BEGIN PRIVATE KEY-----
           REPLACE_THIS_FILLER_TEXT
           -----END PRIVATE KEY-----
+  pools:
+    # - pool_name: default_pool
+    #   pool_slot: 128
+    #   pool_description: Default pool that's always available
+    - pool_name: geomap_pool
+      pool_slot: 20
+      pool_description: Pool for geomap tasks
