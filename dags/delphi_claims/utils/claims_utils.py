@@ -17,7 +17,7 @@ def parse_claims_ftp_filename(file_obj):
     # examples
     # EDI_AGG_OUTPATIENT_3_06022020_0352CDT.csv.gz
     # EDI_AGG_INPATIENT_20201125_1451CDT.csv.gz
-    # split into metadata, chunk #, and date
+    # split into source, chunk #, and date
     # 1st group: text (anything non-digit)
     # 2nd group: possible chunk # (at most 3 digits)
     # 3rd group: date (8 digits, 4 digits, and a timezone)
@@ -25,7 +25,7 @@ def parse_claims_ftp_filename(file_obj):
     parsed = re.search(r"([^1-9]*)_(\d{0,3})_{0,1}(\d{8}_\d{4}[^.]*).csv.gz$", filename)
     if parsed is None:
         raise ValueError(f"file {filename} is a csv.gz, but doesn't contain a date")
-    metadata, chunk, file_date = parsed.groups()
+    source, chunk, file_date = parsed.groups()
     time_zone = file_date[-3:]
     # pendulum doesn't believe that CDT is a real timezone, so we have to substitute:
     if file_date[-3:] == "CDT":
@@ -46,18 +46,20 @@ def parse_claims_ftp_filename(file_obj):
     else:
         chunk = int(chunk)
 
-    # shorten the metadata if it's one of the two we expect, otherwise keep it
+    # shorten the source if it's one of the two we expect, otherwise keep it
     # the same
-    metadata = metadata.lower()
-    if metadata == "edi_agg_outpatient":
-        metadata = "outpatient"
-    elif metadata == "edi_agg_inpatient":
-        metadata = "inpatient"
+    source = source.lower()
+    if source == "edi_agg_outpatient":
+        source = "outpatient_ov"
+    elif source == "edi_agg_inpatient":
+        source = "inpatient_adm"
+    else:
+        raise ValueError(f"source is an unexpected value of {source}")
 
     return {
         "filenames": [filename],
         "date": file_date,
-        "metadata": metadata,
+        "source": source,
         "chunk": chunk,
-        "table_postfix": f"{metadata}__{file_date.in_tz('UTC').format(TIMESTAMP_TABLENAME_FORMAT).lower()}",
+        "table_postfix": f"{source}__{file_date.in_tz('UTC').format(TIMESTAMP_TABLENAME_FORMAT).lower()}",
     }
