@@ -30,7 +30,9 @@ POKE_INTERVAL_IN_MIN = 60  # todo refactor acquisition to just take the long tab
 match RUNTIME_ENVIRONMENT:
     case "production" | "staging":
         SCHEDULE = "@continuous"
-    case "development" | "local" | _:
+    case "development":
+        SCHEDULE = GLOBAL_CONST.DEVELOPMENT_SCHEDULE_DICT[CONST.PIPELINE_ID]
+    case "local" | _:
         SCHEDULE = GLOBAL_CONST.DEFAULT_LOCAL_SCHEDULE
 
 

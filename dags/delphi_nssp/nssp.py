@@ -58,7 +58,7 @@ DAG_REPORT_CADENCE = "day"
     start_date=datetime(2024, 4, 17),
     render_template_as_native_obj=True,
     catchup=False,
-    tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, "nssp", "asset_consumer"],
+    tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, "nssp", GLOBAL_CONST.TAG_ASSET_CONSUMER],
     dagrun_timeout=timedelta(minutes=240),
     template_searchpath=[
         f"{BASE_SQL_PATH}/nssp",
