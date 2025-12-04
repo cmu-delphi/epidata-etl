@@ -22,14 +22,10 @@ DEPLOYMENT_URL = os.getenv("EPIDATA_ETL_DEVELOPMENT_DEPLOYMENT_URL", "localhost"
 MAX_RUN_TIME_MIN = 25
 PING_INTERVAL_SEC = 10
 PORT = os.getenv("AIRFLOW__API__PORT", "8080")
-ASTRO_API_TOKEN = os.getenv("EPIDATA_ETL_DATA_OPS_WORKSPACE_AUTHOR_TOKEN")
 SCRIPT_START_TIME = datetime.now(tz=timezone(timedelta(0))).strftime(GLOBAL_CONST.VERBOSE_TIMESTAMP_DATETIME_FORMAT)
+ASTRO_API_TOKEN = os.getenv("EPIDATA_ETL_DATA_OPS_WORKSPACE_AUTHOR_TOKEN", None)
 # switch the context based on the deployment url
-if DEPLOYMENT_URL != "localhost":
-    ASTRO_API_TOKEN = os.getenv("EPIDATA_ETL_DATA_OPS_WORKSPACE_AUTHOR_TOKEN")
-    http = "https"
-    FILE_UPLOAD_DELAY_SEC = 60
-else:
+if ASTRO_API_TOKEN is None:
     # if this is local, we need to make our own token
     auth_response = requests.post(
         f"http://{DEPLOYMENT_URL}:{PORT}/auth/token",
@@ -41,6 +37,9 @@ else:
     http = "http"
     # no need to wait for files to upload if we're on localhost
     FILE_UPLOAD_DELAY_SEC = 0
+else:
+    http = "https"
+    FILE_UPLOAD_DELAY_SEC = 60
 DEFAULT_HEADERS = {"Accept": "application/json", "Authorization": f"Bearer {ASTRO_API_TOKEN}"}
 
 
