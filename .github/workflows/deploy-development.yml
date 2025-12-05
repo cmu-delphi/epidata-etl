@@ -71,8 +71,8 @@ jobs:
     runs-on: ubuntu-latest
     needs: deploy
     outputs:
-      dags_to_run_backfill: ${{ steps.determine_dag_ids.outputs.dags_to_run_backfill }}
-      dags_to_run_asset: ${{ steps.determine_dag_ids.outputs.dags_to_run_asset }}
+      dags_to_run_backfill: ${{ steps.determine_dag_ids.outputs.dags_to_run_standard_backfill }}
+      dags_to_run_asset: ${{ steps.determine_dag_ids.outputs.dags_to_run_asset_backfill }}
       dags_to_watch: ${{ steps.determine_dag_ids.outputs.dags_to_watch }}
     steps:
       - name: Checkout code

@@ -95,7 +95,7 @@ def get_updated_directories(source=".") -> set:
     return set([os.path.dirname(filename) for filename in files_changed])
 
 
-def classify_dags(updated_directories: set, run_all: bool, verbose=True):
+def classify_dags(updated_directories: set, run_all: bool, verbose):
     """Determine whether and/or how each DAG needs to run based on changes and tags.
 
     This function implements the core logic for determining which DAGs need to be
@@ -155,7 +155,7 @@ def classify_dags(updated_directories: set, run_all: bool, verbose=True):
     dags_response.raise_for_status()
     dag_list = dags_response.json()["dags"]
     updated_dags = []
-    dags_to_run_backfill_asset = []
+    dags_to_run_asset_backfill = []
     dags_to_run_standard_backfill = []
     dags_to_watch = []
     # go through the dags and see if anything in their folder has updated
@@ -183,7 +183,7 @@ def classify_dags(updated_directories: set, run_all: bool, verbose=True):
             if GLOBAL_CONST.TAG_ASSET_GENERATOR in dag["tag_names"]:
                 if GLOBAL_CONST.TAG_BACKFILL in dag["tag_names"]:
                     # run and watch these; they use a stand-alone dag to do backfill
-                    dags_to_run_backfill_asset.append(dag["dag_id"])
+                    dags_to_run_asset_backfill.append(dag["dag_id"])
                     dags_to_watch.append(dag["dag_id"])
                 else:
                     # we're ignoring the non-backfill assets for now
@@ -198,7 +198,7 @@ def classify_dags(updated_directories: set, run_all: bool, verbose=True):
                 dags_to_watch.append(dag["dag_id"])
     if verbose:
         click.echo(f"dags_to_run_standard_backfill={dags_to_run_standard_backfill}")
-        click.echo(f"dags_to_run_asset_backfill={dags_to_run_backfill_asset}")
+        click.echo(f"dags_to_run_asset_backfill={dags_to_run_asset_backfill}")
         click.echo(f"dags_to_watch={dags_to_watch}")
     if GITHUB_ACTION:
         github_output = os.environ.get("GITHUB_OUTPUT")
@@ -206,10 +206,10 @@ def classify_dags(updated_directories: set, run_all: bool, verbose=True):
             raise ValueError("github_output not defined when `GITHUB_ACTION` is true.")
         with open(github_output, "a") as f:
             f.write(f"dags_to_run_standard_backfill={dags_to_run_standard_backfill}\n")
-            f.write(f"dags_to_run_asset_backfill={dags_to_run_backfill_asset}\n")
+            f.write(f"dags_to_run_asset_backfill={dags_to_run_asset_backfill}\n")
             f.write(f"dags_to_watch={dags_to_watch}\n")
 
-    return dags_to_run_standard_backfill, dags_to_run_backfill_asset, dags_to_watch
+    return dags_to_run_standard_backfill, dags_to_run_asset_backfill, dags_to_watch
 
 
 @cli.command()
@@ -286,7 +286,7 @@ def check_for_previous_run_to_end(
     dag_id: str,
     run_type: Literal["backfill", "manual", "asset_triggered"],
     ran_after: str,
-    verbose: bool = True,
+    verbose: bool = False,
 ) -> None:
     """Check if there's an existing run and error out if found.
 
