@@ -101,14 +101,13 @@ jobs:
       - name: Determine DAG IDs to trigger
         id: determine_dag_ids
         run: |
-          uv run tools/deploy_development.py get-dag-groups >> log.txt
-          cat log.txt
+          uv run tools/deploy_development.py get-dag-groups
           echo $GITHUB_OUTPUT
 
   parse-and-wait:
     runs-on: ubuntu-latest
     needs: [set-start-timestamp, get-dags-run-and-watch]
-    if: ${{ needs.get-dags-run-and-watch.outputs.dags_to_watch != '[]' }}
+    if: ${{ needs.get-dags-run-and-watch.outputs.dags_to_watch != '' }}
     strategy:
       fail-fast: true
       matrix:
@@ -138,14 +137,13 @@ jobs:
       - name: Setup DAG ${{ matrix.dag_id }}
         id: setup_dag
         run: |
-          uv run tools/deploy_development.py setup-dag ${{ matrix.dag_id }} --ran-after ${{ needs.set-start-timestamp.outputs.start_timestamp }} --verbose >> log.txt
-          cat log.txt
+          uv run tools/deploy_development.py setup-dag ${{ matrix.dag_id }} --ran-after ${{ needs.set-start-timestamp.outputs.start_timestamp }} --verbose
           echo $GITHUB_OUTPUT
 
   run-backfill-dags:
     runs-on: ubuntu-latest
     needs: [parse-and-wait, get-dags-run-and-watch]
-    if: ${{ needs.get-dags-run-and-watch.outputs.dags_to_run_standard_backfill != '[]' }}
+    if: ${{ needs.get-dags-run-and-watch.outputs.dags_to_run_standard_backfill != '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -175,14 +173,13 @@ jobs:
       - name: Trigger DAG run for ${{ matrix.dag_id }}
         id: trigger_dag
         run: |
-          uv run tools/deploy_development.py start-single-backfill-run ${{ matrix.dag_id }} >> log.txt
-          cat log.txt
+          uv run tools/deploy_development.py start-single-backfill-run ${{ matrix.dag_id }}
           echo $GITHUB_OUTPUT
 
   run-asset-dags:
     runs-on: ubuntu-latest
     needs: [parse-and-wait, get-dags-run-and-watch]
-    if: ${{ needs.get-dags-run-and-watch.outputs.dags_to_run_asset_backfill != '[]' }}
+    if: ${{ needs.get-dags-run-and-watch.outputs.dags_to_run_asset_backfill != '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -212,8 +209,7 @@ jobs:
       - name: Trigger DAG run for ${{ matrix.dag_id }}
         id: trigger_dag
         run: |
-          uv run tools/deploy_development.py start-single-asset-run ${{ matrix.dag_id }} >> log.txt
-          cat log.txt
+          uv run tools/deploy_development.py start-single-asset-run ${{ matrix.dag_id }}
           echo $GITHUB_OUTPUT
 
   watch-all-dags:
@@ -225,7 +221,7 @@ jobs:
         run-asset-dags,
         run-backfill-dags,
       ]
-    if: ${{ needs.get-dags-run-and-watch.outputs.dags_to_watch != '[]' }}
+    if: ${{ needs.get-dags-run-and-watch.outputs.dags_to_watch != '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -255,8 +251,7 @@ jobs:
       - name: Trigger DAG run for ${{ matrix.dag_id }}
         id: trigger_dag
         run: |
-          uv run tools/deploy_development.py watch-run ${{ matrix.dag_id }} --ran-after ${{ needs.set-start-timestamp.outputs.start_timestamp }} >> log.txt
-          cat log.txt
+          uv run tools/deploy_development.py watch-run ${{ matrix.dag_id }} --ran-after ${{ needs.set-start-timestamp.outputs.start_timestamp }}
           echo $GITHUB_OUTPUT
 
   cleanup:
