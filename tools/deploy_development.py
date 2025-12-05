@@ -9,7 +9,6 @@ Commands:
   check-for-previous-run-to-end  Check if there's an existing run and...
   get-dag-groups                 Classify indicator DAGs by execution...
   local-run                      Replicate the full CI deployment...
-  setup-dag                      Prepare a DAG for execution by parsing...
   start-single-asset-run         Create a backfill asset for a single DAG.
   start-single-backfill-run      Start a backfill run for a single DAG.
   watch-run                      Monitor a DAG run until completion or...
@@ -158,6 +157,8 @@ def classify_dags(updated_directories: set, run_all: bool, verbose):
     dags_to_run_asset_backfill = []
     dags_to_run_standard_backfill = []
     dags_to_watch = []
+    # wait so the new files are actually present
+    time.sleep(FILE_UPLOAD_DELAY_SEC)
     # go through the dags and see if anything in their folder has updated
     for dag in dag_list:
         if verbose:
@@ -487,7 +488,6 @@ def reparse_dag(dag_id: str) -> None:
     synchronization to complete before attempting the reparse operation.
     """
     # wait for the files to sync to the remote
-    time.sleep(FILE_UPLOAD_DELAY_SEC)
     details_response = requests.get(
         f"{http}://{DEPLOYMENT_URL}{PORT}/api/v2/dags/{dag_id}/details",
         headers=DEFAULT_HEADERS,
@@ -548,48 +548,6 @@ def _get_dag_groups(run_all: bool, verbose: bool):
 
 
 @cli.command()
-@click.argument("dag_id")
-@click.option(
-    "--ran-after",
-    default=SCRIPT_START_TIME,
-    help="A datetime with the format YYYY-MM-DDTHH:MM:SS, giving the time after which jobs should be considered running, and we should wait for them to finish.",
-)
-@click.option("--verbose", is_flag=True, help="print messages")
-def setup_dag(dag_id: str, ran_after: str, verbose: bool) -> None:
-    """Prepare a DAG for execution by parsing and checking for conflicts.
-
-    CLI command that ensures a DAG is ready for execution by reparsing it
-    and checking for any existing runs that might conflict with the new
-    execution.
-
-    Parameters
-    ----------
-    dag_id : str
-        The ID of the DAG to set up
-    ran_after : str
-        Timestamp for checking existing runs, defaults to script start time
-    verbose : bool
-        Enable verbose output
-
-    Raises
-    ------
-    ValueError
-        If there's an existing run that would conflict
-    """
-    _setup_dag(dag_id, ran_after, verbose)
-
-
-def _setup_dag(dag_id: str, ran_after: str, verbose: bool) -> None:
-    """Prepare a DAG for execution by parsing and checking for running conflicts."""
-    if verbose:
-        click.echo(f"reparsing {dag_id}")
-    # reparse to make sure the latest code is actually being used
-    reparse_dag(dag_id)
-    # make sure there isn't anything actively running so we're not colliding with other runs
-    _check_for_previous_run_to_end(dag_id, ran_after, verbose=verbose)
-
-
-@cli.command()
 @click.option("--all", "run_all", is_flag=True, help="run all indicators, regardless of whether they have updated")
 @click.option("--verbose", is_flag=True, help="print messages")
 def local_run(run_all: bool, verbose: bool) -> None:
@@ -633,7 +591,7 @@ def local_run(run_all: bool, verbose: bool) -> None:
     # 3. reparse to make sure the latest code is actually being used
     # all of them need to be reparsed
     for dag_id in dags_to_watch:
-        _setup_dag(dag_id, ran_after=ran_after, verbose=verbose)
+        _check_for_previous_run_to_end(dag_id, ran_after=ran_after, verbose=verbose)
 
     # 4. actually start them running
     # 4a. pipelines not using assets use a standard backfill run
