@@ -314,7 +314,7 @@ def check_for_previous_run_to_end(
 @click.argument("dag_id")
 @click.option(
     "--ran-after",
-    "run_time",
+    "ran_after",
     help="A datetime with the format YYYY-MM-DDTHH:MM:SS, giving the time after which jobs should be considered running, and we should wait for them to finish.",
 )
 @click.option("--verbose", is_flag=True, help="print messages")
