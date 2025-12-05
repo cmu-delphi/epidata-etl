@@ -319,13 +319,15 @@ def check_for_previous_run_to_end(
     "run_time",
     help="A datetime with the format YYYY-MM-DDTHH:MM:SS, giving the time after which jobs should be considered running, and we should wait for them to finish.",
 )
+@click.option("--verbose", is_flag=True, help="print messages")
 @click.argument("run_type")
 def watch_run(
     dag_id,
     ran_after: str,
-    run_type: Literal["asset_triggered", "rest_api", "backfill", "manual"],
+    run_type: Literal["asset_triggered", "backfill", "manual"],
     max_wait_time_min: int = MAX_RUN_TIME_MIN,
     ping_interval_sec: int = PING_INTERVAL_SEC,
+    verbose: bool = False,
 ) -> bool:
     """Monitor a DAG run until completion or timeout.
 
@@ -355,7 +357,7 @@ def watch_run(
     SystemExit
         If running in GitHub Actions and the DAG fails or times out
     """
-    return _watch_run(dag_id, ran_after, run_type, max_wait_time_min, ping_interval_sec)
+    return _watch_run(dag_id, ran_after, run_type, max_wait_time_min, ping_interval_sec, verbose)
 
 
 def _watch_run(
