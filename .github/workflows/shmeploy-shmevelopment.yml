@@ -102,8 +102,11 @@ jobs:
         run-asset-backfill-dags,
         run-standard-backfill-dags,
       ]
-    if: always()
-
+    if: |
+      always() &&
+      needs.get-dags-run-and-watch.outputs.dags_to_watch != '[]' &&
+      (needs.run-asset-backfill-dags.result == 'skipped' || needs.run-asset-backfill-dags.result == 'success') &&
+      (needs.run-standard-backfill-dags.result == 'skipped' || needs.run-standard-backfill-dags.result == 'success')
     strategy:
       fail-fast: false
       matrix:
@@ -112,8 +115,9 @@ jobs:
       - name: Watch DAG run for ${{ matrix.dag_id }}
         id: watch_dag
         run: |
+          echo "foo"
           echo "watching ${{ matrix.dag_id }} --ran-after ${{ needs.set-start-timestamp.outputs.start_timestamp }}"
-          echo "${{ needs.get-dags-run-and-watch.outputs.dags_to_watch }}      (${{ needs.run-asset-backfill-dags.result }} ${{ needs.run-asset-backfill-dags.result }}      (${{ needs.run-standard-backfill-dags.result }} needs.run-standard-backfill-dags.result == 'success')"
+          echo "${{ needs.get-dags-run-and-watch.outputs.dags_to_watch }}      (${{ needs.run-asset-backfill-dags.result }} ${{ needs.run-asset-backfill-dags.result }}      (${{ needs.run-standard-backfill-dags.result }} ${{ needs.run-standard-backfill-dags.result }} == 'success')"
 
   cleanup:
     runs-on: ubuntu-latest
