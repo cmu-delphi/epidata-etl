@@ -6,12 +6,13 @@ Options:
   --help  Show this message and exit.
 
 Commands:
-  get-dag-groups             Classify indicator DAGs by execution...
-  local-run                  Replicate the full CI deployment behavior...
-  setup-dag                  Prepare a DAG for execution by parsing and...
-  start-single-asset-run     Create a backfill asset for a single DAG.
-  start-single-backfill-run  Start a backfill run for a single DAG.
-  watch-run                  Monitor a DAG run until completion or timeout.
+  check-for-previous-run-to-end  Check if there's an existing run and...
+  get-dag-groups                 Classify indicator DAGs by execution...
+  local-run                      Replicate the full CI deployment...
+  setup-dag                      Prepare a DAG for execution by parsing...
+  start-single-asset-run         Create a backfill asset for a single DAG.
+  start-single-backfill-run      Start a backfill run for a single DAG.
+  watch-run                      Monitor a DAG run until completion or...
 """
 
 # /usr/bin/env python3
@@ -159,6 +160,9 @@ def classify_dags(updated_directories: set, run_all: bool, verbose):
     dags_to_watch = []
     # go through the dags and see if anything in their folder has updated
     for dag in dag_list:
+        if verbose:
+            click.echo(f"reparsing {dag['dag_id']}")
+        reparse_dag(dag["dag_id"])
         # dag["tags"] is a list of dictionaries with dag names in it as well, for
         # whatever reason; drop those and just get a list of the tags
         dag["tag_names"] = [dag_tag["name"] for dag_tag in dag["tags"]]
@@ -281,7 +285,28 @@ def _start_single_asset_backfill_run(dag_id: str):
     return backfill_setup
 
 
+@cli.command()
+@click.argument("dag_id")
+@click.option(
+    "--ran-after",
+    default=SCRIPT_START_TIME,
+    help="A datetime with the format YYYY-MM-DDTHH:MM:SS, giving the time after which jobs should be considered running, and we should wait for them to finish.",
+)
 def check_for_previous_run_to_end(
+    dag_id: str,
+    ran_after: str,
+    verbose: bool = False,
+) -> None:
+    """Check if there's an existing run and error out if found.
+
+    Prevents concurrent execution of the same DAG type by checking if there's
+    already a running instance of the specified DAG run type. This ensures
+    that we don't have conflicting runs that could interfere with each other.
+    """
+    _check_for_previous_run_to_end(dag_id, ran_after, verbose)
+
+
+def _check_for_previous_run_to_end(
     dag_id: str,
     ran_after: str,
     verbose: bool = False,
@@ -561,7 +586,7 @@ def _setup_dag(dag_id: str, ran_after: str, verbose: bool) -> None:
     # reparse to make sure the latest code is actually being used
     reparse_dag(dag_id)
     # make sure there isn't anything actively running so we're not colliding with other runs
-    check_for_previous_run_to_end(dag_id, ran_after, verbose=verbose)
+    _check_for_previous_run_to_end(dag_id, ran_after, verbose=verbose)
 
 
 @cli.command()
