@@ -101,7 +101,8 @@ jobs:
       - name: Determine DAG IDs to trigger
         id: determine_dag_ids
         run: |
-          uv run tools/deploy_development.py get-dag-groups
+          uv run tools/deploy_development.py get-dag-groups >> log.txt
+          cat log.txt
           echo $GITHUB_OUTPUT
 
   parse-and-wait:
@@ -137,7 +138,8 @@ jobs:
       - name: Setup DAG ${{ matrix.dag_id }}
         id: setup_dag
         run: |
-          uv run tools/deploy_development.py setup-dag ${{ matrix.dag_id }} --ran-after ${{ needs.set-start-timestamp.outputs.start_timestamp }} --verbose
+          uv run tools/deploy_development.py setup-dag ${{ matrix.dag_id }} --ran-after ${{ needs.set-start-timestamp.outputs.start_timestamp }} --verbose >> log.txt
+          cat log.txt
           echo $GITHUB_OUTPUT
 
   run-backfill-dags:
@@ -173,7 +175,8 @@ jobs:
       - name: Trigger DAG run for ${{ matrix.dag_id }}
         id: trigger_dag
         run: |
-          uv run tools/deploy_development.py start-single-backfill-run ${{ matrix.dag_id }}
+          uv run tools/deploy_development.py start-single-backfill-run ${{ matrix.dag_id }} >> log.txt
+          cat log.txt
           echo $GITHUB_OUTPUT
 
   run-asset-dags:
@@ -209,7 +212,8 @@ jobs:
       - name: Trigger DAG run for ${{ matrix.dag_id }}
         id: trigger_dag
         run: |
-          uv run tools/deploy_development.py start-single-asset-run ${{ matrix.dag_id }}
+          uv run tools/deploy_development.py start-single-asset-run ${{ matrix.dag_id }} >> log.txt
+          cat log.txt
           echo $GITHUB_OUTPUT
 
   watch-all-dags:
@@ -251,7 +255,8 @@ jobs:
       - name: Trigger DAG run for ${{ matrix.dag_id }}
         id: trigger_dag
         run: |
-          uv run tools/deploy_development.py watch-run ${{ matrix.dag_id }} --ran-after ${{ needs.set-start-timestamp.outputs.start_timestamp }}
+          uv run tools/deploy_development.py watch-run ${{ matrix.dag_id }} --ran-after ${{ needs.set-start-timestamp.outputs.start_timestamp }} >> log.txt
+          cat log.txt
           echo $GITHUB_OUTPUT
 
   cleanup:
