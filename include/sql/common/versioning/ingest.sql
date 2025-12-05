@@ -156,9 +156,16 @@ CREATE TEMPORARY TABLE enriched_raw_table AS (
             {% endfor -%}
             TRUE
     WHERE
-        pv.{{ params.value_column }} IS DISTINCT FROM r.{{ params.value_column }}
-        -- TODO: Use this instead?
-        -- (pv.{{ params.value_column }} IS NULL OR r.{{ params.value_column }} IS NULL OR ABS(pv.{{ params.value_column }} - r.{{ params.value_column}}) > {{ params.value_tolerance }})
+        -- This is a simple comparison to see if the value has changed. It's
+        -- useful for debugging, however, since many of these values are
+        -- floating points, we want to be careful about precision issues, so
+        -- long-term a tolerance comparison is better.
+        -- pv.{{ params.value_column }} IS DISTINCT FROM r.{{ params.value_column }}
+
+        -- This is the tolerance comparison.
+        pv.{{ params.value_column }} IS NULL OR
+        r.{{ params.value_column }} IS NULL OR
+        ABS(pv.{{ params.value_column }} - r.{{ params.value_column}}) > {{ params.value_tolerance }}
     ORDER BY
         {% for key in params.primary_keys -%}
             r.{{ key }},
