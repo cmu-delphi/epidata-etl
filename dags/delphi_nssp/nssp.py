@@ -67,6 +67,7 @@ DAG_REPORT_CADENCE = "day"
         f"{BASE_SQL_PATH}/common/geomap",
     ],
     params={**GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS},
+    max_active_runs=1000,
 )
 def nssp():
     nssp_asset = Asset(CONST.ASSET_NAME)

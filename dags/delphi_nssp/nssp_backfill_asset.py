@@ -1,4 +1,4 @@
-"Each run represents a backfill of the nssp files in the S3 bucket."
+"""A DAG to queue Asset Events for NSSP files in the S3 bucket."""
 
 import logging
 import os
@@ -31,7 +31,11 @@ AWS_CONN_ID = "aws_default"
             type="boolean",
             description="True if we should add every file associated with each logical date. If False then only load the latest file.",
         ),
-        "patching": Param(True, type="boolean"),
+        "patching": Param(
+            False,
+            type="boolean",
+            description="Whether this backfill is for patching or not. Currently just a metadata flag with no other consequences.",
+        ),
     },
 )
 def nssp_backfill_dag():
@@ -83,11 +87,17 @@ def nssp_backfill_dag():
 
     # Throttle concurrency to avoid creating too many Asset Events at once and
     # running into https://github.com/apache/airflow/issues/54659
-    @task(outlets=[Asset(ASSET)], map_index_template="{{ file_dict['filename'] }}", max_active_tis_per_dag=1)
+    @task(
+        outlets=[Asset(ASSET)],
+        map_index_template="{{ file_dict['filename'] }}",
+        max_active_tis_per_dag=1,
+    )
     def create_asset_events(file_dict):
         import time
 
+        # Wait to mitigate downstream DAG overwhelm
         time.sleep(1)
+
         yield Metadata(Asset(ASSET), file_dict)
 
     create_asset_events.expand(file_dict=get_files_list())
