@@ -95,7 +95,7 @@ def get_updated_directories(source=".") -> set:
     return set([os.path.dirname(filename) for filename in files_changed])
 
 
-def classify_dags(updated_directories: set, run_all: bool, verbose=False):
+def classify_dags(updated_directories: set, run_all: bool, verbose=True):
     """Determine whether and/or how each DAG needs to run based on changes and tags.
 
     This function implements the core logic for determining which DAGs need to be
@@ -196,10 +196,18 @@ def classify_dags(updated_directories: set, run_all: bool, verbose=False):
                 # backfill procedures
                 dags_to_run_standard_backfill.append(dag["dag_id"])
                 dags_to_watch.append(dag["dag_id"])
-    if GITHUB_ACTION or verbose:
+    if verbose:
         click.echo(f"dags_to_run_standard_backfill={dags_to_run_standard_backfill}")
         click.echo(f"dags_to_run_asset_backfill={dags_to_run_backfill_asset}")
         click.echo(f"dags_to_watch={dags_to_watch}")
+    if GITHUB_ACTION:
+        github_output = os.environ.get("GITHUB_OUTPUT")
+        if not github_output:
+            raise ValueError("github_output not defined when `GITHUB_ACTION` is true.")
+        with open(github_output, "a") as f:
+            f.write(f"dags_to_run_standard_backfill={dags_to_run_standard_backfill}\n")
+            f.write(f"dags_to_run_asset_backfill={dags_to_run_backfill_asset}\n")
+            f.write(f"dags_to_watch={dags_to_watch}\n")
 
     return dags_to_run_standard_backfill, dags_to_run_backfill_asset, dags_to_watch
 
@@ -278,7 +286,7 @@ def check_for_previous_run_to_end(
     dag_id: str,
     run_type: Literal["backfill", "manual", "asset_triggered"],
     ran_after: str,
-    verbose: bool = False,
+    verbose: bool = True,
 ) -> None:
     """Check if there's an existing run and error out if found.
 
