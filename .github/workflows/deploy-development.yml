@@ -137,7 +137,7 @@ jobs:
       - name: Setup DAG ${{ matrix.dag_id }}
         id: check_for_running_dags
         run: |
-          uv run tools/deploy_development.py check-for-previous-run-to-end ${{ matrix.dag_id }} --ran-after ${{ needs.set-start-timestamp.outputs.start_timestamp }} --verbose
+          uv run tools/deploy_development.py check-for-previous-run-to-end ${{ matrix.dag_id }} --ran-after ${{ needs.set-start-timestamp.outputs.start_timestamp }}
           echo $GITHUB_OUTPUT
 
   run-standard-backfill-dags:
