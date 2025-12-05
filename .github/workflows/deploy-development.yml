@@ -4,6 +4,9 @@ name: Deploy development to epidata-etl-development
 on:
   push:
     branches: ["development"]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: ["development"]
 
 concurrency:
   group: deploy-development
@@ -219,6 +222,7 @@ jobs:
         run-standard-backfill-dags,
       ]
     if: |
+      always() &&
       needs.get-dags-run-and-watch.outputs.dags_to_watch != '[]' &&
       (needs.run-asset-backfill-dags.result == 'skipped' || needs.run-asset-backfill-dags.result == 'success') &&
       (needs.run-standard-backfill-dags.result == 'skipped' || needs.run-standard-backfill-dags.result == 'success')
