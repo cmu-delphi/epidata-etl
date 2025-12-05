@@ -20,7 +20,6 @@ import re
 import sys
 import time
 from datetime import datetime, timedelta, timezone
-from typing import Literal
 
 import click
 import dags.common.utils.constants as GLOBAL_CONST
@@ -284,7 +283,6 @@ def _start_single_asset_backfill_run(dag_id: str):
 
 def check_for_previous_run_to_end(
     dag_id: str,
-    run_type: Literal["backfill", "manual", "asset_triggered"],
     ran_after: str,
     verbose: bool = False,
 ) -> None:
@@ -303,7 +301,7 @@ def check_for_previous_run_to_end(
     This is a safety mechanism to prevent race conditions and ensure that
     only one deployment operation runs at a time for each DAG.
     """
-    existing_run = get_relevant_run(dag_id, run_type, ran_after)
+    existing_run = get_relevant_run(dag_id, ran_after)
     if existing_run is None:
         if verbose:
             click.echo("no previous job")
@@ -320,11 +318,9 @@ def check_for_previous_run_to_end(
     help="A datetime with the format YYYY-MM-DDTHH:MM:SS, giving the time after which jobs should be considered running, and we should wait for them to finish.",
 )
 @click.option("--verbose", is_flag=True, help="print messages")
-@click.argument("run_type")
 def watch_run(
     dag_id,
     ran_after: str,
-    run_type: Literal["asset_triggered", "backfill", "manual"],
     max_wait_time_min: int = MAX_RUN_TIME_MIN,
     ping_interval_sec: int = PING_INTERVAL_SEC,
     verbose: bool = False,
@@ -340,8 +336,6 @@ def watch_run(
         The ID of the DAG to watch
     ran_after : str
         Timestamp string - only consider runs that started after this time
-    run_type : Literal["asset_triggered", "rest_api", "backfill", "manual"]
-        The type of run to monitor
     max_wait_time_min : int, optional
         Maximum time to wait in minutes, by default MAX_RUN_TIME_MIN
     ping_interval_sec : int, optional
@@ -357,13 +351,12 @@ def watch_run(
     SystemExit
         If running in GitHub Actions and the DAG fails or times out
     """
-    return _watch_run(dag_id, ran_after, run_type, max_wait_time_min, ping_interval_sec, verbose)
+    return _watch_run(dag_id, ran_after, max_wait_time_min, ping_interval_sec, verbose)
 
 
 def _watch_run(
     dag_id,
     ran_after: str,
-    run_type: Literal["asset_triggered", "backfill", "manual"],
     max_wait_time_min: int = MAX_RUN_TIME_MIN,
     ping_interval_sec: int = PING_INTERVAL_SEC,
     verbose: bool = False,
@@ -379,8 +372,6 @@ def _watch_run(
         The ID of the DAG to watch
     ran_after : str
         Timestamp string - only consider runs that started after this time
-    run_type : Literal["asset_triggered", "backfill", "manual"]
-        The type of run to monitor
     max_wait_time_min : int, optional
         Maximum time to wait in minutes, by default MAX_RUN_TIME_MIN
     ping_interval_sec : int, optional
@@ -395,7 +386,7 @@ def _watch_run(
     """
     sec_elapsed = 0
     while sec_elapsed < max_wait_time_min * 60:
-        rel_run = get_relevant_run(dag_id, run_type, ran_after)
+        rel_run = get_relevant_run(dag_id, ran_after)
         if rel_run is not None:
             state = rel_run["state"]
         else:
@@ -420,7 +411,6 @@ def _watch_run(
 
 def get_relevant_run(
     dag_id: str,
-    run_type: Literal["asset_triggered", "backfill", "manual"],
     ran_after: str,
 ) -> dict | None:
     """Get the most recent run of a specific type for a DAG.
@@ -436,8 +426,6 @@ def get_relevant_run(
     ----------
     dag_id : str
         The ID of the DAG to query
-    run_type : Literal["asset_triggered", "backfill", "manual"]
-        The type of run to look for
     ran_after : str
         Timestamp string - only consider runs that started after this time
 
@@ -458,7 +446,7 @@ def get_relevant_run(
         queued_at = to_datetime(given_run["queued_at"][:-8])
         # we assume that only one run is relevant
 
-        if queued_at >= ran_after_dt and given_run["run_type"] == run_type:
+        if queued_at >= ran_after_dt:
             return given_run
     # it may have simply not started yet, in which case return a None
     return None
@@ -636,14 +624,7 @@ def local_run(run_all: bool, verbose: bool) -> None:
     # 5. wait for the dags to finish, and make sure they've all succeeded
     for dag_id in dags_to_watch:
         click.echo(f"watching {dag_id} for completion")
-        if dag_id in dags_to_run_standard_backfill:
-            run_type = "backfill"
-        elif dag_id in dags_to_run_asset_backfill:
-            run_type = "manual"
-        else:
-            # runs triggered indirectly via assets
-            run_type = "asset_triggered"
-        assert _watch_run(dag_id, ran_after, run_type, verbose=verbose)
+        assert _watch_run(dag_id, ran_after, verbose=verbose)
 
 
 if __name__ == "__main__":
