@@ -135,7 +135,7 @@ jobs:
       - name: Setup DAG ${{ matrix.dag_id }}
         id: setup_dag
         run: |
-          uv run tools/deploy_development.py setup-dag --ran-after ${{ needs.set-start-timestamp.outputs.start_timestamp }} --verbose
+          uv run tools/deploy_development.py setup-dag ${{ matrix.dag_id }} --ran-after ${{ needs.set-start-timestamp.outputs.start_timestamp }} --verbose
 
   run-backfill-dags:
     runs-on: ubuntu-latest
