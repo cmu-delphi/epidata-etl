@@ -3,10 +3,7 @@ name: Deploy development to epidata-etl-development
 # see a run of this for an example of the inter-job dependency graph.
 on:
   push:
-    branches: ["main", "staging", "development"]
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    branches: ["main", "staging", "development"]
+    branches: ["development"]
 
 concurrency:
   group: deploy-development
