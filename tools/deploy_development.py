@@ -561,7 +561,7 @@ def _setup_dag(dag_id: str, ran_after: str, verbose: bool) -> None:
     # reparse to make sure the latest code is actually being used
     reparse_dag(dag_id)
     # make sure there isn't anything actively running so we're not colliding with other runs
-    check_for_previous_run_to_end(dag_id, "backfill", ran_after, verbose=verbose)
+    check_for_previous_run_to_end(dag_id, ran_after, verbose=verbose)
 
 
 @cli.command()
@@ -608,7 +608,7 @@ def local_run(run_all: bool, verbose: bool) -> None:
     # 3. reparse to make sure the latest code is actually being used
     # all of them need to be reparsed
     for dag_id in dags_to_watch:
-        _setup_dag(dag_id, ran_after, verbose)
+        _setup_dag(dag_id, ran_after=ran_after, verbose=verbose)
 
     # 4. actually start them running
     # 4a. pipelines not using assets use a standard backfill run
