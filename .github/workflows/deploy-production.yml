@@ -24,7 +24,7 @@ jobs:
         id: create_geomap_pool
         run: |
           echo "Creating geomap_pool with 20 slots"
-          response=$(curl --fail --retry 5 --retry-delay 5 -s -w "%{http_code}" -X POST "https://${{ env.DEPLOYMENT_URL }}/api/v2/pools" \
+          response=$(curl --retry 5 --retry-delay 5 -s -w "%{http_code}" -X POST "https://${{ env.DEPLOYMENT_URL }}/api/v2/pools" \
               -H 'Content-Type: application/json' \
               -H 'Cache-Control: no-cache' \
               -H "Authorization: Bearer ${{ env.ASTRO_API_TOKEN }}" \
@@ -35,8 +35,13 @@ jobs:
                   }')
 
           http_code="${response: -3}"
-          if [[ "$http_code" -ne 201 ]]; then
+          if [[ "$http_code" -ne 201 && "$http_code" -ne 409 ]]; then
               echo "ERROR: Failed to create geomap_pool. HTTP code: $http_code"
               echo "$response"
               exit 1
+          fi
+
+          if [[ "$http_code" -eq 409 ]]; then
+              echo "Pool already exists - continuing"
+              echo "$response"
           fi
