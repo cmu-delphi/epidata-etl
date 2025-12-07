@@ -244,10 +244,10 @@ def get_versioning_group(long_table: str, table_postfix: str):
     def which_versioning_branch(source):
         if source == "inpatient_adm":
             return "get_versioning_group.inpatient_versioning"
-        elif source == "outpatient_dv":
+        elif source == "outpatient_ov":
             return "get_versioning_group.outpatient_versioning"
         else:
-            raise AirflowFailException()
+            raise AirflowFailException(f"Unknown source: '{source}'. Expected 'inpatient_adm' or 'outpatient_dv'")
 
     branch = which_versioning_branch(source)
     branch >> versioning_group_in["before"]
