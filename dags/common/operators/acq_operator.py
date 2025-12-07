@@ -248,7 +248,7 @@ class AcquisitionOperator(BaseOperator):
         # TODO: maybe .tgz the dir first?  will have to decompress later. SSHHook uses compression by default: https://github.com/apache/airflow/blob/providers-ssh/4.1.3/providers/ssh/src/airflow/providers/ssh/hooks/ssh.py#L141
         ssh_hook = SSHHook(ssh_conn_id=self.ssh_conn_id)
         paramiko_client = ssh_hook.get_conn()
-        scp_client = SCPClient(paramiko_client.get_transport())
+        scp_client = SCPClient(paramiko_client.get_transport(), socket_timeout=300)
         ssh_extra = ssh_hook.get_connection(ssh_hook.ssh_conn_id).extra_dejson
         if ssh_extra and "acq_dir_prefix" in ssh_extra and ssh_extra["acq_dir_prefix"]:
             pfx = ssh_extra["acq_dir_prefix"]
