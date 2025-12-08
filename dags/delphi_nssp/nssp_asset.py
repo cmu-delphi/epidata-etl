@@ -111,11 +111,7 @@ def nssp_asset():
             s3file = S3FileMetadata.from_s3_filename(filename)
             yield Metadata(
                 nssp_asset,
-                {
-                    "filename": filename,
-                    "ds_nodash": s3file.source_date,
-                    "ts": s3file.delphi_ts,
-                },
+                s3file.__dict__,
             )
         else:
             latest_file = get_s3_latest_file_metadata(CONST.AWS_CONN_ID, CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID, None)
@@ -124,11 +120,7 @@ def nssp_asset():
 
             yield Metadata(
                 nssp_asset,
-                {
-                    "filename": latest_file.filename,
-                    "ds_nodash": latest_file.source_date,
-                    "ts": latest_file.delphi_ts,
-                },
+                s3file.__dict__,
             )
 
     run_type = branch_on_run_type()
