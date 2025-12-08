@@ -79,19 +79,19 @@ def nssp():
 
     # TODO may want a task checking if this file has already been inserted
     @task(inlets=[nssp_asset])
-    def get_ds_nodash(triggering_asset_events):
+    def get_source_date(triggering_asset_events):
         """Get the logical date, either from local context, or from the asset."""
-        return get_asset(triggering_asset_events, nssp_asset, "ds_nodash")
+        return get_asset(triggering_asset_events, nssp_asset, "source_date")
 
     @task(inlets=[nssp_asset])
-    def get_ts(triggering_asset_events):
+    def get_delphi_ts(triggering_asset_events):
         """Get the logical date, either from local context, or from the asset."""
-        return get_asset(triggering_asset_events, nssp_asset, "ts")
+        return get_asset(triggering_asset_events, nssp_asset, "delphi_ts")
 
     filename = get_filename()
-    ts = get_ts()
+    delphi_ts = get_delphi_ts()
 
-    ds_nodash_str = get_ds_nodash()
+    source_date_str = get_source_date()
 
     create_nssp_table = SQLExecuteQueryDoubleOperator(
         task_id="create_pull_table",
@@ -99,7 +99,7 @@ def nssp():
         sql="create_and_overwrite_tables.sql",
         inlets=[nssp_asset],
         params={
-            "table_name": f"{SOURCE_TABLE_PREFIX}_{ds_nodash_str}",
+            "table_name": f"{SOURCE_TABLE_PREFIX}_{source_date_str}",
             "columns": CONST.ALL_SOCRATA_COLUMNS,
             "runtime_environment": RUNTIME_ENVIRONMENT,
             "source": CONST.PIPELINE_ID,
@@ -112,7 +112,7 @@ def nssp():
         sql="create_and_overwrite_tables.sql",
         params={
             "source": CONST.PIPELINE_ID,
-            "table_name": f"{LONG_TABLE_PREFIX}_{ds_nodash_str}",
+            "table_name": f"{LONG_TABLE_PREFIX}_{source_date_str}",
             "columns": {
                 "signal": "VARCHAR(255)",
                 "geo_type": "VARCHAR(255)",
@@ -130,7 +130,7 @@ def nssp():
         task_id=f"pull_{CONST.PIPELINE_ID}_from_s3",
         s3_bucket=CONST.AWS_S3_BUCKET,
         s3_key=filename,
-        postgres_table_name=f"{CONST.PIPELINE_ID}.{SOURCE_TABLE_PREFIX}_{ds_nodash_str}",
+        postgres_table_name=f"{CONST.PIPELINE_ID}.{SOURCE_TABLE_PREFIX}_{source_date_str}",
         schema_types=CONST.ALL_SOCRATA_COLUMNS,
         postgres_conn_id=CONST.PG_CONN_ID,
         aws_conn_id=CONST.AWS_CONN_ID,
@@ -140,7 +140,7 @@ def nssp():
         trigger_rule="none_failed_min_one_success",
     )
     # TODO: Standardize this across DAGs?
-    table_name_normalized = f"pull_data_normalized_{ds_nodash_str}"
+    table_name_normalized = f"pull_data_normalized_{source_date_str}"
     rename_mapping = copy.deepcopy(CONST.SOCRATA_SIGNALS_MAP)
     rename_mapping[CONST.DATE_COLUMN_NAME] = "time_value"
     normalize_nssp_table = SQLExecuteQueryDoubleOperator(
@@ -149,13 +149,13 @@ def nssp():
         sql="normalize_nssp_table.sql",
         params={
             "source": CONST.PIPELINE_ID,
-            "from_table_name": f"{SOURCE_TABLE_PREFIX}_{ds_nodash_str}",
+            "from_table_name": f"{SOURCE_TABLE_PREFIX}_{source_date_str}",
             "to_table_name": table_name_normalized,
             "rename_column_mapping": list(rename_mapping.items()),
             "columns_to_check": list(CONST.SOCRATA_SIGNALS_MAP.values()),
         },
     )
-    geomapping_tasks = nssp_geomapping_tasks(CONST.PG_CONN_ID, table_name_normalized, ds_nodash_str)
+    geomapping_tasks = nssp_geomapping_tasks(CONST.PG_CONN_ID, table_name_normalized, source_date_str)
 
     # the final step that loads data into the API; all signal processing Tasks should ultimately chain to this:
     acquisition_task = AcquisitionOperator(
@@ -163,13 +163,13 @@ def nssp():
         ssh_conn_id="acquisition_ssh_default",
         cronicle_conn_id="cronicle_default",
         time_type="week",
-        issue_date=ds_nodash_str,
+        issue_date=source_date_str,
     )
 
-    ds_nodash_str >> create_nssp_table
-    ds_nodash_str >> pull_nssp_from_s3
+    source_date_str >> create_nssp_table
+    source_date_str >> pull_nssp_from_s3
     filename >> pull_nssp_from_s3
-    ds_nodash_str >> geomapping_tasks
+    source_date_str >> geomapping_tasks
     create_nssp_table >> create_long_table >> pull_nssp_from_s3 >> normalize_nssp_table >> geomapping_tasks
 
     # Versioning MVP.
@@ -188,8 +188,8 @@ def nssp():
             "val": "DOUBLE PRECISION",
         },
         primary_keys=["signal", "geo_type", "geo_value", "fill_method", "time_value"],
-        source_table_name=f"{LONG_TABLE_PREFIX}_{ds_nodash_str}",
-        report_ts_nominal=ts,
+        source_table_name=f"{LONG_TABLE_PREFIX}_{source_date_str}",
+        report_ts_nominal=delphi_ts,
         report_ts_actual=get_report_ts_actual(),
         raw_file_name=filename,
         value_column="val",
@@ -201,7 +201,7 @@ def nssp():
 
 
 @task_group
-def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str, ds_nodash_str: str):
+def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str, source_date_str: str):
     "Geomapping tasks for NSSP."
     # TODO: Our schema isn't consistent. The nation and state tables contain every signal
     # in a single table, but the rest of the geographies have a table for each signal.
@@ -214,7 +214,7 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str, ds_nodash
     def nation_tasks():
         map_nation_tasks = []
         for signal in CONST.SOCRATA_SIGNALS_MAP.values():
-            table_name = f"{signal}__nation__{ds_nodash_str}"
+            table_name = f"{signal}__nation__{source_date_str}"
             map_nation = SQLExecuteQueryDoubleOperator(
                 task_id=f"extract_{signal}_nation_table",
                 conn_id=db_conn_id,
@@ -233,7 +233,7 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str, ds_nodash
                 task_id=f"merge_{signal}_nation",
                 conn_id=CONST.PG_CONN_ID,
                 sql=f"""
-                    INSERT INTO {CONST.PIPELINE_ID}.{LONG_TABLE_PREFIX}_{ds_nodash_str} (
+                    INSERT INTO {CONST.PIPELINE_ID}.{LONG_TABLE_PREFIX}_{source_date_str} (
                         signal, geo_type, geo_value, fill_method, time_value, val
                     )
                     SELECT '{signal}' as signal, 'nation' as geo_type, geo_value, 'source' as fill_method, time_value, val
@@ -249,7 +249,7 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str, ds_nodash
     def state_tasks():
         map_state_tasks = []
         for signal in CONST.SOCRATA_SIGNALS_MAP.values():
-            table_name = f"{signal}__state__{ds_nodash_str}"
+            table_name = f"{signal}__state__{source_date_str}"
             # The whole point here is just to go from state_name to state (e.g.
             # Texas to TX). It's 1-to-1 mapping, so no aggregation is done.
             map_state = GeomapOperator(
@@ -273,7 +273,7 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str, ds_nodash
                 task_id=f"merge_{signal}_state",
                 conn_id=CONST.PG_CONN_ID,
                 sql=f"""
-                    INSERT INTO {CONST.PIPELINE_ID}.{LONG_TABLE_PREFIX}_{ds_nodash_str} (
+                    INSERT INTO {CONST.PIPELINE_ID}.{LONG_TABLE_PREFIX}_{source_date_str} (
                         signal, geo_type, geo_value, fill_method, time_value, val
                     )
                     SELECT '{signal}' as signal, 'state' as geo_type, geo_value, 'source' as fill_method, time_value, val
@@ -289,7 +289,7 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str, ds_nodash
     def county_tasks():
         map_county_tasks = []
         for signal in CONST.SOCRATA_SIGNALS_MAP.values():
-            table_name = f"{signal}__county__{ds_nodash_str}"
+            table_name = f"{signal}__county__{source_date_str}"
             map_county = SQLExecuteQueryDoubleOperator(
                 task_id=f"extract_{signal}_county_table",
                 conn_id=db_conn_id,
@@ -307,7 +307,7 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str, ds_nodash
                 task_id=f"merge_{signal}_county",
                 conn_id=CONST.PG_CONN_ID,
                 sql=f"""
-                    INSERT INTO {CONST.PIPELINE_ID}.{LONG_TABLE_PREFIX}_{ds_nodash_str} (
+                    INSERT INTO {CONST.PIPELINE_ID}.{LONG_TABLE_PREFIX}_{source_date_str} (
                         signal, geo_type, geo_value, fill_method, time_value, val
                     )
                     SELECT '{signal}' as signal, 'county' as geo_type, geo_value, 'source' as fill_method, time_value, val
@@ -323,7 +323,7 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str, ds_nodash
     def hsa_nci_tasks():
         map_hsa_nci_tasks = []
         for signal in CONST.SOCRATA_SIGNALS_MAP.values():
-            table_name = f"{signal}__hsa_nci__{ds_nodash_str}"
+            table_name = f"{signal}__hsa_nci__{source_date_str}"
             map_hsa_nci = SQLExecuteQueryDoubleOperator(
                 task_id=f"extract_{signal}_hsa_nci_table",
                 conn_id=db_conn_id,
@@ -346,7 +346,7 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str, ds_nodash
                 task_id=f"merge_{signal}_hsa_nci",
                 conn_id=CONST.PG_CONN_ID,
                 sql=f"""
-                    INSERT INTO {CONST.PIPELINE_ID}.{LONG_TABLE_PREFIX}_{ds_nodash_str} (
+                    INSERT INTO {CONST.PIPELINE_ID}.{LONG_TABLE_PREFIX}_{source_date_str} (
                         signal, geo_type, geo_value, fill_method, time_value, val
                     )
                     SELECT '{signal}' as signal, 'hsa_nci' as geo_type, geo_value, 'source' as fill_method, time_value, val
@@ -382,7 +382,7 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str, ds_nodash
                 def extract_signals():
                     make_tables = []
                     for fill_type in ["zero", "ave"]:
-                        to_table_name = f"{signal}_f{fill_type[0]}__{geo_res}__{ds_nodash_str}"
+                        to_table_name = f"{signal}_f{fill_type[0]}__{geo_res}__{source_date_str}"
                         make_geo_table_fill = GeomapOperator(
                             task_id=f"extract_{geo_res}_{signal}_table_fill_{fill_type}",
                             conn_id=db_conn_id,
@@ -404,7 +404,7 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str, ds_nodash
                             task_id=f"merge_{geo_res}_{signal}_{fill_type}",
                             conn_id=CONST.PG_CONN_ID,
                             sql=f"""
-                                INSERT INTO {CONST.PIPELINE_ID}.{LONG_TABLE_PREFIX}_{ds_nodash_str} (
+                                INSERT INTO {CONST.PIPELINE_ID}.{LONG_TABLE_PREFIX}_{source_date_str} (
                                     signal, geo_type, geo_value, fill_method, time_value, val
                                 )
                                 SELECT '{signal}' as signal, '{geo_res}' as geo_type, geo_value, '{fill_type}' as fill_method, time_value, val
