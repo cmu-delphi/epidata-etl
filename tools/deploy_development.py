@@ -54,7 +54,7 @@ if ASTRO_API_TOKEN is None:
     FILE_UPLOAD_DELAY_SEC = 0
 else:
     http = "https"
-    FILE_UPLOAD_DELAY_SEC = 60
+    FILE_UPLOAD_DELAY_SEC = 120
 DEFAULT_HEADERS = {"Accept": "application/json", "Authorization": f"Bearer {ASTRO_API_TOKEN}"}
 
 
