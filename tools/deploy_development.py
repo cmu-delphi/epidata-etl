@@ -489,11 +489,14 @@ def reparse_dag(dag_id: str) -> None:
     """
     # wait for the files to sync to the remote
     details_response = requests.get(
-        f"{http}://{DEPLOYMENT_URL}{PORT}/api/v2/dags/{dag_id}/details",
+        f"{http}://{DEPLOYMENT_URL}{PORT}/api/v2/dags/{dag_id}",
         headers=DEFAULT_HEADERS,
     )
     details_response.raise_for_status()
     file_token = details_response.json()["file_token"]
+
+    if file_token is None or file_token == "null":
+        raise ValueError("file_token has no value")
 
     reparse_response = requests.put(
         f"{http}://{DEPLOYMENT_URL}{PORT}/api/v2/parseDagFile/{file_token}",
