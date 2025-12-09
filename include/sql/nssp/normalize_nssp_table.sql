@@ -12,6 +12,7 @@ SELECT DISTINCT ON (
 {% for col in params.all_columns -%}
     {{ col }}{{ ", " if not loop.last else "" }}
 {% endfor -%}
+-- 2. make sure the data columns have missingness handled correctly "Data Not Available" is a NULL, not something to turn the whole collection into a string
 FROM {{ params.source }}.{{ params.from_table_name }}
 ORDER BY
 {% for key_col in params.key_columns -%}
