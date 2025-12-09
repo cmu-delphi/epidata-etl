@@ -2,6 +2,7 @@
 
 import re
 import time
+from dataclasses import dataclass
 
 import pendulum
 import structlog
@@ -14,51 +15,77 @@ from dags.common.hooks.socrata_hook import SocrataHook
 from dags.common.utils.constants import TIMESTAMP_FORMAT, TIMESTAMP_REGEX
 
 
-def get_s3_all_files_metadata(
-    pipeline_id: str, aws_conn_id: str, bucket_name: str | None, date_to_check: str | None = None
-) -> list[dict]:
-    """Get all the files metadata for a given date the given pipeline.
-    `date_to_check=None` means check across all dates.
+@dataclass
+class S3FileMetadata:
+    """Class for S3 file metadata."""
 
-    Note: using the run_id as a part of the prefix was explored,
-    but due to the difficulties of matching manual runs for backfill, is not being considered at the time
+    filename: str
+    pipeline_id: str
+    source_date: str
+    metadata: str
+    delphi_ts: pendulum.DateTime
+
+    @staticmethod
+    def from_s3_filename(filename: str) -> "S3FileMetadata":
+        """Create S3File object from S3 filename.
+
+        We expect a filename like: `{pipeline_id}/{source_date}/{metadata}{delphi_ts}.csv.gz`
+        """
+        matched = re.match(rf"([\w\d]+)\/(\d+)\/([\w\d]+)({TIMESTAMP_REGEX})", filename)
+        if matched is None:
+            raise ValueError(f"Filename {filename} does not match expected format.")
+        print(matched.groups())
+        return S3FileMetadata(
+            filename=filename,
+            pipeline_id=matched.group(1),
+            source_date=matched.group(2),
+            # Remove trailing underscore(s) if present
+            metadata=matched.group(3).strip("_"),
+            delphi_ts=pendulum.from_format(matched.group(4), TIMESTAMP_FORMAT, tz="UTC"),
+        )
+
+
+def get_s3_all_files_metadata(
+    aws_conn_id: str, bucket_name: str | None, pipeline_id: str, date_to_check: str | None
+) -> list[S3FileMetadata]:
+    """Get S3 file metadata for all files for a given pipeline.
+
+    Note: we tried using run_id as part of the prefix, but abandoned due to the
+    difficulties of matching manual runs for backfill.
     """
+    logger = structlog.get_logger("get_s3_all_files_metadata")
+
     if bucket_name is None:
         raise ValueError("the environment doesn't have a bucket defined")
 
     s3_hook = S3HookDelphi(aws_conn_id=aws_conn_id)
-    logger = structlog.get_logger("get_s3_latest_file")
-
-    file_prefix = f"{pipeline_id}/{date_to_check}" if date_to_check is not None else f"{pipeline_id}/"
-    logger.info("Looking for S3 files with prefix: ", file_prefix=file_prefix)
-    list_of_files = s3_hook.list_keys(bucket_name=bucket_name, prefix=file_prefix)
-    file_dicts = []
+    # Get keys for the given date
+    prefix = f"{pipeline_id}/{date_to_check}/" if date_to_check else f"{pipeline_id}/"
+    logger.info(f"Listing S3 files with prefix: {prefix} in bucket: {bucket_name}")
+    # Parse metadata from filenames
+    list_of_files = s3_hook.list_keys(bucket_name=bucket_name, prefix=prefix)
+    # Parse metadata from filenames
+    s3files: list[S3FileMetadata] = []
     for filename in list_of_files:
-        logger.info("Iterating through file: ", file=filename)
-        matched = re.search(TIMESTAMP_REGEX, filename)
-        if matched is not None:
-            file_date = pendulum.from_format(matched.group(0), TIMESTAMP_FORMAT, tz="UTC")
-            file_metadata = filename.split("/")[2].split("__")[0]
-            file_dicts.append(
-                {
-                    "filename": filename,
-                    "ts": file_date,
-                    "metadata": file_metadata,
-                }
-            )
-    if len(file_dicts) > 0:
-        file_dicts.sort(key=lambda x: x["ts"])
-    return file_dicts
+        logger.info(f"Found S3 file: {filename}")
+        try:
+            s3file = S3FileMetadata.from_s3_filename(filename)
+            s3files.append(s3file)
+        except ValueError:
+            logger.warning(f"Skipping file with unexpected format: {filename}")
+            continue
+    # Sort
+    if len(s3files) > 0:
+        s3files.sort(key=lambda x: x.delphi_ts)
+    return s3files
 
 
 def get_s3_latest_file_metadata(
-    pipeline_id: str, aws_conn_id: str, bucket_name: str | None, date_to_check: str | None = None
-) -> dict:
-    """Identify the most recently uploaded data for a given date the given pipeline.
-    `date_to_check=None` means check across all dates.
-    """
-    list_of_file_dicts = get_s3_all_files_metadata(pipeline_id, aws_conn_id, bucket_name, date_to_check)
-    return list_of_file_dicts[-1] if list_of_file_dicts else dict()
+    aws_conn_id: str, bucket_name: str | None, pipeline_id: str, date_to_check: str | None
+) -> S3FileMetadata | None:
+    """Identify the most recently uploaded data for a given date the given pipeline."""
+    s3files = get_s3_all_files_metadata(aws_conn_id, bucket_name, pipeline_id, date_to_check)
+    return s3files[-1] if s3files else None
 
 
 def get_updates_socrata(dataset_id: str) -> pendulum.DateTime:
@@ -94,8 +121,8 @@ def generate_s3_key(dag_id, aws_conn_id, bucket, file_prefix="pull_data", **cont
     if run_type == "scheduled":
         return new_s3_key
     else:
-        prev_file = get_s3_latest_file_metadata(dag_id, aws_conn_id, bucket, ds_nodash).get("filename")
-        return prev_file if prev_file else new_s3_key
+        prev_file = get_s3_latest_file_metadata(aws_conn_id, bucket, dag_id, ds_nodash)
+        return prev_file.filename if prev_file else new_s3_key
 
 
 @task
@@ -158,9 +185,8 @@ def determine_pull_source(
     # NOTE this function is run for the second time, because many of our components use operators
     # which makes passing return values from taskflow api difficult.
     # this is temporary as we convert the dags to use assets
-    key = get_s3_latest_file_metadata(source, aws_conn_id, bucket, context["ds_nodash"])
+    key = get_s3_latest_file_metadata(aws_conn_id, bucket, source, context["ds_nodash"])
     logger.info("Latest S3 file data: ", key=key)
-    key = key.get("filename")
     if run_type == "backfill":
         # Pull from file if possible, else stop backfill
         if key:

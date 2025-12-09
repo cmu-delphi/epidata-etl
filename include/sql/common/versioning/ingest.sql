@@ -71,6 +71,8 @@ CREATE TEMPORARY TABLE current_pipeline as (
     WHERE
         dag_name = '{{ params.dag_schema }}' AND
         report_ts_actual = '{{ params.report_ts_actual }}'
+    ORDER BY report_ts_actual DESC, pipeline_run_id DESC
+    LIMIT 1
 );
 
 -- Next pipeline is used to bound the valid extend of the current patch value.
@@ -163,8 +165,8 @@ CREATE TEMPORARY TABLE enriched_raw_table AS (
         -- pv.{{ params.value_column }} IS DISTINCT FROM r.{{ params.value_column }}
 
         -- This is the tolerance comparison.
-        pv.{{ params.value_column }} IS NULL OR
-        r.{{ params.value_column }} IS NULL OR
+        (pv.{{ params.value_column }} IS NULL AND r.{{ params.value_column }} IS NOT NULL) OR
+        (r.{{ params.value_column }} IS NULL AND pv.{{ params.value_column }} IS NOT NULL) OR
         ABS(pv.{{ params.value_column }} - r.{{ params.value_column}}) > {{ params.value_tolerance }}
     ORDER BY
         {% for key in params.primary_keys -%}
@@ -212,7 +214,7 @@ END;
 -- DEBUG: Export case_type assignments to CSV.
 -- Use `docker exec airflow-demo_7434b2-postgres-1 ls /tmp` to find the files
 -- and `docker exec airflow-demo_7434b2-postgres-1 cat /tmp/` to view.
--- COPY (SELECT key, value, case_type, t1, t2, t3, t2p, previous_value FROM enriched_raw_table) TO '/tmp/case_types_{{ params.report_ts_nominal }}_{{ params.report_ts_actual }}.csv' CSV HEADER;
+-- COPY (SELECT * FROM enriched_raw_table) TO '/tmp/case_types_{{ params.report_ts_nominal }}_{{ params.report_ts_actual }}.csv' CSV HEADER;
 -- COPY (SELECT * FROM previous_version) TO '/tmp/previous_version_{{ params.report_ts_nominal }}_{{ params.report_ts_actual }}.csv' CSV HEADER;
 
 

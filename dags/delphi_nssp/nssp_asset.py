@@ -13,7 +13,7 @@ from dotenv import load_dotenv
 import dags.delphi_nssp.utils.constants as CONST
 from dags.common.operators.socrata_s3_operator import SocrataToS3Operator
 from dags.common.utils.constants import TIMESTAMP_FORMAT
-from dags.common.utils.helper_functions import get_s3_latest_file_metadata, get_updates_socrata
+from dags.common.utils.helper_functions import S3FileMetadata, get_s3_latest_file_metadata, get_updates_socrata
 
 load_dotenv()
 
@@ -43,7 +43,7 @@ def nssp_asset():
     @task.branch
     def branch_on_run_type(**context):
         if re.search("manual", context["run_id"]):
-            latest_file = get_s3_latest_file_metadata(CONST.PIPELINE_ID, CONST.AWS_CONN_ID, CONST.AWS_S3_BUCKET, None)
+            latest_file = get_s3_latest_file_metadata(CONST.AWS_CONN_ID, CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID, None)
             if FORCE_DOWNLOAD_NEW or not latest_file:
                 # If manual and there's no data file in S3, pull from API.
                 return "generate_new_raw_filename"
@@ -67,17 +67,16 @@ def nssp_asset():
     def check_if_api_updated(dataset_id):
         logger = structlog.get_logger("airflow.task")
         # Get the latest file from S3.
-        latest_s3_file = get_s3_latest_file_metadata(CONST.PIPELINE_ID, CONST.AWS_CONN_ID, CONST.AWS_S3_BUCKET, None)
+        latest_s3_file = get_s3_latest_file_metadata(CONST.AWS_CONN_ID, CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID, None)
         if not latest_s3_file:
             logger.info("No S3 files found in archive. Assuming API is updated.")
             return True
-        latest_s3_file_timestamp = latest_s3_file["ts"]
-        logger.info("Latest S3 file timestamp: ", ts=latest_s3_file_timestamp)
+        logger.info("Latest S3 file timestamp: ", ts=latest_s3_file.delphi_ts)
         # Get the metadata update time from Socrata.
         latest_api_timestamp = get_updates_socrata(dataset_id)
         logger.info("Latest API update timestamp: ", ts=latest_api_timestamp, dataset_id=dataset_id)
         # Compare timestamps
-        return latest_api_timestamp > latest_s3_file_timestamp
+        return latest_api_timestamp > latest_s3_file.delphi_ts
 
     @task(trigger_rule="none_failed_min_one_success")
     def generate_new_raw_filename():
@@ -109,37 +108,20 @@ def nssp_asset():
     def add_asset_metadata(filename: str | None, **context):
         # note that this will also create the asset event even if SocrataToS3 isn't run
         if filename:
-            matched_ds_nodash = re.search(r"\d{8}", filename)
-            file_timestamp = matched_ds_nodash.group(0)
-            matched_ts_nodash = re.search(r"\d{8}T\d{6}", filename)
+            s3file = S3FileMetadata.from_s3_filename(filename)
             yield Metadata(
                 nssp_asset,
-                {
-                    "filename": filename,
-                    "ds_nodash": file_timestamp,
-                    "ts": pendulum.parse(matched_ts_nodash.group(0)),
-                },
+                s3file.__dict__,
             )
         else:
-            try:
-                latest_file = get_s3_latest_file_metadata(
-                    CONST.PIPELINE_ID, CONST.AWS_CONN_ID, CONST.AWS_S3_BUCKET, None
-                )
-                latest_filename = latest_file["filename"]
-                matched_ds_nodash = re.search(r"\d{8}", latest_filename)
-                matched_ts_nodash = re.search(r"\d{8}T\d{6}", latest_filename)
-                spoof_ds_nodash = matched_ds_nodash.group(0)
-
-                yield Metadata(
-                    nssp_asset,
-                    {
-                        "filename": latest_filename,
-                        "ds_nodash": spoof_ds_nodash,
-                        "ts": pendulum.parse(matched_ts_nodash.group(0)),
-                    },
-                )
-            except KeyError:
+            latest_file = get_s3_latest_file_metadata(CONST.AWS_CONN_ID, CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID, None)
+            if not latest_file:
                 raise ValueError(f"Unexpected run_id: {context['run_id']}")
+
+            yield Metadata(
+                nssp_asset,
+                s3file.__dict__,
+            )
 
     run_type = branch_on_run_type()
     api_updated = check_if_api_updated(CONST.SOCRATA_DATASET)
