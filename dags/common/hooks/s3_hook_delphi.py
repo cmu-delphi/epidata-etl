@@ -141,12 +141,14 @@ class S3HookDelphi(S3Hook):
 
         # Convert the columns listed to the specified date format.
         # PS. Dates are the devil.
-        for format_key, columns in date_formats.items():
-            df = df.with_columns(pl.col(columns).str.to_date(format_key, **date_kwargs))
+        # Skip for parquet files since they preserve types.
+        if not key.endswith(".parquet"):
+            for format_key, columns in date_formats.items():
+                df = df.with_columns(pl.col(columns).str.to_date(format_key, **date_kwargs))
 
-        # Convert the columns listed to the specified datetime format.
-        for format_key, columns in datetime_formats.items():
-            df = df.with_columns(pl.col(columns).str.to_datetime(format_key, **datetime_kwargs))
+            # Convert the columns listed to the specified datetime format.
+            for format_key, columns in datetime_formats.items():
+                df = df.with_columns(pl.col(columns).str.to_datetime(format_key, **datetime_kwargs))
 
         # Enforce the schema and order of columns.
         if schema_types:
