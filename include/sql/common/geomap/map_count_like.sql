@@ -53,12 +53,8 @@ SELECT
     -- Each tocode receives a fraction of the value from each fromcode,
     -- depending on fromcode-tocode population in the intersection and the
     -- fromcode total population.
-    {% for data_col in params.data_cols -%}
-      {% if not loop.last -%}
-        SUM(NULLIF(CAST({{ data_col }} AS float8), 'NaN') * crosswalk.pop / source_geo_pop.pop)  AS val,
-      {% else -%}
-        SUM(NULLIF(CAST({{ data_col }} AS float8), 'NaN') * crosswalk.pop / source_geo_pop.pop) AS val
-      {% endif -%}
+    {% for data_col, data_col_to in params.data_cols -%}
+        SUM(NULLIF(CAST({{ data_col }} AS float8), 'NaN') * crosswalk.pop / source_geo_pop.pop)  AS {{ data_col_to }}{{ "" if loop.last else ", " }}
     {% endfor -%}
 FROM
     {{ params.source }}.{{ params.from_table_name }} data_table

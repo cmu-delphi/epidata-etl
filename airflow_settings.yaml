@@ -72,14 +72,27 @@ airflow:
       conn_extra:
         acq_event_id: emfljblgrit
         api_key: REPLACE_THIS_FILLER_TEXT
+    - conn_id: ftp_delphi_default
+      conn_type: ssh
+      conn_host: ftp.delphi.cmu.edu
+      conn_login: sftp-localdev
+      conn_password: replace_this
+      conn_port: 2222
     - conn_id: acquisition_ssh_default
       conn_type: ssh
       conn_host: app-mono-dev-01.delphi.cmu.edu
       conn_login: astro_acq
       conn_extra:
-        XXhost_key: ''
-        acq_dir_prefix: '/home/astro_acq/acquisition_files'
+        XXhost_key: ""
+        acq_dir_prefix: "/home/astro_acq/acquisition_files"
         private_key: |
           -----BEGIN PRIVATE KEY-----
           REPLACE_THIS_FILLER_TEXT
           -----END PRIVATE KEY-----
+  pools:
+    # - pool_name: default_pool
+    #   pool_slot: 128
+    #   pool_description: Default pool that's always available
+    - pool_name: geomap_pool
+      pool_slot: 20
+      pool_description: Pool for geomap tasks

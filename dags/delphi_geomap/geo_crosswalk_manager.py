@@ -38,11 +38,12 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pendulum
-from airflow.decorators import dag, task, task_group
+import structlog
 from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from airflow.providers.postgres.hooks.postgres import PostgresHook
 from airflow.providers.standard.operators.latest_only import LatestOnlyOperator
+from airflow.sdk import dag, task, task_group
 
 from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.delphi_geomap.constants import GeoCrosswalkConstants
@@ -160,14 +161,18 @@ def process_file_task_group(
         load_table_name=load_table_name,
     )
     # this is technically redundant, just included to make the dependence above explicit
-    version_id >> load_table_name >> load_crosswalk_file >> insert_data_into_crosswalk_data
+    (version_id >> load_table_name >> load_crosswalk_file >> insert_data_into_crosswalk_data)
     valid_crosswalk >> insert_data_into_crosswalk_data
     source_file_etag >> insert_data_into_crosswalk_data
 
 
 @task
 def get_new_crosswalk_files_task(
-    s3_bucket: str, s3_prefix: str, db_schema_name: str, db_conn_id: str, aws_conn_id: str
+    s3_bucket: str,
+    s3_prefix: str,
+    db_schema_name: str,
+    db_conn_id: str,
+    aws_conn_id: str,
 ) -> list[str]:
     """Get list of new crosswalk files in S3.
 
@@ -176,19 +181,18 @@ def get_new_crosswalk_files_task(
     """
     pg_hook = PostgresHook(postgres_conn_id=db_conn_id)
     s3_hook = S3Hook(aws_conn_id=aws_conn_id)
-
+    logger = structlog.get_logger("get_new_crosswalk_files_task")
     s3_paths_to_process = s3_hook.list_keys(bucket_name=s3_bucket, prefix=s3_prefix)
-    print(f"S3 paths to process: {s3_paths_to_process}")
+    logger.info("S3 paths: ", s3_paths_to_process=s3_paths_to_process)
     # Filter to only */geomapper_crosswalk_YYYYMMDD.parquet files
     crosswalk_pattern = re.compile(r".*/geomapper_crosswalk_\d{8}\.parquet$")
     s3_paths_to_process = [x for x in s3_paths_to_process if crosswalk_pattern.match(x)]
-    print(f"Filtered S3 paths to process: {s3_paths_to_process}")
+    logger.info("S3 paths that match regex: ", s3_paths_to_process=s3_paths_to_process)
     registry_crosswalks = list(pg_hook.get_records(f"SELECT source_file FROM {db_schema_name}.crosswalk_versions;"))
-    print(f"Registry crosswalks: {registry_crosswalks}")
+    logger.info("Registry crosswalks: ", registry_crosswalks=registry_crosswalks)
     registry_crosswalks = [x[0] for x in registry_crosswalks]
     s3_paths_to_process = [x for x in s3_paths_to_process if x not in registry_crosswalks]
-    print(f"Found {len(s3_paths_to_process)} new crosswalk files to process.")
-    print(f"S3 paths to process: {s3_paths_to_process}")
+    logger.info("S3 paths that are not in registry: ", s3_paths_to_process=s3_paths_to_process)
     return s3_paths_to_process
 
 

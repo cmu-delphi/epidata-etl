@@ -3,8 +3,8 @@
 import io
 
 import polars as pl
-from airflow.decorators import task
-from airflow.utils.trigger_rule import TriggerRule
+from airflow.sdk import task
+from airflow.task.trigger_rule import TriggerRule
 from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.hooks.s3_hook_delphi import S3HookDelphi
 from dags.delphi_population.utils.constants import POPULATION_COLUMNS

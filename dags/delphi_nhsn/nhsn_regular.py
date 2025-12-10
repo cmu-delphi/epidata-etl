@@ -11,10 +11,10 @@ import os
 from datetime import timedelta
 
 import pendulum
-from airflow.decorators import dag, task, task_group
 from airflow.providers.postgres.hooks.postgres import PostgresHook
 from airflow.providers.standard.operators.python import BranchPythonOperator
 from airflow.providers.standard.sensors.python import PythonSensor
+from airflow.sdk import dag, task, task_group
 from airflow.utils.context import Context
 from dags.common.operators.acq_operator import AcquisitionOperator
 from dags.common.operators.geomap_operator import GeomapOperator
@@ -38,13 +38,13 @@ PG_CONN_ID = "postgres_default"
 AWS_CONN_ID = "aws_default"
 
 # unique-ish per dag (some may share constants)
-SOURCE = "nhsn"
-DAG_ID = f"{SOURCE}_regular"
+# currently the same as DAG_ID because the acquisition operator won't be able to distinguish regular and prelim otherwise
+SOURCE = "nhsn_regular"
+DAG_ID = SOURCE
 DATASET = "mpgq-jmmr"
 DAG_CONSTANTS = NHSNConstants()
 S3_KEY = "{{ ti.xcom_pull(task_ids='generate_s3_key') }}"
-DEFAULT_GEOS = "state,hhs,nation"
-GEOS = os.getenv("NHSN_REGULAR_GEOS", DEFAULT_GEOS)
+GEOS = os.getenv("NHSN_REGULAR_GEOS", "state,hhs,nation").split(",")
 SOURCE_TABLE_NAME = f"{DAG_ID}_load_table_{'{{ ds_nodash }}'}"
 
 
@@ -55,12 +55,6 @@ SOURCE_TABLE_NAME = f"{DAG_ID}_load_table_{'{{ ds_nodash }}'}"
     catchup=False,
     tags=["indicator"],
     dagrun_timeout=timedelta(minutes=120),
-    # TODO: So on deploy, we run into memory issues when all the geo tasks run
-    # together. Using max_active_tis_per_dag=1 on GeomapOperator doesn't do
-    # enough, since they still run in parallel. This is a blunt way to limit
-    # task concurrency. If your local machine has plenty of memory, you may
-    # comment this out to speed up DAG execution.
-    max_active_tasks=1,
     template_searchpath=[
         f"{AIRFLOW_HOME}/include/sql/nhsn/",
         f"{AIRFLOW_HOME}/include/sql/common/geomap",
@@ -182,6 +176,7 @@ def process_signal_task_group(
             WHERE lower(geo_value) != 'usa' AND lower(geo_value) NOT LIKE '%region%'
             ORDER BY geo_value, time_value DESC;
         """,
+        pool="geomap_pool",
     )
     # National resolution is already reported, so we just need to filter the normalized data to get it.
     nation_export_table_name = f"{table_prefix}__nation__{'{{ ds_nodash }}'}"
@@ -200,10 +195,11 @@ def process_signal_task_group(
             WHERE lower(geo_value) = 'usa'
             ORDER BY geo_value, time_value DESC;
         """,
+        pool="geomap_pool",
     )
 
     across_geos = [map_state, map_nation]
-    for geo in GEOS.split(","):
+    for geo in GEOS:
         # Nation and state are already handled above.
         if geo in ["nation", "state"]:
             continue
@@ -224,6 +220,7 @@ def process_signal_task_group(
             crosswalk_version_id=DAG_CONSTANTS.CROSSWALK_VERSION,
             from_geo_col="geo_value",
             to_geo_col="geo_value",
+            pool="geomap_pool",
         )
         geo_chunk_fill_ave = GeomapOperator(
             task_id=f"{table_prefix}_{geo}_fill_ave",
@@ -240,6 +237,7 @@ def process_signal_task_group(
             crosswalk_version_id=DAG_CONSTANTS.CROSSWALK_VERSION,
             from_geo_col="geo_value",
             to_geo_col="geo_value",
+            pool="geomap_pool",
         )
         # Need to make sure the state table is created before we can use it for mapping.
         map_state >> geo_chunk_fill_zero

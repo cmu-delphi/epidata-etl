@@ -4,10 +4,10 @@ import os
 from datetime import timedelta
 
 import pendulum
-from airflow.decorators import dag, task_group
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from airflow.providers.standard.operators.empty import EmptyOperator
 from airflow.providers.standard.operators.python import BranchPythonOperator
+from airflow.sdk import dag, task_group
 from dotenv import load_dotenv
 
 from dags.common.operators.census_operator import CensusOperator

@@ -66,8 +66,10 @@ class GeomapOperator(SQLExecuteQueryDoubleOperator):
     to_code: str
         The geo code type we are converting to. Must be one of the geo_types
         supported; see `LIT_GEO_TYPES` for a list.
-    data_col: str
-        Numerical column in from_table_name that will be aggregated.
+    data_col: str | list[str]
+        Numerical column in from_table_name that will be aggregated. If both
+        `missing_fill_average` and `rate_like` are false, this can be multiple
+        columns. Otherwise you will have to transform each column separately.
     group_by_cols: list[str]
         Columns of from_table_name to group by, e.g. `time_value`.
     crosswalk_version_id: int
@@ -111,13 +113,14 @@ class GeomapOperator(SQLExecuteQueryDoubleOperator):
         to_table_name: str,
         from_code: LIT_GEO_TYPES,
         to_code: LIT_GEO_TYPES,
-        data_col: str,
+        data_col: str | list[str],
         group_by_cols: list[str],
         crosswalk_version_id: int,
         filter_conditions: str = "TRUE",
         from_geo_col: str = "geo_value",
         to_geo_col: str = "geo_value",
         crosswalk_table_name: str = "geomap.crosswalk_data",
+        data_col_to: list[str] = ["val"],
         *args,
         **kwargs,
     ):
@@ -126,12 +129,16 @@ class GeomapOperator(SQLExecuteQueryDoubleOperator):
         assert from_code in geo_types, f"'{from_code}' is not in {geo_types}"
         assert to_code in geo_types, f"'{to_code}' is not in {geo_types}"
 
-        # Convert data_cols string to a list for internal processing
-        assert isinstance(data_col, str), "data_col must be a string"
-        # Left over from when data_cols was a list[str]. Might use it again in the future.
-        data_cols_list = [data_col]
+        if missing_fill_ave:
+            # either of these imply that each column must be handled separately
+            assert isinstance(data_col, str), "data_col must be a string"
+            # Left over from when data_cols was a list[str]. Might use it again in the future.
+            data_cols_list = [data_col]
+        elif isinstance(data_col, str):
+            data_cols_list = [data_col]
+        else:
+            data_cols_list = data_col
         assert isinstance(group_by_cols, list), "group_by_cols must be a list"
-
         # Assign class variables
         self.rate_like = rate_like
         self.missing_fil_ave = missing_fill_ave
@@ -141,7 +148,7 @@ class GeomapOperator(SQLExecuteQueryDoubleOperator):
             "crosswalk_table_name": crosswalk_table_name,
             "from_code": from_code,
             "to_code": to_code,
-            "data_cols": data_cols_list,
+            "data_cols": list(zip(data_cols_list, data_col_to)),
             "group_by_cols": group_by_cols,
             "from_geo_col": from_geo_col,
             "to_geo_col": to_geo_col,
@@ -171,7 +178,7 @@ class GeomapOperator(SQLExecuteQueryDoubleOperator):
         # Tiny test query to make sure the crosswalk data is loaded.
         try:
             hook = self.get_db_hook()
-            hook.get_conn().cursor().execute("SELECT * FROM geomap.crosswalk_data LIMIT 1;")
+            hook.get_conn().cursor().execute(f"SELECT * FROM {self.params['crosswalk_table_name']} LIMIT 1;")
         except psycopg2.errors.UndefinedTable:
             raise ValueError(
                 "Error executing GeomapOperator: crosswalk data is not loaded. "

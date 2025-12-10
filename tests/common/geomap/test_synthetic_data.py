@@ -6,7 +6,6 @@ import pytest
 from dags.common.operators.geomap_operator import GeomapOperator
 from polars.testing import assert_frame_equal
 from tests.common.geomap.utils import run_geomap_operator
-from tests.conftest import CONSTS
 
 
 @pytest.fixture
@@ -341,25 +340,26 @@ many_one_missing_ave_fill_count_like = pl.DataFrame(
 def test_many_one_missing_data(
     pg_hook_delphi, many_to_one_nan_dataset, county_state_crosswalk, mock_context, rate_like, missing_fill_ave, expected
 ):
-    # Data columns must be a singleton.
-    with pytest.raises(AssertionError):
-        geo = GeomapOperator(
-            task_id="count_like_map",
-            conn_id="postgres_default",
-            rate_like=rate_like,
-            missing_fill_ave=missing_fill_ave,
-            source="test_schema",
-            from_table_name="many_to_one_nan_dataset",
-            to_table_name="all_output",
-            from_code="county",
-            to_code="state",
-            data_col=["a", "b", "c"],
-            group_by_cols=["time_value"],
-            from_geo_col="geo_value",
-            to_geo_col="some_geo_col",
-            crosswalk_table_name="test_schema.county_state_crosswalk",
-            crosswalk_version_id=20231229,
-        )
+    # Data columns must be a singleton if either rate_like or ave_filling
+    if missing_fill_ave:
+        with pytest.raises(AssertionError):
+            geo = GeomapOperator(
+                task_id="count_like_map",
+                conn_id="postgres_default",
+                rate_like=rate_like,
+                missing_fill_ave=missing_fill_ave,
+                source="test_schema",
+                from_table_name="many_to_one_nan_dataset",
+                to_table_name="all_output",
+                from_code="county",
+                to_code="state",
+                data_col=["a", "b", "c"],
+                group_by_cols=["time_value"],
+                from_geo_col="geo_value",
+                to_geo_col="some_geo_col",
+                crosswalk_table_name="test_schema.county_state_crosswalk",
+                crosswalk_version_id=20231229,
+            )
 
     results = []
     for col in ["a", "b", "c"]:
@@ -584,24 +584,25 @@ def test_many_many_missing_data(
     """
     # if we're average filling, we can't do all at the same time, since the
     # missingness might be different between different data columns.
-    with pytest.raises(AssertionError):
-        geo = GeomapOperator(
-            task_id="count_like_map",
-            conn_id="postgres_default",
-            rate_like=rate_like,
-            missing_fill_ave=missing_fill_ave,
-            source="test_schema",
-            from_table_name="many_to_many_nan_dataset",
-            to_table_name="all_output",
-            from_code="county",
-            to_code="zip",
-            data_col=["a", "b", "c"],
-            group_by_cols=["time_value"],
-            from_geo_col="geo_value",
-            to_geo_col="some_geo_col",
-            crosswalk_table_name="test_schema.county_zip_crosswalk",
-            crosswalk_version_id=20231229,
-        )
+    if missing_fill_ave:
+        with pytest.raises(AssertionError):
+            geo = GeomapOperator(
+                task_id="count_like_map",
+                conn_id="postgres_default",
+                rate_like=rate_like,
+                missing_fill_ave=missing_fill_ave,
+                source="test_schema",
+                from_table_name="many_to_many_nan_dataset",
+                to_table_name="all_output",
+                from_code="county",
+                to_code="zip",
+                data_col=["a", "b", "c"],
+                group_by_cols=["time_value"],
+                from_geo_col="geo_value",
+                to_geo_col="some_geo_col",
+                crosswalk_table_name="test_schema.county_zip_crosswalk",
+                crosswalk_version_id=20231229,
+            )
 
     results = []
     for col in ["a", "b", "c"]:

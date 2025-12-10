@@ -2,8 +2,8 @@
 test dag to test bigquery connection
 """
 
-from airflow.decorators import dag, task
 from airflow.providers.google.cloud.hooks.bigquery import BigQueryHook
+from airflow.sdk import dag, task
 from pendulum import datetime, duration
 
 

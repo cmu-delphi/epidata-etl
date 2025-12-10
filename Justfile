@@ -14,6 +14,8 @@ env_file := ".dev.env"
 # Astronomer controls
 #
 # Start up Astronomer stack with local registry running.
+
+
 start-astro-all: start-registry touch-env
     astro dev start --env {{env_dir}}/{{env_file}}
     just load-minio-test-data

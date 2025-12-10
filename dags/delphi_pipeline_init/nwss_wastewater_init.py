@@ -3,8 +3,8 @@
 import os
 from datetime import datetime, timedelta
 
-from airflow.decorators import dag
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
+from airflow.sdk import dag
 from dotenv import load_dotenv
 
 load_dotenv()

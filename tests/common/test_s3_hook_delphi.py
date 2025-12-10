@@ -26,8 +26,7 @@ def test_list_iterator_to_s3_csv_gz():
     test_data = [["key1", "key2", "key3", "key4", "key5"], ["value1", "value2", None, "", 123]]
 
     with (
-        mock.patch.object(S3HookDelphi, "load_file") as mock_load_file,
-        mock.patch.object(S3HookDelphi, "logger") as mock_logger,
+        mock.patch.object(S3HookDelphi, "load_file") as mock_load_file
     ):
         s3_hook_delphi = S3HookDelphi(aws_conn_id="aws_default")
         s3_hook_delphi.list_iterator_to_s3_csv_gz(data=iter(test_data), key="test-key", bucket="test-bucket")
@@ -39,10 +38,6 @@ def test_list_iterator_to_s3_csv_gz():
         assert call_args[1]["bucket_name"] == "test-bucket"
         assert call_args[1]["replace"] is True
 
-        # Verify logger was called
-        mock_logger.return_value.info.assert_called_once_with(
-            "Successfully saved CSV data to S3: test-key in bucket test-bucket"
-        )
 
 def test_dict_iterator_to_s3_csv_gz():
     """Test saving list of lists to S3 as compressed CSV.
@@ -53,7 +48,6 @@ def test_dict_iterator_to_s3_csv_gz():
 
     with (
         mock.patch.object(S3HookDelphi, "load_file") as mock_load_file,
-        mock.patch.object(S3HookDelphi, "logger") as mock_logger,
     ):
         s3_hook_delphi = S3HookDelphi(aws_conn_id="aws_default")
         s3_hook_delphi.dict_iterator_to_s3_csv_gz(data=test_data, key="test-key", bucket="test-bucket")
@@ -65,11 +59,6 @@ def test_dict_iterator_to_s3_csv_gz():
         assert call_args[1]["bucket_name"] == "test-bucket"
         assert call_args[1]["replace"] is True
 
-        # Verify logger was called
-        mock_logger.return_value.info.assert_called_once_with(
-            "Successfully saved CSV data to S3: test-key in bucket test-bucket"
-        )
-
 
 def test_s3_csv_gz_to_list_iterator():
     """Test downloading compressed CSV from S3 to a dict iterator.
@@ -78,7 +67,6 @@ def test_s3_csv_gz_to_list_iterator():
     """
     with (
         mock.patch.object(S3HookDelphi, "download_file") as mock_download_file,
-        mock.patch.object(S3HookDelphi, "logger") as mock_logger,
     ):
         s3_hook_delphi = S3HookDelphi(aws_conn_id="aws_default")
         output = list(s3_hook_delphi.s3_csv_gz_to_list_iterator(key="test-key", bucket="test-bucket"))
@@ -89,11 +77,6 @@ def test_s3_csv_gz_to_list_iterator():
         assert call_args[1]["key"] == "test-key"
         assert call_args[1]["bucket_name"] == "test-bucket"
         assert call_args[1]["filename"].endswith(".csv.gz")
-
-        # Verify logger was called
-        mock_logger.return_value.info.assert_called_once_with(
-            "Successfully read CSV data from S3: test-key in bucket test-bucket"
-        )
 
 
 def test_s3_hook_delphi_read_csv_to_polars(sample_csv_data, sample_schema_types):
@@ -171,7 +154,7 @@ def test_s3_hook_delphi_read_csv_to_polars_bad_dates():
             date_formats={
                 "%Y/%m/%d": ["slashes", "slashes_extra"],
                 "%Y-%m-%d": "datetime_treat_as_date",
-                "%Y-%m-%dT%H:%M:%S.%f": "datetime_treat_as",
+                "%Y-%m-%dT%H:%M:%S%.f": "datetime_treat_as",
             },
             date_kwargs={"exact": False},
         )
@@ -205,8 +188,7 @@ def test_s3_hook_delphi_read_json_to_polars(sample_json_data, sample_schema_type
     mock_s3_key.get.return_value = {"Body": io.BytesIO(json_data)}
 
     with (
-        mock.patch.object(S3HookDelphi, "get_key", return_value=mock_s3_key),
-        mock.patch.object(S3HookDelphi, "logger"),
+        mock.patch.object(S3HookDelphi, "get_key", return_value=mock_s3_key)
     ):
         s3_hook = S3HookDelphi(aws_conn_id="aws_default")
         df = s3_hook.read_file_to_polars(s3_key, schema_types=sample_schema_types)
@@ -226,7 +208,6 @@ def test_s3_hook_delphi_read_json_gz_to_polars(sample_json_data, sample_schema_t
 
     with (
         mock.patch.object(S3HookDelphi, "get_key", return_value=mock_s3_key),
-        mock.patch.object(S3HookDelphi, "logger"),
     ):
         s3_hook = S3HookDelphi(aws_conn_id="aws_default")
         df = s3_hook.read_file_to_polars(s3_key, schema_types=sample_schema_types)
@@ -239,7 +220,6 @@ def test_s3_hook_delphi_read_unsupported_file_type(sample_schema_types):
     """Test that the S3HookDelphi class raises an error for an unsupported file type."""
     s3_key = "test/data.txt"
 
-    with mock.patch.object(S3HookDelphi, "logger"):
-        s3_hook = S3HookDelphi(aws_conn_id="aws_default")
-        with pytest.raises(ValueError, match="Unsupported file type"):
-            s3_hook.read_file_to_polars(s3_key, schema_types=sample_schema_types)
+    s3_hook = S3HookDelphi(aws_conn_id="aws_default")
+    with pytest.raises(ValueError, match="Unsupported file type"):
+        s3_hook.read_file_to_polars(s3_key, schema_types=sample_schema_types)

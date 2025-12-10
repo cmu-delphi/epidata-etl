@@ -1,3 +1,4 @@
+-- TODO maybe integrate with the ave
 DROP TABLE IF EXISTS {{ params.source }}.{{ params.result_table_name }};
 
 CREATE TABLE {{ params.source }}.{{ params.result_table_name }} AS

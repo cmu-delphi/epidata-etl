@@ -23,7 +23,7 @@ class DelphiS3TransferOperator(BaseOperator, ABC):
         Name of the aws connection to use (likely just "aws_default")
     """
 
-    template_fields: Collection[str] = ("s3_key",)
+    template_fields: Collection[str] = ["s3_key", "s3_bucket", "aws_conn_id"]
 
     def __init__(
         self,

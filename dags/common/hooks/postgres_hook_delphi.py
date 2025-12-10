@@ -73,6 +73,12 @@ class PostgresHookDelphi(PostgresHook):
         mode: Literal["create", "append", "truncate"],
     ) -> None:
         """Write a CSV file to a PostgreSQL table."""
+        self.logger.info(
+            "Writing CSV file to Postgres: ",
+            csv_filepath=csv_filepath,
+            postgres_table_name=postgres_table_name,
+            mode=mode,
+        )
         if csv_filepath.endswith(".csv.gz"):
             with gzip.open(csv_filepath, "rt", encoding="utf-8") as f:
                 self.write_csv_text_to_postgres2(f, postgres_table_name, mode=mode)
