@@ -230,20 +230,6 @@ def pophive():
         time_type="week",
     )
 
-    (
-        s3_key
-        >> create_pophive_table
-        >> create_long_table
-        >> determine_pull_method
-        >> [
-            pull_pophive_from_api,
-            pull_pophive_from_s3,
-            check_pophive_updates,
-            cleanup_unused_tables,
-        ]
-    )
-    (check_pophive_updates >> pull_pophive_from_api >> pull_pophive_from_s3 >> normalize_pophive_table >> extract_pophive_long_table)
-
     # Versioning MVP.
     # 1. Create long table of all the data: signal, week_end, geo_value, fill_method, value. (done above)
     # 2. Setup versioning tables and triggers.
@@ -267,7 +253,19 @@ def pophive():
         value_column="val",
     )
 
-    versioning_tasks["before"] >> acquisition_task
+    (
+        s3_key
+        >> create_pophive_table
+        >> create_long_table
+        >> determine_pull_method
+        >> [
+            pull_pophive_from_api,
+            pull_pophive_from_s3,
+            check_pophive_updates,
+            cleanup_unused_tables,
+        ]
+    )
+    (check_pophive_updates >> pull_pophive_from_api >> pull_pophive_from_s3 >> normalize_pophive_table >> extract_pophive_long_table >> versioning_tasks["before"] >> acquisition_task)
 
 
 pophive()
