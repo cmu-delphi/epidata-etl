@@ -114,7 +114,7 @@ def pophive():
         params={
             "source": DAG_ID,
             "table_name": SOURCE_TABLE_NAME,
-            "columns": CONST.ALL_GITHUB_COLUMNS,
+            "columns": CONST.COMMON_SOURCE_COLUMNS,
             "runtime_environment": RUNTIME_ENVIRONMENT,
         },
     )
@@ -181,7 +181,7 @@ def pophive():
         s3_bucket=AWS_S3_BUCKET,
         s3_key=S3_KEY,
         postgres_table_name=f"{DAG_ID}.{SOURCE_TABLE_NAME}",
-        schema_types=CONST.ALL_GITHUB_COLUMNS,
+        schema_types=CONST.COMMON_SOURCE_COLUMNS,
         postgres_conn_id=PG_CONN_ID,
         aws_conn_id=AWS_CONN_ID,
         # week_end comes in the format "2022-10-01T00:00:00.000"
@@ -189,6 +189,25 @@ def pophive():
         mode="truncate",
         truncate_ragged_lines=True,
         trigger_rule="none_failed_min_one_success",
+    )
+
+    # TODO: Standardize this across DAGs?
+    table_name_normalized = "pull_data_normalized_{{ ds_nodash }}"
+    normalize_pophive_table = SQLExecuteQueryDoubleOperator(
+        task_id="normalize_pophive_table",
+        conn_id=PG_CONN_ID,
+        sql="normalize_pophive_table.sql",
+        params={
+            "source": DAG_ID,
+            "from_table_name": SOURCE_TABLE_NAME,
+            "to_table_name": table_name_normalized,
+            "columns_to_check": list(CONST.SIGNAL_COLUMNS.keys()),
+            "key_columns": CONST.NORMALIZED_KEY_COLUMNS,
+            "rename_column_mapping": list(CONST.COMMON_SIGNALS_MAP.items()),
+            "all_columns": list(CONST.COMMON_SOURCE_COLUMNS.keys()),
+            "int_columns": CONST.INT_COLUMNS,
+            "float_columns": CONST.FLOAT_COLUMNS,
+        },
     )
  
     # the final step that loads data into the API; all signal processing Tasks should ultimately chain to this:
@@ -211,7 +230,7 @@ def pophive():
             cleanup_unused_tables,
         ]
     )
-    (check_pophive_updates >> pull_pophive_from_api >> pull_pophive_from_s3)
+    (check_pophive_updates >> pull_pophive_from_api >> pull_pophive_from_s3 >> normalize_pophive_table)
 
     # Versioning MVP.
     # 1. Create long table of all the data: signal, week_end, geo_value, fill_method, value. (done above)

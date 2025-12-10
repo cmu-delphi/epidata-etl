@@ -41,7 +41,7 @@ COMMON_SOURCE_COLUMNS = {
     "epic_suppressed_flag_covid": "varchar(54)",
 }
 
-ALL_GITHUB_COLUMNS = COMMON_SOURCE_COLUMNS | {
+SIGNAL_COLUMNS = {
     "epic_n_all_encounters_weekly": "varchar(54)",
     "epic_n_covid": "varchar(54)",
     "epic_n_flu": "varchar(54)",
@@ -54,15 +54,21 @@ ALL_GITHUB_COLUMNS = COMMON_SOURCE_COLUMNS | {
     "epic_suppressed_flag_covid": "varchar(54)",
 }
 
+INT_COLUMNS = [
+    "epic_n_all_encounters_weekly",
+    "epic_n_covid",
+    "epic_n_flu",
+    "epic_n_rsv",
+    "epic_suppressed_flag_rsv",
+    "epic_suppressed_flag_flu",
+    "epic_suppressed_flag_covid",
+]
+
+FLOAT_COLUMNS = [
+    "epic_pct_rsv",
+    "epic_pct_flu",
+    "epic_pct_covid",
+]
+
 COMMON_SIGNALS_MAP = {
-    "epic_n_all_encounters_weekly": "epic_n_all_encounters_weekly",
-    "epic_n_covid": "epic_n_covid",
-    "epic_n_flu": "epic_n_flu",
-    "epic_n_rsv": "epic_n_rsv",
-    "epic_pct_rsv": "epic_pct_rsv",
-    "epic_pct_flu": "epic_pct_flu",
-    "epic_pct_covid": "epic_pct_covid",
-    "epic_suppressed_flag_rsv": "epic_suppressed_flag_rsv",
-    "epic_suppressed_flag_flu": "epic_suppressed_flag_flu",
-    "epic_suppressed_flag_covid": "epic_suppressed_flag_covid",
 }
