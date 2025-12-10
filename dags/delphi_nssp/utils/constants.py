@@ -8,10 +8,13 @@ ASSET_NAME = "nssp_raw_asset"
 
 # connection ids
 AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET")
+RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT")
 PG_CONN_ID = "postgres_default"
 AWS_CONN_ID = "aws_default"
 
 DATE_COLUMN_NAME = "week_end"
+LONG_TABLE_PREFIX = "nssp_long"
+SOURCE_TABLE_PREFIX = "pull_data"
 
 NORMALIZED_KEY_COLUMNS = [
     DATE_COLUMN_NAME,
@@ -25,6 +28,7 @@ NORMALIZED_KEY_COLUMNS = [
     "trend_source",
 ]
 
+NON_STRING_TYPES = ["date", "float4"]
 COMMON_SOURCE_COLUMNS = {
     DATE_COLUMN_NAME: "date",
     "geography": "varchar(54)",

@@ -9,11 +9,14 @@ SELECT DISTINCT ON (
     {{ key_col }}{{ ", " if not loop.last else "" }}
 {% endfor -%}
 )
-{% for col in params.all_columns -%}
-    {{ col }}{{ ", " if not loop.last else "" }}
+-- 2. make sure the data columns have missingness handled correctly; any string containing a letter
+-- such as "Data Not Available" is a NULL
+{% for col, col_type in params.convert_columns -%}
+    CAST(regexp_replace({{ col }}, ".*[a-z,A-Z].*") AS {{ col_type }}){{ ", " if not loop.last else "" }}
 {% endfor -%}
 -- 2. make sure the data columns have missingness handled correctly "Data Not Available" is a NULL, not something to turn the whole collection into a string
 FROM {{ params.source }}.{{ params.from_table_name }}
+-- 1. needed to get the latest buildnumber rather than a random one
 ORDER BY
 {% for key_col in params.key_columns -%}
     {{ key_col }},

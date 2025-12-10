@@ -80,7 +80,7 @@ class PostgresHookDelphi(PostgresHook):
             mode=mode,
         )
         if csv_filepath.endswith(".csv.gz"):
-            with gzip.open(csv_filepath, "rt", encoding="utf-8") as f:
+            with gzip.open(csv_filepath, "rt") as f:
                 self.write_csv_text_to_postgres2(f, postgres_table_name, mode=mode)
         else:
             with open(csv_filepath, "rt", encoding="utf-8") as f:
@@ -91,7 +91,7 @@ class PostgresHookDelphi(PostgresHook):
         csv_reader: TextIOWrapper,
         postgres_table_name: str,
         mode: Literal["create", "append", "truncate"],
-        schema_types: dict[str, str],
+        schema_types: dict[str, str] | None,
     ) -> None:
         """Efficiently upload a CSV into a postgres database.
 
@@ -155,6 +155,8 @@ class PostgresHookDelphi(PostgresHook):
             # Check that the table name includes the schema name.
             if "." not in postgres_table_name:
                 raise ValueError("postgres_table_name must include the schema name in create mode")
+            if schema_types is None:
+                raise ValueError("schema_types must be specified to create the table.")
             # Create the table.
             column_defs = [f"{k} {v}" for k, v in schema_types.items()]
             create_table_sql = f"CREATE TABLE IF NOT EXISTS {postgres_table_name} ({', '.join(column_defs)});"

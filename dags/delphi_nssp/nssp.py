@@ -18,13 +18,13 @@ from dags.common.utils.helper_functions import (
     get_asset,
     get_report_ts_actual,
 )
+from dags.delphi_nssp.utils.nssp_tasks import normalize_nssp_table
 
 load_dotenv()
 
 # Required constants, commonly used in most dags
 AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
 BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
-RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT")
 
 S3_KEY = "{{ ti.xcom_pull(task_ids='generate_s3_key') }}"
 GEOS = os.getenv("NSSP_GEOS", "nation,state,hhs,hrr,msa,county,hsa_nci").split(",")
@@ -42,8 +42,6 @@ params = {
         "percent_visits_smoothed_rsv": "smoothed_pct_ed_visits_rsv",
     }
 }
-LONG_TABLE_PREFIX = "nssp_long"
-SOURCE_TABLE_PREFIX = "pull_data"
 POKE_INTERVAL_MINUTES = 15
 # If "day", then the second report in a day will be treated as a patch. If
 # "week", then the second report in a week will be treated as a patch. If
@@ -99,9 +97,9 @@ def nssp():
         sql="create_and_overwrite_tables.sql",
         inlets=[nssp_asset],
         params={
-            "table_name": f"{SOURCE_TABLE_PREFIX}_{source_date_str}",
+            "table_name": f"{CONST.SOURCE_TABLE_PREFIX}_{source_date_str}",
             "columns": CONST.ALL_SOCRATA_COLUMNS,
-            "runtime_environment": RUNTIME_ENVIRONMENT,
+            "runtime_environment": CONST.RUNTIME_ENVIRONMENT,
             "source": CONST.PIPELINE_ID,
         },
     )
@@ -112,7 +110,7 @@ def nssp():
         sql="create_and_overwrite_tables.sql",
         params={
             "source": CONST.PIPELINE_ID,
-            "table_name": f"{LONG_TABLE_PREFIX}_{source_date_str}",
+            "table_name": f"{CONST.LONG_TABLE_PREFIX}_{source_date_str}",
             "columns": {
                 "signal": "VARCHAR(255)",
                 "geo_type": "VARCHAR(255)",
@@ -122,7 +120,7 @@ def nssp():
                 "val": "DOUBLE PRECISION",
             },
             "primary_keys": ["signal", "geo_type", "geo_value", "fill_method", "time_value"],
-            "runtime_environment": RUNTIME_ENVIRONMENT,
+            "runtime_environment": CONST.RUNTIME_ENVIRONMENT,
         },
     )
 
@@ -130,8 +128,8 @@ def nssp():
         task_id=f"pull_{CONST.PIPELINE_ID}_from_s3",
         s3_bucket=CONST.AWS_S3_BUCKET,
         s3_key=filename,
-        postgres_table_name=f"{CONST.PIPELINE_ID}.{SOURCE_TABLE_PREFIX}_{source_date_str}",
-        schema_types=CONST.ALL_SOCRATA_COLUMNS,
+        postgres_table_name=f"{CONST.PIPELINE_ID}.{CONST.SOURCE_TABLE_PREFIX}_{source_date_str}",
+        schema_types=None,
         postgres_conn_id=CONST.PG_CONN_ID,
         aws_conn_id=CONST.AWS_CONN_ID,
         # week_end comes in the format "2022-10-01T00:00:00.000"
@@ -143,19 +141,11 @@ def nssp():
     table_name_normalized = f"pull_data_normalized_{source_date_str}"
     rename_mapping = copy.deepcopy(CONST.SOCRATA_SIGNALS_MAP)
     rename_mapping[CONST.DATE_COLUMN_NAME] = "time_value"
-    normalize_nssp_table = SQLExecuteQueryDoubleOperator(
-        task_id="normalize_nssp_table",
-        conn_id=CONST.PG_CONN_ID,
-        sql="normalize_nssp_table.sql",
-        params={
-            "source": CONST.PIPELINE_ID,
-            "from_table_name": f"{SOURCE_TABLE_PREFIX}_{source_date_str}",
-            "to_table_name": table_name_normalized,
-            "rename_column_mapping": list(rename_mapping.items()),
-            "columns_to_check": list(CONST.SOCRATA_SIGNALS_MAP.values()),
-            "key_columns": CONST.NORMALIZED_KEY_COLUMNS,
-            "all_columns": list(CONST.ALL_SOCRATA_COLUMNS.keys()),
-        },
+
+    normalized_nssp_table = normalize_nssp_table(
+        source_date_str,
+        table_name_normalized,
+        rename_mapping,
     )
     geomapping_tasks = nssp_geomapping_tasks(CONST.PG_CONN_ID, table_name_normalized, source_date_str)
 
@@ -172,7 +162,7 @@ def nssp():
     source_date_str >> pull_nssp_from_s3
     filename >> pull_nssp_from_s3
     source_date_str >> geomapping_tasks
-    create_nssp_table >> create_long_table >> pull_nssp_from_s3 >> normalize_nssp_table >> geomapping_tasks
+    create_nssp_table >> create_long_table >> pull_nssp_from_s3 >> normalized_nssp_table >> geomapping_tasks
 
     # Versioning MVP.
     # 1. Create long table of all the data: signal, week_end, geo_value, fill_method, value. (done above)
@@ -190,7 +180,7 @@ def nssp():
             "val": "DOUBLE PRECISION",
         },
         primary_keys=["signal", "geo_type", "geo_value", "fill_method", "time_value"],
-        source_table_name=f"{LONG_TABLE_PREFIX}_{source_date_str}",
+        source_table_name=f"{CONST.LONG_TABLE_PREFIX}_{source_date_str}",
         report_ts_nominal=delphi_ts,
         report_ts_actual=get_report_ts_actual(),
         raw_file_name=filename,
@@ -235,7 +225,7 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str, source_da
                 task_id=f"merge_{signal}_nation",
                 conn_id=CONST.PG_CONN_ID,
                 sql=f"""
-                    INSERT INTO {CONST.PIPELINE_ID}.{LONG_TABLE_PREFIX}_{source_date_str} (
+                    INSERT INTO {CONST.PIPELINE_ID}.{CONST.LONG_TABLE_PREFIX}_{source_date_str} (
                         signal, geo_type, geo_value, fill_method, time_value, val
                     )
                     SELECT '{signal}' as signal, 'nation' as geo_type, geo_value, 'source' as fill_method, time_value, val
@@ -275,7 +265,7 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str, source_da
                 task_id=f"merge_{signal}_state",
                 conn_id=CONST.PG_CONN_ID,
                 sql=f"""
-                    INSERT INTO {CONST.PIPELINE_ID}.{LONG_TABLE_PREFIX}_{source_date_str} (
+                    INSERT INTO {CONST.PIPELINE_ID}.{CONST.LONG_TABLE_PREFIX}_{source_date_str} (
                         signal, geo_type, geo_value, fill_method, time_value, val
                     )
                     SELECT '{signal}' as signal, 'state' as geo_type, geo_value, 'source' as fill_method, time_value, val
@@ -309,7 +299,7 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str, source_da
                 task_id=f"merge_{signal}_county",
                 conn_id=CONST.PG_CONN_ID,
                 sql=f"""
-                    INSERT INTO {CONST.PIPELINE_ID}.{LONG_TABLE_PREFIX}_{source_date_str} (
+                    INSERT INTO {CONST.PIPELINE_ID}.{CONST.LONG_TABLE_PREFIX}_{source_date_str} (
                         signal, geo_type, geo_value, fill_method, time_value, val
                     )
                     SELECT '{signal}' as signal, 'county' as geo_type, geo_value, 'source' as fill_method, time_value, val
@@ -348,7 +338,7 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str, source_da
                 task_id=f"merge_{signal}_hsa_nci",
                 conn_id=CONST.PG_CONN_ID,
                 sql=f"""
-                    INSERT INTO {CONST.PIPELINE_ID}.{LONG_TABLE_PREFIX}_{source_date_str} (
+                    INSERT INTO {CONST.PIPELINE_ID}.{CONST.LONG_TABLE_PREFIX}_{source_date_str} (
                         signal, geo_type, geo_value, fill_method, time_value, val
                     )
                     SELECT '{signal}' as signal, 'hsa_nci' as geo_type, geo_value, 'source' as fill_method, time_value, val
@@ -406,7 +396,7 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str, source_da
                             task_id=f"merge_{geo_res}_{signal}_{fill_type}",
                             conn_id=CONST.PG_CONN_ID,
                             sql=f"""
-                                INSERT INTO {CONST.PIPELINE_ID}.{LONG_TABLE_PREFIX}_{source_date_str} (
+                                INSERT INTO {CONST.PIPELINE_ID}.{CONST.LONG_TABLE_PREFIX}_{source_date_str} (
                                     signal, geo_type, geo_value, fill_method, time_value, val
                                 )
                                 SELECT '{signal}' as signal, '{geo_res}' as geo_type, geo_value, '{fill_type}' as fill_method, time_value, val
