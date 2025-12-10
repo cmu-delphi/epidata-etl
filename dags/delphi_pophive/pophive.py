@@ -39,7 +39,7 @@ PG_CONN_ID = "postgres_default"
 AWS_CONN_ID = "aws_default"
 
 # unique-ish per dag (some may share constants)
-DAG_ID = "pophive_github"
+DAG_ID = "pophive"
 S3_KEY = "{{ ti.xcom_pull(task_ids='generate_s3_key') }}"
 GEOS = os.getenv("POPHIVE_GEOS", "state").split(",")
 LONG_TABLE_NAME = "pophive_long_{{ ds_nodash }}"
@@ -170,7 +170,7 @@ def pophive():
         task_id=f"pull_{DAG_ID}_from_api",
         http_conn_id="github_raw_content_default",
         endpoint=f"/{owner}/{repo}/refs/heads/main/{path}",
-        response_type="csv",
+        response_type="csv.gz",
         s3_bucket=AWS_S3_BUCKET,
         s3_key=S3_KEY,
         aws_conn_id="aws_default",
@@ -185,7 +185,7 @@ def pophive():
         postgres_conn_id=PG_CONN_ID,
         aws_conn_id=AWS_CONN_ID,
         # week_end comes in the format "2022-10-01T00:00:00.000"
-        datetime_formats={"%Y-%m-%d": "week_end"},
+        datetime_formats={"%Y-%m-%d": "time"},
         mode="truncate",
         truncate_ragged_lines=True,
         trigger_rule="none_failed_min_one_success",

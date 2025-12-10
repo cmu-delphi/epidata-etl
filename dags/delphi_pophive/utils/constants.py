@@ -11,7 +11,7 @@ AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET")
 PG_CONN_ID = "postgres_default"
 AWS_CONN_ID = "aws_default"
 
-DATE_COLUMN_NAME = "week_end"
+DATE_COLUMN_NAME = "time"
 
 NORMALIZED_KEY_COLUMNS = [
     DATE_COLUMN_NAME,
@@ -26,51 +26,43 @@ NORMALIZED_KEY_COLUMNS = [
 ]
 
 COMMON_SOURCE_COLUMNS = {
-    DATE_COLUMN_NAME: "date",
     "geography": "varchar(54)",
     "age": "varchar(54)",
-    "time": "date",
-    "epic_n_all_encounters_weekly": "int",
-    "epic_n_covid": "int",
-    "epic_n_flu": "int",
-    "epic_n_rsv": "int",
-    "epic_pct_rsv": "float4",
-    "epic_pct_flu": "float4",
-    "epic_pct_covid": "float4",
-    "epic_suppressed_flag_rsv": "int",
-    "epic_suppressed_flag_flu": "int",
-    "epic_suppressed_flag_covid": "int",
-}
-ALL_SOCRATA_COLUMNS = COMMON_SOURCE_COLUMNS | {
-    "buildnumber": "date",
-    "percent_visits_combined": "float4",
-    "percent_visits_smoothed": "float4",
-    "percent_visits_smoothed_covid": "float4",
-    "percent_visits_smoothed_1": "float4",
-    "percent_visits_smoothed_rsv": "float4",
+    DATE_COLUMN_NAME: "date",
+    "epic_n_all_encounters_weekly": "varchar(54)",
+    "epic_n_covid": "varchar(54)",
+    "epic_n_flu": "varchar(54)",
+    "epic_n_rsv": "varchar(54)",
+    "epic_pct_rsv": "varchar(54)",
+    "epic_pct_flu": "varchar(54)",
+    "epic_pct_covid": "varchar(54)",
+    "epic_suppressed_flag_rsv": "varchar(54)",
+    "epic_suppressed_flag_flu": "varchar(54)",
+    "epic_suppressed_flag_covid": "varchar(54)",
 }
 
 ALL_GITHUB_COLUMNS = COMMON_SOURCE_COLUMNS | {
-    "percent_visits_ari": "float4",
-    "ed_trends_ari": "text",
-    # "ari_threshold_classification": "float4",
-    # "covid_threshold_classification": "float4",
-    # "influenza_threshold_classification": "float4",
-    # "rsv_threshold_classification": "float4",
+    "epic_n_all_encounters_weekly": "varchar(54)",
+    "epic_n_covid": "varchar(54)",
+    "epic_n_flu": "varchar(54)",
+    "epic_n_rsv": "varchar(54)",
+    "epic_pct_rsv": "varchar(54)",
+    "epic_pct_flu": "varchar(54)",
+    "epic_pct_covid": "varchar(54)",
+    "epic_suppressed_flag_rsv": "varchar(54)",
+    "epic_suppressed_flag_flu": "varchar(54)",
+    "epic_suppressed_flag_covid": "varchar(54)",
 }
 
 COMMON_SIGNALS_MAP = {
-    "percent_visits_covid": "pct_ed_visits_covid",
-    "percent_visits_influenza": "pct_ed_visits_influenza",
-    "percent_visits_rsv": "pct_ed_visits_rsv",
+    "epic_n_all_encounters_weekly": "epic_n_all_encounters_weekly",
+    "epic_n_covid": "epic_n_covid",
+    "epic_n_flu": "epic_n_flu",
+    "epic_n_rsv": "epic_n_rsv",
+    "epic_pct_rsv": "epic_pct_rsv",
+    "epic_pct_flu": "epic_pct_flu",
+    "epic_pct_covid": "epic_pct_covid",
+    "epic_suppressed_flag_rsv": "epic_suppressed_flag_rsv",
+    "epic_suppressed_flag_flu": "epic_suppressed_flag_flu",
+    "epic_suppressed_flag_covid": "epic_suppressed_flag_covid",
 }
-
-SOCRATA_SIGNALS_MAP = COMMON_SIGNALS_MAP | {
-    "percent_visits_combined": "pct_ed_visits_combined",
-    "percent_visits_smoothed_covid": "smoothed_pct_ed_visits_covid",
-    "percent_visits_smoothed_1": "smoothed_pct_ed_visits_influenza",
-    "percent_visits_smoothed_rsv": "smoothed_pct_ed_visits_rsv",
-    "percent_visits_smoothed": "smoothed_pct_ed_visits_combined",
-}
-
-GITHUB_SIGNALS_MAP = COMMON_SIGNALS_MAP | {"percent_visits_ari": "pct_ed_visits_ari"}
