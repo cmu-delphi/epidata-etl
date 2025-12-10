@@ -209,6 +209,18 @@ def pophive():
             "float_columns": CONST.FLOAT_COLUMNS,
         },
     )
+
+    extract_pophive_long_table = SQLExecuteQueryDoubleOperator(
+        task_id="extract_pophive_long_table",
+        conn_id=PG_CONN_ID,
+        sql="signal_data.sql",
+        params={
+            "source": DAG_ID,
+            "source_table_name": table_name_normalized,
+            "long_table_name": LONG_TABLE_NAME,
+            "columns_to_check": list(CONST.SIGNAL_COLUMNS.keys()),
+        },
+    )
  
     # the final step that loads data into the API; all signal processing Tasks should ultimately chain to this:
     acquisition_task = AcquisitionOperator(
@@ -230,7 +242,7 @@ def pophive():
             cleanup_unused_tables,
         ]
     )
-    (check_pophive_updates >> pull_pophive_from_api >> pull_pophive_from_s3 >> normalize_pophive_table)
+    (check_pophive_updates >> pull_pophive_from_api >> pull_pophive_from_s3 >> normalize_pophive_table >> extract_pophive_long_table)
 
     # Versioning MVP.
     # 1. Create long table of all the data: signal, week_end, geo_value, fill_method, value. (done above)
@@ -255,8 +267,7 @@ def pophive():
         value_column="val",
     )
 
-    versioning_tasks["before"]
-    acquisition_task
+    versioning_tasks["before"] >> acquisition_task
 
 
 pophive()

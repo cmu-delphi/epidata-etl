@@ -1,4 +1,11 @@
-drop table if exists {{ params.result_table_name }}_{{ ds_nodash }};
-create table {{ params.result_table_name }}_{{ ds_nodash }} as
-select `time` as timestamp, geography, county, fips, {{ params.cols }} as val
-from {{ params.source_table }}_{{ ds_nodash }};
+{% for key in params.columns_to_check -%}
+    INSERT INTO {{ params.source }}.{{ params.long_table_name }}
+    SELECT
+        '{{ key }}' as signal,
+        'state' as geo_type,
+        geography as geo_value,
+        'TODO' as fill_method,
+        time as time_value,
+        {{ key }} as val
+    FROM {{ params.source }}.{{ params.source_table_name }} WHERE {{ key }} IS NOT NULL;
+{% endfor -%}

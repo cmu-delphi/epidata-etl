@@ -28,14 +28,8 @@ DELETE FROM {{ params.source }}.{{ params.to_table_name }} WHERE
     WHERE {{ key }} = 'NA';
 {% endfor -%}
 
--- 5. Convert integer columns to integer type.
-{% for key in params.int_columns -%}
-    ALTER TABLE {{ params.source }}.{{ params.to_table_name }}
-    ALTER COLUMN {{ key }} TYPE INTEGER USING {{ key }}::INTEGER;
-{% endfor -%}
-
 -- 6. Convert float columns to double precision type.
-{% for key in params.float_columns -%}
+{% for key in params.columns_to_check -%}
     ALTER TABLE {{ params.source }}.{{ params.to_table_name }}
     ALTER COLUMN {{ key }} TYPE DOUBLE PRECISION USING {{ key }}::DOUBLE PRECISION;
 {% endfor -%}
