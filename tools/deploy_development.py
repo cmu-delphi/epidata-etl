@@ -160,6 +160,8 @@ def classify_dags(updated_directories: set, run_all: bool, verbose):
     dag_initial_list = dags_initial_response.json()["dags"]
     # go through the dags and make sure they're parsed
     for dag in dag_initial_list:
+        # frequently get a 409 if we try to reparse dags too quickly
+        time.sleep(1)
         if verbose:
             click.echo(f"reparsing {dag['dag_id']}")
         reparse_dag(dag["dag_id"])
