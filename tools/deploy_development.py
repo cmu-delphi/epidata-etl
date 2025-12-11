@@ -32,6 +32,7 @@ BACKFILL_START_DATE = "2024-09-13T00:00:00Z"
 BACKFILL_END_DATE = "2024-09-14T00:00:00Z"
 GITHUB_ACTION = os.getenv("IN_GITHUB_ACTION", False)
 DEPLOYMENT_URL = os.getenv("EPIDATA_ETL_DEVELOPMENT_DEPLOYMENT_URL", "localhost")
+MAX_WAIT_START_TIME_MIN = 3
 MAX_RUN_TIME_MIN = 25
 PING_INTERVAL_SEC = 10
 PORT = os.getenv("AIRFLOW__API__PORT", "8080")
@@ -358,7 +359,8 @@ def _check_for_previous_run_to_end(
 def watch_run(
     dag_id,
     ran_after: str,
-    max_wait_time_min: int = MAX_RUN_TIME_MIN,
+    max_wait_start_time_min=MAX_WAIT_START_TIME_MIN,
+    max_run_time_min: int = MAX_RUN_TIME_MIN,
     ping_interval_sec: int = PING_INTERVAL_SEC,
     verbose: bool = False,
 ) -> bool:
@@ -388,13 +390,14 @@ def watch_run(
     SystemExit
         If running in GitHub Actions and the DAG fails or times out
     """
-    return _watch_run(dag_id, ran_after, max_wait_time_min, ping_interval_sec, verbose)
+    return _watch_run(dag_id, ran_after, max_wait_start_time_min, max_run_time_min, ping_interval_sec, verbose)
 
 
 def _watch_run(
     dag_id,
     ran_after: str,
-    max_wait_time_min: int = MAX_RUN_TIME_MIN,
+    max_wait_start_time_min=MAX_WAIT_START_TIME_MIN,
+    max_run_time_min: int = MAX_RUN_TIME_MIN,
     ping_interval_sec: int = PING_INTERVAL_SEC,
     verbose: bool = False,
 ) -> bool:
@@ -409,8 +412,12 @@ def _watch_run(
         The ID of the DAG to watch
     ran_after : str
         Timestamp string - only consider runs that started after this time
-    max_wait_time_min : int, optional
-        Maximum time to wait in minutes, by default MAX_RUN_TIME_MIN
+    max_wait_start_time_min: str
+        The max amount of time to wait before a run has started, before
+        concluding that it wont run.
+    max_run_time_min : int, optional
+        Maximum time to wait while a run is running, in minutes, by default
+        MAX_RUN_TIME_MIN
     ping_interval_sec : int, optional
         How often to check the status in seconds, by default PING_INTERVAL_SEC
     verbose : bool, optional
@@ -422,7 +429,8 @@ def _watch_run(
         True if the DAG completed successfully, False if it failed or timed out
     """
     sec_elapsed = 0
-    while sec_elapsed < max_wait_time_min * 60:
+    wait_window = max_wait_start_time_min
+    while sec_elapsed < wait_window * 60:
         rel_run = get_relevant_run(dag_id, ran_after)
         if rel_run is not None:
             state = rel_run["state"]
@@ -435,6 +443,9 @@ def _watch_run(
             if GITHUB_ACTION:
                 sys.exit(1)
             return False
+        elif state == "running":
+            # if it's actually running, give it more time to finish
+            wait_window = max_run_time_min
         if verbose:
             click.echo(f"sec: {sec_elapsed}, {state}")
         # those are the only finished states; if we don't get them, we wait for
@@ -499,15 +510,6 @@ def reparse_dag(dag_id: str) -> None:
     synchronization to complete before attempting the reparse operation.
     """
     dag_id = "claims_data"
-    # wait for the files to sync to the remote
-    dag_version_response = requests.get(
-        f"{http}://{DEPLOYMENT_URL}{PORT}/api/v2/dags/{dag_id}/dagVersions",
-        headers=DEFAULT_HEADERS,
-    )
-    from pprint import pprint
-
-    pprint(dag_version_response.json())
-
     details_response = requests.get(
         f"{http}://{DEPLOYMENT_URL}{PORT}/api/v2/dags/{dag_id}",
         headers=DEFAULT_HEADERS,
