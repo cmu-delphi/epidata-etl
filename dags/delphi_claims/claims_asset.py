@@ -4,7 +4,7 @@ from datetime import timedelta
 
 import pendulum
 from airflow.sdk import Asset, dag, task
-from airflow.timetables.trigger import MultipleCronTriggerTimetable
+from airflow.timetables.trigger import CronTriggerTimetable
 
 import dags.common.utils.constants as GLOBAL_CONST
 import dags.delphi_claims.utils.constants as CONST
@@ -12,7 +12,7 @@ from dags.delphi_claims.utils.claims_tasks import create_asset_event, get_releva
 
 # TODO: when we are no longer using acquisition, we can re-enable this in the
 # mornings at 8; a latency of 12 hours on this atm is not a problem
-schedule = MultipleCronTriggerTimetable(
+schedule = CronTriggerTimetable(
     "0 20 * * *",  # only in the evening
     timezone="UTC",
 )
