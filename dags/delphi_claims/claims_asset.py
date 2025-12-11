@@ -10,14 +10,15 @@ import dags.common.utils.constants as GLOBAL_CONST
 import dags.delphi_claims.utils.constants as CONST
 from dags.delphi_claims.utils.claims_tasks import create_asset_event, get_relevant_file_dicts
 
+# TODO: when we are no longer using acquisition, we can re-enable this in the
+# mornings at 8; a latency of 12 hours on this atm is not a problem
 schedule = MultipleCronTriggerTimetable(
-    "0 20 * * 3",  # only in the evening on Wednesdays
-    "0 8,20 * * 0,1,2,4,5,6",  # twice a day otherwise
+    "0 20 * * *",  # only in the evening
     timezone="UTC",
 )
 
 
-RETRY_DURATION_MIN = 90
+RETRY_DURATION_MIN = 120
 RETRY_FREQUENCY_MIN = 5
 NUM_RETRIES = RETRY_DURATION_MIN // RETRY_FREQUENCY_MIN
 
@@ -42,7 +43,10 @@ def claims_asset():
     def data_date_range(**context):
         for key, val in context.items():
             print(f"{key}: {val}")
-        return (context["logical_date"], context["logical_date"] + pendulum.duration(hours=24))
+        return (
+            context["logical_date"] - pendulum.duration(hours=20),
+            context["logical_date"] + pendulum.duration(hours=4),
+        )
 
     dates = data_date_range()
     rel_file_dicts = get_relevant_file_dicts.override(
