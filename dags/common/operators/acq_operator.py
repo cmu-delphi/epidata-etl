@@ -98,7 +98,7 @@ class AcquisitionOperator(BaseOperator):
         context = kwargs["context"]
         source = self.source or context["task_instance"].dag_id
         run_id = context["run_id"]
-        issue_date = self.issue_date or context["ds_nodash"]
+        self.issue_date = self.issue_date or context["ds_nodash"]
         # generate unique identifier for this run, a string of `nonce_len` hexidecimal chars:
         nonce = secrets.token_hex(ceil(nonce_len / 2))[:nonce_len]
 

@@ -55,7 +55,7 @@ def nssp_backfill_dag():
 
         # If all files are requested, just return
         if context["params"]["load_all_files"]:
-            return s3_files
+            return [s3_file.__dict__ for s3_file in s3_files]
 
         # Else, group by source date and pick out the latest file for each date
         latest_file_by_date = {}
