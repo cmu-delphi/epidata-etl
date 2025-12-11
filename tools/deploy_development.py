@@ -438,7 +438,6 @@ def _watch_run(
             state = rel_run["state"]
         else:
             state = "Not yet started."
-            click.echo(state)
         if state == "success":
             return True
         elif state == "failed":
