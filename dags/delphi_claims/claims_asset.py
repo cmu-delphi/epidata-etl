@@ -4,13 +4,17 @@ from datetime import timedelta
 
 import pendulum
 from airflow.sdk import Asset, dag, task
-from airflow.timetables.trigger import CronTriggerTimetable
+from airflow.timetables.trigger import MultipleCronTriggerTimetable
 
 import dags.common.utils.constants as GLOBAL_CONST
 import dags.delphi_claims.utils.constants as CONST
 from dags.delphi_claims.utils.claims_tasks import create_asset_event, get_relevant_file_dicts
 
-schedule = CronTriggerTimetable("0 8,20 * * *", timezone="UTC")
+schedule = MultipleCronTriggerTimetable(
+    "0 20 * * 3",  # only in the evening on Wednesdays
+    "0 8,20 * * 0,1,2,4,5,6",  # twice a day otherwise
+    timezone="UTC",
+)
 
 
 RETRY_DURATION_MIN = 90
