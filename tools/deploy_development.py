@@ -89,6 +89,8 @@ def get_updated_directories(source=".") -> set:
     """Get directories containing files that have changed in the last commit."""
     repo = Repo(source)
     assert not repo.bare
+    click.echo(f"HEAD: {repo.head.commit.hexsha}")
+    click.echo(f"HEAD~1: {repo.head.commit.parents[0].hexsha}")
     files_changed = repo.git.diff("HEAD~1..HEAD", name_only=True).split("\n")
 
     return set([os.path.dirname(filename) for filename in files_changed])
@@ -147,6 +149,21 @@ def classify_dags(updated_directories: set, run_all: bool, verbose):
             break
     if verbose:
         click.echo(f"Running everything? {run_all}")
+    # wait so the new files are actually present so that we get the right tags
+    time.sleep(FILE_UPLOAD_DELAY_SEC)
+    dags_initial_response = requests.get(
+        f"{http}://{DEPLOYMENT_URL}{PORT}/api/v2/dags",
+        headers=DEFAULT_HEADERS,
+    )
+    dags_initial_response.raise_for_status()
+    dag_initial_list = dags_initial_response.json()["dags"]
+    # go through the dags and make sure they're parsed
+    for dag in dag_initial_list:
+        if verbose:
+            click.echo(f"reparsing {dag['dag_id']}")
+        reparse_dag(dag["dag_id"])
+
+    # now that we know they're up to date, go through and see which have actually changed
     dags_response = requests.get(
         f"{http}://{DEPLOYMENT_URL}{PORT}/api/v2/dags",
         headers=DEFAULT_HEADERS,
@@ -157,13 +174,7 @@ def classify_dags(updated_directories: set, run_all: bool, verbose):
     dags_to_run_asset_backfill = []
     dags_to_run_standard_backfill = []
     dags_to_watch = []
-    # wait so the new files are actually present
-    time.sleep(FILE_UPLOAD_DELAY_SEC)
-    # go through the dags and see if anything in their folder has updated
     for dag in dag_list:
-        if verbose:
-            click.echo(f"reparsing {dag['dag_id']}")
-        reparse_dag(dag["dag_id"])
         # dag["tags"] is a list of dictionaries with dag names in it as well, for
         # whatever reason; drop those and just get a list of the tags
         dag["tag_names"] = [dag_tag["name"] for dag_tag in dag["tags"]]
@@ -487,7 +498,16 @@ def reparse_dag(dag_id: str) -> None:
     latest code. In that context we also include a delay to allow file
     synchronization to complete before attempting the reparse operation.
     """
+    dag_id = "claims_data"
     # wait for the files to sync to the remote
+    dag_version_response = requests.get(
+        f"{http}://{DEPLOYMENT_URL}{PORT}/api/v2/dags/{dag_id}/dagVersions",
+        headers=DEFAULT_HEADERS,
+    )
+    from pprint import pprint
+
+    pprint(dag_version_response.json())
+
     details_response = requests.get(
         f"{http}://{DEPLOYMENT_URL}{PORT}/api/v2/dags/{dag_id}",
         headers=DEFAULT_HEADERS,
