@@ -11,9 +11,9 @@ import dags.delphi_claims.utils.constants as CONST
 from dags.delphi_claims.utils.claims_tasks import create_asset_event, get_relevant_file_dicts
 
 # TODO: when we are no longer using acquisition, we can re-enable this in the
-# mornings at 8; a latency of 12 hours on this atm is not a problem
+# mornings at 8 and evening at 20; a latency of 12 hours on this atm is not a problem
 schedule = CronTriggerTimetable(
-    "0 20 * * *",  # only in the evening
+    "0 22 * * *",  # only in the evening
     timezone="UTC",
 )
 
@@ -45,7 +45,8 @@ def claims_asset():
             print(f"{key}: {val}")
         return (
             context["logical_date"] - pendulum.duration(hours=20),
-            context["logical_date"] + pendulum.duration(hours=4),
+            context["logical_date"] - pendulum.duration(hours=22),
+            context["logical_date"] + pendulum.duration(hours=2),
         )
 
     dates = data_date_range()
