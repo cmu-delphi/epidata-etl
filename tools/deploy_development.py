@@ -20,6 +20,7 @@ import re
 import sys
 import time
 from datetime import datetime, timedelta, timezone
+from pprint import pformat
 
 import click
 import dags.common.utils.constants as GLOBAL_CONST
@@ -491,6 +492,7 @@ def get_relevant_run(
     # convert to a datetime
     ran_after_dt = to_datetime(ran_after)
     for given_run in all_runs.json()["dag_runs"]:
+        click.echo(pformat(given_run))
         # getting the queued time in the right timezone is surprisingly complicated
         queued_at = to_datetime(given_run["queued_at"][:-8])
         # we assume that only one run is relevant
