@@ -93,7 +93,6 @@ def nssp_asset():
         s3_bucket=CONST.AWS_S3_BUCKET,
         s3_key=new_raw_filename,
         aws_conn_id="aws_default",
-        outlets=[nssp_asset],
         trigger_rule="none_failed_min_one_success",
         retries=10,
         retry_delay=pendulum.duration(seconds=10),
