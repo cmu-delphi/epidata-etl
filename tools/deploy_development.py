@@ -20,7 +20,6 @@ import re
 import sys
 import time
 from datetime import datetime, timedelta, timezone
-from pprint import pformat
 
 import click
 import dags.common.utils.constants as GLOBAL_CONST
@@ -487,12 +486,14 @@ def get_relevant_run(
     all_runs = requests.get(
         f"{http}://{DEPLOYMENT_URL}{PORT}/api/v2/dags/{dag_id}/dagRuns",
         headers=DEFAULT_HEADERS,
+        params={
+            "order_by": ["-run_after"],
+        },
     )
     all_runs.raise_for_status()
     # convert to a datetime
     ran_after_dt = to_datetime(ran_after)
     for given_run in all_runs.json()["dag_runs"]:
-        click.echo(pformat(given_run))
         # getting the queued time in the right timezone is surprisingly complicated
         queued_at = to_datetime(given_run["queued_at"][:-8])
         # we assume that only one run is relevant
@@ -635,7 +636,8 @@ def local_run(run_all: bool, verbose: bool) -> None:
     # 5. wait for the dags to finish, and make sure they've all succeeded
     for dag_id in dags_to_watch:
         click.echo(f"watching {dag_id} for completion")
-        assert _watch_run(dag_id, ran_after, verbose=verbose)
+        if not _watch_run(dag_id, ran_after, verbose=verbose):
+            raise AssertionError(f"dag {dag_id} has failed or not completed")
 
 
 if __name__ == "__main__":
