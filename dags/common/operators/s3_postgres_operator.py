@@ -1,6 +1,6 @@
 """Fast operator for copying a file from S3 to a Postgres table."""
 
-import tempfile
+import os
 from collections.abc import Collection
 from inspect import getfullargspec
 from typing import Any, Literal
@@ -107,6 +107,7 @@ class S3ToPostgresOperator(BaseOperator):
                 preserve_file_name=True,
             )
             self.pg_hook_delphi.write_csv_file_to_postgres(tmp_file, self.postgres_table_name, self.table_mode)
+            os.remove(tmp_file)
         else:
             self.pg_hook_delphi.write_polars_df_to_postgres(
                 df, self.postgres_table_name, self.schema_types, self.table_mode
