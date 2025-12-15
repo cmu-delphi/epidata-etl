@@ -44,7 +44,6 @@ def claims_asset():
         for key, val in context.items():
             print(f"{key}: {val}")
         return (
-            context["logical_date"] - pendulum.duration(hours=20),
             context["logical_date"] - pendulum.duration(hours=22),
             context["logical_date"] + pendulum.duration(hours=2),
         )
