@@ -29,7 +29,7 @@ NORMALIZED_KEY_COLUMNS = [
 ]
 
 NON_STRING_TYPES = ["date", "float4"]
-COMMON_SOURCE_COLUMNS = {
+ALL_COLUMNS_TYPES = {
     DATE_COLUMN_NAME: "date",
     "geography": "varchar(54)",
     "county": "varchar(54)",
@@ -45,17 +45,12 @@ COMMON_SOURCE_COLUMNS = {
     "percent_visits_covid": "float4",
     "percent_visits_influenza": "float4",
     "percent_visits_rsv": "float4",
-}
-ALL_SOCRATA_COLUMNS = COMMON_SOURCE_COLUMNS | {
     "buildnumber": "date",
     "percent_visits_combined": "float4",
     "percent_visits_smoothed": "float4",
     "percent_visits_smoothed_covid": "float4",
     "percent_visits_smoothed_1": "float4",
     "percent_visits_smoothed_rsv": "float4",
-}
-
-ALL_GITHUB_COLUMNS = COMMON_SOURCE_COLUMNS | {
     "percent_visits_ari": "float4",
     "ed_trends_ari": "text",
     # "ari_threshold_classification": "float4",
@@ -64,18 +59,14 @@ ALL_GITHUB_COLUMNS = COMMON_SOURCE_COLUMNS | {
     # "rsv_threshold_classification": "float4",
 }
 
-COMMON_SIGNALS_MAP = {
+SIGNALS_MAP = {
     "percent_visits_covid": "pct_ed_visits_covid",
     "percent_visits_influenza": "pct_ed_visits_influenza",
     "percent_visits_rsv": "pct_ed_visits_rsv",
-}
-
-SOCRATA_SIGNALS_MAP = COMMON_SIGNALS_MAP | {
     "percent_visits_combined": "pct_ed_visits_combined",
     "percent_visits_smoothed_covid": "smoothed_pct_ed_visits_covid",
     "percent_visits_smoothed_1": "smoothed_pct_ed_visits_influenza",
     "percent_visits_smoothed_rsv": "smoothed_pct_ed_visits_rsv",
     "percent_visits_smoothed": "smoothed_pct_ed_visits_combined",
+    "percent_visits_ari": "pct_ed_visits_ari",
 }
-
-GITHUB_SIGNALS_MAP = COMMON_SIGNALS_MAP | {"percent_visits_ari": "pct_ed_visits_ari"}

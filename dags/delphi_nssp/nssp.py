@@ -1,6 +1,5 @@
 """indicator pipeline for nssp"""
 
-import copy
 import os
 from datetime import datetime, timedelta
 
@@ -8,6 +7,7 @@ from airflow.sdk import Asset, dag, task, task_group
 from dotenv import load_dotenv
 
 import dags.delphi_nssp.utils.constants as CONST
+from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.operators.acq_operator import AcquisitionOperator
 from dags.common.operators.geomap_operator import GeomapOperator
 from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
@@ -91,19 +91,6 @@ def nssp():
 
     source_date_str = get_source_date()
 
-    create_nssp_table = SQLExecuteQueryDoubleOperator(
-        task_id="create_pull_table",
-        conn_id=CONST.PG_CONN_ID,
-        sql="create_and_overwrite_tables.sql",
-        inlets=[nssp_asset],
-        params={
-            "table_name": f"{CONST.SOURCE_TABLE_PREFIX}_{source_date_str}",
-            "columns": CONST.ALL_SOCRATA_COLUMNS,
-            "runtime_environment": CONST.RUNTIME_ENVIRONMENT,
-            "source": CONST.PIPELINE_ID,
-        },
-    )
-
     create_long_table = SQLExecuteQueryDoubleOperator(
         task_id="create_long_table",
         conn_id=CONST.PG_CONN_ID,
@@ -134,20 +121,17 @@ def nssp():
         aws_conn_id=CONST.AWS_CONN_ID,
         # week_end comes in the format "2022-10-01T00:00:00.000"
         datetime_formats={"%Y-%m-%dT%H:%M:%S%.3f": "week_end"},
-        mode="truncate",
+        mode="create",
         trigger_rule="none_failed_min_one_success",
     )
     # TODO: Standardize this across DAGs?
     table_name_normalized = f"pull_data_normalized_{source_date_str}"
-    rename_mapping = copy.deepcopy(CONST.SOCRATA_SIGNALS_MAP)
-    rename_mapping[CONST.DATE_COLUMN_NAME] = "time_value"
 
-    normalized_nssp_table = normalize_nssp_table(
+    signal_columns = normalize_nssp_table(
         source_date_str,
         table_name_normalized,
-        rename_mapping,
     )
-    geomapping_tasks = nssp_geomapping_tasks(CONST.PG_CONN_ID, table_name_normalized, source_date_str)
+    geomapping_group = nssp_geomapping_tasks(CONST.PG_CONN_ID, table_name_normalized, source_date_str, signal_columns)
 
     # the final step that loads data into the API; all signal processing Tasks should ultimately chain to this:
     acquisition_task = AcquisitionOperator(
@@ -158,11 +142,10 @@ def nssp():
         issue_date=source_date_str,
     )
 
-    source_date_str >> create_nssp_table
     source_date_str >> pull_nssp_from_s3
     filename >> pull_nssp_from_s3
-    source_date_str >> geomapping_tasks
-    create_nssp_table >> create_long_table >> pull_nssp_from_s3 >> normalized_nssp_table >> geomapping_tasks
+    source_date_str >> geomapping_group
+    source_date_str >> create_long_table >> pull_nssp_from_s3 >> signal_columns >> geomapping_group
 
     # Versioning MVP.
     # 1. Create long table of all the data: signal, week_end, geo_value, fill_method, value. (done above)
@@ -188,12 +171,12 @@ def nssp():
         triggering_asset=None,
     )
 
-    geomapping_tasks >> versioning_tasks["before"]
-    geomapping_tasks >> acquisition_task
+    geomapping_group >> versioning_tasks["before"]
+    geomapping_group >> acquisition_task
 
 
 @task_group
-def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str, source_date_str: str):
+def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str, source_date_str: str, signal_columns):
     "Geomapping tasks for NSSP."
     # TODO: Our schema isn't consistent. The nation and state tables contain every signal
     # in a single table, but the rest of the geographies have a table for each signal.
@@ -202,161 +185,72 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str, source_da
     # Since national-level data is already present in the data, we just need to
     # filter out the state and county data.
 
-    @task_group
-    def nation_tasks():
-        map_nation_tasks = []
-        for signal in CONST.SOCRATA_SIGNALS_MAP.values():
-            table_name = f"{signal}__nation__{source_date_str}"
-            map_nation = SQLExecuteQueryDoubleOperator(
-                task_id=f"extract_{signal}_nation_table",
-                conn_id=db_conn_id,
-                sql=f"""
-                    DROP TABLE IF EXISTS {CONST.PIPELINE_ID}.{table_name};
-                    CREATE TABLE {CONST.PIPELINE_ID}.{table_name} AS
-                    SELECT time_value, 'us' as geo_value, {signal} as val
-                    FROM {CONST.PIPELINE_ID}.{table_name_normalized} data_table
-                    WHERE data_table.geography = 'United States'
-                    ORDER BY geo_value, time_value DESC;
-                """,
-                pool="geomap_pool",
-            )
+    across_geos = []
+    for geo_res in ["nation", "county", "hsa_nci"]:
+        if geo_res == "nation":
+            filter_condition = "data_table.geography = 'United States'"
+            geo_value_col = "'us'"
+        elif geo_res == "county":
+            filter_condition = "data_table.county != 'All' AND data_table.geography != 'United States'"
+            geo_value_col = "data_table.fips"
+        elif geo_res == "nci_hsa":
+            filter_condition = "data_table.county != 'All' AND data_table.geography != 'United States'"
+            geo_value_col = "data_table.hsa_nci_id"
 
-            move_to_single_table = SQLExecuteQueryDoubleOperator(
-                task_id=f"merge_{signal}_nation",
-                conn_id=CONST.PG_CONN_ID,
-                sql=f"""
-                    INSERT INTO {CONST.PIPELINE_ID}.{CONST.LONG_TABLE_PREFIX}_{source_date_str} (
-                        signal, geo_type, geo_value, fill_method, time_value, val
-                    )
-                    SELECT '{signal}' as signal, 'nation' as geo_type, geo_value, 'source' as fill_method, time_value, val
-                    FROM {CONST.PIPELINE_ID}.{table_name};
-                """,
-                pool="geomap_pool",
-            )
-            map_nation >> move_to_single_table
-            map_nation_tasks.append(map_nation)
-        return map_nation_tasks
+        @task_group(group_id=f"{geo_res}_tasks")
+        def extracting_tasks(geo_res, source_date_str, signal_columns):
+            @task(pool="geomap_pool", map_index_template="{{ signal }}")
+            def extract_present(geo_res, source_date_str, signal, **context):
+                table_name = f"{signal}__{geo_res}__{source_date_str}"
+                pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
+                pg_hook.run_template(
+                    sql=f"""
+                        DROP TABLE IF EXISTS {CONST.PIPELINE_ID}.{table_name};
+                        CREATE TABLE {CONST.PIPELINE_ID}.{table_name} AS
+                        SELECT time_value, {geo_value_col} as geo_value, {signal} as val
+                        FROM {CONST.PIPELINE_ID}.{table_name_normalized} data_table
+                        WHERE {filter_condition} 
+                        ORDER BY geo_value, time_value DESC;
+                    """,
+                    params={},
+                    context=context,
+                )
+                return table_name
 
-    @task_group
-    def state_tasks():
-        map_state_tasks = []
-        for signal in CONST.SOCRATA_SIGNALS_MAP.values():
-            table_name = f"{signal}__state__{source_date_str}"
-            # The whole point here is just to go from state_name to state (e.g.
-            # Texas to TX). It's 1-to-1 mapping, so no aggregation is done.
-            map_state = GeomapOperator(
-                task_id=f"extract_state_{signal}_table",
-                conn_id=db_conn_id,
-                rate_like=True,
-                missing_fill_ave=False,
-                source=CONST.PIPELINE_ID,
-                from_table_name=table_name_normalized,
-                to_table_name=table_name,
-                from_code="state_name",
-                to_code="state",
-                data_col=signal,
-                group_by_cols=["time_value"],
-                filter_conditions="data_table.county = 'All' AND data_table.geography != 'United States'",
-                from_geo_col="geography",
-                crosswalk_version_id=CROSSWALK_VERSION,
-                pool="geomap_pool",
-            )
-            move_to_single_table = SQLExecuteQueryDoubleOperator(
-                task_id=f"merge_{signal}_state",
-                conn_id=CONST.PG_CONN_ID,
-                sql=f"""
-                    INSERT INTO {CONST.PIPELINE_ID}.{CONST.LONG_TABLE_PREFIX}_{source_date_str} (
-                        signal, geo_type, geo_value, fill_method, time_value, val
-                    )
-                    SELECT '{signal}' as signal, 'state' as geo_type, geo_value, 'source' as fill_method, time_value, val
-                    FROM {CONST.PIPELINE_ID}.{table_name};
-                """,
-                pool="geomap_pool",
-            )
-            map_state >> move_to_single_table
-            map_state_tasks.append(map_state)
-        return map_state_tasks
+            @task(pool="geomap_pool", map_index_template="{{ signal }}")
+            def merge_present_into_long_table(geo_res, source_date_str, signal, **context):
+                table_name = f"{signal}__{geo_res}__{source_date_str}"
+                pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
+                pg_hook.run_template(
+                    sql=f"""
+                        INSERT INTO {CONST.PIPELINE_ID}.{CONST.LONG_TABLE_PREFIX}_{source_date_str} (
+                            signal, geo_type, geo_value, fill_method, time_value, val
+                        )
+                        SELECT '{signal}' as signal, '{geo_res}' as geo_type, geo_value, 'source' as fill_method, time_value, val
+                        FROM {CONST.PIPELINE_ID}.{table_name} data_table;
+                    """,
+                    params={},
+                    context=context,
+                )
 
-    @task_group
-    def county_tasks():
-        map_county_tasks = []
-        for signal in CONST.SOCRATA_SIGNALS_MAP.values():
-            table_name = f"{signal}__county__{source_date_str}"
-            map_county = SQLExecuteQueryDoubleOperator(
-                task_id=f"extract_{signal}_county_table",
-                conn_id=db_conn_id,
-                sql=f"""
-                    DROP TABLE IF EXISTS {CONST.PIPELINE_ID}.{table_name};
-                    CREATE TABLE {CONST.PIPELINE_ID}.{table_name} AS
-                    SELECT time_value, data_table.fips as geo_value, {signal} as val
-                    FROM {CONST.PIPELINE_ID}.{table_name_normalized} data_table
-                    WHERE data_table.county != 'All' AND data_table.geography != 'United States'
-                    ORDER BY geo_value, time_value DESC;
-                """,
-                pool="geomap_pool",
-            )
-            move_to_single_table = SQLExecuteQueryDoubleOperator(
-                task_id=f"merge_{signal}_county",
-                conn_id=CONST.PG_CONN_ID,
-                sql=f"""
-                    INSERT INTO {CONST.PIPELINE_ID}.{CONST.LONG_TABLE_PREFIX}_{source_date_str} (
-                        signal, geo_type, geo_value, fill_method, time_value, val
-                    )
-                    SELECT '{signal}' as signal, 'county' as geo_type, geo_value, 'source' as fill_method, time_value, val
-                    FROM {CONST.PIPELINE_ID}.{table_name};
-                """,
-                pool="geomap_pool",
-            )
-            map_county >> move_to_single_table
-            map_county_tasks.append(map_county)
-        return map_county_tasks
+            # map both over signal columns and then pair
+            mapped_extract = extract_present.partial(
+                geo_res=geo_res,
+                source_date_str=source_date_str,
+            ).expand(signal=signal_columns)
+            mapped_merge = merge_present_into_long_table.partial(
+                geo_res=geo_res, source_date_str=source_date_str
+            ).expand(signal=signal_columns)
+            return mapped_extract >> mapped_merge
 
-    @task_group
-    def hsa_nci_tasks():
-        map_hsa_nci_tasks = []
-        for signal in CONST.SOCRATA_SIGNALS_MAP.values():
-            table_name = f"{signal}__hsa_nci__{source_date_str}"
-            map_hsa_nci = SQLExecuteQueryDoubleOperator(
-                task_id=f"extract_{signal}_hsa_nci_table",
-                conn_id=db_conn_id,
-                # We use MIN here just to pick a representative value, since all
-                # the values in a given HSA-NCI level are the same (the data is
-                # reported at the HSA-NCI level). We could use ANY_VALUE, if our
-                # Postgres was 16+, it's 12 on our local dev.
-                sql=f"""
-                    DROP TABLE IF EXISTS {CONST.PIPELINE_ID}.{table_name};
-                    CREATE TABLE {CONST.PIPELINE_ID}.{table_name} AS
-                    SELECT time_value, data_table.hsa_nci_id as geo_value, MIN(data_table.{signal}) as val
-                    FROM {CONST.PIPELINE_ID}.{table_name_normalized} data_table
-                    WHERE data_table.hsa_nci_id IS NOT NULL AND data_table.hsa_nci_id != 'All'
-                    GROUP BY time_value, geo_value
-                    ORDER BY geo_value, time_value DESC;
-                """,
-                pool="geomap_pool",
-            )
-            move_to_single_table = SQLExecuteQueryDoubleOperator(
-                task_id=f"merge_{signal}_hsa_nci",
-                conn_id=CONST.PG_CONN_ID,
-                sql=f"""
-                    INSERT INTO {CONST.PIPELINE_ID}.{CONST.LONG_TABLE_PREFIX}_{source_date_str} (
-                        signal, geo_type, geo_value, fill_method, time_value, val
-                    )
-                    SELECT '{signal}' as signal, 'hsa_nci' as geo_type, geo_value, 'source' as fill_method, time_value, val
-                    FROM {CONST.PIPELINE_ID}.{table_name};
-                """,
-                pool="geomap_pool",
-            )
-            map_hsa_nci >> move_to_single_table
-            map_hsa_nci_tasks.append(map_hsa_nci)
-        return map_hsa_nci_tasks
+        across_geos.append(extracting_tasks(geo_res, source_date_str, signal_columns))
 
-    across_geos = nation_tasks() + state_tasks() + county_tasks() + hsa_nci_tasks()
     for geo_res in GEOS:
         # Nation state hsa_nci and county are already handled above
-        if geo_res in ["nation", "state", "county", "hsa_nci"]:
+        if geo_res in ["nation", "county", "hsa_nci"]:
             continue
             # TODO possibly add a sensor to auto-trigger the geo mapping portion if the relevant geo mapping tables change
-        if geo_res == "hhs":
+        if geo_res in ["state", "hhs"]:
             from_code = "state_name"
             filter_condition = "data_table.county = 'All' AND data_table.geography != 'United States'"
             from_geo_col = "geography"
@@ -366,53 +260,72 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str, source_da
             from_geo_col = "fips"
 
         @task_group(group_id=f"{geo_res}_tasks")
-        def extract_geos(from_code, filter_condition):
-            geo_across_signals = []
-            for signal in CONST.SOCRATA_SIGNALS_MAP.values():
+        def extract_geos(from_code, filter_condition, geo_res, source_date_str):
+            @task(pool="geomap_pool", map_index_template="{{ signal }}")
+            def get_geo_table_kwargs(fill_type, signal, geo_res, source_date_str):
+                return {
+                    "to_table_name": f"{signal}_f{fill_type[0]}__{geo_res}__{source_date_str}",
+                    "data_col": signal,
+                }
 
-                @task_group(group_id=f"{signal}_tasks")
-                def extract_signals():
-                    make_tables = []
-                    for fill_type in ["zero", "ave"]:
-                        to_table_name = f"{signal}_f{fill_type[0]}__{geo_res}__{source_date_str}"
-                        make_geo_table_fill = GeomapOperator(
-                            task_id=f"extract_{geo_res}_{signal}_table_fill_{fill_type}",
-                            conn_id=db_conn_id,
-                            rate_like=True,
-                            missing_fill_ave=fill_type == "ave",
-                            source=CONST.PIPELINE_ID,
-                            from_table_name=table_name_normalized,
-                            to_table_name=to_table_name,
-                            from_code=from_code,
-                            to_code=geo_res,
-                            data_col=signal,
-                            group_by_cols=["time_value"],
-                            filter_conditions=filter_condition,
-                            from_geo_col=from_geo_col,
-                            crosswalk_version_id=CROSSWALK_VERSION,
-                            pool="geomap_pool",
-                        )
-                        move_to_single_table = SQLExecuteQueryDoubleOperator(
-                            task_id=f"merge_{geo_res}_{signal}_{fill_type}",
-                            conn_id=CONST.PG_CONN_ID,
-                            sql=f"""
-                                INSERT INTO {CONST.PIPELINE_ID}.{CONST.LONG_TABLE_PREFIX}_{source_date_str} (
-                                    signal, geo_type, geo_value, fill_method, time_value, val
-                                )
-                                SELECT '{signal}' as signal, '{geo_res}' as geo_type, geo_value, '{fill_type}' as fill_method, time_value, val
-                                FROM {CONST.PIPELINE_ID}.{to_table_name};
-                            """,
-                            pool="geomap_pool",
-                        )
-                        make_geo_table_fill >> move_to_single_table
-                        make_tables.append(make_geo_table_fill)
-                    return make_tables
+            make_tables = []
+            for fill_type in ["zero", "ave"]:
+                geo_table_kwargs = (
+                    get_geo_table_kwargs.override(task_id=f"get_geo_table_kwargs_{fill_type}")
+                    .partial(fill_type=fill_type, geo_res=geo_res, source_date_str=source_date_str)
+                    .expand(signal=signal_columns)
+                )
+                make_geo_table_fill = GeomapOperator.partial(
+                    task_id=f"extract_{geo_res}_table_fill_{fill_type}",
+                    conn_id=db_conn_id,
+                    rate_like=True,
+                    missing_fill_ave=fill_type == "ave",
+                    source=CONST.PIPELINE_ID,
+                    from_table_name=table_name_normalized,
+                    from_code=from_code,
+                    to_code=geo_res,
+                    group_by_cols=["time_value"],
+                    filter_conditions=filter_condition,
+                    from_geo_col=from_geo_col,
+                    crosswalk_version_id=CROSSWALK_VERSION,
+                    pool="geomap_pool",
+                    map_index_template="{{ task.params['data_cols'][0][0] }}",
+                ).expand_kwargs(geo_table_kwargs)
 
-                geo_across_signals.append(extract_signals())
-            return geo_across_signals
+                @task(pool="geomap_pool", map_index_template="{{ signal }}")
+                def merge_into_long_table(signal, geo_res, fill_type, source_date_str, **context):
+                    if geo_res == "state" and fill_type == "ave":
+                        # this is a duplicate of the the other data and we shouldn't include it
+                        return
+                    elif geo_res == "state" and fill_type == "zero":
+                        insert_fill_type = "source"
+                    else:
+                        insert_fill_type = fill_type
+                    to_table_name = f"{signal}_f{fill_type[0]}__{geo_res}__{source_date_str}"
+                    pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
+                    pg_hook.run_template(
+                        sql=f"""
+                            INSERT INTO {CONST.PIPELINE_ID}.{CONST.LONG_TABLE_PREFIX}_{source_date_str} (
+                                signal, geo_type, geo_value, fill_method, time_value, val
+                            )
+                            SELECT '{signal}' as signal, '{geo_res}' as geo_type, geo_value, '{insert_fill_type}' as fill_method, time_value, val
+                            FROM {CONST.PIPELINE_ID}.{to_table_name};
+                        """,
+                        params={},
+                        context=context,
+                    )
+                    return to_table_name
 
-        across_geos.append(extract_geos(from_code, filter_condition))
-    across_geos
+                make_geo_table_fill >> merge_into_long_table.override(
+                    task_id=f"merge_{fill_type}_into_long_table"
+                ).partial(geo_res=geo_res, fill_type=fill_type, source_date_str=source_date_str).expand(
+                    signal=signal_columns
+                )
+                make_tables.append(make_geo_table_fill)
+
+            return make_tables
+
+        across_geos.append(extract_geos(from_code, filter_condition, geo_res, source_date_str))
 
 
 nssp()
