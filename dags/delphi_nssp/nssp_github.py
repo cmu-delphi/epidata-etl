@@ -207,8 +207,6 @@ def nssp():
             "to_table_name": table_name_normalized,
             "rename_column_mapping": list(rename_mapping.items()),
             "columns_to_check": list(CONST.GITHUB_SIGNALS_MAP.values()),
-            "key_columns": CONST.NORMALIZED_KEY_COLUMNS,
-            "all_columns": list(CONST.ALL_SOCRATA_COLUMNS.keys()),
         },
     )
 
