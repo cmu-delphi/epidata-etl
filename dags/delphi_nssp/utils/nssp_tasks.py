@@ -34,6 +34,7 @@ def normalize_nssp_table(source_date_str, table_name_normalized, **context):
             "source": CONST.PIPELINE_ID,
             "from_table_name": f"{CONST.SOURCE_TABLE_PREFIX}_{source_date_str}",
             "to_table_name": table_name_normalized,
+            "includes_buildnumber": "buildnumber" in old_columns,
             "rename_column_mapping": [
                 (old_col_name, new_col_name)
                 for old_col_name, new_col_name in rename_mapping.items()
