@@ -74,9 +74,12 @@ def merge_into_long_table(signal, geo_res, fill_type, source_date_str, **context
     if geo_res == "state" and fill_type == "ave":
         # this is a duplicate of the other data and we shouldn't include it
         return
-    elif geo_res in ["state", *CONST.EXTRACT_ONLY_GEOS]:
+    elif geo_res in CONST.EXTRACT_ONLY_GEOS:
         insert_fill_type = "source"
         short_fill = ""
+    elif geo_res == "state":
+        insert_fill_type = "source"
+        short_fill = "_fz"
     else:
         insert_fill_type = fill_type
         short_fill = f"_f{fill_type[0]}"
