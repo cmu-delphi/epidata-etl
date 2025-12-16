@@ -30,18 +30,6 @@ BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
 S3_KEY = "{{ ti.xcom_pull(task_ids='generate_s3_key') }}"
 CROSSWALK_VERSION = 20251017
 
-params = {
-    "signals": {
-        "percent_visits_combined": "pct_ed_visits_combined",
-        "percent_visits_covid": "pct_ed_visits_covid",
-        "percent_visits_influenza": "pct_ed_visits_influenza",
-        "percent_visits_rsv": "pct_ed_visits_rsv",
-        "percent_visits_smoothed": "smoothed_pct_ed_visits_combined",
-        "percent_visits_smoothed_1": "smoothed_pct_ed_visits_influenza",
-        "percent_visits_smoothed_covid": "smoothed_pct_ed_visits_covid",
-        "percent_visits_smoothed_rsv": "smoothed_pct_ed_visits_rsv",
-    }
-}
 POKE_INTERVAL_MINUTES = 15
 # If "day", then the second report in a day will be treated as a patch. If
 # "week", then the second report in a week will be treated as a patch. If
@@ -173,23 +161,19 @@ def nssp():
 
 
 @task_group
-def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str, source_date_str: str, signal_columns):
+def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str, source_date_str: str, signal_columns: list[str]):
     "Geomapping tasks for NSSP."
-    # TODO: Our schema isn't consistent. The nation and state tables contain every signal
-    # in a single table, but the rest of the geographies have a table for each signal.
-    # We should standardize this.
 
-    # Since national-level data is already present in the data, we just need to
-    # filter out the state and county data.
+    # Geographies that are already present just need to be pulled out.
     @task(pool="geomap_pool", map_index_template="{{ geo_res }}   {{ signal }}")
-    def extract_present(source_date_str, geo_res: Literal["nation", "county", "nci_hsa"], signal, **context):
+    def extract_present(source_date_str, geo_res: Literal["nation", "county", "hsa_nci"], signal, **context):
         if geo_res == "nation":
             filter_conditions = "data_table.geography = 'United States'"
             geo_value_col = "'us'"
         elif geo_res == "county":
             filter_conditions = "data_table.county != 'All' AND data_table.geography != 'United States'"
             geo_value_col = "data_table.fips"
-        elif geo_res == "nci_hsa":
+        elif geo_res == "hsa_nci":
             filter_conditions = "data_table.hsa_nci_id IS NOT NULL AND data_table.hsa_nci_id != 'All'"
             geo_value_col = "data_table.hsa_nci_id"
         table_name = f"{signal}__{geo_res}__{source_date_str}"
@@ -213,7 +197,7 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str, source_da
         source_date_str=source_date_str,
     ).expand(signal=signal_columns, geo_res=CONST.EXTRACT_ONLY_GEOS)
 
-    # merge the individual tables into a single table for versioning and acquisition
+    # Merge into a single table for versioning and acquisition.
     merged_present_geos = (
         merge_into_long_table.override(task_id="merge_present_into_long_table")
         .partial(

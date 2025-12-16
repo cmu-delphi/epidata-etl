@@ -17,7 +17,7 @@ LONG_TABLE_PREFIX = "nssp_long"
 SOURCE_TABLE_PREFIX = "pull_data"
 
 GEOS = os.getenv("NSSP_GEOS", "nation,state,hhs,hrr,msa,county,hsa_nci").split(",")
-EXTRACT_ONLY_GEOS = ["nation", "county", "nci_hsa"]
+EXTRACT_ONLY_GEOS = ["nation", "county", "hsa_nci"]
 
 RAW_KEY_COLUMNS = {
     DATE_COLUMN_NAME: "date",
