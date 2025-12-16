@@ -1,6 +1,7 @@
 """tasks for delphi_nssp"""
 
 from copy import deepcopy
+from textwrap import dedent
 
 from airflow.sdk import task
 
@@ -23,7 +24,7 @@ def _get_table_columns(table_name: str, table_schema: str) -> list[str]:
 def normalize_nssp_table(source_date_str, table_name_normalized, **context):
     """Create a normalized table from the raw one. Note that this WILL always destroy the later table."""
     # Clear old normalized_table.
-    clear_table = f"""
+    clear_table = f"""\
     DROP TABLE IF EXISTS {CONST.PIPELINE_ID}.{table_name_normalized};
     """
 
@@ -39,14 +40,14 @@ def normalize_nssp_table(source_date_str, table_name_normalized, **context):
             continue
         # Cast and null out strings in non-text columns
         if col_type != "text":
-            column_expressions.append(f"""
+            column_expressions.append(f"""\
             CAST(
                 CASE WHEN {col_name} ~ '{NULL_REGEX}' THEN NULL ELSE {col_name} END AS {col_type}
             ) AS {col_name}
             """)
         else:
             column_expressions.append(f"{col_name} AS {col_name}")
-    move_and_cast = f"""
+    move_and_cast = f"""\
     CREATE TABLE {CONST.PIPELINE_ID}.{table_name_normalized} AS
     SELECT
     {",\n".join(column_expressions)}
@@ -55,17 +56,40 @@ def normalize_nssp_table(source_date_str, table_name_normalized, **context):
 
     # If buildnumber is a column, filter to the maximum value
     if "buildnumber" in old_columns:
-        delete_buildnumber = f"""
+        deduplicate_buildnumber = f"""\
         DELETE FROM {CONST.PIPELINE_ID}.{table_name_normalized} WHERE
         buildnumber != (SELECT max(buildnumber) FROM {CONST.PIPELINE_ID}.{table_name_normalized});
         """
     else:
-        delete_buildnumber = ""
+        deduplicate_buildnumber = ""
 
     # Make sure to zero-pad the FIPs codes.
-    zero_pad_fips = f"""
+    zero_pad_fips = f"""\
     UPDATE {CONST.PIPELINE_ID}.{table_name_normalized} SET fips = LPAD(fips, 5, '0');
     """
+
+    # Filter out rows where all the values are null.
+    filter_condition_list = []
+    for col_name in CONST.SIGNALS_MAP:
+        if col_name not in old_columns:
+            continue
+        filter_condition_list.append(f"{col_name} IS NULL")
+    filter_nulls = f"""\
+    DELETE FROM {CONST.PIPELINE_ID}.{table_name_normalized} WHERE
+    {" AND ".join(filter_condition_list)};
+    """
+
+    # Wyoming 0s are actually NULLs.
+    correct_wyoming_expressions = []
+    for col_name in CONST.SIGNALS_MAP:
+        if col_name not in old_columns:
+            continue
+        correct_wyoming_expressions.append(f"""\
+        UPDATE {CONST.PIPELINE_ID}.{table_name_normalized}
+        SET {col_name} = double precision 'NaN'
+        WHERE {col_name} = 0 AND geography = 'Wyoming';
+        """)
+    correct_wyoming_zeros = "\n".join(correct_wyoming_expressions)
 
     # Rename the columns to the names in the signals_map (names we're already
     # committed to using downstream).
@@ -76,45 +100,24 @@ def normalize_nssp_table(source_date_str, table_name_normalized, **context):
     for old_col_name, new_col_name in rename_mapping.items():
         if old_col_name in old_columns:
             # only remap if the column exists
-            rename_columns_list += f"""
+            rename_columns_list.append(f"""\
             ALTER TABLE {CONST.PIPELINE_ID}.{table_name_normalized} RENAME COLUMN {old_col_name} TO {new_col_name};
-            """
+            """)
     rename_columns = "\n".join(rename_columns_list)
 
-    # Filter out rows where all the values are null.
-    filter_condition_list = []
-    for col_name in CONST.ALL_COLUMNS_TYPES:
-        if col_name not in old_columns:
-            continue
-        filter_condition_list.append(f"{col_name} IS NULL")
-    filter_nulls = f"""
-    DELETE FROM {CONST.PIPELINE_ID}.{table_name_normalized} WHERE
-    {"AND ".join(filter_condition_list)};
-    """
-
-    # Wyoming 0s are actually NULLs.
-    correct_wyoming_expressions = []
-    for col_name in CONST.ALL_COLUMNS_TYPES:
-        if col_name not in old_columns:
-            continue
-        correct_wyoming_expressions.append(f"""
-        UPDATE {CONST.PIPELINE_ID}.{table_name_normalized}
-        SET {col_name} = double precision 'NaN'
-        WHERE {col_name} = 0 AND geography = 'Wyoming';
-        """)
-    correct_wyoming_zeros = "\n".join(correct_wyoming_expressions)
-
     # Assemble and run.
-    full_normalization_sql = "\n".join(
-        [
-            clear_table,
-            move_and_cast,
-            delete_buildnumber,
-            zero_pad_fips,
-            rename_columns,
-            filter_nulls,
-            correct_wyoming_zeros,
-        ]
+    full_normalization_sql = dedent(
+        "".join(
+            [
+                clear_table,
+                move_and_cast,
+                deduplicate_buildnumber,
+                zero_pad_fips,
+                filter_nulls,
+                correct_wyoming_zeros,
+                rename_columns,
+            ]
+        )
     )
     pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
     pg_hook.run_template(

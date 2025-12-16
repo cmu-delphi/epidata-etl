@@ -88,7 +88,6 @@ def nssp():
 
     filename = get_filename()
     delphi_ts = get_delphi_ts()
-
     source_date_str = get_source_date()
 
     create_long_table = SQLExecuteQueryDoubleOperator(
@@ -119,8 +118,6 @@ def nssp():
         schema_types=None,
         postgres_conn_id=CONST.PG_CONN_ID,
         aws_conn_id=CONST.AWS_CONN_ID,
-        # week_end comes in the format "2022-10-01T00:00:00.000"
-        datetime_formats={"%Y-%m-%dT%H:%M:%S%.3f": "week_end"},
         mode="create",
         trigger_rule="none_failed_min_one_success",
     )
@@ -209,7 +206,7 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str, source_da
                         CREATE TABLE {CONST.PIPELINE_ID}.{table_name} AS
                         SELECT time_value, {geo_value_col} as geo_value, {signal} as val
                         FROM {CONST.PIPELINE_ID}.{table_name_normalized} data_table
-                        WHERE {filter_condition} 
+                        WHERE {filter_condition}
                         ORDER BY geo_value, time_value DESC;
                     """,
                     params={},
