@@ -28,6 +28,9 @@ NORMALIZED_KEY_COLUMNS = [
     "trend_source",
 ]
 
+GEOS = os.getenv("NSSP_GEOS", "nation,state,hhs,hrr,msa,county,hsa_nci").split(",")
+EXTRACT_ONLY_GEOS = ["nation", "county", "nci_hsa"]
+
 ALL_COLUMNS_TYPES = {
     DATE_COLUMN_NAME: "date",
     "geography": "text",

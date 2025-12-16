@@ -128,3 +128,30 @@ def normalize_nssp_table(source_date_str, table_name_normalized, **context):
 
     new_columns = [CONST.SIGNALS_MAP[old_col] for old_col in old_columns if old_col in CONST.SIGNALS_MAP.keys()]
     return new_columns
+
+
+@task(pool="geomap_pool", map_index_template="{{ geo_res }}  {{ signal }}")
+def merge_into_long_table(signal, geo_res, fill_type, source_date_str, **context):
+    if geo_res == "state" and fill_type == "ave":
+        # this is a duplicate of the other data and we shouldn't include it
+        return
+    elif geo_res in ["state", *CONST.EXTRACT_ONLY_GEOS]:
+        insert_fill_type = "source"
+        short_fill = ""
+    else:
+        insert_fill_type = fill_type
+        short_fill = f"_f{fill_type[0]}"
+    to_table_name = f"{signal}{short_fill}__{geo_res}__{source_date_str}"
+    pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
+    pg_hook.run_template(
+        sql=f"""
+            INSERT INTO {CONST.PIPELINE_ID}.{CONST.LONG_TABLE_PREFIX}_{source_date_str} (
+                signal, geo_type, geo_value, fill_method, time_value, val
+            )
+            SELECT '{signal}' as signal, '{geo_res}' as geo_type, geo_value, '{insert_fill_type}' as fill_method, time_value, val
+            FROM {CONST.PIPELINE_ID}.{to_table_name};
+        """,
+        params={},
+        context=context,
+    )
+    return to_table_name
