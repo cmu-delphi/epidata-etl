@@ -79,13 +79,14 @@ class AcquisitionOperator(BaseOperator):
             kwargs["task_id"] = "AcquisitionTask"
 
         self.logger = structlog.get_logger("acquisitionOperator")
-        self.issue_date = issue_date
 
         super().__init__(*args, **kwargs)
 
     def execute(self, **kwargs):
-        if os.getenv("SKIP_ACQUISITION_TASK") == "True":
+        if os.getenv("SKIP_ACQUISITION_TASK", "false").lower() == "true":
+            # TODO: consider using this instead of or in addition to the above: RUNTIME_ENVIRONMENT=="forecasting"
             raise AirflowSkipException("Skipping task due to SKIP_ACQUISITION_TASK==True.")
+
         ## create CSV files from data produced before this Task, transfer them to an "acquisition" machine, then start an acquisition job via Cronicle
         ##########
         # final full structure should look like this (w/ multiple CSV files) :
@@ -96,15 +97,16 @@ class AcquisitionOperator(BaseOperator):
 
         # get run parameters:
         context = kwargs["context"]
-        source = self.source or context["task_instance"].dag_id
         run_id = context["run_id"]
+        # use context parameters for `source` and `issue_date` unless overridden in constructor:
+        self.source = self.source or context["task_instance"].dag_id
         self.issue_date = self.issue_date or context["ds_nodash"]
         # generate unique identifier for this run, a string of `nonce_len` hexidecimal chars:
         nonce = secrets.token_hex(ceil(nonce_len / 2))[:nonce_len]
 
         # create local directories:
-        base_dir = f"acquisition_operator__{source}__{run_id}__{nonce}"
-        csv_dir = f"{base_dir}/issue_{self.issue_date}/beta_{source}"
+        base_dir = f"acquisition_operator__{self.source}__{run_id}__{nonce}"
+        csv_dir = f"{base_dir}/issue_{self.issue_date}/beta_{self.source}"
         os.mkdir(base_dir)  # seperate call because it should fail if dir already exists
         os.makedirs(csv_dir)  # recursively creates ultimate CSV location directory
         self.logger.info("Local CSV directory created", csv_dir=csv_dir)
@@ -114,9 +116,8 @@ class AcquisitionOperator(BaseOperator):
             cursor = pg_conn.cursor()
 
             # if the data hasn't already been collated, do that
-            if self.load_table is None:
-                self.load_table = f"{source}.epidata_load_{self.issue_date}_{nonce}"
-                self._collate_load_table(source, cursor)
+            if not self.load_table:
+                self._collate_load_table(nonce, cursor)
 
             self._create_local_csv_files(csv_dir, cursor)
 
@@ -138,8 +139,9 @@ class AcquisitionOperator(BaseOperator):
 
         self.logger.info("Acquisition Task complete")
 
-    def _collate_load_table(self, source, cursor):
+    def _collate_load_table(self, nonce, cursor):
         # Create long table for this schema
+        self.load_table = f"{self.source}.epidata_load_{self.issue_date}_{nonce}"
         # TODO: consider changing `time_value` to INTEGER type
         create_epidata_table = f"""
             DROP TABLE IF EXISTS {self.load_table};
@@ -161,7 +163,7 @@ class AcquisitionOperator(BaseOperator):
                 table_name
             FROM information_schema.tables
             WHERE
-            table_schema='{source}'
+            table_schema='{self.source}'
             AND table_name LIKE '%\\_\\_%\\_\\_{self.issue_date}';"""  # NOTE: underscores are escaped, otherwise they are used as single-char wildcards in sql LIKE
         cursor.execute(tables_query)
         tables = {table[0] for table in cursor.fetchall()}
@@ -178,7 +180,7 @@ class AcquisitionOperator(BaseOperator):
                     geo_value,
                     '{signal}' as signal,
                     val
-                FROM {source}.{table}"""
+                FROM {self.source}.{table}"""
             cursor.execute(insert_table)
         cursor.connection.commit()
         self.logger.info("Individual signal*geotype tables combined")
@@ -248,7 +250,7 @@ class AcquisitionOperator(BaseOperator):
         # TODO: maybe .tgz the dir first?  will have to decompress later. SSHHook uses compression by default: https://github.com/apache/airflow/blob/providers-ssh/4.1.3/providers/ssh/src/airflow/providers/ssh/hooks/ssh.py#L141
         ssh_hook = SSHHook(ssh_conn_id=self.ssh_conn_id)
         paramiko_client = ssh_hook.get_conn()
-        scp_client = SCPClient(paramiko_client.get_transport(), socket_timeout=300)
+        scp_client = SCPClient(paramiko_client.get_transport())
         ssh_extra = ssh_hook.get_connection(ssh_hook.ssh_conn_id).extra_dejson
         if ssh_extra and "acq_dir_prefix" in ssh_extra and ssh_extra["acq_dir_prefix"]:
             pfx = ssh_extra["acq_dir_prefix"]
