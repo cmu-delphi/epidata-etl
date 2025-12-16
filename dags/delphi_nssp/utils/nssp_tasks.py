@@ -51,7 +51,7 @@ SELECT
         if old_columns and col_type != "text":
             # non-text columns need to be converted, but we need values like
             # "Data Not Available" to return NULL rather than throw an error
-            null_regex = ".*[a-z,A-S,Q-Z]{(2,)}.*"
+            null_regex = ".*[a-z,A-S,Q-Z]{2,}.*"
             # the regex requires at least 2 alphabetical characters to rule out
             # dates of the form `2024-12-12T23:01:00`
             sql_to_run += f"""
