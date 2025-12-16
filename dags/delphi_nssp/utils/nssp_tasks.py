@@ -43,7 +43,7 @@ def normalize_nssp_table(source_date_str, table_name_normalized, **context):
             # source, but SQL is case-insensitive for identifiers (and defaults
             # to lower case).
             "includes_buildnumber": "buildnumber" in present_columns,
-            "raw_value_columns": list(CONST.RAW_VALUE_COLUMNS.keys()),
+            "raw_value_columns": [col_name for col_name in CONST.RAW_VALUE_COLUMNS if col_name in present_columns],
             # the non-string columns need to be converted from strings during normalization
             "convert_columns": [
                 (col_name, col_type)
