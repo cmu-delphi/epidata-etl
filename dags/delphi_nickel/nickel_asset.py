@@ -1,4 +1,4 @@
-"Manage the datalake assets for nssp."
+"Manage the datalake assets for nickel."
 
 import os
 import re
