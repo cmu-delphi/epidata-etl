@@ -16,22 +16,10 @@ DATE_COLUMN_NAME = "week_end"
 LONG_TABLE_PREFIX = "nssp_long"
 SOURCE_TABLE_PREFIX = "pull_data"
 
-NORMALIZED_KEY_COLUMNS = [
-    DATE_COLUMN_NAME,
-    "geography",
-    "county",
-    "fips",
-    "hsa",
-    "hsa_counties",
-    "hsa_nci_id",
-    "county",
-    "trend_source",
-]
-
 GEOS = os.getenv("NSSP_GEOS", "nation,state,hhs,hrr,msa,county,hsa_nci").split(",")
 EXTRACT_ONLY_GEOS = ["nation", "county", "nci_hsa"]
 
-ALL_COLUMNS_TYPES = {
+RAW_KEY_COLUMNS = {
     DATE_COLUMN_NAME: "date",
     "geography": "text",
     "county": "text",
@@ -44,22 +32,25 @@ ALL_COLUMNS_TYPES = {
     "hsa_nci_id": "text",
     "county": "text",
     "trend_source": "text",
+    "buildnumber": "date",
+}
+RAW_VALUE_COLUMNS = {
     "percent_visits_covid": "float4",
     "percent_visits_influenza": "float4",
     "percent_visits_rsv": "float4",
-    "buildnumber": "date",
     "percent_visits_combined": "float4",
     "percent_visits_smoothed": "float4",
     "percent_visits_smoothed_covid": "float4",
     "percent_visits_smoothed_1": "float4",
     "percent_visits_smoothed_rsv": "float4",
     "percent_visits_ari": "float4",
-    "ed_trends_ari": "text",
+    # "ed_trends_ari": "text",
     # "ari_threshold_classification": "float4",
     # "covid_threshold_classification": "float4",
     # "influenza_threshold_classification": "float4",
     # "rsv_threshold_classification": "float4",
 }
+ALL_COLUMNS = RAW_KEY_COLUMNS | RAW_VALUE_COLUMNS
 
 
 SIGNALS_MAP = {

@@ -1,7 +1,7 @@
 """tasks for delphi_nssp"""
 
 from copy import deepcopy
-from textwrap import dedent
+from pathlib import Path
 
 from airflow.sdk import task
 
@@ -10,7 +10,10 @@ from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
 
 
 def _get_table_columns(table_name: str, table_schema: str) -> list[str]:
-    """Get the list of column names for a given table."""
+    """Get the list of column names for a given table.
+
+    Useful when raw files have inconsistent columns.
+    """
     pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
     column_tuples = pg_hook.get_records(f"""
     SELECT column_name FROM information_schema.columns
@@ -23,110 +26,46 @@ def _get_table_columns(table_name: str, table_schema: str) -> list[str]:
 @task
 def normalize_nssp_table(source_date_str, table_name_normalized, **context):
     """Create a normalized table from the raw one. Note that this WILL always destroy the later table."""
-    # Clear old normalized_table.
-    clear_table = f"""\
-    DROP TABLE IF EXISTS {CONST.PIPELINE_ID}.{table_name_normalized};
-    """
-
-    # Move the data to the normalized table. Cast to the correct column types,
-    # nulling out non-numeric/date values like "Data Not Available."
-    NULL_REGEX = ".*[a-z,A-S,Q-Z]{2,}.*"  # Detect non-numeric strings with at least 2 letters
-    old_columns = _get_table_columns(f"{CONST.SOURCE_TABLE_PREFIX}_{source_date_str}", CONST.PIPELINE_ID)
-    print(old_columns)
-    column_expressions = []
-    for col_name, col_type in CONST.ALL_COLUMNS_TYPES.items():
-        # Skip columns that don't exist in the old table
-        if col_name not in old_columns:
-            continue
-        # Cast and null out strings in non-text columns
-        if col_type != "text":
-            column_expressions.append(f"""\
-            CAST(
-                CASE WHEN {col_name} ~ '{NULL_REGEX}' THEN NULL ELSE {col_name} END AS {col_type}
-            ) AS {col_name}
-            """)
-        else:
-            column_expressions.append(f"{col_name} AS {col_name}")
-    move_and_cast = f"""\
-    CREATE TABLE {CONST.PIPELINE_ID}.{table_name_normalized} AS
-    SELECT
-    {",\n".join(column_expressions)}
-    FROM {CONST.PIPELINE_ID}.{CONST.SOURCE_TABLE_PREFIX}_{source_date_str};
-    """
-
-    # If buildnumber is a column, filter to the maximum value
-    if "buildnumber" in old_columns:
-        deduplicate_buildnumber = f"""\
-        DELETE FROM {CONST.PIPELINE_ID}.{table_name_normalized} WHERE
-        buildnumber != (SELECT max(buildnumber) FROM {CONST.PIPELINE_ID}.{table_name_normalized});
-        """
-    else:
-        deduplicate_buildnumber = ""
-
-    # Make sure to zero-pad the FIPs codes.
-    zero_pad_fips = f"""\
-    UPDATE {CONST.PIPELINE_ID}.{table_name_normalized} SET fips = LPAD(fips, 5, '0');
-    """
-
-    # Filter out rows where all the values are null.
-    filter_condition_list = []
-    for col_name in CONST.SIGNALS_MAP:
-        if col_name not in old_columns:
-            continue
-        filter_condition_list.append(f"{col_name} IS NULL")
-    filter_nulls = f"""\
-    DELETE FROM {CONST.PIPELINE_ID}.{table_name_normalized} WHERE
-    {" AND ".join(filter_condition_list)};
-    """
-
-    # Wyoming 0s are actually NULLs.
-    correct_wyoming_expressions = []
-    for col_name in CONST.SIGNALS_MAP:
-        if col_name not in old_columns:
-            continue
-        correct_wyoming_expressions.append(f"""\
-        UPDATE {CONST.PIPELINE_ID}.{table_name_normalized}
-        SET {col_name} = double precision 'NaN'
-        WHERE {col_name} = 0 AND geography = 'Wyoming';
-        """)
-    correct_wyoming_zeros = "\n".join(correct_wyoming_expressions)
-
-    # Rename the columns to the names in the signals_map (names we're already
-    # committed to using downstream).
-    rename_mapping = deepcopy(CONST.SIGNALS_MAP)
-    # Need to rename week_end to time_value
-    rename_mapping[CONST.DATE_COLUMN_NAME] = "time_value"
-    rename_columns_list = []
-    for old_col_name, new_col_name in rename_mapping.items():
-        if old_col_name in old_columns:
-            # only remap if the column exists
-            rename_columns_list.append(f"""\
-            ALTER TABLE {CONST.PIPELINE_ID}.{table_name_normalized} RENAME COLUMN {old_col_name} TO {new_col_name};
-            """)
-    rename_columns = "\n".join(rename_columns_list)
-
-    # Assemble and run.
-    full_normalization_sql = dedent(
-        "".join(
-            [
-                clear_table,
-                move_and_cast,
-                deduplicate_buildnumber,
-                zero_pad_fips,
-                filter_nulls,
-                correct_wyoming_zeros,
-                rename_columns,
-            ]
-        )
-    )
     pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
+    from_table_name = f"{CONST.SOURCE_TABLE_PREFIX}_{source_date_str}"
+    # We need to know which columns are actually present in this raw table.
+    present_columns = _get_table_columns(from_table_name, CONST.PIPELINE_ID)
+    rename_mapping = deepcopy(CONST.SIGNALS_MAP)
+    # Also rename week_end to time_value.
+    rename_mapping[CONST.DATE_COLUMN_NAME] = "time_value"
     pg_hook.run_template(
-        sql=full_normalization_sql,
-        params={},
+        sql=Path("include/sql/nssp/normalize_nssp_table.sql"),
+        params={
+            "source": CONST.PIPELINE_ID,
+            "from_table_name": from_table_name,
+            "to_table_name": table_name_normalized,
+            # This column might be buildnumber or BuildNumber depending on
+            # source, but SQL is case-insensitive for identifiers (and defaults
+            # to lower case).
+            "includes_buildnumber": "buildnumber" in present_columns,
+            "raw_value_columns": list(CONST.RAW_VALUE_COLUMNS.keys()),
+            # the non-string columns need to be converted from strings during normalization
+            "convert_columns": [
+                (col_name, col_type)
+                for col_name, col_type in CONST.ALL_COLUMNS.items()
+                if (col_name in present_columns and col_type != "text")
+            ],
+            # string columns remain the same
+            "text_columns": [
+                col_name
+                for col_name, col_type in CONST.ALL_COLUMNS.items()
+                if (col_name in present_columns and col_type == "text")
+            ],
+            "rename_column_mapping": [
+                (old_col_name, new_col_name)
+                for old_col_name, new_col_name in rename_mapping.items()
+                if old_col_name in present_columns
+            ],
+        },
         context=context,
     )
-
-    new_columns = [CONST.SIGNALS_MAP[old_col] for old_col in old_columns if old_col in CONST.SIGNALS_MAP.keys()]
+    # go no further if there are rows that are partially missing data
+    new_columns = [CONST.SIGNALS_MAP[old_col] for old_col in present_columns if old_col in CONST.SIGNALS_MAP.keys()]
     return new_columns
 
 
