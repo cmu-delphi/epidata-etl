@@ -44,7 +44,7 @@ RAW_VALUE_COLUMNS = {
     "percent_visits_smoothed_1": "float4",
     "percent_visits_smoothed_rsv": "float4",
     "percent_visits_ari": "float4",
-    # "ed_trends_ari": "text",
+    "ed_trends_ari": "text",
     # "ari_threshold_classification": "float4",
     # "covid_threshold_classification": "float4",
     # "influenza_threshold_classification": "float4",
