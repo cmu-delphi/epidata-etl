@@ -13,6 +13,18 @@ AWS_CONN_ID = "aws_default"
 
 DATE_COLUMN_NAME = "week_end"
 
+NORMALIZED_KEY_COLUMNS = [
+    DATE_COLUMN_NAME,
+    "geography",
+    "county",
+    "fips",
+    "hsa",
+    "hsa_counties",
+    "hsa_nci_id",
+    "county",
+    "trend_source",
+]
+
 COMMON_SOURCE_COLUMNS = {
     DATE_COLUMN_NAME: "date",
     "geography": "varchar(54)",
@@ -31,7 +43,7 @@ COMMON_SOURCE_COLUMNS = {
     "percent_visits_rsv": "float4",
 }
 ALL_SOCRATA_COLUMNS = COMMON_SOURCE_COLUMNS | {
-    "buildnumber": "text",
+    "buildnumber": "date",
     "percent_visits_combined": "float4",
     "percent_visits_smoothed": "float4",
     "percent_visits_smoothed_covid": "float4",

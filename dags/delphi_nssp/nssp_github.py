@@ -11,6 +11,7 @@ from airflow.providers.standard.sensors.python import PythonSensor
 from airflow.sdk import dag, task_group
 from dotenv import load_dotenv
 
+import dags.delphi_nssp.utils.constants as CONST
 from dags.common.operators.acq_operator import AcquisitionOperator
 from dags.common.operators.geomap_operator import GeomapOperator
 from dags.common.operators.http_to_s3_operator import HttpToS3Operator
@@ -23,11 +24,6 @@ from dags.common.utils.helper_functions import (
     generate_s3_key,
     get_report_ts_actual,
     get_report_ts_nominal,
-)
-from dags.delphi_nssp.utils.constants import (
-    ALL_GITHUB_COLUMNS,
-    DATE_COLUMN_NAME,
-    GITHUB_SIGNALS_MAP,
 )
 
 load_dotenv()
@@ -45,7 +41,7 @@ AWS_CONN_ID = "aws_default"
 # unique-ish per dag (some may share constants)
 DAG_ID = "nssp_github"
 S3_KEY = "{{ ti.xcom_pull(task_ids='generate_s3_key') }}"
-GEOS = ["nation", "state", "hhs", "hrr", "msa", "county", "hsa_nci"]
+GEOS = os.getenv("NSSP_GEOS", "nation,state,hhs,hrr,msa,county,hsa_nci").split(",")
 CROSSWALK_VERSION = 20251017
 LONG_TABLE_NAME = "nssp_long_{{ ds_nodash }}"
 SOURCE_TABLE_NAME = "pull_data_{{ ds_nodash }}"
@@ -110,6 +106,8 @@ def nssp():
         mode="reschedule",
         poke_interval=60 * POKE_INTERVAL_MINUTES,
         timeout=60 * 60 * 24,
+        retries=3,
+        retry_delay=pendulum.duration(seconds=10),
     )
 
     create_nssp_table = SQLExecuteQueryDoubleOperator(
@@ -119,7 +117,7 @@ def nssp():
         params={
             "source": DAG_ID,
             "table_name": SOURCE_TABLE_NAME,
-            "columns": ALL_GITHUB_COLUMNS,
+            "columns": CONST.ALL_GITHUB_COLUMNS,
             "runtime_environment": RUNTIME_ENVIRONMENT,
         },
     )
@@ -170,12 +168,12 @@ def nssp():
 
     owner = "CDCgov"
     repo = "covid19-forecast-hub"
-    path = "auxiliary-data/nssp-raw-data/latest.csv"
+    path = "auxiliary-data/nssp-raw-data/latest.parquet"
     pull_nssp_from_api = HttpToS3Operator(
         task_id=f"pull_{DAG_ID}_from_api",
         http_conn_id="github_raw_content_default",
         endpoint=f"/{owner}/{repo}/refs/heads/main/{path}",
-        response_type="csv",
+        response_type="parquet",
         s3_bucket=AWS_S3_BUCKET,
         s3_key=S3_KEY,
         aws_conn_id="aws_default",
@@ -186,7 +184,7 @@ def nssp():
         s3_bucket=AWS_S3_BUCKET,
         s3_key=S3_KEY,
         postgres_table_name=f"{DAG_ID}.{SOURCE_TABLE_NAME}",
-        schema_types=ALL_GITHUB_COLUMNS,
+        schema_types=CONST.ALL_GITHUB_COLUMNS,
         postgres_conn_id=PG_CONN_ID,
         aws_conn_id=AWS_CONN_ID,
         # week_end comes in the format "2022-10-01T00:00:00.000"
@@ -197,18 +195,20 @@ def nssp():
     )
     # TODO: Standardize this across DAGs?
     table_name_normalized = "pull_data_normalized_{{ ds_nodash }}"
-    rename_mapping = copy.deepcopy(GITHUB_SIGNALS_MAP)
-    rename_mapping[DATE_COLUMN_NAME] = "time_value"
+    rename_mapping = copy.deepcopy(CONST.GITHUB_SIGNALS_MAP)
+    rename_mapping[CONST.DATE_COLUMN_NAME] = "time_value"
     normalize_nssp_table = SQLExecuteQueryDoubleOperator(
         task_id="normalize_nssp_table",
         conn_id=PG_CONN_ID,
-        sql="normalize_nssp_table.sql",
+        sql="normalize_nssp_github_table.sql",
         params={
             "source": DAG_ID,
             "from_table_name": SOURCE_TABLE_NAME,
             "to_table_name": table_name_normalized,
             "rename_column_mapping": list(rename_mapping.items()),
-            "columns_to_check": list(GITHUB_SIGNALS_MAP.values()),
+            "columns_to_check": list(CONST.GITHUB_SIGNALS_MAP.values()),
+            "key_columns": CONST.NORMALIZED_KEY_COLUMNS,
+            "all_columns": list(CONST.ALL_SOCRATA_COLUMNS.keys()),
         },
     )
 
@@ -276,7 +276,7 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str):
     @task_group
     def nation_tasks():
         map_nation_tasks = []
-        for signal in GITHUB_SIGNALS_MAP.values():
+        for signal in CONST.GITHUB_SIGNALS_MAP.values():
             table_name = f"{signal}__nation" + "__{{ ds_nodash }}"
             map_nation = SQLExecuteQueryDoubleOperator(
                 task_id=f"extract_{signal}_nation_table",
@@ -289,6 +289,7 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str):
                     WHERE data_table.geography = 'United States'
                     ORDER BY geo_value, time_value DESC;
                 """,
+                pool="geomap_pool",
             )
 
             move_to_single_table = SQLExecuteQueryDoubleOperator(
@@ -301,6 +302,7 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str):
                     SELECT '{signal}' as signal, 'nation' as geo_type, geo_value, 'source' as fill_method, time_value, val
                     FROM {DAG_ID}.{table_name};
                 """,
+                pool="geomap_pool",
             )
             map_nation >> move_to_single_table
             map_nation_tasks.append(map_nation)
@@ -309,7 +311,7 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str):
     @task_group
     def state_tasks():
         map_state_tasks = []
-        for signal in GITHUB_SIGNALS_MAP.values():
+        for signal in CONST.GITHUB_SIGNALS_MAP.values():
             table_name = f"{signal}__state" + "__{{ ds_nodash }}"
             # The whole point here is just to go from state_name to state (e.g.
             # Texas to TX). It's 1-to-1 mapping, so no aggregation is done.
@@ -328,6 +330,7 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str):
                 filter_conditions="data_table.county = 'All' AND data_table.geography != 'United States'",
                 from_geo_col="geography",
                 crosswalk_version_id=CROSSWALK_VERSION,
+                pool="geomap_pool",
             )
             move_to_single_table = SQLExecuteQueryDoubleOperator(
                 task_id=f"merge_{signal}_state",
@@ -339,6 +342,7 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str):
                     SELECT '{signal}' as signal, 'state' as geo_type, geo_value, 'source' as fill_method, time_value, val
                     FROM {DAG_ID}.{table_name};
                 """,
+                pool="geomap_pool",
             )
             map_state >> move_to_single_table
             map_state_tasks.append(map_state)
@@ -347,7 +351,7 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str):
     @task_group
     def county_tasks():
         map_county_tasks = []
-        for signal in GITHUB_SIGNALS_MAP.values():
+        for signal in CONST.GITHUB_SIGNALS_MAP.values():
             table_name = f"{signal}__county" + "__{{ ds_nodash }}"
             map_county = SQLExecuteQueryDoubleOperator(
                 task_id=f"extract_{signal}_county_table",
@@ -360,6 +364,7 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str):
                     WHERE data_table.county != 'All' AND data_table.geography != 'United States'
                     ORDER BY geo_value, time_value DESC;
                 """,
+                pool="geomap_pool",
             )
             move_to_single_table = SQLExecuteQueryDoubleOperator(
                 task_id=f"merge_{signal}_county",
@@ -371,6 +376,7 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str):
                     SELECT '{signal}' as signal, 'county' as geo_type, geo_value, 'source' as fill_method, time_value, val
                     FROM {DAG_ID}.{table_name};
                 """,
+                pool="geomap_pool",
             )
             map_county >> move_to_single_table
             map_county_tasks.append(map_county)
@@ -379,7 +385,7 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str):
     @task_group
     def hsa_nci_tasks():
         map_hsa_nci_tasks = []
-        for signal in GITHUB_SIGNALS_MAP.values():
+        for signal in CONST.GITHUB_SIGNALS_MAP.values():
             table_name = f"{signal}__hsa_nci" + "__{{ ds_nodash }}"
             map_hsa_nci = SQLExecuteQueryDoubleOperator(
                 task_id=f"extract_{signal}_hsa_nci_table",
@@ -397,6 +403,7 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str):
                     GROUP BY time_value, geo_value
                     ORDER BY geo_value, time_value DESC;
                 """,
+                pool="geomap_pool",
             )
             move_to_single_table = SQLExecuteQueryDoubleOperator(
                 task_id=f"merge_{signal}_hsa_nci",
@@ -408,6 +415,7 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str):
                     SELECT '{signal}' as signal, 'hsa_nci' as geo_type, geo_value, 'source' as fill_method, time_value, val
                     FROM {DAG_ID}.{table_name};
                 """,
+                pool="geomap_pool",
             )
             map_hsa_nci >> move_to_single_table
             map_hsa_nci_tasks.append(map_hsa_nci)
@@ -431,7 +439,7 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str):
         @task_group(group_id=f"{geo_res}_tasks")
         def extract_geos(from_code, filter_condition):
             geo_across_signals = []
-            for signal in GITHUB_SIGNALS_MAP.values():
+            for signal in CONST.GITHUB_SIGNALS_MAP.values():
 
                 @task_group(group_id=f"{signal}_tasks")
                 def extract_signals():
@@ -453,6 +461,7 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str):
                             filter_conditions=filter_condition,
                             from_geo_col=from_geo_col,
                             crosswalk_version_id=CROSSWALK_VERSION,
+                            pool="geomap_pool",
                         )
                         move_to_single_table = SQLExecuteQueryDoubleOperator(
                             task_id=f"merge_{geo_res}_{signal}_{fill_type}",
@@ -464,6 +473,7 @@ def nssp_geomapping_tasks(db_conn_id: str, table_name_normalized: str):
                                 SELECT '{signal}' as signal, '{geo_res}' as geo_type, geo_value, '{fill_type}' as fill_method, time_value, val
                                 FROM {DAG_ID}.{to_table_name};
                             """,
+                            pool="geomap_pool",
                         )
                         make_geo_table_fill >> move_to_single_table
                         make_tables.append(make_geo_table_fill)

@@ -3,6 +3,7 @@
 import csv
 from typing import Dict, List, Optional, Union
 
+import polars as pl
 from airflow.providers.http.hooks.http import HttpHook
 
 from dags.common.operators.delphi_s3_transfer_operator import DelphiS3TransferOperator
@@ -40,6 +41,8 @@ class HttpToS3Operator(DelphiS3TransferOperator):
     def get_data_or_path(self, context) -> Union[List[List], List[Dict]]:  # Airflow requires `context` # noqa: ARG002
         if self.response_type == "csv":
             return self.parse_csv_response()
+        elif self.response_type == "parquet":
+            return self.parse_parquet_response()
         else:
             raise NotImplementedError()
 
@@ -51,5 +54,15 @@ class HttpToS3Operator(DelphiS3TransferOperator):
         decoded_lines = [line.decode("utf-8-sig") for line in response.iter_lines() if line.decode("utf-8-sig") != ""]
         csv_reader = csv.reader(decoded_lines)
         for row in csv_reader:
+            data_list.append(row)
+        return data_list
+
+    def parse_parquet_response(self) -> Optional[List[tuple]]:
+        http_hook = HttpHook(http_conn_id=self.http_conn_id, method="GET")
+        # TODO deal with chunking if big
+        response = http_hook.run(endpoint=self.endpoint, extra_options={"stream": True})
+        polars_df = pl.read_parquet(response.content)
+        data_list = [polars_df.columns]
+        for row in polars_df.iter_rows():
             data_list.append(row)
         return data_list
