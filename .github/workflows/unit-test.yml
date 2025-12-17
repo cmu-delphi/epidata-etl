@@ -32,7 +32,9 @@ jobs:
           - 5432:5432
 
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout code
+        uses: actions/checkout@v4
+
       # Fast Python project manager.
       # https://docs.astral.sh/uv/guides/integration/github/#installation
       - name: Set up uv Python manager
@@ -45,6 +47,7 @@ jobs:
           # Make a venv.
           uv venv
           uv pip install -e ".[dev]"
+
       - name: Lint
         run: |
           uv run ruff format --diff

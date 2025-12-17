@@ -1,5 +1,6 @@
 """Hospital-admissions and Doctors-visits ingestion."""
 
+import os
 from datetime import timedelta
 
 import pendulum
@@ -21,14 +22,23 @@ schedule = CronTriggerTimetable(
 RETRY_DURATION_MIN = 240
 RETRY_FREQUENCY_MIN = 5
 NUM_RETRIES = RETRY_DURATION_MIN // RETRY_FREQUENCY_MIN
+RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT")
+
+match RUNTIME_ENVIRONMENT:
+    case "production" | "staging":
+        SCHEDULE = CronTriggerTimetable("0 8,20 * * *", timezone="UTC")
+    case "development":
+        SCHEDULE = GLOBAL_CONST.DEVELOPMENT_SCHEDULE_DICT[CONST.PIPELINE_ID]
+    case "local" | _:
+        SCHEDULE = None
 
 
 @dag(
     dag_id=CONST.PIPELINE_ID + "_asset",
-    schedule=schedule,
+    schedule=SCHEDULE,
     start_date=pendulum.datetime(2017, 8, 15, tz="America/New_York"),
     catchup=False,
-    tags=["indicator", "claims", "asset"],
+    tags=["indicator", "claims", GLOBAL_CONST.TAG_ASSET_GENERATOR],
     dagrun_timeout=timedelta(minutes=180),
     template_searchpath=CONST.SEARCHPATH,
     # this is 1 because there is a bug when assets are generated at times that are too close together, see

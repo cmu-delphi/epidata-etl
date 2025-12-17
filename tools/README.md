@@ -1,5 +1,16 @@
 # Tools
 
+## Deploy Development
+Primarily intended to be run in a github workflow, specifically `.github/workflows/deploy-development.yml`.
+It triggers a backfill for each pipeline whose code has changed since the last commit and checks to make sure that the entire pipeline (so both the asset generators and consumers if they use assets) finish successfully.
+To run locally, use `just local-development-cicd`, though for more options see `uv run tools/deploy_development.py --help`.
+
+Requirements:
+To run locally, you need 
+- the geomapper to have run,
+- every non-deprecated, non-under construction indicator DAG to be active,
+- the minio bucket needs to contain the raw data files for `2024-09-13`, or whatever date is set for that pipeline in `dags/common/utils/constants.py`.
+
 ## Geo Crosswalk CLI
 
 This tool is used to manage the geo crosswalk data.
