@@ -85,25 +85,16 @@ load-minio-test-data:
     current_timestamp=$(date +"%Y_%m_%d_%H_%M")
     aws s3 cp tests/data/sample/quartz/fakequartzdata.csv s3://localdev/quartz-sars/${current_timestamp}/
     aws s3 cp tests/data/sample/quartz/fakequartzdata.csv s3://localdev/quartz-flu/${current_timestamp}/
-    # Geomap-specific
-    for file in tests/data/full/geomap/*.parquet; do
-        aws s3 cp $file s3://localdev/geomap/
-    done
-    # Versioning NSSP-specific. Comment out the line below, depending on the
-    # format of your files.
-    for file in tests/data/full/nssp/*.csv.gz; do
-        # If the file is named like pull_data_20250117T000000.csv.gz, then
-        # extract the date for the folder, and reuse the filename. If the file
-        # name is like pull_data_20250117.csv.gz, then extract the date for the
-        # folder, but add a T150000 to the end of the filename.
-        if [[ $file == *"T"* ]]; then
-            extract_date=$(basename $file | sed -E 's/pull_data_([0-9]{8})T[0-9]{6}.*\.csv\.gz/\1/')
-            s3_file_name=$(basename $file)
-        else
-            extract_date=$(basename $file | sed -E 's/pull_data_([0-9]{8})\.csv\.gz/\1/')
-            s3_file_name="pull_data_${extract_date}T150000.csv.gz"
-        fi
-        aws s3 cp $file s3://localdev/nssp/${extract_date}/${s3_file_name}
+
+    # Copy all .csv.gz and .parquet files from tests/data/full/**/**, preserving directory structure
+    # e.g. tests/data/full/nssp/20241108/pull_data_20241108T090000.csv.gz -> s3://localdev/nssp/20241108/pull_data_20241108T090000.csv.gz
+    # e.g. tests/data/full/geomap/geomapper_crosswalk_20190101.parquet -> s3://localdev/geomap/geomapper_crosswalk_20190101.parquet
+    find tests/data/full -type f \( -name "*.csv.gz" -o -name "*.parquet" \) | while read file; do
+        # Extract the relative path after tests/data/full/
+        relative_path="${file#tests/data/full/}"
+
+        # Copy to S3 preserving the directory structure
+        aws s3 cp "$file" "s3://localdev/$relative_path"
     done
 
 # Clear existing bucket. Not always needed, but sometimes handy.
