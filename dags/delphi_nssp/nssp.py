@@ -265,6 +265,3 @@ nssp()
 
 if __name__ == "__main__":
     nssp().test()
-
-
-# TODO edit this out
