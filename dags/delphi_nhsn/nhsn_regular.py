@@ -8,9 +8,9 @@ branching operator, or to have two separate DAGs.
 """
 
 import os
-from datetime import timedelta
+from datetime import datetime, timedelta
 
-import pendulum
+import dags.common.utils.constants as GLOBAL_CONST
 from airflow.providers.postgres.hooks.postgres import PostgresHook
 from airflow.providers.standard.operators.python import BranchPythonOperator
 from airflow.providers.standard.sensors.python import PythonSensor
@@ -50,10 +50,14 @@ SOURCE_TABLE_NAME = f"{DAG_ID}_load_table_{'{{ ds_nodash }}'}"
 
 @dag(
     dag_id=DAG_ID,
-    schedule=None,
-    start_date=pendulum.DateTime(2020, 2, 1),
+    schedule=NHSNConstants.SCHEDULE_DICT[DAG_ID],
+    start_date=datetime(2020, 2, 1),
     catchup=False,
-    tags=["indicator"],
+    tags=[
+        GLOBAL_CONST.TAG_REAL_INDICATOR,
+        GLOBAL_CONST.TAG_UNDER_CONSTRUCTION,
+        "nhsn",
+    ],
     dagrun_timeout=timedelta(minutes=120),
     template_searchpath=[
         f"{AIRFLOW_HOME}/include/sql/nhsn/",

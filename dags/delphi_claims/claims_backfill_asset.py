@@ -15,7 +15,7 @@ from dags.delphi_claims.utils.claims_tasks import create_asset_event, get_releva
     schedule=None,
     start_date=datetime(2024, 4, 17),
     catchup=False,
-    tags=["indicator", "claims", "backfill"],
+    tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, "claims", GLOBAL_CONST.TAG_BACKFILL, GLOBAL_CONST.TAG_ASSET_GENERATOR],
     # this is 1 because there is a bug when assets are generated at times that are too close together, see
     # https://github.com/apache/airflow/issues/54659
     max_active_tasks=1,
