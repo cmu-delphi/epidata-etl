@@ -2,6 +2,7 @@
 
 import logging
 import os
+import time
 from datetime import datetime
 
 import pendulum
@@ -79,8 +80,6 @@ def nssp_backfill_dag():
         max_active_tis_per_dag=1,
     )
     def create_asset_events(file_dict):
-        import time
-
         # Wait to mitigate downstream DAG overwhelm
         time.sleep(1)
 

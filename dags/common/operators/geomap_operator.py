@@ -101,7 +101,11 @@ class GeomapOperator(SQLExecuteQueryDoubleOperator):
         overwritten by other GeomapOperator options
     """
 
-    templated_fields: Sequence[str] = ("from_table_name", "to_table_name")
+    templated_fields: Sequence[str] = (
+        "from_table_name",
+        "to_table_name",
+        "data_col",
+    )
 
     # define the .__init__() method that runs when the DAG is parsed
     def __init__(
