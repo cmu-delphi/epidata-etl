@@ -178,7 +178,7 @@ def nickel():
     create_nickel_table >> create_long_table >> pull_nickel_from_s3 >> group_encountertypes >> normalize_nickel_table >> geomapping_tasks
 
     ## TODO: how will this work with sample size and std err?
-    ##      Option 1: Add more value cols to versioning long table.
+    ##      Option 1: Add more value cols to versioning_tasks long table.
     ##      Option 2: Store n and std err as separate signals. Recompose the covidcast format during API call.
     # Versioning MVP.
     # 1. Create long table of all the data: signal, week_end, geo_value, fill_method, value. (done above)
@@ -212,6 +212,22 @@ def nickel():
 ## TODO: use stderr and/or numerator to censor data
 ## TODO: then version
 
+@task
+def calc_seven_day_sum(table_postfix, **context):
+    pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
+    pg_hook.run_template(
+        sql="calculate_parallel_seven_day_sum.sql",
+        params={
+            "source_table_name": table_postfix,
+            "result_table_name": "summed_" + table_postfix,
+            "signal_cols": CONST.DATA_COLUMNS,
+            "source": CONST.PIPELINE_ID,
+        },
+        context=context,
+    )
+    return "summed_" + table_postfix
+
+
 
 @task_group
 def nickel_geomapping_tasks(db_conn_id: str, table_name_normalized: str, ds_nodash_str: str):
@@ -221,7 +237,7 @@ def nickel_geomapping_tasks(db_conn_id: str, table_name_normalized: str, ds_noda
     for encountertype in set(CONST.ENCOUNTERTYPES_MAP.values()):
         for geo_res in GEOS:
             ## TODO: state should be here, too, once geomapper let's us do state -> state
-            if geo_res in ["nation", "hhs"]:
+            if geo_res in ["nation", "hhs", "state"]:
                 from_code = "state"
                 filter_condition = f"encountertype = '{encountertype}'"
                 from_geo_col = "state"
@@ -229,7 +245,7 @@ def nickel_geomapping_tasks(db_conn_id: str, table_name_normalized: str, ds_noda
                 # "hrr", "msa", "county"
                 from_code = "zip"
                 filter_condition = f"encountertype = '{encountertype}'"
-                from_geo_col = "zip_in"
+                from_geo_col = "zip"
 
             @task_group(group_id=f"{geo_res}__{encountertype}_tasks")
             def extract_geos(from_code, filter_condition):

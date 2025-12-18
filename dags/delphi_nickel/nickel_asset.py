@@ -50,7 +50,8 @@ def nickel_asset():
     def branch_on_run_type(**context):
         if re.search("manual", context["run_id"]):
             now = pendulum.now().format("YYYYMMDD")
-            latest_file = get_s3_latest_file_metadata(CONST.PIPELINE_ID, CONST.AWS_CONN_ID, CONST.AWS_S3_BUCKET, now)
+
+            latest_file = get_s3_latest_file_metadata(CONST.AWS_CONN_ID, CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID, now)
             if FORCE_DOWNLOAD_NEW or not latest_file:
                 # If manual and there's no data file in S3, pull from API.
                 return "generate_new_raw_filename"
@@ -117,9 +118,7 @@ def nickel_asset():
         else:
             try:
                 now = pendulum.now().format("YYYYMMDD")
-                latest_file = get_s3_latest_file_metadata(
-                    CONST.PIPELINE_ID, CONST.AWS_CONN_ID, CONST.AWS_S3_BUCKET, now
-                )
+                latest_file = get_s3_latest_file_metadata(CONST.AWS_CONN_ID, CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID, now)
                 latest_filename = latest_file["filename"]
                 matched_ds_nodash = re.search(r"\d{8}", latest_filename)
                 matched_ts_nodash = re.search(r"\d{8}T\d{6}", latest_filename)
