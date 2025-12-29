@@ -106,8 +106,8 @@ def nssp():
         mode="reschedule",
         poke_interval=60 * POKE_INTERVAL_MINUTES,
         timeout=60 * 60 * 24,
-        retries=3,
-        retry_delay=pendulum.duration(seconds=10),
+        retries=15,
+        retry_delay=pendulum.duration(seconds=20),
     )
 
     create_nssp_table = SQLExecuteQueryDoubleOperator(
