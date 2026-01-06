@@ -298,11 +298,6 @@ def convert_geocorr_to_parquet():
         .with_columns(nation=pl.lit("us"), state=pl.col("state").str.to_lowercase())
     )
 
-    with pl.Config() as cfg:
-        cfg.set_tbl_cols(-1)
-        print(df)
-        print("just transforming")
-        print(df.with_columns(state=pl.col("state").str.to_lowercase()))
     # === Add additional columns here ===
 
     # Add NCI HSA column.
