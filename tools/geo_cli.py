@@ -15,12 +15,13 @@ file for CLI usage.
 import sys
 from pathlib import Path
 
-import pendulum
 import polars as pl
 
 PROJECT_DIR = Path(__file__).resolve().parents[1]
 OUTPUT_FILE_PATH = Path(f"{PROJECT_DIR}/tests/data/full/geomap/")
 SAMPLE_FILE_PATH = Path(f"{PROJECT_DIR}/tests/data/sample/geomap/")
+
+TODAY = "20251017"
 
 
 def consolidate_crosswalks(year: int):
@@ -289,13 +290,12 @@ def convert_geocorr_to_parquet():
         schema_overrides=schema_overrides,
     )
     df = (
-        df.with_columns(state=pl.col("state").str.to_lowercase())
-        .rename(col_renames)
+        df.rename(col_renames)
         .filter(pl.col("population").is_not_null())
         .filter(pl.col("cbsatype20").eq(pl.lit("Metro")))  # filtering out micro cbsa type while using msa only
         .join(state_codes, left_on="state_num", right_on="state_code")
         .join(hhs_codes, left_on="state_num", right_on="state_code")
-        .with_columns(nation=pl.lit("us"))
+        .with_columns(nation=pl.lit("us"), state=pl.col("state").str.to_lowercase())
     )
 
     # === Add additional columns here ===
@@ -330,11 +330,9 @@ def convert_geocorr_to_parquet():
     df = df.select(selected_cols)
 
     # Write output file, either hard-code or not.
-    # today = pendulum.now().format("YYYYMMDD")
-    today = "20251017"
-    df.write_parquet(OUTPUT_FILE_PATH / f"geomapper_crosswalk_{today}.parquet")
+    df.write_parquet(OUTPUT_FILE_PATH / f"geomapper_crosswalk_{TODAY}.parquet")
     print(
-        f"Wrote Parquet file to {OUTPUT_FILE_PATH / f'geomapper_crosswalk_{today}.parquet'}. Here are the first 5 rows:"
+        f"Wrote Parquet file to {OUTPUT_FILE_PATH / f'geomapper_crosswalk_{TODAY}.parquet'}. Here are the first 5 rows:"
     )
     print(df.head())
     print(df.schema)
@@ -342,11 +340,9 @@ def convert_geocorr_to_parquet():
 
 def compare_geocorr_to_legacy():
     """Simple comparisons of the GeoCorr crosswalk to the old GeoMapper crosswalk."""
-    # Get today's date or hard-code this if you want.
-    today = pendulum.now().format("YYYYMMDD")
     # GeoCorr FIPS to ZIP crosswalk.
     geocorr_df = (
-        pl.read_parquet(OUTPUT_FILE_PATH / f"geomapper_crosswalk_{today}.parquet")
+        pl.read_parquet(OUTPUT_FILE_PATH / f"geomapper_crosswalk_{TODAY}.parquet")
         .group_by(["county", "zip"])
         .agg(population=pl.col("population").fill_null(0).sum())
     )

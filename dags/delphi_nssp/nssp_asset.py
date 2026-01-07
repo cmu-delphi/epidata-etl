@@ -10,9 +10,9 @@ from airflow.exceptions import AirflowFailException
 from airflow.sdk import Asset, Label, Metadata, dag, task
 from dotenv import load_dotenv
 
+import dags.common.utils.constants as GLOBAL_CONST
 import dags.delphi_nssp.utils.constants as CONST
 from dags.common.operators.socrata_s3_operator import SocrataToS3Operator
-from dags.common.utils.constants import TIMESTAMP_FORMAT
 from dags.common.utils.helper_functions import S3FileMetadata, get_s3_latest_file_metadata, get_updates_socrata
 
 load_dotenv()
@@ -27,13 +27,19 @@ POKE_INTERVAL_IN_MIN = 60  # todo refactor acquisition to just take the long tab
 # TODO:
 # - handle chunking (possibly just implement it)
 
-SCHEDULE = "@continuous" if RUNTIME_ENVIRONMENT in ("production", "staging") else None
+match RUNTIME_ENVIRONMENT:
+    case "production" | "staging":
+        SCHEDULE = "@continuous"
+    case "development":
+        SCHEDULE = GLOBAL_CONST.DEVELOPMENT_SCHEDULE_DICT[CONST.PIPELINE_ID]
+    case "local" | _:
+        SCHEDULE = GLOBAL_CONST.DEFAULT_LOCAL_SCHEDULE
 
 
 @dag(
     start_date=datetime(2025, 4, 1),
     dag_id="nssp_asset_ingestion",
-    tags=["nssp", "S3_ingestion"],
+    tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, "nssp", "S3_ingestion", GLOBAL_CONST.TAG_ASSET_GENERATOR],
     schedule=SCHEDULE,
     max_active_runs=1,
 )
@@ -81,7 +87,7 @@ def nssp_asset():
     @task(trigger_rule="none_failed_min_one_success")
     def generate_new_raw_filename():
         now = pendulum.now()
-        timestamp_str = now.format(TIMESTAMP_FORMAT)
+        timestamp_str = now.format(GLOBAL_CONST.TIMESTAMP_FORMAT)
         date_str = now.format("YYYYMMDD")
         return f"{CONST.PIPELINE_ID}/{date_str}/pull_data_{timestamp_str}.csv.gz"
 
@@ -119,7 +125,7 @@ def nssp_asset():
 
             yield Metadata(
                 nssp_asset,
-                s3file.__dict__,
+                latest_file.__dict__,
             )
 
     run_type = branch_on_run_type()

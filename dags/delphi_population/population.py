@@ -10,13 +10,9 @@ from airflow.providers.standard.operators.python import BranchPythonOperator
 from airflow.sdk import dag, task_group
 from dotenv import load_dotenv
 
+import dags.delphi_population.utils.constants as CONST
 from dags.common.operators.census_operator import CensusOperator
 from dags.common.utils.helper_functions import determine_pull_source
-from dags.delphi_population.utils.constants import (
-    GEOS,
-    POPULATION_COLUMNS,
-    YEARS,
-)
 from dags.delphi_population.utils.population_tasks import join_years_upload_postgres
 
 load_dotenv()
@@ -45,7 +41,7 @@ MISSING = [("population", "zip", 2010), ("population", "zip", 2009)]
     schedule=None,
     start_date=pendulum.DateTime(2020, 2, 1),
     catchup=False,
-    tags=["indicator", "rate_conversion_data"],
+    tags=["rate_conversion_data"],
     dagrun_timeout=timedelta(minutes=120),
     template_searchpath=[f"{BASE_SQL_PATH}/population", f"{BASE_SQL_PATH}/common"],
     max_active_runs=1,
@@ -57,14 +53,14 @@ def population():
         sql="create_and_overwrite_tables.sql",
         params={
             "table_name": "population_yearly",
-            "columns": POPULATION_COLUMNS,
+            "columns": CONST.POPULATION_COLUMNS,
             "primary_keys": KEY_COLUMNS,
             "source": DAG_ID,
         },
     )
 
     geo_dataset_jobs = []
-    for geo in GEOS:
+    for geo in CONST.GEOS:
         for dataset_dict in DATASET_IDS:
             dataset = "_".join(list(dataset_dict.values()))
 
@@ -72,7 +68,7 @@ def population():
             def pull_format():
                 year_jobs = []
                 list_of_year_filenames = []
-                for year in YEARS:
+                for year in CONST.YEARS:
                     if (dataset, geo[1], year) in MISSING:
                         continue
                     task_str = f"{geo[1]}_{dataset}.{year}"

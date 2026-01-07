@@ -1,5 +1,6 @@
 """Fast operator for copying a file from S3 to a Postgres table."""
 
+import os
 from collections.abc import Collection
 from inspect import getfullargspec
 from typing import Any, Literal
@@ -55,7 +56,7 @@ class S3ToPostgresOperator(BaseOperator):
         aws_conn_id: str,
         postgres_table_name: str,
         postgres_conn_id: str,
-        schema_types: dict[str, str],
+        schema_types: dict[str, str] | None,
         mode: Literal["create", "append", "truncate"],
         s3_bucket: str | None = None,
         truncate_ragged_lines: bool = False,
@@ -89,21 +90,25 @@ class S3ToPostgresOperator(BaseOperator):
         self.truncate_ragged_lines = truncate_ragged_lines
 
     def execute(self, context):  # Airflow requires `context` # noqa: ARG002
-        df = self.s3_hook_delphi.read_file_to_polars(
-            key=self.s3_key,
-            bucket=self.s3_bucket,
-            schema_types=self.schema_types,
-            date_formats=self.date_formats,
-            datetime_formats=self.datetime_formats,
-            date_kwargs=self.date_kwargs,
-            datetime_kwargs=self.datetime_kwargs,
-            truncate_ragged_lines=self.truncate_ragged_lines,
-        )
-        self.pg_hook_delphi.write_polars_df_to_postgres(
-            df, self.postgres_table_name, self.schema_types, self.table_mode
-        )
-
-        # TODO: This is the future implementation.
-        # with tempfile.NamedTemporaryFile(suffix=".csv.gz") as tmp:
-        #     self.s3_hook_delphi.download_file(self.s3_key, self.s3_bucket, tmp.name)
-        #     self.pg_hook_delphi.write_csv_file_to_postgres(tmp.name, self.postgres_table_name, self.table_mode)
+        if self.schema_types is None:
+            tmp_file = self.s3_hook_delphi.download_file(
+                self.s3_key,
+                self.s3_bucket,
+                preserve_file_name=True,
+            )
+            self.pg_hook_delphi.write_csv_file_to_postgres(tmp_file, self.postgres_table_name, self.table_mode)
+            os.remove(tmp_file)
+        else:
+            df = self.s3_hook_delphi.read_file_to_polars(
+                key=self.s3_key,
+                bucket=self.s3_bucket,
+                schema_types=self.schema_types,
+                date_formats=self.date_formats,
+                datetime_formats=self.datetime_formats,
+                date_kwargs=self.date_kwargs,
+                datetime_kwargs=self.datetime_kwargs,
+                truncate_ragged_lines=self.truncate_ragged_lines,
+            )
+            self.pg_hook_delphi.write_polars_df_to_postgres(
+                df, self.postgres_table_name, self.schema_types, self.table_mode
+            )

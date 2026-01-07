@@ -1,5 +1,16 @@
 # Tools
 
+## Deploy Development
+Primarily intended to be run in a github workflow, specifically `.github/workflows/deploy-development.yml`.
+It triggers a backfill for each pipeline whose code has changed since the last commit and checks to make sure that the entire pipeline (so both the asset generators and consumers if they use assets) finish successfully.
+To run locally, use `just local-development-cicd`, though for more options see `uv run tools/deploy_development.py --help`.
+
+Requirements:
+To run locally, you need 
+- the geomapper to have run,
+- every non-deprecated, non-under construction indicator DAG to be active,
+- the minio bucket needs to contain the raw data files for `2024-09-13`, or whatever date is set for that pipeline in `dags/common/utils/constants.py`.
+
 ## Geo Crosswalk CLI
 
 This tool is used to manage the geo crosswalk data.
@@ -49,4 +60,52 @@ For instance:
 uv run tools/generate_test_cases.py generate -s split_right
 uv run tools/visualize_versioning.py tests/data/full/versioning/split_right tests/data/full/versioning/split_right/expected_timeline.csv split_right.html
 open split_right.html
+```
+
+## NSSP Raw Data Archive CLI
+
+This directory contains snapshots of data files obtained from the National
+Syndromic Surveillance Program (NSSP).
+
+### Data Sources
+
+Two main sources: [Socrata CDC Data Repository](https://data.cdc.gov/Public-Health-Surveillance/NSSP-Emergency-Department-Visit-Trajectories-by-St/rdmq-nq56)
+(which we snapshotted every Friday and stored on our prod server) and the
+[Covid-19 Forecast Hub Github repo](https://github.com/CDCgov/covid19-forecast-hub/tree/main/auxiliary-data/nssp-raw-data).
+
+### File Structure
+
+Note that the `nssp_raw_data` directory is .gitignored (the archive is 1-3GB in
+size).
+
+```sh
+nssp_cli.py                                # A CLI tool that can fetch Github data, process it, and combine the two archives (also provides some analysis of the data)
+nssp_raw_data
+├── github_archive                         # Contains the raw downloaded csv and parquet files from the Github repo (can be downloaded with the CLI tool)
+├── github_archive_processed               # Contains the processed versions of the files from github_archive (can be generated with the CLI tool)
+├── joined_archive                         # A joined archive of both folders above (can be generated with the CLI tool)
+├── nssp_column_set_analysis.json          # Output of the analysis commandin the CLI tool. Shows how column sets in the data files have changed over time.
+├── nssp_row_counts.png                    # A plot of the row counts over time for the different data sources
+├── nssp_schema_analysis.json              # Output of the schema analysis command in the CLI tool. Shows how the schema of the data files have changed over time.
+├── prod_archive                           # Contains the raw downloaded csv files from our prod server (needs to be copied from there, see below)
+```
+
+### Usage
+
+For details on how to use the CLI tool, run:
+
+```sh
+uv run tools/nssp_cli.py --help
+```
+
+If you need to download the prod data, first get access to the prod server and
+then (this assumes `delphi.prod` is your prod server ssh alias):
+
+```sh
+# Make sure the prod_archive directory exists
+mkdir -p tools/nssp_raw_data/prod_archive
+# Copy the files from prod server
+scp delphi.prod:/common/covidcast/source_backup/nssp/*.csv.gz tools/nssp_raw_data/prod_archive/
+# Remove the secondary files we don't use
+find tools/nssp_raw_data/prod_archive -name "*_secondary*" -type f -delete
 ```

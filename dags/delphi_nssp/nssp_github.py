@@ -11,6 +11,7 @@ from airflow.providers.standard.sensors.python import PythonSensor
 from airflow.sdk import dag, task_group
 from dotenv import load_dotenv
 
+import dags.common.utils.constants as GLOBAL_CONST
 import dags.delphi_nssp.utils.constants as CONST
 from dags.common.operators.acq_operator import AcquisitionOperator
 from dags.common.operators.geomap_operator import GeomapOperator
@@ -18,7 +19,6 @@ from dags.common.operators.http_to_s3_operator import HttpToS3Operator
 from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.operators.sql_double_template import SQLExecuteQueryDoubleOperator
 from dags.common.task_groups.versioning import make_versioning_tasks
-from dags.common.utils.constants import VERSIONING_DAG_RUN_PARAMS
 from dags.common.utils.helper_functions import (
     determine_pull_source,
     generate_s3_key,
@@ -52,13 +52,25 @@ POKE_INTERVAL_MINUTES = 15
 # on.
 DAG_REPORT_CADENCE = "day"
 
+match RUNTIME_ENVIRONMENT:
+    case "production" | "staging":
+        SCHEDULE = "0 0 * * *"
+    case "development":
+        SCHEDULE = GLOBAL_CONST.DEVELOPMENT_SCHEDULE_DICT[DAG_ID]
+    case "local" | _:
+        SCHEDULE = None
+
 
 @dag(
     dag_id=DAG_ID,
-    schedule="0 0 * * *",
+    schedule=SCHEDULE,
     start_date=datetime(2024, 4, 17),
     catchup=False,
-    tags=["indicator"],
+    tags=[
+        GLOBAL_CONST.TAG_REAL_INDICATOR,
+        GLOBAL_CONST.TAG_DEPRECATED,
+        "nssp",
+    ],
     dagrun_timeout=timedelta(hours=24),
     # TODO: So on deploy, we run into memory issues when all the geo tasks run
     # together. Using max_active_tis_per_dag=1 on GeomapOperator doesn't do
@@ -72,7 +84,7 @@ DAG_REPORT_CADENCE = "day"
         f"{BASE_SQL_PATH}/common/versioning",
         f"{BASE_SQL_PATH}/common/geomap",
     ],
-    params={**VERSIONING_DAG_RUN_PARAMS},
+    params={**GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS},
     # TODO: Lower to 1 after env-based scheduling is implemented
     max_active_runs=2,
 )
@@ -207,8 +219,6 @@ def nssp():
             "to_table_name": table_name_normalized,
             "rename_column_mapping": list(rename_mapping.items()),
             "columns_to_check": list(CONST.GITHUB_SIGNALS_MAP.values()),
-            "key_columns": CONST.NORMALIZED_KEY_COLUMNS,
-            "all_columns": list(CONST.ALL_SOCRATA_COLUMNS.keys()),
         },
     )
 
