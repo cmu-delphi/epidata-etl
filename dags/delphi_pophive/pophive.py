@@ -8,7 +8,7 @@ import pendulum
 from airflow.providers.http.hooks.http import HttpHook
 from airflow.providers.standard.operators.python import BranchPythonOperator
 from airflow.providers.standard.sensors.python import PythonSensor
-from airflow.sdk import dag, task_group
+from airflow.sdk import Asset, dag, task, task_group
 from dotenv import load_dotenv
 
 import dags.delphi_pophive.utils.constants as CONST

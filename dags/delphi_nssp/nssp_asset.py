@@ -29,7 +29,6 @@ POKE_INTERVAL_IN_MIN = 60  # todo refactor acquisition to just take the long tab
 
 SCHEDULE = "@continuous" if RUNTIME_ENVIRONMENT in ("production", "staging") else None
 
-
 @dag(
     start_date=datetime(2025, 4, 1),
     dag_id="nssp_asset_ingestion",
