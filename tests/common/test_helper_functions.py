@@ -132,7 +132,7 @@ normal_key_list = [
         (None, [], None),
     ],
 )
-@mock.patch("dags.common.utils.helper_functions.S3HookDelphi.list_keys")
+@mock.patch("dags.common.hooks.s3_hook_delphi.S3HookDelphi.list_keys")
 def test_get_s3_latest_file_date(mock_list_keys, mock_context, date_to_check, list_keys_returns, expected_latest):
     mock_list_keys.return_value = list_keys_returns
     latest_file = get_s3_latest_file_metadata("aws_default", "bucket", "source", date_to_check, None)

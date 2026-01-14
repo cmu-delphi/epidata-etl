@@ -10,7 +10,6 @@ from airflow.exceptions import AirflowFailException
 from airflow.sdk import task
 
 import dags.common.utils.constants as GLOBAL_CONST
-from dags.common.hooks.s3_hook_delphi import S3HookDelphi
 from dags.common.hooks.socrata_hook import SocrataHook
 from dags.common.utils.constants import TIMESTAMP_FORMAT, TIMESTAMP_REGEX
 
@@ -58,6 +57,8 @@ def get_s3_all_files_metadata(
     `pipeline_id/source_date/metadata_prefix_*.csv.gz`, you can provide the
     metadata_prefix to only retrieve files that match that prefix.
     """
+    from dags.common.hooks.s3_hook_delphi import S3HookDelphi
+
     logger = structlog.get_logger("get_s3_all_files_metadata")
 
     if bucket_name is None:

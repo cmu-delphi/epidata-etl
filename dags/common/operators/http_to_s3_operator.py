@@ -3,7 +3,6 @@
 import csv
 from typing import Dict, List, Optional, Union
 
-import polars as pl
 from airflow.providers.http.hooks.http import HttpHook
 
 from dags.common.operators.delphi_s3_transfer_operator import DelphiS3TransferOperator
@@ -58,6 +57,8 @@ class HttpToS3Operator(DelphiS3TransferOperator):
         return data_list
 
     def parse_parquet_response(self) -> Optional[List[tuple]]:
+        import polars as pl
+
         http_hook = HttpHook(http_conn_id=self.http_conn_id, method="GET")
         # TODO deal with chunking if big
         response = http_hook.run(endpoint=self.endpoint, extra_options={"stream": True})

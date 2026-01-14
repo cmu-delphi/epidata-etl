@@ -8,7 +8,6 @@ from typing import Any, Literal
 from airflow.sdk import BaseOperator
 
 from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
-from dags.common.hooks.s3_hook_delphi import S3HookDelphi
 
 
 class S3ToPostgresOperator(BaseOperator):
@@ -68,6 +67,8 @@ class S3ToPostgresOperator(BaseOperator):
         **kwargs,
     ):
         super(S3ToPostgresOperator, self).__init__(*args, **kwargs)
+        from dags.common.hooks.s3_hook_delphi import S3HookDelphi
+
         # narrow args to just the relevant ones and pass along
         s3_argspec = getfullargspec(S3HookDelphi)[1]
         s3_kwargs = {item: kwargs[item] for item in kwargs if item in s3_argspec}

@@ -5,7 +5,6 @@ from datetime import timedelta
 
 import pendulum
 import structlog
-from airflow.providers.google.cloud.hooks.bigquery import BigQueryHook
 from airflow.providers.standard.operators.python import BranchPythonOperator
 from airflow.providers.standard.sensors.python import PythonSensor
 from airflow.sdk import chain, dag, task
@@ -70,6 +69,8 @@ match RUNTIME_ENVIRONMENT:
 )
 def google_symptoms():
     def check_dataset_updates(table_suffix):
+        from airflow.providers.google.cloud.hooks.bigquery import BigQueryHook
+
         logger = structlog.get_logger("airflow.task")
         now = pendulum.now(tz="UTC")
         bq_hook = BigQueryHook(gcp_conn_id="gcp_conn_default", use_legacy_sql=False)
