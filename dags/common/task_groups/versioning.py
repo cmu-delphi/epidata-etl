@@ -112,6 +112,7 @@ def make_versioning_tasks(
 
     @task(max_active_tis_per_dag=1)
     def load_into_versioned_table_task(
+        source_table_name: str,
         report_ts_nominal: str,
         report_ts_actual: str,
         raw_file_name: str,
@@ -142,6 +143,7 @@ def make_versioning_tasks(
         )
 
     load_into_versioned_table = load_into_versioned_table_task(
+        source_table_name,
         report_ts_nominal,
         report_ts_actual,
         raw_file_name,

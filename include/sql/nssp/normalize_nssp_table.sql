@@ -25,7 +25,11 @@ DELETE FROM {{ params.source }}.{{ params.to_table_name }} WHERE
 buildnumber != (SELECT max(buildnumber) FROM {{ params.source }}.{{ params.to_table_name }}  );
 {% endif -%}
 
--- Make sure to zero-pad the FIPs codes.
+-- Fix FIPS codes.
+-- 1. Once (Github Parquet 2025-11-19) had strings like '1,001' and '56,025' in
+--    the field, so remove commas.
+UPDATE {{ params.source }}.{{ params.to_table_name }} SET fips = REPLACE(fips, ',', '');
+-- 2. Ensure all FIPS codes are 5 characters long by left-padding with zeros.
 UPDATE {{ params.source }}.{{ params.to_table_name }} SET fips = LPAD(fips, 5, '0');
 
 -- Filter out rows where all the values are null.

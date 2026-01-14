@@ -49,7 +49,7 @@ def nssp_backfill_dag():
         end_date = pendulum.parse(context["params"]["end_date"])
 
         # Get all files metadata from S3 for this pipeline
-        s3_files = get_s3_all_files_metadata(AWS_CONN_ID, AWS_S3_BUCKET, PIPELINE_ID, None)
+        s3_files = get_s3_all_files_metadata(AWS_CONN_ID, AWS_S3_BUCKET, PIPELINE_ID, None, None)
 
         # Filter down to just the files within the date range
         s3_files = [s3_file for s3_file in s3_files if start_date <= pendulum.parse(s3_file.source_date) <= end_date]

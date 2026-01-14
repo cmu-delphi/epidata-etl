@@ -24,10 +24,10 @@ def _get_table_columns(table_name: str, table_schema: str) -> list[str]:
 
 
 @task
-def normalize_nssp_table(source_date_str, table_name_normalized, **context):
+def normalize_nssp_table(source_date_str, load_table_prefix, table_name_normalized, **context):
     """Create a normalized table from the raw one. Note that this WILL always destroy the later table."""
     pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
-    from_table_name = f"{CONST.SOURCE_TABLE_PREFIX}_{source_date_str}"
+    from_table_name = f"{load_table_prefix}_{source_date_str}"
     # We need to know which columns are actually present in this raw table.
     present_columns = _get_table_columns(from_table_name, CONST.PIPELINE_ID)
     rename_mapping = deepcopy(CONST.SIGNALS_MAP)
@@ -69,8 +69,8 @@ def normalize_nssp_table(source_date_str, table_name_normalized, **context):
     return new_columns
 
 
-@task(pool="geomap_pool", map_index_template="{{ geo_res }}  {{ signal }}")
-def merge_into_long_table(signal, geo_res, fill_type, source_date_str, **context):
+@task(pool="geomap_pool", map_index_template="{{ geo_res }}   {{ signal }}   {{ fill_type }}")
+def merge_into_long_table(signal, geo_res, fill_type, load_table_prefix, source_date_str, **context):
     if geo_res == "state" and fill_type == "ave":
         # this is a duplicate of the other data and we shouldn't include it
         return
@@ -83,17 +83,16 @@ def merge_into_long_table(signal, geo_res, fill_type, source_date_str, **context
     else:
         insert_fill_type = fill_type
         short_fill = f"_f{fill_type[0]}"
-    to_table_name = f"{signal}{short_fill}__{geo_res}__{source_date_str}"
+    from_table_name = f"{signal}{short_fill}__{geo_res}__{source_date_str}"
     pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
     pg_hook.run_template(
         sql=f"""
-            INSERT INTO {CONST.PIPELINE_ID}.{CONST.LONG_TABLE_PREFIX}_{source_date_str} (
-                signal, geo_type, geo_value, fill_method, time_value, val
+            INSERT INTO {CONST.PIPELINE_ID}.{load_table_prefix}_{CONST.LONG_TABLE_NAME}_{source_date_str} (
+                signal, geo_type, geo_value, fill_method, time_value, value
             )
             SELECT '{signal}' as signal, '{geo_res}' as geo_type, geo_value, '{insert_fill_type}' as fill_method, time_value, val
-            FROM {CONST.PIPELINE_ID}.{to_table_name};
+            FROM {CONST.PIPELINE_ID}.{from_table_name};
         """,
         params={},
         context=context,
     )
-    return to_table_name
