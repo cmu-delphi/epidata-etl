@@ -2,6 +2,7 @@
 
 import os
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Literal
 
 from airflow.exceptions import AirflowFailException
@@ -14,12 +15,11 @@ from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.operators.acq_operator import AcquisitionOperator
 from dags.common.operators.geomap_operator import GeomapOperator
 from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
-from dags.common.operators.sql_double_template import SQLExecuteQueryDoubleOperator
 from dags.common.task_groups.versioning import make_versioning_tasks
 from dags.common.utils.helper_functions import (
     get_asset,
 )
-from dags.delphi_nssp.utils.nssp_tasks import merge_into_long_table, normalize_nssp_table
+from dags.delphi_nssp.utils.nssp_tasks import create_long_table, merge_into_long_table, normalize_nssp_table
 
 load_dotenv()
 
@@ -86,13 +86,17 @@ def nssp():
     source_date_str = get_source_date()
     load_table_prefix = get_table_prefix()
 
-    create_long_table = SQLExecuteQueryDoubleOperator(
-        task_id="create_long_table",
-        conn_id=CONST.PG_CONN_ID,
-        sql="create_and_overwrite_tables.sql",
+    @task
+    def get_long_table_name(prefix, source_date_str):
+        return f"{prefix}_{CONST.LONG_TABLE_NAME}_{source_date_str}"
+
+    long_table_name = get_long_table_name(load_table_prefix, source_date_str)
+
+    _create_long_table = create_long_table(
+        Path("include/sql/common/create_and_overwrite_tables.sql"),
         params={
             "source": CONST.PIPELINE_ID,
-            "table_name": f"{load_table_prefix}_{CONST.LONG_TABLE_NAME}_{source_date_str}",
+            "table_name": long_table_name,
             "columns": {
                 "signal": "VARCHAR(255)",
                 "geo_type": "VARCHAR(255)",
@@ -153,7 +157,7 @@ def nssp():
     source_date_str >> pull_nssp_from_s3
     filename >> pull_nssp_from_s3
     source_date_str >> geomapping_group
-    source_date_str >> create_long_table >> pull_nssp_from_s3 >> signal_columns >> geomapping_group
+    source_date_str >> _create_long_table >> pull_nssp_from_s3 >> signal_columns >> geomapping_group
 
     # 1. Create long table of all the data: signal, week_end, geo_value, fill_method, value. (done above)
     # 2. Setup versioning tables and triggers.
