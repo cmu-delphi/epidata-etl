@@ -18,7 +18,6 @@ from dags.common.operators.sql_double_template import SQLExecuteQueryDoubleOpera
 from dags.common.task_groups.versioning import make_versioning_tasks
 from dags.common.utils.helper_functions import (
     get_asset,
-    get_report_ts_actual,
 )
 from dags.delphi_nssp.utils.nssp_tasks import merge_into_long_table, normalize_nssp_table
 
@@ -173,7 +172,6 @@ def nssp():
         primary_keys=LONG_TABLE_PRIMARY_KEYS,
         source_table_name=f"{load_table_prefix}_{CONST.LONG_TABLE_NAME}_{source_date_str}",
         report_ts_nominal=source_date_str,
-        report_ts_actual=get_report_ts_actual(),
         raw_file_name=filename,
         value_column="value",
         triggering_asset=None,

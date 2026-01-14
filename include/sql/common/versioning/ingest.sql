@@ -75,7 +75,7 @@ CREATE TEMPORARY TABLE current_pipeline as (
     LIMIT 1
 );
 
--- Next pipeline is used to bound the valid extend of the current patch value.
+-- Next pipeline is used to bound the valid extent of the current patch value.
 -- We are only interested in pipeline runs that (a) affected the report
 -- timestamp nominal immediately after the current and (b) the most recent of
 -- all those pipeline runs.
@@ -87,7 +87,6 @@ CREATE TEMPORARY TABLE next_pipeline as (
         {{ params.pipeline_run_schema }}.pipeline_runs
     WHERE
         dag_name = '{{ params.dag_schema }}' AND
-        report_ts_actual > '{{ params.report_ts_nominal }}' AND
         report_ts_nominal > '{{ params.report_ts_nominal }}'
     ORDER BY report_ts_nominal ASC, report_ts_actual DESC
     LIMIT 1
