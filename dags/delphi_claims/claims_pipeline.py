@@ -1,7 +1,5 @@
 """Hospital-admissions and Doctors-visits ingestion."""
 
-from datetime import timedelta
-
 import pendulum
 from airflow.sdk import Asset, dag
 from dotenv import load_dotenv
@@ -29,7 +27,6 @@ claims_asset = Asset(CONST.ASSET)
     start_date=pendulum.datetime(2017, 8, 15, tz="America/New_York"),
     catchup=False,
     tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, "claims", GLOBAL_CONST.TAG_ASSET_CONSUMER],
-    dagrun_timeout=timedelta(minutes=180),
     template_searchpath=CONST.SEARCHPATH,
     user_defined_macros={"zip": zip},
 )

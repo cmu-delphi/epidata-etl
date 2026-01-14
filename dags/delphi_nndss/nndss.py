@@ -1,7 +1,7 @@
 """indicator pipeline for nndss (notifiable diease)"""
 
 import os
-from datetime import datetime, timedelta
+from datetime import datetime
 
 import pendulum
 import structlog
@@ -58,7 +58,6 @@ match RUNTIME_ENVIRONMENT:
         GLOBAL_CONST.TAG_REAL_INDICATOR,
         GLOBAL_CONST.TAG_UNDER_CONSTRUCTION,
     ],
-    dagrun_timeout=timedelta(minutes=120),
     template_searchpath=[f"{BASE_SQL_PATH}/nndss", f"{BASE_SQL_PATH}/common"],
     max_active_runs=1,
 )

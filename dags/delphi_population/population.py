@@ -1,7 +1,6 @@
 """'ETL' for population data."""
 
 import os
-from datetime import timedelta
 
 import pendulum
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
@@ -42,7 +41,6 @@ MISSING = [("population", "zip", 2010), ("population", "zip", 2009)]
     start_date=pendulum.DateTime(2020, 2, 1),
     catchup=False,
     tags=["rate_conversion_data"],
-    dagrun_timeout=timedelta(minutes=120),
     template_searchpath=[f"{BASE_SQL_PATH}/population", f"{BASE_SQL_PATH}/common"],
     max_active_runs=1,
 )

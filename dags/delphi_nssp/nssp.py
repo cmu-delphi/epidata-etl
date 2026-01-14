@@ -1,7 +1,7 @@
 """indicator pipeline for nssp"""
 
 import os
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
@@ -44,7 +44,6 @@ LONG_TABLE_PRIMARY_KEYS = ["signal", "geo_type", "geo_value", "fill_method", "ti
     render_template_as_native_obj=True,
     catchup=False,
     tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, "nssp", GLOBAL_CONST.TAG_ASSET_CONSUMER],
-    dagrun_timeout=timedelta(minutes=240),
     template_searchpath=[
         f"{BASE_SQL_PATH}/nssp",
         f"{BASE_SQL_PATH}/common",

@@ -8,7 +8,7 @@ branching operator, or to have two separate DAGs.
 """
 
 import os
-from datetime import datetime, timedelta
+from datetime import datetime
 
 import dags.common.utils.constants as GLOBAL_CONST
 from airflow.providers.postgres.hooks.postgres import PostgresHook
@@ -58,7 +58,6 @@ SOURCE_TABLE_NAME = f"{DAG_ID}_load_table_{'{{ ds_nodash }}'}"
         GLOBAL_CONST.TAG_UNDER_CONSTRUCTION,
         "nhsn",
     ],
-    dagrun_timeout=timedelta(minutes=120),
     template_searchpath=[
         f"{AIRFLOW_HOME}/include/sql/nhsn/",
         f"{AIRFLOW_HOME}/include/sql/common/geomap",

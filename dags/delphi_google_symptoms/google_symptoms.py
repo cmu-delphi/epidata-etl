@@ -1,7 +1,6 @@
 """Starter code for future dags."""
 
 import os
-from datetime import timedelta
 
 import pendulum
 import structlog
@@ -59,7 +58,6 @@ match RUNTIME_ENVIRONMENT:
     start_date=pendulum.datetime(2017, 8, 15, tz="America/New_York"),
     catchup=False,
     tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, GLOBAL_CONST.TAG_DEPRECATED],
-    dagrun_timeout=timedelta(minutes=180),
     template_searchpath=[
         f"{BASE_SQL_PATH}/google_symptoms",
         f"{BASE_SQL_PATH}/common",

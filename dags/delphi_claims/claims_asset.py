@@ -1,7 +1,6 @@
 """Hospital-admissions and Doctors-visits ingestion."""
 
 import os
-from datetime import timedelta
 
 import pendulum
 from airflow.sdk import Asset, dag, task
@@ -39,7 +38,6 @@ match RUNTIME_ENVIRONMENT:
     start_date=pendulum.datetime(2017, 8, 15, tz="America/New_York"),
     catchup=False,
     tags=["indicator", "claims", GLOBAL_CONST.TAG_ASSET_GENERATOR],
-    dagrun_timeout=timedelta(minutes=180),
     template_searchpath=CONST.SEARCHPATH,
     # this is 1 because there is a bug when assets are generated at times that are too close together, see
     # https://github.com/apache/airflow/issues/54659
