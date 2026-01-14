@@ -230,3 +230,7 @@ test-versioning-scenarios:
     done
     # Run pytest with coverage.
     uv run pytest tests/common/test_versioning_scenarios.py --cov=dags --cov-config=pyproject.toml --cov-report=term-missing -v
+
+load-nssp-full-minio:
+    #!/usr/bin/env bash
+    aws s3 cp "tools/nssp_raw_data/nssp_joined/" "s3://localdev/nssp" --recursive

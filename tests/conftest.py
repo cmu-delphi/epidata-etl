@@ -8,7 +8,6 @@ from unittest.mock import MagicMock, patch
 
 import boto3
 import jinja2
-import pandas as pd
 import polars as pl
 import psycopg2
 import pytest
@@ -349,17 +348,15 @@ def create_postgres_table(pg_hook, schema_types, table_name):
     pg_hook.run(f"CREATE TABLE {table_name} ({', '.join(column_defs)});")
 
 
-def get_table_data(pg_hook, table_name, output_type: Literal["records", "pandas", "polars"]):
+def get_table_data(pg_hook, table_name, output_type: Literal["records", "polars"]):
     """Helper to get all data from a table as a Polars DataFrame"""
     return get_table_data_query(pg_hook, f"SELECT * FROM {table_name}", output_type)
 
 
-def get_table_data_query(pg_hook, query, output_type: Literal["records", "pandas", "polars"]):
+def get_table_data_query(pg_hook, query, output_type: Literal["records", "polars"]):
     """Helper to get all data from a table as a Polars DataFrame"""
     if output_type == "records":
         return cast(list[tuple], pg_hook.get_records(query))
-    elif output_type == "pandas":
-        return cast(pd.DataFrame, pg_hook.get_df(query, df_type="pandas"))
     elif output_type == "polars":
         return cast(pl.DataFrame, pg_hook.get_df(query, df_type="polars"))
     else:
