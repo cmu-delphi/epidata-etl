@@ -20,6 +20,8 @@ load_dotenv()
 
 # connection ids
 RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT")
+# Schedule override based on environment
+SCHEDULE = os.getenv("NSSP_GITHUB_ASSET_SCHEDULE", None)
 
 # If True, will pull from API.
 FORCE_DOWNLOAD_NEW = False
@@ -28,13 +30,14 @@ POKE_INTERVAL_IN_MIN = 60  # todo refactor acquisition to just take the long tab
 # TODO:
 # - handle chunking (possibly just implement it)
 
-match RUNTIME_ENVIRONMENT:
-    case "production" | "staging":
-        SCHEDULE = "@continuous"
-    case "development":
-        SCHEDULE = GLOBAL_CONST.DEVELOPMENT_SCHEDULE_DICT[CONST.PIPELINE_ID]
-    case "local" | _:
-        SCHEDULE = GLOBAL_CONST.DEFAULT_LOCAL_SCHEDULE
+if not SCHEDULE:
+    match RUNTIME_ENVIRONMENT:
+        case "production" | "staging":
+            SCHEDULE = "@continuous"
+        case "development":
+            SCHEDULE = GLOBAL_CONST.DEVELOPMENT_SCHEDULE_DICT[CONST.PIPELINE_ID]
+        case "local" | _:
+            SCHEDULE = GLOBAL_CONST.DEFAULT_LOCAL_SCHEDULE
 
 
 @dag(
@@ -51,7 +54,12 @@ def nssp_github_asset():
     def branch_on_run_type(**context):
         if re.search("manual", context["run_id"]):
             latest_file = get_s3_latest_file_metadata(
-                CONST.AWS_CONN_ID, CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID, None, CONST.GITHUB_PREFIX
+                CONST.AWS_CONN_ID,
+                CONST.AWS_S3_BUCKET,
+                CONST.PIPELINE_ID,
+                date_to_check=None,
+                metadata_prefix=CONST.GITHUB_PREFIX,
+                file_suffix=".csv.gz",
             )
             if FORCE_DOWNLOAD_NEW or not latest_file:
                 # If manual and there's no data file in S3, pull from API.
@@ -87,7 +95,12 @@ def nssp_github_asset():
 
         # Get the latest file from S3.
         latest_s3_file = get_s3_latest_file_metadata(
-            CONST.AWS_CONN_ID, CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID, None, CONST.GITHUB_PREFIX
+            CONST.AWS_CONN_ID,
+            CONST.AWS_S3_BUCKET,
+            CONST.PIPELINE_ID,
+            date_to_check=None,
+            metadata_prefix=CONST.GITHUB_PREFIX,
+            file_suffix=".csv.gz",
         )
         if not latest_s3_file:
             logger.info("No S3 files found in archive. Assuming API is updated.")
@@ -98,6 +111,9 @@ def nssp_github_asset():
         data = response.json()[0]
         commiter_update_str = data["commit"]["author"]["date"]
         github_update_ts = pendulum.parse(commiter_update_str)
+        if not isinstance(github_update_ts, pendulum.DateTime):
+            logger.error("Could not parse GitHub update timestamp.")
+            raise ValueError("Could not parse GitHub update timestamp.")
 
         logger.info("Latest GitHub update timestamp: ", ts=github_update_ts)
         return github_update_ts > latest_s3_file.delphi_ts
@@ -136,7 +152,12 @@ def nssp_github_asset():
             )
         else:
             latest_file = get_s3_latest_file_metadata(
-                CONST.AWS_CONN_ID, CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID, None, CONST.GITHUB_PREFIX
+                CONST.AWS_CONN_ID,
+                CONST.AWS_S3_BUCKET,
+                CONST.PIPELINE_ID,
+                date_to_check=None,
+                metadata_prefix=CONST.GITHUB_PREFIX,
+                file_suffix=".csv.gz",
             )
             if not latest_file:
                 raise ValueError(f"Unexpected run_id: {context['run_id']}")

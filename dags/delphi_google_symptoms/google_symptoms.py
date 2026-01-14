@@ -303,7 +303,7 @@ def google_symptoms():
                     group_by_cols=["time_value"],
                     from_geo_col="geo_value",
                     crosswalk_version_id=CROSSWALK_VERSION,
-                    pool="geomap_pool",
+                    pool="postgres_pool",
                 )
 
             calculate_seven_day_avg = SQLExecuteQueryDoubleOperator(

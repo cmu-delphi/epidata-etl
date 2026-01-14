@@ -263,7 +263,7 @@ def polars_to_sql_schema(schema: pl.Schema) -> dict[str, str]:
     """
     polars_to_sql_type_dict = get_polars_to_sql_type_dict()
 
-    return {col: polars_to_sql_type_dict[col] for col in schema.dtypes()}
+    return {col: polars_to_sql_type_dict[dtype] for col, dtype in schema.items()}
 
 
 def pandas_to_sql_schema(schema: dict[str, str]) -> dict[str, str]:

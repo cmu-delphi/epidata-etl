@@ -66,7 +66,7 @@ def nssp_backfill_dag():
                 latest_file_by_date[source_date] = s3_file
             else:
                 existing_file = latest_file_by_date[source_date]
-                if pendulum.parse(s3_file.timestamp) > pendulum.parse(existing_file.timestamp):
+                if s3_file.delphi_ts > existing_file.delphi_ts:
                     latest_file_by_date[source_date] = s3_file
 
         # Convert back to a list of dicts, so they can be serialized by Airflow

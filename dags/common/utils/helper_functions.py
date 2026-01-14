@@ -45,17 +45,23 @@ class S3FileMetadata:
 
 
 def get_s3_all_files_metadata(
-    aws_conn_id: str, bucket_name: str | None, pipeline_id: str, date_to_check: str | None, metadata_prefix: str | None
+    aws_conn_id: str,
+    bucket_name: str | None,
+    pipeline_id: str,
+    date_to_check: str | None,
+    metadata_prefix: str | None,
+    file_suffix: str | None = None,
 ) -> list[S3FileMetadata]:
     """Get S3 file metadata for all files for a given pipeline.
 
     Note: we tried using run_id as part of the prefix, but abandoned due to the
     difficulties of matching manual runs for backfill.
 
-    The metadata_prefix is an optional string that can be further used to filter files
-    within the pipeline folder structure. For example, if your files are organized as
-    `pipeline_id/source_date/metadata_prefix_*.csv.gz`, you can provide the
-    metadata_prefix to only retrieve files that match that prefix.
+    The metadata_prefix is an optional string that can be further used to filter
+    files within the pipeline folder structure. For example, if your files are
+    organized as `pipeline_id/source_date/metadata_prefix_*.csv.gz`, you can
+    provide the metadata_prefix to only retrieve files that match that prefix.
+    file_suffix can be used to filter files by extension.
     """
     from dags.common.hooks.s3_hook_delphi import S3HookDelphi
 
@@ -76,6 +82,8 @@ def get_s3_all_files_metadata(
         prefix = f"{pipeline_id}/*/{metadata_prefix}*"
     else:
         prefix = f"{pipeline_id}/*"
+    if file_suffix:
+        prefix += f"{file_suffix}"
     logger.info(f"Listing S3 files with prefix: {prefix} in bucket: {bucket_name}")
     list_of_files = s3_hook.list_keys(bucket_name=bucket_name, prefix=prefix, apply_wildcard=True)
     logger.info(f"Found {len(list_of_files)} files in S3 for prefix: {prefix}")
@@ -99,10 +107,17 @@ def get_s3_all_files_metadata(
 
 
 def get_s3_latest_file_metadata(
-    aws_conn_id: str, bucket_name: str | None, pipeline_id: str, date_to_check: str | None, metadata_prefix: str | None
+    aws_conn_id: str,
+    bucket_name: str | None,
+    pipeline_id: str,
+    date_to_check: str | None,
+    metadata_prefix: str | None,
+    file_suffix: str | None = None,
 ) -> S3FileMetadata | None:
     """Identify the most recently uploaded data for a given date the given pipeline."""
-    s3files = get_s3_all_files_metadata(aws_conn_id, bucket_name, pipeline_id, date_to_check, metadata_prefix)
+    s3files = get_s3_all_files_metadata(
+        aws_conn_id, bucket_name, pipeline_id, date_to_check, metadata_prefix, file_suffix
+    )
     return s3files[-1] if s3files else None
 
 
@@ -156,7 +171,11 @@ def get_report_ts_nominal(resolution: str, **context):
     # use UTC.
     from airflow.settings import TIMEZONE
 
-    return pendulum.parse(context["ts"], tz=TIMEZONE).start_of(resolution).to_datetime_string()
+    parsed = pendulum.parse(context["ts"], tz=TIMEZONE)
+    if isinstance(parsed, pendulum.DateTime):
+        return parsed.start_of(resolution).to_datetime_string()
+    else:
+        raise ValueError(f"Unable to parse ts {context['ts']} as datetime.")
 
 
 @task
