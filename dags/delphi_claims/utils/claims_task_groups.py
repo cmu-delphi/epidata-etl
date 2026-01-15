@@ -204,7 +204,7 @@ def get_versioning_group(long_table: str, table_postfix: str):
         },
         primary_keys=["signal", "geo_type", "geo_value", "fill_method", "time_value"],
         source_table_name=long_table,
-        value_column="value",
+        value_columns=["value"],
         # note that the file already contains more specific info about when the
         # file was ingested, so we're using that instead of the ts of the run.
         report_ts_nominal=ingestion_date,
@@ -227,7 +227,7 @@ def get_versioning_group(long_table: str, table_postfix: str):
         },
         primary_keys=["signal", "geo_type", "geo_value", "fill_method", "time_value"],
         source_table_name=long_table,
-        value_column="value",
+        value_columns=["value"],
         # note that the file already contains more specific info about when the
         # file was ingested, so we're using that instead of the ts of the run.
         report_ts_nominal=ingestion_date,

@@ -1,27 +1,19 @@
 """Pophive (Github) indicator pipeline."""
 
-import copy
 import os
-from datetime import datetime, timedelta
+from datetime import datetime
 
-import pendulum
-from airflow.providers.http.hooks.http import HttpHook
-from airflow.providers.standard.operators.python import BranchPythonOperator
-from airflow.providers.standard.sensors.python import PythonSensor
-from airflow.sdk import Asset, dag, task_group, task
+from airflow.sdk import Asset, dag, task, task_group
 from dotenv import load_dotenv
 
 import dags.delphi_pophive.utils.constants as CONST
 from dags.common.operators.acq_operator import AcquisitionOperator
 from dags.common.operators.geomap_operator import GeomapOperator
-from dags.common.operators.http_to_s3_operator import HttpToS3Operator
 from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.operators.sql_double_template import SQLExecuteQueryDoubleOperator
 from dags.common.task_groups.versioning import make_versioning_tasks
 from dags.common.utils.constants import VERSIONING_DAG_RUN_PARAMS
 from dags.common.utils.helper_functions import (
-    determine_pull_source,
-    get_report_ts_actual,
     get_asset,
 )
 
@@ -187,7 +179,7 @@ def pophive():
         source_table_name=f"{LONG_TABLE_PREFIX}_{source_date_str}",
         report_ts_nominal=source_date_str,
         raw_file_name=s3_filename,
-        value_column="value",
+        value_columns=["value"],
     )
 
     geomapping_tasks >> versioning_tasks["before"]
@@ -267,7 +259,7 @@ def pophive_geomapping_tasks(db_conn_id: str, table_name_normalized: str, source
                     INSERT INTO {CONST.PIPELINE_ID}.{LONG_TABLE_PREFIX}_{source_date_str} (
                         signal, geo_type, geo_value, fill_method, time_value, value
                     )
-                    
+
                     SELECT '{signal}' as signal, 'state' as geo_type, geo_value, 'source' as fill_method, time as time_value, val
                     FROM {CONST.PIPELINE_ID}.{table_name};
                 """,

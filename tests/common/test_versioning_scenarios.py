@@ -232,7 +232,7 @@ def test_versioning_scenario(pg_hook_delphi, scenario: Scenario):
             },
             "primary_keys": ["key"],
             "all_columns": ["key", "value"],
-            "value_column": "value",
+            "value_columns": ["value"],
             "value_tolerance": math.sqrt(sys.float_info.epsilon),
             "userid": "pytest_user",
             "version_history_comment": f"pytest_{scenario.name}",

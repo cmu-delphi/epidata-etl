@@ -6,8 +6,9 @@
 -- * pipeline_run_schema : the schema of the pipeline run metadata table
 -- * dag_schema : the schema of the DAG
 -- * source_table_name : the name of the source table
--- * value_column : the value column in the table (if you need multiple value
---   columns, you will need to loop over them in Airflow)
+-- * value_columns : the value columns in the table; note that for patching
+--                   purposes, if any of the values are different, we consider
+--                   the entire row to be different
 -- * value_tolerance : the tolerance for comparing previous values for the value column
 -- * primary_keys : a list of the key columns (non-value columns, e.g. geo_value, time_value)
 -- * all_columns : a union of all columns in the table
@@ -142,7 +143,9 @@ CREATE TEMPORARY TABLE enriched_raw_table AS (
         next_pipeline.ts as t2p,
         pv.report_ts_nominal_start as t1,
         pv.report_ts_nominal_end as t3,
-        pv.{{ params.value_column }} as previous_value,
+        {% for value_col in params.value_columns -%}
+            pv.{{ value_col }} as previous_{{ value_col }},
+        {% endfor -%}
         ''::text as case_type,
         current_pipeline.id as pipeline_run_id,
         current_pipeline.ts as current_report_ts_actual,
@@ -161,17 +164,22 @@ CREATE TEMPORARY TABLE enriched_raw_table AS (
         -- useful for debugging, however, since many of these values are
         -- floating points, we want to be careful about precision issues, so
         -- long-term a tolerance comparison is better.
-        -- pv.{{ params.value_column }} IS DISTINCT FROM r.{{ params.value_column }}
+        -- {% for value_col in params.value_columns -%}
+        --     pv.{{ value_col }} IS DISTINCT FROM r.{{ value_col }} OR
+        -- {% endfor -%}
+        -- FALSE
 
         -- This is the tolerance comparison.
-        (pv.{{ params.value_column }} IS NULL AND r.{{ params.value_column }} IS NOT NULL) OR
-        (r.{{ params.value_column }} IS NULL AND pv.{{ params.value_column }} IS NOT NULL) OR
-        ABS(pv.{{ params.value_column }} - r.{{ params.value_column}}) > {{ params.value_tolerance }}
+        {% for value_col in params.value_columns -%}
+            ((pv.{{ value_col }} IS NULL AND r.{{ value_col }} IS NOT NULL) OR
+            (r.{{ value_col }} IS NULL AND pv.{{ value_col }} IS NOT NULL) OR
+            ABS(pv.{{ value_col }} - r.{{ value_col}}) > {{ params.value_tolerance }}) OR
+        {% endfor -%}
+        FALSE
     ORDER BY
         {% for key in params.primary_keys -%}
-            r.{{ key }},
+            r.{{ key }} {{ "" if loop.last else ", " }}
         {% endfor -%}
-        r.{{ params.value_column }}
 );
 
 -- =============================================================================
@@ -236,12 +244,14 @@ SET
         WHEN r.case_type IN ('split_middle', 'split_left') THEN r.t2
         WHEN r.case_type = 'new_key' THEN NULL
     END,
-    {{ params.value_column }} = CASE
-        -- Update to new value only when t1 matches t2.
-        WHEN r.case_type IN ('update_exact_match', 'split_right') THEN r.{{ params.value_column }}
-        -- All other cases, use the previous value.
-        ELSE r.previous_value
-    END,
+    {% for value_col in params.value_columns -%}
+        {{ value_col }} = CASE
+            -- Update to new value only when t1 matches t2.
+            WHEN r.case_type IN ('update_exact_match', 'split_right') THEN r.{{ value_col }}
+            -- All other cases, use the previous value.
+            ELSE r.previous_{{ value_col }}
+        END,
+    {% endfor -%}
     pipeline_run_id = r.pipeline_run_id,
     report_ts_actual = r.current_report_ts_actual,
     comments =
@@ -270,7 +280,9 @@ WITH rows_to_insert AS (
         {% for key in params.primary_keys -%}
             {{ key }},
         {% endfor -%}
-        {{ params.value_column }} as {{ params.value_column }},
+        {% for value_col in params.value_columns -%}
+            {{ value_col }},
+        {% endfor -%}
         pipeline_run_id,
         FALSE as is_deleted,
         current_report_ts_actual as report_ts_actual,
@@ -290,7 +302,9 @@ WITH rows_to_insert AS (
         {% for key in params.primary_keys -%}
             {{ key }},
         {% endfor -%}
-        previous_value as {{ params.value_column }},
+        {% for value_col in params.value_columns -%}
+            previous_{{ value_col }},
+        {% endfor -%}
         pipeline_run_id,
         FALSE as is_deleted,
         current_report_ts_actual as report_ts_actual,
@@ -338,6 +352,8 @@ WITH delete_me AS (
     {% endfor -%}
     v.report_ts_nominal_start
     FROM {{ params.dag_schema }}_versioned.{{ params.sub_source }} AS v
+        -- TODO: This should probably be `previous_version` instead of scanning
+        -- the massive history table again.
         -- Join to raw data and verify a difference.
         LEFT OUTER JOIN {{ params.dag_schema }}.{{ params.source_table_name }} AS r ON
         {% for key in params.primary_keys -%}
@@ -348,7 +364,9 @@ WITH delete_me AS (
     CROSS JOIN is_latest
     WHERE
     -- row present in old version is missing from raw data
-    r.{{ params.value_column }} IS NULL AND
+    {% for value_col in params.value_columns -%}
+        r.{{ value_col }} IS NULL AND
+    {% endfor -%}
     -- only delete things in the version that we're patching
     v.report_ts_nominal_start = '{{ params.report_ts_nominal }}' AND
     -- only delete things which were last updated in a previous version. In other words, weren't present in this patch

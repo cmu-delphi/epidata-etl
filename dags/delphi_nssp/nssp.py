@@ -172,7 +172,7 @@ def nssp():
         source_table_name=f"{load_table_prefix}_{CONST.LONG_TABLE_NAME}_{source_date_str}",
         report_ts_nominal=source_date_str,
         raw_file_name=s3_filename,
-        value_column="value",
+        value_columns=["value"],
         triggering_asset=None,
     )
 
