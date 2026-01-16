@@ -2,11 +2,8 @@
 
 import io
 
-import polars as pl
 from airflow.sdk import task
 from airflow.task.trigger_rule import TriggerRule
-from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
-from dags.common.hooks.s3_hook_delphi import S3HookDelphi
 from dags.delphi_population.utils.constants import POPULATION_COLUMNS
 
 
@@ -30,6 +27,10 @@ def join_years_upload_postgres(
     dataset_ids: the dictionary of dataset name mappings
     load: whether to return or load the value into postgres
     """
+    import polars as pl
+    from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
+    from dags.common.hooks.s3_hook_delphi import S3HookDelphi
+
     pg_hook = PostgresHookDelphi(postgres_conn_id=db_conn_id)
     s3_hook = S3HookDelphi(aws_conn_id=aws_conn_id)
 

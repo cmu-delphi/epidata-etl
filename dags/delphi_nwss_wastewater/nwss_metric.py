@@ -1,7 +1,7 @@
 """indicator pipeline for nwss_wastewater."""
 
 import os
-from datetime import datetime, timedelta
+from datetime import datetime
 
 from airflow.providers.amazon.aws.transfers.s3_to_sql import S3ToSqlOperator
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
@@ -45,7 +45,6 @@ S3_KEY = f"{DATASET_PREFIX}/{'{{ ds_nodash }}'}/metric_{'{{ data_interval_start 
         GLOBAL_CONST.TAG_UNDER_CONSTRUCTION,
         "nwss",
     ],
-    dagrun_timeout=timedelta(minutes=120),
     template_searchpath=[f"{BASE_SQL_PATH}/{DATASET_PREFIX}", f"{BASE_SQL_PATH}/common"],
     max_active_runs=1,
 )

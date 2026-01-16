@@ -7,8 +7,6 @@ from pathlib import Path
 
 from airflow.models import BaseOperator
 
-from dags.common.hooks.s3_hook_delphi import S3HookDelphi
-
 
 class DelphiS3TransferOperator(BaseOperator, ABC):
     """Base Operator for loading data to S3.
@@ -54,6 +52,8 @@ class DelphiS3TransferOperator(BaseOperator, ABC):
         None
             Saves the data to S3.
         """
+        from dags.common.hooks.s3_hook_delphi import S3HookDelphi
+
         # TODO currently self.file_extension used in socrata_s3_transfer; fix scorata_s3_transfer to directly use s3_key
         if self.s3_key.endswith(".csv") or self.s3_key.endswith(".csv.gz"):
             self.file_extension = "csv"

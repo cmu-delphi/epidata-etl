@@ -129,7 +129,7 @@ def fetch_all_versions():
 
             # Create filename with timestamp
             output_filename = FILE_OUTPUT_TEMPLATE.format(
-                metadata="pull_data_",
+                metadata="github_",
                 timestamp=timestamp_str,
                 ext=file_ext.lstrip("."),
             )
@@ -202,8 +202,14 @@ def _extract_date_and_timestamp(file_path: Path, add_time_component: bool) -> tu
         date_str = base_name
         timestamp_str = f"{date_str}T090000"
     else:
-        # Extract timestamp from filename (e.g., pull_data_20250924T161732 -> 20250924T161732)
-        timestamp_str = base_name.replace("pull_data_", "")
+        # Extract timestamp from filename (e.g., github_20250924T161732 -> 20250924T161732)
+        # Remove any known prefixes
+        for prefix in ["github_", "socrata_", "pull_data_"]:
+            if base_name.startswith(prefix):
+                timestamp_str = base_name.replace(prefix, "", 1)
+                break
+        else:
+            timestamp_str = base_name
         date_str = timestamp_str[:8]
 
     return date_str, timestamp_str
@@ -251,19 +257,20 @@ def _process_parquet_file(input_path: Path, output_path: Path) -> bool:
     return True
 
 
-def process_archive(input_dir: Path, output_dir: Path, add_time_component: bool = False):
+def process_archive(input_dir: Path, output_dir: Path, add_time_component: bool = False, prefix: str = "pull_data_"):
     """Process all files in input directory (convert to csv.gz, ensure consistent schema).
 
     - Converts CSV/Parquet files to compressed CSV (.csv.gz)
     - Copies CSV.GZ files directly (already compressed)
     - Ensures consistent schema by dropping unwanted columns (e.g., BuildNumber) for CSV/Parquet
     - Appends a time component (T090000) to filenames that only have dates (for prod files)
-    - Organizes output files into date-based subdirectories (e.g., output_dir/20240418/pull_data_20240418T090000.csv.gz)
+    - Organizes output files into date-based subdirectories (e.g., output_dir/20240418/socrata_20240418T090000.csv.gz)
 
     Args:
         input_dir: Directory containing raw CSV/CSV.GZ/Parquet files
         output_dir: Base directory for processed files (files will be in date subdirectories)
         add_time_component: If True, adds T090000 to filenames that only have dates (for prod files)
+        prefix: Prefix for output filenames (e.g., "github_", "socrata_")
     """
     output_dir.mkdir(exist_ok=True, parents=True)
 
@@ -302,7 +309,7 @@ def process_archive(input_dir: Path, output_dir: Path, add_time_component: bool 
         date_subdir.mkdir(exist_ok=True, parents=True)
 
         # Create output path
-        output_filename = f"pull_data_{timestamp_str}.csv.gz"
+        output_filename = f"{prefix}{timestamp_str}.csv.gz"
         output_path = date_subdir / output_filename
 
         # Skip if already processed
@@ -343,7 +350,13 @@ def process_archive(input_dir: Path, output_dir: Path, add_time_component: bool 
 
     if processed_files:
         print(f"\nDate range:")
-        dates = [f.stem.replace("pull_data_", "").replace(".csv", "") for f in processed_files]
+        # Extract timestamps by removing known prefixes
+        dates = []
+        for f in processed_files:
+            timestamp = f.stem.replace(".csv", "")
+            for p in ["github_", "socrata_", "pull_data_"]:
+                timestamp = timestamp.replace(p, "")
+            dates.append(timestamp)
         print(f"  First: {min(dates)}")
         print(f"  Last: {max(dates)}")
 
@@ -417,8 +430,8 @@ def combine_archives():
 def do_all():
     """Fetch, process, and combine NSSP raw data files into a joined archive."""
     fetch_github()
-    process_archive(GITHUB_DOWNLOAD_OUTPUT_DIR, GITHUB_PROCESSED_OUTPUT_DIR, add_time_component=False)
-    process_archive(PROD_ARCHIVE_DIR, PROD_PROCESSED_OUTPUT_DIR, add_time_component=True)
+    process_archive(GITHUB_DOWNLOAD_OUTPUT_DIR, GITHUB_PROCESSED_OUTPUT_DIR, add_time_component=False, prefix="github_")
+    process_archive(PROD_ARCHIVE_DIR, PROD_PROCESSED_OUTPUT_DIR, add_time_component=True, prefix="socrata_")
     combine_archives()
 
 
@@ -651,29 +664,20 @@ def create_test_files():
     """
     unique_schema_dir = OUTPUT_DIR / "unique_schema_files"
     common_path = PROJECT_DIR.parent / "tests" / "data" / "full"
-    test_data_dir1 = common_path / "nssp"
-    test_data_dir2 = common_path / "nssp_github"
+    test_data_dir = common_path / "nssp"
 
     if not unique_schema_dir.exists():
         print(f"Error: Unique schema directory not found at {unique_schema_dir}")
         return
 
-    test_data_dir1.mkdir(exist_ok=True, parents=True)
-    test_data_dir2.mkdir(exist_ok=True, parents=True)
+    test_data_dir.mkdir(exist_ok=True, parents=True)
 
     for file_path in unique_schema_dir.glob("*.csv.gz"):
         # Extract date from filename (e.g., pull_data_20241108T090000.csv.gz -> 20241108)
         date_str, _ = _extract_date_and_timestamp(file_path, add_time_component=False)
 
         # Copy to nssp directory
-        dir_path = test_data_dir1 / date_str
-        dir_path.mkdir(exist_ok=True, parents=True)
-        dest_path = dir_path / file_path.name
-        shutil.copy2(file_path, dest_path)
-        print(f"Copied: {file_path.name} -> {dest_path.relative_to(PROJECT_DIR.parent)}")
-
-        # Copy to nssp_github directory
-        dir_path = test_data_dir2 / date_str
+        dir_path = test_data_dir / date_str
         dir_path.mkdir(exist_ok=True, parents=True)
         dest_path = dir_path / file_path.name
         shutil.copy2(file_path, dest_path)

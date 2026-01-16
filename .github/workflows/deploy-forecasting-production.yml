@@ -4,54 +4,64 @@ on:
   workflow_dispatch:
     inputs:
       deployment_comment:
-        description: 'Comment for this deployment (optional)'
+        description: "Comment for this deployment (optional)"
         required: false
-        default: 'Deploying to Astro data-ops/forecasting-production'
+        default: "Deploying to Astro data-ops/forecasting-production"
 
 env:
   ASTRO_API_TOKEN: ${{ secrets.EPIDATA_ETL_DATA_OPS_WORKSPACE_AUTHOR_TOKEN }}
+  DEPLOYMENT_URL: ${{ vars.EPIDATA_ETL_FORECASTING_DEPLOYMENT_URL }}
 
 jobs:
   customize-and-deploy-forecasting-production:
     runs-on: ubuntu-latest
     steps:
-    - name: Checkout repository
-      uses: actions/checkout@v4
-    - name: Update .airflowignore for inclusion/exclusion of forecasting DAGs
-      working-directory: ${{ github.workspace }}/dags
-      run: |
-        echo "Updating .airflowignore for forecasting-production deployment."
-        cat .airflowignore-forecasting-production >> .airflowignore
-    - name: Commit .airflowignore changes so we don't have to --force deploy to Astro
-      run: |
-        git config --global user.name "github-actions[bot]"
-        git config --global user.email "github-actions[bot]@users.noreply.github.com"
-        git add dags/.airflowignore
-        git commit -m "Update .airflowignore for forecasting-production deployment" || echo "CI not committing anything"
-    - name: Deploy to Astro data-ops/forecasting-production
-      uses: astronomer/deploy-action@v0.10.1
-      with:
-        deployment-name: forecasting-production
-        workspace: data-ops
-        wake-on-deploy: true
-        checkout: false
-    - name: create geomap_pool
-      id: create_geomap_pool
-      run: |
-        echo "Creating geomap_pool with 20 slots"
-        response=$(curl --fail --retry 5 --retry-delay 5 -s -w "%{http_code}" -X POST "https://${{ env.DEPLOYMENT_URL }}/api/v2/pools" \
-            -H 'Content-Type: application/json' \
-            -H 'Cache-Control: no-cache' \
-            -H "Authorization: Bearer ${{ env.ASTRO_API_TOKEN }}" \
-            -d '{
-                "name": "geomap_pool",
-                "slots": 20,
-                "description": "Pool for geomap tasks"
-                }')
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Update .airflowignore for inclusion/exclusion of forecasting DAGs
+        working-directory: ${{ github.workspace }}/dags
+        run: |
+          echo "Updating .airflowignore for forecasting-production deployment."
+          cat .airflowignore-forecasting-production >> .airflowignore
+      - name: Commit .airflowignore changes so we don't have to --force deploy to Astro
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "github-actions[bot]@users.noreply.github.com"
+          git add dags/.airflowignore
+          git commit -m "Update .airflowignore for forecasting-production deployment" || echo "CI not committing anything"
+      - name: Deploy to Astro data-ops/forecasting-production
+        uses: astronomer/deploy-action@v0.10.1
+        with:
+          deployment-name: forecasting-production
+          workspace: data-ops
+          wake-on-deploy: true
+          checkout: false
+      - name: create postgres_pool
+        id: create_postgres_pool
+        run: |
+          echo "Deleting any existing postgres_pool"
+          response=$(curl --retry 5 --retry-delay 5 -s -w "%{http_code}" -X DELETE "https://${{ env.DEPLOYMENT_URL }}/api/v2/pools/postgres_pool" \
+              -H 'Content-Type: application/json' \
+              -H 'Cache-Control: no-cache' \
+              -H "Authorization: Bearer ${{ env.ASTRO_API_TOKEN }}")
 
-        http_code="${response: -3}"
-        if [[ "$http_code" -ne 201 ]]; then
-            echo "ERROR: Failed to create geomap_pool. HTTP code: $http_code"
-            echo "$response"
-            exit 1
-        fi
+          echo "HTTP code from delete attempt: $response"
+          # We don't care if the delete failed - it might not exist.
+
+          echo "Creating postgres_pool with 20 slots"
+          response=$(curl --retry 5 --retry-delay 5 -s -w "%{http_code}" -X POST "https://${{ env.DEPLOYMENT_URL }}/api/v2/pools" \
+              -H 'Content-Type: application/json' \
+              -H 'Cache-Control: no-cache' \
+              -H "Authorization: Bearer ${{ env.ASTRO_API_TOKEN }}" \
+              -d '{
+                  "name": "postgres_pool",
+                  "slots": 20,
+                  "description": "Pool to prevent overwhelming Postgres with heavy tasks"
+                  }')
+
+          http_code="${response: -3}"
+          if [[ "$http_code" -ne 201 && "$http_code" -ne 409 ]]; then
+              echo "ERROR: Failed to create postgres_pool. HTTP code: $http_code"
+              echo "$response"
+              exit 1
+          fi

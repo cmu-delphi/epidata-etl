@@ -8,7 +8,7 @@ branching operator, or to have two separate DAGs.
 """
 
 import os
-from datetime import datetime, timedelta
+from datetime import datetime
 
 import dags.common.utils.constants as GLOBAL_CONST
 from airflow.providers.postgres.hooks.postgres import PostgresHook
@@ -58,7 +58,6 @@ SOURCE_TABLE_NAME = f"{DAG_ID}_load_table_{'{{ ds_nodash }}'}"
         GLOBAL_CONST.TAG_UNDER_CONSTRUCTION,
         "nhsn",
     ],
-    dagrun_timeout=timedelta(minutes=120),
     template_searchpath=[
         f"{AIRFLOW_HOME}/include/sql/nhsn/",
         f"{AIRFLOW_HOME}/include/sql/common/geomap",
@@ -177,7 +176,7 @@ def process_signal_task_group(
             WHERE lower(geo_value) != 'usa' AND lower(geo_value) NOT LIKE '%region%'
             ORDER BY geo_value, time_value DESC;
         """,
-        pool="geomap_pool",
+        pool="postgres_pool",
     )
     # National resolution is already reported, so we just need to filter the normalized data to get it.
     nation_export_table_name = f"{table_prefix}__nation__{'{{ ds_nodash }}'}"
@@ -195,7 +194,7 @@ def process_signal_task_group(
             WHERE lower(geo_value) = 'usa'
             ORDER BY geo_value, time_value DESC;
         """,
-        pool="geomap_pool",
+        pool="postgres_pool",
     )
 
     across_geos = [map_state, map_nation]
@@ -220,7 +219,7 @@ def process_signal_task_group(
             crosswalk_version_id=DAG_CONSTANTS.CROSSWALK_VERSION,
             from_geo_col="geo_value",
             to_geo_col="geo_value",
-            pool="geomap_pool",
+            pool="postgres_pool",
         )
         geo_chunk_fill_ave = GeomapOperator(
             task_id=f"{table_prefix}_{geo}_fill_ave",
@@ -237,7 +236,7 @@ def process_signal_task_group(
             crosswalk_version_id=DAG_CONSTANTS.CROSSWALK_VERSION,
             from_geo_col="geo_value",
             to_geo_col="geo_value",
-            pool="geomap_pool",
+            pool="postgres_pool",
         )
         # Need to make sure the state table is created before we can use it for mapping.
         map_state >> geo_chunk_fill_zero

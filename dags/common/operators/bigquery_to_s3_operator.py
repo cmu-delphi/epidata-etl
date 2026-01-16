@@ -3,7 +3,6 @@
 from typing import Collection, List, Sequence
 
 from airflow.exceptions import AirflowFailException
-from airflow.providers.google.cloud.hooks.bigquery import BigQueryHook
 
 from dags.common.operators.delphi_s3_transfer_operator import DelphiS3TransferOperator
 
@@ -27,6 +26,8 @@ class BigQueryToS3Operator(DelphiS3TransferOperator):
         self.bigquery_sql = bigquery_sql
 
     def get_data_or_path(self, context) -> List[List]:  # Airflow requires `context` # noqa: ARG002
+        from airflow.providers.google.cloud.hooks.bigquery import BigQueryHook
+
         bg_hook = BigQueryHook(gcp_conn_id=self.gcp_conn_id, use_legacy_sql=False)
         df = bg_hook.get_pandas_df(sql=self.bigquery_sql)
         if df.empty:

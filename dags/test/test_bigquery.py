@@ -2,7 +2,6 @@
 test dag to test bigquery connection
 """
 
-from airflow.providers.google.cloud.hooks.bigquery import BigQueryHook
 from airflow.sdk import dag, task
 from pendulum import datetime, duration
 
@@ -23,6 +22,8 @@ from pendulum import datetime, duration
 def test_bigquery():
     @task
     def ping_bigquery():
+        from airflow.providers.google.cloud.hooks.bigquery import BigQueryHook
+
         bg_hook = BigQueryHook(gcp_conn_id="gcp_conn_default", use_legacy_sql=False)
         query = f"""
         select

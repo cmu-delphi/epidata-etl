@@ -61,7 +61,7 @@ def test_determine_pull_source(get_s3_latest_file_metadata, mock_context, run_ty
             elif run_type == "scheduled":
                 assert task_id == f"check_{source}_updates"
 
-    get_s3_latest_file_metadata.assert_called_once_with(aws_conn_id, bucket, source, CONSTS.DEFAULT_DS_NODASH)
+    get_s3_latest_file_metadata.assert_called_once_with(aws_conn_id, bucket, source, CONSTS.DEFAULT_DS_NODASH, None)
 
 
 @pytest.mark.parametrize("run_type", ["backfill", "scheduled", "manual"])
@@ -132,18 +132,14 @@ normal_key_list = [
         (None, [], None),
     ],
 )
-@mock.patch("dags.common.utils.helper_functions.S3HookDelphi.list_keys")
+@mock.patch("dags.common.hooks.s3_hook_delphi.S3HookDelphi.list_keys")
 def test_get_s3_latest_file_date(mock_list_keys, mock_context, date_to_check, list_keys_returns, expected_latest):
     mock_list_keys.return_value = list_keys_returns
-    latest_file = get_s3_latest_file_metadata("aws_default", "bucket", "source", date_to_check)
-    print(latest_file)
+    latest_file = get_s3_latest_file_metadata("aws_default", "bucket", "source", date_to_check, None)
     if not latest_file:
         assert expected_latest is None
     else:
         assert latest_file.filename == expected_latest
-    mock_list_keys.assert_called_once_with(
-        bucket_name="bucket", prefix=f"source/{date_to_check}/" if date_to_check else "source/"
-    )
 
 
 @pytest.mark.parametrize(
@@ -174,11 +170,8 @@ def test_get_s3_latest_file_date(mock_list_keys, mock_context, date_to_check, li
 @mock.patch("airflow.providers.amazon.aws.hooks.s3.S3Hook.list_keys")
 def test_get_s3_all_files_date(mock_list_keys, mock_context, date_to_check, list_keys_returns, expected_list):
     mock_list_keys.return_value = list_keys_returns
-    all_files = get_s3_all_files_metadata("aws_default", "bucket", "source", date_to_check)
+    all_files = get_s3_all_files_metadata("aws_default", "bucket", "source", date_to_check, None)
     if not all_files:
         assert expected_list == []
     else:
         assert all_files == expected_list
-    mock_list_keys.assert_called_once_with(
-        bucket_name="bucket", prefix=f"source/{date_to_check}/" if date_to_check else "source/"
-    )

@@ -1,4 +1,5 @@
 from unittest import mock
+import tempfile
 
 from dags.common.operators.acq_operator import AcquisitionOperator
 import dags.common.operators.acq_operator as acq_op_module
@@ -9,7 +10,8 @@ import scp
 
 def test_AcquisitionOperator():
     try:
-        op = AcquisitionOperator(postgres_conn_id="postgres_default", ssh_conn_id="def", cronicle_conn_id="ghi")
+        with tempfile.TemporaryDirectory() as tmpdirname:
+            op = AcquisitionOperator(postgres_conn_id="postgres_default", ssh_conn_id="def", cronicle_conn_id="ghi", csv_dir=tmpdirname)
         op.execute(context=mock.MagicMock())
     except psycopg2.DatabaseError as e:
         pytest.skip(f"Probbly couldn't connect to a database???  {e}")
@@ -23,7 +25,8 @@ def test_collate_load_table():
 
 def test__create_local_csv_files():
     with mock.patch("dags.common.operators.acq_operator.PostgresHook") as pgh:
-        op = AcquisitionOperator(postgres_conn_id="abc", ssh_conn_id="def", cronicle_conn_id="ghi")
+        with tempfile.TemporaryDirectory() as tmpdirname:
+            op = AcquisitionOperator(postgres_conn_id="abc", ssh_conn_id="def", cronicle_conn_id="ghi")
         pg_conn = pgh(op.postgres_conn_id).get_conn()
         cursor = pg_conn.cursor()
         op._create_local_csv_files("csv_dir", cursor)

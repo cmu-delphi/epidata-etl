@@ -3,7 +3,7 @@
 import os
 
 PIPELINE_ID = "nssp"
-SOCRATA_DATASET = "rdmq-nq56"
+SOCRATA_ID = "rdmq-nq56"
 ASSET_NAME = "nssp_raw_asset"
 
 # connection ids
@@ -11,11 +11,21 @@ AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET")
 RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT")
 PG_CONN_ID = "postgres_default"
 AWS_CONN_ID = "aws_default"
+GITHUB_CONN_ID = "github_api_default"
 
+# Github endpoint variables
+OWNER = "CDCgov"
+REPO = "covid19-forecast-hub"
+PATH = "auxiliary-data/nssp-raw-data"
+
+LONG_TABLE_NAME = "long"
+
+SOCRATA_PREFIX = "socrata"
+GITHUB_PREFIX = "github"
+VALID_PREFIXES = [SOCRATA_PREFIX, GITHUB_PREFIX]
+
+# data-aware constants (column names, types, and values)
 DATE_COLUMN_NAME = "week_end"
-LONG_TABLE_PREFIX = "nssp_long"
-SOURCE_TABLE_PREFIX = "pull_data"
-
 GEOS = os.getenv("NSSP_GEOS", "nation,state,hhs,hrr,msa,county,hsa_nci").split(",")
 EXTRACT_ONLY_GEOS = ["nation", "county", "hsa_nci"]
 
@@ -44,7 +54,7 @@ RAW_VALUE_COLUMNS = {
     "percent_visits_smoothed_1": "float4",
     "percent_visits_smoothed_rsv": "float4",
     "percent_visits_ari": "float4",
-    "ed_trends_ari": "text",
+    # "ed_trends_ari": "text",
     # "ari_threshold_classification": "float4",
     # "covid_threshold_classification": "float4",
     # "influenza_threshold_classification": "float4",
