@@ -4,9 +4,6 @@ name: Deploy development to epidata-etl-development
 on:
   push:
     branches: ["development"]
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    branches: ["development"]
 
 concurrency:
   group: deploy-development

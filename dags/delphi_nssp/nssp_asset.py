@@ -125,7 +125,7 @@ def nssp_asset():
 
             yield Metadata(
                 nssp_asset,
-                s3file.__dict__,
+                latest_file.__dict__,
             )
 
     run_type = branch_on_run_type()
