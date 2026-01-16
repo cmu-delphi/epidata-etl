@@ -141,41 +141,28 @@ def nickel():
             "columns_all_null": list(CONST.RAW_LOCATION_COLUMNS.keys()),
             # Drop unused encountertypes
             "encountertypes_to_keep": list(set(CONST.ENCOUNTERTYPES_MAP.values())),
-        },
-    )
-
-    # Group encountertypes according to CONST.ENCOUNTERTYPES_MAP
-    TABLE_NAME_GROUPED_ENCOUNTERS = f"combined_encounters_data_normalized_{ds_nodash_str}"
-    group_encountertypes = SQLExecuteQueryDoubleOperator(
-        task_id="create_combined_encounter_groups",
-        conn_id=CONST.PG_CONN_ID,
-        sql="create_combined_encounter_groups.sql",
-        params={
-            "source": CONST.PIPELINE_ID,
-            "from_table_name": table_name_normalized,
-            "to_table_name": TABLE_NAME_GROUPED_ENCOUNTERS,
+            # Group raw encountertypes into inpatient/outpatient groups.
             "encountertype_map": CONST.ENCOUNTERTYPES_MAP,
-            "value_cols": list(CONST.VALUE_COLUMNS.keys()),
+            "columns_to_check": list(CONST.VALUE_COLUMNS.keys()),
         },
     )
 
-    geomapping_tasks = nickel_geomapping_tasks(CONST.PG_CONN_ID, TABLE_NAME_GROUPED_ENCOUNTERS, ds_nodash_str)
-
-    table_postfix = xx
+    sum_7d_table_name = f"summed_{table_name_normalized}"
     sum_7d = SQLExecuteQueryDoubleOperator(
         task_id="calculate_7d_sums",
         conn_id=CONST.PG_CONN_ID,
         sql="calculate_parallel_seven_day_sum.sql",
         params={
-            "source_table_name": table_postfix,
-            "result_table_name": "summed_" + table_postfix,
-            "signal_cols": list(CONST.VALUE_COLUMNS.keys),
+            "source_table_name": table_name_normalized,
+            "result_table_name": sum_7d_table_name,
+            "signal_cols": list(CONST.SIGNAL_ENCOUNTERTYPE_COLUMNS.keys),
             "source": CONST.PIPELINE_ID,
         },
     )
 
-    # Group encountertypes according to CONST.ENCOUNTERTYPES_MAP
-    TABLE_NAME_PERC_POS_STD = f"derived_perc_pos_and_std_{ds_nodash_str}"
+    # Calculate percent positive and standard errors from raw counts.
+    # See SQL for details on calculation method.
+    table_name_perc_pos_std = f"derived_perc_pos_and_std_{ds_nodash_str}"
     calc_percent_positive = SQLExecuteQueryDoubleOperator(
         task_id="calculate_percent_positive_signals_and_stderr",
         conn_id=CONST.PG_CONN_ID,
@@ -183,11 +170,13 @@ def nickel():
         params={
             "source": CONST.PIPELINE_ID,
             "from_table_name": LONG_TABLE_NAME,
-            "to_table_name": TABLE_NAME_PERC_POS_STD,
-            "value_cols": ("val"),
-            "reference_col": CONST.REFERENCE_COL,
+            "to_table_name": table_name_perc_pos_std,
+            "value_cols": "val",
+            "reference_col": "denom",
         },
     )
+
+    geomapping_tasks = nickel_geomapping_tasks(CONST.PG_CONN_ID, sum_7d_table_name, ds_nodash_str)
 
     # the final step that loads data into the API; all signal processing tasks should ultimately chain to this:
     acquisition_task = AcquisitionOperator(
@@ -202,7 +191,7 @@ def nickel():
     ds_nodash_str >> pull_nickel_from_s3
     filename >> pull_nickel_from_s3
     ds_nodash_str >> geomapping_tasks
-    create_nickel_table >> create_long_table >> pull_nickel_from_s3 >> normalize_nickel_table >> group_encountertypes >> sum_7d >> geomapping_tasks >> calc_percent_positive
+    create_nickel_table >> create_long_table >> pull_nickel_from_s3 >> normalize_nickel_table >> sum_7d >> geomapping_tasks >> calc_percent_positive
 
     # Versioning MVP.
     # 1. Create long table of all the data: signal, week_end, geo_value, fill_method, value. (done above)
@@ -221,7 +210,7 @@ def nickel():
             "std": "DOUBLE PRECISION",
         },
         primary_keys=["signal", "geo_type", "geo_value", "fill_method", "reference_date"],
-        source_table_name=LONG_TABLE_NAME,
+        source_table_name=table_name_perc_pos_std,
         report_ts_nominal=ts,
         report_ts_actual=get_report_ts_actual(),
         raw_file_name=filename,
@@ -240,21 +229,21 @@ def nickel_geomapping_tasks(db_conn_id: str, table_name_normalized: str, ds_noda
 
     for encountertype in set(CONST.ENCOUNTERTYPES_MAP.values()):
         for geo_res in GEOS:
+            filter_condition = f"encountertype = '{encountertype}'"
+            denom_col = f"{CONST.REFERENCE_COL}_{encountertype}"
             if geo_res in ["nation", "hhs", "state"]:
                 from_code = "state"
-                filter_condition = f"encountertype = '{encountertype}'"
                 from_geo_col = "state"
             else:
                 # "hrr", "msa", "county"
                 from_code = "zip"
-                filter_condition = f"encountertype = '{encountertype}'"
                 from_geo_col = "zip"
 
             @task_group(group_id=f"{geo_res}__{encountertype}_tasks")
             def extract_geos(from_code, filter_condition):
                 geo_across_signals = []
-                for signal in CONST.VALUE_COLUMNS.keys():
-                    if signal == CONST.REFERENCE_COL:
+                for signal in CONST.SIGNAL_ENCOUNTERTYPE_COLUMNS.keys():
+                    if signal == denom_col:
                         continue
                     encounter_p_signal = f"{encountertype}_{signal}"
 
@@ -274,7 +263,7 @@ def nickel_geomapping_tasks(db_conn_id: str, table_name_normalized: str, ds_noda
                                 to_table_name=to_table_name,
                                 from_code=from_code,
                                 to_code=geo_res,
-                                data_col=(signal, CONST.REFERENCE_COL),
+                                data_col=(signal, denom_col),
                                 group_by_cols=["reference_date"],
                                 filter_conditions=filter_condition,
                                 from_geo_col=from_geo_col,
@@ -288,7 +277,7 @@ def nickel_geomapping_tasks(db_conn_id: str, table_name_normalized: str, ds_noda
                                     INSERT INTO {CONST.PIPELINE_ID}.{LONG_TABLE_NAME} (
                                         signal, geo_type, geo_value, fill_method, reference_date, val
                                     )
-                                    SELECT '{encounter_p_signal}', '{geo_res}', geo_value, '{fill_type}', reference_date, val, {CONST.REFERENCE_COL}
+                                    SELECT '{encounter_p_signal}', '{geo_res}', geo_value, '{fill_type}', reference_date, val, {denom_col} as denom
                                     FROM {CONST.PIPELINE_ID}.{to_table_name};
                                 """,
                                 pool="postgres_pool",

@@ -39,4 +39,43 @@ UPDATE {{ params.source }}.{{ params.to_table_name }}
     SET state = 'AR'
     WHERE state IS NULL and county = 'CRAIGHEAD' and zip = '72405';
 
--- XX. TODO: More?
+-- 7. Replace encountertype column to have better naming
+{% for old_val, new_val in params.encountertype_map -%}
+    UPDATE {{ params.source }}.{{ params.to_table_name }}
+    SET encountertype = REPLACE(encountertype, '{{ old_val }}', '{{ new_val }}')
+    WHERE encountertype = '{{ old_val }}';
+
+-- 8. Pivot the encountertype column to create separate columns for each encountertype group and signal
+DROP TABLE IF EXISTS {{ params.source }}.{{ params.to_table_name }}_pivoted;
+CREATE TABLE {{ params.source }}.{{ params.to_table_name }}_pivoted AS
+SELECT
+    {% for key_col in params.key_columns -%}
+        {% if key_col != 'encountertype' -%}
+            {{ key_col }},
+        {% endif -%}
+    {% endfor -%}
+    {% for signal_col in params.columns_to_check -%}
+        {% set outer_loop = loop %}
+        {% for encountertype_group in params.encountertype_groups -%}
+            {% if loop.last and outer_loop.last -%}
+                -- SUM function used here since we're combining some encountertypes
+                SUM(CASE WHEN encountertype = '{{ encountertype_group }}' THEN {{ signal_col }} END) AS {{ signal_col }}_{{ encountertype_group }}
+            {% else -%}
+                SUM(CASE WHEN encountertype = '{{ encountertype_group }}' THEN {{ signal_col }} END) AS {{ signal_col }}_{{ encountertype_group }},
+            {% endif -%}
+        {% endfor -%}
+    {% endfor -%}
+FROM {{ params.source }}.{{ params.to_table_name }}
+GROUP BY
+    {% for key_col in params.key_columns -%}
+        {% if key_col != 'encountertype' -%}
+            {% if not loop.last -%}
+                {{ key_col }},
+            {% else -%}
+                {{ key_col }}
+            {% endif -%}
+        {% endif -%}
+    {% endfor -%};
+
+DROP TABLE {{ params.source }}.{{ params.to_table_name }};
+ALTER TABLE {{ params.source }}.{{ params.to_table_name }}_pivoted RENAME TO {{ params.to_table_name }};

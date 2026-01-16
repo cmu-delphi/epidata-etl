@@ -42,3 +42,7 @@ ENCOUNTERTYPES_MAP = {
     "AV": "outpatient",
     "IP": "inpatient",
 }
+
+SIGNAL_ENCOUNTERTYPE_COLUMNS = {
+    "_".join((signal, suffix)): sql_type for signal, sql_type in VALUE_COLUMNS.items() for suffix in set(CONST.ENCOUNTERTYPES_MAP.values())
+}
