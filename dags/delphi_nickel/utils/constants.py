@@ -47,5 +47,5 @@ ENCOUNTERTYPES_MAP = {
 }
 
 SIGNAL_ENCOUNTERTYPE_COLUMNS = {
-    "_".join((signal, suffix)): sql_type for signal, sql_type in VALUE_COLUMNS.items() for suffix in set(ENCOUNTERTYPES_MAP.values())
+    "_".join((signal, suffix)): "_".join((REFERENCE_COL, suffix)) for signal, sql_type in VALUE_COLUMNS.items() for suffix in set(ENCOUNTERTYPES_MAP.values())
 }

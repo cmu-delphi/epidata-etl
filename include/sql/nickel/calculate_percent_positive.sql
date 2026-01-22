@@ -23,10 +23,9 @@ SELECT
     -- This psuedo-observation can be thought of as equivalent to using a Bayesian estimate of the proportion, with a Jeffreys prior.
     {% for value_col in params.value_cols -%}
         {% if value_col not = '{{ reference_col }}' -%}
-            ({{ value_col }} + 0.5) / ({{ reference_col }} + 1) * 100.0 * perc_rand_factor as {{ value_col }}_perc_pos,
-            SQRT({{ value_col }}_perc_pos * (1 - {{ value_col }}_perc_pos) / ({{ reference_col }} + 1)) * 100.0 * stderr_rand_factor as {{ value_col }}_perc_pos_stderr
+            ({{ value_col }} + 0.5) / ({{ reference_col }} + 1) * 100.0 * perc_rand_factor as {{ value_col }},
+            SQRT({{ value_col }} * (1 - {{ value_col }}) / ({{ reference_col }} + 1)) * 100.0 * stderr_rand_factor as {{ value_col }}_stderr
             {{"" if loop.last else ", " }}
         {% endif -%}
     {% endfor -%}
-FROM {{ params.source }}.{{ params.from_table_name }}
-;
+FROM {{ params.source }}.{{ params.from_table_name }};

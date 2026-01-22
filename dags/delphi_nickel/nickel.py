@@ -109,7 +109,7 @@ def nickel():
                 "fill_method": "VARCHAR(255)",
                 "time_value": "DATE",
                 "val": "DOUBLE PRECISION",
-                "std": "DOUBLE PRECISION",
+                "denom": "DOUBLE PRECISION",
             },
             "primary_keys": ["signal", "geo_type", "geo_value", "fill_method", "time_value"],
             "runtime_environment": RUNTIME_ENVIRONMENT,
@@ -188,9 +188,8 @@ def nickel():
             "source": CONST.PIPELINE_ID,
             "from_table_name": LONG_TABLE_NAME,
             "to_table_name": table_name_perc_pos_std,
-            "value_cols": "val",
-            "reference_col": "denom",
-            "key_columns": list(CONST.KEY_COLUMNS.keys()),
+            "value_cols": tuple("val"),
+            "reference_col": tuple("denom"),
         },
     )
 
@@ -225,13 +224,13 @@ def nickel():
             "fill_method": "VARCHAR(255)",
             "time_value": "DATE",
             "val": "DOUBLE PRECISION",
-            "std": "DOUBLE PRECISION",
+            "val_stderr": "DOUBLE PRECISION",
         },
         primary_keys=["signal", "geo_type", "geo_value", "fill_method", "time_value"],
         source_table_name=table_name_perc_pos_std,
         report_ts_nominal=ts,
         raw_file_name=filename,
-        value_columns=("val", "std"),
+        value_columns=("val", "val_stderr"),
         triggering_asset=None,
     )
 
@@ -240,73 +239,73 @@ def nickel():
 
 
 @task_group
-def nickel_geomapping_tasks(db_conn_id: str, table_name_normalized: str, long_table_name: str, ds_nodash_str: str):
+def nickel_geomapping_tasks(db_conn_id: str, from_table_name: str, long_table_name: str, ds_nodash_str: str):
     "Geomapping tasks for Nickel."
     across_geos = []
 
-    for encountertype in set(CONST.ENCOUNTERTYPES_MAP.values()):
-        for geo_res in GEOS:
-            filter_condition = f"encountertype = '{encountertype}'"
-            denom_col = f"{CONST.REFERENCE_COL}_{encountertype}"
-            if geo_res in ["nation", "hhs", "state"]:
-                from_code = "state"
-                from_geo_col = "state"
-            else:
-                # "hrr", "msa", "county"
-                from_code = "zip"
-                from_geo_col = "zip"
+    for geo_res in GEOS:
+        filter_condition = ""
+        if geo_res in ["nation", "hhs", "state"]:
+            from_code = "state"
+            from_geo_col = "state"
+        else:
+            # "hrr", "msa", "county"
+            from_code = "zip"
+            from_geo_col = "zip"
 
-            @task_group(group_id=f"{geo_res}__{encountertype}_tasks")
-            def extract_geos(from_code, filter_condition):
-                geo_across_signals = []
-                for signal in CONST.SIGNAL_ENCOUNTERTYPE_COLUMNS.keys():
-                    if signal == denom_col:
-                        continue
-                    encounter_p_signal = f"{encountertype}_{signal}"
+        @task_group(group_id=f"{geo_res}__tasks")
+        def extract_geos(from_code, filter_condition):
+            geo_across_signals = []
+            for signal, denom_col in CONST.SIGNAL_ENCOUNTERTYPE_COLUMNS.items():
+                # Denominator columns are already being aggregated due to pairing with primary columns. Skip.
+                if signal == denom_col:
+                    continue
 
-                    @task_group(group_id=f"{signal}_tasks")
-                    def extract_signals():
-                        make_tables = []
-                        ## TODO: Due to poor coverage of this source, it seems misleading to use the fill_ave method.
-                        for fill_type in ["zero"]:
-                            to_table_name = f"{signal}_f{fill_type[0]}__{geo_res}__{encountertype}__{ds_nodash_str}"
-                            make_geo_table_fill = GeomapOperator(
-                                task_id=f"extract_{geo_res}_{encountertype}_{signal}_table_fill_{fill_type}",
-                                conn_id=db_conn_id,
-                                rate_like=False,
-                                missing_fill_ave=fill_type == "ave",
-                                source=CONST.PIPELINE_ID,
-                                from_table_name=table_name_normalized,
-                                to_table_name=to_table_name,
-                                from_code=from_code,
-                                to_code=geo_res,
-                                data_col=(signal, denom_col),
-                                group_by_cols=["time_value"],
-                                filter_conditions=filter_condition,
-                                from_geo_col=from_geo_col,
-                                crosswalk_version_id=CROSSWALK_VERSION,
-                                pool="postgres_pool",
-                            )
-                            move_to_single_table = SQLExecuteQueryDoubleOperator(
-                                task_id=f"merge_{geo_res}_{encountertype}_{signal}_{fill_type}",
-                                conn_id=CONST.PG_CONN_ID,
-                                sql=f"""
-                                    INSERT INTO {CONST.PIPELINE_ID}.{long_table_name} (
-                                        signal, geo_type, geo_value, fill_method, time_value, val, denom
-                                    )
-                                    SELECT '{encounter_p_signal}', '{geo_res}', geo_value, '{fill_type}', time_value, val, {denom_col}
-                                    FROM {CONST.PIPELINE_ID}.{to_table_name};
-                                """,
-                                pool="postgres_pool",
-                            )
-                            make_geo_table_fill >> move_to_single_table
-                            make_tables.append(make_geo_table_fill)
-                        return make_tables
+                @task_group(group_id=f"{signal}_tasks")
+                def extract_signals():
+                    make_tables = []
+                    ## TODO: Due to poor coverage of this source, it seems misleading to use the fill_ave method.
+                    ## Only using `fill_zero` also lets us map over two columns (signal and denominator) at the same time.
+                    ## Incorporating `fill_ave` would require us to do a post-geomap self-join to connect numerators and denominators in a convenient way.
+                    for fill_type in ["zero"]:
+                        to_table_name = f"{signal}_f{fill_type[0]}__{geo_res}__{ds_nodash_str}"
+                        make_geo_table_fill = GeomapOperator(
+                            task_id=f"extract_{geo_res}_{signal}_table_fill_{fill_type}",
+                            conn_id=db_conn_id,
+                            rate_like=False,
+                            missing_fill_ave=fill_type == "ave",
+                            source=CONST.PIPELINE_ID,
+                            from_table_name=from_table_name,
+                            to_table_name=to_table_name,
+                            from_code=from_code,
+                            to_code=geo_res,
+                            data_col=(signal, denom_col),
+                            group_by_cols=["time_value"],
+                            filter_conditions=filter_condition,
+                            from_geo_col=from_geo_col,
+                            crosswalk_version_id=CROSSWALK_VERSION,
+                            pool="postgres_pool",
+                        )
+                        move_to_single_table = SQLExecuteQueryDoubleOperator(
+                            task_id=f"merge_{geo_res}_{signal}_{fill_type}",
+                            conn_id=CONST.PG_CONN_ID,
+                            sql=f"""
+                                INSERT INTO {CONST.PIPELINE_ID}.{long_table_name} (
+                                    signal, geo_type, geo_value, fill_method, time_value, val, denom
+                                )
+                                SELECT '{signal}', '{geo_res}', geo_value, '{fill_type}', time_value, {signal}, {denom_col}
+                                FROM {CONST.PIPELINE_ID}.{to_table_name};
+                            """,
+                            pool="postgres_pool",
+                        )
+                        make_geo_table_fill >> move_to_single_table
+                        make_tables.append(make_geo_table_fill)
+                    return make_tables
 
-                    geo_across_signals.append(extract_signals())
-                return geo_across_signals
+                geo_across_signals.append(extract_signals())
+            return geo_across_signals
 
-            across_geos.append(extract_geos(from_code, filter_condition))
+        across_geos.append(extract_geos(from_code, filter_condition))
     across_geos
 
 
