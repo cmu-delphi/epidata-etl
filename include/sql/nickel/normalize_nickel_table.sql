@@ -3,18 +3,22 @@
 -- 0. Move the data to the normalized table.
 DROP TABLE IF EXISTS {{ params.source }}.{{ params.to_table_name }};
 CREATE TABLE IF NOT EXISTS {{ params.source }}.{{ params.to_table_name }} AS
-SELECT * FROM {{ params.source }}.{{ params.from_table_name }};
+SELECT * FROM {{ params.source }}.{{ params.from_table_name }}
+-- TODO test code
+WHERE reference_date > '2026-01-01'::DATE;
 
 -- 1. Zero-pad the zip codes. When zip comes from the `patient` table, they have been censored to only have the first 3 digits. Otherwise, zips seem to be formatted correctly.
 UPDATE {{ params.source }}.{{ params.to_table_name }} SET zip = RPAD(zip, 5, '0');
 
 -- 2. Rename the columns to the names in the signals_map (names we're already
 --    committed to using downstream).
--- N/A. We will be deriving new signals later, no need to rename now.
+-- TODO temporary? should/could rename in source SQL script.
+ALTER TABLE {{ params.source }}.{{ params.to_table_name }} RENAME COLUMN reference_date TO time_value;
+
 
 -- 3. Filter out rows where all the values are null.
 DELETE FROM {{ params.source }}.{{ params.to_table_name }} WHERE
-    {% for key in params.columns_all_null -%}
+    {% for key in params.geo_cols -%}
         {% if not loop.last -%}
             {{ key }} IS NULL AND
         {% else -%}
@@ -31,8 +35,8 @@ DELETE FROM {{ params.source }}.{{ params.to_table_name }} WHERE
 -- 5. Filter out rows where reference date is in the future or unrealistically
 -- far in the past.
 DELETE FROM {{ params.source }}.{{ params.to_table_name }} WHERE
-    reference_date > {{ params.ds_nodash }}
-    OR reference_date < '2010-01-01'::DATE;
+    time_value > '{{ params.now }}'::DATE
+    OR time_value < '2010-01-01'::DATE;
 
 -- 6. Jonesboro, Arkansas, is responsible for all NULL state values. Fill in.
 UPDATE {{ params.source }}.{{ params.to_table_name }}
@@ -44,6 +48,7 @@ UPDATE {{ params.source }}.{{ params.to_table_name }}
     UPDATE {{ params.source }}.{{ params.to_table_name }}
     SET encountertype = REPLACE(encountertype, '{{ old_val }}', '{{ new_val }}')
     WHERE encountertype = '{{ old_val }}';
+{% endfor -%};
 
 -- 8. Pivot the encountertype column to create separate columns for each encountertype group and signal
 DROP TABLE IF EXISTS {{ params.source }}.{{ params.to_table_name }}_pivoted;
@@ -54,7 +59,7 @@ SELECT
             {{ key_col }},
         {% endif -%}
     {% endfor -%}
-    {% for signal_col in params.columns_to_check -%}
+    {% for signal_col in params.signal_columns -%}
         {% set outer_loop = loop %}
         {% for encountertype_group in params.encountertype_groups -%}
             {% if loop.last and outer_loop.last -%}
@@ -79,3 +84,15 @@ GROUP BY
 
 DROP TABLE {{ params.source }}.{{ params.to_table_name }};
 ALTER TABLE {{ params.source }}.{{ params.to_table_name }}_pivoted RENAME TO {{ params.to_table_name }};
+
+-- 9. Create a smushed version of geo info
+ALTER TABLE {{ params.source }}.{{ params.to_table_name }} ADD COLUMN IF NOT EXISTS geo_value TEXT;
+UPDATE {{ params.source }}.{{ params.to_table_name }}
+SET geo_value = {% for geo_col in params.geo_cols -%}
+    {{ geo_col }}{{"" if loop.last else " || ',' || " }}
+{% endfor -%};
+
+-- 10. Drop unused geo columns
+{% for geo_col in params.geo_cols -%}
+ALTER TABLE {{ params.source }}.{{ params.to_table_name }} DROP COLUMN IF EXISTS {{ geo_col }};
+{% endfor -%}

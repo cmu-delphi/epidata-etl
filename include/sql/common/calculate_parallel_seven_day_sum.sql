@@ -65,7 +65,7 @@ FROM (
           -- Count ignores NULLs, but counts NaNs
           WHEN COUNT({{ signal_col }}) OVER w >= 5
           -- Avg ignores NULLs (in numerator and denominator), but counts NaNs
-          THEN SUM({{ signal_col }}) OVER w 
+          THEN SUM({{ signal_col }}) OVER w
           ELSE NULL
       END AS {{ signal_col }}{{"" if loop.last else ", " }}
     {% endfor -%}

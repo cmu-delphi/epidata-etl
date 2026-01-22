@@ -51,7 +51,7 @@ def nickel_asset():
         if re.search("manual", context["run_id"]):
             now = pendulum.now().format("YYYYMMDD")
 
-            latest_file = get_s3_latest_file_metadata(CONST.AWS_CONN_ID, CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID, now)
+            latest_file = get_s3_latest_file_metadata(CONST.AWS_CONN_ID, CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID, now, None, None)
             if FORCE_DOWNLOAD_NEW or not latest_file:
                 # If manual and there's no data file in S3, pull from API.
                 return "generate_new_raw_filename"

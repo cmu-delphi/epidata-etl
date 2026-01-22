@@ -27,7 +27,7 @@ RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT")
 
 S3_KEY = "{{ ti.xcom_pull(task_ids='generate_s3_key') }}"
 # Coverage is not good enough for nation aggregation to be useful
-GEOS = ["hhs", "hrr", "msa", "county"] #, "state"]
+GEOS = ["hhs", "hrr"] #, "msa", "county"] #, "state"]
 CROSSWALK_VERSION = 20251017
 
 POKE_INTERVAL_MINUTES = 15
@@ -38,9 +38,7 @@ POKE_INTERVAL_MINUTES = 15
 DAG_REPORT_CADENCE = "week"
 
 SOURCE_TABLE_PREFIX = "pull_data"
-SOURCE_TABLE_NAME = f"{SOURCE_TABLE_PREFIX}_{ds_nodash_str}"
 LONG_TABLE_PREFIX = f"{CONST.PIPELINE_ID}_long"
-LONG_TABLE_NAME = f"{LONG_TABLE_PREFIX}_{ds_nodash_str}"
 
 @dag(
     dag_id=CONST.PIPELINE_ID,
@@ -82,6 +80,7 @@ def nickel():
     ts = get_ts()
     ds_nodash_str = get_ds_nodash()
 
+    SOURCE_TABLE_NAME = f"{SOURCE_TABLE_PREFIX}_{ds_nodash_str}"
     create_nickel_table = SQLExecuteQueryDoubleOperator(
         task_id="create_pull_table",
         conn_id=CONST.PG_CONN_ID,
@@ -95,6 +94,7 @@ def nickel():
         },
     )
 
+    LONG_TABLE_NAME = f"{LONG_TABLE_PREFIX}_{ds_nodash_str}"
     create_long_table = SQLExecuteQueryDoubleOperator(
         task_id="create_long_table",
         conn_id=CONST.PG_CONN_ID,
@@ -107,11 +107,11 @@ def nickel():
                 "geo_type": "VARCHAR(255)",
                 "geo_value": "VARCHAR(255)",
                 "fill_method": "VARCHAR(255)",
-                "reference_date": "DATE",
+                "time_value": "DATE",
                 "val": "DOUBLE PRECISION",
                 "std": "DOUBLE PRECISION",
             },
-            "primary_keys": ["signal", "geo_type", "geo_value", "fill_method", "reference_date"],
+            "primary_keys": ["signal", "geo_type", "geo_value", "fill_method", "time_value"],
             "runtime_environment": RUNTIME_ENVIRONMENT,
         },
     )
@@ -137,13 +137,16 @@ def nickel():
             "source": CONST.PIPELINE_ID,
             "from_table_name": SOURCE_TABLE_NAME,
             "to_table_name": table_name_normalized,
+            "now": f"{ds_nodash_str}",
             # Remove rows where all key columns are missing
-            "columns_all_null": list(CONST.RAW_LOCATION_COLUMNS.keys()),
+            "geo_cols": list(CONST.RAW_LOCATION_COLUMNS.keys()),
             # Drop unused encountertypes
-            "encountertypes_to_keep": list(set(CONST.ENCOUNTERTYPES_MAP.values())),
+            "encountertypes_to_keep": tuple(CONST.ENCOUNTERTYPES_MAP.keys()),
             # Group raw encountertypes into inpatient/outpatient groups.
-            "encountertype_map": CONST.ENCOUNTERTYPES_MAP,
-            "columns_to_check": list(CONST.VALUE_COLUMNS.keys()),
+            "encountertype_map": list(CONST.ENCOUNTERTYPES_MAP.items()),
+            "encountertype_groups": list(set(CONST.ENCOUNTERTYPES_MAP.values())),
+            "signal_columns": list(CONST.VALUE_COLUMNS.keys()),
+            "key_columns": list(CONST.KEY_COLUMNS.keys()),
         },
     )
 
@@ -153,10 +156,24 @@ def nickel():
         conn_id=CONST.PG_CONN_ID,
         sql="calculate_parallel_seven_day_sum.sql",
         params={
+            "source": CONST.PIPELINE_ID,
             "source_table_name": table_name_normalized,
             "result_table_name": sum_7d_table_name,
-            "signal_cols": list(CONST.SIGNAL_ENCOUNTERTYPE_COLUMNS.keys),
+            "signal_cols": list(CONST.SIGNAL_ENCOUNTERTYPE_COLUMNS.keys()),
+        },
+    )
+
+    # Convert concatted `geo_value` column back into 3 separate geo columns
+    split_geovalues_table = f"{sum_7d_table_name}_split_geovalue"
+    unsmush_geovalue = SQLExecuteQueryDoubleOperator(
+        task_id="unsmush_concatted_geovalue_col",
+        conn_id=CONST.PG_CONN_ID,
+        sql="unconcat_geovalue_col.sql",
+        params={
             "source": CONST.PIPELINE_ID,
+            "from_table_name": sum_7d_table_name,
+            "to_table_name": split_geovalues_table,
+            "geo_cols": list(CONST.RAW_LOCATION_COLUMNS.keys()),
         },
     )
 
@@ -173,10 +190,11 @@ def nickel():
             "to_table_name": table_name_perc_pos_std,
             "value_cols": "val",
             "reference_col": "denom",
+            "key_columns": list(CONST.KEY_COLUMNS.keys()),
         },
     )
 
-    geomapping_tasks = nickel_geomapping_tasks(CONST.PG_CONN_ID, sum_7d_table_name, ds_nodash_str)
+    geomapping_tasks = nickel_geomapping_tasks(CONST.PG_CONN_ID, split_geovalues_table, LONG_TABLE_NAME, ds_nodash_str)
 
     # the final step that loads data into the API; all signal processing tasks should ultimately chain to this:
     acquisition_task = AcquisitionOperator(
@@ -191,7 +209,7 @@ def nickel():
     ds_nodash_str >> pull_nickel_from_s3
     filename >> pull_nickel_from_s3
     ds_nodash_str >> geomapping_tasks
-    create_nickel_table >> create_long_table >> pull_nickel_from_s3 >> normalize_nickel_table >> sum_7d >> geomapping_tasks >> calc_percent_positive
+    create_nickel_table >> create_long_table >> pull_nickel_from_s3 >> normalize_nickel_table >> sum_7d >> unsmush_geovalue >> geomapping_tasks >> calc_percent_positive
 
     # Versioning MVP.
     # 1. Create long table of all the data: signal, week_end, geo_value, fill_method, value. (done above)
@@ -205,16 +223,15 @@ def nickel():
             "geo_type": "VARCHAR(255)",
             "geo_value": "VARCHAR(255)",
             "fill_method": "VARCHAR(255)",
-            "reference_date": "DATE",
+            "time_value": "DATE",
             "val": "DOUBLE PRECISION",
             "std": "DOUBLE PRECISION",
         },
-        primary_keys=["signal", "geo_type", "geo_value", "fill_method", "reference_date"],
+        primary_keys=["signal", "geo_type", "geo_value", "fill_method", "time_value"],
         source_table_name=table_name_perc_pos_std,
         report_ts_nominal=ts,
-        report_ts_actual=get_report_ts_actual(),
         raw_file_name=filename,
-        value_column=("val", "std"),
+        value_columns=("val", "std"),
         triggering_asset=None,
     )
 
@@ -223,7 +240,7 @@ def nickel():
 
 
 @task_group
-def nickel_geomapping_tasks(db_conn_id: str, table_name_normalized: str, ds_nodash_str: str):
+def nickel_geomapping_tasks(db_conn_id: str, table_name_normalized: str, long_table_name: str, ds_nodash_str: str):
     "Geomapping tasks for Nickel."
     across_geos = []
 
@@ -264,7 +281,7 @@ def nickel_geomapping_tasks(db_conn_id: str, table_name_normalized: str, ds_noda
                                 from_code=from_code,
                                 to_code=geo_res,
                                 data_col=(signal, denom_col),
-                                group_by_cols=["reference_date"],
+                                group_by_cols=["time_value"],
                                 filter_conditions=filter_condition,
                                 from_geo_col=from_geo_col,
                                 crosswalk_version_id=CROSSWALK_VERSION,
@@ -274,10 +291,10 @@ def nickel_geomapping_tasks(db_conn_id: str, table_name_normalized: str, ds_noda
                                 task_id=f"merge_{geo_res}_{encountertype}_{signal}_{fill_type}",
                                 conn_id=CONST.PG_CONN_ID,
                                 sql=f"""
-                                    INSERT INTO {CONST.PIPELINE_ID}.{LONG_TABLE_NAME} (
-                                        signal, geo_type, geo_value, fill_method, reference_date, val
+                                    INSERT INTO {CONST.PIPELINE_ID}.{long_table_name} (
+                                        signal, geo_type, geo_value, fill_method, time_value, val, denom
                                     )
-                                    SELECT '{encounter_p_signal}', '{geo_res}', geo_value, '{fill_type}', reference_date, val, {denom_col} as denom
+                                    SELECT '{encounter_p_signal}', '{geo_res}', geo_value, '{fill_type}', time_value, val, {denom_col}
                                     FROM {CONST.PIPELINE_ID}.{to_table_name};
                                 """,
                                 pool="postgres_pool",

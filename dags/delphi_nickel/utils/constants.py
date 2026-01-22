@@ -18,7 +18,7 @@ RAW_LOCATION_COLUMNS = {
 KEY_COLUMNS = {
     **RAW_LOCATION_COLUMNS,
     "encountertype": "text",
-    "reference_date": "date",
+    "time_value": "date",
 }
 REFERENCE_COL = "total_encounters"
 VALUE_COLUMNS = {
@@ -30,10 +30,13 @@ VALUE_COLUMNS = {
     "covid": "float4",
     "covid3": "float4",
 }
-SOURCE_COLUMNS = {
+PROCESSED_DATA_COLUMNS = {
     **KEY_COLUMNS,
     **VALUE_COLUMNS
 }
+
+## TODO temporary? should/could rename in source SQL script.
+SOURCE_COLUMNS = {("reference_date" if key == "time_value" else key): value for key, value in PROCESSED_DATA_COLUMNS.items()}
 
 # Not interested in "OA", "IS", "OS", "IC", "OT"
 ENCOUNTERTYPES_MAP = {
@@ -44,5 +47,5 @@ ENCOUNTERTYPES_MAP = {
 }
 
 SIGNAL_ENCOUNTERTYPE_COLUMNS = {
-    "_".join((signal, suffix)): sql_type for signal, sql_type in VALUE_COLUMNS.items() for suffix in set(CONST.ENCOUNTERTYPES_MAP.values())
+    "_".join((signal, suffix)): sql_type for signal, sql_type in VALUE_COLUMNS.items() for suffix in set(ENCOUNTERTYPES_MAP.values())
 }
