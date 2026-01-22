@@ -8,7 +8,6 @@ ASSET_NAME = "pophive_raw_asset"
 
 # Github info
 GITHUB_PREFIX = "pophive_cosmos"
-OWNER = "PopHIVE"
 REPO = "Ingest"
 PATH = "data/epic/standard/weekly.csv.gz"
 

@@ -31,10 +31,13 @@ POKE_INTERVAL_IN_MIN = 60  # todo refactor acquisition to just take the long tab
 match RUNTIME_ENVIRONMENT:
     case "production" | "staging":
         SCHEDULE = "@continuous"
+        OWNER = "PopHIVE"
     case "development":
         SCHEDULE = GLOBAL_CONST.DEVELOPMENT_SCHEDULE_DICT[CONST.PIPELINE_ID]
+        OWNER = "PopHIVE"
     case "local" | _:
         SCHEDULE = GLOBAL_CONST.DEFAULT_LOCAL_SCHEDULE
+        OWNER = "cmu-delphi"
 
 
 @dag(
@@ -80,7 +83,7 @@ def pophive_asset():
 
         # Get the metadata update time from Github.
         http_hook = HttpHook(http_conn_id=CONST.GITHUB_CONN_ID, method="GET")
-        endpoint = f"repos/{CONST.OWNER}/{CONST.REPO}/commits?path={CONST.PATH}&per_page=1"
+        endpoint = f"repos/{OWNER}/{CONST.REPO}/commits?path={CONST.PATH}&per_page=1"
         response = http_hook.run(endpoint)
         if response.status_code != 200:
             return False
@@ -114,7 +117,7 @@ def pophive_asset():
     pull_pophive_from_api = HttpToS3Operator(
         task_id=f"pull_{CONST.PIPELINE_ID}_from_github_api",
         http_conn_id="github_raw_content_default",
-        endpoint=f"/{CONST.OWNER}/{CONST.REPO}/refs/heads/main/{CONST.PATH}",
+        endpoint=f"/{OWNER}/{CONST.REPO}/refs/heads/main/{CONST.PATH}",
         response_type="csv.gz",
         s3_bucket=CONST.AWS_S3_BUCKET,
         s3_key=new_raw_filename,
