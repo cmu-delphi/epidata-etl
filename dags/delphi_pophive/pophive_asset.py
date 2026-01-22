@@ -86,7 +86,9 @@ def pophive_asset():
             return False
 
         # Get the latest file from S3.
-        latest_s3_file = get_s3_latest_file_metadata(CONST.AWS_CONN_ID, CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID, None)
+        latest_s3_file = get_s3_latest_file_metadata(
+            CONST.AWS_CONN_ID, CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID, None, None
+        )
         if not latest_s3_file:
             logger.info("No S3 files found in archive. Assuming API is updated.")
             return True
