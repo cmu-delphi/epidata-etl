@@ -1,3 +1,10 @@
+---
+name: Release
+about: Runbook for release
+title: ''
+labels: 'release'
+assignees: ''
+---
 ## Description:
 
 This description will get changed as we find complexities along the way. All info is tentative.
