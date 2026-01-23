@@ -27,7 +27,7 @@ RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT")
 
 S3_KEY = "{{ ti.xcom_pull(task_ids='generate_s3_key') }}"
 # Coverage is not good enough for nation aggregation to be useful
-GEOS = ["hhs", "hrr"] #, "msa", "county"] #, "state"]
+GEOS = ["hhs", "state"] #, "msa", "county", "hrr"]
 CROSSWALK_VERSION = 20251017
 
 POKE_INTERVAL_MINUTES = 15
@@ -178,7 +178,7 @@ def nickel():
     )
 
     # Calculate percent positive and standard errors from raw counts.
-    # See SQL for details on calculation method.
+    # See SQL comments for details on calculation method.
     table_name_perc_pos_std = f"derived_perc_pos_and_std_{ds_nodash_str}"
     calc_percent_positive = SQLExecuteQueryDoubleOperator(
         task_id="calculate_percent_positive_signals_and_stderr",
@@ -188,8 +188,8 @@ def nickel():
             "source": CONST.PIPELINE_ID,
             "from_table_name": LONG_TABLE_NAME,
             "to_table_name": table_name_perc_pos_std,
-            "value_cols": tuple("val"),
-            "reference_col": tuple("denom"),
+            "value_col": "val",
+            "reference_col": "denom",
         },
     )
 
@@ -244,7 +244,8 @@ def nickel_geomapping_tasks(db_conn_id: str, from_table_name: str, long_table_na
     across_geos = []
 
     for geo_res in GEOS:
-        filter_condition = ""
+        ## TODO workaround for geomapper bug where we're required to provide a filter condition
+        filter_condition = "TRUE"
         if geo_res in ["nation", "hhs", "state"]:
             from_code = "state"
             from_geo_col = "state"
@@ -280,6 +281,7 @@ def nickel_geomapping_tasks(db_conn_id: str, from_table_name: str, long_table_na
                             from_code=from_code,
                             to_code=geo_res,
                             data_col=(signal, denom_col),
+                            data_col_to=("val", "denom"),
                             group_by_cols=["time_value"],
                             filter_conditions=filter_condition,
                             from_geo_col=from_geo_col,
@@ -293,7 +295,7 @@ def nickel_geomapping_tasks(db_conn_id: str, from_table_name: str, long_table_na
                                 INSERT INTO {CONST.PIPELINE_ID}.{long_table_name} (
                                     signal, geo_type, geo_value, fill_method, time_value, val, denom
                                 )
-                                SELECT '{signal}', '{geo_res}', geo_value, '{fill_type}', time_value, {signal}, {denom_col}
+                                SELECT '{signal}', '{geo_res}', geo_value, '{fill_type}', time_value, val, denom
                                 FROM {CONST.PIPELINE_ID}.{to_table_name};
                             """,
                             pool="postgres_pool",
