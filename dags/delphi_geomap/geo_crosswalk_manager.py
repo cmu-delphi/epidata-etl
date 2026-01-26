@@ -34,7 +34,7 @@ Notes on crosswalk data:
 
 import os
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pendulum
@@ -70,7 +70,6 @@ BACKDATE_CROSSWALK_VERSIONS = True
     start_date=pendulum.DateTime(year=2020, month=2, day=1),
     catchup=False,
     tags=["geo", "crosswalk", "data-management"],
-    dagrun_timeout=timedelta(minutes=120),
     template_searchpath=[
         f"{BASE_SQL_PATH}/geo_crosswalk_manager",
         f"{BASE_SQL_PATH}/common",

@@ -1,11 +1,9 @@
 """Starter code for future dags."""
 
 import os
-from datetime import timedelta
 
 import pendulum
 import structlog
-from airflow.providers.google.cloud.hooks.bigquery import BigQueryHook
 from airflow.providers.standard.operators.python import BranchPythonOperator
 from airflow.providers.standard.sensors.python import PythonSensor
 from airflow.sdk import chain, dag, task
@@ -60,7 +58,6 @@ match RUNTIME_ENVIRONMENT:
     start_date=pendulum.datetime(2017, 8, 15, tz="America/New_York"),
     catchup=False,
     tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, GLOBAL_CONST.TAG_DEPRECATED],
-    dagrun_timeout=timedelta(minutes=180),
     template_searchpath=[
         f"{BASE_SQL_PATH}/google_symptoms",
         f"{BASE_SQL_PATH}/common",
@@ -70,6 +67,8 @@ match RUNTIME_ENVIRONMENT:
 )
 def google_symptoms():
     def check_dataset_updates(table_suffix):
+        from airflow.providers.google.cloud.hooks.bigquery import BigQueryHook
+
         logger = structlog.get_logger("airflow.task")
         now = pendulum.now(tz="UTC")
         bq_hook = BigQueryHook(gcp_conn_id="gcp_conn_default", use_legacy_sql=False)
@@ -304,7 +303,7 @@ def google_symptoms():
                     group_by_cols=["time_value"],
                     from_geo_col="geo_value",
                     crosswalk_version_id=CROSSWALK_VERSION,
-                    pool="geomap_pool",
+                    pool="postgres_pool",
                 )
 
             calculate_seven_day_avg = SQLExecuteQueryDoubleOperator(

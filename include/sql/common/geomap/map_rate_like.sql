@@ -14,7 +14,7 @@
 -- TODO: Experimental setting to improve performance.
 -- See: https://wiki.postgresql.org/wiki/Tuning_Your_PostgreSQL_Server#work_mem
 -- This setting lasts for the user session.
--- SET work_mem = '32MB';
+SET work_mem = '16MB';
 
 -- Drop the load table if it exists to prevent errors.
 DROP TABLE IF EXISTS {{ params.source }}.{{ params.to_table_name }};

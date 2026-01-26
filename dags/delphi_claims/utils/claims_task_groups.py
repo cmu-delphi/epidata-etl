@@ -12,7 +12,7 @@ from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.operators.acq_operator import AcquisitionOperator
 from dags.common.operators.geomap_operator import GeomapOperator
 from dags.common.task_groups.versioning import make_versioning_tasks
-from dags.common.utils.helper_functions import get_asset, get_report_ts_actual
+from dags.common.utils.helper_functions import get_asset
 from dags.delphi_claims.utils.claims_tasks import (
     calc_seven_day_sum,
     censor_ratio_and_insert,
@@ -187,7 +187,6 @@ def get_versioning_group(long_table: str, table_postfix: str):
 
     source = get_source()
     ingestion_date = get_ingestion_date()
-    report_ts_actual = get_report_ts_actual()
     # NOTE: these are separate task groups to use separate `max_active_tis_per_dag` settings!
     # If you make them the same task, inpatient will wait for outpatient to finish inserting, even though they're completely separate tables
     versioning_group_in = make_versioning_tasks.override(
@@ -205,11 +204,10 @@ def get_versioning_group(long_table: str, table_postfix: str):
         },
         primary_keys=["signal", "geo_type", "geo_value", "fill_method", "time_value"],
         source_table_name=long_table,
-        value_column="value",
+        value_columns=["value"],
         # note that the file already contains more specific info about when the
         # file was ingested, so we're using that instead of the ts of the run.
         report_ts_nominal=ingestion_date,
-        report_ts_actual=report_ts_actual,
         raw_file_name=table_postfix,
         sub_source=source,
         triggering_asset=claims_asset,
@@ -229,11 +227,10 @@ def get_versioning_group(long_table: str, table_postfix: str):
         },
         primary_keys=["signal", "geo_type", "geo_value", "fill_method", "time_value"],
         source_table_name=long_table,
-        value_column="value",
+        value_columns=["value"],
         # note that the file already contains more specific info about when the
         # file was ingested, so we're using that instead of the ts of the run.
         report_ts_nominal=ingestion_date,
-        report_ts_actual=report_ts_actual,
         raw_file_name=table_postfix,
         sub_source=source,
         triggering_asset=claims_asset,

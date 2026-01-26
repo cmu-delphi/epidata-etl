@@ -1,7 +1,7 @@
 """pipline to initialize audit tables for nndss"""
 
 import os
-from datetime import datetime, timedelta
+from datetime import datetime
 
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from airflow.sdk import dag
@@ -21,7 +21,6 @@ DAG_ID = "nndss"
     # TODO: Need to settle this.
     start_date=datetime(2025, 6, 25),
     tags=["dev_env_init"],
-    dagrun_timeout=timedelta(minutes=120),
     template_searchpath=sql_path,
     catchup=False,
     max_active_runs=1,

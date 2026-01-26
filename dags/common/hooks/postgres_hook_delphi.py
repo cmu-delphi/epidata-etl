@@ -1,18 +1,25 @@
 """Delphi Postgres Hook."""
 
+# This ensures lazy type annotations.
+from __future__ import annotations
+
 import gzip
 import tempfile
-from io import TextIOWrapper
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
-import polars as pl
 import structlog
 from airflow.providers.postgres.hooks.postgres import PostgresHook
 from airflow.utils.helpers import render_template
 from jinja2 import Template
 
 from dags.common.utils.data_loading import check_schema
+
+# These only exist for type checkers, allowing us to save memory at runtime.
+if TYPE_CHECKING:
+    from io import TextIOWrapper
+
+    import polars as pl
 
 
 class PostgresHookDelphi(PostgresHook):
@@ -80,7 +87,7 @@ class PostgresHookDelphi(PostgresHook):
             mode=mode,
         )
         if csv_filepath.endswith(".csv.gz"):
-            with gzip.open(csv_filepath, "rt") as f:
+            with gzip.open(csv_filepath, "rt", encoding="utf-8") as f:
                 self.write_csv_text_to_postgres2(f, postgres_table_name, mode=mode)
         else:
             with open(csv_filepath, "rt", encoding="utf-8") as f:

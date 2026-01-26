@@ -7,7 +7,6 @@ import structlog
 from airflow.models import BaseOperator
 
 from dags.common.hooks.census_hook import CensusHook
-from dags.common.hooks.s3_hook_delphi import S3HookDelphi
 
 
 class CensusOperator(BaseOperator):
@@ -42,6 +41,8 @@ class CensusOperator(BaseOperator):
         self.logger = structlog.get_logger("census_operator")
 
     def execute(self, context):  # Airflow requires `context` # noqa: ARG002
+        from dags.common.hooks.s3_hook_delphi import S3HookDelphi
+
         hook = CensusHook(conn_id=self.census_conn_id)
         full_list = hook.get_acs5_data(self.dataset_ids, self.geo_level, self.year, self.geo_limit)
 

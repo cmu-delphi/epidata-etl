@@ -1,12 +1,13 @@
 """S3 Hook for Delphi."""
 
+# This ensures lazy type annotations.
+from __future__ import annotations
+
 import gzip
 import json
 import tempfile
-from typing import Any, Iterator
+from typing import TYPE_CHECKING, Any, Iterator
 
-import polars as pl
-from airflow.models.connection import Connection
 from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 
 from dags.common.utils.data_loading import (
@@ -16,6 +17,11 @@ from dags.common.utils.data_loading import (
     write_dict_iterator_to_csv_gz_path,
     write_list_iterator_to_csv_gz_path,
 )
+
+# These only exist for type checkers, allowing us to save memory at runtime.
+if TYPE_CHECKING:
+    import polars as pl
+    from airflow.models.connection import Connection
 
 
 class S3HookDelphi(S3Hook):
@@ -87,6 +93,8 @@ class S3HookDelphi(S3Hook):
         pl.DataFrame
             The Polars DataFrame.
         """
+        import polars as pl
+
         # If None, set to empty dicts.
         date_formats = date_formats or {}
         datetime_formats = datetime_formats or {}

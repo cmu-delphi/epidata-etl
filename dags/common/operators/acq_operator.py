@@ -61,6 +61,7 @@ class AcquisitionOperator(BaseOperator):
         issue_date: str | None = None,
         load_table: str | None = None,
         source: str | None = None,
+        csv_dir: str | None = None,
         **kwargs,
     ):
         self.postgres_conn_id = postgres_conn_id
@@ -74,6 +75,7 @@ class AcquisitionOperator(BaseOperator):
         self.issue_date = issue_date
         self.load_table = load_table
         self.source = source
+        self.csv_dir = csv_dir
 
         if "task_id" not in kwargs:
             kwargs["task_id"] = "AcquisitionTask"
@@ -106,9 +108,12 @@ class AcquisitionOperator(BaseOperator):
 
         # create local directories:
         base_dir = f"acquisition_operator__{self.source}__{run_id}__{nonce}"
-        csv_dir = f"{base_dir}/issue_{self.issue_date}/beta_{self.source}"
-        os.mkdir(base_dir)  # seperate call because it should fail if dir already exists
-        os.makedirs(csv_dir)  # recursively creates ultimate CSV location directory
+        if not self.csv_dir:
+            csv_dir = f"{base_dir}/issue_{self.issue_date}/beta_{self.source}"
+            os.mkdir(base_dir)  # seperate call because it should fail if dir already exists
+            os.makedirs(csv_dir)  # recursively creates ultimate CSV location directory
+        else:
+            csv_dir = self.csv_dir
         self.logger.info("Local CSV directory created", csv_dir=csv_dir)
 
         pg_conn = PostgresHook(self.postgres_conn_id).get_conn()

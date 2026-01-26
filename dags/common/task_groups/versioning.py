@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 import dags.common.utils.constants as CONST
+import pendulum
 from airflow.sdk import Asset, task, task_group
 from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.utils.helper_functions import get_asset
@@ -18,9 +19,8 @@ def make_versioning_tasks(
     primary_keys: list[str],
     source_table_name: str,
     report_ts_nominal: str,
-    report_ts_actual: str,
     raw_file_name: str,
-    value_column: str = "val",
+    value_columns: list[str],
     sub_source: str = "main",
     # Dmitry: ~1e-08 for double precision on my machine. https://docs.python.org/3/library/sys.html#sys.float_info
     value_tolerance: float = math.sqrt(sys.float_info.epsilon),
@@ -29,16 +29,19 @@ def make_versioning_tasks(
 ):
     """Create versioning tasks for a pipeline.
 
+    If the data is coming from an asset, the parameters `userid`,
+    `version_history_comment` and `add_versioning_debug_comments` need to be
+    handed through that. Otherwise they are DAG parameters.
+
     Parameters:
     - column_types: a dictionary of (name, type) pairs (these are the value columns)
     - primary_keys: a list of the key columns (non-value columns, e.g. geo_value, time_value)
     - source_table_name: the name of final long table before versioning
     - report_ts_nominal: the nominal timestamp for the report
-    - report_ts_actual: the actual timestamp for the report
     - raw_file_name: the name of the raw data file (e.g. s3 key)
-    - If the data is coming from an asset, the parameters `userid`, `version_history_comment` and `add_versioning_debug_comments` need to be handed through that. Otherwise they are DAG parameters.
-    - value_column: the value column in the source table (if you need multiple value
-      columns, you will need to loop over them in Airflow)
+    - value_columns: the value columns in the table; note that for patching
+                     purposes, if any of the values are different, we consider
+                     the entire row to be different
     - value_tolerance: the tolerance for comparing previous values for the value column
     - pipeline_run_schema: the schema of the pipeline run metadata table
       (separated so tests don't conflict with local dev database)
@@ -64,7 +67,7 @@ def make_versioning_tasks(
 
     version_runtime_params = get_version_runtime_params(triggering_asset)
 
-    @task
+    @task(max_active_tis_per_dag=1)
     def set_versioning_setup(sub_source, **context):
         pg_hook = PostgresHookDelphi(postgres_conn_id=PG_CONN_ID)
         pg_hook.run_template(
@@ -82,7 +85,7 @@ def make_versioning_tasks(
 
     versioning_setup = set_versioning_setup(sub_source)
 
-    @task
+    @task(max_active_tis_per_dag=1)
     def set_versioning_triggers(sub_source, **context):
         pg_hook = PostgresHookDelphi(postgres_conn_id=PG_CONN_ID)
         # check to see if the triggers are already defined, because CREATE IF NOT EXISTS isn't valid PostgreSQL
@@ -112,14 +115,20 @@ def make_versioning_tasks(
 
     @task(max_active_tis_per_dag=1)
     def load_into_versioned_table_task(
+        source_table_name: str,
         report_ts_nominal: str,
-        report_ts_actual: str,
         raw_file_name: str,
         sub_source: str,
         version_runtime_params: dict,
         **context,
     ):
         pg_hook = PostgresHookDelphi(postgres_conn_id=PG_CONN_ID)
+
+        # We get the time here because I need to make sure the insertion order
+        # into this table is monotonic in this time index. I suspect the logic
+        # might break otherwise.
+        report_ts_actual = pendulum.now(tz="UTC").to_datetime_string()
+
         pg_hook.run_template(
             sql=Path("include/sql/common/versioning/ingest.sql"),
             params={
@@ -128,7 +137,7 @@ def make_versioning_tasks(
                 "source_table_name": source_table_name,
                 "primary_keys": primary_keys,
                 "all_columns": all_columns,
-                "value_column": value_column,
+                "value_columns": value_columns,
                 "value_tolerance": value_tolerance,
                 "report_ts_nominal": report_ts_nominal,
                 "report_ts_actual": report_ts_actual,
@@ -142,8 +151,8 @@ def make_versioning_tasks(
         )
 
     load_into_versioned_table = load_into_versioned_table_task(
+        source_table_name,
         report_ts_nominal,
-        report_ts_actual,
         raw_file_name,
         sub_source,
         version_runtime_params,

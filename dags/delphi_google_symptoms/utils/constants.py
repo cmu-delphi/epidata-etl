@@ -1,6 +1,6 @@
 """module used to hold constants used by google symptoms."""
 
-from dags.common.utils.constants import sql_to_pandas_type_dict
+from dags.common.utils.constants import get_sql_to_pandas_type_dict
 
 SYMPTOM_SETS = {
     "s01": ["Cough", "Phlegm", "Sputum", "Upper respiratory tract infection"],
@@ -67,10 +67,15 @@ SYMPTOM_COLTYPES = {
 
 SOURCE_META_SYMPTOM_COLTYPES = SOURCE_META_COLTYPES | SYMPTOM_COLTYPES
 
-SOURCE_META_SYMPTOM_COLTYPES_PANDAS = {
-    colname: sql_to_pandas_type_dict["varchar"] if "varchar" in coltype else sql_to_pandas_type_dict[coltype]
-    for colname, coltype in SOURCE_META_SYMPTOM_COLTYPES.items()
-}
+
+def get_source_meta_symptom_coltypes_pandas() -> dict[str, str]:
+    """Get pandas column types for source meta symptom columns."""
+    sql_to_pandas_type_dict = get_sql_to_pandas_type_dict()
+    return {
+        colname: sql_to_pandas_type_dict["varchar"] if "varchar" in coltype else sql_to_pandas_type_dict[coltype]
+        for colname, coltype in SOURCE_META_SYMPTOM_COLTYPES.items()
+    }
+
 
 PAD_DAYS = 7
 NUM_EXPORT_DAYS = 14

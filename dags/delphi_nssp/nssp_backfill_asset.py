@@ -49,7 +49,7 @@ def nssp_backfill_dag():
         end_date = pendulum.parse(context["params"]["end_date"])
 
         # Get all files metadata from S3 for this pipeline
-        s3_files = get_s3_all_files_metadata(AWS_CONN_ID, AWS_S3_BUCKET, PIPELINE_ID, None)
+        s3_files = get_s3_all_files_metadata(AWS_CONN_ID, AWS_S3_BUCKET, PIPELINE_ID, None, None)
 
         # Filter down to just the files within the date range
         s3_files = [s3_file for s3_file in s3_files if start_date <= pendulum.parse(s3_file.source_date) <= end_date]
@@ -66,7 +66,7 @@ def nssp_backfill_dag():
                 latest_file_by_date[source_date] = s3_file
             else:
                 existing_file = latest_file_by_date[source_date]
-                if pendulum.parse(s3_file.timestamp) > pendulum.parse(existing_file.timestamp):
+                if s3_file.delphi_ts > existing_file.delphi_ts:
                     latest_file_by_date[source_date] = s3_file
 
         # Convert back to a list of dicts, so they can be serialized by Airflow
