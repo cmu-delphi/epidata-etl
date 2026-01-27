@@ -16,13 +16,19 @@ class SocrataHook(BaseHook):
 
     def __init__(self, dataset_id, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.logger = structlog.get_logger("socrata_hook")
         self.dataset_id = dataset_id
+        token = self.get_connection("socrata_conn_id").password
+        if token and token != "REPLACE_THIS_FILLER_TEXT":
+            self.logger.info("Using Socrata token from connection.")
+        else:
+            self.logger.info("No Socrata token found in connection.")
+            token = None
         self.client = Socrata(
             domain="data.cdc.gov",
-            app_token=self.get_connection("socrata_conn_id").password,
+            app_token=token,
             timeout=50,  # Default is 10. Increased to avoid timeouts on large datasets.
         )
-        self.logger = structlog.get_logger("socrata_hook")
 
     def get_data(self, content_type: Literal["csv", "json"] = "csv") -> Generator[list[Any] | dict[str, Any]]:
         """Get all the data from the dataset.

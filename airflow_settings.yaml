@@ -29,6 +29,7 @@ airflow:
         }
     - conn_id: socrata_conn_id
       conn_type: socrata
+      conn_password: REPLACE_THIS_FILLER_TEXT
     - conn_id: gcp_conn_default
       conn_type: gcpbigquery
       conn_extra: >
