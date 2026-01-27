@@ -91,12 +91,14 @@ ALTER TABLE {{ params.source }}.{{ params.to_table_name }}_pivoted RENAME TO {{ 
 -- So we need to contain all of our geo info in a single column.
 ALTER TABLE {{ params.source }}.{{ params.to_table_name }} ADD COLUMN IF NOT EXISTS geo_value TEXT;
 UPDATE {{ params.source }}.{{ params.to_table_name }}
-SET geo_value = {% for geo_col in params.geo_cols -%}
-    -- Use `||` rather than CONCAT_WS or other built-in concat functions
-    -- because sometimes our geo fields are NULL and we need to preserve them.
-    -- Built-in functions drop NULLs.
-    {{ geo_col }}{{"" if loop.last else " || ',' || " }}
+SET geo_value = CONCAT_WS(',',
+{% for geo_col in params.geo_cols -%}
+    -- Built-in string concatenation functions drop NULLs.
+    -- However, sometimes our geo fields are NULL and we need to preserve them.
+    -- In that case, replace a true NULL with a string "NULL"
+    COALESCE({{ geo_col }}, 'NULL'){{"" if loop.last else "," }}
 {% endfor -%};
+
 
 -- 10. Drop unused geo columns
 -- We will be reconstructing these later.
