@@ -1,10 +1,10 @@
 """A collection of constants for the NHSN DAG."""
 
 import os
-from collections import defaultdict
 from dataclasses import dataclass, field
 
-import dags.common.utils.constants as GLOBAL_CONST
+import pendulum
+from airflow.timetables.events import EventsTimetable
 
 
 @dataclass
@@ -20,14 +20,19 @@ class NHSNConstants:
     SIGNALS_RENAME_MAP_PRELIM: dict[str, str] = field(default_factory=dict)
     RAW_SOURCE_SCHEMA_DB: dict[str, str] = field(default_factory=dict)
 
-    RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT")
+    RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT", "local")
+    SCHEDULE_OVERRIDE = os.getenv("NHSN_ASSET_SCHEDULE", None)
     match RUNTIME_ENVIRONMENT:
         case "production" | "staging":
-            SCHEDULE_DICT = defaultdict(lambda: "0 0 * * 5")
-        case "development":
-            SCHEDULE_DICT = GLOBAL_CONST.DEVELOPMENT_SCHEDULE_DICT
-        case "local" | _:
-            SCHEDULE_DICT = defaultdict(lambda: GLOBAL_CONST.DEFAULT_LOCAL_SCHEDULE)
+            # We generally want production and staging to run either continuously or
+            # at some regular schedule.
+            SCHEDULE = SCHEDULE_OVERRIDE or "0 0 * * 5"
+        case "development" | "local" | _:
+            # In development, we want to run only on manual runs, so we set the schedule to a single date.
+            # In local, just modify this variable to get the desired schedule.
+            SCHEDULE = SCHEDULE_OVERRIDE or EventsTimetable(
+                event_dates=[pendulum.from_format("2024-09-13T12:00:00", "YYYY-MM-DDTHH:mm:ss")]
+            )
 
     def __post_init__(self):
         self.SIGNALS_RENAME_MAP_REGULAR = {

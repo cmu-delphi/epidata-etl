@@ -23,17 +23,12 @@ from dags.common.operators.socrata_s3_operator import SocrataToS3Operator
 from dags.common.operators.sql_double_template import SQLExecuteQueryDoubleOperator
 from dags.common.utils.helper_functions import check_updates_socrata, determine_pull_source, generate_s3_key
 from dags.delphi_nhsn.constants import NHSNConstants
-from dotenv import load_dotenv
-
-load_dotenv()
 
 # Required constants, commonly used in most dags
-AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
-BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
-RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT")
+RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT", "local")
 
 # connection ids
-AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET")
+AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET", "localdev")
 PG_CONN_ID = "postgres_default"
 AWS_CONN_ID = "aws_default"
 
@@ -50,7 +45,7 @@ SOURCE_TABLE_NAME = f"{DAG_ID}_load_table_{'{{ ds_nodash }}'}"
 
 @dag(
     dag_id=DAG_ID,
-    schedule=NHSNConstants.SCHEDULE_DICT[DAG_ID],
+    schedule=NHSNConstants.SCHEDULE,
     start_date=datetime(2020, 2, 1),
     catchup=False,
     tags=[
@@ -59,9 +54,9 @@ SOURCE_TABLE_NAME = f"{DAG_ID}_load_table_{'{{ ds_nodash }}'}"
         "nhsn",
     ],
     template_searchpath=[
-        f"{AIRFLOW_HOME}/include/sql/nhsn/",
-        f"{AIRFLOW_HOME}/include/sql/common/geomap",
-        f"{AIRFLOW_HOME}/include/sql/common",
+        f"{GLOBAL_CONST.BASE_SQL_PATH}/nhsn/",
+        f"{GLOBAL_CONST.BASE_SQL_PATH}/common/geomap",
+        f"{GLOBAL_CONST.BASE_SQL_PATH}/common",
     ],
     max_active_runs=1,
 )

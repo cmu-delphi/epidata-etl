@@ -2,7 +2,6 @@
 
 import pendulum
 from airflow.sdk import Asset, dag
-from dotenv import load_dotenv
 
 import dags.common.utils.constants as GLOBAL_CONST
 import dags.delphi_claims.utils.constants as CONST
@@ -14,9 +13,6 @@ from dags.delphi_claims.utils.claims_task_groups import (
     process_other_geo,
 )
 from dags.delphi_claims.utils.claims_tasks import create_long_table, get_table_postfix
-
-load_dotenv()
-
 
 claims_asset = Asset(CONST.ASSET)
 

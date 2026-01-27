@@ -46,14 +46,11 @@ from airflow.providers.standard.operators.latest_only import LatestOnlyOperator
 from airflow.sdk import dag, task, task_group
 
 from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
+from dags.common.utils.constants import BASE_SQL_PATH
 from dags.delphi_geomap.constants import GeoCrosswalkConstants
 
-# Required constants, commonly used in most dags
-AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
-BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
-
 # connection ids
-AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET")
+AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET", "localdev")
 PG_CONN_ID = "postgres_default"
 AWS_CONN_ID = "aws_default"
 

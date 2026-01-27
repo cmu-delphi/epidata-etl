@@ -585,9 +585,9 @@ def local_run(run_all: bool, verbose: bool) -> None:
     CLI command that executes the complete deployment workflow locally,
     including DAG classification, setup, execution, and monitoring. This is
     useful for testing deployment changes before merging them. Note that your S3
-    bucket/minio needs data for "2024-09-13T12:00:00" (or
-    `DEVELOPMENT_BACKFILL_DATE_DICT[PIPELINE_ID]` if you set that) for the given
-    dags.
+    bucket/minio needs data for the default Schedule assigned in the DAG
+    (typically defaults to "2024-09-13T12:00:00" because that a file like this
+    exists for NSSP).
 
     Parameters
     ----------
@@ -595,17 +595,9 @@ def local_run(run_all: bool, verbose: bool) -> None:
         Run all indicator DAGs regardless of changes
     verbose : bool
         Enable detailed output throughout the process
-
-    Notes
-    -----
-    For local testing, you may want to set DEFAULT_LOCAL_SCHEDULE to
-    DEFAULT_DEVELOPMENT_SCHEDULE.
     """
     if verbose:
         click.echo(f"starting at {SCRIPT_START_TIME}")
-        click.echo(
-            "Note that this may run better if you set DEFAULT_LOCAL_SCHEDULE to DEFAULT_DEVELOPMENT_SCHEDULE if you are in a local rather than development environment."
-        )
     ran_after = SCRIPT_START_TIME
 
     click.echo("finding the updated directories")

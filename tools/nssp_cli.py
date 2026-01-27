@@ -18,9 +18,12 @@ See `uv run tools/nssp_cli.py --help` for available commands.
 See README.md for more details.
 """
 
+import gzip
+import hashlib
 import json
 import os
 import shutil
+from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
 
@@ -682,6 +685,101 @@ def create_test_files():
         dest_path = dir_path / file_path.name
         shutil.copy2(file_path, dest_path)
         print(f"Copied: {file_path.name} -> {dest_path.relative_to(PROJECT_DIR.parent)}")
+
+
+def _compute_content_hash(file_path: Path) -> str:
+    """Compute SHA-256 hash of the uncompressed content of a gzipped file."""
+    sha256 = hashlib.sha256()
+    with gzip.open(file_path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            sha256.update(chunk)
+    return sha256.hexdigest()
+
+
+def _extract_date_from_path(file_path: Path) -> str:
+    """Extract YYYYMMDD date from the parent directory name."""
+    return file_path.parent.name
+
+
+@app.command()
+def dedup(
+    data_dir: Path = JOINED_ARCHIVE_DIR,
+    dry_run: bool = typer.Option(True, help="If True, only print what would be deleted without actually deleting."),
+):
+    """Remove duplicate files, keeping only the earliest version.
+
+    Since we stitched together the archive above from multiple sources, some
+    snapshots might end up time-traveling forward, which can break the actual
+    observed values. This script ensures this doesn't happen by removing
+    duplicate files with identical content, keeping only the earliest one.
+
+    Finds all .csv.gz files, computes their content hash, and for files with
+    identical content, keeps only the one from the earliest date (based on
+    the YYYYMMDD parent directory name).
+    """
+    if not data_dir.exists():
+        print(f"Error: Directory not found: {data_dir}")
+        raise typer.Exit(1)
+
+    # Find all csv.gz files
+    files = sorted(data_dir.glob("**/*.csv.gz"))
+    if not files:
+        print(f"No .csv.gz files found in {data_dir}")
+        return
+
+    print(f"Found {len(files)} files to analyze...")
+
+    # Compute hashes and group by hash
+    hash_to_files: dict[str, list[Path]] = defaultdict(list)
+    for i, file_path in enumerate(files, 1):
+        print(f"[{i}/{len(files)}] Hashing: {file_path.relative_to(data_dir)}")
+        content_hash = _compute_content_hash(file_path)
+        hash_to_files[content_hash].append(file_path)
+
+    # Find duplicates
+    duplicates_found = 0
+    files_to_delete: list[Path] = []
+
+    for content_hash, file_list in hash_to_files.items():
+        if len(file_list) > 1:
+            # Sort by date (YYYYMMDD from parent directory), keep earliest
+            sorted_files = sorted(file_list, key=lambda f: _extract_date_from_path(f))
+            keep_file = sorted_files[0]
+            delete_files = sorted_files[1:]
+
+            duplicates_found += 1
+            print(f"\nDuplicate set (hash: {content_hash[:12]}...):")
+            print(f"  Keep:   {keep_file.relative_to(data_dir)}")
+            for df in delete_files:
+                print(f"  Delete: {df.relative_to(data_dir)}")
+                files_to_delete.append(df)
+
+    print(f"\n{'=' * 60}")
+    print(f"Summary:")
+    print(f"  Total files: {len(files)}")
+    print(f"  Unique files: {len(hash_to_files)}")
+    print(f"  Duplicate sets: {duplicates_found}")
+    print(f"  Files to delete: {len(files_to_delete)}")
+
+    if not files_to_delete:
+        print("\nNo duplicates found.")
+        return
+
+    if dry_run:
+        print("\n[DRY RUN] No files were deleted. Run with --no-dry-run to delete.")
+    else:
+        print(f"\nDeleting {len(files_to_delete)} duplicate files...")
+        for file_path in files_to_delete:
+            file_path.unlink()
+            print(f"  Deleted: {file_path.relative_to(data_dir)}")
+
+        # Clean up empty directories
+        for dir_path in sorted(data_dir.glob("**/"), reverse=True):
+            if dir_path.is_dir() and not any(dir_path.iterdir()):
+                dir_path.rmdir()
+                print(f"  Removed empty directory: {dir_path.relative_to(data_dir)}")
+
+        print("\nDeduplication complete!")
 
 
 if __name__ == "__main__":

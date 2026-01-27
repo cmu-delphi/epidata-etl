@@ -4,7 +4,6 @@ import os
 from datetime import datetime
 
 from airflow.sdk import Asset, dag, task, task_group
-from dotenv import load_dotenv
 
 import dags.delphi_pophive.utils.constants as CONST
 from dags.common.operators.acq_operator import AcquisitionOperator
@@ -12,20 +11,17 @@ from dags.common.operators.geomap_operator import GeomapOperator
 from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.operators.sql_double_template import SQLExecuteQueryDoubleOperator
 from dags.common.task_groups.versioning import make_versioning_tasks
+from dags.common.utils import constants as GLOBAL_CONST
 from dags.common.utils.constants import VERSIONING_DAG_RUN_PARAMS
 from dags.common.utils.helper_functions import (
     get_asset,
 )
 
-load_dotenv()
-
 # Required constants, commonly used in most dags
-AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
-BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
-RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT")
+RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT", "local")
 
 # connection ids
-AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET")
+AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET", "localdev")
 PG_CONN_ID = "postgres_default"
 AWS_CONN_ID = "aws_default"
 
@@ -48,10 +44,10 @@ DAG_REPORT_CADENCE = "week"
     catchup=False,
     tags=["indicator"],
     template_searchpath=[
-        f"{BASE_SQL_PATH}/pophive",
-        f"{BASE_SQL_PATH}/common",
-        f"{BASE_SQL_PATH}/common/versioning",
-        f"{BASE_SQL_PATH}/common/geomap",
+        f"{GLOBAL_CONST.BASE_SQL_PATH}/pophive",
+        f"{GLOBAL_CONST.BASE_SQL_PATH}/common",
+        f"{GLOBAL_CONST.BASE_SQL_PATH}/common/versioning",
+        f"{GLOBAL_CONST.BASE_SQL_PATH}/common/geomap",
     ],
     params={**VERSIONING_DAG_RUN_PARAMS},
     max_active_runs=1000,

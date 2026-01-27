@@ -13,17 +13,6 @@ from airflow.timetables.interval import CronDataIntervalTimetable
 from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.utils.helper_functions import get_asset, print_asset_metadata
 from dags.delphi_claims.utils.claims_utils import parse_claims_ftp_filename
-from dotenv import load_dotenv
-
-# client = paramiko
-# client.connect(
-#     "ftp.delphi.cmu.edu",
-#     username="mjahja",
-#     password="***REMOVED***",
-#     port=2222,
-# )
-load_dotenv()
-
 
 # county and hrr are already present in the data
 OTHER_GEOS = ["msa", "hhs", "state", "nation"]

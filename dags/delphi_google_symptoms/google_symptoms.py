@@ -7,7 +7,7 @@ import structlog
 from airflow.providers.standard.operators.python import BranchPythonOperator
 from airflow.providers.standard.sensors.python import PythonSensor
 from airflow.sdk import chain, dag, task
-from dotenv import load_dotenv
+from airflow.timetables.events import EventsTimetable
 
 import dags.common.utils.constants as GLOBAL_CONST
 import dags.delphi_google_symptoms.utils.constants as CONST
@@ -18,13 +18,8 @@ from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.operators.sql_double_template import SQLExecuteQueryDoubleOperator
 from dags.common.utils.helper_functions import determine_pull_source, generate_s3_key
 
-load_dotenv()
-
 # Required constants, commonly used in most dags
-AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
-BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
-AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET")
-RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT")
+AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET", "localdev")
 
 # connection id
 PG_CONN_ID = "postgres_default"
@@ -42,13 +37,19 @@ GEO_AGG_LEVELS = {geo: "state" if geo in ("nation", "hhs", "state") else "county
 CROSSWALK_VERSION = 20251017
 S3_PREFIX = f"{DAG_ID}/{'{{ ds_nodash }}'}"
 
+RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT", "local")
+SCHEDULE_OVERRIDE = os.getenv("GOOGLE_SYMPTOMS_ASSET_SCHEDULE", None)
 match RUNTIME_ENVIRONMENT:
     case "production" | "staging":
-        SCHEDULE = "15 0 * * *"
-    case "development":
-        SCHEDULE = GLOBAL_CONST.DEVELOPMENT_SCHEDULE_DICT[DAG_ID]
-    case "local" | _:
-        SCHEDULE = GLOBAL_CONST.DEFAULT_LOCAL_SCHEDULE
+        # We generally want production and staging to run either continuously or
+        # at some regular schedule.
+        SCHEDULE = SCHEDULE_OVERRIDE or "15 0 * * *"
+    case "development" | "local" | _:
+        # In development, we want to run only on manual runs, so we set the schedule to a single date.
+        # In local, just modify this variable to get the desired schedule.
+        SCHEDULE = SCHEDULE_OVERRIDE or EventsTimetable(
+            event_dates=[pendulum.from_format("2024-09-13T12:00:00", "YYYY-MM-DDTHH:mm:ss")]
+        )
 
 
 @dag(
@@ -59,9 +60,9 @@ match RUNTIME_ENVIRONMENT:
     catchup=False,
     tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, GLOBAL_CONST.TAG_DEPRECATED],
     template_searchpath=[
-        f"{BASE_SQL_PATH}/google_symptoms",
-        f"{BASE_SQL_PATH}/common",
-        f"{BASE_SQL_PATH}/common/geomap",
+        f"{GLOBAL_CONST.BASE_SQL_PATH}/google_symptoms",
+        f"{GLOBAL_CONST.BASE_SQL_PATH}/common",
+        f"{GLOBAL_CONST.BASE_SQL_PATH}/common/geomap",
     ],
     max_active_runs=1,
 )
@@ -82,7 +83,7 @@ def google_symptoms():
         return now.diff(last_modified).in_hours() < 24
 
     @task
-    def query_dates(ds_nodash):
+    def query_dates(**context):
         """
         Produce date range to retrieve data.
 
@@ -99,7 +100,7 @@ def google_symptoms():
         -------
         List[date, date]
         """
-        export_end_date = pendulum.parse(ds_nodash)
+        export_end_date = pendulum.from_format(context["ds_nodash"], "YYYYMMDD")
 
         start_date = export_end_date.subtract(days=CONST.NUM_EXPORT_DAYS + CONST.PAD_DAYS - 1)
         query_date_dict = {
@@ -134,7 +135,7 @@ def google_symptoms():
             python_callable=determine_pull_source,
             op_kwargs={
                 "source": f"{geo_level}_{DAG_ID}",
-                "bucket": os.getenv("AWS_S3_BUCKET"),
+                "bucket": os.getenv("AWS_S3_BUCKET", "localdev"),
                 "aws_conn_id": AWS_CONN_ID,
                 "pull_old_task_id": f"create_{geo_level}_source_table",
                 "pull_fresh_task_id": f"pull_{geo_level}_{DAG_ID}_from_api",

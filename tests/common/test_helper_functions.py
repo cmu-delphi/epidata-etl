@@ -61,7 +61,7 @@ def test_determine_pull_source(get_s3_latest_file_metadata, mock_context, run_ty
             elif run_type == "scheduled":
                 assert task_id == f"check_{source}_updates"
 
-    get_s3_latest_file_metadata.assert_called_once_with(aws_conn_id, bucket, source, CONSTS.DEFAULT_DS_NODASH, None)
+    get_s3_latest_file_metadata.assert_called_once_with(aws_conn_id, bucket, source, CONSTS.DEFAULT_DS_NODASH)
 
 
 @pytest.mark.parametrize("run_type", ["backfill", "scheduled", "manual"])
@@ -135,7 +135,7 @@ normal_key_list = [
 @mock.patch("dags.common.hooks.s3_hook_delphi.S3HookDelphi.list_keys")
 def test_get_s3_latest_file_date(mock_list_keys, mock_context, date_to_check, list_keys_returns, expected_latest):
     mock_list_keys.return_value = list_keys_returns
-    latest_file = get_s3_latest_file_metadata("aws_default", "bucket", "source", date_to_check, None)
+    latest_file = get_s3_latest_file_metadata("aws_default", "bucket", "source", date_to_check)
     if not latest_file:
         assert expected_latest is None
     else:
@@ -170,7 +170,7 @@ def test_get_s3_latest_file_date(mock_list_keys, mock_context, date_to_check, li
 @mock.patch("airflow.providers.amazon.aws.hooks.s3.S3Hook.list_keys")
 def test_get_s3_all_files_date(mock_list_keys, mock_context, date_to_check, list_keys_returns, expected_list):
     mock_list_keys.return_value = list_keys_returns
-    all_files = get_s3_all_files_metadata("aws_default", "bucket", "source", date_to_check, None)
+    all_files = get_s3_all_files_metadata("aws_default", "bucket", "source", date_to_check)
     if not all_files:
         assert expected_list == []
     else:

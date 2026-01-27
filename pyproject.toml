@@ -45,6 +45,10 @@ python = "./.venv"
 
 [tool.coverage.report]
 fail_under = 80
+exclude_lines = [
+    # Have to re-enable the standard pragma
+    "pragma: no cover",
+]
 
 [tool.coverage.run]
 source = ["dags"]

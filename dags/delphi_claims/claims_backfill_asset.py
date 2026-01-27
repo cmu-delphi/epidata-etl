@@ -39,8 +39,8 @@ def backfill_dag():
         logger = logging.getLogger("airflow.task")
         logger.info(context["params"])
 
-        start_date = pendulum.parse(context["params"]["start_date"])
-        end_date = pendulum.parse(context["params"]["end_date"])
+        start_date = pendulum.from_format(context["params"]["start_date"], "YYYY-MM-DD")
+        end_date = pendulum.from_format(context["params"]["end_date"], "YYYY-MM-DD")
         return (start_date, end_date)
 
     dates = data_date_range()

@@ -2,6 +2,8 @@
 
 import os
 
+from dags.common.utils.constants import BASE_SQL_PATH
+
 # the column types expected in storage
 SOURCE_COLTYPES = {
     "servicedate": "date",
@@ -36,9 +38,7 @@ CROSSWALK_VERSION = 20200101
 # from geocorr that is used in this dataset
 
 # Required constants, commonly used in most dags
-AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
-BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
-AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET")
+AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET", "localdev")
 
 # connection id
 PG_CONN_ID = "postgres_default"
@@ -74,4 +74,4 @@ KEY_COLUMNS = {
 # renames of key columns effectively
 EXTRA_COLUMNS = {"pathrrname": "hrr_name"}
 
-RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT")
+RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT", "local")

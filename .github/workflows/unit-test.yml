@@ -16,6 +16,9 @@ permissions:
 jobs:
   unit-test:
     runs-on: ubuntu-latest
+    env:
+      # Needed for unit tests
+      AIRFLOW_HOME: ${{ github.workspace }}
     services:
       pg:
         image: postgres:16

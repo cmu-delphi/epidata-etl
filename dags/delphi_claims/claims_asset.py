@@ -4,32 +4,36 @@ import os
 
 import pendulum
 from airflow.sdk import Asset, dag, task
+from airflow.timetables.events import EventsTimetable
 from airflow.timetables.trigger import CronTriggerTimetable
 
 import dags.common.utils.constants as GLOBAL_CONST
 import dags.delphi_claims.utils.constants as CONST
 from dags.delphi_claims.utils.claims_tasks import create_asset_event, get_relevant_file_dicts
 
-# TODO: when we are no longer using acquisition, we can re-enable this in the
-# mornings at 8 and evening at 20; a latency of 12 hours on this atm is not a problem
-schedule = CronTriggerTimetable(
-    "0 22 * * *",  # only in the evening
-    timezone="UTC",
-)
-
-
 RETRY_DURATION_MIN = 240
 RETRY_FREQUENCY_MIN = 5
 NUM_RETRIES = RETRY_DURATION_MIN // RETRY_FREQUENCY_MIN
-RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT")
-
+RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT", "local")
+SCHEDULE_OVERRIDE = os.getenv("CLAIMS_ASSET_SCHEDULE", None)
 match RUNTIME_ENVIRONMENT:
     case "production" | "staging":
-        SCHEDULE = CronTriggerTimetable("0 8,20 * * *", timezone="UTC")
-    case "development":
-        SCHEDULE = GLOBAL_CONST.DEVELOPMENT_SCHEDULE_DICT[CONST.PIPELINE_ID]
-    case "local" | _:
-        SCHEDULE = None
+        # We generally want production and staging to run either continuously or
+        # at some regular schedule.
+        # In the case of Claims, they have a very regular update cadence, which we know.
+        # TODO: when we are no longer using acquisition, we can set this to a faster cadence of
+        # mornings at 8 and evening at 20; but for now, a latency of 12 hours on this atm is not a problem
+        # CronTriggerTimetable("0 8,20 * * *", timezone="UTC")
+        SCHEDULE = SCHEDULE_OVERRIDE or CronTriggerTimetable(
+            "0 22 * * *",  # only in the evening
+            timezone="UTC",
+        )
+    case "development" | "local" | _:
+        # In development, we want to run only on manual runs, so we set the schedule to a single date.
+        # In local, just modify this variable to get the desired schedule.
+        SCHEDULE = SCHEDULE_OVERRIDE or EventsTimetable(
+            event_dates=[pendulum.from_format("2024-09-13T12:00:00", "YYYY-MM-DDTHH:mm:ss")]
+        )
 
 
 @dag(

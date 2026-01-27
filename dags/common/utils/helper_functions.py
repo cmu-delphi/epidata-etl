@@ -7,7 +7,9 @@ from dataclasses import dataclass
 import pendulum
 import structlog
 from airflow.exceptions import AirflowFailException
+from airflow.providers.http.hooks.http import HttpHook
 from airflow.sdk import task
+from pendulum.tz import Timezone
 
 import dags.common.utils.constants as GLOBAL_CONST
 from dags.common.hooks.socrata_hook import SocrataHook
@@ -28,12 +30,13 @@ class S3FileMetadata:
     def from_s3_filename(filename: str) -> "S3FileMetadata":
         """Create S3File object from S3 filename.
 
-        We expect a filename like: `{pipeline_id}/{source_date}/{metadata}{delphi_ts}.csv.gz`
+        We expect a filename like: `{pipeline_id}/{source_date}/{metadata}{delphi_ts}.csv.gz`.
+        The source_date is formatted as `YYYYMMDD` and delphi_ts as `YYYYMMDDTHHMMSS`.
+        That can change, but let's see if we can make this work for now.
         """
         matched = re.match(rf"([\w\d]+)\/(\d+)\/([\w\d]+)({TIMESTAMP_REGEX})", filename)
         if matched is None:
             raise ValueError(f"Filename {filename} does not match expected format.")
-        print(matched.groups())
         return S3FileMetadata(
             filename=filename,
             pipeline_id=matched.group(1),
@@ -46,22 +49,22 @@ class S3FileMetadata:
 
 def get_s3_all_files_metadata(
     aws_conn_id: str,
-    bucket_name: str | None,
+    bucket_name: str,
     pipeline_id: str,
-    date_to_check: str | None,
-    metadata_prefix: str | None,
-    file_suffix: str | None = None,
+    date_to_check: str = "*",
+    metadata_prefix: str = "*",
+    file_suffix: str = "*",
 ) -> list[S3FileMetadata]:
     """Get S3 file metadata for all files for a given pipeline.
 
     Note: we tried using run_id as part of the prefix, but abandoned due to the
     difficulties of matching manual runs for backfill.
 
-    The metadata_prefix is an optional string that can be further used to filter
-    files within the pipeline folder structure. For example, if your files are
-    organized as `pipeline_id/source_date/metadata_prefix_*.csv.gz`, you can
-    provide the metadata_prefix to only retrieve files that match that prefix.
-    file_suffix can be used to filter files by extension.
+    Looks for files in the bucket of the form:
+
+      {pipeline_id}/{date_to_check}/{metadata_prefix}*{file_suffix}`
+
+    If any of those are None, they are replaced with wildcards.
     """
     from dags.common.hooks.s3_hook_delphi import S3HookDelphi
 
@@ -72,18 +75,10 @@ def get_s3_all_files_metadata(
 
     # Get keys for the given pipeline, possibly date, possibly metadata prefix
     s3_hook = S3HookDelphi(aws_conn_id=aws_conn_id)
-    # Note that the wildcard at the end is required when using apply_wildcard=True
-    # because internally they use fnmatch.fnmatch, which requires full match.
-    if date_to_check and metadata_prefix:
-        prefix = f"{pipeline_id}/{date_to_check}/{metadata_prefix}*"
-    elif date_to_check:
-        prefix = f"{pipeline_id}/{date_to_check}/*"
-    elif metadata_prefix:
-        prefix = f"{pipeline_id}/*/{metadata_prefix}*"
-    else:
-        prefix = f"{pipeline_id}/*"
-    if file_suffix:
-        prefix += f"{file_suffix}"
+    # E.g. nssp/20250101/socrata_*.csv.gz or nssp/*/*** or nssp/*/socrata_*,
+    # these all work. Note that apply_wildcard=True lets us use * in the middle
+    # of the prefix, but it also requires a full match.
+    prefix = f"{pipeline_id}/{date_to_check}/{metadata_prefix}*{file_suffix}"
     logger.info(f"Listing S3 files with prefix: {prefix} in bucket: {bucket_name}")
     list_of_files = s3_hook.list_keys(bucket_name=bucket_name, prefix=prefix, apply_wildcard=True)
     logger.info(f"Found {len(list_of_files)} files in S3 for prefix: {prefix}")
@@ -108,11 +103,11 @@ def get_s3_all_files_metadata(
 
 def get_s3_latest_file_metadata(
     aws_conn_id: str,
-    bucket_name: str | None,
+    bucket_name: str,
     pipeline_id: str,
-    date_to_check: str | None,
-    metadata_prefix: str | None,
-    file_suffix: str | None = None,
+    date_to_check: str = "*",
+    metadata_prefix: str = "*",
+    file_suffix: str = "*",
 ) -> S3FileMetadata | None:
     """Identify the most recently uploaded data for a given date the given pipeline."""
     s3files = get_s3_all_files_metadata(
@@ -159,7 +154,7 @@ def generate_s3_key(dag_id, aws_conn_id, bucket, file_prefix="pull_data", **cont
 
 
 @task
-def get_report_ts_nominal(resolution: str, **context):
+def get_report_ts_nominal(resolution: str, format: str, tz: Timezone = Timezone("UTC"), **context):
     """Get the nominal timestamp for the report.
 
     Should be approximately the logical date, but rounded to the DAG-appropriate
@@ -167,25 +162,18 @@ def get_report_ts_nominal(resolution: str, **context):
     DAGs, round it to the start of the hour, for weekly DAGs, round it to the
     start of the week, etc.
     """
-    # TODO: Being extra safe with the timezone here, but we might want to always
-    # use UTC.
-    from airflow.settings import TIMEZONE
 
-    parsed = pendulum.parse(context["ts"], tz=TIMEZONE)
-    if isinstance(parsed, pendulum.DateTime):
-        return parsed.start_of(resolution).to_datetime_string()
-    else:
-        raise ValueError(f"Unable to parse ts {context['ts']} as datetime.")
+    parsed = pendulum.from_format(context["ts"], format, tz=tz)
+    return parsed.start_of(resolution).to_datetime_string()
 
 
 @task
-def get_report_ts_actual():
+def get_report_ts_actual(tz: Timezone = Timezone("UTC"), **context):  # noqa: ARG001
     """Get the actual timestamp for the report.
 
     Should generally be the timestamp of the pipeline run.
     """
-    # TODO: Double check the timezone here.
-    return pendulum.now().to_datetime_string()
+    return pendulum.now(tz=tz).to_datetime_string()
 
 
 def determine_pull_source(
@@ -222,7 +210,7 @@ def determine_pull_source(
     # NOTE this function is run for the second time, because many of our components use operators
     # which makes passing return values from taskflow api difficult.
     # this is temporary as we convert the dags to use assets
-    key = get_s3_latest_file_metadata(aws_conn_id, bucket, source, context["ds_nodash"], None)
+    key = get_s3_latest_file_metadata(aws_conn_id, bucket, source, context["ds_nodash"])
     logger.info("Latest S3 file data: ", key=key)
     if run_type == "backfill":
         # Pull from file if possible, else stop backfill
@@ -272,3 +260,57 @@ def print_asset_metadata(triggering_asset_events, asset_obj, logger, asset_index
     for name, item in asset_event.extra.items():
         logger.info(f"    {name}: {item}")
     print("")
+
+
+def check_if_github_updated(
+    github_conn_id: str, aws_conn_id: str, resource_url: str, s3_bucket: str, pipeline_id: str, github_prefix: str
+) -> bool:  # pragma: no cover
+    logger = structlog.get_logger("airflow.task")
+
+    # Get the metadata update time from Github.
+    http_hook = HttpHook(http_conn_id=github_conn_id, method="GET")
+    response = http_hook.run(resource_url)
+    if response.status_code != 200:
+        return False
+
+    # Get the latest file from S3.
+    latest_s3_file = get_s3_latest_file_metadata(
+        aws_conn_id,
+        s3_bucket,
+        pipeline_id,
+        metadata_prefix=github_prefix,
+        file_suffix=".csv.gz",
+    )
+    if not latest_s3_file:
+        logger.info("No S3 files found in archive. Assuming API is updated.")
+        return True
+    logger.info("Latest S3 file timestamp: ", ts=latest_s3_file.delphi_ts)
+
+    # Compare timestamps
+    data = response.json()[0]
+    commiter_update_str = data["commit"]["author"]["date"]
+    github_update_ts = pendulum.parse(commiter_update_str)
+    if not isinstance(github_update_ts, pendulum.DateTime):
+        raise ValueError("Could not parse GitHub update timestamp.")
+
+    logger.info("Latest GitHub update timestamp: ", ts=github_update_ts)
+    return github_update_ts > latest_s3_file.delphi_ts
+
+
+def check_if_socrata_updated(
+    aws_conn_id: str, s3_bucket: str, pipeline_id: str, socrata_prefix: str, dataset_id: str
+):  # pragma: no cover
+    logger = structlog.get_logger("airflow.task")
+    # Get the latest file from S3.
+    latest_s3_file = get_s3_latest_file_metadata(
+        aws_conn_id, s3_bucket, pipeline_id, metadata_prefix=socrata_prefix, file_suffix=".csv.gz"
+    )
+    if not latest_s3_file:
+        logger.info("No S3 files found in archive. Assuming API is updated.")
+        return True
+    logger.info("Latest S3 file timestamp: ", ts=latest_s3_file.delphi_ts)
+    # Get the metadata update time from Socrata.
+    latest_api_timestamp = get_updates_socrata(dataset_id)
+    logger.info("Latest API update timestamp: ", ts=latest_api_timestamp, dataset_id=dataset_id)
+    # Compare timestamps
+    return latest_api_timestamp > latest_s3_file.delphi_ts

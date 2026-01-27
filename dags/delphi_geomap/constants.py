@@ -2,10 +2,6 @@
 
 from dataclasses import dataclass, field
 
-from dotenv import load_dotenv
-
-load_dotenv()  # To get the AIRFLOW_HOME environment variable.
-
 
 @dataclass
 class GeoCrosswalkConstants:
