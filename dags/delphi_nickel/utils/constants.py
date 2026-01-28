@@ -38,12 +38,17 @@ PROCESSED_DATA_COLUMNS = {
 ## TODO temporary? should/could rename in source SQL script.
 SOURCE_COLUMNS = {("reference_date" if key == "time_value" else key): value for key, value in PROCESSED_DATA_COLUMNS.items()}
 
-# Not interested in "OA", "IS", "OS", "IC", "OT"
+# Not interested in
+# "OA" (Other Ambulatory)
+# "IS" (Institutional Stay)
+# "OS" ()
+# "IC" ()
+# "OT" (Other)
 ENCOUNTERTYPES_MAP = {
-    "TH": "outpatient",
-    "ED": "outpatient",
-    "AV": "outpatient",
-    "IP": "inpatient",
+    "TH": "outpatient", # Telehealth
+    "ED": "outpatient", # Emergency department
+    "AV": "outpatient", # Ambulatory visit
+    "IP": "inpatient", # Inpatient
 }
 
 SIGNAL_ENCOUNTERTYPE_COLUMNS = {

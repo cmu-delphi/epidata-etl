@@ -118,8 +118,8 @@ def nickel_asset():
         else:
             try:
                 now = pendulum.now().format("YYYYMMDD")
-                latest_file = get_s3_latest_file_metadata(CONST.AWS_CONN_ID, CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID, now)
-                latest_filename = latest_file["filename"]
+                latest_file = get_s3_latest_file_metadata(CONST.AWS_CONN_ID, CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID, now, None, None)
+                latest_filename = latest_file.filename
                 matched_ds_nodash = re.search(r"\d{8}", latest_filename)
                 matched_ts_nodash = re.search(r"\d{8}T\d{6}", latest_filename)
                 spoof_ds_nodash = matched_ds_nodash.group(0)

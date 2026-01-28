@@ -92,12 +92,13 @@ ALTER TABLE {{ params.source }}.{{ params.to_table_name }}_pivoted RENAME TO {{ 
 ALTER TABLE {{ params.source }}.{{ params.to_table_name }} ADD COLUMN IF NOT EXISTS geo_value TEXT;
 UPDATE {{ params.source }}.{{ params.to_table_name }}
 SET geo_value = CONCAT_WS(',',
-{% for geo_col in params.geo_cols -%}
-    -- Built-in string concatenation functions drop NULLs.
-    -- However, sometimes our geo fields are NULL and we need to preserve them.
-    -- In that case, replace a true NULL with a string "NULL"
-    COALESCE({{ geo_col }}, 'NULL'){{"" if loop.last else "," }}
-{% endfor -%};
+    {% for geo_col in params.geo_cols -%}
+        -- Built-in string concatenation functions drop NULLs.
+        -- However, sometimes our geo fields are NULL and we need to preserve them.
+        -- In that case, replace a true NULL with a string "NULL"
+        COALESCE({{ geo_col }}, 'NULL'){{"" if loop.last else "," }}
+    {% endfor -%}
+);
 
 
 -- 10. Drop unused geo columns

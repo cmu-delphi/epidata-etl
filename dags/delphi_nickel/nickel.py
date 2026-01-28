@@ -224,13 +224,13 @@ def nickel():
             "fill_method": "VARCHAR(255)",
             "time_value": "DATE",
             "val": "DOUBLE PRECISION",
-            "val_stderr": "DOUBLE PRECISION",
+            "se": "DOUBLE PRECISION",
         },
         primary_keys=["signal", "geo_type", "geo_value", "fill_method", "time_value"],
         source_table_name=table_name_perc_pos_std,
         report_ts_nominal=ts,
         raw_file_name=filename,
-        value_columns=("val", "val_stderr"),
+        value_columns=("val", "se"),
         triggering_asset=None,
     )
 
