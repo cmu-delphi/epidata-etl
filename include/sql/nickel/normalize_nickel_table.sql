@@ -5,7 +5,7 @@ DROP TABLE IF EXISTS {{ params.source }}.{{ params.to_table_name }};
 CREATE TABLE IF NOT EXISTS {{ params.source }}.{{ params.to_table_name }} AS
 SELECT * FROM {{ params.source }}.{{ params.from_table_name }}
 -- TODO test code
-WHERE reference_date > '2026-01-01'::DATE;
+WHERE reference_date > '2025-10-01'::DATE;
 
 -- 1. Zero-pad the zip codes. When zip comes from the `patient` table, they have been censored to only have the first 3 digits. Otherwise, zips seem to be formatted correctly.
 UPDATE {{ params.source }}.{{ params.to_table_name }} SET zip = RPAD(zip, 5, '0');
