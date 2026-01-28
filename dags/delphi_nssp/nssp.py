@@ -146,6 +146,7 @@ def nssp():
         time_type="week",
         issue_date=source_date_str,
         source=acq_name,
+        load_table=f"{CONST.PIPELINE_ID}.{load_table_prefix}_{CONST.LONG_TABLE_NAME}_{source_date_str}",
     )
 
     source_date_str >> pull_nssp_from_s3
