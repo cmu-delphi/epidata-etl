@@ -151,7 +151,6 @@ def pophive():
         cronicle_conn_id="cronicle_default",
         time_type="week",
         issue_date=source_date_str,
-        load_table=f"{CONST.PIPELINE_ID}.{LONG_TABLE_PREFIX}_{source_date_str}",
     )
 
     source_date_str >> create_pophive_table
