@@ -13,10 +13,7 @@ from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.operators.sql_double_template import SQLExecuteQueryDoubleOperator
 from dags.common.task_groups.versioning import make_versioning_tasks
 from dags.common.utils.constants import VERSIONING_DAG_RUN_PARAMS
-from dags.common.utils.helper_functions import (
-    get_asset,
-    get_report_ts_actual
-)
+from dags.common.utils.helper_functions import get_asset, get_report_ts_actual
 
 load_dotenv()
 
@@ -27,7 +24,7 @@ RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT")
 
 S3_KEY = "{{ ti.xcom_pull(task_ids='generate_s3_key') }}"
 # Coverage is not good enough for nation aggregation to be useful
-GEOS = ["hhs", "state"] #, "msa", "county", "hrr"]
+GEOS = ["hhs", "state", "msa", "county", "hrr"]
 CROSSWALK_VERSION = 20251017
 
 POKE_INTERVAL_MINUTES = 15
@@ -39,6 +36,7 @@ DAG_REPORT_CADENCE = "week"
 
 SOURCE_TABLE_PREFIX = "pull_data"
 LONG_TABLE_PREFIX = f"{CONST.PIPELINE_ID}_long"
+
 
 @dag(
     dag_id=CONST.PIPELINE_ID,
@@ -193,7 +191,9 @@ def nickel():
         },
     )
 
-    geomapping_tasks = nickel_geomapping_tasks(CONST.PG_CONN_ID, split_geovalues_table, LONG_TABLE_NAME, ds_nodash_str)
+    geomapping_tasks = nickel_geomapping_tasks(
+        CONST.PG_CONN_ID, split_geovalues_table, LONG_TABLE_NAME, ds_nodash_str
+    )
 
     # the final step that loads data into the API; all signal processing tasks should ultimately chain to this:
     acquisition_task = AcquisitionOperator(
@@ -208,7 +208,16 @@ def nickel():
     ds_nodash_str >> pull_nickel_from_s3
     filename >> pull_nickel_from_s3
     ds_nodash_str >> geomapping_tasks
-    create_nickel_table >> create_long_table >> pull_nickel_from_s3 >> normalize_nickel_table >> sum_7d >> unsmush_geovalue >> geomapping_tasks >> calc_percent_positive
+    (
+        create_nickel_table
+        >> create_long_table
+        >> pull_nickel_from_s3
+        >> normalize_nickel_table
+        >> sum_7d
+        >> unsmush_geovalue
+        >> geomapping_tasks
+        >> calc_percent_positive
+    )
 
     # Versioning MVP.
     # 1. Create long table of all the data: signal, week_end, geo_value, fill_method, value. (done above)

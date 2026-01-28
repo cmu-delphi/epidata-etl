@@ -30,27 +30,28 @@ VALUE_COLUMNS = {
     "covid": "float4",
     "covid3": "float4",
 }
-PROCESSED_DATA_COLUMNS = {
-    **KEY_COLUMNS,
-    **VALUE_COLUMNS
-}
+PROCESSED_DATA_COLUMNS = {**KEY_COLUMNS, **VALUE_COLUMNS}
 
 ## TODO temporary? should/could rename in source SQL script.
-SOURCE_COLUMNS = {("reference_date" if key == "time_value" else key): value for key, value in PROCESSED_DATA_COLUMNS.items()}
+SOURCE_COLUMNS = {
+    ("reference_date" if key == "time_value" else key): value for key, value in PROCESSED_DATA_COLUMNS.items()
+}
 
 # Not interested in
-# "OA" (Other Ambulatory)
-# "IS" (Institutional Stay)
-# "OS" ()
-# "IC" ()
-# "OT" (Other)
+#   "OA" (Other Ambulatory Visit)
+#   "IS" (Non-Acute Institutional Stay)
+#   "OS" (Observational Stay)
+#   "IC" (Institutional Professional Consult)
+#   "OT" (Other)
 ENCOUNTERTYPES_MAP = {
-    "TH": "outpatient", # Telehealth
-    "ED": "outpatient", # Emergency department
-    "AV": "outpatient", # Ambulatory visit
-    "IP": "inpatient", # Inpatient
+    "TH": "outpatient",  # Telehealth
+    "ED": "outpatient",  # Emergency department
+    "AV": "outpatient",  # Ambulatory Visit
+    "IP": "inpatient",  # Inpatient Hospital Stay
 }
 
 SIGNAL_ENCOUNTERTYPE_COLUMNS = {
-    "_".join((signal, suffix)): "_".join((REFERENCE_COL, suffix)) for signal, sql_type in VALUE_COLUMNS.items() for suffix in set(ENCOUNTERTYPES_MAP.values())
+    "_".join((signal, suffix)): "_".join((REFERENCE_COL, suffix))
+    for signal, sql_type in VALUE_COLUMNS.items()
+    for suffix in set(ENCOUNTERTYPES_MAP.values())
 }
