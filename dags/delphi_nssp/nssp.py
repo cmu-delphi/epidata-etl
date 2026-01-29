@@ -16,7 +16,7 @@ from dags.common.task_groups.versioning import make_versioning_tasks
 from dags.common.utils.helper_functions import (
     get_asset,
 )
-from dags.delphi_nssp.utils.nssp_tasks import create_long_table, normalize_nssp_table, nssp_geomapping
+from dags.delphi_nssp.utils.nssp_tasks import create_long_table, make_acq_table, normalize_nssp_table, nssp_geomapping
 
 load_dotenv()
 
@@ -130,6 +130,10 @@ def nssp():
         crosswalk_version_id=CROSSWALK_VERSION,
     )
 
+    acq_table = make_acq_table(load_table_prefix, source_date_str)
+
+    geomapping_task >> acq_table
+
     @task
     def get_acq_name(load_table_prefix):
         if load_table_prefix == CONST.GITHUB_PREFIX:
@@ -146,7 +150,7 @@ def nssp():
         time_type="week",
         issue_date=source_date_str,
         source=acq_name,
-        # load_table=f"{CONST.PIPELINE_ID}.{load_table_prefix}_{CONST.LONG_TABLE_NAME}_{source_date_str}",
+        load_table=acq_table,
     )
 
     source_date_str >> pull_nssp_from_s3
