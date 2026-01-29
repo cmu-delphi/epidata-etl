@@ -212,3 +212,29 @@ def nssp_geomapping(
                     pg_hook, context, signal, geo_res, fill_type, load_table_prefix, source_date_str
                 )
                 print(f"Completed geomapping for signal: {signal}, geo_res: {geo_res}, fill_type: {fill_type}")
+
+
+@task
+def make_acq_table(load_table_prefix, source_date_str, **context):
+    pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
+    from_table = f"{CONST.PIPELINE_ID}.{load_table_prefix}_{CONST.LONG_TABLE_NAME}_{source_date_str}"
+    acquisition_table = f"{CONST.PIPELINE_ID}.{load_table_prefix}_acq_table_{source_date_str}"
+    pg_hook.run_template(
+        sql=f"""
+            DROP TABLE IF EXISTS {acquisition_table};
+            CREATE TABLE {acquisition_table} AS
+            SELECT time_value, geo_type, geo_value,
+                signal || CASE
+                              WHEN fill_method = 'source' THEN ''
+                              WHEN fill_method = 'ave'    THEN '_fa'
+                              WHEN fill_method = 'zero'   THEN '_fz'
+                          END AS signal,
+                value
+            FROM {from_table};
+            CREATE INDEX ON {acquisition_table} (geo_type, signal, time_value);
+        """,
+        params={},
+        context=context,
+    )
+
+    return acquisition_table

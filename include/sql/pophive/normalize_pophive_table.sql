@@ -72,3 +72,9 @@ ALTER TABLE {{ params.source }}.{{ params.to_table_name }}_pivoted RENAME TO {{ 
 
 ALTER TABLE {{ params.source }}.{{ params.to_table_name }}
 ALTER COLUMN {{ params.date_column }} TYPE DATE USING {{ params.date_column }}::DATE;
+
+-- Rename the columns to the names in the signals_map (names we're already
+-- committed to using downstream).
+{% for old_name, new_name in params.rename_column_mapping -%}
+ALTER TABLE {{ params.source }}.{{ params.to_table_name }} RENAME COLUMN {{ old_name }} TO {{ new_name }};
+{% endfor -%}

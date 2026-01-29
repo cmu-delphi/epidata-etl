@@ -139,6 +139,7 @@ def pophive():
             "age_groups_mapping": list(CONST.AGE_GROUPS_MAP.items()),
             "age_groups": CONST.SQL_AGE_GROUPS,
             "key_columns": CONST.NORMALIZED_KEY_COLUMNS,
+            "rename_column_mapping": [["time", "time_value"]],
         },
     )
 
@@ -151,7 +152,8 @@ def pophive():
         cronicle_conn_id="cronicle_default",
         time_type="week",
         issue_date=source_date_str,
-        load_table=f"{CONST.PIPELINE_ID}.{LONG_TABLE_PREFIX}_{source_date_str}",
+        # TODO: Bring this back at some point if we want to speed things up.
+        # load_table=f"{CONST.PIPELINE_ID}.{LONG_TABLE_PREFIX}_{source_date_str}",
     )
 
     source_date_str >> create_pophive_table
@@ -202,7 +204,7 @@ def pophive_geomapping_tasks(db_conn_id: str, table_name_normalized: str, source
                 sql=f"""
                     DROP TABLE IF EXISTS {CONST.PIPELINE_ID}.{table_name};
                     CREATE TABLE {CONST.PIPELINE_ID}.{table_name} AS
-                    SELECT time as time_value, 'us' as geo_value, {signal} as val
+                    SELECT time_value, 'us' as geo_value, {signal} as val
                     FROM {CONST.PIPELINE_ID}.{table_name_normalized} data_table
                     WHERE data_table.{signal} IS NOT NULL AND data_table.geography = '00';
                 """,
@@ -245,7 +247,7 @@ def pophive_geomapping_tasks(db_conn_id: str, table_name_normalized: str, source
                 from_code="state_num",
                 to_code="state",
                 data_col=signal,
-                group_by_cols=["time"],
+                group_by_cols=["time_value"],
                 filter_conditions=f"data_table.{signal} IS NOT NULL AND data_table.geography <> '00'",
                 from_geo_col="geography",
                 crosswalk_version_id=CROSSWALK_VERSION,
@@ -260,7 +262,7 @@ def pophive_geomapping_tasks(db_conn_id: str, table_name_normalized: str, source
                         signal, geo_type, geo_value, fill_method, time_value, value
                     )
 
-                    SELECT '{signal}' as signal, 'state' as geo_type, geo_value, 'source' as fill_method, time as time_value, val
+                    SELECT '{signal}' as signal, 'state' as geo_type, geo_value, 'source' as fill_method, time_value, val
                     FROM {CONST.PIPELINE_ID}.{table_name};
                 """,
                 pool="postgres_pool",
@@ -279,9 +281,7 @@ def pophive_geomapping_tasks(db_conn_id: str, table_name_normalized: str, source
             @task_group(group_id=f"{signal}_tasks")
             def extract_signals():
                 make_tables = []
-                # TODO: add zero back in once acq bug is fixed
-                # for fill_type in ["zero", "ave"]:
-                for fill_type in ["ave"]:
+                for fill_type in ["zero", "ave"]:
                     to_table_name = f"{signal}_f{fill_type[0]}__hhs__{source_date_str}"
                     make_geo_table_fill = GeomapOperator(
                         task_id=f"extract_hhs_{signal}_table_fill_{fill_type}",
@@ -294,7 +294,7 @@ def pophive_geomapping_tasks(db_conn_id: str, table_name_normalized: str, source
                         from_code="state_num",
                         to_code="hhs",
                         data_col=signal,
-                        group_by_cols=["time"],
+                        group_by_cols=["time_value"],
                         filter_conditions=f"data_table.{signal} IS NOT NULL AND data_table.geography <> '00'",
                         from_geo_col="geography",
                         crosswalk_version_id=CROSSWALK_VERSION,
@@ -307,7 +307,7 @@ def pophive_geomapping_tasks(db_conn_id: str, table_name_normalized: str, source
                             INSERT INTO {CONST.PIPELINE_ID}.{LONG_TABLE_PREFIX}_{source_date_str} (
                                 signal, geo_type, geo_value, fill_method, time_value, value
                             )
-                            SELECT '{signal}' as signal, 'hhs' as geo_type, geo_value, '{fill_type}' as fill_method, time as time_value, val
+                            SELECT '{signal}' as signal, 'hhs' as geo_type, geo_value, '{fill_type}' as fill_method, time_value, val
                             FROM {CONST.PIPELINE_ID}.{to_table_name};
                         """,
                         pool="postgres_pool",
