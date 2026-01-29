@@ -226,7 +226,8 @@ def make_acq_table(load_table_prefix, source_date_str, **context):
             SELECT time_value, geo_type, geo_value,
                 signal || CASE
                               WHEN fill_method = 'source' THEN ''
-                              ELSE '_fill_' || fill_method
+                              WHEN fill_method = 'ave'    THEN '_fa'
+                              WHEN fill_method = 'zero'   THEN '_fz'
                           END AS signal,
                 value
             FROM {from_table};
