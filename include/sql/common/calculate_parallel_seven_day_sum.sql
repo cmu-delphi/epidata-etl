@@ -1,19 +1,6 @@
 -- mirror of calculate_seven_day_ave that instead:
 -- 1. only sums, and doesn't take an average value
 -- 2. handles multiple rows
---
--- Note: `min_allowed_week_size` should by default be set to 5. This requires
--- each 7-day window to have at least 5 days of data available. Missings
--- (NULL) are implicitly filled with 0. When there are more than 2 missing
--- days, the result for that 7-day window will be set to NULL. Any NaNs turn
--- the result for that 7-day window to NaN.
---
--- However, if a source uses missings to denote true 0s,
--- `min_allowed_week_size` can be set to 0 and no NULL results will be
--- created. A 7-day window with no rows of data will `SUM()` to NULL, but we
--- manually fill all resulting NULLs (in value columns only) with 0.
---
--- Other values should not be used for `min_allowed_week_size`.
 DROP TABLE IF EXISTS {{ params.source }}.{{ params.result_table_name }};
 
 CREATE TABLE {{ params.source }}.{{ params.result_table_name }} AS
@@ -47,9 +34,9 @@ all_dates_all_geos AS (
     ) as t
 ),
 -- Join the complete set of dates and the source table. Since the moving
--- sum calculation only reports values for dates that are already included
+-- average calculation only reports values for dates that are already included
 -- in the raw data, the source data must include a complete set of dates so
--- that we can report the moving sum on missing dates, too.
+-- that we can report the moving average on missing dates, too.
 source_with_all_dates AS (
     SELECT
         d.geo_value,
@@ -65,9 +52,8 @@ source_with_all_dates AS (
         AND d.geo_value = t.geo_value
 )
 
--- Calculate the moving sum. Allow up to 7-`min_allowed_week_size` days'
--- values (2 values by default) to be missing and still report the sum of the
--- remaining values.
+-- Calculate the moving average. Allow up to 2 days' values to be missing and
+-- still report the average of the remaining values.
 SELECT
   *
 FROM (
@@ -76,9 +62,10 @@ FROM (
       t.time_value,
     {% for signal_col in params.signal_cols -%}
       CASE
-          WHEN COUNT({{ signal_col }}) OVER w >= {{ params.min_allowed_week_size }}
-          -- NULLs are ignored (counted as 0), but NaNs turn the result into a NaN
-          THEN SUM({{ signal_col }}) OVER w
+          -- Count ignores NULLs, but counts NaNs
+          WHEN COUNT({{ signal_col }}) OVER w >= 5
+          -- Avg ignores NULLs (in numerator and denominator), but counts NaNs
+          THEN SUM({{ signal_col }}) OVER w 
           ELSE NULL
       END AS {{ signal_col }}{{"" if loop.last else ", " }}
     {% endfor -%}
@@ -95,13 +82,3 @@ WHERE time_value >= (
         FROM {{ params.source }}.{{ params.source_table_name }}
 ) + 6
 ;
-
--- Fill NULLs in value columns with 0 when 7-day windows are allowed to be
--- totally empty (`min_allowed_week_size` == 0).
-{% if {{ params.min_allowed_week_size }} = 0 -%}
-  {% for signal_col in params.signal_cols -%}
-    UPDATE {{ params.source }}.{{ params.result_table_name }}
-    SET {{ signal_col }} = 0
-    WHERE {{ signal_col }} IS NULL;
-  {% endfor -%}
-{% endif -%}

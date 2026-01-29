@@ -72,7 +72,6 @@ def calc_seven_day_sum(table_postfix, **context):
             "result_table_name": "summed_" + table_postfix,
             "signal_cols": CONST.DATA_COLUMNS,
             "source": CONST.PIPELINE_ID,
-            "min_allowed_week_size": 5,
         },
         context=context,
     )
