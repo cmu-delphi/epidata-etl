@@ -150,6 +150,7 @@ def nssp():
         time_type="week",
         issue_date=source_date_str,
         source=acq_name,
+        load_table_name=acq_table,
     )
 
     source_date_str >> pull_nssp_from_s3
