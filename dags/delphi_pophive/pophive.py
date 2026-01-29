@@ -281,7 +281,6 @@ def pophive_geomapping_tasks(db_conn_id: str, table_name_normalized: str, source
             @task_group(group_id=f"{signal}_tasks")
             def extract_signals():
                 make_tables = []
-                # TODO: add zero back in once acq bug is fixed
                 for fill_type in ["zero", "ave"]:
                     # for fill_type in ["ave"]:
                     to_table_name = f"{signal}_f{fill_type[0]}__hhs__{source_date_str}"
