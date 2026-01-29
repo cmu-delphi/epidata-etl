@@ -231,6 +231,7 @@ def make_acq_table(load_table_prefix, source_date_str, **context):
                           END AS signal,
                 value
             FROM {from_table};
+            CREATE INDEX ON {acquisition_table} (geo_type, signal, time_value);
         """,
         params={},
         context=context,
