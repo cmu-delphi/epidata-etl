@@ -282,7 +282,6 @@ def pophive_geomapping_tasks(db_conn_id: str, table_name_normalized: str, source
             def extract_signals():
                 make_tables = []
                 for fill_type in ["zero", "ave"]:
-                    # for fill_type in ["ave"]:
                     to_table_name = f"{signal}_f{fill_type[0]}__hhs__{source_date_str}"
                     make_geo_table_fill = GeomapOperator(
                         task_id=f"extract_hhs_{signal}_table_fill_{fill_type}",
