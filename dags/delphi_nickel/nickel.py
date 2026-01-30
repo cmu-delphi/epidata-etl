@@ -23,8 +23,8 @@ BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
 RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT")
 
 S3_KEY = "{{ ti.xcom_pull(task_ids='generate_s3_key') }}"
-# Coverage is not good enough for nation aggregation to be useful
-GEOS = ["hhs", "state", "msa", "county", "hrr"]
+# Coverage is not good enough for aggregation to regions larger than states (nation, HHS) to be useful
+GEOS = ["state", "msa", "county", "hrr"]
 CROSSWALK_VERSION = 20251017
 
 POKE_INTERVAL_MINUTES = 15
@@ -202,7 +202,8 @@ def nickel():
         cronicle_conn_id="cronicle_default",
         time_type=CONST.TIMETYPE,
         issue_date=ds_nodash_str,
-        load_table=table_name_perc_pos_std,
+        load_table=f"{CONST.PIPELINE_ID}.{table_name_perc_pos_std}",
+        val_cols={"val": "value", "se": "se"},
     )
 
     ds_nodash_str >> create_nickel_table
