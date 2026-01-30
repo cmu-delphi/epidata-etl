@@ -30,7 +30,7 @@ SELECT
     geo_value,
     fill_method,
     time_value,
-    raw_pct * 100.0 * perc_rand_factor as val,
+    raw_pct * 100.0 * perc_rand_factor as value,
     -- Use this approach to calculate percent positive and standard errors:
     -- https://cmu-delphi.github.io/delphi-epidata/api/covidcast-signals/fb-survey.html#adjusting-other-percentage-estimators
     -- To prevent observations and standard errors from being zero, we add a pseudo-observation of 1/2 with weight 1/n.

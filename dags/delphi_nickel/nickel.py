@@ -202,6 +202,7 @@ def nickel():
         cronicle_conn_id="cronicle_default",
         time_type=CONST.TIMETYPE,
         issue_date=ds_nodash_str,
+        load_table=table_name_perc_pos_std,
     )
 
     ds_nodash_str >> create_nickel_table
@@ -232,14 +233,14 @@ def nickel():
             "geo_value": "VARCHAR(255)",
             "fill_method": "VARCHAR(255)",
             "time_value": "DATE",
-            "val": "DOUBLE PRECISION",
+            "value": "DOUBLE PRECISION",
             "se": "DOUBLE PRECISION",
         },
         primary_keys=["signal", "geo_type", "geo_value", "fill_method", "time_value"],
         source_table_name=table_name_perc_pos_std,
         report_ts_nominal=ts,
         raw_file_name=filename,
-        value_columns=("val", "se"),
+        value_columns=("value", "se"),
         triggering_asset=None,
     )
 
