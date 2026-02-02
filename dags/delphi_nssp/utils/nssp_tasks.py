@@ -68,6 +68,7 @@ def _merge_geo_into_long_table(
     fill_type: str,
     load_table_prefix: str,
     source_date_str: str,
+    value_col: str,
 ) -> None:
     """Merge a geomapped table into the long table."""
     if geo_res == "state" and fill_type == "ave":
@@ -87,7 +88,7 @@ def _merge_geo_into_long_table(
     pg_hook.run_template(
         sql=f"""
             INSERT INTO {CONST.PIPELINE_ID}.{load_table_prefix}_{CONST.LONG_TABLE_NAME}_{source_date_str} (
-                signal, geo_type, geo_value, fill_method, time_value, value
+                signal, geo_type, geo_value, fill_method, time_value, {value_col}
             )
             SELECT '{signal}' as signal, '{geo_res}' as geo_type, geo_value, '{insert_fill_type}' as fill_method, time_value, val
             FROM {CONST.PIPELINE_ID}.{from_table_name};
@@ -151,6 +152,7 @@ def nssp_geomapping(
     source_date_str: str,
     load_table_prefix: str,
     crosswalk_version_id: int,
+    value_col: str,
     **context,
 ):
     """Perform all geomapping operations in a single task."""
@@ -168,7 +170,9 @@ def nssp_geomapping(
     for signal in signal_columns:
         for geo_res in CONST.EXTRACT_ONLY_GEOS:
             _extract_present_geo(pg_hook, context, source_date_str, load_table_prefix, geo_res, signal)
-            _merge_geo_into_long_table(pg_hook, context, signal, geo_res, "", load_table_prefix, source_date_str)
+            _merge_geo_into_long_table(
+                pg_hook, context, signal, geo_res, "", load_table_prefix, source_date_str, value_col
+            )
             print(f"Completed extracting already present geos for signal: {signal}, geo_res: {geo_res}, fill_type: ''")
 
     # Phase 2: Geomap non-present geos (state, hhs, hrr, msa)
@@ -209,13 +213,13 @@ def nssp_geomapping(
                 )
 
                 _merge_geo_into_long_table(
-                    pg_hook, context, signal, geo_res, fill_type, load_table_prefix, source_date_str
+                    pg_hook, context, signal, geo_res, fill_type, load_table_prefix, source_date_str, value_col
                 )
                 print(f"Completed geomapping for signal: {signal}, geo_res: {geo_res}, fill_type: {fill_type}")
 
 
 @task
-def make_acq_table(load_table_prefix, source_date_str, **context):
+def make_acq_table(load_table_prefix, source_date_str, value_col, **context):
     pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
     from_table = f"{CONST.PIPELINE_ID}.{load_table_prefix}_{CONST.LONG_TABLE_NAME}_{source_date_str}"
     acquisition_table = f"{CONST.PIPELINE_ID}.{load_table_prefix}_acq_table_{source_date_str}"
@@ -229,7 +233,7 @@ def make_acq_table(load_table_prefix, source_date_str, **context):
                               WHEN fill_method = 'ave'    THEN '_fa'
                               WHEN fill_method = 'zero'   THEN '_fz'
                           END AS signal,
-                value
+                {value_col} AS value
             FROM {from_table};
             CREATE INDEX ON {acquisition_table} (geo_type, signal, time_value);
         """,
