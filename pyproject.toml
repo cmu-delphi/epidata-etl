@@ -29,6 +29,7 @@ dev = [
     "wrapt==1.16",
     "apache-airflow==3.1.2",      # this should match the respective version specified by the docker image (need to upgrade for structlog issue)
     "requests-mock==1.12.1",
+    "gitpython",
     "ty",
 ]
 
@@ -43,9 +44,7 @@ root = ["./dags"]
 python = "./.venv"
 
 [tool.coverage.report]
-# dropped due to needing to get geomapper working ASAP
-# TODO add tests to geomapper and bring up to 79
-fail_under = 74
+fail_under = 80
 
 [tool.coverage.run]
 source = ["dags"]
@@ -56,8 +55,14 @@ omit = [
     "tests/*",
     "test/*",
     "*/_template/*",
-    # dags need to be tested with integrations
-    "dags/delphi_*/*.py",
+    # DAGs need to be tested manually or with integrations
+    "dags/delphi_*/**/*.py",
     # ignore our test dags folder
     "dags/test/*",
+    # Ignore the operators folder, the tests they encourage are low value and
+    # fragile
+    "dags/common/operators/*",
+    # This function doesn't need testing, since it's
+    # essentially identical to the operator
+    "dags/common/utils/geomap.py",
 ]

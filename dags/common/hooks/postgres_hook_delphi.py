@@ -1,18 +1,25 @@
 """Delphi Postgres Hook."""
 
+# This ensures lazy type annotations.
+from __future__ import annotations
+
 import gzip
 import tempfile
-from io import TextIOWrapper
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
-import polars as pl
 import structlog
 from airflow.providers.postgres.hooks.postgres import PostgresHook
 from airflow.utils.helpers import render_template
 from jinja2 import Template
 
 from dags.common.utils.data_loading import check_schema
+
+# These only exist for type checkers, allowing us to save memory at runtime.
+if TYPE_CHECKING:
+    from io import TextIOWrapper
+
+    import polars as pl
 
 
 class PostgresHookDelphi(PostgresHook):
@@ -91,7 +98,7 @@ class PostgresHookDelphi(PostgresHook):
         csv_reader: TextIOWrapper,
         postgres_table_name: str,
         mode: Literal["create", "append", "truncate"],
-        schema_types: dict[str, str],
+        schema_types: dict[str, str] | None,
     ) -> None:
         """Efficiently upload a CSV into a postgres database.
 
@@ -155,6 +162,8 @@ class PostgresHookDelphi(PostgresHook):
             # Check that the table name includes the schema name.
             if "." not in postgres_table_name:
                 raise ValueError("postgres_table_name must include the schema name in create mode")
+            if schema_types is None:
+                raise ValueError("schema_types must be specified to create the table.")
             # Create the table.
             column_defs = [f"{k} {v}" for k, v in schema_types.items()]
             create_table_sql = f"CREATE TABLE IF NOT EXISTS {postgres_table_name} ({', '.join(column_defs)});"
@@ -225,9 +234,10 @@ class PostgresHookDelphi(PostgresHook):
                 raise ValueError("postgres_table_name must include the schema name in create mode")
             # Create the table.
             column_defs = [f"{k} TEXT" for k in header]
-            create_table_sql = f"CREATE TABLE IF NOT EXISTS {postgres_table_name} ({', '.join(column_defs)});"
+            drop_table_sql = f"DROP TABLE IF EXISTS {postgres_table_name};"
+            create_table_sql = f"CREATE TABLE {postgres_table_name} ({', '.join(column_defs)});"
             # Make full SQL to execute.
-            sql_to_execute = f"{create_table_sql} {copy_sql}"
+            sql_to_execute = f"{drop_table_sql}\n {create_table_sql}\n {copy_sql}"
         elif mode == "truncate":
             # Truncate the table.
             truncate_sql = f"TRUNCATE TABLE {postgres_table_name};"
@@ -242,6 +252,7 @@ class PostgresHookDelphi(PostgresHook):
         cursor = conn.cursor()
         try:
             # Stream CSV bytes from buffer to postgres.
+            self.logger.info(sql_to_execute)
             cursor.copy_expert(sql_to_execute, csv_reader)
             conn.commit()
         except Exception as e:

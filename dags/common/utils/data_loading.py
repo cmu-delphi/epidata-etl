@@ -1,21 +1,26 @@
 """Functions for moving data between different storage systems."""
 
+from __future__ import annotations
+
 import csv
 import gzip
 import json
 from collections.abc import Generator
-from pathlib import Path
-from typing import Any, Iterator
-
-import polars as pl
+from typing import TYPE_CHECKING, Any, Iterator
 
 from dags.common.utils.constants import (
-    pandas_to_sql_type_dict,
-    polars_to_sql_type_dict,
-    postgres_types,
-    sql_to_pandas_type_dict,
-    sql_to_polars_type_dict,
+    get_pandas_to_sql_type_dict,
+    get_polars_to_sql_type_dict,
+    get_postgres_types,
+    get_sql_to_pandas_type_dict,
+    get_sql_to_polars_type_dict,
 )
+
+# These only exist for type checkers, allowing us to save memory at runtime.
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    import polars as pl
 
 
 def compress_json(data: list[dict[str, Any]]) -> bytes:
@@ -205,7 +210,7 @@ def drop_n(x: str) -> str:
 def sql_to_polars_schema(schema: dict[str, str]) -> pl.Schema:
     """Convert a dictionary of column names and Postgres types to a Polars Schema.
 
-    See common.utils.constants.sql_to_polars_type_dict for commentary.
+    See common.utils.constants.get_sql_to_polars_type_dict for commentary.
 
     Parameters
     ----------
@@ -216,11 +221,13 @@ def sql_to_polars_schema(schema: dict[str, str]) -> pl.Schema:
     -------
         A Polars Schema.
     """
+    import polars as pl
 
     # For varchar(n) and float(n), we need to strip off the (n), to match
     # against the postgres_types set. drop_n just grabs everything before the
     # first parenthesis.
     new_schema = {key: drop_n(value) for key, value in schema.items()}
+    sql_to_polars_type_dict = get_sql_to_polars_type_dict()
 
     return pl.Schema({col: sql_to_polars_type_dict[sql_type] for col, sql_type in new_schema.items()})
 
@@ -228,7 +235,7 @@ def sql_to_polars_schema(schema: dict[str, str]) -> pl.Schema:
 def sql_to_pandas_schema(schema: dict[str, str]) -> dict[str, str]:
     """Convert a dictionary of column names and Postgres types to a Pandas Schema.
 
-    See common.utils.constants.sql_to_pandas_type_dict for commentary.
+    See common.utils.constants.get_sql_to_pandas_type_dict for commentary.
 
     Parameters
     ----------
@@ -244,6 +251,7 @@ def sql_to_pandas_schema(schema: dict[str, str]) -> dict[str, str]:
     # against the postgres_types set. drop_n just grabs everything before the
     # first parenthesis.
     new_schema = {key: drop_n(value) for key, value in schema.items()}
+    sql_to_pandas_type_dict = get_sql_to_pandas_type_dict()
 
     return {col: sql_to_pandas_type_dict[sql_type] for col, sql_type in new_schema.items()}
 
@@ -251,17 +259,19 @@ def sql_to_pandas_schema(schema: dict[str, str]) -> dict[str, str]:
 def polars_to_sql_schema(schema: pl.Schema) -> dict[str, str]:
     """Convert a Polars Schema to a dictionary of column names and Postgres types.
 
-    See common.utils.constants.polars_to_sql_type_dict for commentary.
+    See common.utils.constants.get_polars_to_sql_type_dict for commentary.
     """
+    polars_to_sql_type_dict = get_polars_to_sql_type_dict()
 
-    return {col: polars_to_sql_type_dict[col] for col in schema.columns}
+    return {col: polars_to_sql_type_dict[dtype] for col, dtype in schema.items()}
 
 
 def pandas_to_sql_schema(schema: dict[str, str]) -> dict[str, str]:
     """Convert a dictionary of column names and Postgres types to Pandas types.
 
-    See common.utils.constants.pandas_to_sql_type_dict for commentary.
+    See common.utils.constants.get_pandas_to_sql_type_dict for commentary.
     """
+    pandas_to_sql_type_dict = get_pandas_to_sql_type_dict()
 
     return {col: pandas_to_sql_type_dict[sql_type] for col, sql_type in schema.items()}
 
@@ -286,6 +296,7 @@ def check_schema(schema: dict[str, str]) -> None:
     # against the postgres_types set. drop_n just grabs everything before the
     # first parenthesis.
     schema_types = set([drop_n(x) for x in schema.values()])
+    postgres_types = get_postgres_types()
 
     if not schema_types.issubset(postgres_types):
         raise ValueError(f"Invalid schema types: {schema_types - postgres_types}")

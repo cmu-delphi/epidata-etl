@@ -46,8 +46,7 @@ DATASET_ID = "test" # dataset identifier used for socrata / cdc sources
     start_date=datetime.strptime("2025-06-18", "%Y-%m-%d"),
     # this flag prevents automatically backfilling when first initializing / deploying the dat
     catchup=False,
-    tags=["indicator"],
-    dagrun_timeout=timedelta(minutes=120),
+    tags=[GLOBAL_CONST.TAG_REAL_INDICATOR],
     # the convention for the search path is source specific sql files which needs to be created under the base sql path
     # and the directory named as the source name / dag id
     template_searchpath=[f"{BASE_SQL_PATH}/{DAG_ID}", f"{BASE_SQL_PATH}/common"],

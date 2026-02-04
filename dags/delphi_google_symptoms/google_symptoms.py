@@ -1,31 +1,22 @@
 """Starter code for future dags."""
 
 import os
-from datetime import timedelta
 
 import pendulum
 import structlog
-from airflow.providers.google.cloud.hooks.bigquery import BigQueryHook
 from airflow.providers.standard.operators.python import BranchPythonOperator
 from airflow.providers.standard.sensors.python import PythonSensor
 from airflow.sdk import chain, dag, task
 from dotenv import load_dotenv
 
+import dags.common.utils.constants as GLOBAL_CONST
+import dags.delphi_google_symptoms.utils.constants as CONST
 from dags.common.operators.acq_operator import AcquisitionOperator
 from dags.common.operators.bigquery_to_s3_operator import BigQueryToS3Operator
 from dags.common.operators.geomap_operator import GeomapOperator
 from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.operators.sql_double_template import SQLExecuteQueryDoubleOperator
 from dags.common.utils.helper_functions import determine_pull_source, generate_s3_key
-from dags.delphi_google_symptoms.utils.constants import (
-    DB_META_SSET_COLTYPES,
-    NUM_EXPORT_DAYS,
-    PAD_DAYS,
-    SOURCE_META_SYMPTOM_COLTYPES,
-    SOURCE_TO_DB_META_NAMES,
-    SYMPTOM_COLTYPES,
-    SYMPTOM_SETS_LONG,
-)
 
 load_dotenv()
 
@@ -51,15 +42,22 @@ GEO_AGG_LEVELS = {geo: "state" if geo in ("nation", "hhs", "state") else "county
 CROSSWALK_VERSION = 20251017
 S3_PREFIX = f"{DAG_ID}/{'{{ ds_nodash }}'}"
 
+match RUNTIME_ENVIRONMENT:
+    case "production" | "staging":
+        SCHEDULE = "15 0 * * *"
+    case "development":
+        SCHEDULE = GLOBAL_CONST.DEVELOPMENT_SCHEDULE_DICT[DAG_ID]
+    case "local" | _:
+        SCHEDULE = GLOBAL_CONST.DEFAULT_LOCAL_SCHEDULE
+
 
 @dag(
     dag_id=DAG_ID,
     # TODO: Switch to "15 20 * * *" after data compare #361
-    schedule="15 0 * * *",
+    schedule=SCHEDULE,
     start_date=pendulum.datetime(2017, 8, 15, tz="America/New_York"),
     catchup=False,
-    tags=["indicator"],
-    dagrun_timeout=timedelta(minutes=180),
+    tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, GLOBAL_CONST.TAG_DEPRECATED],
     template_searchpath=[
         f"{BASE_SQL_PATH}/google_symptoms",
         f"{BASE_SQL_PATH}/common",
@@ -69,6 +67,8 @@ S3_PREFIX = f"{DAG_ID}/{'{{ ds_nodash }}'}"
 )
 def google_symptoms():
     def check_dataset_updates(table_suffix):
+        from airflow.providers.google.cloud.hooks.bigquery import BigQueryHook
+
         logger = structlog.get_logger("airflow.task")
         now = pendulum.now(tz="UTC")
         bq_hook = BigQueryHook(gcp_conn_id="gcp_conn_default", use_legacy_sql=False)
@@ -101,7 +101,7 @@ def google_symptoms():
         """
         export_end_date = pendulum.parse(ds_nodash)
 
-        start_date = export_end_date.subtract(days=NUM_EXPORT_DAYS + PAD_DAYS - 1)
+        start_date = export_end_date.subtract(days=CONST.NUM_EXPORT_DAYS + CONST.PAD_DAYS - 1)
         query_date_dict = {
             "start_date": start_date.format("YYYY-MM-DD"),
             "end_date": export_end_date.format("YYYY-MM-DD"),
@@ -147,7 +147,7 @@ def google_symptoms():
             sql="create_and_overwrite_tables.sql",
             params={
                 "table_name": f"{geo_level}" + "_{{ ds_nodash }}",
-                "columns": SOURCE_META_SYMPTOM_COLTYPES,
+                "columns": CONST.SOURCE_META_SYMPTOM_COLTYPES,
                 "source": DAG_ID,
                 "runtime_environment": RUNTIME_ENVIRONMENT,
             },
@@ -173,7 +173,7 @@ def google_symptoms():
             s3_bucket=AWS_S3_BUCKET,
             s3_key="{{ ti.xcom_pull(task_ids='generate_s3_key_for_" + geo_level + "') }}",
             params={
-                "symptom_cols": ", ".join(list(SYMPTOM_COLTYPES.keys())),
+                "symptom_cols": ", ".join(list(CONST.SYMPTOM_COLTYPES.keys())),
                 "table_suffix": table_suffix,
             },
             trigger_rule="none_failed_min_one_success",
@@ -184,7 +184,7 @@ def google_symptoms():
             s3_bucket=AWS_S3_BUCKET,
             s3_key="{{ ti.xcom_pull(task_ids='generate_s3_key_for_" + geo_level + "') }}",
             postgres_table_name=f"{DAG_ID}.{geo_level}_{'{{ ds_nodash }}'}",
-            schema_types=SOURCE_META_SYMPTOM_COLTYPES,
+            schema_types=CONST.SOURCE_META_SYMPTOM_COLTYPES,
             postgres_conn_id=PG_CONN_ID,
             aws_conn_id=AWS_CONN_ID,
             datetime_formats={"%Y-%m-%d": "date"},
@@ -198,7 +198,7 @@ def google_symptoms():
             sql="create_and_overwrite_tables.sql",
             params={
                 "table_name": f"processed_{geo_level}_{'{{ ds_nodash }}'}",
-                "columns": DB_META_SSET_COLTYPES,
+                "columns": CONST.DB_META_SSET_COLTYPES,
                 "source": DAG_ID,
                 "runtime_environment": RUNTIME_ENVIRONMENT,
             },
@@ -212,12 +212,13 @@ def google_symptoms():
             params={
                 "source_table_name": f"{geo_level}_{'{{ ds_nodash }}'}",
                 "result_table_name": f"processed_{geo_level}_{'{{ ds_nodash }}'}",
-                "columns": DB_META_SSET_COLTYPES,
+                "columns": CONST.DB_META_SSET_COLTYPES,
                 "source": DAG_ID,
-                "signal_mapping": SYMPTOM_SETS_LONG,
-                "base_column_mapping": SOURCE_TO_DB_META_NAMES,
+                "signal_mapping": CONST.SYMPTOM_SETS_LONG,
+                "base_column_mapping": CONST.SOURCE_TO_DB_META_NAMES,
             },
         )
+
         (
             create_schema
             >> get_dates
@@ -258,7 +259,7 @@ def google_symptoms():
         # source are not split. This causes a naming inconsistency and hard to
         # handle in a single loop.
 
-        for signal in SYMPTOM_SETS_LONG.keys():
+        for signal in CONST.SYMPTOM_SETS_LONG.keys():
             task_id = f"geomap_{to_code}_{signal}"
             from_table_name = f"processed_{from_code}_{'{{ ds_nodash }}'}"
             no_mapping = (from_code == "state" and to_code == "state") or (
@@ -302,7 +303,7 @@ def google_symptoms():
                     group_by_cols=["time_value"],
                     from_geo_col="geo_value",
                     crosswalk_version_id=CROSSWALK_VERSION,
-                    pool="geomap_pool",
+                    pool="postgres_pool",
                 )
 
             calculate_seven_day_avg = SQLExecuteQueryDoubleOperator(

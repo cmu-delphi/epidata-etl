@@ -1,11 +1,10 @@
 """Hospital-admissions and Doctors-visits ingestion."""
 
-from datetime import timedelta
-
 import pendulum
 from airflow.sdk import Asset, dag
 from dotenv import load_dotenv
 
+import dags.common.utils.constants as GLOBAL_CONST
 import dags.delphi_claims.utils.constants as CONST
 from dags.delphi_claims.utils.claims_task_groups import (
     get_acquisition_group,
@@ -27,8 +26,7 @@ claims_asset = Asset(CONST.ASSET)
     schedule=claims_asset,
     start_date=pendulum.datetime(2017, 8, 15, tz="America/New_York"),
     catchup=False,
-    tags=["indicator"],
-    dagrun_timeout=timedelta(minutes=180),
+    tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, "claims", GLOBAL_CONST.TAG_ASSET_CONSUMER],
     template_searchpath=CONST.SEARCHPATH,
     user_defined_macros={"zip": zip},
 )

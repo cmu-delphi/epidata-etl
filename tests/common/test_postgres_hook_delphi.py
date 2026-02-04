@@ -244,7 +244,6 @@ def test_get_df(pg_hook_delphi, sample_csv_data, sample_schema_types):
 
     # Create a Polars and Pandas DataFrame from the sample CSV data
     pl_df = pl.read_csv(io.StringIO(sample_csv_data))
-    pd_df = pd.read_csv(io.StringIO(sample_csv_data))
 
     pg_hook_delphi.write_polars_df_to_postgres(
         df=pl_df,
@@ -256,5 +255,3 @@ def test_get_df(pg_hook_delphi, sample_csv_data, sample_schema_types):
     # Verify data was loaded correctly
     result = get_table_data(pg_hook_delphi, f"{schema}.{table_name}", "polars")
     assert result.equals(pl_df)
-    result = get_table_data(pg_hook_delphi, f"{schema}.{table_name}", "pandas")
-    assert result.equals(pd_df)

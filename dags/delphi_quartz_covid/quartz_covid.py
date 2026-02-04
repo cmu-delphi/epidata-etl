@@ -1,7 +1,6 @@
 """Ingest quartz data into postgres."""
 
 import os
-from datetime import timedelta
 
 import pendulum
 import structlog
@@ -11,6 +10,7 @@ from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from airflow.sdk import dag, task
 from dotenv import load_dotenv
 
+import dags.common.utils.constants as GLOBAL_CONST
 from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.delphi_quartz_covid.utils.constants import ALL_SOURCE_COLUMNS
 
@@ -22,14 +22,25 @@ DAG_ID = "quartz_covid"
 params = {"quartz_stash_s3_bucket": os.getenv("QUARTZ_STASH_S3_BUCKET")}
 RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT")
 
+match RUNTIME_ENVIRONMENT:
+    case "production" | "staging":
+        SCHEDULE = None
+    case "development":
+        SCHEDULE = GLOBAL_CONST.DEVELOPMENT_SCHEDULE_DICT[DAG_ID]
+    case "local" | _:
+        SCHEDULE = GLOBAL_CONST.DEFAULT_LOCAL_SCHEDULE
+
 
 @dag(
     dag_id=DAG_ID,
-    schedule=None,
+    schedule=SCHEDULE,
     start_date=pendulum.DateTime(2020, 5, 26),
     catchup=False,
-    tags=["indicator"],
-    dagrun_timeout=timedelta(minutes=120),
+    tags=[
+        GLOBAL_CONST.TAG_REAL_INDICATOR,
+        GLOBAL_CONST.TAG_UNDER_CONSTRUCTION,
+        "quartz",
+    ],
     template_searchpath=[f"{BASE_SQL_PATH}/{DAG_ID}", f"{BASE_SQL_PATH}/common"],
     max_active_runs=1,
 )

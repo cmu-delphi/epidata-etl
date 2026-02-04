@@ -81,29 +81,26 @@ kill-registry:
 # Places test data in the Minio bucket. Auto runs on Astro start.
 load-minio-test-data:
     #!/usr/bin/env bash
+    # Make sure AWS_ENDPOINT_URL is set to Minio in .env/.dev.env before running this.
+    if [ -z "$AWS_ENDPOINT_URL" ]; then
+        echo "AWS_ENDPOINT_URL is not set. Please set it to Minio's endpoint URL before running this."
+        exit 1
+    fi
+
     # Quartz-specific
     current_timestamp=$(date +"%Y_%m_%d_%H_%M")
-    aws s3 cp tests/data/sample/quartz/fakequartzdata.csv s3://localdev/quartz-sars/${current_timestamp}/
-    aws s3 cp tests/data/sample/quartz/fakequartzdata.csv s3://localdev/quartz-flu/${current_timestamp}/
-    # Geomap-specific
-    for file in tests/data/full/geomap/*.parquet; do
-        aws s3 cp $file s3://localdev/geomap/
-    done
-    # Versioning NSSP-specific. Comment out the line below, depending on the
-    # format of your files.
-    for file in tests/data/full/nssp/*.csv.gz; do
-        # If the file is named like pull_data_20250117T000000.csv.gz, then
-        # extract the date for the folder, and reuse the filename. If the file
-        # name is like pull_data_20250117.csv.gz, then extract the date for the
-        # folder, but add a T150000 to the end of the filename.
-        if [[ $file == *"T"* ]]; then
-            extract_date=$(basename $file | sed -E 's/pull_data_([0-9]{8})T[0-9]{6}.*\.csv\.gz/\1/')
-            s3_file_name=$(basename $file)
-        else
-            extract_date=$(basename $file | sed -E 's/pull_data_([0-9]{8})\.csv\.gz/\1/')
-            s3_file_name="pull_data_${extract_date}T150000.csv.gz"
-        fi
-        aws s3 cp $file s3://localdev/nssp/${extract_date}/${s3_file_name}
+    aws s3 cp tests/data/sample/quartz/fakequartzdata.csv "s3://localdev/quartz-sars/${current_timestamp}/"
+    aws s3 cp tests/data/sample/quartz/fakequartzdata.csv "s3://localdev/quartz-flu/${current_timestamp}/"
+
+    # Copy all .csv.gz and .parquet files from tests/data/full/**/**, preserving directory structure
+    # e.g. tests/data/full/nssp/20241108/pull_data_20241108T090000.csv.gz -> s3://localdev/nssp/20241108/pull_data_20241108T090000.csv.gz
+    # e.g. tests/data/full/geomap/geomapper_crosswalk_20190101.parquet -> s3://localdev/geomap/geomapper_crosswalk_20190101.parquet
+    find tests/data/full -type f \( -name "*.csv.gz" -o -name "*.parquet" \) | while read -r file; do
+        # Extract the relative path after tests/data/full/
+        relative_path="${file#tests/data/full/}"
+
+        # Copy to S3 preserving the directory structure
+        aws s3 cp "$file" "s3://localdev/$relative_path"
     done
 
 # Clear existing bucket. Not always needed, but sometimes handy.
@@ -124,7 +121,7 @@ reload-minio-test-data:
 # directories Just uses to run its commands. This is a workaround:
 # https://github.com/casey/just/issues/2702
 wsl-fix:
-    sudo mount -o remount,exec /run/user/$(id -u)
+    sudo mount -o remount,exec "/run/user/$(id -u)"
 
 #
 # Testing
@@ -136,6 +133,10 @@ pytest:
 # Run pytest with Astronomer.
 astro-pytest:
     astro dev pytest --env .env/.dev.env
+
+# Run development CI/CD tests
+local-development-cicd:
+    uv run tools/deploy_development.py local-run --verbose --all
 
 #
 # Environment variables
@@ -197,7 +198,7 @@ make-dag-runs dag_id dates_file:
     # runs are classified as manual triggers in the UI, rather than backfill
     # triggers, but our pipelines are fine with that, since patching mode is
     # determined by file date rather than run type.
-    for date in $(cat {{dates_file}}); do
+    grep -v '^ *#' {{dates_file}} | while read -r date; do
         astro dev run dags trigger --logical-date "$date" $CONF {{dag_id}}
     done
 
@@ -222,10 +223,14 @@ test-versioning-scenarios:
     # Generate all scenarios.
     uv run tools/generate_test_cases.py generate -s all
     # Visualize each scenario.
-    for scenario_name in $(ls tests/data/full/versioning); do
+    for scenario_name in tests/data/full/versioning/*; do
         echo "Visualizing scenario: $scenario_name"
         scenario_path="tests/data/full/versioning/$scenario_name"
-        uv run tools/visualize_versioning.py $scenario_path $scenario_path/expected_timeline.csv $scenario_path/visualization.html
+        uv run tools/visualize_versioning.py "$scenario_path" "$scenario_path/expected_timeline.csv" "$scenario_path/visualization.html"
     done
     # Run pytest with coverage.
     uv run pytest tests/common/test_versioning_scenarios.py --cov=dags --cov-config=pyproject.toml --cov-report=term-missing -v
+
+load-nssp-full-minio:
+    #!/usr/bin/env bash
+    aws s3 cp "tools/nssp_raw_data/nssp_joined/" "s3://localdev/nssp" --recursive

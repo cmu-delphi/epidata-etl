@@ -9,7 +9,7 @@
 -- TODO: Experimental setting to improve performance.
 -- See: https://wiki.postgresql.org/wiki/Tuning_Your_PostgreSQL_Server#work_mem
 -- This setting lasts for the user session.
--- SET work_mem = '32MB';
+SET work_mem = '16MB';
 
 -- Drop the load table if it exists to prevent errors.
 DROP TABLE IF EXISTS {{ params.source }}.{{ params.to_table_name }};
@@ -19,8 +19,8 @@ CREATE TABLE {{ params.source }}.{{ params.to_table_name }} AS
 -- larger) regions  in the intersection of from/to geocodes.
 WITH crosswalk AS (
   SELECT
-      {{ params.from_code }},
-      {{ params.to_code }},
+      {{ params.from_code }} as from_code,
+      {{ params.to_code }} as to_code,
       SUM(population) AS pop
   FROM
       {{ params.crosswalk_table_name }}
@@ -34,7 +34,7 @@ WITH crosswalk AS (
 -- fromcode. Converting it to a float to get division correct
 source_geo_pop AS (
   SELECT
-      {{ params.from_code }},
+      {{ params.from_code }} as from_code,
       CAST(SUM(population) AS float) AS pop
   FROM
       {{ params.crosswalk_table_name }}
@@ -49,7 +49,7 @@ SELECT
     {% for group_col in params.group_by_cols -%}
       {{ group_col }},
     {% endfor -%}
-    crosswalk.{{ params.to_code }} AS {{ params.to_geo_col }},
+    crosswalk.to_code AS {{ params.to_geo_col }},
     -- Each tocode receives a fraction of the value from each fromcode,
     -- depending on fromcode-tocode population in the intersection and the
     -- fromcode total population.
@@ -62,12 +62,12 @@ RIGHT JOIN
     crosswalk
 ON
     -- the data's geo_value needs to match the from_code
-    data_table.{{ params.from_geo_col }} = crosswalk.{{ params.from_code }}
+    data_table.{{ params.from_geo_col }} = crosswalk.from_code
 RIGHT JOIN
     source_geo_pop
 ON
     -- we're dividing by the total population of the to_code
-    crosswalk.{{ params.from_code }} = source_geo_pop.{{ params.from_code }}
+    crosswalk.from_code = source_geo_pop.from_code
 WHERE
     -- Drop NULLs that arise in the keys (time_value, etc.).
     -- Note that this will come up if the crosswalk contains a geocode that is
@@ -81,16 +81,16 @@ GROUP BY
     {% for group_col in params.group_by_cols -%}
       {{ group_col }},
     {% endfor -%}
-    crosswalk.{{ params.to_code }}
+    crosswalk.to_code
 HAVING
     -- TODO: We probably need to get some custom per-geo-code filtering. This is
     -- a temporary solution.
-    crosswalk.{{ params.to_code }} IS NOT NULL AND
-    crosswalk.{{ params.to_code }} != '' AND
-    crosswalk.{{ params.to_code }} != ' ' AND
-    crosswalk.{{ params.to_code }} != 'NA'
+    crosswalk.to_code IS NOT NULL AND
+    crosswalk.to_code != '' AND
+    crosswalk.to_code != ' ' AND
+    crosswalk.to_code != 'NA'
 ORDER BY
-  crosswalk.{{ params.to_code }},
+  crosswalk.to_code,
   {% for group_col in params.group_by_cols -%}
     {% if not loop.last -%}
       data_table.{{ group_col }},

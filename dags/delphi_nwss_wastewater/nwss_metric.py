@@ -1,20 +1,21 @@
 """indicator pipeline for nwss_wastewater."""
 
 import os
-from datetime import datetime, timedelta
+from datetime import datetime
 
 from airflow.providers.amazon.aws.transfers.s3_to_sql import S3ToSqlOperator
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from airflow.providers.standard.operators.python import BranchPythonOperator
 from airflow.providers.standard.sensors.python import PythonSensor
 from airflow.sdk import dag
-from airflow.utils.trigger_rule import TriggerRule
+from airflow.task.trigger_rule import TriggerRule
 from dotenv import load_dotenv
 
+import dags.common.utils.constants as GLOBAL_CONST
+import dags.delphi_nwss_wastewater.utils.constants as CONST
 from dags.common.operators.socrata_s3_operator import SocrataToS3Operator
 from dags.common.utils.data_loading import read_csv_gz_to_list_iterator
 from dags.common.utils.helper_functions import check_updates_socrata, determine_pull_source
-from dags.delphi_nwss_wastewater.utils.constants import METRIC_ALL_SOCRATA_COLUMNS
 
 load_dotenv()
 
@@ -22,7 +23,6 @@ load_dotenv()
 AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
 BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
 AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET")
-RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT")
 
 # connection ids
 PG_CONN_ID = "postgres_default"
@@ -37,11 +37,14 @@ S3_KEY = f"{DATASET_PREFIX}/{'{{ ds_nodash }}'}/metric_{'{{ data_interval_start 
 
 @dag(
     dag_id=DAG_ID,
-    schedule=None,
+    schedule=CONST.SCHEDULE_DICT[DAG_ID],
     start_date=datetime(2024, 7, 11),
     catchup=False,
-    tags=["indicator"],
-    dagrun_timeout=timedelta(minutes=120),
+    tags=[
+        GLOBAL_CONST.TAG_REAL_INDICATOR,
+        GLOBAL_CONST.TAG_UNDER_CONSTRUCTION,
+        "nwss",
+    ],
     template_searchpath=[f"{BASE_SQL_PATH}/{DATASET_PREFIX}", f"{BASE_SQL_PATH}/common"],
     max_active_runs=1,
 )
@@ -60,9 +63,9 @@ def nwss_wastewater():
         sql="create_and_overwrite_tables.sql",
         params={
             "table_name": "metric",
-            "columns": METRIC_ALL_SOCRATA_COLUMNS,
+            "columns": CONST.METRIC_ALL_SOCRATA_COLUMNS,
             "source": DATASET_PREFIX,
-            "runtime_environment": RUNTIME_ENVIRONMENT,
+            "runtime_environment": CONST.RUNTIME_ENVIRONMENT,
         },
     )
 
@@ -70,6 +73,7 @@ def nwss_wastewater():
         task_id="determine_pull_method",
         python_callable=determine_pull_source,
         op_kwargs={
+            "aws_conn_id": AWS_CONN_ID,
             "source": DAG_ID,
             "bucket": os.getenv("AWS_S3_BUCKET"),
             "key_prefix": f"{DATASET_PREFIX}/metric_{'{{ ds_nodash }}'}",
@@ -92,7 +96,7 @@ def nwss_wastewater():
         s3_bucket=os.getenv("AWS_S3_BUCKET"),
         table=f"{DATASET_PREFIX}.metric_{'{{ ds_nodash }}'}",
         s3_key=S3_KEY,
-        column_list=list(METRIC_ALL_SOCRATA_COLUMNS.keys()),
+        column_list=list(CONST.METRIC_ALL_SOCRATA_COLUMNS.keys()),
         sql_conn_id=PG_CONN_ID,
         aws_conn_id=AWS_CONN_ID,
         parser=lambda filepath: read_csv_gz_to_list_iterator(filepath, skip_header=True),
