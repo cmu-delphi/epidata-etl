@@ -57,7 +57,7 @@ def nssp_github_asset():
         """
         hits github api for checking latest file update from cdc github repo
         """
-        check_if_github_updated(
+        return check_if_github_updated(
             CONST.GITHUB_CONN_ID,
             CONST.AWS_CONN_ID,
             f"repos/{CONST.OWNER}/{CONST.REPO}/commits?path={CONST.PATH}&per_page=1",

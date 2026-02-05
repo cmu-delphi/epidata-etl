@@ -55,7 +55,7 @@ def nssp_socrata_asset():
     )
     # TODO keep an eye on how much compute cost and consider deferrable operator (http sensor out of box)
     def check_if_updated():
-        check_if_socrata_updated(
+        return check_if_socrata_updated(
             CONST.AWS_CONN_ID, CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID, CONST.SOCRATA_PREFIX, CONST.SOCRATA_ID
         )
 
