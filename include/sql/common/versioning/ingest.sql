@@ -72,7 +72,7 @@ CREATE TEMPORARY TABLE current_pipeline as (
     WHERE
         dag_name = '{{ params.dag_schema }}' AND
         report_ts_actual = '{{ params.report_ts_actual }}'
-    ORDER BY report_ts_actual DESC, pipeline_run_id DESC
+    ORDER BY pipeline_run_id DESC
     LIMIT 1
 );
 
