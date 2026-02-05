@@ -43,7 +43,7 @@ from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from airflow.providers.postgres.hooks.postgres import PostgresHook
 from airflow.providers.standard.operators.latest_only import LatestOnlyOperator
-from airflow.sdk import dag, task, task_group
+from airflow.sdk import Param, dag, task, task_group
 
 from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.utils.constants import BASE_SQL_PATH
@@ -75,6 +75,13 @@ BACKDATE_CROSSWALK_VERSIONS = True
     # We want to process one crosswalk file at a time to avoid load table
     # contention and overwrites. So we use max_active_tasks=1. See:
     # https://airflow.apache.org/docs/apache-airflow/2.11.0/_api/airflow/models/dag/index.html#airflow.models.dag.DAG
+    params={
+        "clear_existing_tables": Param(
+            default=False,
+            type="boolean",
+            description="If the existing tables should be cleared before loading new data. Useful for fixing data issues without dealing with a migration.",
+        )
+    },
 )
 def geo_crosswalk_dag():
     #  TODO: Double check. This is here to make sure the DAG doesn't try to
