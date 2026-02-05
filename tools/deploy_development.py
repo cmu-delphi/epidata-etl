@@ -174,7 +174,7 @@ def classify_dags(updated_directories: set, run_all: bool, verbose):
     dags_response.raise_for_status()
     dag_list = dags_response.json()["dags"]
     updated_dags = []
-    dags_to_run_asset_backfill = []
+    dags_to_run_backfill_asset = []
     dags_to_run_standard_backfill = []
     dags_to_watch = []
     for dag in dag_list:
@@ -201,7 +201,7 @@ def classify_dags(updated_directories: set, run_all: bool, verbose):
             if GLOBAL_CONST.TAG_ASSET_GENERATOR in dag["tag_names"]:
                 if GLOBAL_CONST.TAG_BACKFILL in dag["tag_names"]:
                     # run and watch these; they use a stand-alone dag to do backfill
-                    dags_to_run_asset_backfill.append(dag["dag_id"])
+                    dags_to_run_backfill_asset.append(dag["dag_id"])
                     dags_to_watch.append(dag["dag_id"])
                 else:
                     # we're ignoring the non-backfill assets for now
@@ -216,7 +216,7 @@ def classify_dags(updated_directories: set, run_all: bool, verbose):
                 dags_to_watch.append(dag["dag_id"])
     if verbose:
         click.echo(f"dags_to_run_standard_backfill={dags_to_run_standard_backfill}")
-        click.echo(f"dags_to_run_asset_backfill={dags_to_run_asset_backfill}")
+        click.echo(f"dags_to_run_backfill_asset={dags_to_run_backfill_asset}")
         click.echo(f"dags_to_watch={dags_to_watch}")
     if GITHUB_ACTION:
         github_output = os.environ.get("GITHUB_OUTPUT")
@@ -224,10 +224,10 @@ def classify_dags(updated_directories: set, run_all: bool, verbose):
             raise ValueError("github_output not defined when `GITHUB_ACTION` is true.")
         with open(github_output, "a") as f:
             f.write(f"dags_to_run_standard_backfill={dags_to_run_standard_backfill}\n")
-            f.write(f"dags_to_run_asset_backfill={dags_to_run_asset_backfill}\n")
+            f.write(f"dags_to_run_backfill_asset={dags_to_run_backfill_asset}\n")
             f.write(f"dags_to_watch={dags_to_watch}\n")
 
-    return dags_to_run_standard_backfill, dags_to_run_asset_backfill, dags_to_watch
+    return dags_to_run_standard_backfill, dags_to_run_backfill_asset, dags_to_watch
 
 
 @cli.command()
@@ -273,10 +273,10 @@ def _start_single_backfill_run(dag_id):
 @click.argument("dag_id")
 def start_single_asset_run(dag_id: str):
     """Create a backfill asset for a single DAG."""
-    return _start_single_asset_backfill_run(dag_id)
+    return _start_single_backfill_asset_run(dag_id)
 
 
-def _start_single_asset_backfill_run(dag_id: str):
+def _start_single_backfill_asset_run(dag_id: str):
     """Create a backfill asset for the specified DAG.
 
     Internal function that creates a manual DAG run with configuration for
@@ -570,10 +570,10 @@ def _get_dag_groups(run_all: bool, verbose: bool):
     unique_directories = get_updated_directories()
     # 2. use tags to classify whether it depends/creates assets and those which
     # don't
-    dags_to_run_standard_backfill, dags_to_run_asset_backfill, dags_to_watch = classify_dags(
+    dags_to_run_standard_backfill, dags_to_run_backfill_asset, dags_to_watch = classify_dags(
         unique_directories, run_all=run_all, verbose=verbose
     )
-    return dags_to_run_standard_backfill, dags_to_run_asset_backfill, dags_to_watch
+    return dags_to_run_standard_backfill, dags_to_run_backfill_asset, dags_to_watch
 
 
 @cli.command()
@@ -604,9 +604,9 @@ def local_run(run_all: bool, verbose: bool) -> None:
     # 1. get the folders where files have changed
     # 2. use tags to classify whether it depends/creates assets and those which
     # don't
-    dags_to_run_standard_backfill, dags_to_run_asset_backfill, dags_to_watch = _get_dag_groups(run_all, verbose)
+    dags_to_run_standard_backfill, dags_to_run_backfill_asset, dags_to_watch = _get_dag_groups(run_all, verbose)
     click.echo(f"running direct backfill on {dags_to_run_standard_backfill}")
-    click.echo(f"running a backfill asset on {dags_to_run_asset_backfill}")
+    click.echo(f"running a backfill asset on {dags_to_run_backfill_asset}")
     click.echo(f"watching {dags_to_watch}")
 
     # 3. reparse to make sure the latest code is actually being used
@@ -621,9 +621,9 @@ def local_run(run_all: bool, verbose: bool) -> None:
         _start_single_backfill_run(dag_id)
 
     # 4b. pipelines with assets have a separate dag for running backfill, and we're triggering a new run of that
-    for dag_id in dags_to_run_asset_backfill:
+    for dag_id in dags_to_run_backfill_asset:
         click.echo(f"creating backfill asset on {dag_id}")
-        _start_single_asset_backfill_run(dag_id)
+        _start_single_backfill_asset_run(dag_id)
 
     # 5. wait for the dags to finish, and make sure they've all succeeded
     for dag_id in dags_to_watch:

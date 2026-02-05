@@ -56,7 +56,12 @@ def nssp_socrata_asset():
     # TODO keep an eye on how much compute cost and consider deferrable operator (http sensor out of box)
     def check_if_updated():
         return check_if_socrata_updated(
-            CONST.AWS_CONN_ID, CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID, CONST.SOCRATA_PREFIX, CONST.SOCRATA_ID
+            CONST.AWS_CONN_ID,
+            CONST.AWS_S3_BUCKET,
+            CONST.PIPELINE_ID,
+            CONST.SOCRATA_PREFIX,
+            CONST.SOCRATA_ID,
+            "*.csv.gz",
         )
 
     @task(trigger_rule="none_failed_min_one_success")

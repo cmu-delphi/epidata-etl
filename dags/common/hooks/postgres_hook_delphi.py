@@ -67,7 +67,7 @@ class PostgresHookDelphi(PostgresHook):
             Saves the data to PostgreSQL
         """
         check_schema(schema_types)
-        with tempfile.NamedTemporaryFile() as temp_file:
+        with tempfile.NamedTemporaryFile(suffix=".csv") as temp_file:
             # Write the data to a temporary CSV file to save memory.
             df.write_csv(temp_file.name)
             with open(temp_file.name, "rt", encoding="utf-8") as f:

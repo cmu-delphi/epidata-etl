@@ -13,8 +13,9 @@ from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.task_groups.versioning import make_versioning_tasks
 from dags.common.utils.helper_functions import (
     get_asset,
+    run_sql,
 )
-from dags.delphi_nssp.utils.nssp_tasks import create_long_table, make_acq_table, normalize_nssp_table, nssp_geomapping
+from dags.delphi_nssp.utils.nssp_tasks import make_acq_table, normalize_nssp_table, nssp_geomapping
 
 # TODO: Only here because staging/production already setup their versioning
 # tables with "val" column. Remove once those tables are rebuilt.
@@ -75,7 +76,7 @@ def nssp():
 
     long_table_name = get_long_table_name(load_table_prefix, source_date_str)
 
-    _create_long_table = create_long_table(
+    _create_long_table = run_sql(
         Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/common/create_and_overwrite_tables.sql"),
         params={
             "source": CONST.PIPELINE_ID,

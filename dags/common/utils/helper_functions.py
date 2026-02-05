@@ -3,6 +3,7 @@
 import re
 import time
 from dataclasses import dataclass
+from pathlib import Path
 
 import pendulum
 import structlog
@@ -176,6 +177,14 @@ def get_report_ts_actual(tz: Timezone = Timezone("UTC"), **context):  # noqa: AR
     return pendulum.now(tz=tz).to_datetime_string()
 
 
+@task
+def run_sql(sql: str | Path, params: dict, postgres_conn_id: str = "postgres_default", **context):  # pragma: no cover
+    from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
+
+    pg_hook = PostgresHookDelphi(postgres_conn_id=postgres_conn_id)
+    pg_hook.run_template(sql=sql, params=params, context=context)
+
+
 def determine_pull_source(
     aws_conn_id: str,
     source: str,
@@ -298,12 +307,17 @@ def check_if_github_updated(
 
 
 def check_if_socrata_updated(
-    aws_conn_id: str, s3_bucket: str, pipeline_id: str, socrata_prefix: str, dataset_id: str
+    aws_conn_id: str,
+    s3_bucket: str,
+    pipeline_id: str,
+    socrata_prefix: str,
+    dataset_id: str,
+    file_suffix: str = "*",
 ):  # pragma: no cover
     logger = structlog.get_logger("airflow.task")
     # Get the latest file from S3.
     latest_s3_file = get_s3_latest_file_metadata(
-        aws_conn_id, s3_bucket, pipeline_id, metadata_prefix=socrata_prefix, file_suffix=".csv.gz"
+        aws_conn_id, s3_bucket, pipeline_id, metadata_prefix=socrata_prefix, file_suffix=file_suffix
     )
     if not latest_s3_file:
         logger.info("No S3 files found in archive. Assuming API is updated.")
