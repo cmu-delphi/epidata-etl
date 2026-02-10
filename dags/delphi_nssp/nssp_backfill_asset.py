@@ -1,7 +1,6 @@
 """A DAG to queue Asset Events for NSSP files in the S3 bucket."""
 
 import logging
-import os
 import time
 from datetime import datetime
 
@@ -9,16 +8,12 @@ import pendulum
 from airflow.sdk import Asset, Metadata, Param, dag, task
 
 import dags.common.utils.constants as GLOBAL_CONST
+import dags.delphi_nssp.utils.constants as CONST
 from dags.common.utils.helper_functions import get_s3_all_files_metadata
-
-PIPELINE_ID = "nssp"
-ASSET = "nssp_raw_asset"
-AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET")
-AWS_CONN_ID = "aws_default"
 
 
 @dag(
-    dag_id="nssp_asset_backfill",
+    dag_id="nssp_backfill_asset",
     schedule=None,
     start_date=datetime(2024, 4, 17),
     catchup=False,
@@ -44,15 +39,18 @@ def nssp_backfill_dag():
         logger = logging.getLogger("nssp_backfill_dag.get_files_list")
         logger.info("Starting to get files list for backfill.")
 
-        # First we get a list of dates to backfill using a daily cron schedule
-        start_date = pendulum.parse(context["params"]["start_date"])
-        end_date = pendulum.parse(context["params"]["end_date"])
+        start_date = pendulum.from_format(context["params"]["start_date"], "YYYY-MM-DD")
+        end_date = pendulum.from_format(context["params"]["end_date"], "YYYY-MM-DD")
 
         # Get all files metadata from S3 for this pipeline
-        s3_files = get_s3_all_files_metadata(AWS_CONN_ID, AWS_S3_BUCKET, PIPELINE_ID, None, None)
+        s3_files = get_s3_all_files_metadata(CONST.AWS_CONN_ID, CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID)
 
         # Filter down to just the files within the date range
-        s3_files = [s3_file for s3_file in s3_files if start_date <= pendulum.parse(s3_file.source_date) <= end_date]
+        s3_files = [
+            s3_file
+            for s3_file in s3_files
+            if start_date <= pendulum.from_format(s3_file.source_date, "YYYYMMDD", tz="UTC") <= end_date
+        ]
 
         # If all files are requested, just return
         if context["params"]["load_all_files"]:
@@ -75,7 +73,7 @@ def nssp_backfill_dag():
     # Throttle concurrency to avoid creating too many Asset Events at once and
     # running into https://github.com/apache/airflow/issues/54659
     @task(
-        outlets=[Asset(ASSET)],
+        outlets=[Asset(CONST.ASSET_NAME)],
         map_index_template="{{ file_dict['filename'] }}",
         max_active_tis_per_dag=1,
     )
@@ -83,7 +81,7 @@ def nssp_backfill_dag():
         # Wait to mitigate downstream DAG overwhelm
         time.sleep(1)
 
-        yield Metadata(Asset(ASSET), file_dict)
+        yield Metadata(Asset(CONST.ASSET_NAME), file_dict)
 
     create_asset_events.expand(file_dict=get_files_list())
 

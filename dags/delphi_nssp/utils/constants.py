@@ -2,16 +2,37 @@
 
 import os
 
+import pendulum
+from airflow.timetables.events import EventsTimetable
+
 PIPELINE_ID = "nssp"
 SOCRATA_ID = "rdmq-nq56"
 ASSET_NAME = "nssp_raw_asset"
 
 # connection ids
-AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET")
-RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT")
+AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET", "localdev")
 PG_CONN_ID = "postgres_default"
 AWS_CONN_ID = "aws_default"
+SOCRATA_CONN_ID = "socrata_conn_id"
 GITHUB_CONN_ID = "github_api_default"
+
+# How often the sensor polls for new data
+POKE_INTERVAL_IN_MIN = 60
+# Schedule override based on environment
+RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT", "local")
+SCHEDULE_OVERRIDE = os.getenv("NSSP_SOCRATA_ASSET_SCHEDULE", None)
+match RUNTIME_ENVIRONMENT:
+    case "production" | "staging":
+        # We generally want production and staging to run either continuously or
+        # at some regular schedule.
+        SCHEDULE = SCHEDULE_OVERRIDE or "@continuous"
+    case "development" | "local" | _:
+        # In development, we want to run only on manual runs, so we set the schedule to a single date.
+        # In local, just modify this variable to get the desired schedule.
+        SCHEDULE = SCHEDULE_OVERRIDE or EventsTimetable(
+            event_dates=[pendulum.from_format("2024-09-13T12:00:00", "YYYY-MM-DDTHH:mm:ss")]
+        )
+
 
 # Github endpoint variables
 OWNER = "CDCgov"
@@ -28,6 +49,15 @@ VALID_PREFIXES = [SOCRATA_PREFIX, GITHUB_PREFIX]
 DATE_COLUMN_NAME = "week_end"
 GEOS = os.getenv("NSSP_GEOS", "nation,state,hhs,hrr,msa,county,hsa_nci").split(",")
 EXTRACT_ONLY_GEOS = ["nation", "county", "hsa_nci"]
+
+CROSSWALK_VERSION = 20251017
+
+# If "day", then the second report in a day will be treated as a patch. If
+# "week", then the second report in a week will be treated as a patch. If
+# "hour", then the second report in an hour will be treated as a patch. And so
+# on.
+DAG_REPORT_CADENCE = "day"
+LONG_TABLE_PRIMARY_KEYS = ["signal", "geo_type", "geo_value", "fill_method", "time_value"]
 
 RAW_KEY_COLUMNS = {
     DATE_COLUMN_NAME: "date",

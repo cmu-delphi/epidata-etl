@@ -12,7 +12,7 @@ from airflow.providers.standard.operators.python import BranchPythonOperator
 from airflow.providers.standard.sensors.python import PythonSensor
 from airflow.sdk import dag, task, task_group
 from airflow.task.trigger_rule import TriggerRule
-from dotenv import load_dotenv
+from airflow.timetables.events import EventsTimetable
 
 import dags.common.utils.constants as GLOBAL_CONST
 from dags.common.hooks.socrata_hook import SocrataHook
@@ -21,15 +21,8 @@ from dags.common.utils.data_loading import read_csv_gz_to_list_iterator
 from dags.common.utils.helper_functions import check_updates_socrata, determine_pull_source
 from dags.delphi_nndss.utils.constants import ALL_SOCRATA_COLUMNS
 
-load_dotenv()
-
-# Required constants, commonly used in most dags
-AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
-BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
-RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT")
-
 # connection ids
-AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET")
+AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET", "localdev")
 PG_CONN_ID = "postgres_default"
 AWS_CONN_ID = "aws_default"
 
@@ -38,15 +31,19 @@ DAG_ID = "nndss"
 DATASET = "x9gk-5huc"
 S3_KEY = f"{DAG_ID}/{'{{ ds_nodash }}'}/nndss_{'{{ data_interval_start | ts_nodash }}'}"
 CHUNK_SIZE = 500_000
-RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT")
-
+RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT", "local")
+SCHEDULE_OVERRIDE = os.getenv("NNDSS_ASSET_SCHEDULE", None)
 match RUNTIME_ENVIRONMENT:
     case "production" | "staging":
-        SCHEDULE = "0 0 * * 5"
-    case "development":
-        SCHEDULE = GLOBAL_CONST.DEVELOPMENT_SCHEDULE_DICT[DAG_ID]
-    case "local" | _:
-        SCHEDULE = GLOBAL_CONST.DEFAULT_LOCAL_SCHEDULE
+        # We generally want production and staging to run either continuously or
+        # at some regular schedule.
+        SCHEDULE = SCHEDULE_OVERRIDE or "0 0 * * 5"
+    case "development" | "local" | _:
+        # In development, we want to run only on manual runs, so we set the schedule to a single date.
+        # In local, just modify this variable to get the desired schedule.
+        SCHEDULE = SCHEDULE_OVERRIDE or EventsTimetable(
+            event_dates=[pendulum.from_format("2024-09-13T12:00:00", "YYYY-MM-DDTHH:mm:ss")]
+        )
 
 
 @dag(
@@ -58,7 +55,7 @@ match RUNTIME_ENVIRONMENT:
         GLOBAL_CONST.TAG_REAL_INDICATOR,
         GLOBAL_CONST.TAG_UNDER_CONSTRUCTION,
     ],
-    template_searchpath=[f"{BASE_SQL_PATH}/nndss", f"{BASE_SQL_PATH}/common"],
+    template_searchpath=[f"{GLOBAL_CONST.BASE_SQL_PATH}/nndss", f"{GLOBAL_CONST.BASE_SQL_PATH}/common"],
     max_active_runs=1,
 )
 def nndss():
@@ -127,7 +124,7 @@ def nndss():
         """
         prefix = f"{DAG_ID}/pull_data_{now}"
         task_logger.info("Determining S3 keys from bucket:", AWS_S3_BUCKET, "with prefix:", prefix)
-        s3_hook = S3Hook(aws_conn_id="aws_default")
+        s3_hook = S3Hook(aws_conn_id=AWS_CONN_ID)
         keys = s3_hook.list_keys(bucket_name=AWS_S3_BUCKET, prefix=prefix, delimiter="/")
 
         # TODO: validate keys (correct chunk count based on naming, etc)

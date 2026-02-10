@@ -99,12 +99,6 @@ def _merge_geo_into_long_table(
 
 
 @task
-def create_long_table(sql: str | Path, params: dict, **context):
-    pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
-    pg_hook.run_template(sql=sql, params=params, context=context)
-
-
-@task
 def normalize_nssp_table(source_date_str, load_table_prefix, table_name_normalized, **context):
     """Create a normalized table from the raw one. Note that this WILL always destroy the later table."""
     pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)

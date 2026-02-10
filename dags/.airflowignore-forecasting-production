@@ -9,7 +9,6 @@
 # !dag_to_deploy2/* # whitelist
 
 delphi_google_symptoms/*
-delphi_nhsn/*
 delphi_nndss/*
 delphi_nwss_wastewater/*
 delphi_pipeline_init/*

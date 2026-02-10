@@ -13,7 +13,7 @@ PATH = "data/epic/standard/weekly.csv.gz"
 
 # connection ids
 GITHUB_CONN_ID = "github_api_default"
-AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET")
+AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET", "localdev")
 PG_CONN_ID = "postgres_default"
 AWS_CONN_ID = "aws_default"
 

@@ -11,7 +11,7 @@ from dags.common.operators.delphi_s3_transfer_operator import DelphiS3TransferOp
 
 
 class SocrataToS3Operator(DelphiS3TransferOperator):
-    template_fields: Collection[str] = ("s3_key",)
+    template_fields: Collection[str] = ("s3_key", "dataset_id")
 
     def __init__(
         self,

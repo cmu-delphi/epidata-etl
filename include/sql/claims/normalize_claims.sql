@@ -28,9 +28,10 @@ WHERE
     {{ params.geo_level_col }} IS NOT NULL AND
     -- the first has garbage data and we should exclude it
     EXTRACT(DAY FROM servicedate) != 1
-GROUP BY 
--- actual group keys to sum over; 
+GROUP BY
+-- actual group keys to sum over;
     servicedate, {{ params.geo_level_col }};
 
+-- TODO filter to only the last 6 months of data
 
 -- TODO add a way to handle nulls in different columns

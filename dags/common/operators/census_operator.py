@@ -1,6 +1,5 @@
 """operator for pulling census data and stashing into s3"""
 
-import os
 from typing import Collection
 
 import structlog
@@ -20,7 +19,7 @@ class CensusOperator(BaseOperator):
         dataset_ids,
         geo_level,
         year,
-        s3_bucket: str | None = None,
+        s3_bucket: str,
         geo_limit="*",
         *args,
         **kwargs,
@@ -33,11 +32,7 @@ class CensusOperator(BaseOperator):
         self.geo_level = geo_level
         self.geo_limit = geo_limit
         self.year = year
-        self.s3_bucket = s3_bucket or os.getenv("AWS_S3_BUCKET")
-        if not self.s3_bucket:
-            raise ValueError(
-                "s3_bucket is not set and AWS_S3_BUCKET environment variable is not set. Please set one or the other."
-            )
+        self.s3_bucket = s3_bucket
         self.logger = structlog.get_logger("census_operator")
 
     def execute(self, context):  # Airflow requires `context` # noqa: ARG002

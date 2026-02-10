@@ -61,6 +61,9 @@ CREATE INDEX IF NOT EXISTS {{ params.sub_source }}_indexed_report_ts_nominal_end
     {% endfor -%}
     report_ts_nominal_end
 );
+-- This index drastically speeds up `DELETE FROM versioning.pipeline_runs WHERE pipeline_run_id = ?` operations.
+CREATE INDEX IF NOT EXISTS {{ params.sub_source }}_pipeline_run_id ON {{ params.dag_schema }}_versioned.{{ params.sub_source }} (pipeline_run_id);
+
 
 CREATE TABLE IF NOT EXISTS {{ params.dag_schema }}_versioned.{{ params.sub_source }}_audit (
     report_ts_nominal_start TIMESTAMP NULL,
@@ -98,6 +101,8 @@ CREATE INDEX IF NOT EXISTS {{ params.sub_source}}_audit_indexed_keys ON {{ param
     pipeline_run_id,
     command
 );
+-- This index drastically speeds up `DELETE FROM versioning.pipeline_runs WHERE pipeline_run_id = ?` operations.
+CREATE INDEX IF NOT EXISTS {{ params.sub_source}}_audit_pipeline_run_id ON {{ params.dag_schema }}_versioned.{{ params.sub_source}}_audit (pipeline_run_id);
 
 CREATE MATERIALIZED VIEW IF NOT EXISTS {{ params.dag_schema }}_versioned.{{ params.sub_source }}_latest AS
 SELECT
