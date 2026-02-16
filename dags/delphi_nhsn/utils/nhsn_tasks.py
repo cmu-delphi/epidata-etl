@@ -63,13 +63,13 @@ def nhsn_geomapping(load_table_prefix: str, source_date_str: str, signals: list[
 def extract_present(source_date_str, load_table_prefix, geo_res: Literal["state", "nation", "hhs"], signal, **context):
     if geo_res == "nation":
         filter_conditions = "geo_value in ('us','usa')"
-        geo_value_col = "'us'"
+        geo_value_col = "'us'"  # Relabel to 'us' for consistency.
     elif geo_res == "state":
         filter_conditions = "geo_value not in ('us','usa') AND geo_value NOT LIKE '%region%'"
         geo_value_col = "geo_value"
     elif geo_res == "hhs":
         filter_conditions = "geo_value not in ('us','usa') AND geo_value LIKE '%region%'"
-        geo_value_col = "geo_value"
+        geo_value_col = "REPLACE(geo_value, 'region ', '')"  # Relabel to just the region code.
     else:
         raise ValueError(f"non-supported geo_res {geo_res}")
     table_name = f"{signal}__{geo_res}__{source_date_str}"
