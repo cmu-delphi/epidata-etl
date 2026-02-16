@@ -19,7 +19,7 @@ from scp import SCPClient
 DEBUG = True
 nonce_len = 7
 
-RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT")
+RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT", "local")
 
 
 class AcquisitionOperator(BaseOperator):

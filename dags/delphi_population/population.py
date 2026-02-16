@@ -7,21 +7,15 @@ from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from airflow.providers.standard.operators.empty import EmptyOperator
 from airflow.providers.standard.operators.python import BranchPythonOperator
 from airflow.sdk import dag, task_group
-from dotenv import load_dotenv
 
+import dags.common.utils.constants as GLOBAL_CONST
 import dags.delphi_population.utils.constants as CONST
 from dags.common.operators.census_operator import CensusOperator
 from dags.common.utils.helper_functions import determine_pull_source
 from dags.delphi_population.utils.population_tasks import join_years_upload_postgres
 
-load_dotenv()
-
-# Required constants, commonly used in most dags
-AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
-BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
-
 # connection ids
-AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET")
+AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET", "localdev")
 PG_CONN_ID = "postgres_default"
 AWS_CONN_ID = "aws_default"
 CENSUS_CONN_ID = "census_default"
@@ -41,7 +35,7 @@ MISSING = [("population", "zip", 2010), ("population", "zip", 2009)]
     start_date=pendulum.DateTime(2020, 2, 1),
     catchup=False,
     tags=["rate_conversion_data"],
-    template_searchpath=[f"{BASE_SQL_PATH}/population", f"{BASE_SQL_PATH}/common"],
+    template_searchpath=[f"{GLOBAL_CONST.BASE_SQL_PATH}/population", f"{GLOBAL_CONST.BASE_SQL_PATH}/common"],
     max_active_runs=1,
 )
 def population():
@@ -87,6 +81,7 @@ def population():
                         pull_data_from_api = CensusOperator(
                             task_id=f"pull_from_census_api",
                             aws_conn_id=AWS_CONN_ID,
+                            s3_bucket=AWS_S3_BUCKET,
                             s3_key=f"{DAG_ID}/pull_data_{task_str}_{'{{ ds_nodash }}'}.csv.gz",
                             dataset_ids=dataset_dict,
                             census_conn_id=CENSUS_CONN_ID,

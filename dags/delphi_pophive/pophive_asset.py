@@ -5,38 +5,37 @@ import re
 from datetime import datetime
 
 import pendulum
-import structlog
 from airflow.exceptions import AirflowFailException
-from airflow.providers.http.hooks.http import HttpHook
 from airflow.sdk import Asset, Label, Metadata, dag, task
-from dotenv import load_dotenv
+from airflow.timetables.events import EventsTimetable
 
 import dags.common.utils.constants as GLOBAL_CONST
 import dags.delphi_pophive.utils.constants as CONST
 from dags.common.operators.http_to_s3_operator import HttpToS3Operator
-from dags.common.utils.helper_functions import S3FileMetadata, get_s3_latest_file_metadata
-
-load_dotenv()
-
-# connection ids
-RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT")
+from dags.common.utils.helper_functions import S3FileMetadata, check_if_github_updated, get_s3_latest_file_metadata
 
 # If True, will pull from API.
 FORCE_DOWNLOAD_NEW = False
+POKE_INTERVAL_IN_MIN = 10
 
-POKE_INTERVAL_IN_MIN = 60  # todo refactor acquisition to just take the long table
-# TODO:
-# - handle chunking (possibly just implement it)
-
+RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT", "local")
+SCHEDULE_OVERRIDE = os.getenv("POPHIVE_ASSET_SCHEDULE", None)
 match RUNTIME_ENVIRONMENT:
     case "production" | "staging":
-        SCHEDULE = "@continuous"
+        # We generally want production and staging to run either continuously or
+        # at some regular schedule.
+        SCHEDULE = SCHEDULE_OVERRIDE or "@continuous"
         OWNER = "PopHIVE"
     case "development":
-        SCHEDULE = GLOBAL_CONST.DEVELOPMENT_SCHEDULE_DICT[CONST.PIPELINE_ID]
+        # Development, we want to run only on manual runs, so we set the schedule to a single date
+        SCHEDULE = SCHEDULE_OVERRIDE or EventsTimetable(
+            event_dates=[pendulum.from_format("2024-09-13T12:00:00", "YYYY-MM-DDTHH:mm:ss")]
+        )
         OWNER = "PopHIVE"
     case "local" | _:
-        SCHEDULE = GLOBAL_CONST.DEFAULT_LOCAL_SCHEDULE
+        # In local, just modify this variable to get the desired schedule.
+        SCHEDULE = "@continuous"
+        # In local, we want to change the github repo
         OWNER = "cmu-delphi"
 
 
@@ -53,9 +52,7 @@ def pophive_asset():
     @task.branch
     def branch_on_run_type(**context):
         if re.search("manual", context["run_id"]):
-            latest_file = get_s3_latest_file_metadata(
-                CONST.AWS_CONN_ID, CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID, None, None
-            )
+            latest_file = get_s3_latest_file_metadata(CONST.AWS_CONN_ID, CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID)
             if FORCE_DOWNLOAD_NEW or not latest_file:
                 # If manual and there's no data file in S3, pull from API.
                 return "generate_new_raw_filename"
@@ -65,7 +62,7 @@ def pophive_asset():
 
         # If scheduled, generate possible filename and use the sensor to wait for updates.
         elif re.search("scheduled", context["run_id"]):
-            return "check_if_github_updated"
+            return "check_if_updated"
         # when
         elif re.search("backfill", context["run_id"]):
             raise AirflowFailException("Backfill should be run with pophive_backfill_assets")
@@ -75,35 +72,18 @@ def pophive_asset():
         timeout=24 * 60 * 60,
         mode="reschedule",
     )
-    def check_if_github_updated():
+    def check_if_updated():
         """
         hits github api for checking latest file update from cdc github repo
         """
-        logger = structlog.get_logger("airflow.task")
-
-        # Get the metadata update time from Github.
-        http_hook = HttpHook(http_conn_id=CONST.GITHUB_CONN_ID, method="GET")
-        endpoint = f"repos/{OWNER}/{CONST.REPO}/commits?path={CONST.PATH}&per_page=1"
-        response = http_hook.run(endpoint)
-        if response.status_code != 200:
-            return False
-
-        # Get the latest file from S3.
-        latest_s3_file = get_s3_latest_file_metadata(
-            CONST.AWS_CONN_ID, CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID, None, None
+        return check_if_github_updated(
+            CONST.GITHUB_CONN_ID,
+            CONST.AWS_CONN_ID,
+            f"repos/{OWNER}/{CONST.REPO}/commits?path={CONST.PATH}&per_page=1",
+            CONST.AWS_S3_BUCKET,
+            CONST.PIPELINE_ID,
+            CONST.GITHUB_PREFIX,
         )
-        if not latest_s3_file:
-            logger.info("No S3 files found in archive. Assuming API is updated.")
-            return True
-        logger.info("Latest S3 file timestamp: ", ts=latest_s3_file.delphi_ts)
-
-        # Compare timestamps
-        data = response.json()[0]
-        commiter_update_str = data["commit"]["author"]["date"]
-        github_update_ts = pendulum.parse(commiter_update_str)
-
-        logger.info("Latest GitHub update timestamp: ", ts=github_update_ts)
-        return github_update_ts > latest_s3_file.delphi_ts
 
     @task(trigger_rule="none_failed_min_one_success")
     def generate_new_raw_filename():
@@ -138,9 +118,7 @@ def pophive_asset():
                 s3file.__dict__,
             )
         else:
-            latest_file = get_s3_latest_file_metadata(
-                CONST.AWS_CONN_ID, CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID, None, None
-            )
+            latest_file = get_s3_latest_file_metadata(CONST.AWS_CONN_ID, CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID)
             if not latest_file:
                 raise ValueError(f"Unexpected run_id: {context['run_id']}")
 
@@ -150,7 +128,7 @@ def pophive_asset():
             )
 
     run_type = branch_on_run_type()
-    is_source_updated = check_if_github_updated()
+    is_source_updated = check_if_updated()
     asset_metadata = add_asset_metadata(new_raw_filename)
 
     # Scheduled run, try to pull from API and load to S3.

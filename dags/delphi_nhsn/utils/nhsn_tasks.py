@@ -1,0 +1,108 @@
+"various sub-tasks for nhsn"
+
+from pathlib import Path
+from typing import Literal
+
+import dags.delphi_nhsn.utils.constants as CONST
+from airflow.sdk import task
+from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
+
+
+def _get_table_columns(table_name: str, table_schema: str) -> list[str]:
+    """Get the list of column names for a given table.
+
+    Useful when raw files have inconsistent columns.
+    """
+    pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
+    column_tuples = pg_hook.get_records(f"""
+    SELECT column_name FROM information_schema.columns
+    WHERE table_name = '{table_name}' AND
+          table_schema = '{table_schema}'
+    """)
+    return [column[0] for column in column_tuples]
+
+
+@task
+def normalize_nhsn_table(source_date_str, load_table_prefix, table_name_normalized, **context) -> list[str]:
+    """Convert from load table to normalized signal table in the database."""
+    from_table_name = f"{load_table_prefix}_{source_date_str}"
+    present_columns = _get_table_columns(from_table_name, CONST.PIPELINE_ID)
+
+    reduced_schema_map = [item for item in CONST.SCHEMA_MAP if item[0] in present_columns]
+    pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
+    pg_hook.run_template(
+        sql=Path("include/sql/nhsn/normalize_nhsn_table.sql"),
+        params={
+            "source": CONST.PIPELINE_ID,
+            "from_table_name": from_table_name,
+            "to_table_name": table_name_normalized,
+            "schema_map": reduced_schema_map,
+        },
+        context=context,
+    )
+    exclude_cols = ["time_value", "geo_value"]
+    return [new_name for _, _, new_name in reduced_schema_map if new_name not in exclude_cols]
+
+
+@task(pool="postgres_pool")
+def nhsn_geomapping(load_table_prefix: str, source_date_str: str, signals: list[str], geos, **context):
+    """Extract geographies already present and map to those which aren't. This is based off of the nhsn version of this, but significantly simplified, as there are fewer geographies possible. The extraction conditions make this difficult to generalize."""
+    for geo_res in geos:
+        for signal in signals:
+            print(f"{geo_res}  {signal}")
+            extract_present(source_date_str, load_table_prefix, geo_res, signal, **context)
+            merge_nhsn_into_long_table(
+                signal,
+                geo_res,
+                load_table_prefix,
+                source_date_str,
+                **context,
+            )
+
+
+def extract_present(source_date_str, load_table_prefix, geo_res: Literal["state", "nation", "hhs"], signal, **context):
+    if geo_res == "nation":
+        filter_conditions = "geo_value in ('us','usa')"
+        geo_value_col = "'us'"  # Relabel to 'us' for consistency.
+    elif geo_res == "state":
+        filter_conditions = "geo_value not in ('us','usa') AND geo_value NOT LIKE '%region%'"
+        geo_value_col = "geo_value"
+    elif geo_res == "hhs":
+        filter_conditions = "geo_value not in ('us','usa') AND geo_value LIKE '%region%'"
+        geo_value_col = "REPLACE(geo_value, 'region ', '')"  # Relabel to just the region code.
+    else:
+        raise ValueError(f"non-supported geo_res {geo_res}")
+    table_name = f"{signal}__{geo_res}__{source_date_str}"
+    pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
+    pg_hook.run_template(
+        sql=f"""
+            DROP TABLE IF EXISTS {CONST.PIPELINE_ID}.{table_name};
+            CREATE TABLE {CONST.PIPELINE_ID}.{table_name} AS
+            SELECT time_value, {geo_value_col} as geo_value, MIN({signal}) as val
+            FROM {CONST.PIPELINE_ID}.{load_table_prefix}_normalized_{source_date_str} data_table
+            WHERE {filter_conditions}
+            GROUP BY time_value, geo_value
+            ORDER BY geo_value, time_value DESC;
+        """,
+        params={},
+        context=context,
+    )
+    return table_name
+
+
+def merge_nhsn_into_long_table(signal, geo_res, load_table_prefix, source_date_str, **context):
+    insert_fill_type = "source"
+    short_fill = ""
+    from_table_name = f"{signal}{short_fill}__{geo_res}__{source_date_str}"
+    pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
+    pg_hook.run_template(
+        sql=f"""
+            INSERT INTO {CONST.PIPELINE_ID}.{load_table_prefix}_{CONST.LONG_TABLE_NAME}_{source_date_str} (
+                signal, geo_type, geo_value, fill_method, time_value, value
+            )
+            SELECT '{signal}' as signal, '{geo_res}' as geo_type, geo_value, '{insert_fill_type}' as fill_method, time_value, val
+            FROM {CONST.PIPELINE_ID}.{from_table_name};
+        """,
+        params={},
+        context=context,
+    )

@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
+import os
 from typing import TYPE_CHECKING
 
-import pendulum
 from airflow.sdk import Param
-from airflow.timetables.events import EventsTimetable
 
 # These only exist for type checkers, allowing us to save memory at runtime.
 if TYPE_CHECKING:
@@ -37,6 +35,11 @@ VERSIONING_DAG_RUN_PARAMS = {
         default=False,
         type="boolean",
         description="Useful for debugging insertion operations. For each operation that happens on the table, this adds a brief comment on what operations have occured.",
+    ),
+    "force_download_new": Param(
+        default=False,
+        type="boolean",
+        description="If true, forces re-download of source data, even if that data is already in the S3 bucket. Useful for manual dev runs.",
     ),
 }
 
@@ -244,18 +247,6 @@ VERBOSE_TIMESTAMP_FORMAT = "YYYY-MM-DDTHH:mm:ss"
 VERBOSE_TIMESTAMP_DATETIME_FORMAT = "%Y-%m-%dT%H:%M:%S"
 TIMESTAMP_REGEX = r"\d{4}\d{2}\d{2}T\d{2}\d{2}\d{2}"
 
-# General development test date; this is a single date to avoid a bunch of spurious runs
-# if there is a pipeline that needs a different time, identify it using the pipeline_id
-DEVELOPMENT_BACKFILL_DATE_DICT = defaultdict(lambda: "2024-09-13T12:00:00")
-
-DEVELOPMENT_SCHEDULE_DICT = defaultdict(
-    lambda: EventsTimetable(
-        event_dates=[pendulum.from_format(DEVELOPMENT_BACKFILL_DATE_DICT["default"], VERBOSE_TIMESTAMP_FORMAT)]
-    )
-)
-for key, item in DEVELOPMENT_BACKFILL_DATE_DICT.items():
-    DEVELOPMENT_SCHEDULE_DICT[key] = EventsTimetable(
-        event_dates=[pendulum.from_format(DEVELOPMENT_BACKFILL_DATE_DICT["default"], VERBOSE_TIMESTAMP_FORMAT)]
-    )
-# if you want to replicate the development CI/CD behavior, set this to DEFAULT_DEVELOPMENT_SCHEDULE
-DEFAULT_LOCAL_SCHEDULE = DEVELOPMENT_SCHEDULE_DICT["default"]
+# Required constants, commonly used in most dags
+AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
+BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"

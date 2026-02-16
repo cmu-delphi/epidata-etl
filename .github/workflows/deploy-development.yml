@@ -73,6 +73,9 @@ jobs:
   get-dags-run-and-watch:
     runs-on: ubuntu-latest
     needs: deploy
+    env:
+      # Needed for DAGS to import correctly
+      AIRFLOW_HOME: ${{ github.workspace }}
     outputs:
       dags_to_run_standard_backfill: ${{ steps.determine_dag_ids.outputs.dags_to_run_standard_backfill }}
       dags_to_run_asset_backfill: ${{ steps.determine_dag_ids.outputs.dags_to_run_asset_backfill }}
@@ -113,6 +116,9 @@ jobs:
   parse-and-wait:
     runs-on: ubuntu-latest
     needs: [set-start-timestamp, get-dags-run-and-watch]
+    env:
+      # Needed for DAGS to import correctly
+      AIRFLOW_HOME: ${{ github.workspace }}
     if: ${{ needs.get-dags-run-and-watch.outputs.dags_to_watch != '[]' }}
     strategy:
       fail-fast: true
@@ -149,6 +155,9 @@ jobs:
   run-standard-backfill-dags:
     runs-on: ubuntu-latest
     needs: [parse-and-wait, get-dags-run-and-watch]
+    env:
+      # Needed for DAGS to import correctly
+      AIRFLOW_HOME: ${{ github.workspace }}
     if: ${{ needs.get-dags-run-and-watch.outputs.dags_to_run_standard_backfill != '[]' }}
     strategy:
       fail-fast: false
@@ -185,6 +194,9 @@ jobs:
   run-asset-backfill-dags:
     runs-on: ubuntu-latest
     needs: [parse-and-wait, get-dags-run-and-watch]
+    env:
+      # Needed for DAGS to import correctly
+      AIRFLOW_HOME: ${{ github.workspace }}
     if: ${{ needs.get-dags-run-and-watch.outputs.dags_to_run_asset_backfill != '[]' }}
     strategy:
       fail-fast: false
@@ -221,6 +233,9 @@ jobs:
   watch-all-dags:
     runs-on: ubuntu-latest
     needs: [set-start-timestamp, get-dags-run-and-watch, run-asset-backfill-dags, run-standard-backfill-dags]
+    env:
+      # Needed for DAGS to import correctly
+      AIRFLOW_HOME: ${{ github.workspace }}
     if: |
       always() &&
       needs.get-dags-run-and-watch.outputs.dags_to_watch != '[]' &&

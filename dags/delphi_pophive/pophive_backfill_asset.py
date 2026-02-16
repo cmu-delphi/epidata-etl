@@ -13,7 +13,7 @@ from dags.common.utils.helper_functions import get_s3_all_files_metadata
 
 PIPELINE_ID = "pophive"
 ASSET = "pophive_raw_asset"
-AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET")
+AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET", "localdev")
 AWS_CONN_ID = "aws_default"
 
 
@@ -45,14 +45,18 @@ def pophive_backfill_dag():
         logger.info("Starting to get files list for backfill.")
 
         # First we get a list of dates to backfill using a daily cron schedule
-        start_date = pendulum.parse(context["params"]["start_date"])
-        end_date = pendulum.parse(context["params"]["end_date"])
+        start_date = pendulum.from_format(context["params"]["start_date"], "YYYY-MM-DD")
+        end_date = pendulum.from_format(context["params"]["end_date"], "YYYY-MM-DD")
 
         # Get all files metadata from S3 for this pipeline
-        s3_files = get_s3_all_files_metadata(AWS_CONN_ID, AWS_S3_BUCKET, PIPELINE_ID, None, None)
+        s3_files = get_s3_all_files_metadata(AWS_CONN_ID, AWS_S3_BUCKET, PIPELINE_ID)
 
         # Filter down to just the files within the date range
-        s3_files = [s3_file for s3_file in s3_files if start_date <= pendulum.parse(s3_file.source_date) <= end_date]
+        s3_files = [
+            s3_file
+            for s3_file in s3_files
+            if start_date <= pendulum.from_format(s3_file.source_date, "YYYYMMDD", tz="UTC") <= end_date
+        ]
 
         # If all files are requested, just return
         if context["params"]["load_all_files"]:

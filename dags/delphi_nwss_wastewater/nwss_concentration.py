@@ -9,7 +9,6 @@ from airflow.providers.standard.operators.python import BranchPythonOperator
 from airflow.providers.standard.sensors.python import PythonSensor
 from airflow.sdk import dag
 from airflow.task.trigger_rule import TriggerRule
-from dotenv import load_dotenv
 
 import dags.common.utils.constants as GLOBAL_CONST
 import dags.delphi_nwss_wastewater.utils.constants as CONST
@@ -17,12 +16,8 @@ from dags.common.operators.socrata_s3_operator import SocrataToS3Operator
 from dags.common.utils.data_loading import read_csv_gz_to_list_iterator
 from dags.common.utils.helper_functions import check_updates_socrata, determine_pull_source
 
-load_dotenv()
-
 # Required constants, commonly used in most dags
-AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
-BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
-AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET")
+AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET", "localdev")
 
 # connection ids
 PG_CONN_ID = "postgres_default"
@@ -37,7 +32,7 @@ S3_KEY = f"{DATASET_PREFIX}/{'{{ ds_nodash }}'}/concentration_{'{{ data_interval
 
 @dag(
     dag_id=DAG_ID,
-    schedule=CONST.SCHEDULE_DICT[DAG_ID],
+    schedule=CONST.SCHEDULE,
     start_date=datetime(2024, 7, 11),
     catchup=False,
     tags=[
@@ -45,7 +40,7 @@ S3_KEY = f"{DATASET_PREFIX}/{'{{ ds_nodash }}'}/concentration_{'{{ data_interval
         GLOBAL_CONST.TAG_UNDER_CONSTRUCTION,
         "nwss",
     ],
-    template_searchpath=[f"{BASE_SQL_PATH}/{DATASET_PREFIX}", f"{BASE_SQL_PATH}/common"],
+    template_searchpath=[f"{GLOBAL_CONST.BASE_SQL_PATH}/{DATASET_PREFIX}", f"{GLOBAL_CONST.BASE_SQL_PATH}/common"],
     max_active_runs=1,
 )
 def nwss_wastewater():
@@ -74,7 +69,7 @@ def nwss_wastewater():
         python_callable=determine_pull_source,
         op_kwargs={
             "aws_conn_id": AWS_CONN_ID,
-            "bucket": os.getenv("AWS_S3_BUCKET"),
+            "bucket": os.getenv("AWS_S3_BUCKET", "localdev"),
             "source": DAG_ID,
             "key_prefix": f"{DATASET_PREFIX}/concentration_{'{{ ds_nodash }}'}",
             "pull_old_task_id": "pull_from_file",
@@ -86,14 +81,14 @@ def nwss_wastewater():
         task_id="pull_from_api",
         dataset_id=DATASET,
         s3_key=S3_KEY,
-        s3_bucket=os.getenv("AWS_S3_BUCKET"),
+        s3_bucket=os.getenv("AWS_S3_BUCKET", "localdev"),
         aws_conn_id=AWS_CONN_ID,
         trigger_rule=TriggerRule.NONE_FAILED_MIN_ONE_SUCCESS,
     )
 
     pull_from_file = S3ToSqlOperator(
         task_id="pull_from_file",
-        s3_bucket=os.getenv("AWS_S3_BUCKET"),
+        s3_bucket=os.getenv("AWS_S3_BUCKET", "localdev"),
         table=f"{DATASET_PREFIX}.concentration_{'{{ ds_nodash }}'}",
         s3_key=S3_KEY,
         column_list=list(CONST.CONCENTRATION_ALL_SOCRATA_COLUMNS.keys()),

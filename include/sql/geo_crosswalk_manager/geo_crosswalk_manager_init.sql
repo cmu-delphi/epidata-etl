@@ -1,5 +1,7 @@
 -- During testing you will want this, if you change schema of the tables below.
--- DROP SCHEMA IF EXISTS {{ params.schema_name }} CASCADE;
+{% if params.clear_existing_tables %}
+DROP SCHEMA IF EXISTS {{ params.schema_name }} CASCADE;
+{% endif %}
 -- Schema
 CREATE SCHEMA IF NOT EXISTS {{ params.schema_name }};
 -- Versioned table

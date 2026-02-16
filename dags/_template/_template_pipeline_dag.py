@@ -16,19 +16,16 @@ from airflow.providers.amazon.aws.transfers.s3_to_sql import S3ToSqlOperator
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from airflow.providers.standard.sensors.python import PythonSensor
 from airflow.sdk import dag
-from dotenv import load_dotenv
 
 from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.utils.data_loading import read_csv_gz_to_list_iterator
 from dags.common.utils.helper_functions import determine_pull_source
 
-load_dotenv()
-
 # Required constants, commonly used in most dags
 AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
 BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
-AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET")
-RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT")
+AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET", "localdev")
+RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT", "local")
 
 # connection ids
 PG_CONN_ID = "postgres_default"

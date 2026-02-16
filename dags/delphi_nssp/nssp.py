@@ -1,12 +1,10 @@
 """indicator pipeline for nssp"""
 
-import os
 from datetime import datetime
 from pathlib import Path
 
 from airflow.exceptions import AirflowFailException
 from airflow.sdk import Asset, dag, task
-from dotenv import load_dotenv
 
 import dags.common.utils.constants as GLOBAL_CONST
 import dags.delphi_nssp.utils.constants as CONST
@@ -15,23 +13,10 @@ from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.task_groups.versioning import make_versioning_tasks
 from dags.common.utils.helper_functions import (
     get_asset,
+    run_sql,
 )
-from dags.delphi_nssp.utils.nssp_tasks import create_long_table, make_acq_table, normalize_nssp_table, nssp_geomapping
+from dags.delphi_nssp.utils.nssp_tasks import make_acq_table, normalize_nssp_table, nssp_geomapping
 
-load_dotenv()
-
-# Required constants, commonly used in most dags
-AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
-BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
-
-CROSSWALK_VERSION = 20251017
-
-# If "day", then the second report in a day will be treated as a patch. If
-# "week", then the second report in a week will be treated as a patch. If
-# "hour", then the second report in an hour will be treated as a patch. And so
-# on.
-DAG_REPORT_CADENCE = "day"
-LONG_TABLE_PRIMARY_KEYS = ["signal", "geo_type", "geo_value", "fill_method", "time_value"]
 # TODO: Only here because staging/production already setup their versioning
 # tables with "val" column. Remove once those tables are rebuilt.
 VERSIONING_VALUE_NAME = "val" if CONST.RUNTIME_ENVIRONMENT in ["production", "staging"] else "value"
@@ -45,10 +30,10 @@ VERSIONING_VALUE_NAME = "val" if CONST.RUNTIME_ENVIRONMENT in ["production", "st
     catchup=False,
     tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, "nssp", GLOBAL_CONST.TAG_ASSET_CONSUMER],
     template_searchpath=[
-        f"{BASE_SQL_PATH}/nssp",
-        f"{BASE_SQL_PATH}/common",
-        f"{BASE_SQL_PATH}/common/versioning",
-        f"{BASE_SQL_PATH}/common/geomap",
+        f"{GLOBAL_CONST.BASE_SQL_PATH}/nssp",
+        f"{GLOBAL_CONST.BASE_SQL_PATH}/common",
+        f"{GLOBAL_CONST.BASE_SQL_PATH}/common/versioning",
+        f"{GLOBAL_CONST.BASE_SQL_PATH}/common/geomap",
     ],
     params={**GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS},
     max_active_runs=1000,
@@ -91,8 +76,8 @@ def nssp():
 
     long_table_name = get_long_table_name(load_table_prefix, source_date_str)
 
-    _create_long_table = create_long_table(
-        Path("include/sql/common/create_and_overwrite_tables.sql"),
+    _create_long_table = run_sql(
+        Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/common/create_and_overwrite_tables.sql"),
         params={
             "source": CONST.PIPELINE_ID,
             "table_name": long_table_name,
@@ -104,7 +89,7 @@ def nssp():
                 "time_value": "DATE",
                 VERSIONING_VALUE_NAME: "DOUBLE PRECISION",
             },
-            "primary_keys": LONG_TABLE_PRIMARY_KEYS,
+            "primary_keys": CONST.LONG_TABLE_PRIMARY_KEYS,
             "runtime_environment": CONST.RUNTIME_ENVIRONMENT,
         },
     )
@@ -130,7 +115,7 @@ def nssp():
     geomapping_task = nssp_geomapping(
         source_date_str=source_date_str,
         load_table_prefix=load_table_prefix,
-        crosswalk_version_id=CROSSWALK_VERSION,
+        crosswalk_version_id=CONST.CROSSWALK_VERSION,
         value_col=VERSIONING_VALUE_NAME,
     )
 
@@ -176,7 +161,7 @@ def nssp():
             "time_value": "DATE",
             VERSIONING_VALUE_NAME: "DOUBLE PRECISION",
         },
-        primary_keys=LONG_TABLE_PRIMARY_KEYS,
+        primary_keys=CONST.LONG_TABLE_PRIMARY_KEYS,
         source_table_name=f"{load_table_prefix}_{CONST.LONG_TABLE_NAME}_{source_date_str}",
         report_ts_nominal=source_date_str,
         raw_file_name=s3_filename,
