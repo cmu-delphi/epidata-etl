@@ -4,7 +4,7 @@ import re
 from datetime import datetime
 
 import dags.common.utils.constants as GLOBAL_CONST
-import dags.nrevss.utils.constants as CONST
+import dags.delphi_nrevss.utils.constants as CONST
 import pendulum
 from airflow.exceptions import AirflowFailException
 from airflow.sdk import Asset, Label, Metadata, dag, task

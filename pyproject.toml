@@ -35,6 +35,10 @@ dev = [
 
 [tool.pytest.ini_options]
 pythonpath = ["dags"]
+testpaths = [
+    "tests/common",
+    "tests/delphi_*"
+]
 
 [tool.pyright]
 pythonpath = ["dags"]
@@ -60,7 +64,10 @@ omit = [
     "test/*",
     "*/_template/*",
     # DAGs need to be tested manually or with integrations
-    "dags/delphi_*/**/*.py",
+    "dags/delphi_*/**/*pipeline.py",
+    "dags/delphi_*/**/*asset.py",
+    "dags/delphi_*/**/constants.py",
+    "dags/delphi_pipeline_init/*", #TODO need to remove after nndss & nwss gets implimented
     # ignore our test dags folder
     "dags/test/*",
     # Ignore the operators folder, the tests they encourage are low value and

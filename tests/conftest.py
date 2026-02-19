@@ -429,3 +429,36 @@ def add_minio_files(minio_client, bucket_name, files):
             raise ValueError(f"Unsupported file content type: {type(content)}")
 
         minio_client.put_object(Bucket=bucket_name, Key=key, Body=body)
+
+
+def get_callable_from_task(task_obj):
+    """
+    Extract the underlying Python callable from an Airflow SDK task decorator.
+    
+    When a function is decorated with @task from airflow.sdk, it returns a Task object
+    rather than the function itself. This helper extracts the original function so it
+    can be tested directly without Airflow's task execution framework.
+    
+    Parameters
+    ----------
+    task_obj : Any
+        The task object (may be a function or a Task wrapper)
+        
+    Returns
+    -------
+    callable
+        The underlying Python callable function
+    """
+    import inspect
+    
+    if inspect.isfunction(task_obj):
+        return task_obj
+
+    # Common attribute names that may hold the wrapped function
+    for attr in ("__wrapped__", "function", "python_callable", "callable", "_func", "fn"):
+        candidate = getattr(task_obj, attr, None)
+        if candidate is not None and inspect.isfunction(candidate):
+            return candidate
+
+    # Fall back to the object itself (may still be callable)
+    return task_obj
