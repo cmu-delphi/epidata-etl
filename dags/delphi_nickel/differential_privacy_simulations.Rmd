@@ -1,5 +1,5 @@
 ---
-title: "Untitled"
+title: "Differential privacy application to Nickel (and other binomial proportions)"
 output: html_document
 date: "2026-02-18"
 ---
@@ -14,111 +14,48 @@ library("ggplot2")
 library("dplyr")
 ```
 
-## R Markdown
 
-This is an R Markdown document. Markdown is a simple formatting syntax for authoring HTML, PDF, and MS Word documents. For more details on using R Markdown see <http://rmarkdown.rstudio.com>.
+person-level vs event-level: each person can contribute up to 21 counts per
+data point, one count per date per encountertype, then summed over 7 days and
+over 3 encountertypes (for outpatient signal) and 1 encountertype (for
+inpatient signal). Could also count to find max contribution that is actually
+in the dataset, but theoretical max is 21 points for outpatient and 7 points for inpatient
 
-When you click the **Knit** button a document will be generated that includes both content as well as the output of any embedded R code chunks within the document. You can embed an R code chunk like this:
+need more noise since data points are not disjoint? [yes] 6 of 7 dates are reused
+because of weekly summing. Does increasing sensitivity to 21/n/epsilon account for this already? [no]
 
-```{r}
-## Single case
-set.seed(0)
+Reusing datapoints for low-level (county) and aggregated geos (state, etc)
+also uses up privacy budget. Can think of epsilon as per day per month, etc
 
-n <- 10000
-epsilon <- 1/7
-sensitivity <- 21/(n*epsilon)
+Separate numerator and denominator noise? Think this doesn't matter
 
-# Expect ~50 of 10k obs to be positive
-obs <- rbinom(n, 1, 0.05)
-k <- sum(obs)
-prop <- k/n
-prop
-# 0.0047
+do like google and remove values if have less than 50% chance of being within +-25% of original value -- reasonable way to get rid of possibility of adding huge amount of noise. Still +-25% is large.
 
-# Better for few counts and proportions close to 0 or 1.
-# More conservative and wider
-# Harder to invert to figure out raw counts? (because params in calculation are
-# drawn from fancy distributions)
-# How to incorporate extra variability from Laplace noise?
-clopper.pearson.ci(k, n, alpha = 0.1, CI = "two.sided")
-# Confidence.Interval Lower.limit Upper.limit alpha
-#           two.sided  0.04936171  0.05683259   0.1
-
-# Wilson interval guaranteed to lie in [0, 1]
-# Produces an interval when p = 0 or 1.
-
-# sensitivity = 1/n
-# location parameter mu = 0
-# diversity parameter b = sensitivity/n
-noise <- rmutil::rlaplace(n, 0, sensitivity)
-# hist(noise, breaks = 100)
-
-prop_with_noise <- prop + noise
-prop_with_noise[1]
-# 0.004736435 with epsilon = 1
-# 0.004772871 with epsilon = 0.5
-# 0.005465141 (range ~0-0.010) with epsilon = 1, sensitivity 21/n/epsilon
-
-## Wald
-stderr <- sqrt(prop * (1-prop) / n)
-stderr
-# 0.0006839525
-
-## Naive Wald
-stderr_with_noise <- sqrt(
-  (prop_with_noise * (1-prop_with_noise) / n) + 2*(sensitivity^2)
-)
-stderr_with_noise[1]
-# 0.0007009994 with epsilon = 1
-# 0.0007449893 with epsilon = 0.5
-# 0.003059988 (range ~0.0029-0.0032) with epsilon = 1, sensitivity 21/n/epsilon
-
-hist(prop_with_noise, breaks = 100)
-hist(stderr_with_noise, breaks = 100)
-
-
-
-# person-level vs event-level: each person can contribute up to 21 counts per
-# data point, one count per date per encountertype, then summed over 7 days and
-# over 3 encountertypes (for outpatient signal) and 1 encountertype (for
-# inpatient signal). Could also count to find max contribution that is actually
-# in the dataset, but theoretical max is 21 points for outpatient and 7 points for inpatient
-#
-# need more noise since data points are not disjoint? [yes] 6 of 7 dates are reused
-# because of weekly summing. Does increasing sensitivity to 21/n/epsilon account for this already? [no]
-#
-# 
-#
-# Reusing datapoints for low-level (county) and aggregated geos (state, etc)
-# also uses up privacy budget. Can think of epsilon as per day per month, etc
-#
-# Separate numerator and denominator noise? Think this doesn't matter
-#
-# do like google and remove values if have less than 50% chance of being within +-25% of original value
-
-```
 
 
 ```{r}
-## Range of proportions
-
+## Generate noised proportions and corresponding standard errors for a range of
+## target proportions
+# Output includes reference proportion (target proportion) and standard error
+# (what standard error would have been with no added noise)
 generate_data_over_props <- function(
-    # 1 or 7
+    # Any value, but we're mostly interested in 1 or 7 days
     days_in_window = 7,
     # inpatient or outpatient
     encountertype = "inpatient",
     # person or event
     privacy_level = "person",
-    # Standard safe epsilon is 1
+    # A theoretically pretty safe epsilon is 1
     epsilon_ref = 1,
-    n_geos = 4
+    n_geos = 4,
+    target_props = c(2, 15, 50, 200, 1000) / 10000
 ) {
   set.seed(0)
   
   # how many times to draw noise for good plot
   draws <- 1000
   
-  # Median sample sizes of top 15 highest volume states, from a 7-day window
+  # Median sample sizes of top 15 highest volume states in Nickel data, from a 7-day window
   n_ref <- switch(
     encountertype,
     inpatient = 10000,
@@ -128,6 +65,7 @@ generate_data_over_props <- function(
   n_encountertypes <- switch(
     encountertype,
     inpatient = 1,
+    # In Nickel data, we combine ambulatory, ED, and other ambulatory into a single signal.
     outpatient = 3
   )
   
@@ -138,21 +76,22 @@ generate_data_over_props <- function(
   # How much does removing one obs (person or event) maximally change the proportion?
   sensitivity <- switch(
     privacy_level,
+    # Removing all of a patients visits within a window of a given size
     person = n_encountertypes * days_in_window / n,
+    # Removing a _single_ obs out of all obs
     event = 1 / n
   )
   
-  target_props <- c(2, 15, 50, 200, 1000) / 10000
+  # For each target proportion, do...
   dd <- lapply(target_props, function(p) {
-    # obs <- rbinom(n, 1, p)
-    # k <- sum(obs)
-    # prop <- k/n
     prop <- p
+    # Draw noise from a Laplacian distribution.
     noise <- rmutil::rlaplace(draws, 0, sensitivity / epsilon)
     
-    # Keep prop from going below 0 or over 1
+    # After adding noise, keep prop from going below 0 or over 1
     prop_with_noise <- map_dbl(prop + noise, ~ min(max(.x, 0), 1))
     
+    # Wald (normal approximation) formula
     stderr <- sqrt(prop * (1-prop) / n)
     stderr_with_noise <- sqrt(
       (prop_with_noise * (1-prop_with_noise) / n) + 2 * (sensitivity/epsilon)^2
@@ -163,18 +102,21 @@ generate_data_over_props <- function(
       prop_with_noise = prop_with_noise,
       stderr = stderr,
       stderr_with_noise = stderr_with_noise,
+      # Should exactly equal sample size given by n_ref and window size
       implied_n = prop * (1 - prop) / (stderr ^ 2),
+      # What sample size does it look like we had
+      # This is calculated by solving the non-noised Wald formula ( sigma^2 = p*(1-p)/n ) for n,
+      # and evaluating it using the noised values for p and sigma (stderr)
       implied_n_with_noise = prop_with_noise * (1 - prop_with_noise) / (stderr_with_noise ^ 2)
     )
   })
   
   return(dd %>% bind_rows())
 }
-
-
 ```
 
 ```{r}
+## 7-day rolling version
 days_in_window <- 7
 encountertype <- "inpatient"
 privacy_level <- "person"
@@ -218,6 +160,7 @@ ggplot(df %>% filter(implied_n_with_noise != 0), aes(x = factor(target_prop), y 
 
 
 ```{r}
+## 1-day (raw) version
 days_in_window <- 1
 encountertype <- "inpatient"
 privacy_level <- "person"
@@ -264,8 +207,14 @@ What is the implied `n` if the end user knows that we used this type of differen
 
 
 ```{r}
-# Solving noised standard error equation for sample size, in terms of p and sigma
-# These are always complex
+## Solving noised standard error equation for sample size, in terms of p and sigma
+#
+# These expressions are closed-form solutions for sample size (in terms of p and sigma)
+# of the noised Wald formula for standard error.
+# Values of epsilon and sensitivity are defined for the 7-day rolling window, outpatient case.
+# I used wolframalpha to solve.
+#
+# These seem to always be complex for values of p and sigma we can encounter (e.g. p ∈ [0,1])
 calc_roots <- function(p, sigma) {
   root1 <- -1/(2*sigma^2) * (-p^2 + p + sqrt(p^4 - 2 * p^3 + p^2 - sigma^2 * 4*(2*21*21*28*28)) )
   root2 <- 1/(2*sigma^2) * (p^2 - p + sqrt(p^4 - 2 * p^3 +p^2 - sigma^2 * 4*(2*21*21*28*28)) )  
@@ -283,12 +232,10 @@ calc_roots(0.1, 0.0088)
 
 
 
-
-
 ```{r}
-## Range of sample sizes
+## Generate implied sample sizes for a range of target sample sizes
 generate_data_over_ns <- function(
-    # sample size of synthetic data.
+    # Sample size/s of synthetic data [integer or list].
     ns,
     # 1 or 7
     days_in_window = 7,
@@ -299,6 +246,7 @@ generate_data_over_ns <- function(
     # Standard safe epsilon is 1
     epsilon_ref = 1,
     n_geos = 4,
+    # Single value, not a list.
     p = 50 / 10000
 ) {
   set.seed(0)
@@ -315,6 +263,7 @@ generate_data_over_ns <- function(
   
   epsilon <- epsilon_ref / (days_in_window * n_geos)
   
+  # Loop over target sample sizes
   dd <- lapply(ns, function(n) {
     # How much does removing one obs (person or event) maximally change the proportion?
     sensitivity <- switch(
@@ -323,9 +272,6 @@ generate_data_over_ns <- function(
       event = 1 / n
     )
   
-    # obs <- rbinom(n, 1, p)
-    # k <- sum(obs)
-    # prop <- k/n
     prop <- p
     noise <- rmutil::rlaplace(draws, 0, sensitivity / epsilon)
     
@@ -350,8 +296,6 @@ generate_data_over_ns <- function(
   
   return(dd %>% bind_rows())
 }
-
-
 ```
 
 
@@ -371,23 +315,23 @@ df <- generate_data_over_ns(
     p = 50/10000
 )
 
-ggplot(df, aes(x = factor(implied_n), y = implied_n_with_noise)) +
+ggplot(df, aes(x = factor(target_n), y = implied_n_with_noise)) +
   geom_violin(trim = TRUE) +
   labs(
-    x = "Target proportion",
-    y = "Experimental proportion with Laplacian noise",
-    title = glue::glue("Spread of noisy {encountertype} proportions calculated over
-                       a {days_in_window}-day window with {privacy_level}-level privacy")
+    x = "Target sample size",
+    y = "Sample size implied by noised values",
+    title = glue::glue("Spread of {encountertype} sample sizes implied by noised prop
+                       and stderr for a {days_in_window}-day window with {privacy_level}-level privacy")
   )
 
-ggplot(df, aes(x = factor(implied_n), y = implied_n_with_noise)) +
+ggplot(df, aes(x = factor(target_n), y = implied_n_with_noise)) +
   geom_violin(trim = TRUE) +
   scale_y_continuous(trans='log10') +
   labs(
-    x = "Target proportion",
-    y = "Experimental proportion with Laplacian noise",
-    title = glue::glue("Spread of noisy {encountertype} proportions calculated over
-                       a {days_in_window}-day window with {privacy_level}-level privacy")
+    x = "Target sample size",
+    y = "Sample size implied by noised values",
+    title = glue::glue("Spread of {encountertype} sample sizes implied by noised prop
+                       and stderr for a {days_in_window}-day window with {privacy_level}-level privacy")
   )
 
 ```
