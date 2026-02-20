@@ -102,7 +102,7 @@ hist(stderr_with_noise, breaks = 100)
 ```{r}
 ## Range of proportions
 
-generate_data <- function(
+generate_data_over_props <- function(
     # 1 or 7
     days_in_window = 7,
     # inpatient or outpatient
@@ -179,7 +179,7 @@ days_in_window <- 7
 encountertype <- "inpatient"
 privacy_level <- "person"
 
-df <- generate_data(
+df <- generate_data_over_props(
     days_in_window = days_in_window,
     encountertype = encountertype,
     privacy_level = privacy_level,
@@ -215,12 +215,14 @@ ggplot(df %>% filter(implied_n_with_noise != 0), aes(x = factor(target_prop), y 
   )
 
 ```
+
+
 ```{r}
 days_in_window <- 1
 encountertype <- "inpatient"
 privacy_level <- "person"
 
-df <- generate_data(
+df <- generate_data_over_props(
     days_in_window = days_in_window,
     encountertype = encountertype,
     privacy_level = privacy_level,
@@ -262,7 +264,8 @@ What is the implied `n` if the end user knows that we used this type of differen
 
 
 ```{r}
-# These are always imaginary
+# Solving noised standard error equation for sample size, in terms of p and sigma
+# These are always complex
 calc_roots <- function(p, sigma) {
   root1 <- -1/(2*sigma^2) * (-p^2 + p + sqrt(p^4 - 2 * p^3 + p^2 - sigma^2 * 4*(2*21*21*28*28)) )
   root2 <- 1/(2*sigma^2) * (p^2 - p + sqrt(p^4 - 2 * p^3 +p^2 - sigma^2 * 4*(2*21*21*28*28)) )  
@@ -270,6 +273,7 @@ calc_roots <- function(p, sigma) {
   return(c(root1, root2))
 }
 
+# Trying to calculate values of n for p-sigma pairs we see above.
 calc_roots(2e-4, 0.0042)
 calc_roots(0.0015, 0.0042)
 calc_roots(0.005, 0.0045)
@@ -281,9 +285,112 @@ calc_roots(0.1, 0.0088)
 
 
 
+```{r}
+## Range of sample sizes
+generate_data_over_ns <- function(
+    # sample size of synthetic data.
+    ns,
+    # 1 or 7
+    days_in_window = 7,
+    # inpatient or outpatient
+    encountertype = "inpatient",
+    # person or event
+    privacy_level = "person",
+    # Standard safe epsilon is 1
+    epsilon_ref = 1,
+    n_geos = 4,
+    p = 50 / 10000
+) {
+  set.seed(0)
+  
+  # how many times to draw noise for good plot
+  draws <- 1000
+  
+  # How many sub-encountertypes included (e.g. AV, ED, ...)
+  n_encountertypes <- switch(
+    encountertype,
+    inpatient = 1,
+    outpatient = 3
+  )
+  
+  epsilon <- epsilon_ref / (days_in_window * n_geos)
+  
+  dd <- lapply(ns, function(n) {
+    # How much does removing one obs (person or event) maximally change the proportion?
+    sensitivity <- switch(
+      privacy_level,
+      person = n_encountertypes * days_in_window / n,
+      event = 1 / n
+    )
+  
+    # obs <- rbinom(n, 1, p)
+    # k <- sum(obs)
+    # prop <- k/n
+    prop <- p
+    noise <- rmutil::rlaplace(draws, 0, sensitivity / epsilon)
+    
+    # Keep prop from going below 0 or over 1
+    prop_with_noise <- map_dbl(prop + noise, ~ min(max(.x, 0), 1))
+    
+    stderr <- sqrt(prop * (1-prop) / n)
+    stderr_with_noise <- sqrt(
+      (prop_with_noise * (1-prop_with_noise) / n) + 2 * (sensitivity/epsilon)^2
+    )
+    
+    data.frame(
+      target_prop = prop,
+      target_n = n,
+      prop_with_noise = prop_with_noise,
+      stderr = stderr,
+      stderr_with_noise = stderr_with_noise,
+      implied_n = prop * (1 - prop) / (stderr ^ 2),
+      implied_n_with_noise = prop_with_noise * (1 - prop_with_noise) / (stderr_with_noise ^ 2)
+    )
+  })
+  
+  return(dd %>% bind_rows())
+}
 
 
+```
 
+
+```{r}
+days_in_window <- 7
+encountertype <- "inpatient"
+privacy_level <- "person"
+
+#ns <- c(1000, 5000, 10000, 50000, 100000)
+ns <- c(5000, 6000, 8000, 10000, 15000, 20000, 50000)
+
+df <- generate_data_over_ns(
+    ns = ns,
+    days_in_window = days_in_window,
+    encountertype = encountertype,
+    privacy_level = privacy_level,
+    p = 50/10000
+)
+
+ggplot(df, aes(x = factor(implied_n), y = implied_n_with_noise)) +
+  geom_violin(trim = TRUE) +
+  labs(
+    x = "Target proportion",
+    y = "Experimental proportion with Laplacian noise",
+    title = glue::glue("Spread of noisy {encountertype} proportions calculated over
+                       a {days_in_window}-day window with {privacy_level}-level privacy")
+  )
+
+ggplot(df, aes(x = factor(implied_n), y = implied_n_with_noise)) +
+  geom_violin(trim = TRUE) +
+  scale_y_continuous(trans='log10') +
+  labs(
+    x = "Target proportion",
+    y = "Experimental proportion with Laplacian noise",
+    title = glue::glue("Spread of noisy {encountertype} proportions calculated over
+                       a {days_in_window}-day window with {privacy_level}-level privacy")
+  )
+
+```
 
 
 
