@@ -136,7 +136,8 @@ ggplot(df, aes(x = factor(target_prop), y = prop_with_noise)) +
     x = "Target proportion",
     y = "Experimental proportion with Laplacian noise",
     title = glue::glue("Spread of noisy {encountertype} proportions calculated over
-                       a {days_in_window}-day window with {privacy_level}-level privacy")
+                       a {days_in_window}-day window with {privacy_level}-level privacy;
+                       point shows target proportion")
   )
 
 ggplot(df, aes(x = factor(target_prop), y = stderr_with_noise)) +
@@ -146,7 +147,8 @@ ggplot(df, aes(x = factor(target_prop), y = stderr_with_noise)) +
     x = "Target proportion",
     y = "Stderr adjusted for Laplacian noise",
     title = glue::glue("Spread of noisy {encountertype} stderrs calculated over
-                       a {days_in_window}-day window with {privacy_level}-level privacy")
+                       a {days_in_window}-day window with {privacy_level}-level privacy;
+                       point shows stderr if no noise added")
   )
 
 ggplot(df %>% filter(implied_n_with_noise != 0), aes(x = factor(target_prop), y = implied_n_with_noise)) +
@@ -180,7 +182,8 @@ ggplot(df, aes(x = factor(target_prop), y = prop_with_noise)) +
     x = "Target proportion",
     y = "Experimental proportion with Laplacian noise",
     title = glue::glue("Spread of noisy {encountertype} proportions calculated over
-                       a {days_in_window}-day window with {privacy_level}-level privacy")
+                       a {days_in_window}-day window with {privacy_level}-level privacy;
+                       point shows target proportion")
   )
 
 
@@ -191,7 +194,8 @@ ggplot(df, aes(x = factor(target_prop), y = stderr_with_noise)) +
     x = "Target proportion",
     y = "Stderr adjusted for Laplacian noise",
     title = glue::glue("Spread of noisy {encountertype} stderrs calculated over
-                       a {days_in_window}-day window with {privacy_level}-level privacy")
+                       a {days_in_window}-day window with {privacy_level}-level privacy;
+                       point shows stderr if no noise added")
   )
 
 ggplot(df %>% filter(implied_n_with_noise != 0), aes(x = factor(target_prop), y = implied_n_with_noise)) +
@@ -204,6 +208,7 @@ ggplot(df %>% filter(implied_n_with_noise != 0), aes(x = factor(target_prop), y 
   )
 
 ```
+
 
 What is the implied `n` if the end user knows that we used this type of differential privacy?
 
@@ -303,6 +308,13 @@ generate_data_over_ns <- function(
 ```
 
 
+The point of the following section is to see if a change in the underlying (true) sample size has a particular relationship with any direct or indirect output.
+
+Number of medical encounters (scales with market share) stays about the same over time per market (geo).
+Thus, if there is a relationship between underlying sample size and any reported or derivable metric, end users could still figure out order of magnitude of market share.
+Part of this is due to us repeatedly releasing values -- they will tend to cluster/reveal a distribution.
+
+
 ```{r}
 days_in_window <- 7
 encountertype <- "inpatient"
@@ -338,8 +350,26 @@ ggplot(df, aes(x = factor(target_n), y = implied_n_with_noise)) +
                        and stderr for a {days_in_window}-day window with {privacy_level}-level privacy")
   )
 
+ggplot(df, aes(x = factor(target_n), y = prop_with_noise)) +
+  geom_violin(trim = TRUE) +
+  labs(
+    x = "Target sample size",
+    y = "Proportion with Laplacian noise",
+    title = glue::glue("Impact of increasing sample size on noisy proportion, 
+                       holding target proportion constant")
+  )
+
+ggplot(df, aes(x = factor(target_n), y = stderr_with_noise)) +
+  geom_violin(trim = TRUE) +
+  labs(
+    x = "Target sample size",
+    y = "Stderr adjusted for Laplacian noise",
+    title = glue::glue("Impact of increasing sample size on noisy stderr, 
+                       holding target proportion constant")
+  )
+
 ```
 
-
-
+E.g. We see that the distribution of "implied" `n` for a true `n` of 5k is about the same as for 6k.
+But 5k and 10k are different -- so a doubling is discernible.
 
