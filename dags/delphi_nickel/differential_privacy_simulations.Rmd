@@ -90,11 +90,13 @@ generate_data_over_props <- function(
     
     # After adding noise, keep prop from going below 0 or over 1
     prop_with_noise <- map_dbl(prop + noise, ~ min(max(.x, 0), 1))
+    # Apply Jeffreys prior to prevent prop from being exactly 0 or 1
+    prop_with_noise <- (prop_with_noise * n + 0.5) / (n + 1)
     
     # Wald (normal approximation) formula
     stderr <- sqrt(prop * (1-prop) / n)
     stderr_with_noise <- sqrt(
-      (prop_with_noise * (1-prop_with_noise) / n) + 2 * (sensitivity/epsilon)^2
+      (prop_with_noise * (1-prop_with_noise) / (n + 1)) + 2 * (sensitivity/epsilon)^2
     )
     
     data.frame(
@@ -277,10 +279,12 @@ generate_data_over_ns <- function(
     
     # Keep prop from going below 0 or over 1
     prop_with_noise <- map_dbl(prop + noise, ~ min(max(.x, 0), 1))
+    # Apply Jeffreys prior to prevent prop from being exactly 0 or 1
+    prop_with_noise <- (prop_with_noise * n + 0.5) / (n + 1)
     
     stderr <- sqrt(prop * (1-prop) / n)
     stderr_with_noise <- sqrt(
-      (prop_with_noise * (1-prop_with_noise) / n) + 2 * (sensitivity/epsilon)^2
+      (prop_with_noise * (1-prop_with_noise) / (n + 1)) + 2 * (sensitivity/epsilon)^2
     )
     
     data.frame(
