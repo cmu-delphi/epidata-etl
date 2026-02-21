@@ -109,13 +109,13 @@ def pophive():
 
     pull_pophive_from_s3 = S3ToPostgresOperator(
         task_id=f"pull_{CONST.PIPELINE_ID}_from_s3",
+        aws_conn_id=AWS_CONN_ID,
+        postgres_conn_id=PG_CONN_ID,
         s3_bucket=AWS_S3_BUCKET,
         s3_key=s3_filename,
         postgres_table_name=f"{CONST.PIPELINE_ID}.{SOURCE_TABLE_PREFIX}_{source_date_str}",
         schema_types=None,
-        postgres_conn_id=PG_CONN_ID,
-        aws_conn_id=AWS_CONN_ID,
-        mode="create",
+        mode="create" if RUNTIME_ENVIRONMENT in ["production", "staging"] else "drop-create",
         trigger_rule="none_failed_min_one_success",
     )
 

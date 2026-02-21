@@ -1,17 +1,15 @@
 """task groups for claims."""
 
-import gzip
-import tempfile
 from pathlib import Path
 
 import dags.delphi_claims.utils.constants as CONST
 from airflow.exceptions import AirflowFailException, AirflowSkipException
-from airflow.providers.ssh.hooks.ssh import SSHHook
 from airflow.sdk import Asset, task, task_group
 from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.operators.acq_operator import AcquisitionOperator
 from dags.common.operators.geomap_operator import GeomapOperator
 from dags.common.task_groups.versioning import make_versioning_tasks
+from dags.common.utils.data_loading import load_from_sftp_to_postgres
 from dags.common.utils.helper_functions import get_asset
 from dags.delphi_claims.utils.claims_tasks import (
     calc_seven_day_sum,
@@ -52,22 +50,15 @@ def load_ftp_data_into_postgres(table_postfix):
         # don't need to insert if the table already existed
         if get_asset(context["triggering_asset_events"], claims_asset, "table_pre-exists"):
             raise AirflowSkipException()
-        # connections setup
-        pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
-        ssh_hook = SSHHook(ssh_conn_id=CONST.FTP_CONN_ID)
-        paramiko_client = ssh_hook.get_conn()
-        sftp_client = paramiko_client.open_sftp()
-        sftp_client.chdir(CONST.FTP_ROOT_DIR)
-        with tempfile.NamedTemporaryFile(suffix=".csv.gz", delete=True) as temp_gz:
-            temp_gz_path = temp_gz.name
-            sftp_client.get(filename, temp_gz_path)
-            with gzip.open(temp_gz.name, mode="rt", encoding="utf-8", newline="\n") as f:
-                pg_hook.write_csv_text_to_postgres2(
-                    csv_reader=f,
-                    postgres_table_name=CONST.PIPELINE_ID + "." + "raw_" + table_postfix,
-                    # table creation/clearing is handled in `drop_and_create_load_tables`
-                    mode="append",
-                )
+
+        load_from_sftp_to_postgres(
+            CONST.FTP_CONN_ID,
+            CONST.PG_CONN_ID,
+            CONST.FTP_ROOT_DIR,
+            filename,
+            CONST.PIPELINE_ID + "." + "raw_" + table_postfix,
+            mode="append",
+        )
 
     create_load_tables = create_new_table(table_postfix)
     filenames = get_chunk_filenames()

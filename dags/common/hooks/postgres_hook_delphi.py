@@ -13,8 +13,6 @@ from airflow.providers.postgres.hooks.postgres import PostgresHook
 from airflow.utils.helpers import render_template
 from jinja2 import Template
 
-from dags.common.utils.data_loading import check_schema
-
 # These only exist for type checkers, allowing us to save memory at runtime.
 if TYPE_CHECKING:
     from io import TextIOWrapper
@@ -29,10 +27,7 @@ class PostgresHookDelphi(PostgresHook):
 
     Operations:
     - writing dataframes to Postgres (polars)
-    - efficiently uploading CSV files to Postgres
-    - getting dataframes from Postgres (polars and pandas) can be done with
-      `self.get_df` (see:
-      https://airflow.apache.org/docs/apache-airflow-providers-common-sql/stable/_api/airflow/providers/common/sql/hooks/sql/index.html#airflow.providers.common.sql.hooks.sql.DbApiHook.get_df)
+    - efficiently uploading S3 files to Postgres
     """
 
     def __init__(self, *args, **kwargs):
@@ -43,8 +38,8 @@ class PostgresHookDelphi(PostgresHook):
         self,
         df: pl.DataFrame,
         postgres_table_name: str,
-        schema_types: dict[str, str],
-        mode: Literal["create", "append", "truncate"],
+        schema_types: dict[str, str] | None = None,
+        mode: Literal["create", "append", "drop-create"] = "create",
     ) -> None:
         """Save a Polars DataFrame to a PostgreSQL table.
 
@@ -54,32 +49,105 @@ class PostgresHookDelphi(PostgresHook):
             Polars DataFrame to save to PostgreSQL
         postgres_table_name: str
             Name of the PostgreSQL table to save the data to
-        schema_types: dict[str, str]
-            Dictionary of column names and their corresponding PostgreSQL types
-        postgres_conn_id: str
-            ID of the PostgreSQL connection to use
-        mode: Literal["create", "append", "truncate"]
-            Mode to use when saving the data to PostgreSQL
+        schema_types: dict[str, str] | None = None,
+            A dictionary of column names and Postgres types to use when creating
+            the table.
+        mode: Literal["create", "append", "drop-create"] = "create"
+            If "create", the table will be created before insertion (and will
+            error if the table already exists). If "append", we will just append
+            to a table (will error if the table doesn't exist). If
+            "drop-create", the table will be dropped before creation.
 
         Returns
         -------
         None
             Saves the data to PostgreSQL
         """
-        check_schema(schema_types)
         with tempfile.NamedTemporaryFile(suffix=".csv") as temp_file:
             # Write the data to a temporary CSV file to save memory.
             df.write_csv(temp_file.name)
-            with open(temp_file.name, "rt", encoding="utf-8") as f:
-                self.write_csv_text_to_postgres(f, postgres_table_name, mode=mode, schema_types=schema_types)
+            self.write_csv_file_to_postgres(
+                csv_filepath=temp_file.name,
+                postgres_table_name=postgres_table_name,
+                schema_types=schema_types,
+                mode=mode,
+            )
+
+    def write_s3_file_to_postgres(
+        self,
+        aws_conn_id: str,
+        s3_bucket: str,
+        s3_key: str,
+        postgres_table_name: str,
+        schema_types: dict[str, str] | None = None,
+        mode: Literal["create", "append", "drop-create"] = "create",
+    ):
+        """From an S3 CSV.GZ file, load into Postgres.
+
+        Parameters
+        ----------
+        postgres_table_name: str
+            Name of the PostgreSQL table to save the data to
+        schema_types: dict[str, str] | None = None,
+            A dictionary of column names and Postgres types to use when creating
+            the table.
+        mode: Literal["create", "append", "drop-create"] = "create"
+            If "create", the table will be created before insertion (and will
+            error if the table already exists). If "append", we will just append
+            to a table (will error if the table doesn't exist). If
+            "drop-create", the table will be dropped before creation.
+        """
+        import polars as pl
+        from airflow.providers.amazon.aws.hooks.s3 import S3Hook
+
+        s3_hook = S3Hook(aws_conn_id=aws_conn_id)
+
+        if not (s3_key.endswith(".csv.gz") or s3_key.endswith(".csv") or s3_key.endswith(".parquet")):
+            raise ValueError(f"Unsupported file type for S3 key: {s3_key}")
+
+        # Download the file from S3 to a temporary directory
+        # Note: S3Hook.download_file expects a directory path, not a file path
+        with tempfile.TemporaryDirectory() as tmpdir:
+            downloaded_path = s3_hook.download_file(
+                key=s3_key, bucket_name=s3_bucket, local_path=tmpdir, preserve_file_name=True
+            )
+            print(f"Downloaded S3 file to: {downloaded_path}")
+            if s3_key.endswith(".parquet"):
+                # TODO: Do this with duckdb?
+                df = pl.scan_parquet(downloaded_path)
+                csv_path = Path(tmpdir) / "data.csv"
+                df.sink_csv(csv_path)
+                downloaded_path = str(csv_path)
+
+            self.write_csv_file_to_postgres(
+                csv_filepath=downloaded_path,
+                postgres_table_name=postgres_table_name,
+                schema_types=schema_types,
+                mode=mode,
+            )
 
     def write_csv_file_to_postgres(
         self,
         csv_filepath: str,
         postgres_table_name: str,
-        mode: Literal["create", "append", "truncate"],
+        schema_types: dict[str, str] | None = None,
+        mode: Literal["create", "append", "drop-create"] = "create",
     ) -> None:
-        """Write a CSV file to a PostgreSQL table."""
+        """Write a CSV file to a PostgreSQL table.
+
+        Parameters
+        ----------
+        postgres_table_name: str
+            Name of the PostgreSQL table to save the data to
+        schema_types: dict[str, str] | None = None,
+            A dictionary of column names and Postgres types to use when creating
+            the table.
+        mode: Literal["create", "append", "drop-create"] = "create"
+            If "create", the table will be created before insertion (and will
+            error if the table already exists). If "append", we will just append
+            to a table (will error if the table doesn't exist). If
+            "drop-create", the table will be dropped before creation.
+        """
         self.logger.info(
             "Writing CSV file to Postgres: ",
             csv_filepath=csv_filepath,
@@ -88,35 +156,25 @@ class PostgresHookDelphi(PostgresHook):
         )
         if csv_filepath.endswith(".csv.gz"):
             with gzip.open(csv_filepath, "rt", encoding="utf-8") as f:
-                self.write_csv_text_to_postgres2(f, postgres_table_name, mode=mode)
+                self.write_csv_text_to_postgres(f, postgres_table_name, schema_types=schema_types, mode=mode)
         else:
             with open(csv_filepath, "rt", encoding="utf-8") as f:
-                self.write_csv_text_to_postgres2(f, postgres_table_name, mode=mode)
+                self.write_csv_text_to_postgres(f, postgres_table_name, schema_types=schema_types, mode=mode)
 
     def write_csv_text_to_postgres(
         self,
         csv_reader: TextIOWrapper,
         postgres_table_name: str,
-        mode: Literal["create", "append", "truncate"],
-        schema_types: dict[str, str] | None,
+        schema_types: dict[str, str] | None = None,
+        mode: Literal["create", "append", "drop-create"] = "create",
     ) -> None:
         """Efficiently upload a CSV into a postgres database.
 
-        One of the most critical parts of the pipeline is the data loading. In our
-        previous system, this was the bottleneck. To avoid repeating the same issue,
-        we've implemented this method, which is a more efficient way to load data into
-        Postgres. It uses the COPY command, which is much faster than the default method
-        of using INSERT INTO statements.
-
-        Caveats:
-        - This method is deprecated. Use write_csv_file_to_postgres instead.
-        - Currently supports CSV files.
-        - You must specify the schema, since otherwise it can be very easy to insert
-        the wrong data in the wrong columns. The load table schema must match
-        exactly, including column order. Note that this means it can't have a PRIMARY
-        SERIAL KEY id column for instance (unless your file also has that column);
-        you will need to get the data into a loading table first and then move it to
-        something more permanent.
+        A critical part of the pipeline is the data loading. In our previous
+        system, this was the bottleneck. To avoid repeating the same issue,
+        we've implemented this method, which is a more efficient way to load
+        data into Postgres. It uses the COPY command, which is much faster than
+        the default method of using INSERT INTO statements.
 
         References:
         - Recommendation for a similar approach from Pandas:
@@ -139,110 +197,51 @@ class PostgresHookDelphi(PostgresHook):
             the write_polars_df_to_postgres in combination with
             read_file_to_polars method (the latter of which has guard rails for
             the schema).
-        mode: Literal["create", "append", "truncate"]
-            If "truncate", the table will be emptied before the new data is
-            uploaded. If "append", the new data will be appended to the table or
-            error if there is no such table. "create" will create the table if
-            it doesn't exist and append if it does.
-        schema_types: dict[str, str]
+        schema_types: dict[str, str] | None = None,
             A dictionary of column names and Postgres types to use when creating
-            the table. If not in "create" mode, does nothing.
+            the table.
+        mode: Literal["create", "append", "drop-create"] = "create"
+            If "create", the table will be created before insertion (and will
+            error if the table already exists). If "append", we will just append
+            to a table (will error if the table doesn't exist). If
+            "drop-create", the table will be dropped before creation.
 
         Returns
         -------
             None
         """
-        # The common COPY command.
-        copy_sql = f"COPY {postgres_table_name} FROM STDIN (FORMAT CSV, HEADER);"
+        # Check that the table name includes the schema name.
+        if "." not in postgres_table_name:
+            raise ValueError("postgres_table_name must include the schema name in create mode")
 
-        if mode == "append":
-            # Just copy the data into the table.
-            sql_to_execute = copy_sql
-        elif mode == "create":
-            # Check that the table name includes the schema name.
-            if "." not in postgres_table_name:
-                raise ValueError("postgres_table_name must include the schema name in create mode")
-            if schema_types is None:
-                raise ValueError("schema_types must be specified to create the table.")
-            # Create the table.
-            column_defs = [f"{k} {v}" for k, v in schema_types.items()]
-            create_table_sql = f"CREATE TABLE IF NOT EXISTS {postgres_table_name} ({', '.join(column_defs)});"
-            # Make full SQL to execute.
-            sql_to_execute = f"{create_table_sql} {copy_sql}"
-        elif mode == "truncate":
-            # Truncate the table.
-            truncate_sql = f"TRUNCATE TABLE {postgres_table_name};"
-            # Make full SQL to execute.
-            sql_to_execute = f"{truncate_sql} {copy_sql}"
-        else:
-            raise NotImplementedError(f"you gave the mode {mode}, which is not implemented")
-
-        # Get a handle to the cursor so we can use copy_expert to submit
-        # a user-provided COPY command. See
-        # https://www.psycopg.org/docs/cursor.html#cursor.copy_expert
-        conn = self.get_conn()
-        cursor = conn.cursor()
-        try:
-            # Stream CSV bytes from buffer to postgres.
-            cursor.copy_expert(sql_to_execute, csv_reader)
-            conn.commit()
-        except Exception as e:
-            raise ValueError(f"Error inserting into Postgres table: {e}")
-        finally:
-            cursor.close()
-            conn.close()
-
-    def write_csv_text_to_postgres2(
-        self,
-        csv_reader: TextIOWrapper,
-        postgres_table_name: str,
-        mode: Literal["create", "append", "truncate"],
-    ) -> None:
-        """Efficiently upload a CSV into a postgres database.
-
-        Parameters
-        ----------
-        csv_reader: TextIOWrapper
-            An object that supports `read` (e.g. from an open file, memory, or a
-            network connection). Assumes the CSV has a header.
-        postgres_table_name: str
-            The table to upload to (e.g. "schema.table").
-        mode: Literal["create", "append", "truncate"]
-            If "truncate", the table will be emptied before the new data is
-            uploaded. If "append", the new data will be appended to the table or
-            error if there is no such table. If "create", will create the table
-            if it doesn't exist (all types will be text) and fall back to append
-            if it does.
-
-        Returns
-        -------
-            None
-        """
         # Get the header from the CSV reader.
         header = csv_reader.readline().split(",")
         csv_reader.seek(0)
-        # The common COPY command, using the header from the CSV. If the CSV has
-        # a different column order, from the table, this will correct for it.
+        # The common COPY command, using the header from the CSV.
         copy_sql = f"COPY {postgres_table_name} ({','.join(header)}) FROM STDIN (FORMAT CSV, HEADER);"
 
         if mode == "append":
             # Just copy the data into the table.
             sql_to_execute = copy_sql
-        elif mode == "create":
-            # Check that the table name includes the schema name.
-            if "." not in postgres_table_name:
-                raise ValueError("postgres_table_name must include the schema name in create mode")
-            # Create the table.
+        elif mode in ["create", "drop-create"]:
+            # Drop table if needed, then copy the data into it.
+            if mode == "drop-create":
+                drop_sql = f"DROP TABLE IF EXISTS {postgres_table_name};"
+            else:
+                drop_sql = ""
+            # Create the table first with all text columns if it doesn't exist.
             column_defs = [f"{k} TEXT" for k in header]
-            drop_table_sql = f"DROP TABLE IF EXISTS {postgres_table_name};"
             create_table_sql = f"CREATE TABLE {postgres_table_name} ({', '.join(column_defs)});"
-            # Make full SQL to execute.
-            sql_to_execute = f"{drop_table_sql}\n {create_table_sql}\n {copy_sql}"
-        elif mode == "truncate":
-            # Truncate the table.
-            truncate_sql = f"TRUNCATE TABLE {postgres_table_name};"
-            # Make full SQL to execute.
-            sql_to_execute = f"{truncate_sql} {copy_sql}"
+            # Alter the table to have the correct types if schema_types is provided.
+            if schema_types is not None:
+                alter_stmts = []
+                for col, col_type in schema_types.items():
+                    alter_stmts.append(f"ALTER COLUMN {col} TYPE {col_type} USING {col}::{col_type}")
+                alter_table_sql = f"ALTER TABLE {postgres_table_name} " + ", ".join(alter_stmts) + ";"
+            else:
+                alter_table_sql = ""
+            # Put it all together.
+            sql_to_execute = f"{drop_sql}\n{create_table_sql}\n{alter_table_sql}\n{copy_sql}\n"
         else:
             raise NotImplementedError(f"Postgres upload mode {mode} is not implemented")
 
@@ -261,7 +260,7 @@ class PostgresHookDelphi(PostgresHook):
             cursor.close()
             conn.close()
 
-    def run_template(self, sql: str | Path, params: dict, context: dict, *args, **kwargs):
+    def run_template(self, sql: str | Path, params: dict, context: dict, *args, **kwargs):  # pragma: no cover
         """Render a template and run the resulting SQL.
 
         A simple extension to the base DBHook run that finds the relevant text

@@ -22,25 +22,16 @@ def test_migrate_ftp_to_postgres(mocker, mock_dag):
     mock_get_asset = mocker.patch("dags.delphi_claims.utils.claims_task_groups.get_asset")
     mock_get_asset.return_value = False  # table_pre-exists = False
 
-    mock_pg_hook_cls = mocker.patch("dags.delphi_claims.utils.claims_task_groups.PostgresHookDelphi")
-    mock_pg_hook = mock_pg_hook_cls.return_value
-
-    mock_ssh_hook_cls = mocker.patch("dags.delphi_claims.utils.claims_task_groups.SSHHook")
-    mock_ssh_hook = mock_ssh_hook_cls.return_value
-    mock_sftp = mock_ssh_hook.get_conn.return_value.open_sftp.return_value
-
-    # Mock gzip.open to return a file-like object
-    mock_gzip_open = mocker.patch("dags.delphi_claims.utils.claims_task_groups.gzip.open")
-    mock_f = MagicMock()
-    mock_gzip_open.return_value.__enter__.return_value = mock_f
+    mock_load = mocker.patch("dags.delphi_claims.utils.claims_task_groups.load_from_sftp_to_postgres")
 
     context = {"triggering_asset_events": {}}
     migrate_fn("test_postfix", "file1.csv.gz", **context)
 
-    mock_sftp.chdir.assert_called_with(claims_task_groups.CONST.FTP_ROOT_DIR)
-    mock_sftp.get.assert_called_with("file1.csv.gz", mocker.ANY)
-    mock_pg_hook.write_csv_text_to_postgres2.assert_called_once_with(
-        csv_reader=mock_f,
-        postgres_table_name=f"{claims_task_groups.CONST.PIPELINE_ID}.raw_test_postfix",
+    mock_load.assert_called_with(
+        claims_task_groups.CONST.FTP_CONN_ID,
+        claims_task_groups.CONST.PG_CONN_ID,
+        claims_task_groups.CONST.FTP_ROOT_DIR,
+        "file1.csv.gz",
+        f"{claims_task_groups.CONST.PIPELINE_ID}.raw_test_postfix",
         mode="append",
     )

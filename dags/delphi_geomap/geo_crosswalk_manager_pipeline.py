@@ -71,10 +71,10 @@ BACKDATE_CROSSWALK_VERSIONS = True
         f"{BASE_SQL_PATH}/geo_crosswalk_manager",
         f"{BASE_SQL_PATH}/common",
     ],
-    max_active_runs=1,
     # We want to process one crosswalk file at a time to avoid load table
     # contention and overwrites. So we use max_active_tasks=1. See:
     # https://airflow.apache.org/docs/apache-airflow/2.11.0/_api/airflow/models/dag/index.html#airflow.models.dag.DAG
+    max_active_runs=1,
     params={
         "clear_existing_tables": Param(
             default=False,
@@ -130,21 +130,19 @@ def process_file_task_group(
     db_schema_name: str,
     db_conn_id: str,
 ):
-    # Get the version ids and source file etags.
+    # Get the version ids, get load table name, and validate.
     version_id = get_version_id_task(s3_path=s3_path)
-    # append the version_id
     load_table_name = get_load_table_name(version_id, db_schema_name)
-
     valid_crosswalk = check_crosswalk_valid(load_table_name)
 
     # Load crosswalk files into a loading table in the database.
     load_crosswalk_file = S3ToPostgresOperator(
         task_id="load_crosswalk_file",
-        s3_key=s3_path,
-        s3_bucket=s3_bucket,
         aws_conn_id=aws_conn_id,
-        postgres_table_name=load_table_name,
         postgres_conn_id=db_conn_id,
+        s3_bucket=s3_bucket,
+        s3_key=s3_path,
+        postgres_table_name=load_table_name,
         schema_types=DAG_CONSTANTS.RAW_LOAD_SCHEMA_DB,
         mode="create",
     )
@@ -251,7 +249,6 @@ def insert_data_into_crosswalk_tables_task(
     pg_hook = PostgresHook(postgres_conn_id=db_conn_id)
     conn = pg_hook.get_conn()
     if BACKDATE_CROSSWALK_VERSIONS:
-        # version_id has the form YYYYMMDD
         timestamp = datetime.strptime(version_id, "%Y%m%d").replace(tzinfo=timezone.utc)
     else:
         timestamp = datetime.strptime(context["ds_nodash"], "%Y%m%d")

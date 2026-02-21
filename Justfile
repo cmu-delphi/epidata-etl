@@ -128,7 +128,7 @@ wsl-fix:
 #
 # Run tests with host machine's pytest.
 pytest:
-    pytest tests/common --cov=dags --cov-config=pyproject.toml --cov-report=term-missing
+    pytest tests --cov=dags --cov-config=pyproject.toml --cov-report=term-missing
 
 # Run pytest with Astronomer.
 astro-pytest:

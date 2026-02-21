@@ -83,13 +83,13 @@ def nhsn():
 
     pull_nhsn_from_s3 = S3ToPostgresOperator(
         task_id="pull_nhsn_from_s3",
+        aws_conn_id=CONST.AWS_CONN_ID,
+        postgres_conn_id=CONST.PG_CONN_ID,
         s3_bucket=CONST.AWS_S3_BUCKET,
         s3_key=filename,
         postgres_table_name=f"{CONST.PIPELINE_ID}.{load_table_prefix}_{source_date_str}",
         schema_types=None,
-        postgres_conn_id=CONST.PG_CONN_ID,
-        aws_conn_id=CONST.AWS_CONN_ID,
-        mode="create",
+        mode="create" if CONST.RUNTIME_ENVIRONMENT in ["production", "staging"] else "drop-create",
         trigger_rule="none_failed_min_one_success",
     )
 

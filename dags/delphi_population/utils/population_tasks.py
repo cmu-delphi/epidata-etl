@@ -1,7 +1,5 @@
 """Tasks composed of python functions exclusive to population."""
 
-import io
-
 from airflow.sdk import task
 from airflow.task.trigger_rule import TriggerRule
 from dags.delphi_population.utils.constants import POPULATION_COLUMNS
@@ -27,17 +25,24 @@ def join_years_upload_postgres(
     dataset_ids: the dictionary of dataset name mappings
     load: whether to return or load the value into postgres
     """
+    import tempfile
+
     import polars as pl
+    from airflow.providers.amazon.aws.hooks.s3 import S3Hook
     from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
-    from dags.common.hooks.s3_hook_delphi import S3HookDelphi
 
     pg_hook = PostgresHookDelphi(postgres_conn_id=db_conn_id)
-    s3_hook = S3HookDelphi(aws_conn_id=aws_conn_id)
+    s3_hook = S3Hook(aws_conn_id=aws_conn_id)
 
     polars_results = []
     # translate each result into a DataFrame and add a year column
     for year, s3_key in list_of_year_filenames:
-        single_polars = s3_hook.read_file_to_polars(s3_key, bucket=s3_bucket).with_columns(pl.lit(year).alias("year"))
+        # Read to Polars from S3.
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            downloaded_path = s3_hook.download_file(
+                key=s3_key, bucket_name=s3_bucket, local_path=tmp_dir, preserve_file_name=True
+            )
+            single_polars = pl.read_csv(downloaded_path).with_columns(pl.lit(year).alias("year"))
         if geo_level[0] == "zip code tabulation area":
             single_polars = single_polars.drop("state", strict=False)
         polars_results.append(single_polars)
@@ -54,10 +59,6 @@ def join_years_upload_postgres(
         .select("geo_type", "geo_value", "year", *(dataset_ids.values()))
     )
     if load:
-        # convert polars df to a csv stream and COPY
-        byte_stream = io.BytesIO()
-        yearly_pop.write_csv(byte_stream)
-        byte_stream.seek(0)
         pg_hook.write_polars_df_to_postgres(
             df=yearly_pop,
             schema_types=POPULATION_COLUMNS,

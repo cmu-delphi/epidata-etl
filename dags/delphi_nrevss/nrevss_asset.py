@@ -3,11 +3,12 @@
 import re
 from datetime import datetime
 
-import dags.common.utils.constants as GLOBAL_CONST
-import dags.delphi_nrevss.utils.constants as CONST
 import pendulum
 from airflow.exceptions import AirflowFailException
 from airflow.sdk import Asset, Label, Metadata, dag, task
+
+import dags.common.utils.constants as GLOBAL_CONST
+import dags.delphi_nrevss.utils.constants as CONST
 from dags.common.operators.socrata_s3_operator import SocrataToS3Operator
 from dags.common.utils.helper_functions import (
     S3FileMetadata,
@@ -83,10 +84,11 @@ def nrevss_socrata_asset():
 
     pull_nrevss_from_api = SocrataToS3Operator(
         task_id="pull_from_api",
+        socrata_conn_id="socrata_conn_id",
+        aws_conn_id=CONST.AWS_CONN_ID,
         dataset_id=CONST.SOCRATA_ID,
         s3_bucket=CONST.AWS_S3_BUCKET,
         s3_key=new_raw_filename,
-        aws_conn_id=CONST.AWS_CONN_ID,
         trigger_rule="none_failed_min_one_success",
         retries=10,
         retry_delay=pendulum.duration(seconds=10),

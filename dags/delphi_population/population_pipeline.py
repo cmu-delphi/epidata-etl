@@ -80,14 +80,14 @@ def population():
                         )
                         pull_data_from_api = CensusOperator(
                             task_id=f"pull_from_census_api",
-                            aws_conn_id=AWS_CONN_ID,
-                            s3_bucket=AWS_S3_BUCKET,
-                            s3_key=f"{DAG_ID}/pull_data_{task_str}_{'{{ ds_nodash }}'}.csv.gz",
-                            dataset_ids=dataset_dict,
                             census_conn_id=CENSUS_CONN_ID,
+                            aws_conn_id=AWS_CONN_ID,
+                            dataset_ids=dataset_dict,
                             geo_level=geo,
                             geo_limit="*",
                             year=year,
+                            s3_bucket=AWS_S3_BUCKET,
+                            s3_key=f"{DAG_ID}/pull_data_{task_str}_{'{{ ds_nodash }}'}.csv.gz",
                         )
                         # TODO this is apparently needed to allow a pass-through if the data doesn't need to be pulled
                         pull_data_from_s3 = EmptyOperator(task_id=f"no_op")

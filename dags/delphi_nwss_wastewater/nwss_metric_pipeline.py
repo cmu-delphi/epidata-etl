@@ -79,21 +79,22 @@ def nwss_wastewater():
 
     pull_from_api = SocrataToS3Operator(
         task_id="pull_from_api",
-        dataset_id=DATASET,
-        s3_key=S3_KEY,
-        s3_bucket=os.getenv("AWS_S3_BUCKET", "localdev"),
+        socrata_conn_id="socrata_conn_id",
         aws_conn_id=AWS_CONN_ID,
+        dataset_id=DATASET,
+        s3_bucket=AWS_S3_BUCKET,
+        s3_key=S3_KEY,
         trigger_rule=TriggerRule.NONE_FAILED_MIN_ONE_SUCCESS,
     )
 
     pull_from_file = S3ToSqlOperator(
         task_id="pull_from_file",
-        s3_bucket=os.getenv("AWS_S3_BUCKET", "localdev"),
-        table=f"{DATASET_PREFIX}.metric_{'{{ ds_nodash }}'}",
-        s3_key=S3_KEY,
-        column_list=list(CONST.METRIC_ALL_SOCRATA_COLUMNS.keys()),
-        sql_conn_id=PG_CONN_ID,
         aws_conn_id=AWS_CONN_ID,
+        sql_conn_id=PG_CONN_ID,
+        s3_key=S3_KEY,
+        s3_bucket=AWS_S3_BUCKET,
+        table=f"{DATASET_PREFIX}.metric_{'{{ ds_nodash }}'}",
+        column_list=list(CONST.METRIC_ALL_SOCRATA_COLUMNS.keys()),
         parser=lambda filepath: read_csv_gz_to_list_iterator(filepath, skip_header=True),
         trigger_rule=TriggerRule.NONE_FAILED_MIN_ONE_SUCCESS,
     )

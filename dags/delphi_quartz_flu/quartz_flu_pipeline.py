@@ -15,7 +15,7 @@ from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.delphi_quartz_flu.utils.constants import ALL_SOURCE_COLUMNS
 
 DAG_ID = "quartz_flu"
-params = {"quartz_stash_s3_bucket": os.getenv("QUARTZ_STASH_S3_BUCKET")}
+QUARTZ_STASH_S3_BUCKET = os.getenv("QUARTZ_STASH_S3_BUCKET", "localdev")
 RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT", "local")
 SCHEDULE_OVERRIDE = os.getenv("QUARTZ_FLU_ASSET_SCHEDULE", None)
 match RUNTIME_ENVIRONMENT:
@@ -61,39 +61,33 @@ def quartz_flu():
     def get_s3_key(**context):
         # grab first csv given prefix
         logger = structlog.get_logger("get_s3_key")
-        bucket_name = params.get("quartz_stash_s3_bucket")
-        if not bucket_name:
-            raise AirflowFailException(
-                "Quartz stash S3 bucket name is not defined. Please check your environment variable configuration."
-            )
-
         s3_hook = S3Hook(aws_conn_id="quartz_stash")
         prefix = f"""quartz-flu/{context["ds"].replace("-", "_")}"""
-        keys = s3_hook.list_keys(bucket_name=bucket_name, prefix=prefix)
+        keys = s3_hook.list_keys(bucket_name=QUARTZ_STASH_S3_BUCKET, prefix=prefix)
         if keys:
             if len(keys) == 1 and keys[0].endswith(".csv"):
                 logger.info("Found single CSV file: ", str(keys[0]))
                 return keys[0]
             else:
                 raise AirflowFailException(
-                    f"Unexpected files found in S3 bucket {bucket_name} and prefix {prefix}: {keys}"
+                    f"Unexpected files found in S3 bucket {QUARTZ_STASH_S3_BUCKET} and prefix {prefix}: {keys}"
                 )
         else:
             raise AirflowFailException(
-                f"No files found in the specified S3 bucket name {bucket_name} and prefix {prefix}."
+                f"No files found in the specified S3 bucket name {QUARTZ_STASH_S3_BUCKET} and prefix {prefix}."
             )
 
     s3_key = get_s3_key()
 
     pull_data_from_file = S3ToPostgresOperator(
         task_id=f"pull_{DAG_ID}_from_file",
-        s3_key=s3_key,
-        s3_bucket=params.get("quartz_stash_s3_bucket"),
         aws_conn_id="quartz_stash",
-        postgres_table_name=f"{DAG_ID}.pull_data_{'{{ ds_nodash }}'}",
         postgres_conn_id="postgres_default",
+        s3_bucket=QUARTZ_STASH_S3_BUCKET,
+        s3_key=s3_key,
+        postgres_table_name=f"{DAG_ID}.pull_data_{'{{ ds_nodash }}'}",
         schema_types=ALL_SOURCE_COLUMNS,
-        mode="truncate",
+        mode="create" if RUNTIME_ENVIRONMENT in ["production", "staging"] else "drop-create",
     )
 
     create_source_table >> s3_key >> pull_data_from_file

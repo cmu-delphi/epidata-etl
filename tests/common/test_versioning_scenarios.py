@@ -158,7 +158,9 @@ def run_insert_procedure(
     """Run the versioning insert and update procedure for a single file."""
     dag_schema = params["params"]["dag_schema"]
     # Write test file data into raw table.
-    load_csv_to_postgres(pg_hook, file_path, f"{dag_schema}.{source_table_name}", {"value": "INT"})
+    load_csv_to_postgres(pg_hook, file_path, f"{dag_schema}.{source_table_name}")
+    # Cast value to INT
+    pg_hook.run(f"ALTER TABLE {dag_schema}.{source_table_name} ALTER COLUMN value TYPE INT USING value::INT;")
     params["params"] = params["params"] | {
         "report_ts_nominal": report_ts_nominal,
         "report_ts_actual": report_ts_actual,
@@ -223,7 +225,7 @@ def test_versioning_scenario(pg_hook_delphi, scenario: Scenario):
     # Parameters needed by SQL templates.
     params = {
         "params": {
-            "pipeline_run_schema": f"test_versioning_{scenario.name}",
+            "pipeline_run_schema": f"test_pipeline_runs_{scenario.name}",
             "dag_schema": f"test_schema_{scenario.name}",
             "sub_source": "pytest_sub_source",
             "column_types": {
@@ -239,7 +241,7 @@ def test_versioning_scenario(pg_hook_delphi, scenario: Scenario):
         }
     }
 
-    # Clear from previous runs.
+    # Just in case, clear any leftover tables from previous runs.
     clear_tables(pg_hook_delphi, params)
 
     # Initialize versioning schema.
@@ -298,6 +300,9 @@ def test_versioning_scenario(pg_hook_delphi, scenario: Scenario):
         print(f"\nActual results written to: {output_path}")
         print(f"{'=' * 80}\n")
         raise AssertionError(f"Scenario '{scenario.name}' failed: {e}") from e
+    finally:
+        # Clean up after test. You might want to disable this for debugging.
+        clear_tables(pg_hook_delphi, params)
 
 
 def test_discover_scenarios():

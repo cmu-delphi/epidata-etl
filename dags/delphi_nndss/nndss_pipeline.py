@@ -106,8 +106,9 @@ def nndss():
         Determine how many chunks we need to split the data into
         based on the row count and chunk size.
         """
-        hook = SocrataHook(dataset_id=DATASET)
-        row_count = hook.get_row_count()
+        # TODO: Need to rework NNDSS.
+        hook = SocrataHook()
+        row_count = hook.get_row_count(dataset_id=DATASET)
         chunk_total = (row_count // CHUNK_SIZE) + 1
 
         keys = []

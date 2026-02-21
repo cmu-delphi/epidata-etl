@@ -182,14 +182,13 @@ def google_symptoms():
 
         pull_google_symptoms_from_file = S3ToPostgresOperator(
             task_id=f"pull_{geo_level}_{DAG_ID}_from_file",
+            aws_conn_id=AWS_CONN_ID,
+            postgres_conn_id=PG_CONN_ID,
             s3_bucket=AWS_S3_BUCKET,
             s3_key="{{ ti.xcom_pull(task_ids='generate_s3_key_for_" + geo_level + "') }}",
             postgres_table_name=f"{DAG_ID}.{geo_level}_{'{{ ds_nodash }}'}",
             schema_types=CONST.SOURCE_META_SYMPTOM_COLTYPES,
-            postgres_conn_id=PG_CONN_ID,
-            aws_conn_id=AWS_CONN_ID,
-            datetime_formats={"%Y-%m-%d": "date"},
-            mode="truncate",
+            mode="create" if RUNTIME_ENVIRONMENT in ["production", "staging"] else "drop-create",
             trigger_rule="none_failed_min_one_success",
         )
 
