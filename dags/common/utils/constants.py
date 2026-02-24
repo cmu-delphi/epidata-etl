@@ -250,3 +250,8 @@ TIMESTAMP_REGEX = r"\d{4}\d{2}\d{2}T\d{2}\d{2}\d{2}"
 # Required constants, commonly used in most dags
 AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
 BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
+# connection ids
+AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET", "localdev")
+PG_CONN_ID = "postgres_default"
+AWS_CONN_ID = "aws_default"
+SOCRATA_CONN_ID = "socrata_conn_id"
