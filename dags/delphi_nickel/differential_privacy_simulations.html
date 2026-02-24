@@ -356,6 +356,8 @@ Nickel (and other binomial proportions)</h1>
 </div>
 
 
+<div id="framework" class="section level2">
+<h2>Framework</h2>
 <p>A differentially private proportion <span class="math inline">\(\hat{p}\)</span> is produced by adding Laplacian
 noise with mean <span class="math inline">\(0\)</span> and location
 parameter <span class="math inline">\(\frac{\Delta}{\varepsilon}\)</span> to the raw
@@ -391,7 +393,7 @@ in one of several calculations at <span class="math inline">\(g\)</span>
 different geographic levels, and in <span class="math inline">\(d\)</span> computations where <span class="math inline">\(d\)</span> is the size of the rolling window
 (e.g. 7-day rolling window). So our privacy budget is divided up between
 these <span class="math inline">\(g d\)</span> calculations. If we want
-<span class="math inline">\(\varepsilon_total = 1\)</span>, then <span class="math inline">\(\sum_{i}\varepsilon_i = 1\)</span> implies that
+<span class="math inline">\(\varepsilon_{total} = 1\)</span>, then <span class="math inline">\(\sum_{i}\varepsilon_i = 1\)</span> implies that
 for each computation <span class="math inline">\(i\)</span>, <span class="math inline">\(\varepsilon_i = \frac{1}{g d}\)</span>.</p>
 <p>The sensitivity, <span class="math inline">\(\Delta\)</span>, is
 defined as the maximum change in the calculation output (proportion, in
@@ -545,26 +547,30 @@ data in 7 calculations). Are we accounting twice for including each
 observation in 7 different week calculations? It sounds like the reason
 each “7” (parameter <span class="math inline">\(d\)</span>) is included
 is the same, but we determined sensitivity and <span class="math inline">\(\varepsilon_i\)</span> separately.</p>
+<p>I think we aren’t double-counting. Imagine we want to calculate a
+<em>single</em> (non-rolling) proportion using 1 day of data vs 7 days
+of data. In that case, estimates for 1-day case would be as above. For
+the 7-day case, sensitivity <span class="math inline">\(\Delta\)</span>
+would still be <span class="math inline">\(\frac{7 e}{n_7}\)</span>, but
+<span class="math inline">\(\varepsilon_i\)</span> would be <span class="math inline">\(\frac{1}{g}\)</span> since we aren’t re-using
+observations in multiple computations. So we’re able to imagine a
+scenario where the two <span class="math inline">\(d\)</span> parameters
+can be separated.</p>
 </div>
-<div id="notes" class="section level2">
-<h2>Notes</h2>
-<p>person-level vs event-level: each person can contribute up to 21
-counts per data point, one count per date per encountertype, then summed
-over 7 days and over 3 encountertypes (for outpatient signal) and 1
-encountertype (for inpatient signal). Could also count to find max
-contribution that is actually in the dataset, but theoretical max is 21
-points for outpatient and 7 points for inpatient</p>
-<p>need more noise since data points are not disjoint? [yes] 6 of 7
-dates are reused because of weekly summing. Does increasing sensitivity
-to 21/n/epsilon account for this already? [no]</p>
-<p>Reusing datapoints for low-level (county) and aggregated geos (state,
-etc) also uses up privacy budget. Can think of epsilon as per day per
-month, etc</p>
-<p>Separate numerator and denominator noise? Think this doesn’t
-matter</p>
-<p>do like google and remove values if have less than 50% chance of
-being within +-25% of original value – reasonable way to get rid of
-possibility of adding huge amount of noise. Still +-25% is large.</p>
+<div id="extensions" class="section level3">
+<h3>Extensions</h3>
+<p>It’s possible that we will add large amounts of noise to a proportion
+estimate. In the Google Symptoms dataset, Google addresses this by
+removing values if they have less than 50% chance of being within +-25%
+of the original (unnoised) value. Still, a +-25% range is large. And
+given the results of the simulations below, this would remove much of
+our data.</p>
+<p>Gaussian noise (Renyi differential privacy) should have lower chance
+of producing large amounts of noise.</p>
+</div>
+</div>
+<div id="simulations" class="section level2">
+<h2>Simulations</h2>
 <pre class="r"><code>## Generate noised proportions and corresponding standard errors for a range of
 ## target proportions
 # Output includes reference proportion (target proportion) and standard error

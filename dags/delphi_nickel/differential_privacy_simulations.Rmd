@@ -4,6 +4,8 @@ output: html_document
 date: "2026-02-23"
 ---
 
+## Framework
+
 A differentially private proportion $\hat{p}$ is produced by adding Laplacian noise with mean $0$ and location parameter $\frac{\Delta}{\varepsilon}$ to the raw proportion $p$, like
 
 $$\hat{p} = p + \text{Lap}(\mu = 0, b = \frac{\Delta}{\varepsilon})$$
@@ -26,7 +28,7 @@ Additionally, if multiple computations are being run on the same data, then the 
 This is called the privacy budget.
 In our applications, a given observation is included in one of several calculations at $g$ different geographic levels, and in $d$ computations where $d$ is the size of the rolling window (e.g. 7-day rolling window).
 So our privacy budget is divided up between these $g d$ calculations.
-If we want $\varepsilon_total = 1$, then $\sum_{i}\varepsilon_i = 1$ implies that for each computation $i$, $\varepsilon_i = \frac{1}{g d}$.
+If we want $\varepsilon_{total} = 1$, then $\sum_{i}\varepsilon_i = 1$ implies that for each computation $i$, $\varepsilon_i = \frac{1}{g d}$.
 
 The sensitivity, $\Delta$, is defined as the maximum change in the calculation output (proportion, in our case) when a single observation is removed.
 For a binomial proportion, an observation can either contribute $\frac{0}{n}$ (negative result) or $\frac{1}{n}$ (positive result), so the sensitivity is set to $\frac{1}{n}$.
@@ -170,6 +172,23 @@ The numerator of the Laplacian location parameter $b$ contains two $7$s, one fro
 Are we accounting twice for including each observation in 7 different week calculations?
 It sounds like the reason each "7" (parameter $d$) is included is the same, but we determined sensitivity and $\varepsilon_i$ separately.
 
+I think we aren't double-counting.
+Imagine we want to calculate a _single_ (non-rolling) proportion using 1 day of data vs 7 days of data.
+In that case, estimates for 1-day case would be as above.
+For the 7-day case, sensitivity $\Delta$ would still be $\frac{7 e}{n_7}$, but $\varepsilon_i$ would be $\frac{1}{g}$ since we aren't re-using observations in multiple computations.
+So we're able to imagine a scenario where the two $d$ parameters can be separated.
+
+### Extensions
+
+It's possible that we will add large amounts of noise to a proportion estimate.
+In the Google Symptoms dataset, Google addresses this by removing values if they have less than 50% chance of being within +-25% of the original (unnoised) value.
+Still, a +-25% range is large.
+And given the results of the simulations below, this would remove much of our data.
+
+Gaussian noise (Renyi differential privacy) should have lower chance of producing large amounts of noise.
+
+
+## Simulations
 
 ```{r setup, include=FALSE}
 knitr::opts_chunk$set(echo = TRUE)
@@ -180,25 +199,6 @@ library("purrr")
 library("ggplot2")
 library("dplyr")
 ```
-
-## Notes
-
-person-level vs event-level: each person can contribute up to 21 counts per
-data point, one count per date per encountertype, then summed over 7 days and
-over 3 encountertypes (for outpatient signal) and 1 encountertype (for
-inpatient signal). Could also count to find max contribution that is actually
-in the dataset, but theoretical max is 21 points for outpatient and 7 points for inpatient
-
-need more noise since data points are not disjoint? [yes] 6 of 7 dates are reused
-because of weekly summing. Does increasing sensitivity to 21/n/epsilon account for this already? [no]
-
-Reusing datapoints for low-level (county) and aggregated geos (state, etc)
-also uses up privacy budget. Can think of epsilon as per day per month, etc
-
-Separate numerator and denominator noise? Think this doesn't matter
-
-do like google and remove values if have less than 50% chance of being within +-25% of original value -- reasonable way to get rid of possibility of adding huge amount of noise. Still +-25% is large.
-
 
 
 ```{r}
