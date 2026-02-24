@@ -45,7 +45,7 @@ Therefore
 
 $$\Delta_{inpatient} = \frac{(d\text{ days}) (1\text{ encountertypes})}{n} = \frac{d}{n}$$
 
-Let's generalize this to
+We can generalize this to
 
 $$\Delta_{e} = \frac{(d\text{ days}) (e\text{ encountertypes})}{n} = \frac{d e}{n}$$
 
@@ -55,13 +55,13 @@ That would let us reduce the sensitivity and thus reduce required noise.
 The risk of reidentification is lower if we choose to obfuscate the person/user.
 This is because our $de$ medical encounters for a single patient in a given rolling window are correlated -- it is likely that encounters close together in time are all about the same medical issue.
 Therefore, obfuscating a single one of those potentially leaves a lot of information behind about the underlying person and medical issue.
-This increases the amount of noise required by a large margin.
-It also poses problems for generalizing this approach.
+Obfuscating at the user level increases the amount of noise required by a large margin.
+It also poses problems for generalizing our privacy approach.
 
 We would like to be able to apply this obfuscation approach to any dataset, whether we have the line-level data or not.
 In cases where we don't have line-level data, we may not know how many times a patient could be counted in the same aggregate metric, and therefore can't exactly set the sensitivity.
 
-To reduce sensitivity and thus required noise, we could consider only letting each person count $k$ times instead of the full $d$ or $3d$ times.
+To reduce sensitivity and thus required noise, we could consider only letting each person contribute a max of $k$ observations instead of the full possible $d$ or $3d$ times.
 This is what the Google Symptoms dataset does.
 However, it also only works if we have line-level data.
 
@@ -110,7 +110,7 @@ So we can more easily compare expressions between the 1-day and 7-day windows, w
 We will assume that the underlying proportion $p$ is the same in both cases.
 Then we have
 
-\begin{equation}
+\begin{align}
 d &= 1 \\
 n_1 &= \frac{n_7}{7} \\
 \Delta_{e} &= \frac{7 e}{n_7} \\

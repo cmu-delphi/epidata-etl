@@ -415,7 +415,7 @@ days}) (3\text{ encountertypes})}{n} = \frac{3d}{n}\]</span></p>
 (<code>IP</code>). Therefore</p>
 <p><span class="math display">\[\Delta_{inpatient} = \frac{(d\text{
 days}) (1\text{ encountertypes})}{n} = \frac{d}{n}\]</span></p>
-<p>Let’s generalize this to</p>
+<p>We can generalize this to</p>
 <p><span class="math display">\[\Delta_{e} = \frac{(d\text{ days})
 (e\text{ encountertypes})}{n} = \frac{d e}{n}\]</span></p>
 <p>It is possible that in our actual data, patients only have at most 3,
@@ -429,17 +429,17 @@ medical encounters for a single patient in a given rolling window are
 correlated – it is likely that encounters close together in time are all
 about the same medical issue. Therefore, obfuscating a single one of
 those potentially leaves a lot of information behind about the
-underlying person and medical issue. This increases the amount of noise
-required by a large margin. It also poses problems for generalizing this
-approach.</p>
+underlying person and medical issue. Obfuscating at the user level
+increases the amount of noise required by a large margin. It also poses
+problems for generalizing our privacy approach.</p>
 <p>We would like to be able to apply this obfuscation approach to any
 dataset, whether we have the line-level data or not. In cases where we
 don’t have line-level data, we may not know how many times a patient
 could be counted in the same aggregate metric, and therefore can’t
 exactly set the sensitivity.</p>
 <p>To reduce sensitivity and thus required noise, we could consider only
-letting each person count <span class="math inline">\(k\)</span> times
-instead of the full <span class="math inline">\(d\)</span> or <span class="math inline">\(3d\)</span> times. This is what the Google
+letting each person contribute a max of <span class="math inline">\(k\)</span> observations instead of the full
+possible <span class="math inline">\(d\)</span> or <span class="math inline">\(3d\)</span> times. This is what the Google
 Symptoms dataset does. However, it also only works if we have line-level
 data.</p>
 <p>Let’s rewrite our expressions for <span class="math inline">\(\hat{p}\)</span> and <span class="math inline">\(\hat{\sigma}\)</span> using our new parameters.
@@ -482,8 +482,12 @@ n_1 &amp;= \text{total sample size (denominator in the proportion)} \\
 windows, we’ll rewrite the parameters in terms of <span class="math inline">\(n_7\)</span>, the sample size of the 7-day window.
 We will assume that the underlying proportion <span class="math inline">\(p\)</span> is the same in both cases. Then we
 have</p>
-<p>\begin{equation} d &amp;= 1 \ n_1 &amp;= \ _{e} &amp;= \ _i &amp;=
-\end{align}</p>
+<p><span class="math display">\[\begin{align}
+d &amp;= 1 \\
+n_1 &amp;= \frac{n_7}{7} \\
+\Delta_{e} &amp;= \frac{7 e}{n_7} \\
+\varepsilon_i &amp;= \frac{1}{g}
+\end{align}\]</span></p>
 <p>and</p>
 <p><span class="math display">\[\begin{align}
 \hat{p_1} &amp;= p + \text{Lap}(\mu = 0, b = \frac{g e d^2}{n}) \\
