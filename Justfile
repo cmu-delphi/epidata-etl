@@ -136,7 +136,12 @@ astro-pytest:
 
 # Run development CI/CD tests
 local-development-cicd:
-    uv run tools/deploy_development.py local-run --verbose --all
+    #!/usr/bin/env bash
+    if [ ! command -v uv ]; then
+        uv run tools/deploy_development.py local-run --verbose --all
+    else
+        python tools/deploy_development.py local-run --verbose --all
+    fi
 
 #
 # Environment variables
