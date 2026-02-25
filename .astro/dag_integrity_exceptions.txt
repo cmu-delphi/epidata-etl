@@ -1,4 +1,1 @@
 # Add dag files to exempt from parse test below. ex: dags/<test-file>
-dags/delphi_nndss/nndss_pipeline.py
-dags/delphi_nwss_wastewater/nwss_metric_pipeline.py
-dags/delphi_nwss_wastewater/nwss_concentration_pipeline.py

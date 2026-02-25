@@ -1,190 +1,151 @@
 """indicator pipeline for nndss (notifiable diease)"""
 
-import os
 from datetime import datetime
+from pathlib import Path
 
-import pendulum
-import structlog
-from airflow.providers.amazon.aws.hooks.s3 import S3Hook
-from airflow.providers.amazon.aws.transfers.s3_to_sql import S3ToSqlOperator
-from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
-from airflow.providers.standard.operators.python import BranchPythonOperator
-from airflow.providers.standard.sensors.python import PythonSensor
-from airflow.sdk import dag, task, task_group
-from airflow.task.trigger_rule import TriggerRule
-from airflow.timetables.events import EventsTimetable
+from airflow.exceptions import AirflowFailException
+from airflow.sdk import Asset, dag, task
 
 import dags.common.utils.constants as GLOBAL_CONST
-from dags.common.hooks.socrata_hook import SocrataHook
-from dags.common.operators.socrata_s3_operator import SocrataToS3Operator
-from dags.common.utils.data_loading import read_csv_gz_to_list_iterator
-from dags.common.utils.helper_functions import check_updates_socrata, determine_pull_source
-from dags.delphi_nndss.utils.constants import ALL_SOCRATA_COLUMNS
-
-# connection ids
-AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET", "localdev")
-PG_CONN_ID = "postgres_default"
-AWS_CONN_ID = "aws_default"
-
-# unique-ish per dag (some may share constants)
-DAG_ID = "nndss"
-DATASET = "x9gk-5huc"
-S3_KEY = f"{DAG_ID}/{'{{ ds_nodash }}'}/nndss_{'{{ data_interval_start | ts_nodash }}'}"
-CHUNK_SIZE = 500_000
-RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT", "local")
-SCHEDULE_OVERRIDE = os.getenv("NNDSS_ASSET_SCHEDULE", None)
-match RUNTIME_ENVIRONMENT:
-    case "production" | "staging":
-        # We generally want production and staging to run either continuously or
-        # at some regular schedule.
-        SCHEDULE = SCHEDULE_OVERRIDE or "0 0 * * 5"
-    case "development" | "local" | _:
-        # In development, we want to run only on manual runs, so we set the schedule to a single date.
-        # In local, just modify this variable to get the desired schedule.
-        SCHEDULE = SCHEDULE_OVERRIDE or EventsTimetable(
-            event_dates=[pendulum.from_format("2024-09-13T12:00:00", "YYYY-MM-DDTHH:mm:ss")]
-        )
+import dags.delphi_nndss.utils.constants as CONST
+from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
+from dags.common.task_groups.versioning import make_versioning_tasks
+from dags.common.utils.helper_functions import run_sql
+from dags.delphi_nndss.utils.nndss_tasks import make_acq_table, nndss_geomapping, normalize_nndss_table
 
 
 @dag(
-    dag_id=DAG_ID,
-    schedule=SCHEDULE,
+    dag_id=CONST.PIPELINE_ID,
+    schedule=Asset(CONST.ASSET_NAME),
     start_date=datetime(2025, 2, 13),
+    render_template_as_native_obj=True,
     catchup=False,
     tags=[
         GLOBAL_CONST.TAG_REAL_INDICATOR,
         GLOBAL_CONST.TAG_UNDER_CONSTRUCTION,
+        GLOBAL_CONST.TAG_ASSET_CONSUMER,
     ],
-    template_searchpath=[f"{GLOBAL_CONST.BASE_SQL_PATH}/nndss", f"{GLOBAL_CONST.BASE_SQL_PATH}/common"],
-    max_active_runs=1,
+    template_searchpath=[
+        f"{GLOBAL_CONST.BASE_SQL_PATH}/nndss",
+        f"{GLOBAL_CONST.BASE_SQL_PATH}/common",
+        f"{GLOBAL_CONST.BASE_SQL_PATH}/common/versioning",
+        f"{GLOBAL_CONST.BASE_SQL_PATH}/common/geomap",
+    ],
+    params={**GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS},
+    max_active_runs=1000,
 )
 def nndss():
-    # Static variable for current date (YYYYMMDD) to prevent day change in between tasks.
-    now = pendulum.now("UTC").format("YYYYMMDD")
+    if CONST.AWS_S3_BUCKET is None:
+        raise ValueError("AWS_S3_BUCKET environment variable is not set.")
 
-    # TODO: test and adjust chunk_size accordingly.
-    # point is to make chunk_size big enought to be worthy of spawning another worker,
-    # but small enough that we're minimizing time spent pulling in total
-    task_logger = structlog.get_logger("airflow.task")
+    nndss_asset = Asset(CONST.ASSET_NAME)
 
-    # TODO this solution does not account for race conditions
-    check_nndss_updates = PythonSensor(
-        task_id=f"check_{DAG_ID}_updates",
-        python_callable=check_updates_socrata,
-        op_kwargs={"dataset_id": DATASET},
-        mode="reschedule",
-        timeout=60 * 10,
-    )
+    @task(inlets=[nndss_asset], multiple_outputs=True)
+    def get_dag_data(triggering_asset_events):
+        """Returns a set of useful variables derived from the asset event."""
+        asset_event = triggering_asset_events[nndss_asset]
+        if len(asset_event) == 0:
+            raise ValueError(
+                f"There are no events for this asset, {nndss_asset}. Run the dag that generates this asset or manually add one."
+            )
 
-    create_source_table = SQLExecuteQueryOperator(
-        task_id="create_source_table",
-        conn_id=PG_CONN_ID,
-        sql="create_and_overwrite_tables.sql",
+        extra = asset_event[-1].extra
+        table_prefix = extra["metadata"]
+        if table_prefix not in CONST.VALID_PREFIXES:
+            raise AirflowFailException(f"{table_prefix} isn't one of the allowed prefixes: {CONST.VALID_PREFIXES}")
+
+        return {
+            "s3_filename": extra["filename"],
+            "source_date": extra["source_date"],
+            "table_prefix": table_prefix,
+            "load_table_name": f"{table_prefix}_{extra['source_date']}",
+            "normalized_table_name": f"{table_prefix}_normalized_{extra['source_date']}",
+            "long_table_name": f"{table_prefix}_{CONST.LONG_TABLE_NAME}_{extra['source_date']}",
+            "acq_table_name": f"{table_prefix}_acq_table_{extra['source_date']}",
+        }
+
+    dag_data = get_dag_data()
+
+    _create_long_table = run_sql(
+        Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/common/create_and_overwrite_tables.sql"),
         params={
-            "table_name": "pull_data",
-            "columns": ALL_SOCRATA_COLUMNS,
-            "source": DAG_ID,
-            "runtime_environment": RUNTIME_ENVIRONMENT,
+            "source": CONST.PIPELINE_ID,
+            "table_name": dag_data["long_table_name"],
+            "columns": {
+                "signal": "TEXT",
+                "geo_type": "TEXT",
+                "geo_value": "TEXT",
+                "fill_method": "TEXT",
+                "time_value": "INTEGER",
+                "value": "DOUBLE PRECISION",
+            },
+            "primary_keys": CONST.LONG_TABLE_PRIMARY_KEYS,
+            "runtime_environment": CONST.RUNTIME_ENVIRONMENT,
         },
+        task_id="create_long_table",
     )
 
-    determine_pull_method = BranchPythonOperator(
-        task_id="determine_pull_method",
-        python_callable=determine_pull_source,
-        op_kwargs={
-            "aws_conn_id": AWS_CONN_ID,
-            "source": DAG_ID,
-            "bucket": AWS_S3_BUCKET,
-            "pull_fresh_task_id": "api.determine_S3_keys_from_api",
-            "pull_old_task_id": "S3.determine_S3_keys_from_S3",
+    pull_nndss_from_s3 = S3ToPostgresOperator(
+        task_id=f"pull_{CONST.PIPELINE_ID}_from_s3",
+        aws_conn_id=CONST.AWS_CONN_ID,
+        postgres_conn_id=CONST.PG_CONN_ID,
+        s3_bucket=CONST.AWS_S3_BUCKET,
+        s3_key=dag_data["s3_filename"],
+        postgres_table_name=f"{CONST.PIPELINE_ID}.{dag_data['load_table_name']}",
+        schema_types=None,
+        mode="create" if CONST.RUNTIME_ENVIRONMENT in ["production", "staging"] else "drop-create",
+        trigger_rule="none_failed_min_one_success",
+    )
+
+    normalize_load_table = normalize_nndss_table(dag_data["load_table_name"], dag_data["normalized_table_name"])
+    geomapping_task = nndss_geomapping(
+        normalized_table_name=dag_data["normalized_table_name"],
+        long_table_name=dag_data["long_table_name"],
+        source_date_str=dag_data["source_date"],
+        crosswalk_version_id=CONST.CROSSWALK_VERSION,
+    )
+
+    acq_table = make_acq_table(
+        f"{CONST.PIPELINE_ID}.{dag_data['long_table_name']}",
+        f"{CONST.PIPELINE_ID}.{dag_data['acq_table_name']}",
+    )
+
+    # the final step that loads data into the API; all signal processing Tasks should ultimately chain to this and versioning:
+    # TODO: Operator doesn't work because handling time_values with epiweeks time is not implemented.
+    # acquisition_task = AcquisitionOperator(
+    #     postgres_conn_id=CONST.PG_CONN_ID,
+    #     ssh_conn_id="acquisition_ssh_default",
+    #     cronicle_conn_id="cronicle_default",
+    #     time_type="week",
+    #     issue_date=dag_data["source_date"],
+    #     source="nndss",
+    #     load_table=acq_table,
+    # )
+
+    # 1. Create long table of all the data: signal, week_end, geo_value, fill_method, value. (done above)
+    # 2. Setup versioning tables and triggers.
+    # 3. Load everything from the single table into the versioned table.
+    versioning_tasks = make_versioning_tasks(
+        CONST.PG_CONN_ID,
+        CONST.PIPELINE_ID,
+        column_types={
+            "signal": "TEXT",
+            "geo_type": "TEXT",
+            "geo_value": "TEXT",
+            "fill_method": "TEXT",
+            "time_value": "INTEGER",
+            "value": "DOUBLE PRECISION",
         },
+        primary_keys=CONST.LONG_TABLE_PRIMARY_KEYS,
+        source_table_name=dag_data["long_table_name"],
+        report_ts_nominal=dag_data["source_date"],
+        raw_file_name=dag_data["s3_filename"],
+        value_columns=["value"],
+        triggering_asset=None,
     )
 
-    @task(task_id="determine_S3_keys_from_api", trigger_rule=TriggerRule.NONE_FAILED_MIN_ONE_SUCCESS)
-    def determine_S3_keys_from_api():
-        """
-        Determine how many chunks we need to split the data into
-        based on the row count and chunk size.
-        """
-        # TODO: Need to rework NNDSS.
-        hook = SocrataHook()
-        row_count = hook.get_row_count(dataset_id=DATASET)
-        chunk_total = (row_count // CHUNK_SIZE) + 1
-
-        keys = []
-        for chunk in range(chunk_total):
-            keys.append(f"{DAG_ID}/pull_data_{now}_chunk_{chunk_total}_{chunk}.csv.gz")
-
-        task_logger.info(f"S3 keys to be used: {keys}")
-        return keys
-
-    @task(task_id="determine_S3_keys_from_S3", trigger_rule=TriggerRule.NONE_FAILED_MIN_ONE_SUCCESS)
-    def determine_S3_keys_from_S3():
-        """
-        Determine S3 keys representing data chunks, from existing files in S3.
-        """
-        prefix = f"{DAG_ID}/pull_data_{now}"
-        task_logger.info("Determining S3 keys from bucket:", AWS_S3_BUCKET, "with prefix:", prefix)
-        s3_hook = S3Hook(aws_conn_id=AWS_CONN_ID)
-        keys = s3_hook.list_keys(bucket_name=AWS_S3_BUCKET, prefix=prefix, delimiter="/")
-
-        # TODO: validate keys (correct chunk count based on naming, etc)
-        task_logger.info(f"S3 keys found: {keys}")
-        return keys
-
-    @task_group(group_id="api")
-    def api():
-        S3_keys_from_api = determine_S3_keys_from_api()
-        pull_from_api = SocrataToS3Operator.partial(
-            task_id=f"pull_{DAG_ID}_from_api",
-            aws_conn_id=AWS_CONN_ID,
-            s3_bucket=AWS_S3_BUCKET,
-            dataset_id=DATASET,
-            chunk_size=CHUNK_SIZE,
-            retries=5,
-            retry_delay=pendulum.duration(seconds=20),
-            retry_exponential_backoff=True,
-        ).expand(
-            s3_key=S3_keys_from_api,
-        )
-        S3_keys_from_api >> pull_from_api
-
-    api = api()
-
-    @task_group(group_id="S3")
-    def S3():
-        S3_keys_from_S3 = determine_S3_keys_from_S3()
-        pull_from_S3 = S3ToSqlOperator.partial(
-            task_id=f"pull_{DAG_ID}_from_S3",
-            s3_bucket=AWS_S3_BUCKET,
-            table=f"{DAG_ID}.pull_data_{'{{ ds_nodash }}'}",
-            column_list=list(ALL_SOCRATA_COLUMNS.keys()),
-            sql_conn_id=PG_CONN_ID,
-            aws_conn_id=AWS_CONN_ID,
-            parser=lambda filepath: read_csv_gz_to_list_iterator(filepath, ALL_SOCRATA_COLUMNS),
-            trigger_rule="all_done",
-            commit_every=CHUNK_SIZE,
-            retries=5,
-            retry_delay=pendulum.duration(seconds=10),
-            retry_exponential_backoff=True,
-            queue="s3-to-sql",
-        ).expand(
-            s3_key=S3_keys_from_S3,
-        )
-        S3_keys_from_S3 >> pull_from_S3
-
-    S3 = S3()
-
-    nndss_sql_pipeline = SQLExecuteQueryOperator(
-        task_id="nndss_sql_pipeline",
-        conn_id=PG_CONN_ID,
-        sql="pipeline_run.sql",
-        params={"source": DAG_ID},
-    )
-
-    create_source_table >> determine_pull_method >> [check_nndss_updates, api, S3]
-    check_nndss_updates >> api
-    api >> S3 >> nndss_sql_pipeline
+    (dag_data >> _create_long_table >> pull_nndss_from_s3 >> normalize_load_table >> geomapping_task >> acq_table)
+    geomapping_task >> versioning_tasks["before"]
 
 
 nndss()

@@ -2,9 +2,6 @@
 
 import os
 
-import pendulum
-from airflow.timetables.events import EventsTimetable
-
 PIPELINE_ID = "nrevss"
 SOCRATA_ID = "rgnm-fkqb"
 ASSET_NAME = "nrevss_raw_asset"
@@ -29,9 +26,7 @@ match RUNTIME_ENVIRONMENT:
     case "development" | "local" | _:
         # In development, we want to run only on manual runs, so we set the schedule to a single date.
         # In local, just modify this variable to get the desired schedule.
-        SCHEDULE = SCHEDULE_OVERRIDE or EventsTimetable(
-            event_dates=[pendulum.from_format("2024-09-13T12:00:00", "YYYY-MM-DDTHH:mm:ss")]
-        )
+        SCHEDULE = SCHEDULE_OVERRIDE or None
 
 
 SOCRATA_PREFIX = "socrata"
