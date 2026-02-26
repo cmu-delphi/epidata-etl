@@ -30,12 +30,11 @@ def test_dataset(pg_hook_delphi):
     """Test dataset."""
     # fmt: skip
     df = get_test_dataset()
-    df_schema = {"time_value": "date", "geo_value": "varchar(5)", "a": "float8"}
     # for airflow run this is generated through sqlexecuteoperator which has the context
     pg_hook_delphi.write_polars_df_to_postgres(
         df,
         f"test_schema.test_dataset__{CONSTS.DEFAULT_DS_NODASH}",
-        df_schema,
+        schema_types={"time_value": "date", "geo_value": "varchar(5)", "val": "float8"},
         mode="create",
     )
     yield
@@ -225,7 +224,7 @@ def test_geomap_aggregation_real_data(pg_hook_delphi, test_dataset, load_reduced
         to_table_name=f"{to_table_prefix}__{'{{ ds_nodash }}'}",
         from_code=from_code,
         to_code=to_code,
-        data_col="a",
+        data_col="val",
         group_by_cols=["time_value"],
         crosswalk_table_name="test_schema.crosswalk_data",
         crosswalk_version_id=20200101,

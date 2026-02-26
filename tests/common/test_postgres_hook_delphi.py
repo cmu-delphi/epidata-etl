@@ -11,112 +11,20 @@ write_csv_text_to_postgres rather than mocking it, so Postgres is required
 for that.
 """
 
+import gzip
 import io
+from unittest.mock import patch
+
 import pandas as pd
 import polars as pl
 
 from tests.conftest import create_postgres_table, get_table_data
 
 
-def test_write_csv_text_to_postgres_truncate(pg_hook_delphi, sample_csv_data, sample_schema_types):
-    """Test CSV loading from S3 to Postgres."""
-    schema = "test_schema" # This is created by the pg_hook_delphi fixture.
-    table_name = "test_table"
-
-    # We need a stream because the copy_export command requires a file-like object.
-    csv_reader = io.StringIO(sample_csv_data)
-    csv_reader.seek(0)
-
-    pg_hook_delphi.write_csv_text_to_postgres(
-        csv_reader=csv_reader,
-        postgres_table_name=f"{schema}.{table_name}",
-        schema_types=sample_schema_types,
-        mode="create",
-    )
-
-    # Verify data was loaded correctly
-    result = get_table_data(pg_hook_delphi, f"{schema}.{table_name}", "records")
-    expected = [(1, "Alice", 25, 95.5), (2, "Bob", 30, 87.2), (3, "Charlie", 35, 92.1)]
-    assert result == expected
-
-
-def test_write_csv_text_to_postgres_truncate(pg_hook_delphi, sample_csv_data, sample_schema_types):
-    """Test CSV loading from S3 to Postgres with append mode."""
-    schema = "test_schema" # This is created by the pg_hook_delphi fixture.
-    table_name = "test_table"
-
-    # Create table with the correct schema.
-    create_postgres_table(pg_hook_delphi, sample_schema_types, f"{schema}.{table_name}")
-
-    # We need a stream because the copy_export command requires a file-like object.
-    csv_reader = io.StringIO(sample_csv_data)
-    csv_reader.seek(0)
-
-    # write twice to make sure it is included twice
-    pg_hook_delphi.write_csv_text_to_postgres(
-        csv_reader=csv_reader,
-        postgres_table_name=f"{schema}.{table_name}",
-        schema_types=sample_schema_types,
-        mode="append",
-    )
-    # reset the stream
-    csv_reader.seek(0)
-    pg_hook_delphi.write_csv_text_to_postgres(
-        csv_reader=csv_reader,
-        postgres_table_name=f"{schema}.{table_name}",
-        schema_types=sample_schema_types,
-        mode="append",
-    )
-
-    # Verify data was loaded correctly
-    result = get_table_data(pg_hook_delphi, f"{schema}.{table_name}", "records")
-    expected = [(1, "Alice", 25, 95.5), (2, "Bob", 30, 87.2), (3, "Charlie", 35, 92.1)]
-    assert result == expected + expected
-
-
-
-def test_write_csv_text_to_postgres_truncate(pg_hook_delphi, sample_csv_data, sample_schema_types):
-    """Test CSV loading from S3 to Postgres with truncate mode."""
-    schema = "test_schema" # This is created by the pg_hook_delphi fixture.
-    table_name = "test_table"
-
-    # Create table with the correct schema.
-    create_postgres_table(pg_hook_delphi, sample_schema_types, f"{schema}.{table_name}")
-
-    # We need a stream because the copy_export command requires a file-like object.
-    csv_reader = io.StringIO(sample_csv_data)
-    csv_reader.seek(0)
-
-    # run twice to make sure it doesn't just append
-    pg_hook_delphi.write_csv_text_to_postgres(
-        csv_reader=csv_reader,
-        postgres_table_name=f"{schema}.{table_name}",
-        schema_types=sample_schema_types,
-        mode="truncate",
-    )
-
-    # reset the stream
-    csv_reader.seek(0)
-    pg_hook_delphi.write_csv_text_to_postgres(
-        csv_reader=csv_reader,
-        postgres_table_name=f"{schema}.{table_name}",
-        schema_types=sample_schema_types,
-        mode="truncate",
-    )
-
-    # Verify data was loaded correctly
-    result = get_table_data(pg_hook_delphi, f"{schema}.{table_name}", "records")
-    expected = [(1, "Alice", 25, 95.5), (2, "Bob", 30, 87.2), (3, "Charlie", 35, 92.1)]
-    assert result == expected
-
-
 def test_write_polars_df_to_postgres(pg_hook_delphi, sample_csv_data, sample_schema_types):
     """Test writing a Polars DataFrame to Postgres."""
     schema = "test_schema" # This is created by the pg_hook_delphi fixture.
     table_name = "test_table"
-
-    # Create table with the correct schema.
-    create_postgres_table(pg_hook_delphi, sample_schema_types, f"{schema}.{table_name}")
 
     # Create a Polars DataFrame from the sample CSV data
     df = pl.read_csv(io.StringIO(sample_csv_data))
@@ -133,7 +41,7 @@ def test_write_polars_df_to_postgres(pg_hook_delphi, sample_csv_data, sample_sch
     expected = [(1, "Alice", 25, 95.5), (2, "Bob", 30, 87.2), (3, "Charlie", 35, 92.1)]
     assert result == expected
 
-def test_write_csv_text_to_postgres2_append(pg_hook_delphi, sample_csv_data, sample_schema_types):
+def test_write_csv_text_to_postgres_append(pg_hook_delphi, sample_csv_data, sample_schema_types):
     """Test writing a CSV file to Postgres."""
     schema = "test_schema" # This is created by the pg_hook_delphi fixture.
     table_name = "test_table"
@@ -145,7 +53,7 @@ def test_write_csv_text_to_postgres2_append(pg_hook_delphi, sample_csv_data, sam
     csv_reader = io.StringIO(sample_csv_data)
     csv_reader.seek(0)
 
-    pg_hook_delphi.write_csv_text_to_postgres2(
+    pg_hook_delphi.write_csv_text_to_postgres(
         csv_reader=csv_reader,
         postgres_table_name=f"{schema}.{table_name}",
         mode="append",
@@ -156,7 +64,7 @@ def test_write_csv_text_to_postgres2_append(pg_hook_delphi, sample_csv_data, sam
     expected = [(1, "Alice", 25, 95.5), (2, "Bob", 30, 87.2), (3, "Charlie", 35, 92.1)]
     assert result == expected
 
-def test_write_csv_text_to_postgres2_truncate(pg_hook_delphi, sample_csv_data, sample_schema_types):
+def test_write_csv_text_to_postgres_drop(pg_hook_delphi, sample_csv_data, sample_schema_types):
     """Test writing a CSV file to Postgres."""
     schema = "test_schema" # This is created by the pg_hook_delphi fixture.
     table_name = "test_table"
@@ -168,16 +76,17 @@ def test_write_csv_text_to_postgres2_truncate(pg_hook_delphi, sample_csv_data, s
     csv_reader = io.StringIO(sample_csv_data)
     csv_reader.seek(0)
 
-    pg_hook_delphi.write_csv_text_to_postgres2(
+    pg_hook_delphi.write_csv_text_to_postgres(
         csv_reader=csv_reader,
         postgres_table_name=f"{schema}.{table_name}",
         mode="append",
     )
     csv_reader.seek(0)
-    pg_hook_delphi.write_csv_text_to_postgres2(
+    pg_hook_delphi.write_csv_text_to_postgres(
         csv_reader=csv_reader,
         postgres_table_name=f"{schema}.{table_name}",
-        mode="truncate",
+        schema_types=sample_schema_types,
+        mode="drop-create",
     )
 
     # Verify data was loaded correctly
@@ -185,7 +94,7 @@ def test_write_csv_text_to_postgres2_truncate(pg_hook_delphi, sample_csv_data, s
     expected = [(1, "Alice", 25, 95.5), (2, "Bob", 30, 87.2), (3, "Charlie", 35, 92.1)]
     assert result == expected
 
-def test_write_csv_text_to_postgres2_create(pg_hook_delphi, sample_csv_data):
+def test_write_csv_text_to_postgres_create(pg_hook_delphi, sample_csv_data):
     """Test writing a CSV file to Postgres."""
     schema = "test_schema" # This is created by the pg_hook_delphi fixture.
     table_name = "test_table"
@@ -194,7 +103,7 @@ def test_write_csv_text_to_postgres2_create(pg_hook_delphi, sample_csv_data):
     csv_reader = io.StringIO(sample_csv_data)
     csv_reader.seek(0)
 
-    pg_hook_delphi.write_csv_text_to_postgres2(
+    pg_hook_delphi.write_csv_text_to_postgres(
         csv_reader=csv_reader,
         postgres_table_name=f"{schema}.{table_name}",
         mode="create",
@@ -206,8 +115,8 @@ def test_write_csv_text_to_postgres2_create(pg_hook_delphi, sample_csv_data):
     expected = [("1", "Alice", "25", "95.5"), ("2", "Bob", "30", "87.2"), ("3", "Charlie", "35", "92.1")]
     assert result == expected
 
-def test_write_csv_text_to_postgres2_wrong_order(pg_hook_delphi):
-    """Test writing a CSV file to Postgres."""
+def test_write_csv_text_to_postgres_wrong_order(pg_hook_delphi):
+    """Test writing a CSV file to Postgres where the CSV file has a different column order from the schema."""
     wrong_order_csv_data = """score,name,id,age
 95.5,Alice,1,25
 87.2,Bob,2,30
@@ -223,7 +132,7 @@ def test_write_csv_text_to_postgres2_wrong_order(pg_hook_delphi):
     csv_reader = io.StringIO(wrong_order_csv_data)
     csv_reader.seek(0)
 
-    pg_hook_delphi.write_csv_text_to_postgres2(
+    pg_hook_delphi.write_csv_text_to_postgres(
         csv_reader=csv_reader,
         postgres_table_name=f"{schema}.{table_name}",
         mode="append",
@@ -239,9 +148,6 @@ def test_get_df(pg_hook_delphi, sample_csv_data, sample_schema_types):
     schema = "test_schema" # This is created by the pg_hook_delphi fixture.
     table_name = "test_table"
 
-    # Create table with the correct schema.
-    create_postgres_table(pg_hook_delphi, sample_schema_types, f"{schema}.{table_name}")
-
     # Create a Polars and Pandas DataFrame from the sample CSV data
     pl_df = pl.read_csv(io.StringIO(sample_csv_data))
 
@@ -255,3 +161,92 @@ def test_get_df(pg_hook_delphi, sample_csv_data, sample_schema_types):
     # Verify data was loaded correctly
     result = get_table_data(pg_hook_delphi, f"{schema}.{table_name}", "polars")
     assert result.equals(pl_df)
+
+
+@patch("airflow.providers.amazon.aws.hooks.s3.S3Hook.download_file")
+def test_write_s3_file_to_postgres(mock_download_file, pg_hook_delphi, sample_csv_data, sample_schema_types):
+    """Test loading a CSV.GZ file from S3 to Postgres."""
+    schema = "test_schema"
+    table_name = "test_table"
+
+    def write_gzipped_csv_to_path(**kwargs):
+        local_path = kwargs["local_path"]
+        """Write gzipped CSV data to the temp file path."""
+        with gzip.open(local_path + "data.csv.gz", "wt", encoding="utf-8") as f:
+            f.write(sample_csv_data)
+        return local_path + "data.csv.gz"
+
+    mock_download_file.side_effect = write_gzipped_csv_to_path
+
+    pg_hook_delphi.write_s3_file_to_postgres(
+        aws_conn_id="aws_default",
+        s3_bucket="test-bucket",
+        s3_key="test/data.csv.gz",
+        postgres_table_name=f"{schema}.{table_name}",
+        schema_types=sample_schema_types,
+        mode="create",
+    )
+
+    # Verify data was loaded correctly
+    result = get_table_data(pg_hook_delphi, f"{schema}.{table_name}", "records")
+    expected = [(1, "Alice", 25, 95.5), (2, "Bob", 30, 87.2), (3, "Charlie", 35, 92.1)]
+    assert result == expected
+
+
+@patch("airflow.providers.amazon.aws.hooks.s3.S3Hook.download_file")
+def test_write_s3_file_to_postgres_csv(mock_download_file, pg_hook_delphi, sample_csv_data, sample_schema_types):
+    """Test loading a CSV file from S3 to Postgres."""
+    schema = "test_schema"
+    table_name = "test_table"
+
+    def write_csv_to_path(**kwargs):
+        local_path = kwargs["local_path"]
+        """Write CSV data to the temp file path."""
+        with open(local_path + "data.csv", "wt", encoding="utf-8") as f:
+            f.write(sample_csv_data)
+        return local_path + "data.csv"
+
+    mock_download_file.side_effect = write_csv_to_path
+
+    pg_hook_delphi.write_s3_file_to_postgres(
+        aws_conn_id="aws_default",
+        s3_bucket="test-bucket",
+        s3_key="test/data.csv",
+        postgres_table_name=f"{schema}.{table_name}",
+        schema_types=sample_schema_types,
+        mode="create",
+    )
+
+    # Verify data was loaded correctly
+    result = get_table_data(pg_hook_delphi, f"{schema}.{table_name}", "records")
+    expected = [(1, "Alice", 25, 95.5), (2, "Bob", 30, 87.2), (3, "Charlie", 35, 92.1)]
+    assert result == expected
+
+
+@patch("airflow.providers.amazon.aws.hooks.s3.S3Hook.download_file")
+def test_write_s3_file_to_postgres_parquet(mock_download_file, pg_hook_delphi, sample_csv_data, sample_schema_types):
+    """Test loading a Parquet file from S3 to Postgres."""
+    schema = "test_schema"
+    table_name = "test_table"
+
+    def write_parquet_to_path(**kwargs):
+        local_path = kwargs["local_path"]
+        """Write gzipped CSV data to the temp file path."""
+        pl.read_csv(io.StringIO(sample_csv_data)).write_parquet(local_path + "data.parquet")
+        return local_path + "data.parquet"
+
+    mock_download_file.side_effect = write_parquet_to_path
+
+    pg_hook_delphi.write_s3_file_to_postgres(
+        aws_conn_id="aws_default",
+        s3_bucket="test-bucket",
+        s3_key="test/data.parquet",
+        postgres_table_name=f"{schema}.{table_name}",
+        schema_types=sample_schema_types,
+        mode="create",
+    )
+
+    # Verify data was loaded correctly
+    result = get_table_data(pg_hook_delphi, f"{schema}.{table_name}", "records")
+    expected = [(1, "Alice", 25, 95.5), (2, "Bob", 30, 87.2), (3, "Charlie", 35, 92.1)]
+    assert result == expected

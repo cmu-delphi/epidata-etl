@@ -31,7 +31,6 @@ def nssp_github_asset():
                 CONST.AWS_S3_BUCKET,
                 CONST.PIPELINE_ID,
                 metadata_prefix=CONST.GITHUB_PREFIX,
-                file_suffix=".csv.gz",
             )
             if context["params"].get("force_download_new") or not latest_file:
                 # If manual and there's no data file in S3, pull from API.
@@ -71,18 +70,17 @@ def nssp_github_asset():
         now = pendulum.now()
         timestamp_str = now.format(GLOBAL_CONST.TIMESTAMP_FORMAT)
         date_str = now.format("YYYYMMDD")
-        return f"{CONST.PIPELINE_ID}/{date_str}/{CONST.GITHUB_PREFIX}_{timestamp_str}.csv.gz"
+        return f"{CONST.PIPELINE_ID}/{date_str}/{CONST.GITHUB_PREFIX}_{timestamp_str}.parquet"
 
     new_raw_filename = generate_new_raw_filename()
 
     pull_nssp_from_api = HttpToS3Operator(
         task_id=f"pull_{CONST.PIPELINE_ID}_from_github_api",
         http_conn_id="github_raw_content_default",
+        aws_conn_id="aws_default",
         endpoint=f"/{CONST.OWNER}/{CONST.REPO}/refs/heads/main/{CONST.PATH}/latest.parquet",
-        response_type="parquet",
         s3_bucket=CONST.AWS_S3_BUCKET,
         s3_key=new_raw_filename,
-        aws_conn_id="aws_default",
         trigger_rule="none_failed_min_one_success",
     )
 
@@ -104,7 +102,6 @@ def nssp_github_asset():
                 bucket_name=CONST.AWS_S3_BUCKET,
                 pipeline_id=CONST.PIPELINE_ID,
                 metadata_prefix=CONST.GITHUB_PREFIX,
-                file_suffix=".csv.gz",
             )
             if not latest_file:
                 raise ValueError(f"Unexpected run_id: {context['run_id']}")

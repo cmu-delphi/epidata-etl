@@ -130,7 +130,7 @@ def source():
         postgres_conn_id=PG_CONN_ID,
         schema_types=ALL_SOURCE_COLUMNS,
         s3_bucket=AWS_S3_BUCKET,
-        mode="truncate",
+        mode="drop-create",
         trigger_rule="none_failed_min_one_success",
     )
 

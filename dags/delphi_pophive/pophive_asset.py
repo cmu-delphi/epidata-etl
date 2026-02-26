@@ -96,12 +96,11 @@ def pophive_asset():
 
     pull_pophive_from_api = HttpToS3Operator(
         task_id=f"pull_{CONST.PIPELINE_ID}_from_github_api",
+        aws_conn_id="aws_default",
         http_conn_id="github_raw_content_default",
         endpoint=f"/{OWNER}/{CONST.REPO}/refs/heads/main/{CONST.PATH}",
-        response_type="csv.gz",
         s3_bucket=CONST.AWS_S3_BUCKET,
         s3_key=new_raw_filename,
-        aws_conn_id="aws_default",
         trigger_rule="none_failed_min_one_success",
     )
 

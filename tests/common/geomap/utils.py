@@ -9,7 +9,6 @@ from airflow.sdk import BaseOperator
 from airflow.sdk.definitions.param import ParamsDict
 from airflow.providers.postgres.hooks.postgres import PostgresHook
 from airflow.utils.context import Context
-from dags.common.utils.data_loading import sql_to_polars_schema
 from jinja2 import Template
 from tests.conftest import CONSTS, get_table_data_query
 
@@ -65,16 +64,14 @@ def load_reduced_crosswalk_df(pg_hook_delphi):
     if not Path(GEOMAP_DATA_SAMPLE_ROOT / "geomapper_crosswalk_20200101_az.csv").exists():
         pytest.skip("Crosswalk 20200101 data not found")
 
-    schema_types = DAG_CONSTANTS.RAW_LOAD_SCHEMA_DB
-    polars_schema = sql_to_polars_schema(schema_types)
     # Read the reduced crosswalk.
-    df = pl.read_csv(GEOMAP_DATA_SAMPLE_ROOT / "geomapper_crosswalk_20200101_az.csv", schema_overrides=polars_schema)
+    df = pl.read_csv(GEOMAP_DATA_SAMPLE_ROOT / "geomapper_crosswalk_20200101_az.csv", infer_schema=False)
     # Write to a load table first.
     pg_hook_delphi.write_polars_df_to_postgres(
         df,
         "test_schema.geomapper_crosswalk_20200101_load",
-        schema_types,
-        "create",
+        schema_types=DAG_CONSTANTS.RAW_LOAD_SCHEMA_DB,
+        mode="create",
     )
     # Imitating geo_crosswalk_manager.py:
     # 0. Create the schema and tables.

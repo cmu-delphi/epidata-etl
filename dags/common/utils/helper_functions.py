@@ -31,7 +31,7 @@ class S3FileMetadata:
     def from_s3_filename(filename: str) -> "S3FileMetadata":
         """Create S3File object from S3 filename.
 
-        We expect a filename like: `{pipeline_id}/{source_date}/{metadata}{delphi_ts}.csv.gz`.
+        We expect a filename like: `{pipeline_id}/{source_date}/{metadata}{delphi_ts}{file_suffix}`.
         The source_date is formatted as `YYYYMMDD` and delphi_ts as `YYYYMMDDTHHMMSS`.
         That can change, but let's see if we can make this work for now.
         """
@@ -67,7 +67,7 @@ def get_s3_all_files_metadata(
 
     If any of those are None, they are replaced with wildcards.
     """
-    from dags.common.hooks.s3_hook_delphi import S3HookDelphi
+    from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 
     logger = structlog.get_logger("get_s3_all_files_metadata")
 
@@ -75,7 +75,7 @@ def get_s3_all_files_metadata(
         raise ValueError("the environment doesn't have a bucket defined")
 
     # Get keys for the given pipeline, possibly date, possibly metadata prefix
-    s3_hook = S3HookDelphi(aws_conn_id=aws_conn_id)
+    s3_hook = S3Hook(aws_conn_id=aws_conn_id)
     # E.g. nssp/20250101/socrata_*.csv.gz or nssp/*/*** or nssp/*/socrata_*,
     # these all work. Note that apply_wildcard=True lets us use * in the middle
     # of the prefix, but it also requires a full match.
@@ -119,8 +119,8 @@ def get_s3_latest_file_metadata(
 
 def get_updates_socrata(dataset_id: str) -> pendulum.DateTime:
     logger = structlog.get_logger("check_updates_socrata")
-    socrata_hook = SocrataHook(dataset_id=dataset_id)
-    resp = socrata_hook.get_metadata()
+    socrata_hook = SocrataHook()
+    resp = socrata_hook.get_metadata(dataset_id=dataset_id)
     # TODO confirm that viewLastModified is update time for the data
     updated_ts = pendulum.from_timestamp(int(resp["viewLastModified"]), tz="UTC")
     logger.info("Socrata dataset last updated timestamp: ", dataset_id=dataset_id, updated_ts=updated_ts, tz="UTC")
@@ -155,7 +155,7 @@ def generate_s3_key(dag_id, aws_conn_id, bucket, file_prefix="pull_data", **cont
 
 
 @task
-def get_report_ts_nominal(resolution: str, format: str, tz: Timezone = Timezone("UTC"), **context):
+def get_report_ts_nominal(resolution: str, format: str, tz: Timezone = Timezone("UTC"), **context):  # pragma: no cover
     """Get the nominal timestamp for the report.
 
     Should be approximately the logical date, but rounded to the DAG-appropriate
@@ -169,7 +169,7 @@ def get_report_ts_nominal(resolution: str, format: str, tz: Timezone = Timezone(
 
 
 @task
-def get_report_ts_actual(tz: Timezone = Timezone("UTC"), **context):  # noqa: ARG001
+def get_report_ts_actual(tz: Timezone = Timezone("UTC"), **context):  # noqa: ARG001  # pragma: no cover
     """Get the actual timestamp for the report.
 
     Should generally be the timestamp of the pipeline run.
@@ -237,7 +237,7 @@ def determine_pull_source(
         return pull_old_task_id if key else f"check_{source}_updates"
 
 
-def get_asset(triggering_asset_events, asset_obj, metadata_name):
+def get_asset(triggering_asset_events, asset_obj, metadata_name):  # pragma: no cover
     """Adding default warnings and potentially other processing to getting asset info."""
     asset_event = triggering_asset_events[asset_obj]
     if len(asset_event) == 0:
@@ -247,7 +247,7 @@ def get_asset(triggering_asset_events, asset_obj, metadata_name):
     return asset_event[-1].extra[metadata_name]
 
 
-def print_asset_metadata(triggering_asset_events, asset_obj, logger, asset_index: int = -1):
+def print_asset_metadata(triggering_asset_events, asset_obj, logger, asset_index: int = -1):  # pragma: no cover
     """print the metadata of the asset.
 
     Parameters
@@ -278,6 +278,7 @@ def check_if_github_updated(
 
     # Get the metadata update time from Github.
     http_hook = HttpHook(http_conn_id=github_conn_id, method="GET")
+    logger.info(f"Checking GitHub API for updates at endpoint: {resource_url}")
     response = http_hook.run(resource_url)
     if response.status_code != 200:
         return False

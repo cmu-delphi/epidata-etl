@@ -1,13 +1,13 @@
 """operator for pulling data from bigquery and stashing into s3"""
 
-from typing import Collection, List, Sequence
+from typing import Collection, Sequence
 
-from airflow.exceptions import AirflowFailException
+from airflow.models import BaseOperator
 
-from dags.common.operators.delphi_s3_transfer_operator import DelphiS3TransferOperator
+from dags.common.utils.data_loading import load_from_bigquery_to_s3
 
 
-class BigQueryToS3Operator(DelphiS3TransferOperator):
+class BigQueryToS3Operator(BaseOperator):
     template_fields: Collection[str] = (
         "bigquery_sql",
         "s3_key",
@@ -17,25 +17,25 @@ class BigQueryToS3Operator(DelphiS3TransferOperator):
     def __init__(
         self,
         gcp_conn_id,
+        aws_conn_id,
         bigquery_sql,
+        s3_bucket,
+        s3_key,
         *args,
         **kwargs,
     ):
         super(BigQueryToS3Operator, self).__init__(*args, **kwargs)
         self.gcp_conn_id = gcp_conn_id
+        self.aws_conn_id = aws_conn_id
         self.bigquery_sql = bigquery_sql
+        self.s3_bucket = s3_bucket
+        self.s3_key = s3_key
 
-    def get_data(self, context) -> List[List]:  # Airflow requires `context` # noqa: ARG002
-        from airflow.providers.google.cloud.hooks.bigquery import BigQueryHook
-
-        bg_hook = BigQueryHook(gcp_conn_id=self.gcp_conn_id, use_legacy_sql=False)
-        df = bg_hook.get_pandas_df(sql=self.bigquery_sql)
-        if df.empty:
-            raise AirflowFailException("Skipping task because dataframe is empty")
-
-        headers = df.columns.tolist()
-        data_rows = df.values.tolist()
-        # Combine headers and data rows
-        list_of_lists_with_headers = [headers] + data_rows
-
-        return list_of_lists_with_headers
+    def execute(self, context):  # Airflow requires `context` # noqa: ARG002
+        load_from_bigquery_to_s3(
+            aws_conn_id=self.aws_conn_id,
+            gcp_conn_id=self.gcp_conn_id,
+            bigquery_sql=self.bigquery_sql,
+            s3_bucket=self.s3_bucket,
+            s3_key=self.s3_key,
+        )

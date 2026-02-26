@@ -31,7 +31,6 @@ def nssp_socrata_asset():
                 CONST.AWS_S3_BUCKET,
                 CONST.PIPELINE_ID,
                 metadata_prefix=CONST.SOCRATA_PREFIX,
-                file_suffix=".csv.gz",
             )
             if context["params"].get("force_download_new") or not latest_file:
                 # If manual and there's no data file in S3, pull from API.
@@ -75,10 +74,11 @@ def nssp_socrata_asset():
 
     pull_nssp_from_api = SocrataToS3Operator(
         task_id="pull_from_api",
+        socrata_conn_id="socrata_conn_id",
+        aws_conn_id=CONST.AWS_CONN_ID,
         dataset_id=CONST.SOCRATA_ID,
         s3_bucket=CONST.AWS_S3_BUCKET,
         s3_key=new_raw_filename,
-        aws_conn_id=CONST.AWS_CONN_ID,
         trigger_rule="none_failed_min_one_success",
         retries=10,
         retry_delay=pendulum.duration(seconds=10),
@@ -104,7 +104,6 @@ def nssp_socrata_asset():
                 bucket_name=CONST.AWS_S3_BUCKET,
                 pipeline_id=CONST.PIPELINE_ID,
                 metadata_prefix=CONST.SOCRATA_PREFIX,
-                file_suffix=".csv.gz",
             )
             if not latest_file:
                 raise ValueError(f"Unexpected run_id: {context['run_id']}")

@@ -4,299 +4,260 @@ from __future__ import annotations
 
 import csv
 import gzip
-import json
-from collections.abc import Generator
-from typing import TYPE_CHECKING, Any, Iterator
+from typing import Any, Iterator, Literal
 
-from dags.common.utils.constants import (
-    get_pandas_to_sql_type_dict,
-    get_polars_to_sql_type_dict,
-    get_postgres_types,
-    get_sql_to_pandas_type_dict,
-    get_sql_to_polars_type_dict,
-)
-
-# These only exist for type checkers, allowing us to save memory at runtime.
-if TYPE_CHECKING:
-    from pathlib import Path
-
-    import polars as pl
+from airflow.exceptions import AirflowFailException
 
 
-def compress_json(data: list[dict[str, Any]]) -> bytes:
-    """Compress JSON (expressed as a list of dictionaries) using gzip.
+def load_from_socrata_to_s3(aws_conn_id: str, socrata_conn_id: str, dataset_id: str, s3_bucket: str, s3_key: str):
+    """Memory-efficient loader from Socrata to S3 using streaming and gzip."""
+    import tempfile
 
-    Warning: this function loads ~three copies of the data in memory.
+    from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 
-    Parameters
-    ----------
-    data: list[dict[str, Any]]
-        List of dictionaries (each dict is a row, each key - value pair is column name - value)
+    from dags.common.hooks.socrata_hook import SocrataHook
 
-    Returns
-    -------
-    bytes
-        Bytes object of compressed JSON data
-    """
-    if isinstance(data, Generator):
-        serialized_data = json.dumps(list(data), default=str)
+    # Setup a streaming request for a file from Socrata.
+    hook = SocrataHook(socrata_conn_id)
+    r = hook.get_data(dataset_id)
+
+    if r.status_code != 200:
+        raise AirflowFailException(f"Failed to download file from Socrata: {r.status_code}")
+
+    # Write to a temp file.
+    with tempfile.NamedTemporaryFile(mode="wb", delete=True) as gzipped_tmpfile:
+        # Stream writes chunk by chunk to keep memory usage low.
+        with gzip.open(gzipped_tmpfile.name, "wb") as gzfile:
+            for chunk in r.iter_content(chunk_size=1024 * 1024):
+                gzfile.write(chunk)
+
+        gzipped_tmpfile.flush()
+
+        # Now upload the file to S3.
+        s3_hook = S3Hook(aws_conn_id=aws_conn_id)
+        s3_hook.load_file(
+            filename=gzipped_tmpfile.name,
+            key=s3_key,
+            bucket_name=s3_bucket,
+            replace=True,
+        )
+
+
+def load_from_bigquery_to_s3(aws_conn_id: str, gcp_conn_id: str, bigquery_sql: str, s3_bucket: str, s3_key: str):
+    """Memory-efficient loader from BigQuery to S3 using streaming and gzip."""
+    from airflow.providers.google.cloud.hooks.bigquery import BigQueryHook
+
+    bg_hook = BigQueryHook(gcp_conn_id=gcp_conn_id, use_legacy_sql=False)
+    client = bg_hook.get_client()
+    row_iterator = client.query(bigquery_sql).result()
+
+    if row_iterator.total_rows == 0:
+        raise AirflowFailException("Skipping task because query returned no rows")
+
+    load_dict_iterator_to_s3_csv_gz(
+        aws_conn_id=aws_conn_id,
+        data=(dict(row) for row in row_iterator),
+        key=s3_key,
+        bucket=s3_bucket,
+    )
+
+
+def load_from_http_to_s3(
+    http_conn_id: str,
+    aws_conn_id: str,
+    url: str,
+    s3_bucket: str,
+    s3_key: str,
+    gzip_content: bool = False,
+):
+    """Stream a file from HTTP to S3, optionally gzipping it."""
+    import shutil
+    import tempfile
+
+    from airflow.providers.amazon.aws.hooks.s3 import S3Hook
+    from airflow.providers.http.hooks.http import HttpHook
+
+    http_hook = HttpHook(http_conn_id=http_conn_id, method="GET")
+
+    response = http_hook.run(url, extra_options={"stream": True})
+
+    if response.status_code != 200:
+        raise AirflowFailException(f"Failed to download file from {url}: {response.status_code}")
+
+    with tempfile.NamedTemporaryFile(mode="wb", delete=True) as tmpfile:
+        for chunk in response.iter_content(chunk_size=8192):
+            tmpfile.write(chunk)
+        tmpfile.flush()
+
+        if gzip_content:
+            upload_path = f"{tmpfile.name}.gz"
+            with open(tmpfile.name, "rb") as f_in, gzip.open(upload_path, "wb") as f_out:
+                shutil.copyfileobj(f_in, f_out)
+        else:
+            upload_path = tmpfile.name
+
+        s3_hook = S3Hook(aws_conn_id=aws_conn_id)
+        s3_hook.load_file(filename=upload_path, key=s3_key, bucket_name=s3_bucket, replace=True)
+
+
+def load_from_sftp_to_postgres(
+    sftp_conn_id: str,
+    postgres_conn_id: str,
+    remote_rootdir: str,
+    remote_filename: str,
+    postgres_table_name: str,
+    mode: Literal["create", "append", "drop-create"],
+):
+    import tempfile
+
+    from airflow.providers.ssh.hooks.ssh import SSHHook
+
+    from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
+
+    if remote_filename.endswith(".csv.gz"):
+        suffix = ".csv.gz"
+    elif remote_filename.endswith(".csv"):
+        suffix = ".csv"
+    elif remote_filename.endswith(".parquet"):
+        suffix = ".parquet"
     else:
-        serialized_data = json.dumps(data, default=str)
-    encoded_data = serialized_data.encode("utf-8")
-    compressed_data = gzip.compress(encoded_data)
-    return compressed_data
+        raise ValueError("Remote filename must end with .csv.gz, .csv, or .parquet")
+
+    pg_hook = PostgresHookDelphi(postgres_conn_id=postgres_conn_id)
+    ssh_hook = SSHHook(ssh_conn_id=sftp_conn_id)
+    paramiko_client = ssh_hook.get_conn()
+    sftp_client = paramiko_client.open_sftp()
+    sftp_client.chdir(remote_rootdir)
+    with tempfile.NamedTemporaryFile(suffix=suffix, delete=True) as tmpfile:
+        sftp_client.get(remote_filename, tmpfile.name)
+        pg_hook.write_csv_file_to_postgres(
+            csv_filepath=tmpfile.name, postgres_table_name=postgres_table_name, mode=mode
+        )
 
 
-def decompress_json(data: bytes) -> list[dict[str, Any]]:
-    """
-    Decompress JSON (expressed as a list of dictionaries) using gzip.
+def load_from_sftp_to_s3(
+    sftp_conn_id: str,
+    aws_conn_id: str,
+    remote_rootdir: str,
+    remote_filename: str,
+    s3_bucket: str,
+    s3_key: str,
+    gzip_content: bool = False,
+):
+    """Stream a file from SFTP to S3, optionally gzipping it."""
+    import shutil
+    import tempfile
 
-    Warning: this function loads ~two copies of the data in memory.
+    from airflow.providers.amazon.aws.hooks.s3 import S3Hook
+    from airflow.providers.ssh.hooks.ssh import SSHHook
+
+    ssh_hook = SSHHook(ssh_conn_id=sftp_conn_id)
+    paramiko_client = ssh_hook.get_conn()
+    sftp_client = paramiko_client.open_sftp()
+    sftp_client.chdir(remote_rootdir)
+    with tempfile.NamedTemporaryFile(delete=True) as tmpfile:
+        sftp_client.get(remote_filename, tmpfile.name)
+
+        if gzip_content:
+            upload_path = f"{tmpfile.name}.gz"
+            with open(tmpfile.name, "rb") as f_in, gzip.open(upload_path, "wb") as f_out:
+                shutil.copyfileobj(f_in, f_out)
+        else:
+            upload_path = tmpfile.name
+
+        s3_hook = S3Hook(aws_conn_id=aws_conn_id)
+        s3_hook.load_file(filename=upload_path, key=s3_key, bucket_name=s3_bucket, replace=True)
+
+
+def load_list_iterator_to_s3_csv_gz(
+    aws_conn_id: str, data: Iterator[list[Any]] | list[list[Any]], key: str, bucket: str
+):
+    """Stream an iterator of dictionaries to S3 as a compressed CSV file.
+
+    This function is written carefully to avoid loading all data into
+    memory. It will work correctly as long as the `data` iterator also loads
+    incrementally (like, for instance, `socrata_hook.get_data()` does).
 
     Parameters
     ----------
-    data: bytes
-        Bytes object of compressed JSON data
-
-    Returns
-    -------
-    list[dict[str, Any]]
-        List of dictionaries (each dict is a row, each key - value pair is column name - value)
-    """
-    decompressed_data = gzip.decompress(data)
-    decoded_data = decompressed_data.decode("utf-8")
-    return json.loads(decoded_data)
-
-
-def get_safe_value(dictionary: dict[str, Any], key: str) -> str | None:
-    """Get the value from a dictionary given its key.
-
-    Returns said value in str format if it exists, else None.
-    """
-    value = dictionary.get(key)
-    return str(value) if value else None
-
-
-def parse_json_gz_file(filepath, column_dict):
-    """Parse data from compressed json file to list of lists.
-
-    Warning: this function loads ~two copies of the data in memory.
-    """
-    with open(filepath, "rb") as file:
-        compressed_data = file.read()
-    data = decompress_json(compressed_data)
-
-    # Note: it is not guaranteed that the first record has all keys/columns,
-    # so we should not use the first record to determine cols.
-    cols = list(column_dict.keys())
-    for record in data:
-        yield [get_safe_value(record, col) for col in cols]
-
-
-def read_csv_gz_to_list_iterator(path: str | Path | bytes, skip_header: bool = False) -> Iterator[list[Any]]:
-    """Iterate over the rows of a compressed CSV file.
-
-    This stub helps separate the core logic for testing.
-
-    Parameters
-    ----------
-    path: str
-        The path to the file to read from.
-
-    Returns
-    -------
-    Iterator[list[Any]]
+    data: Iterator[list[Any]] | list[list[Any]]
         Iterator of lists (each list is a row, each element is a column
-        value). We assume the first row is the header.
-    """
-    with gzip.open(path, "rt", encoding="utf-8", newline="") as f:
-        reader = csv.reader(f)
-        if skip_header:
-            next(reader)
-        for row in reader:
-            yield [None if x == "" else x for x in row]
-
-
-def write_list_iterator_to_csv_gz_path(
-    data: Iterator[list[Any]], path: str | Path | bytes, header: list[Any] | None = None
-) -> None:
-    """Write an iterator of lists to a compressed CSV file.
-
-    This stub helps separate the core logic for testing.
-
-    Parameters
-    ----------
-    data: Iterator[list[Any]]
-        Iterator of lists (each list is a row). We assume the first row is the
-        header.
-    path: str
-        The path to the file to write to.
-    header: list[Any] | None
-        The header of the CSV file. If None, the header will not be
-        written. If provided, the header will be written once, and then
-        skipped for the rest of the data. See:
-        https://github.com/afeld/sodapy/issues/107
+        value).
+    key: str
+        The rows will be saved to this S3 key.
+    bucket: str
+        The rows will be saved to this S3 bucket.
 
     Returns
     -------
     None
-        Writes the data to a local gzipped CSV file.
+        Saves the data to S3.
     """
-    with gzip.open(path, "wt", encoding="utf-8", newline="") as f:
-        writer = csv.writer(f)
-        # Write the header if provided.
-        if header:
-            writer.writerow(header)
-        for row in data:
-            # Skip the header if it comes around again.
-            if row == header:
-                continue
-            writer.writerow(row)
+    import tempfile
+
+    import structlog
+    from airflow.providers.amazon.aws.hooks.s3 import S3Hook
+
+    logger = structlog.get_logger("data_loading")
+    s3_hook = S3Hook(aws_conn_id=aws_conn_id)
+    data = data if isinstance(data, Iterator) else iter(data)
+
+    with tempfile.NamedTemporaryFile(suffix=".csv.gz") as tmp:
+        with gzip.open(tmp.name, "wt", encoding="utf-8", newline="") as f:
+            writer = csv.writer(f)
+            for row in data:
+                writer.writerow(row)
+
+        s3_hook.load_file(filename=tmp.name, key=key, bucket_name=bucket, replace=True)
+    logger.info(f"Successfully saved CSV data to S3: {key} in bucket {bucket}")
 
 
-def read_csv_gz_to_dict_iterator(path: str | Path | bytes) -> Iterator[dict[str, Any]]:
-    """Iterate over the rows of a compressed CSV file as dictionaries.
-
-    This stub helps separate the core logic for testing.
-    """
-    with gzip.open(path, "rt", encoding="utf-8", newline="") as f:
-        reader = csv.DictReader(f)
-        for row in reader:
-            yield row
-
-
-def write_dict_iterator_to_csv_gz_path(
-    data: Iterator[dict[str, Any]], path: str | Path | bytes, header: list[Any] | None = None
+def load_dict_iterator_to_s3_csv_gz(
+    aws_conn_id: str,
+    data: Iterator[dict[str, Any]] | list[dict[str, Any]],
+    key: str,
+    bucket: str,
 ) -> None:
-    """Write an iterator of dictionaries to a compressed CSV file.
+    """Stream an iterator of dictionaries to S3 as a compressed CSV file.
 
-    This stub helps separate the core logic for testing.
+    This function is written carefully to avoid loading all data into
+    memory. It will work correctly as long as the `data` iterator also loads
+    incrementally (like, for instance, `socrata_hook.get_data()` does).
 
     Parameters
     ----------
-    data: Iterator[dict[str, Any]]
-        Iterator of dictionaries (each dict is a row).
-    path: str
-        The path to the file to write to.
-    header: list[Any] | None
-        The header of the CSV file.
+    data: Iterator[dict[Any]] | list[dict[Any]]
+        Iterator of dicts (each dict is a row, each element is a column
+        value).
+    key: str
+        The rows will be saved to this S3 key.
+    bucket: str
+        The rows will be saved to this S3 bucket.
 
     Returns
     -------
     None
-        Writes the data to a local gzipped CSV file.
+        Saves the data to S3.
     """
-    with gzip.open(path, "wt", encoding="utf-8", newline="") as f:
-        # Look at the first row to get the header.
-        first_row = next(data)
-        # The given header takes precedence over what's found in the first row.
-        header = header or list(first_row.keys())
-        # Write header, first row, and the rest.
-        writer = csv.DictWriter(f, fieldnames=header)
-        writer.writeheader()
-        writer.writerow(first_row)
-        writer.writerows(data)
+    import tempfile
 
+    import structlog
+    from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 
-def drop_n(x: str) -> str:
-    """Tiny utility to grab everything before the first parenthesis.
+    logger = structlog.get_logger("data_loading")
+    s3_hook = S3Hook(aws_conn_id=aws_conn_id)
+    data = data if isinstance(data, Iterator) else iter(data)
 
-    Almost doesn't deserve to be a function, but it's used in three functions
-    below.
-    """
-    return x.split("(")[0]
+    with tempfile.NamedTemporaryFile(suffix=".csv.gz") as tmp:
+        with gzip.open(tmp.name, "wt", encoding="utf-8", newline="") as f:
+            # Look at the first row to get the header.
+            first_row = next(data)
+            header = list(first_row.keys())
+            # Write header, first row, and the rest.
+            writer = csv.DictWriter(f, fieldnames=header)
+            writer.writeheader()
+            writer.writerow(first_row)
+            writer.writerows(data)
 
-
-def sql_to_polars_schema(schema: dict[str, str]) -> pl.Schema:
-    """Convert a dictionary of column names and Postgres types to a Polars Schema.
-
-    See common.utils.constants.get_sql_to_polars_type_dict for commentary.
-
-    Parameters
-    ----------
-    schema: dict[str, str]
-        A dictionary of column names and types.
-
-    Returns
-    -------
-        A Polars Schema.
-    """
-    import polars as pl
-
-    # For varchar(n) and float(n), we need to strip off the (n), to match
-    # against the postgres_types set. drop_n just grabs everything before the
-    # first parenthesis.
-    new_schema = {key: drop_n(value) for key, value in schema.items()}
-    sql_to_polars_type_dict = get_sql_to_polars_type_dict()
-
-    return pl.Schema({col: sql_to_polars_type_dict[sql_type] for col, sql_type in new_schema.items()})
-
-
-def sql_to_pandas_schema(schema: dict[str, str]) -> dict[str, str]:
-    """Convert a dictionary of column names and Postgres types to a Pandas Schema.
-
-    See common.utils.constants.get_sql_to_pandas_type_dict for commentary.
-
-    Parameters
-    ----------
-    schema: dict[str, str]
-        A dictionary of column names and types.
-
-    Returns
-    -------
-        A dictionary of column names and types.
-    """
-
-    # For varchar(n) and float(n), we need to strip off the (n), to match
-    # against the postgres_types set. drop_n just grabs everything before the
-    # first parenthesis.
-    new_schema = {key: drop_n(value) for key, value in schema.items()}
-    sql_to_pandas_type_dict = get_sql_to_pandas_type_dict()
-
-    return {col: sql_to_pandas_type_dict[sql_type] for col, sql_type in new_schema.items()}
-
-
-def polars_to_sql_schema(schema: pl.Schema) -> dict[str, str]:
-    """Convert a Polars Schema to a dictionary of column names and Postgres types.
-
-    See common.utils.constants.get_polars_to_sql_type_dict for commentary.
-    """
-    polars_to_sql_type_dict = get_polars_to_sql_type_dict()
-
-    return {col: polars_to_sql_type_dict[dtype] for col, dtype in schema.items()}
-
-
-def pandas_to_sql_schema(schema: dict[str, str]) -> dict[str, str]:
-    """Convert a dictionary of column names and Postgres types to Pandas types.
-
-    See common.utils.constants.get_pandas_to_sql_type_dict for commentary.
-    """
-    pandas_to_sql_type_dict = get_pandas_to_sql_type_dict()
-
-    return {col: pandas_to_sql_type_dict[sql_type] for col, sql_type in schema.items()}
-
-
-def check_schema(schema: dict[str, str]) -> None:
-    """Check that the schema (column names to type mappings) contains valid Postgres types.
-
-    Note: this is a basic check. It is not guaranteed that the schema is valid,
-    but it is guaranteed that the types are valid.
-
-    Parameters
-    ----------
-    schema: dict[str, str]
-        A dictionary of column names and types.
-
-    Returns
-    -------
-        None
-    """
-
-    # For varchar(n) and float(n), we need to strip off the (n), to match
-    # against the postgres_types set. drop_n just grabs everything before the
-    # first parenthesis.
-    schema_types = set([drop_n(x) for x in schema.values()])
-    postgres_types = get_postgres_types()
-
-    if not schema_types.issubset(postgres_types):
-        raise ValueError(f"Invalid schema types: {schema_types - postgres_types}")
+        s3_hook.load_file(filename=tmp.name, key=key, bucket_name=bucket, replace=True)
+    logger.info(f"Successfully saved CSV data to S3: {key} in bucket {bucket}")

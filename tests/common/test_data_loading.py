@@ -1,222 +1,363 @@
 """Tests for the data loading functions."""
 
-import json
-import tempfile
+import csv
+import gzip
+import io
+from unittest import mock
 
-import polars as pl
-import pytest
+import pandas as pd
+
 from dags.common.utils.data_loading import (
-    check_schema,
-    compress_json,
-    decompress_json,
-    get_safe_value,
-    sql_to_pandas_schema,
-    sql_to_polars_schema,
-    parse_json_gz_file,
-    read_csv_gz_to_list_iterator,
-    read_csv_gz_to_dict_iterator,
-    write_list_iterator_to_csv_gz_path,
-    write_dict_iterator_to_csv_gz_path,
+    load_dict_iterator_to_s3_csv_gz,
+    load_from_bigquery_to_s3,
+    load_from_http_to_s3,
+    load_from_sftp_to_postgres,
+    load_from_sftp_to_s3,
+    load_from_socrata_to_s3,
+    load_list_iterator_to_s3_csv_gz,
 )
 
-from tests.conftest import SOCRATA_DATA_FILEPATH
 
+@mock.patch("airflow.providers.amazon.aws.hooks.s3.S3Hook.load_file")
+def test_load_list_iterator_to_s3_csv_gz(mock_load_file):
+    """Test saving list of lists to S3 as compressed CSV.
 
-@pytest.mark.parametrize("filepath", SOCRATA_DATA_FILEPATH, ids=lambda filepath: filepath.stem.split("_page")[0])
-def test_compress_decompress_round_trip(filepath):
+    Verifies that the actual file content is correctly written as gzipped CSV.
     """
-    Test that compress results can be decompressed back to the original data.
-    And that compressed data is smaller than the original serialized data.
-    """
-
-    with open(filepath) as f:
-        original_data = json.load(f)
-
-    compressed_data = compress_json(original_data)
-    decompressed_data = decompress_json(compressed_data)
-    assert decompressed_data == original_data
-
-    serialized_data = json.dumps(original_data, default=str).encode("utf-8")
-    assert len(compressed_data) < len(serialized_data)
-
-
-@pytest.mark.parametrize(
-    "dictionary, key, expected",
-    [
-        # key exists with a valid value
-        ({"geography": "United States", "county": "All"}, "geography", "United States"),
-        ({"geography": "United States", "county": "All"}, "county", "All"),
-        # key does not exist
-        ({"geography": "United States", "county": "All"}, "percent_visits_combined", None),
-        # key exists and value is None
-        ({"geography": "United States", "county": None}, "county", None),
-        # key exists and value is an empty string
-        ({"geography": ""}, "geography", None),
-        # key exists and value is an object
-        (
-            {"sort_order": "20220100507", "geocode": {"type": "Point", "coordinates": [-85.730977, 44.874798]}},
-            "geocode",
-            "{'type': 'Point', 'coordinates': [-85.730977, 44.874798]}",
-        ),
-    ],
-)
-def test_get_safe_value(dictionary, key, expected):
-    assert get_safe_value(dictionary, key) == expected
-
-
-# tmp_path is a built-in pytest fixture
-def test_parse_json_gz_file(tmp_path):
-    """Test parsing a compressed JSON file with column dictionary."""
-    test_data = [
-        {"col1": "value1", "col2": "value2", "col3": "value3"},
-        {"col1": "value4", "col2": None, "col3": ""},
-        {"col1": "value7", "col2": "value8"},  # Missing col3
-    ]
-
-    # Create a compressed JSON file
-    compressed_data = compress_json(test_data)
-    test_file = tmp_path / "test.json.gz"
-    test_file.write_bytes(compressed_data)
-
-    # Define column dictionary
-    column_dict = {"col1": "text", "col2": "text", "col3": "text"}
-
-    # Parse the file
-    result = list(parse_json_gz_file(test_file, column_dict))
-
-    expected = [["value1", "value2", "value3"], ["value4", None, None], ["value7", "value8", None]]
-
-    assert result == expected
-
-
-def test_read_write_csv_gz_no_repeating_header():
-    """A roundtrip test for `_read_csv_gz_to_list_iterator` and `_write_list_iterator_to_csv_gz_path`."""
     test_data = [["key1", "key2", "key3", "key4", "key5"], ["value1", "value2", None, "", 123]]
 
-    with tempfile.NamedTemporaryFile(suffix=".csv.gz") as tmp:
-        # Write the data to a temporary file.
-        write_list_iterator_to_csv_gz_path(iter(test_data), tmp.name)
+    # Capture the file content when load_file is called
+    captured_content = {}
+    def capture_file(filename, **kwargs):
+        with open(filename, "rb") as f:
+            captured_content["bytes"] = f.read()
+    mock_load_file.side_effect = capture_file
 
-        # Read the data from the temporary file.
-        output = read_csv_gz_to_list_iterator(tmp.name)
-
-        # Handle the data instability that happens during writing/reading CSV.
-        test_data_transformed = []
-        for row in test_data:
-            new_row = []
-            for entry in row:
-                if entry == "":
-                    new_row.append(None)
-                elif entry and not isinstance(entry, str):
-                    new_row.append(str(entry))
-                else:
-                    new_row.append(entry)
-            test_data_transformed.append(new_row)
-
-        assert len(test_data_transformed) == 2
-        assert list(output) == test_data_transformed
-
-def test_read_write_csv_gz_with_repeating_header():
-    """A roundtrip test for `_read_csv_gz_to_list_iterator` and `_write_list_iterator_to_csv_gz_path` with a repeating header."""
-    test_data = [["key1", "key2", "key3", "key4", "key5"], ["value1", "value2", None, "", 123]] * 2
-
-    with tempfile.NamedTemporaryFile(suffix=".csv.gz") as tmp:
-        # Write the data to a temporary file.
-        write_list_iterator_to_csv_gz_path(iter(test_data), tmp.name, header=test_data[0])
-
-        # Read the data from the temporary file.
-        output = read_csv_gz_to_list_iterator(tmp.name)
-
-        # Handle the data instability that happens during writing/reading CSV.
-        test_data_transformed = [test_data[0]]
-        for row in test_data:
-            new_row = []
-            # Skip the header if it comes around again.
-            if row == test_data[0]:
-                continue
-            for entry in row:
-                if entry == "":
-                    new_row.append(None)
-                elif entry and not isinstance(entry, str):
-                    new_row.append(str(entry))
-                else:
-                    new_row.append(entry)
-            test_data_transformed.append(new_row)
-
-        assert len(test_data_transformed) == 3
-        assert list(output) == test_data_transformed
-
-def test_read_write_csv_gz_with_dict_iterator():
-    """A roundtrip test for `_read_csv_gz_to_dict_iterator` and `_write_dict_iterator_to_csv_gz_path`."""
-    test_data = [{"key1": "value1", "key2": "value2", "key3": "value3"}, {"key1": "value4", "key2": None, "key3": ""}]
-
-    with tempfile.NamedTemporaryFile(suffix=".csv.gz") as tmp:
-        # Write the data to a temporary file.
-        write_dict_iterator_to_csv_gz_path(iter(test_data), tmp.name)
-
-        # Read the data from the temporary file.
-        output = read_csv_gz_to_dict_iterator(tmp.name)
-
-        # Handle the data instability that happens during writing/reading CSV.
-        test_data_transformed = []
-        for row in test_data:
-            new_row = {}
-            for entry in row:
-                if row[entry] is None:
-                    new_row[entry] = ""
-                elif not isinstance(row[entry], str):
-                    new_row[entry] = str(row[entry])
-                else:
-                    new_row[entry] = row[entry]
-            test_data_transformed.append(new_row)
-
-        assert list(output) == test_data_transformed
-
-
-def test_sql_to_polars_schema():
-    """Test conversion from SQL schema to Polars schema."""
-    sql_schema = {"id": "int4", "name": "text", "score": "float8", "is_active": "boolean", "created_at": "timestamp"}
-
-    result = sql_to_polars_schema(sql_schema)
-
-    expected = pl.Schema(
-        {
-            "id": pl.Int32(),
-            "name": pl.String(),
-            "score": pl.Float64(),
-            "is_active": pl.Boolean(),
-            "created_at": pl.Datetime(),
-        }
+    load_list_iterator_to_s3_csv_gz(
+        aws_conn_id="aws_default", data=iter(test_data), key="test-key", bucket="test-bucket"
     )
 
-    assert result == expected
+    # Decompress and parse the CSV
+    with gzip.open(io.BytesIO(captured_content["bytes"]), "rt", encoding="utf-8") as f:
+        reader = csv.reader(f)
+        rows = list(reader)
+
+    # Verify header and data rows
+    assert len(rows) == 2
+    assert rows[0] == ["key1", "key2", "key3", "key4", "key5"]
+    # Note: CSV writer converts None to empty string and numbers to strings
+    assert rows[1] == ["value1", "value2", "", "", "123"]
 
 
-def test_sql_to_pandas_schema():
-    """Test conversion from SQL schema to Pandas schema."""
-    sql_schema = {"id": "int4", "name": "text", "score": "float8", "is_active": "boolean", "created_at": "timestamp"}
+@mock.patch("airflow.providers.amazon.aws.hooks.s3.S3Hook.load_file")
+def test_load_dict_iterator_to_s3_csv_gz(mock_load_file):
+    """Test saving list of dicts to S3 as compressed CSV.
 
-    result = sql_to_pandas_schema(sql_schema)
+    Verifies that the actual file content is correctly written as gzipped CSV.
+    """
+    test_data = [
+        {"key1": "value1", "key2": "value2", "key3": "value3"},
+        {"key1": "value4", "key2": None, "key3": ""}
+    ]
 
-    expected = {
-        "id": "Int32",
-        "name": "string",
-        "score": "float64",
-        "is_active": "bool",
-        "created_at": "datetime64[ns]",
-    }
+    # Capture the file content when load_file is called
+    captured_content = {}
+    def capture_file(filename, **kwargs):
+        with open(filename, "rb") as f:
+            captured_content["bytes"] = f.read()
+    mock_load_file.side_effect = capture_file
 
-    assert result == expected
+    load_dict_iterator_to_s3_csv_gz(
+        aws_conn_id="aws_default", data=test_data, key="test-key", bucket="test-bucket"
+    )
+
+    # Decompress and parse the CSV
+    with gzip.open(io.BytesIO(captured_content["bytes"]), "rt", encoding="utf-8") as f:
+        reader = csv.DictReader(f)
+        rows = list(reader)
+
+    # Verify data rows
+    assert len(rows) == 2
+    assert rows[0] == {"key1": "value1", "key2": "value2", "key3": "value3"}
+    # CSV DictReader returns None values as empty strings
+    assert rows[1] == {"key1": "value4", "key2": "", "key3": ""}
 
 
-def test_check_schema():
-    """Test schema validation against valid Postgres types."""
-    # Valid schema should not raise exception
-    valid_schema = {"id": "int4", "name": "text", "score": "float8"}
-    check_schema(valid_schema)  # Should not raise
+@mock.patch("airflow.providers.amazon.aws.hooks.s3.S3Hook.load_file")
+@mock.patch("dags.common.hooks.socrata_hook.SocrataHook.get_data")
+def test_load_from_socrata_to_s3(mock_get_data, mock_load_file):
+    """Test loading data from Socrata to S3 as gzipped CSV.
 
-    # Invalid schema should raise ValueError
-    invalid_schema = {"id": "invalid_type", "name": "text"}
+    Verifies that data is streamed, compressed, and written correctly.
+    """
+    # Mock the Socrata response with streaming chunks
+    test_csv_data = b"col1,col2,col3\nvalue1,value2,value3\nvalue4,value5,value6"
+    mock_response = mock.Mock()
+    mock_response.status_code = 200
+    mock_response.iter_content = mock.Mock(return_value=[test_csv_data[i:i+10] for i in range(0, len(test_csv_data), 10)])
+    mock_get_data.return_value = mock_response
 
-    with pytest.raises(ValueError, match="Invalid schema types"):
-        check_schema(invalid_schema)
+    # Capture the file content when load_file is called
+    captured_content = {}
+    def capture_file(filename, **kwargs):
+        with open(filename, "rb") as f:
+            captured_content["bytes"] = f.read()
+    mock_load_file.side_effect = capture_file
+
+    load_from_socrata_to_s3(
+        aws_conn_id="aws_default",
+        socrata_conn_id="socrata_default",
+        dataset_id="test-dataset",
+        s3_bucket="test-bucket",
+        s3_key="test-key.csv.gz"
+    )
+
+    # Verify the file content
+    with gzip.open(io.BytesIO(captured_content["bytes"]), "rt", encoding="utf-8") as f:
+        content = f.read()
+
+    assert content == test_csv_data.decode("utf-8")
+
+
+@mock.patch("airflow.providers.amazon.aws.hooks.s3.S3Hook.load_file")
+@mock.patch("airflow.providers.google.cloud.hooks.bigquery.BigQueryHook.get_client")
+def test_load_from_bigquery_to_s3(mock_get_client, mock_load_file):
+    """Test loading data from BigQuery to S3 as CSV.
+
+    Verifies that rows are streamed to CSV correctly.
+    """
+    # Mock BigQuery row iterator with dict-like Row objects
+    mock_rows = [
+        {"col1": "value1", "col2": 123, "col3": None},
+        {"col1": "value2", "col2": 456, "col3": "value3"},
+    ]
+    mock_row_iterator = mock.MagicMock()
+    mock_row_iterator.total_rows = 2
+    mock_row_iterator.__iter__ = mock.Mock(return_value=iter(mock_rows))
+
+    mock_query_job = mock.MagicMock()
+    mock_query_job.result.return_value = mock_row_iterator
+
+    mock_client = mock.MagicMock()
+    mock_client.query.return_value = mock_query_job
+    mock_get_client.return_value = mock_client
+
+    # Capture the file content when load_file is called
+    captured_content = {}
+    def capture_file(filename, **kwargs):
+        with open(filename, "rb") as f:
+            captured_content["bytes"] = f.read()
+    mock_load_file.side_effect = capture_file
+
+    load_from_bigquery_to_s3(
+        aws_conn_id="aws_default",
+        gcp_conn_id="gcp_conn_default",
+        bigquery_sql="SELECT * FROM test_table",
+        s3_bucket="test-bucket",
+        s3_key="test-key.csv"
+    )
+
+    # Parse the gzipped CSV to verify structure
+    decompressed = gzip.decompress(captured_content["bytes"]).decode("utf-8")
+    rows = list(csv.DictReader(io.StringIO(decompressed)))
+    assert len(rows) == 2
+    assert rows[0]["col1"] == "value1"
+    assert rows[0]["col2"] == "123"
+    assert rows[1]["col2"] == "456"
+
+
+@mock.patch("airflow.providers.amazon.aws.hooks.s3.S3Hook.load_file")
+@mock.patch("airflow.providers.http.hooks.http.HttpHook.run")
+def test_load_from_http_to_s3(mock_http_run, mock_load_file):
+    """Test streaming a file from HTTP to S3.
+
+    Verifies that data is streamed through to S3 without modification.
+    """
+    test_data = b"col1,col2\nvalue1,value2\nvalue3,value4"
+    mock_response = mock.Mock()
+    mock_response.status_code = 200
+    mock_response.iter_content = mock.Mock(return_value=[test_data[i:i+10] for i in range(0, len(test_data), 10)])
+    mock_http_run.return_value = mock_response
+
+    # Capture the file content when load_file is called
+    captured_content = {}
+    def capture_file(filename, **kwargs):
+        with open(filename, "rb") as f:
+            captured_content["bytes"] = f.read()
+    mock_load_file.side_effect = capture_file
+
+    load_from_http_to_s3(
+        http_conn_id="http_default",
+        aws_conn_id="aws_default",
+        url="/data/test.csv",
+        s3_bucket="test-bucket",
+        s3_key="test-key.csv"
+    )
+
+    assert captured_content["bytes"] == test_data
+
+
+@mock.patch("airflow.providers.amazon.aws.hooks.s3.S3Hook.load_file")
+@mock.patch("airflow.providers.http.hooks.http.HttpHook.run")
+def test_load_from_http_to_s3_gzipped(mock_http_run, mock_load_file):
+    """Test streaming a file from HTTP to S3 with gzip compression."""
+    test_data = b"col1,col2\nvalue1,value2\nvalue3,value4"
+    mock_response = mock.Mock()
+    mock_response.status_code = 200
+    mock_response.iter_content = mock.Mock(return_value=[test_data])
+    mock_http_run.return_value = mock_response
+
+    captured_content = {}
+    def capture_file(filename, **kwargs):
+        with open(filename, "rb") as f:
+            captured_content["bytes"] = f.read()
+    mock_load_file.side_effect = capture_file
+
+    load_from_http_to_s3(
+        http_conn_id="http_default",
+        aws_conn_id="aws_default",
+        url="/data/test.csv",
+        s3_bucket="test-bucket",
+        s3_key="test-key.csv.gz",
+        gzip_content=True,
+    )
+
+    assert gzip.decompress(captured_content["bytes"]) == test_data
+
+
+@mock.patch("dags.common.hooks.postgres_hook_delphi.PostgresHookDelphi.write_csv_file_to_postgres")
+@mock.patch("airflow.providers.ssh.hooks.ssh.SSHHook.get_conn")
+def test_load_from_sftp_to_postgres(mock_get_conn, mock_write_csv):
+    """Test loading CSV from SFTP to Postgres.
+
+    Verifies that file is downloaded from SFTP and loaded to Postgres.
+    """
+    # Mock SFTP client
+    test_csv_content = b"col1,col2\nvalue1,value2\nvalue3,value4"
+
+    mock_sftp = mock.Mock()
+    def mock_sftp_get(remote_file, local_file):
+        # Write test content to the local temp file
+        with open(local_file, "wb") as f:
+            f.write(test_csv_content)
+    mock_sftp.get = mock_sftp_get
+    mock_sftp.chdir = mock.Mock()
+
+    mock_paramiko_client = mock.Mock()
+    mock_paramiko_client.open_sftp.return_value = mock_sftp
+    mock_get_conn.return_value = mock_paramiko_client
+
+    load_from_sftp_to_postgres(
+        sftp_conn_id="sftp_default",
+        postgres_conn_id="postgres_default",
+        remote_rootdir="/data",
+        remote_filename="test.csv",
+        postgres_table_name="test_table",
+        mode="append",
+    )
+
+    # Verify the postgres write was called with correct table name
+    call_args = mock_write_csv.call_args
+    assert call_args[1]["postgres_table_name"] == "test_table"
+    assert call_args[1]["mode"] == "append"
+
+
+@mock.patch("airflow.providers.amazon.aws.hooks.s3.S3Hook.load_file")
+@mock.patch("airflow.providers.ssh.hooks.ssh.SSHHook.get_conn")
+def test_load_from_sftp_to_s3(mock_get_conn, mock_load_file):
+    """Test loading CSV from SFTP to S3.
+
+    Verifies that file is downloaded from SFTP and uploaded to S3.
+    """
+    # Mock SFTP client
+    test_csv_content = b"col1,col2\nvalue1,value2\nvalue3,value4"
+    mock_sftp = mock.Mock()
+    def mock_sftp_get(remote_file, local_file):
+        # Write test content to the local temp file
+        with open(local_file, "wb") as f:
+            f.write(test_csv_content)
+    mock_sftp.get = mock_sftp_get
+    mock_sftp.chdir = mock.Mock()
+
+    mock_paramiko_client = mock.Mock()
+    mock_paramiko_client.open_sftp.return_value = mock_sftp
+    mock_get_conn.return_value = mock_paramiko_client
+
+    # Capture the file content when load_file is called
+    captured_content = {}
+    def capture_file(filename, **kwargs):
+        with open(filename, "rb") as f:
+            captured_content["bytes"] = f.read()
+    mock_load_file.side_effect = capture_file
+
+    load_from_sftp_to_s3(
+        sftp_conn_id="sftp_default",
+        aws_conn_id="aws_default",
+        remote_rootdir="/data",
+        remote_filename="test.csv",
+        s3_bucket="test-bucket",
+        s3_key="test-key.csv"
+    )
+
+    # Verify the file content
+    assert captured_content["bytes"] == test_csv_content
+
+
+@mock.patch("airflow.providers.google.cloud.hooks.bigquery.BigQueryHook.get_client")
+def test_load_from_bigquery_to_s3_empty_result(mock_get_client):
+    """Test that loading empty result from BigQuery raises an error.
+
+    Verifies that the function fails fast when no data is available.
+    """
+    from airflow.exceptions import AirflowFailException
+
+    # Mock empty row iterator
+    mock_row_iterator = mock.MagicMock()
+    mock_row_iterator.total_rows = 0
+
+    mock_query_job = mock.MagicMock()
+    mock_query_job.result.return_value = mock_row_iterator
+
+    mock_client = mock.MagicMock()
+    mock_client.query.return_value = mock_query_job
+    mock_get_client.return_value = mock_client
+
+    # Should raise AirflowFailException for empty data
+    try:
+        load_from_bigquery_to_s3(
+            aws_conn_id="aws_default",
+            gcp_conn_id="gcp_conn_default",
+            bigquery_sql="SELECT * FROM empty_table",
+            s3_bucket="test-bucket",
+            s3_key="test-key.csv"
+        )
+        assert False, "Expected AirflowFailException"
+    except AirflowFailException as e:
+        assert "no rows" in str(e).lower()
+
+
+@mock.patch("dags.common.hooks.socrata_hook.SocrataHook.get_data")
+def test_load_from_socrata_to_s3_error(mock_get_data):
+    """Test that non-200 status from Socrata raises an error.
+
+    Verifies that the function handles HTTP errors correctly.
+    """
+    from airflow.exceptions import AirflowFailException
+
+    # Mock error response
+    mock_response = mock.Mock()
+    mock_response.status_code = 404
+    mock_get_data.return_value = mock_response
+
+    # Should raise AirflowFailException for error status
+    try:
+        load_from_socrata_to_s3(
+            aws_conn_id="aws_default",
+            socrata_conn_id="socrata_default",
+            dataset_id="nonexistent-dataset",
+            s3_bucket="test-bucket",
+            s3_key="test-key.csv.gz"
+        )
+        assert False, "Expected AirflowFailException"
+    except AirflowFailException as e:
+        assert "404" in str(e)
