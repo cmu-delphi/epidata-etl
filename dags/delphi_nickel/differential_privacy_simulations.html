@@ -10,7 +10,7 @@
 
 
 
-<meta name="date" content="2026-02-23" />
+<meta name="date" content="2026-02-27" />
 
 <title>Differential privacy application to Nickel (and other binomial proportions)</title>
 
@@ -351,13 +351,36 @@ display: none;
 
 <h1 class="title toc-ignore">Differential privacy application to
 Nickel (and other binomial proportions)</h1>
-<h4 class="date">2026-02-23</h4>
+<h4 class="date">2026-02-27</h4>
 
 </div>
 
 
-<div id="framework" class="section level2">
-<h2>Framework</h2>
+<div id="sources" class="section level2">
+<h2>Sources</h2>
+<ul>
+<li><a href="https://arxiv.org/pdf/2511.02227">interval estimation (+
+good overview of differential privacy)</a></li>
+<li><a href="https://arxiv.org/pdf/2109.09078">parallel composition (why
+we have to account for an obs being used in multiple
+“queries”/calculations)</a></li>
+<li><a href="https://registry.opendp.org/">epsilon repository +
+discussion of parameter choice</a>
+<ul>
+<li><a href="https://registry.opendp.org/deployments-registry/">real
+differential privacy implementations</a></li>
+<li><a href="https://registry.opendp.org/trust-models/">person vs
+event-level privacy</a> (see “Unit of privacy” section)</li>
+</ul></li>
+<li><a href="https://journalprivacyconfidentiality.org/index.php/jpc/article/view/689/685">the
+“expose your epsilons” paper</a></li>
+<li>(why <a href="https://en.wikipedia.org/wiki/Binomial_proportion_confidence_interval#Problems_with_using_a_normal_approximation_or_%22Wald_interval%22">the
+normal approximation for standard errors is not ideal</a>, especially at
+proportions close to 0)</li>
+</ul>
+</div>
+<div id="background-and-framework" class="section level2">
+<h2>Background and Framework</h2>
 <p>A differentially private proportion <span class="math inline">\(\hat{p}\)</span> is produced by adding Laplacian
 noise with mean <span class="math inline">\(0\)</span> and location
 parameter <span class="math inline">\(\frac{\Delta}{\varepsilon}\)</span> to the raw
@@ -382,35 +405,52 @@ obfuscated the final result is. Lower values add more obfuscation, and
 higher values less. An <span class="math inline">\(\varepsilon\)</span>
 of 1 is considered moderately good for privacy by theorists and larger
 values are not recommended. In real applications, though, there is
-little consensus on what values of <span class="math inline">\(\varepsilon\)</span> are acceptable. We will start
-with <span class="math inline">\(\varepsilon = 1\)</span> to be
+little consensus on what values of <span class="math inline">\(\varepsilon\)</span> are acceptable, and <span class="math inline">\(\varepsilon\)</span> is often larger than <span class="math inline">\(1\)</span> (e.g. the US census uses <span class="math inline">\(\varepsilon = 4\)</span>). We will start with
+<span class="math inline">\(\varepsilon = 1\)</span> to be
 conservative.</p>
 <p>Additionally, if multiple computations are being run on the same
 data, then the <span class="math inline">\(\varepsilon\)</span>s from
 all computations are considered in aggregate (summed). This is called
-the privacy budget. In our applications, a given observation is included
-in one of several calculations at <span class="math inline">\(g\)</span>
-different geographic levels, and in <span class="math inline">\(d\)</span> computations where <span class="math inline">\(d\)</span> is the size of the rolling window
+the privacy budget.</p>
+<p>In our applications, a given observation is included in <span class="math inline">\(g\)</span> calculations for different geographic
+levels, and in <span class="math inline">\(d\)</span> computations where
+<span class="math inline">\(d\)</span> is the size of the rolling window
 (e.g. 7-day rolling window). So our privacy budget is divided up between
 these <span class="math inline">\(g d\)</span> calculations. If we want
-<span class="math inline">\(\varepsilon_{total} = 1\)</span>, then <span class="math inline">\(\sum_{i}\varepsilon_i = 1\)</span> implies that
-for each computation <span class="math inline">\(i\)</span>, <span class="math inline">\(\varepsilon_i = \frac{1}{g d}\)</span>.</p>
+<span class="math inline">\(\varepsilon_{total} = 1\)</span>, then <span class="math inline">\(\varepsilon_{total} = \sum_{i}\varepsilon_i =
+1\)</span> implies that for each computation <span class="math inline">\(i\)</span>, <span class="math inline">\(\varepsilon_i = \frac{1}{g d}\)</span>.
+(Theoretically, we could divide the privacy budget up unevenly.)</p>
 <p>The sensitivity, <span class="math inline">\(\Delta\)</span>, is
-defined as the maximum change in the calculation output (proportion, in
-our case) when a single observation is removed. For a binomial
-proportion, an observation can either contribute <span class="math inline">\(\frac{0}{n}\)</span> (negative result) or <span class="math inline">\(\frac{1}{n}\)</span> (positive result), so the
+defined as the maximum change in the calculation output when a single
+observation is removed. For a binomial proportion, as in our case, an
+observation can either contribute <span class="math inline">\(\frac{0}{n}\)</span> (negative result) or <span class="math inline">\(\frac{1}{n}\)</span> (positive result), so the
 sensitivity is set to <span class="math inline">\(\frac{1}{n}\)</span>.</p>
-<p>When each user can appear in the dataset multiple times, we have the
-option of obfuscating each person, each user (each person could appear
-to be different users if records are not fully linked, e.g. the same
-person making multiple email accounts), or each event (a single medical
-encounter).</p>
-<p>If we want to obfuscate each person/user, we need to calculate the
-sensitivity differently, since each person/user contributes more than
-one observation to the computation. In the outpatient case, we are
-aggregating 3 types of encounters (<code>AV</code>, <code>ED</code>,
-<code>OA</code>). That means a patient could have one medical encounter
-per day for each encounter type. Therefore</p>
+<p>When thinking about the effect of removing a single obs on a
+<em>proportion</em>, sensitivity scales with 1/n. However, we can also
+think about the effect on calculating a sum (our numerator). In that
+case, sensitivity scales with 1. The math (stderrs, etc) should work out
+either way, but thinking about sums and counts might be more
+intuitive.</p>
+<p>Since each patient can appear in the dataset multiple times, we have
+the option of obfuscating:</p>
+<ul>
+<li>each person (fully-linked person)</li>
+<li>each user (partially-linked person; each person could
+<em>appear</em> to be different patients if records are not fully
+linked, e.g. the same person going to different medical systems that
+don’t share records), or</li>
+<li>each event (a single medical encounter).</li>
+</ul>
+<p>If we want to obfuscate at the patient level (corresponding to
+user-level), we need to calculate the sensitivity differently, since
+each patient contributes more than one observation to the computation.
+In the outpatient case, we are aggregating 3 types of encounters
+(<code>AV</code>, <code>ED</code>, <code>OA</code>). Each patient (via
+patient id, so this is at the user level, really) is only counted once
+per encounter type per day, even if they had multiple encounters of a
+given type. That means a patient could have one medical encounter per
+day for each encounter type, for a max of 3 counts per day.
+Therefore</p>
 <p><span class="math display">\[\Delta_{outpatient} = \frac{(d\text{
 days}) (3\text{ encountertypes})}{n} = \frac{3d}{n}\]</span></p>
 <p>In the inpatient case, we only use 1 type of encounter
@@ -423,17 +463,20 @@ days}) (1\text{ encountertypes})}{n} = \frac{d}{n}\]</span></p>
 <p>It is possible that in our actual data, patients only have at most 3,
 e.g., encounters of any type within a <span class="math inline">\(d\)</span> day window instead of the theoretical
 max of <span class="math inline">\(de\)</span>, but we haven’t verified
-that yet. That would let us reduce the sensitivity and thus reduce
-required noise.</p>
-<p>The risk of reidentification is lower if we choose to obfuscate the
-person/user. This is because our <span class="math inline">\(de\)</span>
-medical encounters for a single patient in a given rolling window are
-correlated – it is likely that encounters close together in time are all
-about the same medical issue. Therefore, obfuscating a single one of
-those potentially leaves a lot of information behind about the
-underlying person and medical issue. Obfuscating at the user level
-increases the amount of noise required by a large margin. It also poses
-problems for generalizing our privacy approach.</p>
+that yet. That would let us reduce the sensitivity and thus the amount
+of required noise.</p>
+</div>
+<div id="implications" class="section level2">
+<h2>Implications</h2>
+<p>The risk of reidentification is lower if we choose to obfuscate
+patients rather than events (single medical encounters). This is doubly
+true for our particular data. A single patient’s <span class="math inline">\(de\)</span> medical encounters in a given rolling
+window are correlated – it is likely that encounters close together in
+time are about the same medical issue. Therefore, obfuscating a single
+one of those leaves a lot of related information behind.</p>
+<p>However, obfuscating at the user level increases the amount of noise
+required by a large margin. It also poses problems for generalizing our
+privacy approach.</p>
 <p>We would like to be able to apply this obfuscation approach to any
 dataset, whether we have the line-level data or not. In cases where we
 don’t have line-level data, we may not know how many times a patient
@@ -441,9 +484,24 @@ could be counted in the same aggregate metric, and therefore can’t
 exactly set the sensitivity.</p>
 <p>To reduce sensitivity and thus required noise, we could consider only
 letting each person contribute a max of <span class="math inline">\(k\)</span> observations instead of the full
-possible <span class="math inline">\(d\)</span> or <span class="math inline">\(3d\)</span> times. This is what the Google
-Symptoms dataset does. However, it also only works if we have line-level
+possible <span class="math inline">\(de\)</span> observations. This is
+what the Google Symptoms dataset does. However, it also only works if we
+have line-level data or can request particular processing of the raw
 data.</p>
+<p>Note that this all needs to be explainable to users in a simplified
+way and in a detailed, fully-accurate way. It also needs to be
+documented well enough internally that Delphi is able to maintain
+it.</p>
+<p>Randomness poses problems for versioning. If every value has some
+random noise added, versioning will detect daily changes in those values
+even if the underlying raw data hasn’t changed. This means users will be
+able to see oscillations around the true proportion. We can avoid this
+issue by reusing the same random noise for a given observation
+(location-date combination) across all issues. (The random noise will
+need to be stored.)</p>
+</div>
+<div id="expressions-in-terms-of-custom-parameters" class="section level2">
+<h2>Expressions in terms of custom parameters</h2>
 <p>Let’s rewrite our expressions for <span class="math inline">\(\hat{p}\)</span> and <span class="math inline">\(\hat{\sigma}\)</span> using our new parameters.
 So,</p>
 <p><span class="math display">\[\begin{align}
@@ -469,6 +527,9 @@ e}{n}}{\frac{1}{g d}})^2} \\
 &amp;= \sqrt{\frac{\hat{p}(1 - \hat{p})}{n} + 2(\frac{g e d^2}{n})^2} \\
 &amp;= \sqrt{\frac{\hat{p}(1 - \hat{p})}{n} + 2\frac{g^2 e^2 d^4}{n^2}}
 \end{align}\]</span></p>
+</div>
+<div id="impact-of-parameter-choices-on-required-noise" class="section level2">
+<h2>Impact of parameter choices on required noise</h2>
 <p>Let’s see how the amount of noise required changes with window
 size.</p>
 <div id="day-window-raw-data" class="section level3">
@@ -494,16 +555,16 @@ n_1 &amp;= \frac{n_7}{7} \\
 <p><span class="math display">\[\begin{align}
 \hat{p_1} &amp;= p + \text{Lap}(\mu = 0, b = \frac{g e d^2}{n}) \\
 &amp;= p + \text{Lap}(\mu = 0, b = \frac{g e 1^2}{n_1}) \\
-\hat{p_1} &amp;= p + \text{Lap}(\mu = 0, b = \frac{7 g e}{n_7})
+&amp;= p + \text{Lap}(\mu = 0, b = \frac{7 g e}{n_7})
 \end{align}\]</span></p>
 <p>with</p>
 <p><span class="math display">\[\begin{align}
-\sqrt{\hat{var}} = \hat{\sigma} &amp;= \sqrt{\frac{\hat{p}(1 -
+\sqrt{\hat{var}} = \hat{\sigma_1} &amp;= \sqrt{\frac{\hat{p}(1 -
 \hat{p})}{n} + 2\frac{g^2 e^2 d^4}{n^2}} \\
 &amp;= \sqrt{\frac{7 \hat{p} (1 - \hat{p})}{n_7} + 2\frac{g^2 e^2
 1^4}{n_1^2}} \\
-\hat{\sigma_1} &amp;= \sqrt{\frac{7 \hat{p} (1 - \hat{p})}{n_7} +
-2\frac{7^2 g^2 e^2}{n_7^2}}
+&amp;= \sqrt{\frac{7 \hat{p} (1 - \hat{p})}{n_7} + 2\frac{7^2 g^2
+e^2}{n_7^2}}
 \end{align}\]</span></p>
 </div>
 <div id="day-window" class="section level3">
@@ -516,26 +577,27 @@ d &amp;= 7 \\
 <p>Notice that the sensitivity is the same (in terms of <span class="math inline">\(n_7\)</span>) in the 1- and 7-day cases. Then we
 have</p>
 <p><span class="math display">\[\begin{align}
-\hat{p_1} &amp;= p + \text{Lap}(\mu = 0, b = \frac{g e d^2}{n}) \\
+\hat{p_7} &amp;= p + \text{Lap}(\mu = 0, b = \frac{g e d^2}{n}) \\
 &amp;= p + \text{Lap}(\mu = 0, b = \frac{g e 7^2}{n_7}) \\
-\hat{p_7} &amp;= p + \text{Lap}(\mu = 0, b = \frac{7^2 g e}{n_7})
+&amp;= p + \text{Lap}(\mu = 0, b = \frac{7^2 g e}{n_7})
 \end{align}\]</span></p>
 <p>with</p>
 <p><span class="math display">\[\begin{align}
-\sqrt{\hat{var}} = \hat{\sigma} &amp;= \sqrt{\frac{\hat{p}(1 -
+\sqrt{\hat{var}} = \hat{\sigma_7} &amp;= \sqrt{\frac{\hat{p}(1 -
 \hat{p})}{n} + 2\frac{g^2 e^2 d^4}{n^2}} \\
 &amp;= \sqrt{\frac{\hat{p}(1 - \hat{p})}{n_7} + 2\frac{g^2 e^2
 7^4}{n_7^2}} \\
-\hat{\sigma_7} &amp;= \sqrt{\frac{\hat{p}(1 - \hat{p})}{n_7} +
-2\frac{7^4 g^2 e^2}{n_7^2}}
+&amp;= \sqrt{\frac{\hat{p}(1 - \hat{p})}{n_7} + 2\frac{7^4 g^2
+e^2}{n_7^2}}
 \end{align}\]</span></p>
 </div>
 <div id="comparison" class="section level3">
 <h3>Comparison</h3>
-<p>Comparing the expressions for the noisy proportions <span class="math inline">\(\hat{p}\)</span>, we see that <span class="math inline">\(\hat{p_7}\)</span> has 7 times more noise added.
-This is reflected in the expressions for noisy standard errors as well
-(in the second term). The first term of <span class="math inline">\(\hat{\sigma_1}\)</span> is <span class="math inline">\(\sqrt{7}\)</span> larger than in <span class="math inline">\(\hat{\sigma_7}\)</span> but whether the first or
-second term dominates will depend on <span class="math inline">\(n_7\)</span>.</p>
+<p>Comparing the expressions for the noisy proportions <span class="math inline">\(\hat{p}\)</span>, we see that <span class="math inline">\(\hat{p_7}\)</span> has 7 times more noise added
+(Laplacian location parameter has an extra factor of 7). This is
+reflected in the expressions for noisy standard errors as well (in the
+second term). The first term of <span class="math inline">\(\hat{\sigma_1}\)</span> is <span class="math inline">\(\sqrt{7}\)</span> larger than in <span class="math inline">\(\hat{\sigma_7}\)</span> but whether the first or
+second term dominates will depend on the value of <span class="math inline">\(n_7\)</span>.</p>
 <p>It is unintuitive that <span class="math inline">\(\hat{p_7}\)</span>
 needs more noise for proper differential privacy. The numerator of the
 Laplacian location parameter <span class="math inline">\(b\)</span>
@@ -544,15 +606,16 @@ sensitivity (each obs is included in 7 calculations due to rolling
 window) and one from <span class="math inline">\(\varepsilon_i\)</span>
 (privacy budget per calculation is decreased due to reusing the same
 data in 7 calculations). Are we accounting twice for including each
-observation in 7 different week calculations? It sounds like the reason
-each “7” (parameter <span class="math inline">\(d\)</span>) is included
-is the same, but we determined sensitivity and <span class="math inline">\(\varepsilon_i\)</span> separately.</p>
-<p>I think we aren’t double-counting. Imagine we want to calculate a
-<em>single</em> (non-rolling) proportion using 1 day of data vs 7 days
-of data. In that case, estimates for 1-day case would be as above. For
-the 7-day case, sensitivity <span class="math inline">\(\Delta\)</span>
-would still be <span class="math inline">\(\frac{7 e}{n_7}\)</span>, but
-<span class="math inline">\(\varepsilon_i\)</span> would be <span class="math inline">\(\frac{1}{g}\)</span> since we aren’t re-using
+observation in 7 different week calculations? It <em>sounds</em> like
+the reason each “7” (parameter <span class="math inline">\(d\)</span>)
+is included is the same, but we determined sensitivity and <span class="math inline">\(\varepsilon_i\)</span> separately.</p>
+<p>→ I think we aren’t double-counting. Imagine we want to calculate a
+<em>single</em> (non-rolling) proportion using 1 day of data and one
+with 7 days of data. This means that a given observation would only be
+used in calculating a single metric, regardless of the window size.
+Estimates for the 1-day case would be as above. For the 7-day case,
+sensitivity <span class="math inline">\(\Delta\)</span> would still be
+<span class="math inline">\(\frac{7 e}{n_7}\)</span>, but <span class="math inline">\(\varepsilon_i\)</span> would be <span class="math inline">\(\frac{1}{g}\)</span> since we aren’t re-using
 observations in multiple computations. So we’re able to imagine a
 scenario where the two <span class="math inline">\(d\)</span> parameters
 can be separated.</p>
@@ -561,12 +624,14 @@ can be separated.</p>
 <h3>Extensions</h3>
 <p>It’s possible that we will add large amounts of noise to a proportion
 estimate. In the Google Symptoms dataset, Google addresses this by
-removing values if they have less than 50% chance of being within +-25%
-of the original (unnoised) value. Still, a +-25% range is large. And
-given the results of the simulations below, this would remove much of
-our data.</p>
+removing values if they have less than 50% chance (based on noise draws
+from the Laplacian distribution, I believe) of being within ±25% of the
+original (unnoised) value. Still, a ±25% range is large. And given the
+results of the simulations below, this would remove much of our
+data.</p>
 <p>Gaussian noise (Renyi differential privacy) should have lower chance
-of producing large amounts of noise.</p>
+of producing large amounts of noise, but computation of the standard
+error is more complex to implement and to explain.</p>
 </div>
 </div>
 <div id="simulations" class="section level2">
@@ -628,6 +693,7 @@ generate_data_over_props &lt;- function(
     # After adding noise, keep prop from going below 0 or over 1
     prop_with_noise &lt;- map_dbl(prop + noise, ~ min(max(.x, 0), 1))
     # Apply Jeffreys prior to prevent prop from being exactly 0 or 1
+    # https://cmu-delphi.github.io/delphi-epidata/api/covidcast-signals/fb-survey.html#adjusting-other-percentage-estimators
     prop_with_noise &lt;- (prop_with_noise * n + 0.5) / (n + 1)
     
     # Wald (normal approximation) formula
@@ -829,6 +895,7 @@ generate_data_over_ns &lt;- function(
     # Keep prop from going below 0 or over 1
     prop_with_noise &lt;- map_dbl(prop + noise, ~ min(max(.x, 0), 1))
     # Apply Jeffreys prior to prevent prop from being exactly 0 or 1
+    # https://cmu-delphi.github.io/delphi-epidata/api/covidcast-signals/fb-survey.html#adjusting-other-percentage-estimators
     prop_with_noise &lt;- (prop_with_noise * n + 0.5) / (n + 1)
     
     stderr &lt;- sqrt(prop * (1-prop) / n)

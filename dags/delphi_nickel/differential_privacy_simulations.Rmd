@@ -1,10 +1,20 @@
 ---
 title: "Differential privacy application to Nickel (and other binomial proportions)"
 output: html_document
-date: "2026-02-23"
+date: "2026-02-27"
 ---
 
-## Framework
+## Sources
+
+* [interval estimation (+ good overview of differential privacy)](https://arxiv.org/pdf/2511.02227)
+* [parallel composition (why we have to account for an obs being used in multiple "queries"/calculations)](https://arxiv.org/pdf/2109.09078)
+* [epsilon repository + discussion of parameter choice](https://registry.opendp.org/)
+  * [real differential privacy implementations](https://registry.opendp.org/deployments-registry/)
+  * [person vs event-level privacy](https://registry.opendp.org/trust-models/) (see "Unit of privacy" section)
+* [the "expose your epsilons" paper](https://journalprivacyconfidentiality.org/index.php/jpc/article/view/689/685)
+* (why [the normal approximation for standard errors is not ideal](https://en.wikipedia.org/wiki/Binomial_proportion_confidence_interval#Problems_with_using_a_normal_approximation_or_%22Wald_interval%22), especially at proportions close to 0)
+
+## Background and Framework
 
 A differentially private proportion $\hat{p}$ is produced by adding Laplacian noise with mean $0$ and location parameter $\frac{\Delta}{\varepsilon}$ to the raw proportion $p$, like
 
@@ -21,23 +31,35 @@ The probability depends on how much obfuscation (noise) is added.
 $\varepsilon$ determines how obfuscated the final result is.
 Lower values add more obfuscation, and higher values less.
 An $\varepsilon$ of 1 is considered moderately good for privacy by theorists and larger values are not recommended.
-In real applications, though, there is little consensus on what values of $\varepsilon$ are acceptable.
+In real applications, though, there is little consensus on what values of $\varepsilon$ are acceptable, and $\varepsilon$ is often larger than $1$ (e.g. the US census uses $\varepsilon = 4$).
 We will start with $\varepsilon = 1$ to be conservative.
 
 Additionally, if multiple computations are being run on the same data, then the $\varepsilon$s from all computations are considered in aggregate (summed).
 This is called the privacy budget.
-In our applications, a given observation is included in one of several calculations at $g$ different geographic levels, and in $d$ computations where $d$ is the size of the rolling window (e.g. 7-day rolling window).
+
+In our applications, a given observation is included in $g$ calculations for different geographic levels, and in $d$ computations where $d$ is the size of the rolling window (e.g. 7-day rolling window).
 So our privacy budget is divided up between these $g d$ calculations.
-If we want $\varepsilon_{total} = 1$, then $\sum_{i}\varepsilon_i = 1$ implies that for each computation $i$, $\varepsilon_i = \frac{1}{g d}$.
+If we want $\varepsilon_{total} = 1$, then $\varepsilon_{total} = \sum_{i}\varepsilon_i = 1$ implies that for each computation $i$, $\varepsilon_i = \frac{1}{g d}$.
+(Theoretically, we could divide the privacy budget up unevenly.)
 
-The sensitivity, $\Delta$, is defined as the maximum change in the calculation output (proportion, in our case) when a single observation is removed.
-For a binomial proportion, an observation can either contribute $\frac{0}{n}$ (negative result) or $\frac{1}{n}$ (positive result), so the sensitivity is set to $\frac{1}{n}$.
+The sensitivity, $\Delta$, is defined as the maximum change in the calculation output when a single observation is removed.
+For a binomial proportion, as in our case, an observation can either contribute $\frac{0}{n}$ (negative result) or $\frac{1}{n}$ (positive result), so the sensitivity is set to $\frac{1}{n}$.
 
-When each user can appear in the dataset multiple times, we have the option of obfuscating each person, each user (each person could appear to be different users if records are not fully linked, e.g. the same person making multiple email accounts), or each event (a single medical encounter).
+When thinking about the effect of removing a single obs on a _proportion_, sensitivity scales with 1/n.
+However, we can also think about the effect on calculating a sum (our numerator).
+In that case, sensitivity scales with 1.
+The math (stderrs, etc) should work out either way, but thinking about sums and counts might be more intuitive.
 
-If we want to obfuscate each person/user, we need to calculate the sensitivity differently, since each person/user contributes more than one observation to the computation.
+Since each patient can appear in the dataset multiple times, we have the option of obfuscating:
+
+* each person (fully-linked person)
+* each user (partially-linked person; each person could _appear_ to be different patients if records are not fully linked, e.g. the same person going to different medical systems that don't share records), or
+* each event (a single medical encounter).
+
+If we want to obfuscate at the patient level (corresponding to user-level), we need to calculate the sensitivity differently, since each patient contributes more than one observation to the computation.
 In the outpatient case, we are aggregating 3 types of encounters (`AV`, `ED`, `OA`).
-That means a patient could have one medical encounter per day for each encounter type.
+Each patient (via patient id, so this is at the user level, really) is only counted once per encounter type per day, even if they had multiple encounters of a given type.
+That means a patient could have one medical encounter per day for each encounter type, for a max of 3 counts per day.
 Therefore
 
 $$\Delta_{outpatient} = \frac{(d\text{ days}) (3\text{ encountertypes})}{n} = \frac{3d}{n}$$
@@ -52,20 +74,35 @@ We can generalize this to
 $$\Delta_{e} = \frac{(d\text{ days}) (e\text{ encountertypes})}{n} = \frac{d e}{n}$$
 
 It is possible that in our actual data, patients only have at most 3, e.g., encounters of any type within a $d$ day window instead of the theoretical max of $de$, but we haven't verified that yet.
-That would let us reduce the sensitivity and thus reduce required noise.
+That would let us reduce the sensitivity and thus the amount of required noise.
 
-The risk of reidentification is lower if we choose to obfuscate the person/user.
-This is because our $de$ medical encounters for a single patient in a given rolling window are correlated -- it is likely that encounters close together in time are all about the same medical issue.
-Therefore, obfuscating a single one of those potentially leaves a lot of information behind about the underlying person and medical issue.
-Obfuscating at the user level increases the amount of noise required by a large margin.
+## Implications
+
+The risk of reidentification is lower if we choose to obfuscate patients rather than events (single medical encounters).
+This is doubly true for our particular data.
+A single patient's $de$ medical encounters in a given rolling window are correlated -- it is likely that encounters close together in time are about the same medical issue.
+Therefore, obfuscating a single one of those leaves a lot of related information behind.
+
+However, obfuscating at the user level increases the amount of noise required by a large margin.
 It also poses problems for generalizing our privacy approach.
 
 We would like to be able to apply this obfuscation approach to any dataset, whether we have the line-level data or not.
 In cases where we don't have line-level data, we may not know how many times a patient could be counted in the same aggregate metric, and therefore can't exactly set the sensitivity.
 
-To reduce sensitivity and thus required noise, we could consider only letting each person contribute a max of $k$ observations instead of the full possible $d$ or $3d$ times.
+To reduce sensitivity and thus required noise, we could consider only letting each person contribute a max of $k$ observations instead of the full possible $de$ observations.
 This is what the Google Symptoms dataset does.
-However, it also only works if we have line-level data.
+However, it also only works if we have line-level data or can request particular processing of the raw data.
+
+Note that this all needs to be explainable to users in a simplified way and in a detailed, fully-accurate way.
+It also needs to be documented well enough internally that Delphi is able to maintain it.
+
+Randomness poses problems for versioning.
+If every value has some random noise added, versioning will detect daily changes in those values even if the underlying raw data hasn't changed.
+This means users will be able to see oscillations around the true proportion.
+We can avoid this issue by reusing the same random noise for a given observation (location-date combination) across all issues.
+(The random noise will need to be stored.)
+
+## Expressions in terms of custom parameters
 
 Let's rewrite our expressions for $\hat{p}$ and $\hat{\sigma}$ using our new parameters.
 So,
@@ -94,6 +131,7 @@ with
 &= \sqrt{\frac{\hat{p}(1 - \hat{p})}{n} + 2\frac{g^2 e^2 d^4}{n^2}}
 \end{align}
 
+## Impact of parameter choices on required noise
 
 Let's see how the amount of noise required changes with window size.
 
@@ -124,15 +162,15 @@ and
 \begin{align}
 \hat{p_1} &= p + \text{Lap}(\mu = 0, b = \frac{g e d^2}{n}) \\
 &= p + \text{Lap}(\mu = 0, b = \frac{g e 1^2}{n_1}) \\
-\hat{p_1} &= p + \text{Lap}(\mu = 0, b = \frac{7 g e}{n_7})
+&= p + \text{Lap}(\mu = 0, b = \frac{7 g e}{n_7})
 \end{align}
 
 with
 
 \begin{align}
-\sqrt{\hat{var}} = \hat{\sigma} &= \sqrt{\frac{\hat{p}(1 - \hat{p})}{n} + 2\frac{g^2 e^2 d^4}{n^2}} \\
+\sqrt{\hat{var}} = \hat{\sigma_1} &= \sqrt{\frac{\hat{p}(1 - \hat{p})}{n} + 2\frac{g^2 e^2 d^4}{n^2}} \\
 &= \sqrt{\frac{7 \hat{p} (1 - \hat{p})}{n_7} + 2\frac{g^2 e^2 1^4}{n_1^2}} \\
-\hat{\sigma_1} &= \sqrt{\frac{7 \hat{p} (1 - \hat{p})}{n_7} + 2\frac{7^2 g^2 e^2}{n_7^2}}
+&= \sqrt{\frac{7 \hat{p} (1 - \hat{p})}{n_7} + 2\frac{7^2 g^2 e^2}{n_7^2}}
 \end{align}
 
 
@@ -148,44 +186,45 @@ Notice that the sensitivity is the same (in terms of $n_7$) in the 1- and 7-day 
 Then we have
 
 \begin{align}
-\hat{p_1} &= p + \text{Lap}(\mu = 0, b = \frac{g e d^2}{n}) \\
+\hat{p_7} &= p + \text{Lap}(\mu = 0, b = \frac{g e d^2}{n}) \\
 &= p + \text{Lap}(\mu = 0, b = \frac{g e 7^2}{n_7}) \\
-\hat{p_7} &= p + \text{Lap}(\mu = 0, b = \frac{7^2 g e}{n_7})
+&= p + \text{Lap}(\mu = 0, b = \frac{7^2 g e}{n_7})
 \end{align}
 
 with
 
 \begin{align}
-\sqrt{\hat{var}} = \hat{\sigma} &= \sqrt{\frac{\hat{p}(1 - \hat{p})}{n} + 2\frac{g^2 e^2 d^4}{n^2}} \\
+\sqrt{\hat{var}} = \hat{\sigma_7} &= \sqrt{\frac{\hat{p}(1 - \hat{p})}{n} + 2\frac{g^2 e^2 d^4}{n^2}} \\
 &= \sqrt{\frac{\hat{p}(1 - \hat{p})}{n_7} + 2\frac{g^2 e^2 7^4}{n_7^2}} \\
-\hat{\sigma_7} &= \sqrt{\frac{\hat{p}(1 - \hat{p})}{n_7} + 2\frac{7^4 g^2 e^2}{n_7^2}}
+&= \sqrt{\frac{\hat{p}(1 - \hat{p})}{n_7} + 2\frac{7^4 g^2 e^2}{n_7^2}}
 \end{align}
 
 ### Comparison
 
-Comparing the expressions for the noisy proportions $\hat{p}$, we see that $\hat{p_7}$ has 7 times more noise added.
+Comparing the expressions for the noisy proportions $\hat{p}$, we see that $\hat{p_7}$ has 7 times more noise added (Laplacian location parameter has an extra factor of 7).
 This is reflected in the expressions for noisy standard errors as well (in the second term).
-The first term of $\hat{\sigma_1}$ is $\sqrt{7}$ larger than in $\hat{\sigma_7}$ but whether the first or second term dominates will depend on $n_7$.
+The first term of $\hat{\sigma_1}$ is $\sqrt{7}$ larger than in $\hat{\sigma_7}$ but whether the first or second term dominates will depend on the value of $n_7$.
 
 It is unintuitive that $\hat{p_7}$ needs more noise for proper differential privacy.
 The numerator of the Laplacian location parameter $b$ contains two $7$s, one from the sensitivity (each obs is included in 7 calculations due to rolling window) and one from $\varepsilon_i$ (privacy budget per calculation is decreased due to reusing the same data in 7 calculations).
 Are we accounting twice for including each observation in 7 different week calculations?
-It sounds like the reason each "7" (parameter $d$) is included is the same, but we determined sensitivity and $\varepsilon_i$ separately.
+It _sounds_ like the reason each "7" (parameter $d$) is included is the same, but we determined sensitivity and $\varepsilon_i$ separately.
 
-I think we aren't double-counting.
-Imagine we want to calculate a _single_ (non-rolling) proportion using 1 day of data vs 7 days of data.
-In that case, estimates for 1-day case would be as above.
+&rarr; I think we aren't double-counting.
+Imagine we want to calculate a _single_ (non-rolling) proportion using 1 day of data and one with 7 days of data.
+This means that a given observation would only be used in calculating a single metric, regardless of the window size.
+Estimates for the 1-day case would be as above.
 For the 7-day case, sensitivity $\Delta$ would still be $\frac{7 e}{n_7}$, but $\varepsilon_i$ would be $\frac{1}{g}$ since we aren't re-using observations in multiple computations.
 So we're able to imagine a scenario where the two $d$ parameters can be separated.
 
 ### Extensions
 
 It's possible that we will add large amounts of noise to a proportion estimate.
-In the Google Symptoms dataset, Google addresses this by removing values if they have less than 50% chance of being within +-25% of the original (unnoised) value.
-Still, a +-25% range is large.
+In the Google Symptoms dataset, Google addresses this by removing values if they have less than 50% chance (based on noise draws from the Laplacian distribution, I believe) of being within &pm;25% of the original (unnoised) value.
+Still, a &pm;25% range is large.
 And given the results of the simulations below, this would remove much of our data.
 
-Gaussian noise (Renyi differential privacy) should have lower chance of producing large amounts of noise.
+Gaussian noise (Renyi differential privacy) should have lower chance of producing large amounts of noise, but computation of the standard error is more complex to implement and to explain.
 
 
 ## Simulations
@@ -259,6 +298,7 @@ generate_data_over_props <- function(
     # After adding noise, keep prop from going below 0 or over 1
     prop_with_noise <- map_dbl(prop + noise, ~ min(max(.x, 0), 1))
     # Apply Jeffreys prior to prevent prop from being exactly 0 or 1
+    # https://cmu-delphi.github.io/delphi-epidata/api/covidcast-signals/fb-survey.html#adjusting-other-percentage-estimators
     prop_with_noise <- (prop_with_noise * n + 0.5) / (n + 1)
     
     # Wald (normal approximation) formula
@@ -453,6 +493,7 @@ generate_data_over_ns <- function(
     # Keep prop from going below 0 or over 1
     prop_with_noise <- map_dbl(prop + noise, ~ min(max(.x, 0), 1))
     # Apply Jeffreys prior to prevent prop from being exactly 0 or 1
+    # https://cmu-delphi.github.io/delphi-epidata/api/covidcast-signals/fb-survey.html#adjusting-other-percentage-estimators
     prop_with_noise <- (prop_with_noise * n + 0.5) / (n + 1)
     
     stderr <- sqrt(prop * (1-prop) / n)
