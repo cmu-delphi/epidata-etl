@@ -100,6 +100,15 @@ def mock_airflow_connections():
                 conn_id="gcp_conn_default",
                 conn_type="gcp"
             )
+        elif conn_id == "sftp_default":
+            mock_conn = Connection(
+                conn_id="sftp_default",
+                conn_type="sftp",
+                host="localhost",
+                login="test_user",
+                password="test_pass",
+                port=2222,
+            )
         else:
             raise ValueError(f"Unknown connection ID: {conn_id}")
         return mock_conn
@@ -116,7 +125,6 @@ def mock_airflow_connections():
         patch('airflow.providers.common.sql.hooks.sql.DbApiHook.get_connection', side_effect=mock_get_connection),
         # Custom hooks:
         patch('common.hooks.postgres_hook_delphi.PostgresHookDelphi.get_connection', side_effect=mock_get_connection),
-        patch('common.hooks.s3_hook_delphi.S3HookDelphi.get_connection', side_effect=mock_get_connection),
         patch('common.hooks.socrata_hook.SocrataHook.get_connection', side_effect=mock_get_connection),
         patch('common.hooks.census_hook.CensusHook.get_connection', side_effect=mock_get_connection),
     ):
@@ -345,7 +353,7 @@ def sample_parquet_data():
 def create_postgres_table(pg_hook, schema_types, table_name):
     """Create a schema and table in Postgres for testing"""
     column_defs = [f"{k} {v}" for k, v in schema_types.items()]
-    pg_hook.run(f"CREATE TABLE {table_name} ({', '.join(column_defs)});")
+    pg_hook.run(f"DROP TABLE IF EXISTS {table_name}; CREATE TABLE {table_name} ({', '.join(column_defs)});")
 
 
 def get_table_data(pg_hook, table_name, output_type: Literal["records", "polars"]):
@@ -376,11 +384,8 @@ def run_sql_file(pg_hook, sql_file: Path, params: dict):
 
 
 # Load raw CSV file into a Postgres table.
-def load_csv_to_postgres(pg_hook, file_name: Path, source_table_name: str, cast_columns: dict[str, str] | None = None):
-    pg_hook.write_csv_file_to_postgres(file_name.as_posix(), source_table_name, "create")
-    if cast_columns:
-        for column, type in cast_columns.items():
-            pg_hook.run(f"ALTER TABLE {source_table_name} ALTER COLUMN {column} TYPE {type} USING {column}::{type};")
+def load_csv_to_postgres(pg_hook, file_name: Path, source_table_name: str):
+    pg_hook.write_csv_file_to_postgres(file_name.as_posix(), source_table_name, mode="create")
 
 
 def create_minio_bucket(minio_client, bucket_name):
@@ -429,3 +434,36 @@ def add_minio_files(minio_client, bucket_name, files):
             raise ValueError(f"Unsupported file content type: {type(content)}")
 
         minio_client.put_object(Bucket=bucket_name, Key=key, Body=body)
+
+
+def get_callable_from_task(task_obj):
+    """
+    Extract the underlying Python callable from an Airflow SDK task decorator.
+    
+    When a function is decorated with @task from airflow.sdk, it returns a Task object
+    rather than the function itself. This helper extracts the original function so it
+    can be tested directly without Airflow's task execution framework.
+    
+    Parameters
+    ----------
+    task_obj : Any
+        The task object (may be a function or a Task wrapper)
+        
+    Returns
+    -------
+    callable
+        The underlying Python callable function
+    """
+    import inspect
+    
+    if inspect.isfunction(task_obj):
+        return task_obj
+
+    # Common attribute names that may hold the wrapped function
+    for attr in ("__wrapped__", "function", "python_callable", "callable", "_func", "fn"):
+        candidate = getattr(task_obj, attr, None)
+        if candidate is not None and inspect.isfunction(candidate):
+            return candidate
+
+    # Fall back to the object itself (may still be callable)
+    return task_obj

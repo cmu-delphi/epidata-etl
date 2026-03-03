@@ -1,21 +1,23 @@
 """operator for pulling data from REST API and stashing into s3"""
 
-import csv
-import gzip
-from typing import Dict, List, Optional, Union
+from typing import Collection
 
-from airflow.providers.http.hooks.http import HttpHook
+from airflow.models import BaseOperator
 
-from dags.common.operators.delphi_s3_transfer_operator import DelphiS3TransferOperator
+from dags.common.utils.data_loading import load_from_http_to_s3
 
 
-class HttpToS3Operator(DelphiS3TransferOperator):
+class HttpToS3Operator(BaseOperator):
+    template_fields: Collection[str] = ("s3_key",)
+
     def __init__(
         self,
-        http_conn_id,
-        endpoint,
-        response_type,
-        chunk_size=500_000,
+        http_conn_id: str,
+        aws_conn_id: str,
+        endpoint: str,
+        s3_bucket: str,
+        s3_key: str,
+        gzip_content: bool = False,
         *args,
         **kwargs,
     ):
@@ -24,8 +26,7 @@ class HttpToS3Operator(DelphiS3TransferOperator):
         ----------
         http_conn_id: airflow connection id
         endpoint: rest api endpoint
-        response_type: signals the format of the response;
-            not
+        gzip_content: if True, gzip the downloaded content before uploading
 
         Returns
         -------
@@ -34,52 +35,13 @@ class HttpToS3Operator(DelphiS3TransferOperator):
         """
         super(HttpToS3Operator, self).__init__(*args, **kwargs)
         self.http_conn_id = http_conn_id
+        self.aws_conn_id = aws_conn_id
         self.endpoint = endpoint
-        self.response_type = response_type
-        self.chunk_size = chunk_size
+        self.s3_bucket = s3_bucket
+        self.s3_key = s3_key
+        self.gzip_content = gzip_content
 
-    def get_data(self, context) -> Union[List[List], List[Dict]]:  # Airflow requires `context` # noqa: ARG002
-        if self.response_type == "csv":
-            return self.parse_csv_response()
-        elif self.response_type == "parquet":
-            return self.parse_parquet_response()
-        elif self.response_type == "csv.gz":
-            return self.parse_csv_gz_response()
-        else:
-            raise NotImplementedError()
-
-    def parse_csv_gz_response(self) -> Optional[List[List]]:
-        http_hook = HttpHook(http_conn_id=self.http_conn_id, method="GET")
-        # TODO deal with chunking if big
-        data_list = []
-        response = http_hook.run(endpoint=self.endpoint, extra_options={"stream": True})
-
-        with gzip.GzipFile(fileobj=response.raw) as f:
-            decoded_lines = [line.decode("utf-8-sig") for line in f if line.decode("utf-8-sig") != ""]
-        csv_reader = csv.reader(decoded_lines)
-        for row in csv_reader:
-            data_list.append(row)
-        return data_list
-
-    def parse_csv_response(self) -> Optional[List[List]]:
-        http_hook = HttpHook(http_conn_id=self.http_conn_id, method="GET")
-        # TODO deal with chunking if big
-        data_list = []
-        response = http_hook.run(endpoint=self.endpoint, extra_options={"stream": True})
-        decoded_lines = [line.decode("utf-8-sig") for line in response.iter_lines() if line.decode("utf-8-sig") != ""]
-        csv_reader = csv.reader(decoded_lines)
-        for row in csv_reader:
-            data_list.append(row)
-        return data_list
-
-    def parse_parquet_response(self) -> Optional[List[tuple]]:
-        import polars as pl
-
-        http_hook = HttpHook(http_conn_id=self.http_conn_id, method="GET")
-        # TODO deal with chunking if big
-        response = http_hook.run(endpoint=self.endpoint, extra_options={"stream": True})
-        polars_df = pl.read_parquet(response.content)
-        data_list = [polars_df.columns]
-        for row in polars_df.iter_rows():
-            data_list.append(row)
-        return data_list
+    def execute(self, context):  # Airflow requires `context` # noqa: ARG002
+        load_from_http_to_s3(
+            self.http_conn_id, self.aws_conn_id, self.endpoint, self.s3_bucket, self.s3_key, self.gzip_content
+        )

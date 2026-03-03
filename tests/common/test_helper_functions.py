@@ -29,7 +29,7 @@ def test_check_updates_socrata(filepath, recently_updated):
         if recently_updated:
             metadata["viewLastModified"] = int(time.time())
 
-        with patch("sodapy.Socrata.get_metadata") as mock_get_metadata:
+        with patch("dags.common.hooks.socrata_hook.SocrataHook.get_metadata") as mock_get_metadata:
             mock_get_metadata.return_value = metadata
 
             assert recently_updated == check_updates_socrata(dataset_id)
@@ -132,7 +132,7 @@ normal_key_list = [
         (None, [], None),
     ],
 )
-@mock.patch("dags.common.hooks.s3_hook_delphi.S3HookDelphi.list_keys")
+@mock.patch("airflow.providers.amazon.aws.hooks.s3.S3Hook.list_keys")
 def test_get_s3_latest_file_date(mock_list_keys, mock_context, date_to_check, list_keys_returns, expected_latest):
     mock_list_keys.return_value = list_keys_returns
     latest_file = get_s3_latest_file_metadata("aws_default", "bucket", "source", date_to_check)

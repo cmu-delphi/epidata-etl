@@ -94,10 +94,11 @@ def nhsn_asset():
     dataset_id = get_dataset_id(new_raw_filename)
     pull_nhsn_from_api = SocrataToS3Operator(
         task_id="pull_from_api",
+        socrata_conn_id="socrata_conn_id",
+        aws_conn_id="aws_default",
         dataset_id=dataset_id,
         s3_bucket=CONST.AWS_S3_BUCKET,
         s3_key=new_raw_filename,
-        aws_conn_id="aws_default",
         trigger_rule="none_failed_min_one_success",
         retries=10,
         retry_delay=pendulum.duration(seconds=10),

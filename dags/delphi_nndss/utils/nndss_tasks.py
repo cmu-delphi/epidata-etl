@@ -1,0 +1,236 @@
+"""tasks for delphi_nndss"""
+
+from pathlib import Path
+
+from airflow.sdk import task
+
+import dags.delphi_nndss.utils.constants as CONST
+from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
+from dags.common.utils.geomap import run_geomap
+
+
+def _get_table_columns(table_name: str, table_schema: str) -> list[str]:  # pragma: no cover
+    """Get the list of column names for a given table.
+
+    Useful when raw files have inconsistent columns.
+    """
+    pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
+    column_tuples = pg_hook.get_records(f"""
+    SELECT column_name FROM information_schema.columns
+    WHERE table_name = '{table_name}' AND
+          table_schema = '{table_schema}'
+    """)
+    return [column[0] for column in column_tuples]
+
+
+def _extract_present_geo(
+    pg_hook: PostgresHookDelphi,
+    context: dict,
+    normalized_table_name: str,
+    source_date_str: str,
+    geo_res: str,
+    disease_signal: tuple[str, str],
+) -> str:  # pragma: no cover
+    """Extract data for geographies already present in source (nation)."""
+    if geo_res == "nation":
+        # NNDSS reports "TOTAL" for national level
+        filter_conditions = "data_table.reporting_area = 'TOTAL'"
+        geo_value_col = "'us'"
+    else:
+        raise ValueError(f"Unexpected geo_res for extraction: {geo_res}")
+
+    table_name = f"{disease_signal[1]}__{geo_res}__{source_date_str}"
+    pg_hook.run_template(
+        sql=f"""
+            DROP TABLE IF EXISTS {CONST.PIPELINE_ID}.{table_name};
+            CREATE TABLE {CONST.PIPELINE_ID}.{table_name} AS
+            SELECT time_value, {geo_value_col} as geo_value, cases as val
+            FROM {CONST.PIPELINE_ID}.{normalized_table_name} data_table
+            WHERE {filter_conditions}
+                AND signal = '{disease_signal[0]}'
+            GROUP BY time_value, geo_value, cases
+            ORDER BY geo_value, time_value DESC;
+        """,
+        params={},
+        context=context,
+    )
+    return table_name
+
+
+def _merge_geo_into_long_table(
+    pg_hook: PostgresHookDelphi,
+    context: dict,
+    disease_signal: tuple[str, str],
+    geo_res: str,
+    fill_type: str,
+    long_table_name: str,
+    source_date_str: str,
+) -> None:  # pragma: no cover
+    """Merge a geomapped table into the long table."""
+    if geo_res in CONST.EXTRACT_ONLY_GEOS:
+        insert_fill_type = "source"
+        short_fill = ""
+    elif geo_res == "state":
+        insert_fill_type = "source"
+        short_fill = "_fz"
+    else:
+        insert_fill_type = fill_type
+        short_fill = f"_f{fill_type[0]}"
+
+    # Signal name is disease_signal with optional fill suffix
+    api_signal = f"{disease_signal[1]}_cases"
+    from_table_name = f"{disease_signal[1]}{short_fill}__{geo_res}__{source_date_str}"
+    pg_hook.run_template(
+        sql=f"""
+            INSERT INTO {CONST.PIPELINE_ID}.{long_table_name} (
+                signal, geo_type, geo_value, fill_method, time_value, value
+            )
+            SELECT '{api_signal}' as signal, '{geo_res}' as geo_type, geo_value, '{insert_fill_type}' as fill_method, time_value, val
+            FROM {CONST.PIPELINE_ID}.{from_table_name};
+        """,
+        params={},
+        context=context,
+    )
+
+
+@task
+def normalize_nndss_table(from_table_name, to_table_name, **context):  # pragma: no cover
+    """Create a normalized table from the raw one.
+
+    This converts MMWR year+week to YYYYWW format and structures data for geomapping.
+    """
+    pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
+
+    # Get columns present in the table
+    present_columns = _get_table_columns(from_table_name, CONST.PIPELINE_ID)
+
+    # Filter to only columns that are present
+    value_columns = [old_name for old_name, _, _ in CONST.COLUMNS if old_name.startswith("m")]
+    rename_and_type_mapping = [
+        (old_name, col_type, new_name) for old_name, col_type, new_name in CONST.COLUMNS if old_name in present_columns
+    ]
+
+    pg_hook.run_template(
+        sql=Path("include/sql/nndss/normalize_nndss_table.sql"),
+        params={
+            "source": CONST.PIPELINE_ID,
+            "from_table_name": from_table_name,
+            "to_table_name": to_table_name,
+            "value_columns": [col for col in value_columns if col in present_columns],
+            "rename_column_mapping": rename_and_type_mapping,
+            "excluded_locations": tuple(CONST.EXCLUDED_LOCATIONS),
+        },
+        context=context,
+    )
+
+
+@task(pool="postgres_pool")
+def nndss_geomapping(
+    normalized_table_name: str,
+    long_table_name: str,
+    source_date_str: str,
+    crosswalk_version_id: int,
+    **context,
+):  # pragma: no cover
+    """Perform all geomapping operations in a single task."""
+
+    pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
+
+    # Get all unique disease signals from the data
+    signals_query = pg_hook.get_records(f"""
+        SELECT DISTINCT signal
+        FROM {CONST.PIPELINE_ID}.{normalized_table_name}
+        WHERE signal IS NOT NULL
+    """)
+    # TODO: Maybe be explicit?
+    disease_signals_name_map = [
+        (
+            str(signal[0]).replace("'", "''"),
+            str(signal[0])
+            .lower()
+            .replace(" ", "_")
+            .replace(",", "_")
+            .replace("-", "_")
+            .replace("(", "_")
+            .replace(")", "_")
+            .replace(".", "_")
+            .replace("/", "_")
+            .replace("<", "lt")
+            .replace("'", "")
+            .replace("&", "and"),
+        )
+        for signal in signals_query
+    ]
+    print(f"Processing disease signals: {disease_signals_name_map}")
+
+    # Phase 1: Extract present geos (nation)
+    # TODO: Not implemented (currently EXTRACT_ONLY_GEOS is empty).
+    for disease_signal in disease_signals_name_map:
+        for geo_res in CONST.EXTRACT_ONLY_GEOS:
+            _extract_present_geo(pg_hook, context, normalized_table_name, source_date_str, geo_res, disease_signal)
+            _merge_geo_into_long_table(pg_hook, context, disease_signal, geo_res, "", long_table_name, source_date_str)
+            print(f"Completed extracting geos for disease: {disease_signal[1]}, geo_res: {geo_res}")
+
+    # Phase 2: Geomap non-present geos (state, hhs)
+    mapped_geos = list(set(CONST.GEOS) - set(CONST.EXTRACT_ONLY_GEOS))
+    fill_types = ["zero"]  # NNDSS typically uses zero-fill
+
+    for disease_signal in disease_signals_name_map:
+        for geo_res in mapped_geos:
+            for fill_type in fill_types:
+                # NNDSS uses state names for mapping
+                from_code = "state_name"
+                filter_conditions = (
+                    f"data_table.reporting_area != 'TOTAL' AND data_table.signal = '{disease_signal[0]}'"
+                )
+                from_geo_col = "reporting_area"
+
+                to_table_name = f"{disease_signal[1]}_f{fill_type[0]}__{geo_res}__{source_date_str}"
+
+                run_geomap(
+                    pg_hook=pg_hook,
+                    context=context,
+                    source=CONST.PIPELINE_ID,
+                    rate_like=False,  # NNDSS reports counts, not rates
+                    missing_fill_ave=(fill_type == "ave"),
+                    from_table_name=normalized_table_name,
+                    to_table_name=to_table_name,
+                    from_code=from_code,
+                    to_code=geo_res,
+                    data_col="cases",
+                    group_by_cols=["time_value"],
+                    crosswalk_version_id=crosswalk_version_id,
+                    filter_conditions=filter_conditions,
+                    from_geo_col=from_geo_col,
+                )
+
+                _merge_geo_into_long_table(
+                    pg_hook, context, disease_signal, geo_res, fill_type, long_table_name, source_date_str
+                )
+                print(
+                    f"Completed geomapping for disease: {disease_signal[1]}, geo_res: {geo_res}, fill_type: {fill_type}"
+                )
+
+
+@task
+def make_acq_table(from_table_name: str, acquisition_table_name: str, **context):  # pragma: no cover
+    pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
+    pg_hook.run_template(
+        sql=f"""
+            DROP TABLE IF EXISTS {acquisition_table_name};
+            CREATE TABLE {acquisition_table_name} AS
+            SELECT time_value, geo_type, geo_value,
+                signal || CASE
+                              WHEN fill_method = 'source' THEN ''
+                              WHEN fill_method = 'ave'    THEN '_fa'
+                              WHEN fill_method = 'zero'   THEN '_fz'
+                          END AS signal,
+                value
+            FROM {from_table_name};
+            CREATE INDEX ON {acquisition_table_name} (geo_type, signal, time_value);
+        """,
+        params={},
+        context=context,
+    )
+
+    return acquisition_table_name

@@ -26,7 +26,7 @@ def make_versioning_tasks(
     value_tolerance: float = math.sqrt(sys.float_info.epsilon),
     pipeline_run_schema: str = "versioning",
     triggering_asset: Asset | None = None,
-):
+):  # pragma: no cover
     """Create versioning tasks for a pipeline.
 
     If the data is coming from an asset, the parameters `userid`,
