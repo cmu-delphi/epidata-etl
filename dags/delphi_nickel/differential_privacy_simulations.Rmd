@@ -140,6 +140,7 @@ Let's see how the amount of noise required changes with window size.
 In this case, our parameters become
 
 \begin{align}
+d &= 1 \\
 n_1 &= \text{total sample size (denominator in the proportion)} \\
 \Delta_{e} &= \frac{e}{n_1} \\
 \varepsilon_{total} &= 1 \\
@@ -154,6 +155,7 @@ Then we have
 d &= 1 \\
 n_1 &= \frac{n_7}{7} \\
 \Delta_{e} &= \frac{7 e}{n_7} \\
+\varepsilon_{total} &= 1 \\
 \varepsilon_i &= \frac{1}{g}
 \end{align}
 
@@ -178,7 +180,9 @@ with
 
 \begin{align}
 d &= 7 \\
+n_7 &= \text{total sample size (denominator in the proportion)} \\
 \Delta_{e} &= \frac{7 e}{n_7} \\
+\varepsilon_{total} &= 1 \\
 \varepsilon_i &= \frac{1}{g 7} \\
 \end{align}
 
@@ -208,21 +212,20 @@ The first term of $\hat{\sigma_1}$ is $\sqrt{7}$ larger than in $\hat{\sigma_7}$
 It is unintuitive that $\hat{p_7}$ needs more noise for proper differential privacy.
 The numerator of the Laplacian location parameter $b$ contains two $7$s, one from the sensitivity (each obs is included in 7 calculations due to rolling window) and one from $\varepsilon_i$ (privacy budget per calculation is decreased due to reusing the same data in 7 calculations).
 Are we accounting twice for including each observation in 7 different week calculations?
-It _sounds_ like the reason each "7" (parameter $d$) is included is the same, but we determined sensitivity and $\varepsilon_i$ separately.
+It _sounds_ like the reasoning for including each "7" (parameter $d$) is the same, but we determined sensitivity and $\varepsilon_i$ separately.
 
 &rarr; I think we aren't double-counting.
 Imagine we want to calculate a _single_ (non-rolling) proportion using 1 day of data and one with 7 days of data.
 This means that a given observation would only be used in calculating a single metric, regardless of the window size.
 Estimates for the 1-day case would be as above.
-For the 7-day case, sensitivity $\Delta$ would still be $\frac{7 e}{n_7}$, but $\varepsilon_i$ would be $\frac{1}{g}$ since we aren't re-using observations in multiple computations.
-So we're able to imagine a scenario where the two $d$ parameters can be separated.
+For the 7-day case, sensitivity $\Delta$ would still be $\frac{7 e}{n_7}$, but $\varepsilon_i$ would be $\frac{1}{g}$ (instead of $\frac{1}{7g}$) since we aren't re-using observations in multiple computations.
+So we're able to imagine a scenario where the two $d$ parameters are added separately.
 
 ### Extensions
 
 It's possible that we will add large amounts of noise to a proportion estimate.
 In the Google Symptoms dataset, Google addresses this by removing values if they have less than 50% chance (based on noise draws from the Laplacian distribution, I believe) of being within &pm;25% of the original (unnoised) value.
 Still, a &pm;25% range is large.
-And given the results of the simulations below, this would remove much of our data.
 
 Gaussian noise (Renyi differential privacy) should have lower chance of producing large amounts of noise, but computation of the standard error is more complex to implement and to explain.
 
@@ -239,6 +242,7 @@ library("ggplot2")
 library("dplyr")
 ```
 
+### What is the range of values noised proportions can take?
 
 ```{r}
 ## Generate noised proportions and corresponding standard errors for a range of
@@ -370,7 +374,6 @@ ggplot(df %>% filter(implied_n_with_noise != 0), aes(x = factor(target_prop), y 
 
 ```
 
-
 ```{r}
 ## 1-day (raw) version
 days_in_window <- 1
@@ -417,9 +420,55 @@ ggplot(df %>% filter(implied_n_with_noise != 0), aes(x = factor(target_prop), y 
 
 ```
 
+Let's increase our privacy budget to 4, which is what the US census uses.
 
-What is the implied `n` if the end user knows that we used this type of differential privacy?
+```{r}
+## 7-day rolling version with higher epsilon
+days_in_window <- 7
+encountertype <- "inpatient"
+privacy_level <- "person"
 
+df <- generate_data_over_props(
+    days_in_window = days_in_window,
+    encountertype = encountertype,
+    privacy_level = privacy_level,
+    epsilon_ref = 4
+)
+
+ggplot(df, aes(x = factor(target_prop), y = prop_with_noise)) +
+  geom_violin(trim = TRUE) +
+  geom_point(aes(x = factor(target_prop), y = target_prop), data = df %>% distinct(target_prop)) +
+  labs(
+    x = "Target proportion",
+    y = "Experimental proportion with Laplacian noise",
+    title = glue::glue("Spread of noisy {encountertype} proportions calculated over
+                       a {days_in_window}-day window with {privacy_level}-level privacy;
+                       point shows target proportion")
+  )
+```
+
+This amount of noise is looking more reasonable.
+Combining a higher privacy budget with the 1-day window doesn't perturb proportions very much, which has pros and cons.
+Although the theoretically-recommended privacy budget is 1, our data is actually not that sensitive -- we're reporting at the state level (perhaps eventually at the MSA level at the finest georesolution) and having had a respiratory illness is not that uncommon nor does it have social implications.
+So we may be willing to accept a larger privacy budget (higher risk of reidentification).
+
+Let's further consider the final graphs for each window setting above.
+
+### What information about the underlying data can an end user derive from noised metrics?
+
+Implied sample size is the sample size that the noised proportion-noised standard error would correspond to if we pretend the standard error is not noised.
+That is, we solve the normal approximation standard error expression 
+
+$$\hat{\sigma} = \sqrt{\frac{\hat{p}(1 - \hat{p})}{n}}$$
+
+for $n$ and calculate its value using noised values for proportion and standard error.
+From the two final plots above, we find that implied sample size is much lower than true sample size, due to the added noise, of course.
+
+A real end user, though, will know that we used differential privacy and can account for that when trying to figure out true sample size.
+What if we start, then, from the expression for noised standard error?
+
+Substituting expressions in terms of $n$ for $\Delta$ and $\varepsilon$, and then solving for $n$ (I used WolframAlpha to solve symbolically) results in only complex roots.
+I don't know what complex roots would mean in this situation.
 
 ```{r}
 ## Solving noised standard error equation for sample size, in terms of p and sigma
@@ -427,7 +476,7 @@ What is the implied `n` if the end user knows that we used this type of differen
 # These expressions are closed-form solutions for sample size (in terms of p and sigma)
 # of the noised Wald formula for standard error.
 # Values of epsilon and sensitivity are defined for the 7-day rolling window, outpatient case.
-# I used wolframalpha to solve.
+# I used WolframAlpha to solve symbolically.
 #
 # These seem to always be complex for values of p and sigma we can encounter (e.g. p ∈ [0,1])
 calc_roots <- function(p, sigma) {
@@ -437,15 +486,24 @@ calc_roots <- function(p, sigma) {
   return(c(root1, root2))
 }
 
-# Trying to calculate values of n for p-sigma pairs we see above.
-calc_roots(2e-4, 0.0042)
-calc_roots(0.0015, 0.0042)
-calc_roots(0.005, 0.0045)
-calc_roots(0.02, 0.006)
-calc_roots(0.1, 0.0088)
+# # Trying to calculate values of n for p-sigma pairs we see above.
+# calc_roots(2e-4, 0.0042)
+# calc_roots(0.0015, 0.0042)
+# calc_roots(0.005, 0.0045)
+# calc_roots(0.02, 0.006)
+# calc_roots(0.1, 0.0088)
 ```
 
+**Do we consider this obfuscated enough?**
+It does seem that users can't directly derive true sample size.
+However, there may be other information they can use to find general sample size/market share information.
 
+If there is a relationship between underlying sample size and any reported or derivable metric, end users could still figure out the order of magnitude of market share.
+Part of this is due to us repeatedly releasing values -- they will tend to cluster and reveal a distribution.
+But it's also possible that the underlying distributions of noised metrics or (implicitly noised) derived quantities are disjoint, and that releasing a single value is enough to guess with high certainty at the underlying sample size.
+(Number of medical encounters, which scales with market share, stays about the same over time per market (geo), excluding major holidays.)
+
+The following sections look for any relationships between reported indicators or derived quantities, and the underlying (true) sample size.
 
 ```{r}
 ## Generate implied sample sizes for a range of target sample sizes
@@ -517,20 +575,13 @@ generate_data_over_ns <- function(
 ```
 
 
-The point of the following section is to see if a change in the underlying (true) sample size has a particular relationship with any direct or indirect output.
-
-Number of medical encounters (scales with market share) stays about the same over time per market (geo).
-Thus, if there is a relationship between underlying sample size and any reported or derivable metric, end users could still figure out order of magnitude of market share.
-Part of this is due to us repeatedly releasing values -- they will tend to cluster/reveal a distribution.
-
-
 ```{r}
 days_in_window <- 7
 encountertype <- "inpatient"
 privacy_level <- "person"
 
 #ns <- c(1000, 5000, 10000, 50000, 100000)
-ns <- c(5000, 6000, 8000, 10000, 15000, 20000, 50000)
+ns <- c(3000, 5000, 6000, 8000, 10000, 15000, 20000, 50000, 90000)
 
 df <- generate_data_over_ns(
     ns = ns,
@@ -540,31 +591,12 @@ df <- generate_data_over_ns(
     p = 50/10000
 )
 
-ggplot(df, aes(x = factor(target_n), y = implied_n_with_noise)) +
-  geom_violin(trim = TRUE) +
-  labs(
-    x = "Target sample size",
-    y = "Sample size implied by noised values",
-    title = glue::glue("Spread of {encountertype} sample sizes implied by noised prop
-                       and stderr for a {days_in_window}-day window with {privacy_level}-level privacy")
-  )
-
-ggplot(df, aes(x = factor(target_n), y = implied_n_with_noise)) +
-  geom_violin(trim = TRUE) +
-  scale_y_continuous(trans='log10') +
-  labs(
-    x = "Target sample size",
-    y = "Sample size implied by noised values",
-    title = glue::glue("Spread of {encountertype} sample sizes implied by noised prop
-                       and stderr for a {days_in_window}-day window with {privacy_level}-level privacy")
-  )
-
 ggplot(df, aes(x = factor(target_n), y = prop_with_noise)) +
   geom_violin(trim = TRUE) +
   labs(
     x = "Target sample size",
-    y = "Proportion with Laplacian noise",
-    title = glue::glue("Impact of increasing sample size on noisy proportion, 
+    y = "Noised proportion",
+    title = glue::glue("Impact of increasing sample size on noised proportion, 
                        holding target proportion constant")
   )
 
@@ -577,8 +609,43 @@ ggplot(df, aes(x = factor(target_n), y = stderr_with_noise)) +
                        holding target proportion constant")
   )
 
+ggplot(df, aes(x = factor(target_n), y = implied_n_with_noise)) +
+  geom_violin(trim = TRUE) +
+  labs(
+    x = "Target sample size",
+    y = "Sample size implied by noised values",
+    title = glue::glue("Impact of increasing sample size on implied sample size, 
+                       holding target proportion constant")
+  )
+
+ggplot(df, aes(x = factor(target_n), y = implied_n_with_noise)) +
+  geom_violin(trim = TRUE) +
+  scale_y_continuous(trans='log10') +
+  labs(
+    x = "Target sample size",
+    y = "Sample size implied by noised values (log scale)",
+    title = glue::glue("Impact of increasing sample size on implied sample size, 
+                       holding target proportion constant")
+  )
 ```
 
-E.g. We see that the distribution of "implied" `n` for a true `n` of 5k is about the same as for 6k.
+Starting with the second plot, we see that the distribution of noised standard errors is quite narrow for each underlying sample size _and_ that the distributions don't overlap.
+That means an end user could run a simulation similar to this to find the corresponding true $n$ for a given $n_{implied}$.
+As a result of the strong pattern in noised standard errors, we also see that the distribution of $n_{implied}$ for a true $n$ of 5k is about the same as for 6k.
 But 5k and 10k are different -- so a doubling is discernible.
 
+The distributions of proportions are not so obvious.
+5k through 10k are all about the same.
+At lower $n$, the tails are longer, but they are also quite thin and so values drawn from there would be quite unusual.
+
+Previously, we considered obfuscating market share by a factor of 2 to be sufficient.
+If we still want to report a measure of spread, that means that we could bin standard errors with bins wide enough to provide that factor.
+So, again looking at the second plot, we might choose bins 0-0.02, 0.02-0.04, 0.04-0.06.
+
+## Obfuscating market share
+
+I haven't found any common or standardized ways of obfuscating market share in general or for binomial proportions+standard errors.
+Differential privacy does add a lot of noise, which obfuscates the original standard error very well.
+However, it doesn't give us any particular guarantees as to how obscured market share is.
+
+I do prefer this approach to our previous idea of adding a set amount of noise, because differential privacy is a know approach with known guarantees.
