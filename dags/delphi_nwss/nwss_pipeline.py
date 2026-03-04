@@ -22,7 +22,7 @@ RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT", "local")
 
 @dag(
     dag_id=CONST.PIPELINE_ID,
-    schedule=Asset(CONST.ASSET_NAME),
+    schedule=None,
     start_date=datetime(2026, 2, 1),
     render_template_as_native_obj=True,
     catchup=False,
