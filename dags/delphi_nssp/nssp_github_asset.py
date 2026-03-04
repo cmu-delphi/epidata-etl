@@ -63,6 +63,7 @@ def nssp_github_asset():
             CONST.AWS_S3_BUCKET,
             CONST.PIPELINE_ID,
             CONST.GITHUB_PREFIX,
+            "*",  # github file is in parquet or csv.gz
         )
 
     @task(trigger_rule="none_failed_min_one_success")

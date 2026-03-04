@@ -272,7 +272,13 @@ def print_asset_metadata(triggering_asset_events, asset_obj, logger, asset_index
 
 
 def check_if_github_updated(
-    github_conn_id: str, aws_conn_id: str, resource_url: str, s3_bucket: str, pipeline_id: str, github_prefix: str
+    github_conn_id: str,
+    aws_conn_id: str,
+    resource_url: str,
+    s3_bucket: str,
+    pipeline_id: str,
+    github_prefix: str,
+    file_suffix: str = ".csv.gz",
 ) -> bool:  # pragma: no cover
     logger = structlog.get_logger("airflow.task")
 
@@ -289,7 +295,7 @@ def check_if_github_updated(
         s3_bucket,
         pipeline_id,
         metadata_prefix=github_prefix,
-        file_suffix=".csv.gz",
+        file_suffix=file_suffix,
     )
     if not latest_s3_file:
         logger.info("No S3 files found in archive. Assuming API is updated.")
