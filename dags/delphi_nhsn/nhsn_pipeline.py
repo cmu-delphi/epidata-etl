@@ -3,9 +3,10 @@
 from datetime import datetime
 from pathlib import Path
 
+from airflow.sdk import Asset, dag, task
+
 import dags.common.utils.constants as GLOBAL_CONST
 import dags.delphi_nhsn.utils.constants as CONST
-from airflow.sdk import Asset, dag, task
 from dags.common.operators.acq_operator import AcquisitionOperator
 from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.task_groups.versioning import make_versioning_tasks
@@ -20,7 +21,6 @@ from dags.delphi_nhsn.utils.nhsn_tasks import nhsn_geomapping, normalize_nhsn_ta
     catchup=False,
     tags=[
         GLOBAL_CONST.TAG_REAL_INDICATOR,
-        GLOBAL_CONST.TAG_UNDER_CONSTRUCTION,
         GLOBAL_CONST.TAG_ASSET_CONSUMER,
         "nhsn",
     ],

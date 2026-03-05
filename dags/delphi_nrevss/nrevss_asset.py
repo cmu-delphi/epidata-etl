@@ -24,7 +24,6 @@ from dags.common.utils.helper_functions import (
         GLOBAL_CONST.TAG_REAL_INDICATOR,
         "nrevss",
         "nrevss_socrata",
-        "S3_ingestion",
         GLOBAL_CONST.TAG_ASSET_GENERATOR,
     ],
     schedule=CONST.SCHEDULE,

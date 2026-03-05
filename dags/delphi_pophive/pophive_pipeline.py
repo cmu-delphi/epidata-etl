@@ -42,7 +42,7 @@ DAG_REPORT_CADENCE = "week"
     schedule=Asset(CONST.ASSET_NAME),
     start_date=datetime(2024, 4, 17),
     catchup=False,
-    tags=["indicator"],
+    tags=[CONST.PIPELINE_ID, GLOBAL_CONST.TAG_REAL_INDICATOR, GLOBAL_CONST.TAG_ASSET_CONSUMER],
     template_searchpath=[
         f"{GLOBAL_CONST.BASE_SQL_PATH}/pophive",
         f"{GLOBAL_CONST.BASE_SQL_PATH}/common",

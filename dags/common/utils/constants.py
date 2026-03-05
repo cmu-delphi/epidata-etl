@@ -18,6 +18,7 @@ TAG_BACKFILL = "backfill"
 TAG_REAL_INDICATOR = "indicator"
 TAG_UNDER_CONSTRUCTION = "under_construction"
 TAG_DEPRECATED = "deprecated"
+TAG_UTILS = "utils"
 
 # Metadata parameters for a given DAG run.
 VERSIONING_DAG_RUN_PARAMS = {
