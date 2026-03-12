@@ -8,6 +8,8 @@ from typing import Any, Iterator, Literal
 
 from airflow.exceptions import AirflowFailException
 
+from dags.common.utils.constants import USER_AGENT
+
 
 def load_from_socrata_to_s3(aws_conn_id: str, socrata_conn_id: str, dataset_id: str, s3_bucket: str, s3_key: str):
     """Memory-efficient loader from Socrata to S3 using streaming and gzip."""
@@ -79,7 +81,7 @@ def load_from_http_to_s3(
 
     http_hook = HttpHook(http_conn_id=http_conn_id, method="GET")
 
-    response = http_hook.run(url, extra_options={"stream": True})
+    response = http_hook.run(url, extra_options={"stream": True}, headers={"User-Agent": USER_AGENT})
 
     if response.status_code != 200:
         raise AirflowFailException(f"Failed to download file from {url}: {response.status_code}")

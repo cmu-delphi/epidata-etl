@@ -256,3 +256,7 @@ AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET", "localdev")
 PG_CONN_ID = "postgres_default"
 AWS_CONN_ID = "aws_default"
 SOCRATA_CONN_ID = "socrata_conn_id"
+
+# user agent for source that we need to scrape
+DELPHI_URL = "https://delphi.cmu.edu/index.html"
+USER_AGENT = f"Mozilla/5.0 (compatible; delphibot/1.0; +{DELPHI_URL})"

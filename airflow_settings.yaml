@@ -62,6 +62,10 @@ airflow:
       conn_type: http
       conn_schema: https
       conn_host: api.github.com
+    - conn_id: va_respiratory_default
+      conn_type: http
+      conn_schema: https
+      conn_host: https://www.accesstocare.va.gov
     - conn_id: github_raw_content_default
       conn_type: http
       conn_schema: https
