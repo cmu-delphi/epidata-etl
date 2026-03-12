@@ -30,6 +30,7 @@ import polars as pl
 import pytest
 
 from ..conftest import CONSTS, get_table_data, load_csv_to_postgres, run_sql_file
+from dags.common.task_groups.versioning import versioned_table_insert_sql
 
 SQL_DIR = CONSTS.SQL_ROOT / "common" / "versioning"
 TEST_SCENARIOS_DIR = CONSTS.DATA_PATH_FULL / "versioning"
@@ -168,7 +169,7 @@ def run_insert_procedure(
         "version_history_comment": version_history_comment,
         "source_table_name": source_table_name,
     }
-    run_sql_file(pg_hook, SQL_DIR / "ingest.sql", params)
+    versioned_table_insert_sql(pg_hook, params)
     # Drop raw table.
     pg_hook.run(f"DROP TABLE IF EXISTS {dag_schema}.{source_table_name};")
 
