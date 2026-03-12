@@ -9,7 +9,7 @@ ASSET_NAME = "pophive_raw_asset"
 # Github info
 GITHUB_PREFIX = "pophive_cosmos"
 REPO = "Ingest"
-PATH = "data/epic/standard/weekly.csv.gz"
+PATH = "data/epic_resp_infections/standard/weekly.csv.gz"
 
 # connection ids
 GITHUB_CONN_ID = "github_api_default"
