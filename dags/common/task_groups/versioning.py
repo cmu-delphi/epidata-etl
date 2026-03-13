@@ -11,7 +11,6 @@ from airflow.sdk import Asset, task, task_group
 from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.utils.helper_functions import get_asset
 
-
 logger = structlog.get_logger("versioning_task_group")
 
 
@@ -140,6 +139,7 @@ def make_versioning_tasks(
             "source_table_name": source_table_name,
             "primary_keys": primary_keys,
             "all_columns": all_columns,
+            "column_types": column_types,
             "value_columns": value_columns,
             "value_tolerance": value_tolerance,
             "report_ts_nominal": report_ts_nominal,
@@ -316,9 +316,11 @@ def versioned_table_insert_sql(pg_hook, context_plus):
 
                     -- This is the tolerance comparison.
                     {% for value_col in params.value_columns -%}
+                    {% if params.column_types[value_col].upper() != "TEXT" -%}
                         ((pv.{{ value_col }} IS NULL AND r.{{ value_col }} IS NOT NULL) OR
                         (r.{{ value_col }} IS NULL AND pv.{{ value_col }} IS NOT NULL) OR
                         ABS(pv.{{ value_col }} - r.{{ value_col}}) > {{ params.value_tolerance }}) OR
+                    {% endif -%}
                     {% endfor -%}
                     FALSE
                 ORDER BY

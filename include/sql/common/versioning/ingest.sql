@@ -171,9 +171,11 @@ CREATE TEMPORARY TABLE enriched_raw_table AS (
 
         -- This is the tolerance comparison.
         {% for value_col in params.value_columns -%}
+        {% if params.all_columns[value_col].upper() != 'TEXT' -%}
             ((pv.{{ value_col }} IS NULL AND r.{{ value_col }} IS NOT NULL) OR
             (r.{{ value_col }} IS NULL AND pv.{{ value_col }} IS NOT NULL) OR
             ABS(pv.{{ value_col }} - r.{{ value_col}}) > {{ params.value_tolerance }}) OR
+        {% endif -%}
         {% endfor -%}
         FALSE
     ORDER BY

@@ -147,14 +147,14 @@ def discover_scenarios() -> list[Scenario]:
 
 
 def run_insert_procedure(
-    pg_hook,
-    file_path: Path,
-    params: dict,
-    report_ts_nominal: str,
-    report_ts_actual: str,
-    source_table_name: str = "pytest_raw",
-    userid: str = "pytest_user",
-    version_history_comment: str = "pytest_comment",
+        pg_hook,
+        file_path: Path,
+        params: dict,
+        report_ts_nominal: str,
+        report_ts_actual: str,
+        source_table_name: str = "pytest_raw",
+        userid: str = "pytest_user",
+        version_history_comment: str = "pytest_comment",
 ):
     """Run the versioning insert and update procedure for a single file."""
     dag_schema = params["params"]["dag_schema"]
@@ -232,10 +232,11 @@ def test_versioning_scenario(pg_hook_delphi, scenario: Scenario):
             "column_types": {
                 "key": "VARCHAR(25)",
                 "value": "INT",
+                # "value2": "VARCHAR(25)",
             },
             "primary_keys": ["key"],
-            "all_columns": ["key", "value"],
-            "value_columns": ["value"],
+            "all_columns": {"key": "text", "value": "float"},  # "value2": "text"},
+            "value_columns": ["value"],  # "value2"],
             "value_tolerance": math.sqrt(sys.float_info.epsilon),
             "userid": "pytest_user",
             "version_history_comment": f"pytest_{scenario.name}",
