@@ -48,6 +48,11 @@ match RUNTIME_ENVIRONMENT:
             enum=list(CONST.RAW_FILE_TYPE_MAPPING.keys()),
             description="Which dataset to download from? Only one will be triggered. For manual runs only.",
         ),
+        "force_download_new": Param(
+            default=False,
+            type="boolean",
+            description="If true, forces re-download of source data, even if that data is already in the S3 bucket. Useful for manual dev runs.",
+        ),
     },
     schedule=SCHEDULE,
     max_active_runs=1,
@@ -61,11 +66,13 @@ def va_respiratory_asset():
     def branch_on_run_type(**context):
         if re.search("manual", context["run_id"]):
             latest_file = get_s3_latest_file_metadata(CONST.AWS_CONN_ID, CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID)
-            if FORCE_DOWNLOAD_NEW or not latest_file:
+
+            if context["params"].get("force_download_new") or not latest_file:
                 # If manual and there's no data file in S3, pull from API.
-                return "generate_new_raw_filename"
+                return "generate_filenames"
             else:
                 # If manual and there's a data file in S3, add metadata to asset.
+                context["ti"].xcom_push(key="s3_filename", value=latest_file.filename)
                 return "add_asset_metadata"
 
         elif re.search("scheduled", context["run_id"]):
@@ -140,8 +147,8 @@ def va_respiratory_asset():
         log.info("No updates found across all datasets — sensor will reschedule")
         return False
 
-    @task(trigger_rule="none_failed_min_one_success")
-    def generate_s3_filename(data_type, **context):
+    @task(trigger_rule="none_failed_min_one_success", multiple_outputs=True)
+    def generate_filenames(data_type, **context):
         log = logger.bind(task="generate_s3_filename", data_type=data_type)
         now = pendulum.now()
         file_prefix = data_type if data_type else context["params"].get("manual_dataset_id")
@@ -149,29 +156,22 @@ def va_respiratory_asset():
         date_str = now.format("YYYYMMDD")
         s3_filename = f"{CONST.PIPELINE_ID}/{date_str}/{file_prefix}_{timestamp_str}.csv"
         log.info("Generated S3 destination filename", s3_filename=s3_filename, file_prefix=file_prefix)
-        return s3_filename
 
-    @task(trigger_rule="none_failed_min_one_success")
-    def generate_raw_filename(data_type):
-        log = logger.bind(task="generate_raw_filename", data_type=data_type)
-        now = pendulum.now()
-        date_str = now.format("YYYY-MM-DD")
         file_suffix = CONST.RAW_FILE_TYPE_MAPPING.get(data_type)
         raw_filename = f"{date_str}_{file_suffix}.csv"
         log.info("Generated source filename for VA website", raw_filename=raw_filename, data_type=data_type)
-        return raw_filename
+        return {"raw_filename": raw_filename, "s3_filename": s3_filename}
 
     updated_dataset = check_if_updated()
-    new_raw_filename = generate_s3_filename(updated_dataset)
-    source_filename = generate_raw_filename(updated_dataset)
+    filenames = generate_filenames(updated_dataset)
 
     pull_va_respiratory_from_website = HttpToS3Operator(
         task_id=f"pull_{CONST.PIPELINE_ID}_from_website",
         aws_conn_id="aws_default",
         http_conn_id="va_respiratory_default",
-        endpoint=f"/DataFileDownloads?container=seasonal-review&filePath={source_filename}",
+        endpoint=f"/DataFileDownloads?container=seasonal-review&filePath={filenames['raw_filename']}",
         s3_bucket=CONST.AWS_S3_BUCKET,
-        s3_key=new_raw_filename,
+        s3_key=filenames["s3_filename"],
         trigger_rule="none_failed_min_one_success",
     )
 
@@ -182,46 +182,29 @@ def va_respiratory_asset():
     def add_asset_metadata(filename: str | None, **context):
         log = logger.bind(task="add_asset_metadata", run_id=context["run_id"], filename=filename)
         log.info("Adding asset metadata to Airflow asset")
-
-        if filename:
-            log.info("Constructing metadata from provided S3 filename", filename=filename)
-            s3file = S3FileMetadata.from_s3_filename(filename)
-            log.info("Yielding asset metadata", metadata=s3file.__dict__)
-            yield Metadata(
-                va_respiratory_asset,
-                s3file.__dict__,
-            )
-        else:
-            log.info("No filename provided — looking up latest S3 file")
-            latest_file = get_s3_latest_file_metadata(CONST.AWS_CONN_ID, CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID)
-            if not latest_file:
-                log.error(
-                    "No S3 file found and no filename provided — cannot add metadata",
-                    run_id=context["run_id"],
-                )
-                raise ValueError(f"Unexpected run_id: {context['run_id']}")
-
-            log.info("Yielding asset metadata from latest S3 file", metadata=latest_file.__dict__)
-            yield Metadata(
-                va_respiratory_asset,
-                latest_file.__dict__,
-            )
+        filename = filename if filename else context["ti"].xcom_pull(task_ids="branch_on_run_type", key="s3_filename")
+        s3file = S3FileMetadata.from_s3_filename(filename)
+        log.info("Yielding asset metadata", metadata=s3file.__dict__)
+        yield Metadata(
+            va_respiratory_asset,
+            s3file.__dict__,
+        )
 
     run_type = branch_on_run_type()
 
-    asset_metadata = add_asset_metadata(new_raw_filename)
+    asset_metadata = add_asset_metadata(filenames["s3_filename"])
 
     # Scheduled run, try to pull from API and load to S3.
     (
         run_type
         >> Label("scheduled")
         >> updated_dataset
-        >> new_raw_filename
+        >> filenames
         >> pull_va_respiratory_from_website
         >> asset_metadata
     )
     # Manual run, pull from API and upload to S3.
-    run_type >> Label("manual, pull from api") >> new_raw_filename >> pull_va_respiratory_from_website >> asset_metadata
+    run_type >> Label("manual, pull from api") >> filenames >> pull_va_respiratory_from_website >> asset_metadata
     # Manual run, but data is already in S3.
     run_type >> Label("manual, data in s3") >> asset_metadata
 
