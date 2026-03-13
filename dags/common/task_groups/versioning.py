@@ -29,6 +29,7 @@ def make_versioning_tasks(
     value_tolerance: float = math.sqrt(sys.float_info.epsilon),
     pipeline_run_schema: str = "versioning",
     triggering_asset: Asset | None = None,
+    metadata_keys: list[str] | None = ["signal", "fill_method", "geo_type", "geo_value"],
 ):  # pragma: no cover
     """Create versioning tasks for a pipeline.
 
@@ -165,7 +166,42 @@ def make_versioning_tasks(
         version_runtime_params,
     )
 
-    (version_runtime_params >> versioning_setup >> versioning_triggers >> load_into_versioned_table)
+    @task(max_active_tis_per_dag=1)
+    def make_metadata_tables_task(
+        sub_source: str,
+        **context,
+    ):
+        pg_hook = PostgresHookDelphi(postgres_conn_id=PG_CONN_ID)
+        # geo_types
+        # geo_values
+        # fill_method
+        # signal_names
+
+        # We get the time here because I need to make sure the insertion order
+        # into this table is monotonic in this time index. I suspect the logic
+        # might break otherwise.
+        report_ts_actual = pendulum.now(tz="UTC").to_datetime_string()
+
+        pg_hook.run_template(
+            sql=Path("include/sql/common/versioning/metadata.sql"),
+            params={
+                "pipeline_run_schema": pipeline_run_schema,
+                "dag_schema": DAG_ID,
+                "metadata_keys": metadata_keys,
+                "sub_source": sub_source,
+            },
+            context=context,
+        )
+
+    make_metadata_tables = make_metadata_tables_task(sub_source)
+
+    (
+        version_runtime_params
+        >> versioning_setup
+        >> versioning_triggers
+        >> load_into_versioned_table
+        >> make_metadata_tables
+    )
     return {
         "before": version_runtime_params,
         "after": load_into_versioned_table,
