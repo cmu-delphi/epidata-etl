@@ -39,6 +39,6 @@ geo_value,
 MIN(time_value) AS min_time_value,
 MAX(time_value) AS max_time_value
 FROM {{ params.dag_schema }}_versioned.{{ params.sub_source }}
-GROUP BY signal, geo_type, geo_value;
+GROUP BY signal, geo_type, geo_value
 WITH NO DATA;
 REFRESH MATERIALIZED VIEW {{ params.dag_schema }}_versioned.metadata_{{ params.sub_source }}_coverage_crossref;
