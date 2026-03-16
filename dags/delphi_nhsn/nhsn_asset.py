@@ -3,11 +3,13 @@
 import re
 from datetime import datetime
 
-import dags.delphi_nhsn.utils.constants as CONST
 import pendulum
 from airflow.exceptions import AirflowFailException
 from airflow.sdk import Asset, Label, Metadata, Param, dag, task
 from airflow.sdk.bases.sensor import PokeReturnValue
+
+import dags.common.utils.constants as GLOBAL_CONST
+import dags.delphi_nhsn.utils.constants as CONST
 from dags.common.operators.socrata_s3_operator import SocrataToS3Operator
 from dags.common.utils.constants import TIMESTAMP_FORMAT
 from dags.common.utils.helper_functions import S3FileMetadata, check_if_socrata_updated, get_s3_latest_file_metadata
@@ -16,7 +18,7 @@ from dags.common.utils.helper_functions import S3FileMetadata, check_if_socrata_
 @dag(
     start_date=datetime(2025, 4, 1),
     dag_id="nhsn_asset_ingestion",
-    tags=["nhsn", "S3_ingestion"],
+    tags=["nhsn", GLOBAL_CONST.TAG_ASSET_GENERATOR],
     schedule=CONST.SCHEDULE,
     max_active_runs=1,
     params={

@@ -18,6 +18,7 @@ TAG_BACKFILL = "backfill"
 TAG_REAL_INDICATOR = "indicator"
 TAG_UNDER_CONSTRUCTION = "under_construction"
 TAG_DEPRECATED = "deprecated"
+TAG_UTILS = "utils"
 
 # Metadata parameters for a given DAG run.
 VERSIONING_DAG_RUN_PARAMS = {
@@ -255,3 +256,7 @@ AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET", "localdev")
 PG_CONN_ID = "postgres_default"
 AWS_CONN_ID = "aws_default"
 SOCRATA_CONN_ID = "socrata_conn_id"
+
+# user agent for source that we need to scrape
+DELPHI_URL = "https://delphi.cmu.edu/index.html"
+USER_AGENT = f"Mozilla/5.0 (compatible; delphibot/1.0; +{DELPHI_URL})"

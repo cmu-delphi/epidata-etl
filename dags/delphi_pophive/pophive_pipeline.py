@@ -42,7 +42,7 @@ DAG_REPORT_CADENCE = "week"
     schedule=Asset(CONST.ASSET_NAME),
     start_date=datetime(2024, 4, 17),
     catchup=False,
-    tags=["indicator"],
+    tags=[CONST.PIPELINE_ID, GLOBAL_CONST.TAG_REAL_INDICATOR, GLOBAL_CONST.TAG_ASSET_CONSUMER],
     template_searchpath=[
         f"{GLOBAL_CONST.BASE_SQL_PATH}/pophive",
         f"{GLOBAL_CONST.BASE_SQL_PATH}/common",
@@ -75,18 +75,6 @@ def pophive():
     delphi_ts = get_delphi_ts()
     source_date_str = get_source_date()
 
-    create_pophive_table = SQLExecuteQueryDoubleOperator(
-        task_id="create_pull_table",
-        conn_id=PG_CONN_ID,
-        sql="create_and_overwrite_tables.sql",
-        params={
-            "source": CONST.PIPELINE_ID,
-            "table_name": f"{SOURCE_TABLE_PREFIX}_{source_date_str}",
-            "columns": CONST.COMMON_SOURCE_COLUMNS,
-            "runtime_environment": RUNTIME_ENVIRONMENT,
-        },
-    )
-
     create_long_table = SQLExecuteQueryDoubleOperator(
         task_id="create_long_table",
         conn_id=PG_CONN_ID,
@@ -114,7 +102,7 @@ def pophive():
         s3_bucket=AWS_S3_BUCKET,
         s3_key=s3_filename,
         postgres_table_name=f"{CONST.PIPELINE_ID}.{SOURCE_TABLE_PREFIX}_{source_date_str}",
-        schema_types=None,
+        schema_types=CONST.COMMON_SOURCE_COLUMNS,
         mode="create" if RUNTIME_ENVIRONMENT in ["production", "staging"] else "drop-create",
         trigger_rule="none_failed_min_one_success",
     )
@@ -152,12 +140,6 @@ def pophive():
         # load_table=f"{CONST.PIPELINE_ID}.{LONG_TABLE_PREFIX}_{source_date_str}",
     )
 
-    source_date_str >> create_pophive_table
-    source_date_str >> pull_pophive_from_s3
-    s3_filename >> pull_pophive_from_s3
-    source_date_str >> geomapping_tasks
-    create_pophive_table >> create_long_table >> pull_pophive_from_s3 >> normalize_pophive_table >> geomapping_tasks
-
     # Versioning MVP.
     # 1. Create long table of all the data: signal, week_end, geo_value, fill_method, value. (done above)
     # 2. Setup versioning tables and triggers.
@@ -180,6 +162,8 @@ def pophive():
         value_columns=["value"],
     )
 
+    s3_filename >> pull_pophive_from_s3
+    source_date_str >> create_long_table >> pull_pophive_from_s3 >> normalize_pophive_table >> geomapping_tasks
     geomapping_tasks >> versioning_tasks["before"]
     geomapping_tasks >> acquisition_task
 

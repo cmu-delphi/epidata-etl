@@ -8,7 +8,8 @@ from dags.common.utils.data_loading import load_from_http_to_s3
 
 
 class HttpToS3Operator(BaseOperator):
-    template_fields: Collection[str] = ("s3_key",)
+    # templating endpoint for generated filename in va endpoint
+    template_fields: Collection[str] = ("s3_key", "endpoint")
 
     def __init__(
         self,

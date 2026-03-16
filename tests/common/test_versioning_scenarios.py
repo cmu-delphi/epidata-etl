@@ -30,6 +30,7 @@ import polars as pl
 import pytest
 
 from ..conftest import CONSTS, get_table_data, load_csv_to_postgres, run_sql_file
+from dags.common.task_groups.versioning import versioned_table_insert_sql
 
 SQL_DIR = CONSTS.SQL_ROOT / "common" / "versioning"
 TEST_SCENARIOS_DIR = CONSTS.DATA_PATH_FULL / "versioning"
@@ -146,14 +147,14 @@ def discover_scenarios() -> list[Scenario]:
 
 
 def run_insert_procedure(
-    pg_hook,
-    file_path: Path,
-    params: dict,
-    report_ts_nominal: str,
-    report_ts_actual: str,
-    source_table_name: str = "pytest_raw",
-    userid: str = "pytest_user",
-    version_history_comment: str = "pytest_comment",
+        pg_hook,
+        file_path: Path,
+        params: dict,
+        report_ts_nominal: str,
+        report_ts_actual: str,
+        source_table_name: str = "pytest_raw",
+        userid: str = "pytest_user",
+        version_history_comment: str = "pytest_comment",
 ):
     """Run the versioning insert and update procedure for a single file."""
     dag_schema = params["params"]["dag_schema"]
@@ -168,7 +169,7 @@ def run_insert_procedure(
         "version_history_comment": version_history_comment,
         "source_table_name": source_table_name,
     }
-    run_sql_file(pg_hook, SQL_DIR / "ingest.sql", params)
+    versioned_table_insert_sql(pg_hook, params)
     # Drop raw table.
     pg_hook.run(f"DROP TABLE IF EXISTS {dag_schema}.{source_table_name};")
 
@@ -231,10 +232,11 @@ def test_versioning_scenario(pg_hook_delphi, scenario: Scenario):
             "column_types": {
                 "key": "VARCHAR(25)",
                 "value": "INT",
+                # "value2": "VARCHAR(25)",
             },
             "primary_keys": ["key"],
-            "all_columns": ["key", "value"],
-            "value_columns": ["value"],
+            "all_columns": {"key": "text", "value": "float"},  # "value2": "text"},
+            "value_columns": ["value"],  # "value2"],
             "value_tolerance": math.sqrt(sys.float_info.epsilon),
             "userid": "pytest_user",
             "version_history_comment": f"pytest_{scenario.name}",

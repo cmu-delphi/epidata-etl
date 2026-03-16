@@ -46,7 +46,7 @@ from airflow.providers.standard.operators.latest_only import LatestOnlyOperator
 from airflow.sdk import Param, dag, task, task_group
 
 from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
-from dags.common.utils.constants import BASE_SQL_PATH
+from dags.common.utils.constants import BASE_SQL_PATH, TAG_UTILS
 from dags.delphi_geomap.constants import GeoCrosswalkConstants
 
 # connection ids
@@ -66,7 +66,7 @@ BACKDATE_CROSSWALK_VERSIONS = True
     schedule=None,
     start_date=pendulum.DateTime(year=2020, month=2, day=1),
     catchup=False,
-    tags=["geo", "crosswalk", "data-management"],
+    tags=["geo", "crosswalk", "data-management", TAG_UTILS],
     template_searchpath=[
         f"{BASE_SQL_PATH}/geo_crosswalk_manager",
         f"{BASE_SQL_PATH}/common",

@@ -20,6 +20,7 @@ import re
 import sys
 import time
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import click
 import dags.common.utils.constants as GLOBAL_CONST
@@ -40,6 +41,7 @@ if PORT is not None and PORT != "":
     PORT = ":" + PORT
 SCRIPT_START_TIME = datetime.now(tz=timezone(timedelta(0))).strftime(GLOBAL_CONST.VERBOSE_TIMESTAMP_DATETIME_FORMAT)
 ASTRO_API_TOKEN = os.getenv("EPIDATA_ETL_DATA_OPS_WORKSPACE_AUTHOR_TOKEN", None)
+PROJECT_PATH = Path(__file__).parent.parent
 # switch the context based on the deployment url
 if ASTRO_API_TOKEN is None:
     # if this is local, we need to make our own token
@@ -86,7 +88,7 @@ def str_to_date(timestamp: str) -> str:
     return to_datetime(timestamp[:-1]).strftime("%Y-%m-%d")
 
 
-def get_updated_directories(source=".") -> set:
+def get_updated_directories(source=PROJECT_PATH) -> set:
     """Get directories containing files that have changed in the last commit."""
     repo = Repo(source)
     assert not repo.bare
@@ -209,6 +211,9 @@ def classify_dags(updated_directories: set, run_all: bool, verbose):
             elif GLOBAL_CONST.TAG_ASSET_CONSUMER in dag["tag_names"]:
                 # only watch, the asset will handle triggering it
                 dags_to_watch.append(dag["dag_id"])
+            elif GLOBAL_CONST.TAG_UTILS in dag["tag_names"]:
+                # TODO need to figure out what to do with utils dags (geomapper)
+                dags_to_watch.append(dag["dag_id"])
             else:
                 # the remaining dags are just your standard dags that use standard
                 # backfill procedures
@@ -216,7 +221,7 @@ def classify_dags(updated_directories: set, run_all: bool, verbose):
                 dags_to_watch.append(dag["dag_id"])
     if verbose:
         click.echo(f"dags_to_run_standard_backfill={dags_to_run_standard_backfill}")
-        click.echo(f"dags_to_run_backfill_asset={dags_to_run_backfill_asset}")
+        click.echo(f"dags_to_run_asset_backfill={dags_to_run_backfill_asset}")
         click.echo(f"dags_to_watch={dags_to_watch}")
     if GITHUB_ACTION:
         github_output = os.environ.get("GITHUB_OUTPUT")
@@ -224,7 +229,7 @@ def classify_dags(updated_directories: set, run_all: bool, verbose):
             raise ValueError("github_output not defined when `GITHUB_ACTION` is true.")
         with open(github_output, "a") as f:
             f.write(f"dags_to_run_standard_backfill={dags_to_run_standard_backfill}\n")
-            f.write(f"dags_to_run_backfill_asset={dags_to_run_backfill_asset}\n")
+            f.write(f"dags_to_run_asset_backfill={dags_to_run_backfill_asset}\n")
             f.write(f"dags_to_watch={dags_to_watch}\n")
 
     return dags_to_run_standard_backfill, dags_to_run_backfill_asset, dags_to_watch
