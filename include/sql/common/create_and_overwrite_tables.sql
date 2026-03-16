@@ -14,11 +14,15 @@ CREATE TABLE {{ params.source }}.{{ params.table_name }} (
         {% endif -%}
     {% endfor -%}
     {% if params.primary_keys is defined %}
-    ,
-    PRIMARY KEY (
+    , PRIMARY KEY (
     {% for key in params.primary_keys %}
         {{ key }}{% if not loop.last %},{% endif %}
     {% endfor %}
     )
     {% endif %}
+    {% if params.unique_set is defined -%}
+    , CONSTRAINT {{ params.table_name }}_unq UNIQUE (
+    {% for col in params.unique_set %}{{ col }}{{ ", " if not loop.last else "" }}
+    {% endfor -%}
+    ){% endif -%}
 );

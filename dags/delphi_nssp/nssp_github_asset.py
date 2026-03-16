@@ -16,7 +16,7 @@ from dags.common.utils.helper_functions import S3FileMetadata, check_if_github_u
 @dag(
     start_date=datetime(2025, 4, 1),
     dag_id="nssp_github_asset_ingestion",
-    tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, "nssp", "nssp_github", "S3_ingestion", GLOBAL_CONST.TAG_ASSET_GENERATOR],
+    tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, "nssp", "nssp_github", GLOBAL_CONST.TAG_ASSET_GENERATOR],
     schedule=CONST.SCHEDULE,
     max_active_runs=1,
 )

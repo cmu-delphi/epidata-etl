@@ -42,7 +42,7 @@ match RUNTIME_ENVIRONMENT:
 @dag(
     start_date=datetime(2025, 4, 1),
     dag_id="pophive_asset_ingestion",
-    tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, "pophive", "S3_ingestion", GLOBAL_CONST.TAG_ASSET_GENERATOR],
+    tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, CONST.PIPELINE_ID, GLOBAL_CONST.TAG_ASSET_GENERATOR],
     schedule=SCHEDULE,
     max_active_runs=1,
 )
