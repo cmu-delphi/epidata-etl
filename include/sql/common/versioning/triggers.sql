@@ -98,21 +98,25 @@ REFERENCING NEW TABLE AS NEW_VERSION
 FOR EACH STATEMENT
 EXECUTE FUNCTION after_update_function_{{ params.dag_schema }}();
 
--- Refresh latest materialized view.
-CREATE OR REPLACE FUNCTION after_anything_{{ params.dag_schema }}()
-RETURNS TRIGGER
-LANGUAGE PLPGSQL
-AS
-$$
-    BEGIN
+-- AJJ note: we are disabling this for now to assess how much impact refreshing the materialized view has on backfills
+-- AJJ: probably *don't* this for now, but possibly renew
+-- Hypothetically we could turn off refreshes before a backfill, then turn them back on
 
-        REFRESH MATERIALIZED VIEW {{ params.dag_schema }}_versioned.{{ params.sub_source }}_latest;
-        RETURN NULL;
-    END;
-$$;
--- Set new trigger.
-CREATE TRIGGER after_anything_{{ params.dag_schema }}_{{ params.sub_source }}
-AFTER INSERT OR UPDATE OR DELETE
-ON {{ params.dag_schema }}_versioned.{{ params.sub_source }}
-FOR EACH STATEMENT
-EXECUTE FUNCTION after_anything_{{ params.dag_schema }}();
+-- Refresh latest materialized view.
+-- CREATE OR REPLACE FUNCTION after_anything_{{ params.dag_schema }}()
+-- RETURNS TRIGGER
+-- LANGUAGE PLPGSQL
+-- AS
+-- $$
+--     BEGIN
+
+--         REFRESH MATERIALIZED VIEW {{ params.dag_schema }}_versioned.{{ params.sub_source }}_latest;
+--         RETURN NULL;
+--     END;
+-- $$;
+-- -- Set new trigger.
+-- CREATE TRIGGER after_anything_{{ params.dag_schema }}_{{ params.sub_source }}
+-- AFTER INSERT OR UPDATE OR DELETE
+-- ON {{ params.dag_schema }}_versioned.{{ params.sub_source }}
+-- FOR EACH STATEMENT
+-- EXECUTE FUNCTION after_anything_{{ params.dag_schema }}();

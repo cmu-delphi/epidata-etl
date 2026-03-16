@@ -44,26 +44,33 @@ CREATE TABLE IF NOT EXISTS {{ params.dag_schema }}_versioned.{{ params.sub_sourc
     FOREIGN KEY(pipeline_run_id)
         REFERENCES {{ params.pipeline_run_schema }}.pipeline_runs(pipeline_run_id),
 
+    -- AJJ switched the order of the primary key below
     PRIMARY KEY (
-            is_deleted,
+            --is_deleted,
             {% for key in params.primary_keys -%}
                 {{ key }},
             {% endfor -%}
-            report_ts_nominal_start
+            report_ts_nominal_start,
+            is_deleted -- Primary keys create indexes, so the order matters here
     )
 );
 
+-- AJJ replaced with date indexes below
 -- or should this index just be on report_ts_nominal_end date?
 -- DROP INDEX IF EXISTS main_indexed_report_ts_nominal_end;
-CREATE INDEX IF NOT EXISTS {{ params.sub_source }}_indexed_report_ts_nominal_end ON {{ params.dag_schema }}_versioned.{{ params.sub_source }} (
-    {% for key in params.primary_keys -%}
-        {{ key }},
-    {% endfor -%}
-    report_ts_nominal_end
-);
+-- CREATE INDEX IF NOT EXISTS {{ params.sub_source }}_indexed_report_ts_nominal_end ON {{ params.dag_schema }}_versioned.{{ params.sub_source }} (
+--     {% for key in params.primary_keys -%}
+--         {{ key }},
+--     {% endfor -%}
+--     report_ts_nominal_end
+-- );
 -- This index drastically speeds up `DELETE FROM versioning.pipeline_runs WHERE pipeline_run_id = ?` operations.
 CREATE INDEX IF NOT EXISTS {{ params.sub_source }}_pipeline_run_id ON {{ params.dag_schema }}_versioned.{{ params.sub_source }} (pipeline_run_id);
 
+-- AJJ Added date simple indexes
+CREATE INDEX IF NOT EXISTS {{ params.sub_source }}_report_ts_nominal_start ON {{ params.dag_schema }}_versioned.{{ params.sub_source }} (report_ts_nominal_start);
+CREATE INDEX IF NOT EXISTS {{ params.sub_source }}_report_ts_nominal_end ON {{ params.dag_schema }}_versioned.{{ params.sub_source }} (report_ts_nominal_end);
+-- End AJJ Added
 
 CREATE TABLE IF NOT EXISTS {{ params.dag_schema }}_versioned.{{ params.sub_source }}_audit (
     report_ts_nominal_start TIMESTAMP NULL,

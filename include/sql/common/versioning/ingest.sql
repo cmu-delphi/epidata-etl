@@ -94,12 +94,14 @@ CREATE TEMPORARY TABLE next_pipeline as (
 );
 
 -- Get the previous version for each key.
-CREATE TEMPORARY TABLE previous_version AS (
-(
+CREATE TEMP TABLE enriched_raw_table AS 
+WITH previous_version AS (
+
+    
+    -- PATCHING BRANCH
+    -- This is just a performant way find the previous version per key (note the report_ts_nominal_start DESC in the
+    -- ORDER BY).
     (
-        -- PATCHING BRANCH
-        -- This is just a performant way find the previous version per key (note the report_ts_nominal_start DESC in the
-        -- ORDER BY).
         SELECT DISTINCT ON (
             {% for key in params.primary_keys -%}
                 main.{{ key }} {{ "" if loop.last else ", " }}
@@ -112,13 +114,15 @@ CREATE TEMPORARY TABLE previous_version AS (
         WHERE
             is_latest.is_latest = 0 AND
             main.report_ts_nominal_start <= '{{ params.report_ts_nominal }}'
+            -- AJJ update; note that time_value should not be hardcoded
+            -- AND main.time_value >= '{{ params.report_ts_nominal }}'::date - INTERVAL '60 days'
         -- TODO: Do we still need this?
         ORDER BY
             {% for key in params.primary_keys -%}
                 main.{{ key }},
             {% endfor -%}
             main.report_ts_nominal_start DESC
-    )
+    ) 
     -- LATEST DATA BRANCH
     UNION
     SELECT
@@ -130,95 +134,100 @@ CREATE TEMPORARY TABLE previous_version AS (
         is_latest.is_latest = 1
         AND main.report_ts_nominal_end IS NULL
         AND main.report_ts_nominal_start <= '{{ params.report_ts_nominal }}'
-));
+        -- AJJ update; time_value should not be hardcoded
+        -- AND main.time_value >= '{{ params.report_ts_nominal }}'::date - INTERVAL '60 days'
+)
 
 -- Modify the raw table to have its own valid range, find the valid range of the
 -- previous version, and grab other useful variables.
-CREATE TEMPORARY TABLE enriched_raw_table AS (
-    SELECT
-        {% for key in params.all_columns -%}
-            r.{{ key }},
-        {% endfor -%}
-        '{{ params.report_ts_nominal }}'::timestamp as t2,
-        next_pipeline.ts as t2p,
-        pv.report_ts_nominal_start as t1,
-        pv.report_ts_nominal_end as t3,
-        {% for value_col in params.value_columns -%}
-            pv.{{ value_col }} as previous_{{ value_col }},
-        {% endfor -%}
-        ''::text as case_type,
-        current_pipeline.id as pipeline_run_id,
-        current_pipeline.ts as current_report_ts_actual,
-        next_pipeline.ts as next_report_ts_actual
-    FROM
-        {{ params.dag_schema }}.{{ params.source_table_name }} as r
-        LEFT JOIN current_pipeline ON TRUE
-        LEFT JOIN next_pipeline ON TRUE
-        LEFT JOIN previous_version pv ON
-            {% for key in params.primary_keys -%}
-                pv.{{ key }} = r.{{ key }} AND
-            {% endfor -%}
-            TRUE
-    WHERE
-        -- This is a simple comparison to see if the value has changed. It's
-        -- useful for debugging, however, since many of these values are
-        -- floating points, we want to be careful about precision issues, so
-        -- long-term a tolerance comparison is better.
-        -- {% for value_col in params.value_columns -%}
-        --     pv.{{ value_col }} IS DISTINCT FROM r.{{ value_col }} OR
-        -- {% endfor -%}
-        -- FALSE
 
-        -- This is the tolerance comparison.
-        {% for value_col in params.value_columns -%}
-        {% if params.all_columns[value_col].upper() != 'TEXT' -%}
-            ((pv.{{ value_col }} IS NULL AND r.{{ value_col }} IS NOT NULL) OR
-            (r.{{ value_col }} IS NULL AND pv.{{ value_col }} IS NOT NULL) OR
-            ABS(pv.{{ value_col }} - r.{{ value_col}}) > {{ params.value_tolerance }}) OR
-        {% endif -%}
-        {% endfor -%}
-        FALSE
-    ORDER BY
+SELECT
+    {% for key in params.all_columns -%}
+        r.{{ key }},
+    {% endfor -%}
+    '{{ params.report_ts_nominal }}'::timestamp as t2,
+    next_pipeline.ts as t2p,
+    pv.report_ts_nominal_start as t1,
+    pv.report_ts_nominal_end as t3,
+    {% for value_col in params.value_columns -%}
+        pv.{{ value_col }} as previous_{{ value_col }},
+    {% endfor -%}
+    CASE
+        -- No overlap exists.
+        -- [NULL, NULL) -> [t2, t2p)
+        WHEN pv.report_ts_nominal_start IS NULL THEN 'new_key'
+
+        -- Overlap exists, but no closing time (changing a latest value).
+        WHEN pv.report_ts_nominal_start IS NOT NULL AND  pv.report_ts_nominal_end IS NULL THEN
+            CASE
+                -- [t1, NULL) -> [t1, NULL)
+                WHEN pv.report_ts_nominal_start = next_pipeline.ts AND next_pipeline.ts IS NULL THEN 'update_exact_match'
+                -- [t1, NULL) -> [t1, t2p), [t2p, NULL)
+                WHEN pv.report_ts_nominal_start = next_pipeline.ts AND next_pipeline.ts IS NOT NULL THEN 'split_right'
+                -- [t1, NULL) -> [t1, t2), [t2, NULL)
+                WHEN pv.report_ts_nominal_start < next_pipeline.ts AND next_pipeline.ts IS NULL THEN 'split_left'
+                -- [t1, NULL) -> [t1, t2), [t2, t2p), [t2p, NULL)
+                WHEN pv.report_ts_nominal_start < next_pipeline.ts AND next_pipeline.ts IS NOT NULL THEN 'split_middle'
+            END
+
+        -- Overlap exists and has a closing time (patching a value).
+        WHEN pv.report_ts_nominal_start IS NOT NULL AND pv.report_ts_nominal_end IS NOT NULL THEN
+            CASE
+                -- [t1, t3) -> [t1, t3)
+                WHEN pv.report_ts_nominal_start = next_pipeline.ts AND (next_pipeline.ts IS NULL OR  pv.report_ts_nominal_end <= next_pipeline.ts) THEN 'update_exact_match'
+                -- [t1, t3) -> [t1, t2p), [t2p, t3)
+                WHEN pv.report_ts_nominal_start = next_pipeline.ts AND next_pipeline.ts <  pv.report_ts_nominal_end THEN 'split_right'
+                -- [t1, t3) -> [t1, t2), [t2, t3)
+                WHEN pv.report_ts_nominal_start < next_pipeline.ts AND (next_pipeline.ts IS NULL OR  pv.report_ts_nominal_end <= next_pipeline.ts) THEN 'split_left'
+                -- [t1, t3) -> [t1, t2), [t2, t2p), [t2p, t3)
+                WHEN pv.report_ts_nominal_start < next_pipeline.ts AND next_pipeline.ts <  pv.report_ts_nominal_end THEN 'split_middle'
+            END
+    END as case_type,
+    current_pipeline.id as pipeline_run_id,
+    current_pipeline.ts as current_report_ts_actual,
+    next_pipeline.ts as next_report_ts_actual
+FROM
+    {{ params.dag_schema }}.{{ params.source_table_name }} as r
+    LEFT JOIN current_pipeline ON TRUE
+    LEFT JOIN next_pipeline ON TRUE
+    LEFT JOIN previous_version pv ON
         {% for key in params.primary_keys -%}
-            r.{{ key }} {{ "" if loop.last else ", " }}
+            pv.{{ key }} = r.{{ key }} AND
         {% endfor -%}
-);
+        TRUE
+WHERE
+
+    -- AJJ Update. Note that time_value should not be hardcoded
+    -- r.time_value >= '{{ params.report_ts_nominal }}'::date - INTERVAL '60 days' AND
+    
+    -- This is a simple comparison to see if the value has changed. It's
+    -- useful for debugging, however, since many of these values are
+    -- floating points, we want to be careful about precision issues, so
+    -- long-term a tolerance comparison is better.
+    -- {% for value_col in params.value_columns -%}
+    --     pv.{{ value_col }} IS DISTINCT FROM r.{{ value_col }} OR
+    -- {% endfor -%}
+    -- FALSE
+
+    -- This is the tolerance comparison.
+    {% for value_col in params.value_columns -%}
+        ((pv.{{ value_col }} IS NULL AND r.{{ value_col }} IS NOT NULL) OR
+        (r.{{ value_col }} IS NULL AND pv.{{ value_col }} IS NOT NULL) OR
+        ABS(pv.{{ value_col }} - r.{{ value_col}}) > {{ params.value_tolerance }}) OR
+    {% endfor -%}
+    FALSE
+;
+
+    -- ORDER BY
+    --     {% for key in params.primary_keys -%}
+    --         r.{{ key }} {{ "" if loop.last else ", " }}
+    --     {% endfor -%}
+
 
 -- =============================================================================
 -- Logic phase: classify how to handle each row.
 -- =============================================================================
 
-UPDATE enriched_raw_table SET case_type = CASE
-    -- No overlap exists.
-    -- [NULL, NULL) -> [t2, t2p)
-    WHEN t1 IS NULL THEN 'new_key'
-
-    -- Overlap exists, but no closing time (changing a latest value).
-    WHEN t1 IS NOT NULL AND t3 IS NULL THEN
-        CASE
-            -- [t1, NULL) -> [t1, NULL)
-            WHEN t1 = t2 AND t2p IS NULL THEN 'update_exact_match'
-            -- [t1, NULL) -> [t1, t2p), [t2p, NULL)
-            WHEN t1 = t2 AND t2p IS NOT NULL THEN 'split_right'
-            -- [t1, NULL) -> [t1, t2), [t2, NULL)
-            WHEN t1 < t2 AND t2p IS NULL THEN 'split_left'
-            -- [t1, NULL) -> [t1, t2), [t2, t2p), [t2p, NULL)
-            WHEN t1 < t2 AND t2p IS NOT NULL THEN 'split_middle'
-        END
-
-    -- Overlap exists and has a closing time (patching a value).
-    WHEN t1 IS NOT NULL AND t3 IS NOT NULL THEN
-        CASE
-            -- [t1, t3) -> [t1, t3)
-            WHEN t1 = t2 AND (t2p IS NULL OR t3 <= t2p) THEN 'update_exact_match'
-            -- [t1, t3) -> [t1, t2p), [t2p, t3)
-            WHEN t1 = t2 AND t2p < t3 THEN 'split_right'
-            -- [t1, t3) -> [t1, t2), [t2, t3)
-            WHEN t1 < t2 AND (t2p IS NULL OR t3 <= t2p) THEN 'split_left'
-            -- [t1, t3) -> [t1, t2), [t2, t2p), [t2p, t3)
-            WHEN t1 < t2 AND t2p < t3 THEN 'split_middle'
-        END
-END;
 
 -- DEBUG: Export case_type assignments to CSV.
 -- Use `docker exec airflow-demo_7434b2-postgres-1 ls /tmp` to find the files
