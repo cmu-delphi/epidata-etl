@@ -2,17 +2,7 @@
 
 import os
 
-PIPELINE_ID = "nndss"
-SOCRATA_ID = "x9gk-5huc"
-ASSET_NAME = "nndss_raw_asset"
-
-# connection ids
-AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET", "localdev")
-PG_CONN_ID = "postgres_default"
-AWS_CONN_ID = "aws_default"
-SOCRATA_CONN_ID = "socrata_conn_id"
-
-POKE_INTERVAL_IN_MIN = 60
+POKE_INTERVAL_IN_MIN = 10
 # Schedule override based on environment
 RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT", "local")
 SCHEDULE_OVERRIDE = os.getenv("NNDSS_ASSET_SCHEDULE", None)
@@ -25,6 +15,16 @@ match RUNTIME_ENVIRONMENT:
         # In development, we want to run only on manual runs, so we set the schedule to a single date.
         # In local, just modify this variable to get the desired schedule.
         SCHEDULE = SCHEDULE_OVERRIDE or None
+
+PIPELINE_ID = "nndss"
+SOCRATA_ID = "x9gk-5huc"
+ASSET_NAME = "nndss_raw_asset"
+
+# connection ids
+AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET", "localdev")
+PG_CONN_ID = "postgres_default"
+AWS_CONN_ID = "aws_default"
+SOCRATA_CONN_ID = "socrata_conn_id"
 
 SOCRATA_PREFIX = "socrata"
 VALID_PREFIXES = [SOCRATA_PREFIX]

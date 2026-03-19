@@ -278,7 +278,7 @@ def check_if_github_updated(
     s3_bucket: str,
     pipeline_id: str,
     github_prefix: str,
-    file_suffix: str = ".csv.gz",
+    file_suffix: str = "*",
 ) -> bool:  # pragma: no cover
     logger = structlog.get_logger("airflow.task")
 

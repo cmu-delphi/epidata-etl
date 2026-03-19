@@ -2,7 +2,28 @@
 
 import os
 
+from airflow.timetables.trigger import CronTriggerTimetable
+
 from dags.common.utils.constants import BASE_SQL_PATH
+
+RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT", "local")
+SCHEDULE_OVERRIDE = os.getenv("CLAIMS_ASSET_SCHEDULE", None)
+match RUNTIME_ENVIRONMENT:
+    case "production" | "staging":
+        # We generally want production and staging to run either continuously or
+        # at some regular schedule.
+        # In the case of Claims, they have a very regular update cadence, which we know.
+        # TODO: when we are no longer using acquisition, we can set this to a faster cadence of
+        # mornings at 8 and evening at 20; but for now, a latency of 12 hours on this atm is not a problem
+        # CronTriggerTimetable("0 8,20 * * *", timezone="UTC")
+        SCHEDULE = SCHEDULE_OVERRIDE or CronTriggerTimetable(
+            "0 22 * * *",  # only in the evening
+            timezone="UTC",
+        )
+    case "development" | "local" | _:
+        # In development, we want to run only on manual runs, so we set the schedule to a single date.
+        # In local, just modify this variable to get the desired schedule.
+        SCHEDULE = SCHEDULE_OVERRIDE or None
 
 # the column types expected in storage
 SOURCE_COLTYPES = {
@@ -73,5 +94,3 @@ KEY_COLUMNS = {
 }
 # renames of key columns effectively
 EXTRA_COLUMNS = {"pathrrname": "hrr_name"}
-
-RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT", "local")

@@ -2,13 +2,8 @@
 
 import os
 
-# Required constants, commonly used in most dags
-AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
-BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
-ASSET_NAME = "nhsn_raw_asset"
-
 # How often the sensor polls for new data
-POKE_INTERVAL_IN_MIN = 60
+POKE_INTERVAL_IN_MIN = 10
 # Schedule override based on environment
 RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT", "local")
 SCHEDULE_OVERRIDE = os.getenv("NHSN_SOCRATA_ASSET_SCHEDULE", None)
@@ -20,6 +15,11 @@ match RUNTIME_ENVIRONMENT:
         # Development, we want to run only on manual runs, so we set the schedule to a single date
         SCHEDULE = SCHEDULE_OVERRIDE or None
 
+
+# Required constants, commonly used in most dags
+AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
+BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
+ASSET_NAME = "nhsn_raw_asset"
 
 LONG_TABLE_NAME = "long"
 # TODO: this is probably a testing subset

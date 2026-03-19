@@ -2,19 +2,8 @@
 
 import os
 
-PIPELINE_ID = "nssp"
-SOCRATA_ID = "rdmq-nq56"
-ASSET_NAME = "nssp_raw_asset"
-
-# connection ids
-AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET", "localdev")
-PG_CONN_ID = "postgres_default"
-AWS_CONN_ID = "aws_default"
-SOCRATA_CONN_ID = "socrata_conn_id"
-GITHUB_CONN_ID = "github_api_default"
-
 # How often the sensor polls for new data
-POKE_INTERVAL_IN_MIN = 60
+POKE_INTERVAL_IN_MIN = 10
 # Schedule override based on environment
 RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT", "local")
 SCHEDULE_OVERRIDE = os.getenv("NSSP_SOCRATA_ASSET_SCHEDULE", None)
@@ -28,6 +17,16 @@ match RUNTIME_ENVIRONMENT:
         # In local, just modify this variable to get the desired schedule.
         SCHEDULE = SCHEDULE_OVERRIDE or None
 
+PIPELINE_ID = "nssp"
+SOCRATA_ID = "rdmq-nq56"
+ASSET_NAME = "nssp_raw_asset"
+
+# connection ids
+AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET", "localdev")
+PG_CONN_ID = "postgres_default"
+AWS_CONN_ID = "aws_default"
+SOCRATA_CONN_ID = "socrata_conn_id"
+GITHUB_CONN_ID = "github_api_default"
 
 # Github endpoint variables
 OWNER = "CDCgov"

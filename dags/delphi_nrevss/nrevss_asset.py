@@ -1,20 +1,23 @@
-"Manage the datalake assets for socrata."
+"""Manage the datalake assets for nrevss."""
 
 import re
 from datetime import datetime
 
 import pendulum
 from airflow.exceptions import AirflowFailException
-from airflow.sdk import Asset, Label, Metadata, dag, task
+from airflow.sdk import Asset, Label, Metadata, Param, dag, task
+from airflow.sdk.bases.sensor import PokeReturnValue
 
 import dags.common.utils.constants as GLOBAL_CONST
 import dags.delphi_nrevss.utils.constants as CONST
 from dags.common.operators.socrata_s3_operator import SocrataToS3Operator
-from dags.common.utils.helper_functions import (
-    S3FileMetadata,
-    check_if_socrata_updated,
-    get_s3_latest_file_metadata,
-)
+from dags.common.utils.helper_functions import S3FileMetadata, check_if_socrata_updated, get_s3_latest_file_metadata
+
+
+def make_asset_result():
+    now = pendulum.now()
+    filename = f"{CONST.PIPELINE_ID}/{now.format('YYYYMMDD')}/{CONST.SOCRATA_PREFIX}_{now.format(GLOBAL_CONST.TIMESTAMP_FORMAT)}.csv.gz"
+    return {"filename": filename}
 
 
 @dag(
@@ -28,6 +31,13 @@ from dags.common.utils.helper_functions import (
     ],
     schedule=CONST.SCHEDULE,
     max_active_runs=1,
+    params={
+        "force_download_new": Param(
+            default=False,
+            type="boolean",
+            description="If true, forces re-download of source data, even if that data is already in the S3 bucket. Useful for manual dev runs.",
+        ),
+    },
 )
 def nrevss_socrata_asset():
     nrevss_asset = Asset(CONST.ASSET_NAME)
@@ -40,20 +50,18 @@ def nrevss_socrata_asset():
                 CONST.AWS_S3_BUCKET,
                 CONST.PIPELINE_ID,
                 metadata_prefix=CONST.SOCRATA_PREFIX,
-                file_suffix=".csv.gz",
             )
             if context["params"].get("force_download_new") or not latest_file:
-                # If manual and there's no data file in S3, pull from API.
-                # If manual and forced by GUI param, pull from API.
-                return "generate_new_raw_filename"
+                result = make_asset_result()
+                context["ti"].xcom_push(key="filename", value=result["filename"])
+                return "pull_from_api"
             else:
-                # If manual and there's a data file in S3, add metadata to asset.
+                context["ti"].xcom_push(key="filename", value=latest_file.filename)
                 return "add_asset_metadata"
 
-        # If scheduled, generate possible filename and use the sensor to wait for updates.
         elif re.search("scheduled", context["run_id"]):
-            return "check_if_updated"
-        # when
+            return "check_for_updates"
+
         elif re.search("backfill", context["run_id"]):
             raise AirflowFailException("Backfill should be run with nrevss_backfill_assets")
 
@@ -62,24 +70,34 @@ def nrevss_socrata_asset():
         timeout=24 * 60 * 60,
         mode="reschedule",
     )
-    # TODO keep an eye on how much compute cost and consider deferrable operator (http sensor out of box)
-    def check_if_updated():
-        return check_if_socrata_updated(
+    def check_for_updates(**context):
+        if check_if_socrata_updated(
             CONST.AWS_CONN_ID,
             CONST.AWS_S3_BUCKET,
             CONST.PIPELINE_ID,
             CONST.SOCRATA_PREFIX,
             CONST.SOCRATA_ID,
+            "*.csv.gz",
+        ):
+            result = make_asset_result()
+            context["ti"].xcom_push(key="filename", value=result["filename"])
+            return PokeReturnValue(is_done=True)
+
+        return PokeReturnValue(is_done=False)
+
+    @task(
+        outlets=[nrevss_asset],
+        trigger_rule="none_failed_min_one_success",
+    )
+    def add_asset_metadata(**context):
+        filename = context["ti"].xcom_pull(task_ids="branch_on_run_type", key="filename") or context["ti"].xcom_pull(
+            task_ids="check_for_updates", key="filename"
         )
+        s3file = S3FileMetadata.from_s3_filename(filename)
+        yield Metadata(nrevss_asset, s3file.__dict__)
 
-    @task(trigger_rule="none_failed_min_one_success")
-    def generate_new_raw_filename():
-        now = pendulum.now()
-        timestamp_str = now.format(GLOBAL_CONST.TIMESTAMP_FORMAT)
-        date_str = now.format("YYYYMMDD")
-        return f"{CONST.PIPELINE_ID}/{date_str}/{CONST.SOCRATA_PREFIX}_{timestamp_str}.csv.gz"
-
-    new_raw_filename = generate_new_raw_filename()
+    branch = branch_on_run_type()
+    sensor = check_for_updates()
 
     pull_nrevss_from_api = SocrataToS3Operator(
         task_id="pull_from_api",
@@ -87,7 +105,7 @@ def nrevss_socrata_asset():
         aws_conn_id=CONST.AWS_CONN_ID,
         dataset_id=CONST.SOCRATA_ID,
         s3_bucket=CONST.AWS_S3_BUCKET,
-        s3_key=new_raw_filename,
+        s3_key="{{ ti.xcom_pull(task_ids='branch_on_run_type', key='filename') or ti.xcom_pull(task_ids='check_for_updates', key='filename') }}",
         trigger_rule="none_failed_min_one_success",
         retries=10,
         retry_delay=pendulum.duration(seconds=10),
@@ -95,44 +113,11 @@ def nrevss_socrata_asset():
         max_retry_delay=pendulum.duration(minutes=5),
     )
 
-    @task(
-        outlets=[nrevss_asset],
-        trigger_rule="none_failed_min_one_success",
-    )
-    def add_asset_metadata(filename: str | None, **context):
-        # note that this will also create the asset event even if SocrataToS3 isn't run
-        if filename:
-            s3file = S3FileMetadata.from_s3_filename(filename)
-            yield Metadata(
-                nrevss_asset,
-                s3file.__dict__,
-            )
-        else:
-            latest_file = get_s3_latest_file_metadata(
-                aws_conn_id=CONST.AWS_CONN_ID,
-                bucket_name=CONST.AWS_S3_BUCKET,
-                pipeline_id=CONST.PIPELINE_ID,
-                metadata_prefix=CONST.SOCRATA_PREFIX,
-                file_suffix=".csv.gz",
-            )
-            if not latest_file:
-                raise ValueError(f"Unexpected run_id: {context['run_id']}")
+    asset_metadata = add_asset_metadata()
 
-            yield Metadata(
-                nrevss_asset,
-                latest_file.__dict__,
-            )
-
-    run_type = branch_on_run_type()
-    is_source_updated = check_if_updated()
-    asset_metadata = add_asset_metadata(new_raw_filename)
-
-    # Scheduled run, try to pull from API and load to S3.
-    (run_type >> Label("scheduled") >> is_source_updated >> new_raw_filename >> pull_nrevss_from_api >> asset_metadata)
-    # Manual run, pull from API and upload to S3.
-    (run_type >> Label("manual, pull from api") >> new_raw_filename >> pull_nrevss_from_api >> asset_metadata)
-    # Manual run, but data is already in S3.
-    run_type >> Label("manual, data in s3") >> asset_metadata
+    branch >> Label("scheduled") >> sensor >> pull_nrevss_from_api >> asset_metadata
+    branch >> Label("download") >> pull_nrevss_from_api >> asset_metadata
+    branch >> Label("use cached") >> asset_metadata
 
 
 nrevss_socrata_asset()

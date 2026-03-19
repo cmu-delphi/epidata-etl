@@ -14,10 +14,10 @@ from dags.common.operators.socrata_s3_operator import SocrataToS3Operator
 from dags.common.utils.helper_functions import S3FileMetadata, check_if_socrata_updated, get_s3_latest_file_metadata
 
 
-def _make_download_result():
+def make_asset_result():
     now = pendulum.now()
     filename = f"{CONST.PIPELINE_ID}/{now.format('YYYYMMDD')}/{CONST.SOCRATA_PREFIX}_{now.format(GLOBAL_CONST.TIMESTAMP_FORMAT)}.csv.gz"
-    return {"action": "download", "filename": filename}
+    return {"filename": filename}
 
 
 @dag(
@@ -37,32 +37,35 @@ def _make_download_result():
 def nndss_socrata_asset():
     nndss_asset = Asset(CONST.ASSET_NAME)
 
-    @task.sensor(
-        poke_interval=CONST.POKE_INTERVAL_IN_MIN * 60,
-        timeout=24 * 60 * 60,
-        mode="reschedule",
-    )
-    def check_for_updates(**context):
-        if re.search("backfill", context["run_id"]):
-            raise AirflowFailException("Backfill should be run with nndss_backfill_assets")
-
+    @task.branch
+    def branch_on_run_type(**context):
         if re.search("manual", context["run_id"]):
-            if context["params"].get("force_download_new"):
-                return PokeReturnValue(is_done=True, xcom_value=_make_download_result())
-
             latest_file = get_s3_latest_file_metadata(
                 CONST.AWS_CONN_ID,
                 CONST.AWS_S3_BUCKET,
                 CONST.PIPELINE_ID,
                 metadata_prefix=CONST.SOCRATA_PREFIX,
             )
-            if latest_file:
-                return PokeReturnValue(
-                    is_done=True,
-                    xcom_value={"action": "use_cached", "filename": latest_file.filename},
-                )
-            return PokeReturnValue(is_done=True, xcom_value=_make_download_result())
+            if context["params"].get("force_download_new") or not latest_file:
+                result = make_asset_result()
+                context["ti"].xcom_push(key="filename", value=result["filename"])
+                return "pull_from_api"
+            else:
+                context["ti"].xcom_push(key="filename", value=latest_file.filename)
+                return "add_asset_metadata"
 
+        elif re.search("scheduled", context["run_id"]):
+            return "check_for_updates"
+
+        elif re.search("backfill", context["run_id"]):
+            raise AirflowFailException("Backfill should be run with nndss_backfill_assets")
+
+    @task.sensor(
+        poke_interval=CONST.POKE_INTERVAL_IN_MIN * 60,
+        timeout=24 * 60 * 60,
+        mode="reschedule",
+    )
+    def check_for_updates(**context):
         if check_if_socrata_updated(
             CONST.AWS_CONN_ID,
             CONST.AWS_S3_BUCKET,
@@ -70,25 +73,25 @@ def nndss_socrata_asset():
             CONST.SOCRATA_PREFIX,
             CONST.SOCRATA_ID,
         ):
-            return PokeReturnValue(is_done=True, xcom_value=_make_download_result())
+            result = make_asset_result()
+            context["ti"].xcom_push(key="filename", value=result["filename"])
+            return PokeReturnValue(is_done=True)
 
-        return PokeReturnValue(is_done=False, xcom_value=None)
+        return PokeReturnValue(is_done=False)
 
-    @task.branch
-    def decide_action(sensor_result):
-        if sensor_result["action"] == "download":
-            return "pull_from_api"
-        return "add_asset_metadata"
+    @task(
+        outlets=[nndss_asset],
+        trigger_rule="none_failed_min_one_success",
+    )
+    def add_asset_metadata(**context):
+        filename = context["ti"].xcom_pull(task_ids="branch_on_run_type", key="filename") or context["ti"].xcom_pull(
+            task_ids="check_for_updates", key="filename"
+        )
+        s3file = S3FileMetadata.from_s3_filename(filename)
+        yield Metadata(nndss_asset, s3file.__dict__)
 
-    # This trivial task is just here to unpack the sensor's xcom, since the
-    # sensor can't have multiple outputs directly (I know, weird).
-    @task(multiple_outputs=True)
-    def get_dag_data(sensor_result):
-        return sensor_result
-
-    sensor_result = check_for_updates()
-    dag_data = get_dag_data(sensor_result)
-    action = decide_action(dag_data)
+    branch = branch_on_run_type()
+    sensor = check_for_updates()
 
     pull_nndss_from_api = SocrataToS3Operator(
         task_id="pull_from_api",
@@ -96,7 +99,7 @@ def nndss_socrata_asset():
         aws_conn_id=CONST.AWS_CONN_ID,
         dataset_id=CONST.SOCRATA_ID,
         s3_bucket=CONST.AWS_S3_BUCKET,
-        s3_key=dag_data["filename"],
+        s3_key="{{ ti.xcom_pull(task_ids='branch_on_run_type', key='filename') or ti.xcom_pull(task_ids='check_for_updates', key='filename') }}",
         trigger_rule="none_failed_min_one_success",
         retries=10,
         retry_delay=pendulum.duration(seconds=10),
@@ -104,18 +107,11 @@ def nndss_socrata_asset():
         max_retry_delay=pendulum.duration(minutes=5),
     )
 
-    @task(
-        outlets=[nndss_asset],
-        trigger_rule="none_failed_min_one_success",
-    )
-    def add_asset_metadata(filename: str):
-        s3file = S3FileMetadata.from_s3_filename(filename)
-        yield Metadata(nndss_asset, s3file.__dict__)
+    asset_metadata = add_asset_metadata()
 
-    asset_metadata = add_asset_metadata(dag_data["filename"])
-
-    action >> Label("download") >> pull_nndss_from_api >> asset_metadata
-    action >> Label("use cached") >> asset_metadata
+    branch >> Label("scheduled") >> sensor >> pull_nndss_from_api >> asset_metadata
+    branch >> Label("download") >> pull_nndss_from_api >> asset_metadata
+    branch >> Label("use cached") >> asset_metadata
 
 
 nndss_socrata_asset()
