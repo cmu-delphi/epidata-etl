@@ -1,0 +1,449 @@
+county,zip,state,state_name,state_num,msa,hrr,hsa_dha,hsa_nci,hhs,nation,county_name,zip_name,msa_name,hsa_dha_name,hsa_nci_name,hrr_name,population
+04001,84531,az,Arizona,04,,423,46015,765,9,us,"","","","","Apache, AZ","",20
+04001,85901,az,Arizona,04,,12,3026,765,9,us,"","","","","Apache, AZ","",564
+04001,85920,az,Arizona,04,,12,3028,765,9,us,"","","","","Apache, AZ","",466
+04001,85924,az,Arizona,04,,12,3026,765,9,us,"","","","","Apache, AZ","",2696
+04001,85925,az,Arizona,04,,12,3028,765,9,us,"","","","","Apache, AZ","",4917
+04001,85927,az,Arizona,04,,12,3028,765,9,us,"","","","","Apache, AZ","",177
+04001,85930,az,Arizona,04,,12,3026,765,9,us,"","","","","Apache, AZ","",533
+04001,85932,az,Arizona,04,,12,3028,765,9,us,"","","","","Apache, AZ","",366
+04001,85936,az,Arizona,04,,12,3028,765,9,us,"","","","","Apache, AZ","",4314
+04001,85938,az,Arizona,04,,12,3028,765,9,us,"","","","","Apache, AZ","",2378
+04001,85940,az,Arizona,04,,12,3028,765,9,us,"","","","","Apache, AZ","",1450
+04001,85941,az,Arizona,04,,12,3026,765,9,us,"","","","","Apache, AZ","",25
+04001,86028,az,Arizona,04,,293,3010,765,9,us,"","","","","Apache, AZ","",47
+04001,86033,az,Arizona,04,,12,3044,765,9,us,"","","","","Apache, AZ","",192
+04001,86034,az,Arizona,04,,12,3040,765,9,us,"","","","","Apache, AZ","",369
+04001,86502,az,Arizona,04,,293,3010,765,9,us,"","","","","Apache, AZ","",1471
+04001,86503,az,Arizona,04,,293,3038,765,9,us,"","","","","Apache, AZ","",10767
+04001,86504,az,Arizona,04,,293,3010,765,9,us,"","","","","Apache, AZ","",5864
+04001,86505,az,Arizona,04,,293,3010,765,9,us,"","","","","Apache, AZ","",6508
+04001,86506,az,Arizona,04,,293,3010,765,9,us,"","","","","Apache, AZ","",1328
+04001,86507,az,Arizona,04,,293,3038,765,9,us,"","","","","Apache, AZ","",2352
+04001,86508,az,Arizona,04,,293,3010,765,9,us,"","","","","Apache, AZ","",756
+04001,86510,az,Arizona,04,,293,3038,765,9,us,"","","","","Apache, AZ","",16
+04001,86511,az,Arizona,04,,293,3010,765,9,us,"","","","","Apache, AZ","",3712
+04001,86512,az,Arizona,04,,293,3010,765,9,us,"","","","","Apache, AZ","",2451
+04001,86514,az,Arizona,04,,293,32033,765,9,us,"","","","","Apache, AZ","",3026
+04001,86515,az,Arizona,04,,293,3010,765,9,us,"","","","","Apache, AZ","",2908
+04001,86520,az,Arizona,04,,293,3038,765,9,us,"","","","","Apache, AZ","",1157
+04001,86535,az,Arizona,04,,12,3044,765,9,us,"","","","","Apache, AZ","",1205
+04001,86538,az,Arizona,04,,293,3038,765,9,us,"","","","","Apache, AZ","",2350
+04001,86540,az,Arizona,04,,293,3038,765,9,us,"","","","","Apache, AZ","",1093
+04001,86544,az,Arizona,04,,293,32033,765,9,us,"","","","","Apache, AZ","",1273
+04001,86545,az,Arizona,04,,293,32033,765,9,us,"","","","","Apache, AZ","",1658
+04001,86547,az,Arizona,04,,293,3038,765,9,us,"","","","","Apache, AZ","",1177
+04001,86556,az,Arizona,04,,293,3038,765,9,us,"","","","","Apache, AZ","",2100
+04001,87328,az,Arizona,04,,293,32012,765,9,us,"","","","","Apache, AZ","",186
+04003,85602,az,Arizona,04,43420,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",8280
+04003,85603,az,Arizona,04,43420,15,3002,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",6943
+04003,85605,az,Arizona,04,43420,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",579
+04003,85606,az,Arizona,04,43420,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",1149
+04003,85607,az,Arizona,04,43420,15,3007,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",18364
+04003,85608,az,Arizona,04,43420,15,3007,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",2237
+04003,85609,az,Arizona,04,43420,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",380
+04003,85610,az,Arizona,04,43420,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",1293
+04003,85611,az,Arizona,04,43420,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",19
+04003,85613,az,Arizona,04,43420,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",5435
+04003,85615,az,Arizona,04,43420,15,3027,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",9134
+04003,85616,az,Arizona,04,43420,15,3027,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",5401
+04003,85617,az,Arizona,04,43420,15,3002,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",1239
+04003,85620,az,Arizona,04,43420,15,3002,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",870
+04003,85625,az,Arizona,04,43420,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",1924
+04003,85626,az,Arizona,04,43420,15,3007,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",991
+04003,85627,az,Arizona,04,43420,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",939
+04003,85630,az,Arizona,04,43420,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",2735
+04003,85632,az,Arizona,04,43420,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",810
+04003,85635,az,Arizona,04,43420,15,3027,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",33697
+04003,85638,az,Arizona,04,43420,15,3027,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",1914
+04003,85643,az,Arizona,04,43420,15,3034,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",8290
+04003,85650,az,Arizona,04,43420,15,3027,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",14826
+04005,85931,az,Arizona,04,22380,12,3006,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",219
+04005,86001,az,Arizona,04,22380,12,3008,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",43222
+04005,86003,az,Arizona,04,22380,12,3008,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",24
+04005,86004,az,Arizona,04,22380,12,3008,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",39577
+04005,86011,az,Arizona,04,22380,12,3008,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",6744
+04005,86015,az,Arizona,04,22380,12,3008,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",408
+04005,86016,az,Arizona,04,22380,12,3008,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",66
+04005,86017,az,Arizona,04,22380,12,3006,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",707
+04005,86018,az,Arizona,04,22380,12,3008,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",805
+04005,86020,az,Arizona,04,22380,12,3044,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",2057
+04005,86022,az,Arizona,04,22380,423,46010,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",1460
+04005,86023,az,Arizona,04,22380,12,3008,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",2785
+04005,86024,az,Arizona,04,22380,12,3006,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",745
+04005,86030,az,Arizona,04,22380,12,3044,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",3
+04005,86035,az,Arizona,04,22380,12,3035,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",1910
+04005,86036,az,Arizona,04,22380,12,3019,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",411
+04005,86038,az,Arizona,04,22380,12,3008,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",82
+04005,86040,az,Arizona,04,22380,12,3019,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",10900
+04005,86044,az,Arizona,04,22380,12,3044,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",3493
+04005,86045,az,Arizona,04,22380,12,3044,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",12035
+04005,86046,az,Arizona,04,22380,12,3008,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",6455
+04005,86047,az,Arizona,04,22380,12,3035,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",926
+04005,86052,az,Arizona,04,22380,423,46010,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",30
+04005,86053,az,Arizona,04,22380,12,3044,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",2450
+04005,86054,az,Arizona,04,22380,12,3044,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",116
+04005,86320,az,Arizona,04,22380,12,3008,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",938
+04005,86336,az,Arizona,04,22380,12,3006,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",3339
+04005,86337,az,Arizona,04,22380,12,3008,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",59
+04005,86435,az,Arizona,04,22380,12,3014,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",516
+04007,85135,az,Arizona,04,,15,3032,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",638
+04007,85192,az,Arizona,04,,15,3032,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",703
+04007,85501,az,Arizona,04,,12,3047,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",13521
+04007,85539,az,Arizona,04,,12,3047,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",4345
+04007,85541,az,Arizona,04,,12,3021,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",22165
+04007,85542,az,Arizona,04,,12,3042,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",505
+04007,85544,az,Arizona,04,,12,3021,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",2988
+04007,85545,az,Arizona,04,,12,3047,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",575
+04007,85550,az,Arizona,04,,12,3042,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",4853
+04007,85553,az,Arizona,04,,12,3021,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",1521
+04007,85554,az,Arizona,04,,12,3021,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",788
+04007,85941,az,Arizona,04,,12,3026,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",1700
+04009,85530,az,Arizona,04,,12,3042,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",2180
+04009,85531,az,Arizona,04,,15,3024,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",656
+04009,85533,az,Arizona,04,,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",9
+04009,85535,az,Arizona,04,,15,3024,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",22
+04009,85536,az,Arizona,04,,15,3024,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",430
+04009,85542,az,Arizona,04,,12,3042,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",2843
+04009,85543,az,Arizona,04,,15,3024,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",4027
+04009,85546,az,Arizona,04,,15,3024,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",20731
+04009,85551,az,Arizona,04,,15,3024,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",427
+04009,85552,az,Arizona,04,,15,3024,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",6551
+04009,85643,az,Arizona,04,,15,3034,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",1335
+04011,85533,az,Arizona,04,,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",3248
+04011,85534,az,Arizona,04,,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",2865
+04011,85540,az,Arizona,04,,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",3182
+04011,85922,az,Arizona,04,,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",45
+04012,85325,az,Arizona,04,,12,3020,787,9,us,"","","","","Yuma, AZ - La Paz, AZ","",1271
+04012,85328,az,Arizona,04,,12,5023,787,9,us,"","","","","Yuma, AZ - La Paz, AZ","",272
+04012,85334,az,Arizona,04,,12,5023,787,9,us,"","","","","Yuma, AZ - La Paz, AZ","",1554
+04012,85344,az,Arizona,04,,12,3020,787,9,us,"","","","","Yuma, AZ - La Paz, AZ","",9589
+04012,85346,az,Arizona,04,,12,3020,787,9,us,"","","","","Yuma, AZ - La Paz, AZ","",4637
+04012,85348,az,Arizona,04,,12,3020,787,9,us,"","","","","Yuma, AZ - La Paz, AZ","",2921
+04012,85357,az,Arizona,04,,12,3020,787,9,us,"","","","","Yuma, AZ - La Paz, AZ","",798
+04012,85371,az,Arizona,04,,12,3020,787,9,us,"","","","","Yuma, AZ - La Paz, AZ","",439
+04013,85003,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",11239
+04013,85004,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",5956
+04013,85006,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",30881
+04013,85007,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",16843
+04013,85008,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",67353
+04013,85009,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",63004
+04013,85012,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",7666
+04013,85013,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",23169
+04013,85014,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",29729
+04013,85015,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",45158
+04013,85016,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",40662
+04013,85017,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",46632
+04013,85018,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",43264
+04013,85019,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",30041
+04013,85020,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",39407
+04013,85021,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",45277
+04013,85022,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",55656
+04013,85023,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",37517
+04013,85024,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",27469
+04013,85027,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",44554
+04013,85028,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",22981
+04013,85029,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",51863
+04013,85031,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",36580
+04013,85032,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",78557
+04013,85033,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",63624
+04013,85034,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",6696
+04013,85035,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",56965
+04013,85037,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",53708
+04013,85040,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",35211
+04013,85041,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",65915
+04013,85042,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",49139
+04013,85043,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",36660
+04013,85044,az,Arizona,04,38060,11,3016,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",45577
+04013,85045,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",8683
+04013,85048,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",40126
+04013,85050,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",30873
+04013,85051,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",48435
+04013,85053,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",34165
+04013,85054,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",6459
+04013,85083,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",21718
+04013,85085,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",21014
+04013,85086,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",48579
+04013,85087,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",9247
+04013,85120,az,Arizona,04,38060,11,3016,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",5486
+04013,85139,az,Arizona,04,38060,12,3004,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",149
+04013,85142,az,Arizona,04,38060,11,3016,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",38842
+04013,85201,az,Arizona,04,38060,11,3016,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",55293
+04013,85202,az,Arizona,04,38060,11,3016,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",44716
+04013,85203,az,Arizona,04,38060,11,3016,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",42636
+04013,85204,az,Arizona,04,38060,11,3016,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",73039
+04013,85205,az,Arizona,04,38060,11,3016,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",47814
+04013,85206,az,Arizona,04,38060,11,3016,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",39772
+04013,85207,az,Arizona,04,38060,11,3016,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",53676
+04013,85208,az,Arizona,04,38060,11,3016,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",41701
+04013,85209,az,Arizona,04,38060,11,3016,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",44838
+04013,85210,az,Arizona,04,38060,11,3016,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",43743
+04013,85212,az,Arizona,04,38060,11,3016,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",29381
+04013,85213,az,Arizona,04,38060,11,3016,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",38144
+04013,85215,az,Arizona,04,38060,11,3016,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",19150
+04013,85224,az,Arizona,04,38060,11,3005,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",51339
+04013,85225,az,Arizona,04,38060,11,3005,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",83745
+04013,85226,az,Arizona,04,38060,11,3016,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",44837
+04013,85233,az,Arizona,04,38060,11,3016,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",45062
+04013,85234,az,Arizona,04,38060,11,3016,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",59998
+04013,85248,az,Arizona,04,38060,11,3005,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",34898
+04013,85249,az,Arizona,04,38060,11,3005,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",44276
+04013,85250,az,Arizona,04,38060,12,3025,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",19081
+04013,85251,az,Arizona,04,38060,12,3025,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",41255
+04013,85253,az,Arizona,04,38060,12,3025,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",20450
+04013,85254,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",54944
+04013,85255,az,Arizona,04,38060,12,3025,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",44710
+04013,85256,az,Arizona,04,38060,12,3025,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",5967
+04013,85257,az,Arizona,04,38060,12,3025,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",32096
+04013,85258,az,Arizona,04,38060,12,3025,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",28001
+04013,85259,az,Arizona,04,38060,12,3025,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",25698
+04013,85260,az,Arizona,04,38060,12,3025,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",43253
+04013,85262,az,Arizona,04,38060,12,3025,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",13526
+04013,85263,az,Arizona,04,38060,12,3025,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",2532
+04013,85264,az,Arizona,04,38060,12,3025,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",1498
+04013,85266,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",13683
+04013,85268,az,Arizona,04,38060,12,3025,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",27212
+04013,85281,az,Arizona,04,38060,11,3016,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",68796
+04013,85282,az,Arizona,04,38060,11,3016,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",58387
+04013,85283,az,Arizona,04,38060,11,3016,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",53758
+04013,85284,az,Arizona,04,38060,11,3016,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",19769
+04013,85286,az,Arizona,04,38060,11,3005,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",46701
+04013,85295,az,Arizona,04,38060,11,3016,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",45984
+04013,85296,az,Arizona,04,38060,11,3016,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",44145
+04013,85297,az,Arizona,04,38060,11,3016,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",32365
+04013,85298,az,Arizona,04,38060,11,3016,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",25767
+04013,85301,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",72170
+04013,85302,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",44277
+04013,85303,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",36360
+04013,85304,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",31050
+04013,85305,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",12982
+04013,85306,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",29020
+04013,85307,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",11072
+04013,85308,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",76627
+04013,85309,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",1781
+04013,85310,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",22801
+04013,85320,az,Arizona,04,38060,14,3033,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",1417
+04013,85321,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",181
+04013,85322,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",902
+04013,85323,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",47393
+04013,85326,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",62026
+04013,85331,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",32342
+04013,85333,az,Arizona,04,38060,12,3037,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",92
+04013,85335,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",38132
+04013,85337,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",3351
+04013,85338,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",49322
+04013,85339,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",42625
+04013,85340,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",31504
+04013,85342,az,Arizona,04,38060,14,3029,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",1840
+04013,85343,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",235
+04013,85345,az,Arizona,04,38060,14,3029,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",67428
+04013,85351,az,Arizona,04,38060,14,3029,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",33336
+04013,85353,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",37201
+04013,85354,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",7971
+04013,85355,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",10491
+04013,85361,az,Arizona,04,38060,14,3029,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",8037
+04013,85363,az,Arizona,04,38060,14,3029,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",7385
+04013,85373,az,Arizona,04,38060,14,3029,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",20821
+04013,85374,az,Arizona,04,38060,14,3029,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",56557
+04013,85375,az,Arizona,04,38060,14,3029,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",33233
+04013,85377,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",3660
+04013,85379,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",47663
+04013,85381,az,Arizona,04,38060,14,3029,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",29090
+04013,85382,az,Arizona,04,38060,14,3029,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",48529
+04013,85383,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",44604
+04013,85387,az,Arizona,04,38060,14,3029,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",11484
+04013,85388,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",28179
+04013,85390,az,Arizona,04,38060,14,3033,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",9479
+04013,85392,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",42359
+04013,85395,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",31097
+04013,85396,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",14591
+04013,85545,az,Arizona,04,38060,12,3047,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",18
+04015,85360,az,Arizona,04,29420,12,3015,803,9,us,"","","","","Mohave, AZ","",241
+04015,86021,az,Arizona,04,29420,423,46030,803,9,us,"","","","","Mohave, AZ","",6602
+04015,86022,az,Arizona,04,29420,423,46010,803,9,us,"","","","","Mohave, AZ","",904
+04015,86401,az,Arizona,04,29420,12,3014,803,9,us,"","","","","Mohave, AZ","",26354
+04015,86403,az,Arizona,04,29420,12,3015,803,9,us,"","","","","Mohave, AZ","",17146
+04015,86404,az,Arizona,04,29420,12,3015,803,9,us,"","","","","Mohave, AZ","",17624
+04015,86406,az,Arizona,04,29420,12,3015,803,9,us,"","","","","Mohave, AZ","",25783
+04015,86409,az,Arizona,04,29420,12,3014,803,9,us,"","","","","Mohave, AZ","",28722
+04015,86411,az,Arizona,04,29420,12,3014,803,9,us,"","","","","Mohave, AZ","",243
+04015,86413,az,Arizona,04,29420,12,3014,803,9,us,"","","","","Mohave, AZ","",13132
+04015,86426,az,Arizona,04,29420,279,3003,803,9,us,"","","","","Mohave, AZ","",15042
+04015,86429,az,Arizona,04,29420,279,3003,803,9,us,"","","","","Mohave, AZ","",7771
+04015,86431,az,Arizona,04,29420,12,3014,803,9,us,"","","","","Mohave, AZ","",437
+04015,86432,az,Arizona,04,29420,423,46030,803,9,us,"","","","","Mohave, AZ","",4267
+04015,86433,az,Arizona,04,29420,279,3003,803,9,us,"","","","","Mohave, AZ","",120
+04015,86434,az,Arizona,04,29420,12,3014,803,9,us,"","","","","Mohave, AZ","",1517
+04015,86436,az,Arizona,04,29420,279,5152,803,9,us,"","","","","Mohave, AZ","",2283
+04015,86437,az,Arizona,04,29420,12,3014,803,9,us,"","","","","Mohave, AZ","",82
+04015,86438,az,Arizona,04,29420,279,3003,803,9,us,"","","","","Mohave, AZ","",991
+04015,86440,az,Arizona,04,29420,279,3003,803,9,us,"","","","","Mohave, AZ","",7493
+04015,86441,az,Arizona,04,29420,12,3014,803,9,us,"","","","","Mohave, AZ","",2413
+04015,86442,az,Arizona,04,29420,279,3003,803,9,us,"","","","","Mohave, AZ","",36220
+04015,86443,az,Arizona,04,29420,12,3014,803,9,us,"","","","","Mohave, AZ","",82
+04015,86444,az,Arizona,04,29420,12,3014,803,9,us,"","","","","Mohave, AZ","",1399
+04015,86445,az,Arizona,04,29420,12,3014,803,9,us,"","","","","Mohave, AZ","",337
+04017,84536,az,Arizona,04,,423,46016,740,9,us,"","","","","Navajo, AZ","",292
+04017,85901,az,Arizona,04,,12,3026,740,9,us,"","","","","Navajo, AZ","",17370
+04017,85911,az,Arizona,04,,12,3026,740,9,us,"","","","","Navajo, AZ","",1878
+04017,85912,az,Arizona,04,,12,3026,740,9,us,"","","","","Navajo, AZ","",186
+04017,85923,az,Arizona,04,,12,3026,740,9,us,"","","","","Navajo, AZ","",648
+04017,85926,az,Arizona,04,,12,3026,740,9,us,"","","","","Navajo, AZ","",277
+04017,85928,az,Arizona,04,,12,3026,740,9,us,"","","","","Navajo, AZ","",1150
+04017,85929,az,Arizona,04,,12,3026,740,9,us,"","","","","Navajo, AZ","",8684
+04017,85930,az,Arizona,04,,12,3026,740,9,us,"","","","","Navajo, AZ","",580
+04017,85933,az,Arizona,04,,12,3026,740,9,us,"","","","","Navajo, AZ","",3165
+04017,85934,az,Arizona,04,,12,3026,740,9,us,"","","","","Navajo, AZ","",599
+04017,85935,az,Arizona,04,,12,3026,740,9,us,"","","","","Navajo, AZ","",4941
+04017,85937,az,Arizona,04,,12,3026,740,9,us,"","","","","Navajo, AZ","",7970
+04017,85939,az,Arizona,04,,12,3026,740,9,us,"","","","","Navajo, AZ","",4591
+04017,85941,az,Arizona,04,,12,3026,740,9,us,"","","","","Navajo, AZ","",8596
+04017,85942,az,Arizona,04,,12,3026,740,9,us,"","","","","Navajo, AZ","",83
+04017,86025,az,Arizona,04,,12,3035,740,9,us,"","","","","Navajo, AZ","",5923
+04017,86029,az,Arizona,04,,12,3035,740,9,us,"","","","","Navajo, AZ","",334
+04017,86030,az,Arizona,04,,12,3044,740,9,us,"","","","","Navajo, AZ","",1431
+04017,86031,az,Arizona,04,,12,3035,740,9,us,"","","","","Navajo, AZ","",1937
+04017,86032,az,Arizona,04,,12,3035,740,9,us,"","","","","Navajo, AZ","",1575
+04017,86033,az,Arizona,04,,12,3044,740,9,us,"","","","","Navajo, AZ","",7986
+04017,86034,az,Arizona,04,,12,3040,740,9,us,"","","","","Navajo, AZ","",1987
+04017,86039,az,Arizona,04,,12,3044,740,9,us,"","","","","Navajo, AZ","",1531
+04017,86042,az,Arizona,04,,12,3040,740,9,us,"","","","","Navajo, AZ","",1855
+04017,86043,az,Arizona,04,,12,3040,740,9,us,"","","","","Navajo, AZ","",1876
+04017,86044,az,Arizona,04,,12,3044,740,9,us,"","","","","Navajo, AZ","",553
+04017,86047,az,Arizona,04,,12,3035,740,9,us,"","","","","Navajo, AZ","",14709
+04017,86054,az,Arizona,04,,12,3044,740,9,us,"","","","","Navajo, AZ","",1905
+04017,86505,az,Arizona,04,,293,3010,740,9,us,"","","","","Navajo, AZ","",1258
+04017,86510,az,Arizona,04,,293,3038,740,9,us,"","","","","Navajo, AZ","",5574
+04017,86520,az,Arizona,04,,293,3038,740,9,us,"","","","","Navajo, AZ","",670
+04019,85321,az,Arizona,04,46060,12,3022,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",4638
+04019,85341,az,Arizona,04,46060,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",42
+04019,85601,az,Arizona,04,46060,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",756
+04019,85602,az,Arizona,04,46060,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",1008
+04019,85611,az,Arizona,04,46060,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",187
+04019,85614,az,Arizona,04,46060,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",23702
+04019,85619,az,Arizona,04,46060,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",54
+04019,85622,az,Arizona,04,46060,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",6847
+04019,85629,az,Arizona,04,46060,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",25513
+04019,85633,az,Arizona,04,46060,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",58
+04019,85634,az,Arizona,04,46060,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",6908
+04019,85637,az,Arizona,04,46060,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",232
+04019,85641,az,Arizona,04,46060,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",23549
+04019,85645,az,Arizona,04,46060,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",2110
+04019,85653,az,Arizona,04,46060,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",16319
+04019,85654,az,Arizona,04,46060,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",105
+04019,85658,az,Arizona,04,46060,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",7114
+04019,85701,az,Arizona,04,46060,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",5394
+04019,85704,az,Arizona,04,46060,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",33482
+04019,85705,az,Arizona,04,46060,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",62269
+04019,85706,az,Arizona,04,46060,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",59766
+04019,85707,az,Arizona,04,46060,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",712
+04019,85708,az,Arizona,04,46060,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",3226
+04019,85710,az,Arizona,04,46060,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",58933
+04019,85711,az,Arizona,04,46060,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",44656
+04019,85712,az,Arizona,04,46060,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",35362
+04019,85713,az,Arizona,04,46060,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",54291
+04019,85714,az,Arizona,04,46060,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",16248
+04019,85715,az,Arizona,04,46060,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",19163
+04019,85716,az,Arizona,04,46060,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",35565
+04019,85718,az,Arizona,04,46060,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",29626
+04019,85719,az,Arizona,04,46060,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",47620
+04019,85730,az,Arizona,04,46060,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",41486
+04019,85735,az,Arizona,04,46060,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",12179
+04019,85736,az,Arizona,04,46060,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",5386
+04019,85737,az,Arizona,04,46060,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",22438
+04019,85739,az,Arizona,04,46060,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",8299
+04019,85741,az,Arizona,04,46060,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",35722
+04019,85742,az,Arizona,04,46060,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",27293
+04019,85743,az,Arizona,04,46060,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",31550
+04019,85745,az,Arizona,04,46060,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",40061
+04019,85746,az,Arizona,04,46060,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",46611
+04019,85747,az,Arizona,04,46060,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",24961
+04019,85748,az,Arizona,04,46060,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",19580
+04019,85749,az,Arizona,04,46060,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",20603
+04019,85750,az,Arizona,04,46060,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",26155
+04019,85755,az,Arizona,04,46060,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",16354
+04019,85756,az,Arizona,04,46060,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",38650
+04019,85757,az,Arizona,04,46060,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",18390
+04021,85118,az,Arizona,04,38060,11,3016,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",15672
+04021,85119,az,Arizona,04,38060,11,3016,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",27156
+04021,85120,az,Arizona,04,38060,11,3016,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",30197
+04021,85121,az,Arizona,04,38060,11,3005,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",2787
+04021,85122,az,Arizona,04,38060,12,3004,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",65196
+04021,85123,az,Arizona,04,38060,12,3004,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",13664
+04021,85128,az,Arizona,04,38060,12,3004,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",18971
+04021,85131,az,Arizona,04,38060,12,3004,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",23058
+04021,85132,az,Arizona,04,38060,11,3009,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",42945
+04021,85137,az,Arizona,04,38060,15,3032,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",2981
+04021,85138,az,Arizona,04,38060,12,3004,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",43044
+04021,85139,az,Arizona,04,38060,12,3004,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",22851
+04021,85140,az,Arizona,04,38060,11,3016,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",46983
+04021,85141,az,Arizona,04,38060,11,3009,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",659
+04021,85142,az,Arizona,04,38060,11,3016,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",21105
+04021,85143,az,Arizona,04,38060,11,3016,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",44812
+04021,85145,az,Arizona,04,38060,12,3004,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",2695
+04021,85147,az,Arizona,04,38060,11,3005,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",5814
+04021,85172,az,Arizona,04,38060,12,3004,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",1751
+04021,85173,az,Arizona,04,38060,11,3016,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",3676
+04021,85192,az,Arizona,04,38060,15,3032,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",1825
+04021,85193,az,Arizona,04,38060,12,3004,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",6279
+04021,85194,az,Arizona,04,38060,12,3004,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",8602
+04021,85248,az,Arizona,04,38060,11,3005,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",934
+04021,85339,az,Arizona,04,38060,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",69
+04021,85539,az,Arizona,04,38060,12,3047,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",296
+04021,85618,az,Arizona,04,38060,15,3032,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",2208
+04021,85623,az,Arizona,04,38060,15,3032,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",5213
+04021,85631,az,Arizona,04,38060,15,3032,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",4646
+04021,85634,az,Arizona,04,38060,15,3032,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",139
+04021,85653,az,Arizona,04,38060,15,3032,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",10
+04021,85658,az,Arizona,04,38060,15,3032,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",1559
+04021,85739,az,Arizona,04,38060,15,3032,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",13031
+04023,85611,az,Arizona,04,,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",762
+04023,85621,az,Arizona,04,,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",22756
+04023,85624,az,Arizona,04,,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",1408
+04023,85637,az,Arizona,04,,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",1040
+04023,85640,az,Arizona,04,,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",435
+04023,85645,az,Arizona,04,,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",278
+04023,85646,az,Arizona,04,,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",1294
+04023,85648,az,Arizona,04,,15,3032,700,9,us,"","","","","Pima (Tucson), AZ - Cochise, AZ","",18834
+04025,85320,az,Arizona,04,39150,14,3033,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",18
+04025,85324,az,Arizona,04,39150,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",3285
+04025,85332,az,Arizona,04,39150,14,3033,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",2443
+04025,85342,az,Arizona,04,39150,14,3029,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",50
+04025,85362,az,Arizona,04,39150,14,3033,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",755
+04025,85390,az,Arizona,04,39150,14,3033,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",818
+04025,86301,az,Arizona,04,39150,12,3023,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",23479
+04025,86303,az,Arizona,04,39150,12,3023,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",19445
+04025,86305,az,Arizona,04,39150,12,3023,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",19757
+04025,86313,az,Arizona,04,39150,12,3023,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",293
+04025,86314,az,Arizona,04,39150,12,3023,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",39160
+04025,86315,az,Arizona,04,39150,12,3006,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",8235
+04025,86320,az,Arizona,04,39150,12,3008,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",1138
+04025,86321,az,Arizona,04,39150,12,3023,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",2526
+04025,86322,az,Arizona,04,39150,12,3006,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",13068
+04025,86323,az,Arizona,04,39150,12,3023,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",18011
+04025,86324,az,Arizona,04,39150,12,3006,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",4745
+04025,86325,az,Arizona,04,39150,12,3006,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",5865
+04025,86326,az,Arizona,04,39150,12,3006,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",26573
+04025,86327,az,Arizona,04,39150,12,3023,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",10083
+04025,86329,az,Arizona,04,39150,12,3023,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",1342
+04025,86331,az,Arizona,04,39150,12,3006,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",543
+04025,86332,az,Arizona,04,39150,14,3033,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",1863
+04025,86333,az,Arizona,04,39150,12,3023,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",6527
+04025,86334,az,Arizona,04,39150,12,3023,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",5675
+04025,86335,az,Arizona,04,39150,12,3006,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",5471
+04025,86336,az,Arizona,04,39150,12,3006,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",9300
+04025,86337,az,Arizona,04,39150,12,3008,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",1379
+04025,86338,az,Arizona,04,39150,12,3023,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",846
+04025,86343,az,Arizona,04,39150,12,3022,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",201
+04025,86351,az,Arizona,04,39150,12,3006,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",7227
+04025,86434,az,Arizona,04,39150,12,3014,699,9,us,"","","","","Maricopa (Phoenix), AZ - Pinal, AZ","",105
+04027,85333,az,Arizona,04,49740,12,3037,787,9,us,"","","","","Yuma, AZ - La Paz, AZ","",793
+04027,85336,az,Arizona,04,49740,12,3037,787,9,us,"","","","","Yuma, AZ - La Paz, AZ","",779
+04027,85347,az,Arizona,04,49740,12,3037,787,9,us,"","","","","Yuma, AZ - La Paz, AZ","",797
+04027,85349,az,Arizona,04,49740,12,3037,787,9,us,"","","","","Yuma, AZ - La Paz, AZ","",28394
+04027,85350,az,Arizona,04,49740,12,3037,787,9,us,"","","","","Yuma, AZ - La Paz, AZ","",23606
+04027,85352,az,Arizona,04,49740,12,3037,787,9,us,"","","","","Yuma, AZ - La Paz, AZ","",513
+04027,85356,az,Arizona,04,49740,12,3037,787,9,us,"","","","","Yuma, AZ - La Paz, AZ","",5051
+04027,85364,az,Arizona,04,49740,12,3037,787,9,us,"","","","","Yuma, AZ - La Paz, AZ","",83350
+04027,85365,az,Arizona,04,49740,12,3037,787,9,us,"","","","","Yuma, AZ - La Paz, AZ","",51808
+04027,85367,az,Arizona,04,49740,12,3037,787,9,us,"","","","","Yuma, AZ - La Paz, AZ","",22733

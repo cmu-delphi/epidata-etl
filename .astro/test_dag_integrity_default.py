@@ -6,7 +6,7 @@ import os
 import pytest
 
 from airflow.models import DagBag, Connection
-from airflow.hooks.base import BaseHook
+from airflow.sdk.bases.hook import BaseHook
 from airflow.utils.db import initdb
 
 # init airflow database
@@ -28,23 +28,23 @@ BaseHook.get_connection = basehook_get_connection_monkeypatch
 
 # =========== MONKEYPATCH OS.GETENV() ===========
 def os_getenv_monkeypatch(key: str, *args, **kwargs):
-    default = None
+    # This object helps distinguish between no default passed and default passed as None
+    none_sentinel = object()
+    default = none_sentinel
     if args:
         default = args[0]  # os.getenv should get at most 1 arg after the key
     if kwargs:
         default = kwargs.get(
             "default", None
         )  # and sometimes kwarg if people are using the sig
-
     env_value = os.environ.get(key, None)
-
     if env_value:
         return env_value  # if the env_value is set, return it
     if (
-        key == "JENKINS_HOME" and default is None
+        key == "JENKINS_HOME" and default is none_sentinel
     ):  # fix https://github.com/astronomer/astro-cli/issues/601
         return None
-    if default:
+    if default is not none_sentinel:
         return default  # otherwise return whatever default has been passed
     return f"MOCKED_{key.upper()}_VALUE"  # if absolutely nothing has been passed - return the mocked value
 
@@ -110,7 +110,7 @@ def test_file_imports(rel_path, rv):
     """Test for import errors on a file"""
     if os.path.exists(".astro/dag_integrity_exceptions.txt"):
         with open(".astro/dag_integrity_exceptions.txt", "r") as f:
-            exceptions = f.readlines()
+            exceptions = [x.strip() for x in f.readlines()]
     print(f"Exceptions: {exceptions}")
     if (rv != "No import errors") and rel_path not in exceptions:
         # If rv is not "No import errors," consider it a failed test

@@ -1,0 +1,173 @@
+"""NWSS wastewater pipeline."""
+
+import os
+from datetime import datetime
+from itertools import product
+from pathlib import Path
+
+from airflow.exceptions import AirflowFailException
+from airflow.sdk import Asset, dag, task, task_group
+
+import dags.common.utils.constants as GLOBAL_CONST
+import dags.delphi_nwss.utils.constants as CONST
+from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
+from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
+from dags.common.operators.sql_double_template import SQLExecuteQueryDoubleOperator
+from dags.common.utils.helper_functions import get_asset
+from dags.common.task_groups.versioning import make_versioning_tasks
+
+# Required constants, commonly used in most dags
+RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT", "local")
+
+
+@dag(
+    dag_id=CONST.PIPELINE_ID,
+    schedule=Asset(CONST.ASSET_NAME),
+    start_date=datetime(2026, 2, 1),
+    render_template_as_native_obj=True,
+    catchup=False,
+    tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, "nwss", GLOBAL_CONST.TAG_ASSET_CONSUMER],
+    template_searchpath=[
+        f"{GLOBAL_CONST.BASE_SQL_PATH}/nwss_wastewater",
+        f"{GLOBAL_CONST.BASE_SQL_PATH}/common",
+        f"{GLOBAL_CONST.BASE_SQL_PATH}/common/versioning",
+        f"{GLOBAL_CONST.BASE_SQL_PATH}/common/geomap",
+    ],
+    params={**GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS},
+    max_active_runs=1000,
+)
+def nwss():
+    nwss_asset = Asset(CONST.ASSET_NAME)
+
+    @task(inlets=[nwss_asset])
+    def get_s3_filename(triggering_asset_events):
+        """Get the filename from the asset"""
+        return get_asset(triggering_asset_events, nwss_asset, "filename")
+
+    # TODO may want a task checking if this file has already been inserted
+    @task(inlets=[nwss_asset])
+    def get_source_date(triggering_asset_events):
+        """Get the logical date, either from local context, or from the asset."""
+        return get_asset(triggering_asset_events, nwss_asset, "source_date")
+
+    @task(inlets=[nwss_asset])
+    def get_delphi_ts(triggering_asset_events):
+        """Get the current date, either from local context, or from the asset."""
+        return get_asset(triggering_asset_events, nwss_asset, "delphi_ts")
+
+    @task(inlets=[nwss_asset])
+    def get_source_type(triggering_asset_events):
+        """Get the data source to use as a prefix"""
+        table_prefix = get_asset(triggering_asset_events, nwss_asset, "metadata")
+        if table_prefix not in CONST.DATASET_MAPPING.keys():
+            raise AirflowFailException(f"{table_prefix} isn't one of the allowed prefixes: {CONST.SOCRATA_PREFIX}")
+        return table_prefix
+
+    s3_filename = get_s3_filename()
+    delphi_ts = get_delphi_ts()
+    source_date_str = get_source_date()
+    source_type = get_source_type()
+    pull_table_name = f"{str(source_type)}_{source_date_str}"
+    norm_table_name = f"{str(source_type)}_norm_{source_date_str}"
+    long_table_name = f"{str(source_type)}_long_{source_date_str}"
+
+    create_long_table = SQLExecuteQueryDoubleOperator(
+        task_id="create_long_table",
+        conn_id=GLOBAL_CONST.PG_CONN_ID,
+        sql="create_and_overwrite_tables.sql",
+        params={
+            "source": CONST.PIPELINE_ID,
+            "table_name": long_table_name,
+            "columns": CONST.LONG_TABLE_COLUMNS,
+            "runtime_environment": RUNTIME_ENVIRONMENT,
+            "primary_keys": CONST.LONG_TABLE_PK,
+        },
+    )
+
+    pull_nwss_from_s3 = S3ToPostgresOperator(
+        task_id=f"pull_{CONST.PIPELINE_ID}_from_s3",
+        s3_bucket=GLOBAL_CONST.AWS_S3_BUCKET,
+        s3_key=s3_filename,
+        postgres_table_name=".".join([CONST.PIPELINE_ID, pull_table_name]),
+        schema_types=None,
+        mode="drop-create",
+        postgres_conn_id=GLOBAL_CONST.PG_CONN_ID,
+        aws_conn_id=GLOBAL_CONST.AWS_CONN_ID,
+        trigger_rule="none_failed_min_one_success",
+    )
+
+    normalize_table = SQLExecuteQueryDoubleOperator(
+        task_id="normalize_nwss_table",
+        conn_id=GLOBAL_CONST.PG_CONN_ID,
+        sql="normalize_wastewater_table.sql",
+        params={
+            "source": CONST.PIPELINE_ID,
+            "to_table_name": norm_table_name,
+            "from_table_name": pull_table_name,
+            "columns": CONST.ALL_NWSS_COLUMNS,
+            "signal_columns": CONST.SIGNAL_COLUMNS,
+            "runtime_environment": RUNTIME_ENVIRONMENT,
+        },
+    )
+
+    @task_group()
+    def process_signal_tasks(source_type, from_table_name, source_date_str):
+        pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+
+        @task(pool="postgres_pool")
+        def parse_signal_data(source_type, from_table_name, geo_signal_combo, **context):
+            geo, signal = geo_signal_combo
+            # sql = (
+            #         "select distinct "
+            #         + ", ".join(CONST.SIGNAL_META_COLUMNS)
+            #         + f" from {CONST.PIPELINE_ID}.{from_table_name}"
+            # )
+            # results = pg_hook.get_records(sql=sql)
+
+            # for metadata_values in results:
+            pg_hook.run_template(
+                sql=Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/nwss_wastewater/parse_signal_data.sql"),
+                params={
+                    "pipeline_id": CONST.PIPELINE_ID,
+                    "to_table_name": long_table_name,
+                    "from_table_name": from_table_name,
+                    "columns": CONST.LONG_TABLE_COLUMNS,
+                    "date_column_name": CONST.DATE_COLUMN_NAME,
+                    "geo_type": geo,
+                    "geo_col": CONST.GEOS[geo],
+                    "time_col": CONST.DATE_COLUMN_NAME,
+                    "signal": f"{signal}",
+                    "source_type": f"{source_type}",
+                    "source_date_str": source_date_str,
+                    "unique_cols": CONST.LONG_TABLE_PK,
+                },
+                context=context,
+            )
+
+        insert_long_table = parse_signal_data.partial(
+            source_type=source_type, source_date_str=source_date_str, from_table_name=from_table_name
+        ).expand(geo_signal_combo=list(product(CONST.GEOS.keys(), CONST.SIGNAL_COLUMNS)))
+
+    process_tasks = process_signal_tasks(
+        source_type=source_type,
+        from_table_name=norm_table_name,
+        source_date_str=source_date_str,
+    )
+
+    versioning_tasks = make_versioning_tasks(
+        GLOBAL_CONST.PG_CONN_ID,
+        CONST.PIPELINE_ID,
+        column_types=CONST.LONG_TABLE_COLUMNS,
+        primary_keys=CONST.VERSIONING_PK,
+        source_table_name=f"{long_table_name}",
+        report_ts_nominal=source_date_str,
+        raw_file_name=f"{s3_filename}",
+        value_columns=CONST.VERSIONING_VALUE_COLUMNS,
+    )
+
+    ([source_date_str, source_type] >> create_long_table)
+    ([source_date_str, source_type] >> pull_nwss_from_s3 >> normalize_table)
+    ([normalize_table, create_long_table] >> process_tasks >> versioning_tasks["after"])
+
+
+nwss()

@@ -1,0 +1,457 @@
+{
+    "id": "g653-rqe2",
+    "name": "NWSS Public SARS-CoV-2 Concentration in Wastewater Data",
+    "assetType": "dataset",
+    "attribution": "National Wastewater Surveillance System",
+    "attributionLink": "https://www.cdc.gov/healthywater/surveillance/wastewater-surveillance/wastewater-surveillance.html",
+    "averageRating": 0,
+    "category": "Public Health Surveillance",
+    "createdAt": 1648668050,
+    "description": "This dataset provides a complete time history of SARS-CoV-2 concentrations in wastewater for each sampling location.",
+    "diciBackend": false,
+    "displayType": "table",
+    "downloadCount": 34062,
+    "hideFromCatalog": false,
+    "hideFromDataJson": false,
+    "locked": false,
+    "newBackend": true,
+    "numberOfComments": 0,
+    "oid": 40640460,
+    "provenance": "official",
+    "publicationAppendEnabled": false,
+    "publicationDate": 1719345088,
+    "publicationGroup": 18639785,
+    "publicationStage": "published",
+    "tableId": 19558181,
+    "totalTimesRated": 0,
+    "viewCount": 51153,
+    "viewLastModified": 1750468256,
+    "viewType": "tabular",
+    "approvals": [
+        {
+            "reviewedAt": 1649423461,
+            "reviewedAutomatically": true,
+            "state": "approved",
+            "submissionId": 6364301,
+            "submissionObject": "public_audience_request",
+            "submissionOutcome": "change_audience",
+            "submittedAt": 1649423461,
+            "targetAudience": "public",
+            "workflowId": 2100,
+            "submissionDetails": {
+                "permissionType": "READ"
+            },
+            "submissionOutcomeApplication": {
+                "endedAt": 1649423462,
+                "failureCount": 0,
+                "startedAt": 1649423461,
+                "status": "success"
+            },
+            "submitter": {
+                "id": "nygt-u2xq",
+                "displayName": "qih1@cdc.gov"
+            }
+        }
+    ],
+    "clientContext": {
+        "clientContextVariables": [],
+        "inheritedVariables": {}
+    },
+    "columns": [
+        {
+            "id": 594229269,
+            "name": "key_plot_id",
+            "dataTypeName": "text",
+            "description": "A unique identifier for the geographic area served by this sampling site, called a sewershed. This is an underscore-separated concatenation of the fields 'wwtp_jurisdiction', 'wwtp_id', 'sample_location', 'sample_location_specify' (only included when 'sample_location' is \"before treatment plant\", indicating an upstream sampling location), and 'sample_matrix'.",
+            "fieldName": "key_plot_id",
+            "position": 1,
+            "renderTypeName": "text",
+            "tableColumnId": 141716061,
+            "cachedContents": {
+                "non_null": "219866",
+                "largest": "WWS_wv_2604_Treatment plant_primary sludge",
+                "null": "0",
+                "top": [
+                    {
+                        "item": "NWSS_nv_554_Treatment plant_90_raw wastewater",
+                        "count": "1307"
+                    },
+                    {
+                        "item": "NWSS_wv_2558_Treatment plant_raw wastewater",
+                        "count": "1249"
+                    },
+                    {
+                        "item": "NWSS_wi_231_Treatment plant_raw wastewater",
+                        "count": "1029"
+                    },
+                    {
+                        "item": "NWSS_wv_2562_Treatment plant_raw wastewater",
+                        "count": "812"
+                    },
+                    {
+                        "item": "WWS_fl_1702_Treatment plant_post grit removal",
+                        "count": "683"
+                    },
+                    {
+                        "item": "NWSS_or_934_Treatment plant_raw wastewater",
+                        "count": "678"
+                    },
+                    {
+                        "item": "NWSS_wv_2553_Treatment plant_raw wastewater",
+                        "count": "676"
+                    },
+                    {
+                        "item": "NWSS_wv_1861_Treatment plant_raw wastewater",
+                        "count": "589"
+                    },
+                    {
+                        "item": "WWS_ca_352_Treatment plant_raw wastewater",
+                        "count": "538"
+                    },
+                    {
+                        "item": "WWS_ca_305_Treatment plant_primary sludge",
+                        "count": "537"
+                    },
+                    {
+                        "item": "WWS_ca_2892_Treatment plant_primary sludge",
+                        "count": "537"
+                    },
+                    {
+                        "item": "WWS_ca_353_Treatment plant_primary sludge",
+                        "count": "536"
+                    },
+                    {
+                        "item": "NWSS_wv_2560_Treatment plant_raw wastewater",
+                        "count": "536"
+                    },
+                    {
+                        "item": "WWS_ca_1946_Treatment plant_primary sludge",
+                        "count": "524"
+                    },
+                    {
+                        "item": "WWS_ca_363_Treatment plant_primary sludge",
+                        "count": "521"
+                    },
+                    {
+                        "item": "WWS_ca_362_Treatment plant_primary sludge",
+                        "count": "514"
+                    },
+                    {
+                        "item": "WWS_tx_1673_Treatment plant_primary sludge",
+                        "count": "495"
+                    },
+                    {
+                        "item": "NWSS_il_638_Treatment plant_raw wastewater",
+                        "count": "494"
+                    },
+                    {
+                        "item": "NWSS_wv_91_Treatment plant_raw wastewater",
+                        "count": "493"
+                    },
+                    {
+                        "item": "NWSS_il_639_Treatment plant_raw wastewater",
+                        "count": "493"
+                    }
+                ],
+                "smallest": "CDC_VERILY_ak_2633_Treatment plant_post grit removal",
+                "count": "219866",
+                "cardinality": "1286"
+            },
+            "format": {}
+        },
+        {
+            "id": 594229270,
+            "name": "date",
+            "dataTypeName": "text",
+            "description": "The date the wastewater sample was collected. Rows where pcr_conc_lin is absent are removed.",
+            "fieldName": "date",
+            "position": 2,
+            "renderTypeName": "text",
+            "tableColumnId": 141716060,
+            "cachedContents": {
+                "non_null": "219866",
+                "largest": "2025-06-16",
+                "null": "0",
+                "top": [
+                    {
+                        "item": "2025-04-14",
+                        "count": "556"
+                    },
+                    {
+                        "item": "2025-03-10",
+                        "count": "551"
+                    },
+                    {
+                        "item": "2025-05-27",
+                        "count": "551"
+                    },
+                    {
+                        "item": "2025-04-28",
+                        "count": "549"
+                    },
+                    {
+                        "item": "2025-04-07",
+                        "count": "548"
+                    },
+                    {
+                        "item": "2025-04-21",
+                        "count": "548"
+                    },
+                    {
+                        "item": "2025-02-18",
+                        "count": "548"
+                    },
+                    {
+                        "item": "2025-03-31",
+                        "count": "543"
+                    },
+                    {
+                        "item": "2025-03-17",
+                        "count": "536"
+                    },
+                    {
+                        "item": "2025-03-24",
+                        "count": "535"
+                    },
+                    {
+                        "item": "2025-05-12",
+                        "count": "535"
+                    },
+                    {
+                        "item": "2025-05-05",
+                        "count": "524"
+                    },
+                    {
+                        "item": "2025-03-18",
+                        "count": "523"
+                    },
+                    {
+                        "item": "2025-04-29",
+                        "count": "521"
+                    },
+                    {
+                        "item": "2025-04-15",
+                        "count": "517"
+                    },
+                    {
+                        "item": "2024-11-25",
+                        "count": "516"
+                    },
+                    {
+                        "item": "2025-01-28",
+                        "count": "514"
+                    },
+                    {
+                        "item": "2025-03-03",
+                        "count": "514"
+                    },
+                    {
+                        "item": "2025-01-21",
+                        "count": "513"
+                    },
+                    {
+                        "item": "2025-02-24",
+                        "count": "512"
+                    }
+                ],
+                "smallest": "2020-07-05",
+                "count": "219866",
+                "cardinality": "1712"
+            },
+            "format": {}
+        },
+        {
+            "id": 594229273,
+            "name": "pcr_conc_lin",
+            "dataTypeName": "number",
+            "description": "The SARS-CoV-2 virus concentration after flow-population or human fecal microbial normalized. The normalization method used for each site is described in the normalization field.",
+            "fieldName": "pcr_conc_lin",
+            "position": 3,
+            "renderTypeName": "number",
+            "tableColumnId": 153203335,
+            "cachedContents": {
+                "non_null": "219866",
+                "largest": "208302799803.3708",
+                "null": "0",
+                "top": [
+                    {
+                        "item": "1793.9194361747373",
+                        "count": "94"
+                    },
+                    {
+                        "item": "611.4359554191566",
+                        "count": "67"
+                    },
+                    {
+                        "item": "2291.2583625358384",
+                        "count": "63"
+                    },
+                    {
+                        "item": "849.0279169649243",
+                        "count": "48"
+                    },
+                    {
+                        "item": "615127.4999999988",
+                        "count": "47"
+                    },
+                    {
+                        "item": "1961143.2607729882",
+                        "count": "44"
+                    },
+                    {
+                        "item": "6867556.800000019",
+                        "count": "43"
+                    },
+                    {
+                        "item": "1013946.4285714262",
+                        "count": "38"
+                    },
+                    {
+                        "item": "165611.24999999962",
+                        "count": "37"
+                    },
+                    {
+                        "item": "2135932.0851063794",
+                        "count": "36"
+                    },
+                    {
+                        "item": "212928.74999999962",
+                        "count": "35"
+                    },
+                    {
+                        "item": "511028.9999999995",
+                        "count": "33"
+                    },
+                    {
+                        "item": "200248.7152789437",
+                        "count": "32"
+                    },
+                    {
+                        "item": "189269.9999999996",
+                        "count": "32"
+                    },
+                    {
+                        "item": "365.92200000000025",
+                        "count": "32"
+                    },
+                    {
+                        "item": "179806.49999999953",
+                        "count": "31"
+                    },
+                    {
+                        "item": "425857.4999999993",
+                        "count": "29"
+                    },
+                    {
+                        "item": "2874273.9454094293",
+                        "count": "28"
+                    },
+                    {
+                        "item": "492962.31818181754",
+                        "count": "27"
+                    },
+                    {
+                        "item": "444035.19061583607",
+                        "count": "25"
+                    }
+                ],
+                "smallest": "8.478628406712454E-10",
+                "count": "219866",
+                "cardinality": "216308"
+            },
+            "format": {}
+        },
+        {
+            "id": 594229272,
+            "name": "normalization",
+            "dataTypeName": "text",
+            "description": "The normalization method of the SARS-CoV-2 virus concentration in wastewater. There are two normalizations used: flow-population normalization (indicated as \"flow-population\") and human fecal microbial normalization (indicated as \"microbial\"). The flow-population normalization method is calculated by multiplying the SARS-CoV-2 concentration by flow rate then dividing by population served.  The human fecal microbial normalization is calculated by dividing SARS-CoV-2 virus concentration by the human fecal microbial marker concentration. Flow-population normalization is reported if available, and otherwise human fecal microbial normalization is reported.",
+            "fieldName": "normalization",
+            "position": 4,
+            "renderTypeName": "text",
+            "tableColumnId": 141716058,
+            "cachedContents": {
+                "non_null": "219866",
+                "largest": "microbial",
+                "null": "0",
+                "top": [
+                    {
+                        "item": "flow-population",
+                        "count": "166732"
+                    },
+                    {
+                        "item": "microbial",
+                        "count": "53134"
+                    }
+                ],
+                "smallest": "flow-population",
+                "count": "219866",
+                "cardinality": "2"
+            },
+            "format": {}
+        }
+    ],
+    "grants": [
+        {
+            "inherited": false,
+            "type": "viewer",
+            "flags": [
+                "public"
+            ]
+        }
+    ],
+    "metadata": {
+        "custom_fields": {
+            "Data Quality": {
+                "Footnotes": "Wastewater concentrations at different sampling locations might be collected at different frequencies and obtained using different laboratory methods. It is not advised that wastewater concentrations be compared across sampling locations.",
+                "Geographic Unit of Analysis": "Sampling location"
+            },
+            "Common Core": {
+                "Contact Email": "nwss@cdc.gov",
+                "Language": "English",
+                "Contact Name": "National Wastewater Surveillance System",
+                "Update Frequency": "Weekly",
+                "Program Code": "009:028",
+                "Bureau Code": "009:20",
+                "Public Access Level": "public"
+            }
+        },
+        "rowLabel": "Sampling location date",
+        "availableDisplayTypes": [
+            "table",
+            "fatrow",
+            "page"
+        ]
+    },
+    "owner": {
+        "id": "bm29-ntsi",
+        "displayName": "John Person",
+        "screenName": "John Person",
+        "type": "interactive",
+        "flags": [
+            "acceptedEula"
+        ]
+    },
+    "query": {},
+    "rights": [
+        "read"
+    ],
+    "tableAuthor": {
+        "id": "bm29-ntsi",
+        "displayName": "John Person",
+        "screenName": "John Person",
+        "type": "interactive",
+        "flags": [
+            "acceptedEula"
+        ]
+    },
+    "tags": [
+        "wastewater"
+    ],
+    "flags": [
+        "default",
+        "ownerMayBeContacted",
+        "restorable",
+        "restorePossibleForType"
+    ]
+}

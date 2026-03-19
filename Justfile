@@ -1,55 +1,24 @@
 #
-# Task commands for controlling Airflow/Astronomer and supporting infrastructure.
+# Task commands for controlling Astronomer and supporting infrastructure.
 #
 
 #
 # vars
 #
-# Airflow's docker-compose file.
-dcf := "docker-compose.airflow-dev.yaml"
 # Astronomer's .env file. You can modify this to suit your needs, though default
 # of .dev.env is suggested in most cases.
 env_dir := ".env"
 env_file := ".dev.env"
 
 #
-# Airflow controls
-#
-# Start up Airflow stack with local registry running.
-start-airflow-all: start-registry touch-env
-    docker compose -f {{dcf}} up airflow-init && \
-    docker compose -f {{dcf}} pull && \
-    docker compose -f {{dcf}} build --no-cache && \
-    docker compose -f {{dcf}} up --remove-orphans -d
-
-# Start up Airflow stack with local registry running and console logging.
-start-airflow-all-debug: start-registry touch-env
-    docker compose -f {{dcf}} up airflow-init && \
-    docker compose -f {{dcf}} pull && \
-    docker compose -f {{dcf}} build --no-cache && \
-    docker compose -f {{dcf}} up --remove-orphans
-
-# Stop Airflow stack, keep the local registry.
-stop-airflow:
-    docker compose -f {{dcf}} stop
-
-# Stop Airflow stack, remove the local registry.
-stop-airflow-all: stop-registry
-    docker compose -f {{dcf}} stop
-
-# Remove Airflow stack, remove the local registry.
-kill-airflow-all: kill-registry
-    docker compose -f {{dcf}} down
-
-# Rebuild Airflow stack
-respawn-airflow-all: kill-airflow-all start-airflow-all
-
-# 
 # Astronomer controls
 #
 # Start up Astronomer stack with local registry running.
+
+
 start-astro-all: start-registry touch-env
     astro dev start --env {{env_dir}}/{{env_file}}
+    just load-minio-test-data
 
 # Start up Astronomer stack with local registry running and console logging.
 start-astro-all-debug: start-registry touch-env
@@ -68,20 +37,21 @@ kill-astro-all: kill-registry
     astro dev kill
 
 # Rebuild Astronomer stack
-respawn-astro-all: kill-astro-all start-astro-all
-
-#
-# Switch between Airflow and Astronomer
-#
-# Switch to Airflow from Astronomer
-switch-to-airflow: kill-astro-all
-    docker volume prune -f
-    just start-airflow-all
-
-# Switch to Astronomer from Airflow
-switch-to-astro: kill-airflow-all
+respawn-astro-all: kill-astro-all
     docker volume prune -f
     just start-astro-all
+
+# Resource limited version
+start-astro-all-limits: start-registry touch-env
+    mv docker-compose.override.yml docker-compose.override.orig.yml
+    mv docker-compose.override-compose-limits.yml docker-compose.override.yml
+    -astro dev start --env {{env_dir}}/{{env_file}}
+    mv docker-compose.override.yml docker-compose.override-compose-limits.yml
+    mv docker-compose.override.orig.yml docker-compose.override.yml
+
+respawn-astro-all-limits: kill-astro-all
+    docker volume prune -f
+    just start-astro-all-limits
 
 #
 # Registry
@@ -91,8 +61,10 @@ start-registry:
     #!/usr/bin/env bash
     if docker ps | grep -i registry; then
         echo "Registry is already running."
+    elif docker ps -a | grep -i registry; then
+        docker start registry
     else
-      docker run -d -p 127.0.0.1:5002:5000 --name registry registry:2
+        docker run -d -p 127.0.0.1:5002:5000 --name registry registry:2
     fi
 
 # Stop the local registry. Gets rid of built and tagged images as well, so be careful!
@@ -104,16 +76,166 @@ kill-registry:
     docker rm -f registry
 
 #
-# env
+# Minio
 #
-# Create .env/.dev.env unless it already exists.
-# We need this as a minimum to start up Airflow or Astronomer.
+# Places test data in the Minio bucket. Auto runs on Astro start.
+load-minio-test-data:
+    #!/usr/bin/env bash
+    # Make sure AWS_ENDPOINT_URL is set to Minio in .env/.dev.env before running this.
+    if [ -z "$AWS_ENDPOINT_URL" ]; then
+        echo "AWS_ENDPOINT_URL is not set. Please set it to Minio's endpoint URL before running this."
+        exit 1
+    fi
+
+    # Quartz-specific
+    current_timestamp=$(date +"%Y_%m_%d_%H_%M")
+    aws s3 cp tests/data/sample/quartz/fakequartzdata.csv "s3://localdev/quartz-sars/${current_timestamp}/"
+    aws s3 cp tests/data/sample/quartz/fakequartzdata.csv "s3://localdev/quartz-flu/${current_timestamp}/"
+
+    # Copy all .csv.gz and .parquet files from tests/data/full/**/**, preserving directory structure
+    # e.g. tests/data/full/nssp/20241108/pull_data_20241108T090000.csv.gz -> s3://localdev/nssp/20241108/pull_data_20241108T090000.csv.gz
+    # e.g. tests/data/full/geomap/geomapper_crosswalk_20190101.parquet -> s3://localdev/geomap/geomapper_crosswalk_20190101.parquet
+    find tests/data/full -type f \( -name "*.csv.gz" -o -name "*.parquet" \) | while read -r file; do
+        # Extract the relative path after tests/data/full/
+        relative_path="${file#tests/data/full/}"
+
+        # Copy to S3 preserving the directory structure
+        aws s3 cp "$file" "s3://localdev/$relative_path"
+    done
+
+# Clear existing bucket. Not always needed, but sometimes handy.
+clear-minio-test-data:
+    #!/usr/bin/env bash
+    aws s3 rm "s3://localdev" --recursive
+
+# Use use this to reload the bucket without restarting the stack.
+reload-minio-test-data:
+    #!/usr/bin/env bash
+    just clear-minio-test-data
+    just load-minio-test-data
+
+#
+# Troubleshooting
+#
+# There's a bug in WSL that has something to do with the permissions of the temp
+# directories Just uses to run its commands. This is a workaround:
+# https://github.com/casey/just/issues/2702
+wsl-fix:
+    sudo mount -o remount,exec "/run/user/$(id -u)"
+
+#
+# Testing
+#
+# Run tests with host machine's pytest.
+pytest:
+    pytest tests --cov=dags --cov-config=pyproject.toml --cov-report=term-missing
+
+# Run pytest with Astronomer.
+astro-pytest:
+    astro dev pytest --env .env/.dev.env
+
+# Run development CI/CD tests
+local-development-cicd:
+    #!/usr/bin/env bash
+    if [ ! command -v uv ]; then
+        uv run tools/deploy_development.py local-run --verbose --all
+    else
+        python tools/deploy_development.py local-run --verbose --all
+    fi
+
+#
+# Environment variables
+#
+# Setup .env/.dev.env with decent development defaults, if it doesn't already exist.
 touch-env:
     #!/usr/bin/env bash
-    if [ ! -f .env/.dev.env ]; then
+    if [ ! -f {{env_dir}}/{{env_file}} ]; then
         mkdir {{env_dir}}
         touch {{env_dir}}/{{env_file}}
+        echo "AWS_ENDPOINT_URL=http://airflow-demo-minio-1:9000" >> {{env_dir}}/{{env_file}}
+        echo "AWS_ACCESS_KEY_ID=localdev" >> {{env_dir}}/{{env_file}}
+        echo "AWS_SECRET_ACCESS_KEY=localdev4321!" >> {{env_dir}}/{{env_file}}
+        echo "AWS_S3_BUCKET=localdev" >> {{env_dir}}/{{env_file}}
+        echo "QUARTZ_STASH_S3_BUCKET=localdev" >> {{env_dir}}/{{env_file}}
+        echo "RUNTIME_ENVIRONMENT=local" >> {{env_dir}}/{{env_file}}
         echo "{{env_dir}}/{{env_file}} created."
     else
         echo "{{env_dir}}/{{env_file}} already exists."
     fi
+
+# Reload airflow_settings.yaml while Airflow is running.
+reload-settings-yaml:
+    astro dev object import
+
+# Queue up many DAG runs using Astro CLI and a file containing a list of dates.
+#
+# Usage example: `just make-dag-runs nssp tests/data/full/nssp/pull_data_*.csv.gz`
+# For instance: from a list of all the dates in tests/data/full/nssp/pull_data_YYYYMMDD.csv.gz format.
+# ls -d tests/data/full/nssp/pull_data_*.csv.gz | grep -oE '[0-9]{8}' > dates.txt
+make-dag-runs dag_id dates_file:
+    #!/usr/bin/env bash
+    if [ -z {{dag_id}} ]; then
+        echo "Error: dag_id is not provided."
+        exit 1
+    fi
+
+    if [ -z {{dates_file}} ]; then
+        echo "Error: dates_file is not provided."
+        exit 1
+    fi
+
+    # This didn't work for some reason, but on the plus side, "is_patch" is only
+    # metadata.
+    # if [ {{{{is_patch}} -eq 1 ]; then
+    #     CONF="--conf '{\"is_patch\": true}'"
+    # else
+    #     CONF=""
+    # fi
+
+    # Note that if a run was already triggered for a given date, it will be
+    # skipped if triggered again. To get around this in a very overkill way, use
+    # the following command to delete all runs for a given DAG. There might be a
+    # better way to do this, but it gets the job done in dev.
+    # astro dev run dags delete -y {{dag_id}}
+
+    # Using `airflow dags trigger` instead of `airflow backfill create` because
+    # the latter won't allow you to queue more than one run at a time. These
+    # runs are classified as manual triggers in the UI, rather than backfill
+    # triggers, but our pipelines are fine with that, since patching mode is
+    # determined by file date rather than run type.
+    grep -v '^ *#' {{dates_file}} | while read -r date; do
+        astro dev run dags trigger --logical-date "$date" $CONF {{dag_id}}
+    done
+
+    # Saving the backfill approach for posterity.
+    # for date in $(cat dates.txt); do
+    #     start_date=$date
+    #     end_date=$(date -d "$date +1 day" +%Y%m%d)
+    #     astro dev run backfill create --dag-id nssp --from-date $start_date --to-date $end_date --max-active-runs 1 # --dry-run
+    # done
+
+# This one takes an NSSP csv file and tweaks the percent_visits_influenza column to 0.5.
+tweak-pull-file-versioning:
+    #!/usr/bin/env bash
+    cat tests/data/full/nssp/pull_data_20250606.csv.gz | \
+        uv run python -c "import sys, polars as pl; df = pl.read_csv(sys.stdin.buffer).with_columns(percent_visits_influenza = pl.lit(0.25)).write_csv(sys.stdout.buffer)" | \
+        gzip | \
+        aws s3 cp - s3://localdev/nssp/20250606/pull_data_20250606T150000.csv.gz
+
+# Generates versioning test scenarios, runs them with pytest, and visualizes the results.
+test-versioning-scenarios:
+    #!/usr/bin/env bash
+    # Generate all scenarios.
+    uv run tools/generate_test_cases.py generate -s all
+    # Visualize each scenario.
+    for scenario_name in tests/data/full/versioning/*; do
+        echo "Visualizing scenario: $scenario_name"
+        scenario_path="tests/data/full/versioning/$scenario_name"
+        uv run tools/visualize_versioning.py "$scenario_path" "$scenario_path/expected_timeline.csv" "$scenario_path/visualization.html"
+    done
+    # Run pytest with coverage.
+    uv run pytest tests/common/test_versioning_scenarios.py --cov=dags --cov-config=pyproject.toml --cov-report=term-missing -v
+
+load-nssp-full-minio:
+    #!/usr/bin/env bash
+    aws s3 cp "tools/nssp_raw_data/nssp_joined/" "s3://localdev/nssp" --recursive

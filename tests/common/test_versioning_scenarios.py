@@ -1,0 +1,315 @@
+"""Parametrized tests for the versioning system using generated test scenarios.
+
+This test module discovers all test scenarios in tests/data/full/versioning/ and
+runs them through the versioning system, comparing the actual results against
+the expected timeline defined in each scenario's expected_timeline.csv file.
+
+Each test scenario is a directory containing:
+- IPTest_*.csv files: Input data files with naming pattern IPTest_{report_ts_nominal}v{report_ts_actual}.csv
+- metadata.txt: Description of the scenario and generated files
+- expected_timeline.csv: Expected version ranges after all insertions
+
+Tests can be generated with the `tools/generate_test_cases.py` tool.
+
+The test will:
+1. Initialize the versioning schema
+2. Run all insertions in the order specified by the CSV filenames
+3. Compare the resulting version ranges against the expected timeline (the
+   report_ts_nominal_start, report_ts_nominal_end, key, value, and
+   report_ts_actual are all checked for equality; case_type is ignored).
+4. Optionally visualize the results using the visualization tool
+"""
+
+import math
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+from typing import cast
+
+import polars as pl
+import pytest
+
+from ..conftest import CONSTS, get_table_data, load_csv_to_postgres, run_sql_file
+from dags.common.task_groups.versioning import versioned_table_insert_sql
+
+SQL_DIR = CONSTS.SQL_ROOT / "common" / "versioning"
+TEST_SCENARIOS_DIR = CONSTS.DATA_PATH_FULL / "versioning"
+
+
+@dataclass
+class FileInfo:
+    path: Path
+    filename: str
+    report_ts_nominal: str
+    report_ts_actual: str
+    is_patch: bool
+
+
+@dataclass
+class Scenario:
+    name: str
+    path: Path
+    files: list[FileInfo]
+    expected_timeline: pl.DataFrame
+    description: str
+    category: str
+
+
+def parse_filename_timestamps(filename: str) -> tuple[str, str]:
+    """Extract nominal and actual timestamps from IPTest filename.
+
+    IPTest_{report_ts_nominal:YYYYMMDD}v{report_ts_actual:YYYYMMDD}.csv -> (report_ts_nominal:YYYY-MM-DD, report_ts_actual:YYYY-MM-DD).
+    """
+    name = filename.replace(".csv", "").replace("IPTest_", "")
+    nominal_part, actual_part = name.split("v")
+    nominal_ts = f"{nominal_part[:4]}-{nominal_part[4:6]}-{nominal_part[6:8]}"
+    actual_ts = f"{actual_part[:4]}-{actual_part[4:6]}-{actual_part[6:8]}"
+    return nominal_ts, actual_ts
+
+
+def parse_metadata(metadata_path: Path) -> tuple[str, str]:
+    """Parse metadata.txt to extract scenario description and category."""
+    content = metadata_path.read_text()
+    description = ""
+    category = ""
+
+    for line in content.split("\n"):
+        line = line.strip()
+        if line.startswith("# Description:"):
+            description = line.replace("# Description:", "").strip()
+        elif line.startswith("# Category:"):
+            category = line.replace("# Category:", "").strip()
+
+    return description, category
+
+
+def discover_scenarios() -> list[Scenario]:
+    """Discover all test scenarios in the test data directory."""
+    scenarios = []
+
+    if not TEST_SCENARIOS_DIR.exists():
+        return []
+
+    for scenario_dir in sorted(TEST_SCENARIOS_DIR.iterdir()):
+        if not scenario_dir.is_dir():
+            continue
+
+        expected_timeline_path = scenario_dir / "expected_timeline.csv"
+        metadata_path = scenario_dir / "metadata.txt"
+
+        if not expected_timeline_path.exists():
+            print(f"Warning: Skipping {scenario_dir.name} - missing expected_timeline.csv")
+            continue
+
+        description = ""
+        category = ""
+        if metadata_path.exists():
+            description, category = parse_metadata(metadata_path)
+
+        expected_timeline = pl.read_csv(expected_timeline_path, try_parse_dates=True).sort("report_ts_actual")
+
+        if "case_type" in expected_timeline.columns:
+            expected_timeline = expected_timeline.drop("case_type")
+
+        iptest_files = sorted(scenario_dir.glob("IPTest_*.csv"))
+        files = []
+        for file_path in iptest_files:
+            filename = file_path.name
+            nominal_ts, actual_ts = parse_filename_timestamps(filename)
+            is_patch = nominal_ts != actual_ts
+
+            files.append(
+                FileInfo(
+                    path=file_path,
+                    filename=filename,
+                    report_ts_nominal=nominal_ts,
+                    report_ts_actual=actual_ts,
+                    is_patch=is_patch,
+                )
+            )
+
+        # Sort for insertion order. Insertion order follows report timestamp actual
+        # (report timestamp nominal breaks ties, but should never happen).
+        files.sort(key=lambda f: (f.report_ts_actual, f.report_ts_nominal))
+
+        scenarios.append(
+            Scenario(
+                name=scenario_dir.name,
+                path=scenario_dir,
+                files=files,
+                expected_timeline=expected_timeline,
+                description=description,
+                category=category,
+            )
+        )
+
+    return scenarios
+
+
+def run_insert_procedure(
+        pg_hook,
+        file_path: Path,
+        params: dict,
+        report_ts_nominal: str,
+        report_ts_actual: str,
+        source_table_name: str = "pytest_raw",
+        userid: str = "pytest_user",
+        version_history_comment: str = "pytest_comment",
+):
+    """Run the versioning insert and update procedure for a single file."""
+    dag_schema = params["params"]["dag_schema"]
+    # Write test file data into raw table.
+    load_csv_to_postgres(pg_hook, file_path, f"{dag_schema}.{source_table_name}")
+    # Cast value to INT
+    pg_hook.run(f"ALTER TABLE {dag_schema}.{source_table_name} ALTER COLUMN value TYPE INT USING value::INT;")
+    params["params"] = params["params"] | {
+        "report_ts_nominal": report_ts_nominal,
+        "report_ts_actual": report_ts_actual,
+        "userid": userid,
+        "version_history_comment": version_history_comment,
+        "source_table_name": source_table_name,
+    }
+    versioned_table_insert_sql(pg_hook, params)
+    # Drop raw table.
+    pg_hook.run(f"DROP TABLE IF EXISTS {dag_schema}.{source_table_name};")
+
+
+def clear_tables(pg_hook, params: dict):
+    """Clear all test tables and related objects."""
+    dag_schema = params["params"]["dag_schema"]
+    pipeline_run_schema = params["params"]["pipeline_run_schema"]
+    # Clear schemas.
+    pg_hook.run(f"""DROP SCHEMA IF EXISTS {dag_schema} CASCADE;""")
+    pg_hook.run(f"""DROP SCHEMA IF EXISTS {dag_schema}_versioned CASCADE;""")
+    pg_hook.run(f"""DROP SCHEMA IF EXISTS {pipeline_run_schema} CASCADE;""")
+    # Clear the triggers.
+    trigger_list = [
+        f"after_anything_{dag_schema}",
+        f"after_insert_{dag_schema}",
+        f"after_update_{dag_schema}",
+    ]
+    for trigger in trigger_list:
+        pg_hook.run(f"""DROP TRIGGER IF EXISTS {trigger} ON {dag_schema}_versioned.main;""")
+    # Clear the functions.
+    function_list = [
+        f"after_anything_function_{dag_schema}",
+        f"after_insert_function_{dag_schema}",
+        f"after_update_function_{dag_schema}",
+    ]
+    for function in function_list:
+        pg_hook.run(f"""DROP FUNCTION IF EXISTS {function};""")
+
+
+def normalize_dataframe_for_comparison(df: pl.DataFrame) -> pl.DataFrame:
+    """Normalize a DataFrame for comparison: convert None/NULLs, sort."""
+    # Convert timestamps to daily resolution, since that's all we need and it
+    # removes unnecessary time information.
+    df = df.with_columns(pl.col("report_ts_nominal_start").dt.date().cast(pl.Utf8))
+    # If the column is all NULLs, do not convert.
+    if not df.filter(pl.col("report_ts_nominal_end").is_not_null()).is_empty():
+        df = df.with_columns(pl.col("report_ts_nominal_end").dt.date().cast(pl.Utf8))
+    df = df.with_columns(pl.col("report_ts_actual").dt.date().cast(pl.Utf8))
+    df = df.sort(["key", "report_ts_nominal_start", "report_ts_actual"])
+    return df
+
+
+SCENARIOS = discover_scenarios()
+SCENARIO_IDS = [s.name for s in SCENARIOS]
+
+
+@pytest.mark.parametrize("scenario", SCENARIOS, ids=SCENARIO_IDS)
+def test_versioning_scenario(pg_hook_delphi, scenario: Scenario):
+    """Test a versioning scenario."""
+    # Disable SQL logging for cleaner test output.
+    pg_hook_delphi.log_sql = False
+
+    # Parameters needed by SQL templates.
+    params = {
+        "params": {
+            "pipeline_run_schema": f"test_pipeline_runs_{scenario.name}",
+            "dag_schema": f"test_schema_{scenario.name}",
+            "sub_source": "pytest_sub_source",
+            "column_types": {
+                "key": "VARCHAR(25)",
+                "value": "INT",
+                # "value2": "VARCHAR(25)",
+            },
+            "primary_keys": ["key"],
+            "all_columns": {"key": "text", "value": "float"},  # "value2": "text"},
+            "value_columns": ["value"],  # "value2"],
+            "value_tolerance": math.sqrt(sys.float_info.epsilon),
+            "userid": "pytest_user",
+            "version_history_comment": f"pytest_{scenario.name}",
+        }
+    }
+
+    # Just in case, clear any leftover tables from previous runs.
+    clear_tables(pg_hook_delphi, params)
+
+    # Initialize versioning schema.
+    pg_hook_delphi.run(f"""CREATE SCHEMA IF NOT EXISTS {params["params"]["dag_schema"]};""")
+    run_sql_file(pg_hook_delphi, SQL_DIR / "initialize.sql", params)
+    run_sql_file(pg_hook_delphi, SQL_DIR / "triggers.sql", params)
+
+    # Run all insertions in order.
+    for file_info in scenario.files:
+        run_insert_procedure(
+            pg_hook_delphi,
+            file_info.path,
+            params,
+            file_info.report_ts_nominal,
+            file_info.report_ts_actual,
+        )
+
+    # Extract data from the versioned table.
+    dag_schema = params["params"]["dag_schema"]
+    result_timeline = get_table_data(
+        pg_hook_delphi, f"{dag_schema}_versioned.{params['params']['sub_source']}", "polars"
+    )
+    # Shut linter up.
+    result_timeline = cast("pl.DataFrame", result_timeline)
+    # Subselect columns.
+    result_timeline = result_timeline.select(
+        [
+            pl.col("report_ts_nominal_start"),
+            pl.col("report_ts_nominal_end"),
+            pl.col("key"),
+            pl.col("value"),
+            pl.col("report_ts_actual"),
+        ]
+    )
+    result_timeline = normalize_dataframe_for_comparison(result_timeline)
+    expected_timeline = normalize_dataframe_for_comparison(scenario.expected_timeline)
+
+    # Compare the results.
+    try:
+        assert result_timeline.equals(expected_timeline), "Data mismatch between actual and expected results"
+    except AssertionError as e:
+        # Write out the actual results for debugging
+        output_path = scenario.path / "actual_result.csv"
+        result_timeline.write_csv(output_path)
+
+        # Print detailed comparison
+        print(f"\n{'=' * 80}")
+        print(f"SCENARIO: {scenario.name}")
+        print(f"Description: {scenario.description}")
+        print(f"Category: {scenario.category}")
+        print(f"{'=' * 80}\n")
+        print("EXPECTED:")
+        print(expected_timeline)
+        print("\nACTUAL:")
+        print(result_timeline)
+        print(f"\nActual results written to: {output_path}")
+        print(f"{'=' * 80}\n")
+        raise AssertionError(f"Scenario '{scenario.name}' failed: {e}") from e
+    finally:
+        # Clean up after test. You might want to disable this for debugging.
+        clear_tables(pg_hook_delphi, params)
+
+
+def test_discover_scenarios():
+    """Test that we can discover test scenarios."""
+    scenarios = discover_scenarios()
+    print(f"\nDiscovered {len(scenarios)} scenarios:")
+    for scenario in scenarios:
+        print(f"  - {scenario.name}: {len(scenario.files)} files, {scenario.description}")

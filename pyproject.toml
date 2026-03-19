@@ -22,12 +22,58 @@ dev = [
     "pytest==8.3.4",
     "pytest-cov==6.0.0",
     "pytest-mock==3.14.0",
+    "python-dotenv==1.1.0",
     "importlib_resources==6.5.2",
-    "ruff==0.11.2",
+    "ruff==0.11.12",
     "pre-commit==4.2.0",
-    "wrapt==1.14"
+    "wrapt==1.16",
+    "apache-airflow==3.1.2",      # this should match the respective version specified by the docker image (need to upgrade for structlog issue)
+    "requests-mock==1.12.1",
+    "gitpython",
+    "ty",
 ]
 
-# pyproject.toml
 [tool.pytest.ini_options]
 pythonpath = ["dags"]
+testpaths = [
+    "tests/common",
+    "tests/delphi_*"
+]
+
+[tool.pyright]
+pythonpath = ["dags"]
+
+[tool.ty.environment]
+root = ["./dags"]
+python = "./.venv"
+
+[tool.coverage.report]
+fail_under = 75
+exclude_lines = [
+    # Have to re-enable the standard pragma
+    "pragma: no cover",
+]
+
+[tool.coverage.run]
+source = ["dags"]
+
+omit = [
+    "__init__.py",
+    "constants.py",
+    "tests/*",
+    "test/*",
+    "*/_template/*",
+    # DAGs need to be tested manually or with integrations
+    "dags/delphi_*/**/*pipeline.py",
+    "dags/delphi_*/**/*asset.py",
+    "dags/delphi_*/**/constants.py",
+    "dags/delphi_pipeline_init/*", #TODO need to remove after nndss & nwss gets implimented
+    # ignore our test dags folder
+    "dags/test/*",
+    # Ignore the operators folder, the tests they encourage are low value and
+    # fragile
+    "dags/common/operators/*",
+    # This function doesn't need testing, since it's
+    # essentially identical to the operator
+    "dags/common/utils/geomap.py",
+]

@@ -1,0 +1,14 @@
+# Modify this file with DAGs that should be ignored by the Astro forecasting-development deployment.
+# These are appended to .airflowignore in the CI deployment driven by deploy-forecasting-development.yml
+
+# TODO: We _should_ be able to do something with exclusion ("*") and ("!") whitelisting, but this
+# does not seem to work as expected. We should try to use the simpler pattern if/when possible:
+#
+# *                 # exclude all
+# !dag_to_deploy1/* # whitelist
+# !dag_to_deploy2/* # whitelist
+
+delphi_google_symptoms/*
+delphi_population/*
+delphi_quartz_covid/*
+delphi_quartz_flu/*

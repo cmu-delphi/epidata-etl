@@ -1,9 +1,5 @@
 # This file allows you to configure Airflow Connections, Pools, and Variables in a single place for local development only.
-# NOTE: json dicts can be added to the conn_extra field as yaml key value pairs. See the example below.
-
 # For more information, refer to our docs: https://www.astronomer.io/docs/astro/cli/develop-project#configure-airflow_settingsyaml-local-development-only
-# For questions, reach out to: https://support.astronomer.io
-# For issues create an issue ticket here: https://github.com/astronomer/astro-cli/issues
 
 airflow:
   connections:
@@ -20,83 +16,88 @@ airflow:
       conn_password: localdev4321!
       conn_extra: >
         {
+          "endpoint_url": "http://minio:9000",
+          "bucket_name": "localdev"
+        }
+    - conn_id: quartz_stash
+      conn_type: aws
+      conn_login: localdev
+      conn_password: localdev4321!
+      conn_extra: >
+        {
           "endpoint_url": "http://minio:9000"
         }
+    - conn_id: socrata_conn_id
+      conn_type: socrata
+      conn_password: REPLACE_THIS_FILLER_TEXT
+    - conn_id: gcp_conn_default
+      conn_type: gcpbigquery
+      conn_extra: >
+        {
+          "extra__google_cloud_platform__keyfile_dict": {
+            "auth_provider_x509_cert_url": "https://www.googleapis.com/oauth2/v1/certs",
+            "auth_uri": "https://accounts.google.com/o/oauth2/auth",
+            "token_uri": "https://oauth2.googleapis.com/token",
+            "type": "service_account",
+
+            "project_id": "REPLACE_THIS_FILLER_TEXT",
+            "client_email": "REPLACE_THIS_FILLER_TEXT@REPLACE_THIS_FILLER_TEXT.iam.gserviceaccount.com",
+            "client_x509_cert_url": "https://www.googleapis.com/robot/v1/metadata/x509/REPLACE_THIS_FILLER_TEXT%40REPLACE_THIS_FILLER_TEXT.iam.gserviceaccount.com",
+            "client_id": "REPLACE_THIS_FILLER_TEXT",
+            "private_key_id": "REPLACE_THIS_FILLER_TEXT",
+            "private_key": "-----BEGIN PRIVATE KEY-----\nREPLACE_THIS_FILLER_TEXT\n-----END PRIVATE KEY-----\n"
+
+          }
+        }
+    - conn_id: census_conn_id
+      conn_type: http
+      conn_host:
+      conn_extra: >
+        {
+          "X-App-token": ""
+        }
+    - conn_id: census_default
+      conn_type: generic
+    - conn_id: github_api_default
+      conn_type: http
+      conn_schema: https
+      conn_host: api.github.com
+    - conn_id: va_respiratory_default
+      conn_type: http
+      conn_schema: https
+      conn_host: https://www.accesstocare.va.gov
+    - conn_id: github_raw_content_default
+      conn_type: http
+      conn_schema: https
+      conn_host: raw.githubusercontent.com
+    - conn_id: cronicle_default
+      conn_type: http
+      conn_schema: https
+      conn_host: cronicle-prod-01.delphi.cmu.edu
+      conn_extra:
+        acq_event_id: emfljblgrit
+        api_key: REPLACE_THIS_FILLER_TEXT
+    - conn_id: ftp_delphi_default
+      conn_type: ssh
+      conn_host: ftp.delphi.cmu.edu
+      conn_login: sftp-localdev
+      conn_password: replace_this
+      conn_port: 2222
+    - conn_id: acquisition_ssh_default
+      conn_type: ssh
+      conn_host: app-mono-dev-01.delphi.cmu.edu
+      conn_login: astro_acq
+      conn_extra:
+        XXhost_key: ""
+        acq_dir_prefix: "/home/astro_acq/acquisition_files"
+        private_key: |
+          -----BEGIN PRIVATE KEY-----
+          REPLACE_THIS_FILLER_TEXT
+          -----END PRIVATE KEY-----
   pools:
-    - pool_name:
-      pool_slot:
-      pool_description:
-  variables: #TODO: offload some of these to more appropriate files
-    - variable_name: delphi_nwss_wastewater
-      variable_value: >
-        {
-          "dataset_id": {
-              "concentration": "g653-rqe2",
-              "metric": "2ew6-ywp6"
-          },
-          "export_path": "/usr/local/airflow/stash/receiving",
-          "geos": [
-              "nation",
-              "state",
-              "hhs",
-              "hrr",
-              "msa",
-              "county"
-          ],
-          "schedule_interval": null,
-          "socrata_token": "",
-          "start_date": "2020-02-01"
-        }
-    - variable_name: delphi_nssp
-      variable_value: >
-        {
-          "columns_to_keep": {
-            "geo_id": "varchar(54)",
-            "percent_visits_combined": "float",
-            "percent_visits_covid": "float",
-            "percent_visits_influenza": "float",
-            "percent_visits_rsv": "float",
-            "percent_visits_smoothed": "float",
-            "percent_visits_smoothed_1": "float",
-            "percent_visits_smoothed_covid": "float",
-            "percent_visits_smoothed_rsv": "float",
-            "timestamp": "date"
-          },
-          "dataset_id": "rdmq-nq56",
-          "export_path": "/usr/local/airflow/stash/receiving",
-          "geos": [
-            "nation",
-            "state",
-            "hhs",
-            "hrr",
-            "msa",
-            "county"
-          ],
-          "schedule_interval": null,
-          "signals": {
-            "percent_visits_combined": "pct_ed_visits_combined",
-            "percent_visits_covid": "pct_ed_visits_covid",
-            "percent_visits_influenza": "pct_ed_visits_influenza",
-            "percent_visits_rsv": "pct_ed_visits_rsv",
-            "percent_visits_smoothed": "smoothed_pct_ed_visits_combined",
-            "percent_visits_smoothed_1": "smoothed_pct_ed_visits_influenza",
-            "percent_visits_smoothed_covid": "smoothed_pct_ed_visits_covid",
-            "percent_visits_smoothed_rsv": "smoothed_pct_ed_visits_rsv"
-          },
-          "socrata_token": "",
-          "start_date": "2020-02-01"
-        }
-    - variable_name: delphi_nndss
-      variable_value: > 
-        {
-          "dataset_id": "x9gk-5huc",
-          "export_path": "/usr/local/airflow/stash/receiving",
-          "geos": [
-              "nation",
-              "state",
-              "hhs",
-          ],
-          "schedule_interval": null,
-          "socrata_token": "",
-          "start_date": "2020-02-01"
-        }
+    # - pool_name: default_pool
+    #   pool_slot: 128
+    #   pool_description: Default pool that's always available
+    - pool_name: postgres_pool
+      pool_slot: 20
+      pool_description: Pool to prevent overwhelming Postgres with heavy tasks

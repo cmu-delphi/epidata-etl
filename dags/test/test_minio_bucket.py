@@ -6,7 +6,7 @@ from datetime import datetime
 import boto3
 import requests
 from airflow import DAG
-from airflow.operators.python import PythonOperator
+from airflow.providers.standard.operators.python import PythonOperator
 
 # Default arguments for the DAG
 default_args = {
@@ -65,7 +65,6 @@ def curl_api_to_s3(**kwargs):
 curl_task = PythonOperator(
     task_id="curl_api_to_s3",
     python_callable=curl_api_to_s3,
-    provide_context=True,
     dag=dag,
 )
 

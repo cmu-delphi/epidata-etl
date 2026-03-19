@@ -1,0 +1,84 @@
+# This workflow will install Python dependencies, run tests and lint with a single version of Python
+# For more information see: https://docs.github.com/en/actions/automating-builds-and-tests/building-and-testing-python
+
+name: DAG Unit Test
+
+on:
+  push:
+    branches: ["main", "staging", "development"]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: ["main", "staging", "development"]
+
+permissions:
+  contents: read
+
+jobs:
+  unit-test:
+    runs-on: ubuntu-latest
+    env:
+      # Needed for unit tests
+      AIRFLOW_HOME: ${{ github.workspace }}
+    services:
+      pg:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: airflow
+        options: >-
+          --health-cmd="pg_isready -U postgres"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+        ports:
+          - 5432:5432
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # Fast Python project manager.
+      # https://docs.astral.sh/uv/guides/integration/github/#installation
+      - name: Set up uv Python manager
+        uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.9.5"
+      # uv will respect pyproject.toml's python version.
+      - name: Install dependencies
+        run: |
+          # Make a venv.
+          uv venv
+          uv pip install -e ".[dev]"
+
+      - name: Lint
+        run: |
+          uv run ruff format --diff
+      - name: Generate versioning tests
+        run: |
+          uv run tools/generate_test_cases.py generate -s all
+      - name: Test with pytest
+        run: |
+          uv run pytest --cov=dags --cov-config=pyproject.toml
+  dag-parse:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Fast Python project manager.
+      # https://docs.astral.sh/uv/guides/integration/github/#installation
+      - name: Set up uv Python manager
+        uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.9.5"
+      - name: Install Astronomer CLI
+        run: |
+          curl -sSL install.astronomer.io | sudo bash -s
+      # uv will respect pyproject.toml's python version.
+      - name: Install dependencies
+        run: |
+          # Make a venv.
+          uv venv
+          uv pip install -e ".[dev]"
+      - name: Parse DAGs to quickly check for errors
+        run: |
+          astro dev parse

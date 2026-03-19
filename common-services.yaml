@@ -1,26 +1,26 @@
 ---
 services:
   minio:
-    image: 'minio/minio:latest'
+    image: "minio/minio:latest"
     ports:
-      - '127.0.0.1:${FORWARD_MINIO_PORT:-9000}:9000'
-      - '127.0.0.1:${FORWARD_MINIO_CONSOLE_PORT:-9090}:9090'
+      - "127.0.0.1:${FORWARD_MINIO_PORT:-9000}:9000"
+      - "127.0.0.1:${FORWARD_MINIO_CONSOLE_PORT:-9090}:9090"
     environment:
-      MINIO_ROOT_USER: 'root'
-      MINIO_ROOT_PASSWORD: 'password4321!'
+      MINIO_ROOT_USER: "root"
+      MINIO_ROOT_PASSWORD: "password4321!"
     volumes:
-      - 'minio:/data/minio'
+      - "minio:/data/minio"
     command: minio server /data/minio --console-address ":9090"
     networks:
       - airflow
 
   minio-client:
-    image: 'minio/mc'
+    image: "minio/mc"
     depends_on:
       - minio
-    entrypoint: /bin/sh -c "chmod +x /data/minio-init.sh && /data/minio-init.sh"
+    entrypoint: /bin/sh -c "chmod +x minio-init.sh && /minio-init.sh && tail -f /dev/null"
     volumes:
-      - ./minio-init.sh:/data/minio-init.sh
+      - ./minio-init.sh:/minio-init.sh
     networks:
       - airflow
 
@@ -45,7 +45,7 @@ services:
   #     MYSQL_ROOT_PASSWORD: "root"
   #     MYSQL_DATABASE: "epidata"
   #     MYSQL_USER: "user"
-  #     MYSQL_PASSWORD: "pass" 
+  #     MYSQL_PASSWORD: "pass"
 
   # marquez_api:
   #   image: marquezproject/marquez:latest
