@@ -19,7 +19,7 @@ def test_migrate_ftp_to_postgres(mocker, mock_dag):
         migrate_task = mock_dag.get_task("load_ftp_data_into_postgres.migrate_ftp_to_postgres")
         migrate_fn = get_callable_from_task(migrate_task)
 
-    mock_get_asset = mocker.patch("dags.delphi_claims.utils.claims_task_groups.get_asset")
+    mock_get_asset = mocker.patch("dags.delphi_claims.utils.claims_task_groups.get_asset_metadata_value")
     mock_get_asset.return_value = False  # table_pre-exists = False
 
     mock_load = mocker.patch("dags.delphi_claims.utils.claims_task_groups.load_from_sftp_to_postgres")
