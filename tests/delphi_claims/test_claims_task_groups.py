@@ -5,6 +5,7 @@ import pytest
 from airflow.models import DAG
 
 from dags.delphi_claims.utils import claims_task_groups
+import dags.common.utils.constants as GLOBAL_CONST
 from tests.conftest import get_callable_from_task
 
 
@@ -29,7 +30,7 @@ def test_migrate_ftp_to_postgres(mocker, mock_dag):
 
     mock_load.assert_called_with(
         claims_task_groups.CONST.FTP_CONN_ID,
-        claims_task_groups.CONST.PG_CONN_ID,
+        GLOBAL_CONST.PG_CONN_ID,
         claims_task_groups.CONST.FTP_ROOT_DIR,
         "file1.csv.gz",
         f"{claims_task_groups.CONST.PIPELINE_ID}.raw_test_postfix",

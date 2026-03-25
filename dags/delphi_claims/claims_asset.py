@@ -11,19 +11,20 @@ from dags.delphi_claims.utils.claims_tasks import get_relevant_file_dicts
 
 
 @dag(
-    dag_id=CONST.PIPELINE_ID + "_asset",
+    # preserving dag_id name to keep history together
+    dag_id=f"{CONST.PIPELINE_ID}_asset",
     schedule=CONST.SCHEDULE,
     start_date=pendulum.datetime(2017, 8, 15, tz="America/New_York"),
     catchup=False,
-    tags=["indicator", "claims", GLOBAL_CONST.TAG_ASSET_GENERATOR],
+    tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, CONST.PIPELINE_ID, GLOBAL_CONST.TAG_ASSET_GENERATOR],
     template_searchpath=CONST.SEARCHPATH,
     # this is 1 because there is a bug when assets are generated at times that are too close together, see
     # https://github.com/apache/airflow/issues/54659
     max_active_tasks=1,
-    params=GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS,
+    params=GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS | GLOBAL_CONST.FORCE_DOWNLOAD_PARAM,
 )
 def claims_asset():
-    claims_asset = Asset(CONST.ASSET)
+    claims_asset = Asset(CONST.ASSET_NAME)
 
     @task
     def data_date_range(**context):
@@ -42,7 +43,7 @@ def claims_asset():
         retry_exponential_backoff=False,
     )(dates)
 
-    @task(outlets=[claims_asset], map_index_template="{{ file_dict['table_postfix'] }}")
+    @task(outlets=[claims_asset], map_index_template="{{ files['table_postfix'] }}")
     def add_asset_metadata(files: dict):
         time.sleep(1)
         yield Metadata(claims_asset, files)

@@ -5,6 +5,7 @@ from pathlib import Path
 
 from airflow.sdk import task
 
+import dags.common.utils.constants as GLOBAL_CONST
 import dags.delphi_nssp.utils.constants as CONST
 from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.utils.geomap import run_geomap
@@ -15,7 +16,7 @@ def _get_table_columns(table_name: str, table_schema: str) -> list[str]:
 
     Useful when raw files have inconsistent columns.
     """
-    pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
+    pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     column_tuples = pg_hook.get_records(f"""
     SELECT column_name FROM information_schema.columns
     WHERE table_name = '{table_name}' AND
@@ -101,7 +102,7 @@ def _merge_geo_into_long_table(
 @task
 def normalize_nssp_table(source_date_str, load_table_prefix, table_name_normalized, **context):
     """Create a normalized table from the raw one. Note that this WILL always destroy the later table."""
-    pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
+    pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     from_table_name = f"{load_table_prefix}_{source_date_str}"
     # We need to know which columns are actually present in this raw table.
     present_columns = _get_table_columns(from_table_name, CONST.PIPELINE_ID)
@@ -151,7 +152,7 @@ def nssp_geomapping(
 ):
     """Perform all geomapping operations in a single task."""
 
-    pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
+    pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
 
     # Get the columns present, which could be fewer than we expect, but
     # gracefully handle fewer.
@@ -214,7 +215,7 @@ def nssp_geomapping(
 
 @task
 def make_acq_table(load_table_prefix, source_date_str, value_col, **context):
-    pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
+    pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     from_table = f"{CONST.PIPELINE_ID}.{load_table_prefix}_{CONST.LONG_TABLE_NAME}_{source_date_str}"
     acquisition_table = f"{CONST.PIPELINE_ID}.{load_table_prefix}_acq_table_{source_date_str}"
     pg_hook.run_template(

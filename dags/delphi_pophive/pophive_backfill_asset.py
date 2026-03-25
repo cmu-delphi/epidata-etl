@@ -1,7 +1,6 @@
 """A DAG to queue Asset Events for pophive files in the S3 bucket."""
 
 import logging
-import os
 import time
 from datetime import datetime
 
@@ -9,21 +8,21 @@ import pendulum
 from airflow.sdk import Asset, Metadata, Param, dag, task
 
 import dags.common.utils.constants as GLOBAL_CONST
+import dags.delphi_pophive.utils.constants as CONST
 from dags.common.utils.helper_functions import get_s3_all_files_metadata
-from dags.delphi_pophive.utils.constants import PIPELINE_ID
-
-PIPELINE_ID = "pophive"
-ASSET_NAME = "pophive_raw_asset"
-AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET", "localdev")
-AWS_CONN_ID = "aws_default"
 
 
 @dag(
-    dag_id="pophive_backfill_asset",
+    dag_id=f"{CONST.PIPELINE_ID}_backfill_asset",
     schedule=None,
     start_date=datetime(2024, 4, 17),
     catchup=False,
-    tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, PIPELINE_ID, GLOBAL_CONST.TAG_BACKFILL, GLOBAL_CONST.TAG_ASSET_GENERATOR],
+    tags=[
+        GLOBAL_CONST.TAG_REAL_INDICATOR,
+        CONST.PIPELINE_ID,
+        GLOBAL_CONST.TAG_BACKFILL,
+        GLOBAL_CONST.TAG_ASSET_GENERATOR,
+    ],
     params={
         "start_date": Param(type="string", format="date"),
         "end_date": Param(type="string", format="date"),
@@ -55,7 +54,7 @@ def pophive_backfill_dag():
         end_date = pendulum.from_format(context["params"]["end_date"], "YYYY-MM-DD")
 
         # Get all files metadata from S3 for this pipeline
-        s3_files = get_s3_all_files_metadata(AWS_CONN_ID, AWS_S3_BUCKET, PIPELINE_ID)
+        s3_files = get_s3_all_files_metadata(GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID)
 
         # Filter down to just the files within the date range
         s3_files = [
@@ -83,7 +82,7 @@ def pophive_backfill_dag():
         return [s3_file.__dict__ for s3_file in latest_file_by_date.values()]
 
     @task(
-        outlets=[Asset(ASSET_NAME)],
+        outlets=[Asset(CONST.ASSET_NAME)],
         map_index_template="{{ file_dict['filename'] }}",
         max_active_tis_per_dag=1,
     )
@@ -96,7 +95,7 @@ def pophive_backfill_dag():
             # so this helps avoid that:
             # https://github.com/apache/airflow/issues/56750
             time.sleep(context["params"].get("delay_assets", 1))
-        yield Metadata(Asset(ASSET_NAME), file_dict)
+        yield Metadata(Asset(CONST.ASSET_NAME), file_dict)
 
     # Due to luck, the Assets will be generated in the order of the input list,
     # but Airflow doesn't guarantee this. It might change in the future. I don't

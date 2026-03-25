@@ -26,14 +26,14 @@ RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT", "local")
     start_date=datetime(2026, 2, 1),
     render_template_as_native_obj=True,
     catchup=False,
-    tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, "nwss", GLOBAL_CONST.TAG_ASSET_CONSUMER],
+    tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, CONST.PIPELINE_ID, GLOBAL_CONST.TAG_ASSET_CONSUMER],
     template_searchpath=[
         f"{GLOBAL_CONST.BASE_SQL_PATH}/nwss_wastewater",
         f"{GLOBAL_CONST.BASE_SQL_PATH}/common",
         f"{GLOBAL_CONST.BASE_SQL_PATH}/common/versioning",
         f"{GLOBAL_CONST.BASE_SQL_PATH}/common/geomap",
     ],
-    params={**GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS},
+    params=GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS,
     max_active_runs=1000,
 )
 def nwss():

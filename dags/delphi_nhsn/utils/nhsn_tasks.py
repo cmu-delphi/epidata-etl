@@ -5,6 +5,7 @@ from typing import Literal
 
 from airflow.sdk import task
 
+import dags.common.utils.constants as GLOBAL_CONST
 import dags.delphi_nhsn.utils.constants as CONST
 from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
 
@@ -14,7 +15,7 @@ def _get_table_columns(table_name: str, table_schema: str) -> list[str]:
 
     Useful when raw files have inconsistent columns.
     """
-    pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
+    pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     column_tuples = pg_hook.get_records(f"""
     SELECT column_name FROM information_schema.columns
     WHERE table_name = '{table_name}' AND
@@ -30,7 +31,7 @@ def normalize_nhsn_table(source_date_str, load_table_prefix, table_name_normaliz
     present_columns = _get_table_columns(from_table_name, CONST.PIPELINE_ID)
 
     reduced_schema_map = [item for item in CONST.SCHEMA_MAP if item[0] in present_columns]
-    pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
+    pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     pg_hook.run_template(
         sql=Path("include/sql/nhsn/normalize_nhsn_table.sql"),
         params={
@@ -74,7 +75,7 @@ def extract_present(source_date_str, load_table_prefix, geo_res: Literal["state"
     else:
         raise ValueError(f"non-supported geo_res {geo_res}")
     table_name = f"{signal}__{geo_res}__{source_date_str}"
-    pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
+    pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     pg_hook.run_template(
         sql=f"""
             DROP TABLE IF EXISTS {CONST.PIPELINE_ID}.{table_name};
@@ -95,7 +96,7 @@ def merge_nhsn_into_long_table(signal, geo_res, load_table_prefix, source_date_s
     insert_fill_type = "source"
     short_fill = ""
     from_table_name = f"{signal}{short_fill}__{geo_res}__{source_date_str}"
-    pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
+    pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     pg_hook.run_template(
         sql=f"""
             INSERT INTO {CONST.PIPELINE_ID}.{load_table_prefix}_{CONST.LONG_TABLE_NAME}_{source_date_str} (

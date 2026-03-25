@@ -4,6 +4,7 @@ from pathlib import Path
 
 from airflow.sdk import task
 
+import dags.common.utils.constants as GLOBAL_CONST
 import dags.delphi_nndss.utils.constants as CONST
 from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.utils.geomap import run_geomap
@@ -14,7 +15,7 @@ def _get_table_columns(table_name: str, table_schema: str) -> list[str]:  # prag
 
     Useful when raw files have inconsistent columns.
     """
-    pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
+    pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     column_tuples = pg_hook.get_records(f"""
     SELECT column_name FROM information_schema.columns
     WHERE table_name = '{table_name}' AND
@@ -99,7 +100,7 @@ def normalize_nndss_table(from_table_name, to_table_name, **context):  # pragma:
 
     This converts MMWR year+week to YYYYWW format and structures data for geomapping.
     """
-    pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
+    pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
 
     # Get columns present in the table
     present_columns = _get_table_columns(from_table_name, CONST.PIPELINE_ID)
@@ -214,7 +215,7 @@ def nndss_geomapping(
 
 @task
 def make_acq_table(from_table_name: str, acquisition_table_name: str, **context):  # pragma: no cover
-    pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
+    pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     pg_hook.run_template(
         sql=f"""
             DROP TABLE IF EXISTS {acquisition_table_name};

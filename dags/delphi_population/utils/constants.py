@@ -2,6 +2,15 @@
 
 from census import Census
 
+CENSUS_CONN_ID = "census_default"
+# unique-ish per dag (some may share constants)
+DAG_ID = "population"
+DATASET_IDS = [{"B01003_001E": "population"}]
+DB_SCHEMA = "geomap"
+KEY_COLUMNS = ("geo_type", "geo_value", "year")
+# tuples of dataset+geo+year that aren't present in the census; these are by names in the table, not the API
+MISSING = [("population", "zip", 2010), ("population", "zip", 2009)]
+
 POPULATION_COLUMNS = {
     "geo_type": "varchar(10)",
     "geo_value": "varchar(10)",

@@ -31,13 +31,10 @@ from dags.delphi_nndss.utils.nndss_tasks import make_acq_table, nndss_geomapping
         f"{GLOBAL_CONST.BASE_SQL_PATH}/common/versioning",
         f"{GLOBAL_CONST.BASE_SQL_PATH}/common/geomap",
     ],
-    params={**GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS},
+    params=GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS,
     max_active_runs=1000,
 )
 def nndss():
-    if CONST.AWS_S3_BUCKET is None:
-        raise ValueError("AWS_S3_BUCKET environment variable is not set.")
-
     nndss_asset = Asset(CONST.ASSET_NAME)
 
     @task(inlets=[nndss_asset], multiple_outputs=True)
@@ -93,9 +90,9 @@ def nndss():
 
     pull_nndss_from_s3 = S3ToPostgresOperator(
         task_id=f"pull_{CONST.PIPELINE_ID}_from_s3",
-        aws_conn_id=CONST.AWS_CONN_ID,
-        postgres_conn_id=CONST.PG_CONN_ID,
-        s3_bucket=CONST.AWS_S3_BUCKET,
+        aws_conn_id=GLOBAL_CONST.AWS_CONN_ID,
+        postgres_conn_id=GLOBAL_CONST.PG_CONN_ID,
+        s3_bucket=GLOBAL_CONST.AWS_S3_BUCKET,
         s3_key=dag_data["s3_filename"],
         postgres_table_name=f"{CONST.PIPELINE_ID}.{dag_data['load_table_name']}",
         schema_types=None,
@@ -131,7 +128,7 @@ def nndss():
     # 2. Setup versioning tables and triggers.
     # 3. Load everything from the single table into the versioned table.
     versioning_tasks = make_versioning_tasks(
-        CONST.PG_CONN_ID,
+        GLOBAL_CONST.PG_CONN_ID,
         CONST.PIPELINE_ID,
         column_types={
             "signal": "TEXT",

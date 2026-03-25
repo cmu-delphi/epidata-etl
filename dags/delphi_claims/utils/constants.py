@@ -53,7 +53,7 @@ DATA_START_DATE = "2019-10-01"
 # unique-ish per dag
 PIPELINE_ID = "claims_data"
 FTP_ROOT_DIR = "/claims/receiving"
-ASSET = "claims_raw_asset"
+ASSET_NAME = "claims_raw_asset"
 CROSSWALK_VERSION = 20200101
 # note that we're using this crosswalk version because there is at least one fips code missing
 # from geocorr that is used in this dataset
@@ -62,12 +62,7 @@ CROSSWALK_VERSION = 20200101
 AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET", "localdev")
 
 # connection id
-PG_CONN_ID = "postgres_default"
-AWS_CONN_ID = "aws_default"
-GCP_CONN_ID = "gcp_conn_default"
 FTP_CONN_ID = "ftp_delphi_default"
-ACQ_CONN_ID = "acquisition_ssh_default"
-CRON_CONN_ID = "cronicle_default"
 SEARCHPATH = [
     f"{BASE_SQL_PATH}/claims",
     f"{BASE_SQL_PATH}/common",

@@ -28,7 +28,7 @@ VERSIONING_VALUE_NAME = "val" if CONST.RUNTIME_ENVIRONMENT in ["production", "st
     start_date=datetime(2024, 4, 17),
     render_template_as_native_obj=True,
     catchup=False,
-    tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, "nssp", GLOBAL_CONST.TAG_ASSET_CONSUMER],
+    tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, CONST.PIPELINE_ID, GLOBAL_CONST.TAG_ASSET_CONSUMER],
     template_searchpath=[
         f"{GLOBAL_CONST.BASE_SQL_PATH}/nssp",
         f"{GLOBAL_CONST.BASE_SQL_PATH}/common",
@@ -109,9 +109,9 @@ def nssp():
 
     pull_nssp_from_s3 = S3ToPostgresOperator(
         task_id=f"pull_{CONST.PIPELINE_ID}_from_s3",
-        aws_conn_id=CONST.AWS_CONN_ID,
-        postgres_conn_id=CONST.PG_CONN_ID,
-        s3_bucket=CONST.AWS_S3_BUCKET,
+        aws_conn_id=GLOBAL_CONST.AWS_CONN_ID,
+        postgres_conn_id=GLOBAL_CONST.PG_CONN_ID,
+        s3_bucket=GLOBAL_CONST.AWS_S3_BUCKET,
         s3_key=s3_filename,
         postgres_table_name=f"{CONST.PIPELINE_ID}.{load_table_prefix}_{source_date_str}",
         schema_types=None,
@@ -146,10 +146,10 @@ def nssp():
     acq_name = get_acq_name(load_table_prefix)
     # the final step that loads data into the API; all signal processing Tasks should ultimately chain to this and versioning:
     acquisition_task = AcquisitionOperator(
-        postgres_conn_id=CONST.PG_CONN_ID,
-        ssh_conn_id="acquisition_ssh_default",
-        cronicle_conn_id="cronicle_default",
-        time_type="week",
+        postgres_conn_id=GLOBAL_CONST.PG_CONN_ID,
+        ssh_conn_id=GLOBAL_CONST.ACQUISITION_CONN_ID,
+        cronicle_conn_id=GLOBAL_CONST.CRONICLE_CONN_ID,
+        time_type=CONST.LEGACY_ACQ_TIME_TYPE,
         issue_date=source_date_str,
         source=acq_name,
         load_table=acq_table,
@@ -166,7 +166,7 @@ def nssp():
     # 2. Setup versioning tables and triggers.
     # 3. Load everything from the single table into the versioned table.
     versioning_tasks = make_versioning_tasks(
-        CONST.PG_CONN_ID,
+        GLOBAL_CONST.PG_CONN_ID,
         CONST.PIPELINE_ID,
         column_types={
             "signal": "VARCHAR(255)",

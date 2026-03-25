@@ -5,6 +5,7 @@ from pathlib import Path
 from airflow.exceptions import AirflowFailException, AirflowSkipException
 from airflow.sdk import Asset, task, task_group
 
+import dags.common.utils.constants as GLOBAL_CONST
 import dags.delphi_claims.utils.constants as CONST
 from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.operators.acq_operator import AcquisitionOperator
@@ -18,7 +19,7 @@ from dags.delphi_claims.utils.claims_tasks import (
     create_normalized,
 )
 
-claims_asset = Asset(CONST.ASSET)
+claims_asset = Asset(CONST.ASSET_NAME)
 
 
 @task_group
@@ -33,7 +34,7 @@ def load_ftp_data_into_postgres(table_postfix):
                 context["triggering_asset_events"], claims_asset, "backfill", default=False
             )
             overwrite = backfill or CONST.RUNTIME_ENVIRONMENT in ["local", "development"]
-            pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
+            pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
             pg_hook.run_template(
                 sql=Path("include/sql/common/create_and_overwrite_tables.sql"),
                 params={
@@ -58,7 +59,7 @@ def load_ftp_data_into_postgres(table_postfix):
 
         load_from_sftp_to_postgres(
             CONST.FTP_CONN_ID,
-            CONST.PG_CONN_ID,
+            GLOBAL_CONST.PG_CONN_ID,
             CONST.FTP_ROOT_DIR,
             filename,
             CONST.PIPELINE_ID + "." + "raw_" + table_postfix,
@@ -109,7 +110,7 @@ def process_county_or_hrr(geo_level, raw_geo_level, table_postfix):
 def process_other_geo(geo_level, table_postfix):
     geomapped = GeomapOperator(
         task_id=f"extract_{geo_level}_table",
-        conn_id=CONST.PG_CONN_ID,
+        conn_id=GLOBAL_CONST.PG_CONN_ID,
         rate_like=False,
         missing_fill_ave=False,
         source=CONST.PIPELINE_ID,
@@ -156,9 +157,9 @@ def get_acquisition_group(long_table):
     ds_nodash = get_ds_nodash()
 
     acquisition_task = AcquisitionOperator(
-        postgres_conn_id=CONST.PG_CONN_ID,
-        ssh_conn_id=CONST.ACQ_CONN_ID,
-        cronicle_conn_id=CONST.CRON_CONN_ID,
+        postgres_conn_id=GLOBAL_CONST.PG_CONN_ID,
+        ssh_conn_id=GLOBAL_CONST.ACQUISITION_CONN_ID,
+        cronicle_conn_id=GLOBAL_CONST.CRONICLE_CONN_ID,
         load_table=f"{CONST.PIPELINE_ID}.{long_table}",
         issue_date=ds_nodash,
         source="health_system_partners",
@@ -188,7 +189,7 @@ def get_versioning_group(long_table: str, table_postfix: str):
     versioning_group_in = make_versioning_tasks.override(
         group_id="inpatient_versioning",
     )(
-        PG_CONN_ID=CONST.PG_CONN_ID,
+        PG_CONN_ID=GLOBAL_CONST.PG_CONN_ID,
         DAG_ID=CONST.PIPELINE_ID,
         column_types={
             "signal": "VARCHAR(255)",
@@ -211,7 +212,7 @@ def get_versioning_group(long_table: str, table_postfix: str):
     versioning_group_out = make_versioning_tasks.override(
         group_id="outpatient_versioning",
     )(
-        PG_CONN_ID=CONST.PG_CONN_ID,
+        PG_CONN_ID=GLOBAL_CONST.PG_CONN_ID,
         DAG_ID=CONST.PIPELINE_ID,
         column_types={
             "signal": "VARCHAR(255)",

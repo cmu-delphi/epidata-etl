@@ -13,11 +13,16 @@ from dags.common.utils.helper_functions import get_s3_all_files_metadata
 
 
 @dag(
-    dag_id="nwss_backfill_asset",
+    dag_id=f"{CONST.PIPELINE_ID}_backfill_asset",
     schedule=None,
     start_date=datetime(2024, 4, 17),
     catchup=False,
-    tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, "nwss", GLOBAL_CONST.TAG_BACKFILL, GLOBAL_CONST.TAG_ASSET_GENERATOR],
+    tags=[
+        GLOBAL_CONST.TAG_REAL_INDICATOR,
+        CONST.PIPELINE_ID,
+        GLOBAL_CONST.TAG_BACKFILL,
+        GLOBAL_CONST.TAG_ASSET_GENERATOR,
+    ],
     params={
         "start_date": Param(type="string", format="date"),
         "end_date": Param(type="string", format="date"),

@@ -11,37 +11,29 @@ from airflow.sdk.bases.sensor import PokeReturnValue
 import dags.common.utils.constants as GLOBAL_CONST
 import dags.delphi_nhsn.utils.constants as CONST
 from dags.common.operators.socrata_s3_operator import SocrataToS3Operator
-from dags.common.utils.helper_functions import S3FileMetadata, check_if_socrata_updated, get_s3_latest_file_metadata
-
-
-def make_asset_result(dataset):
-    now = pendulum.now()
-    filename = (
-        f"{CONST.PIPELINE_ID}/{now.format('YYYYMMDD')}/{dataset}_{now.format(GLOBAL_CONST.TIMESTAMP_FORMAT)}.csv.gz"
-    )
-    dataset_id = CONST.REVERSE_DATASET_ID_LOOKUP[dataset]
-    return {"filename": filename, "dataset_id": dataset_id}
+from dags.common.utils.helper_functions import (
+    S3FileMetadata,
+    check_if_socrata_updated,
+    get_s3_latest_file_metadata,
+    make_asset_result,
+)
 
 
 @dag(
     start_date=datetime(2025, 4, 1),
-    dag_id="nhsn_asset_ingestion",
-    tags=["nhsn", GLOBAL_CONST.TAG_ASSET_GENERATOR],
+    dag_id=f"{CONST.PIPELINE_ID}_asset_ingestion",
+    tags=[CONST.PIPELINE_ID, GLOBAL_CONST.TAG_ASSET_GENERATOR],
     schedule=CONST.SCHEDULE,
     max_active_runs=1,
     params={
         "manual_dataset_id": Param(
             "prelim",
             type="string",
-            enum=["main", "prelim"],
+            enum=list(CONST.DATASET_ID_LOOKUP.values()),
             description="Which dataset to download from? Only one will be triggered. For manual runs only.",
         ),
-        "force_download_new": Param(
-            default=False,
-            type="boolean",
-            description="If true, forces re-download of source data, even if that data is already in the S3 bucket. Useful for manual dev runs.",
-        ),
-    },
+    }
+    | GLOBAL_CONST.FORCE_DOWNLOAD_PARAM,
 )
 def nhsn_asset():
     nhsn_asset = Asset(CONST.ASSET_NAME)
@@ -51,15 +43,15 @@ def nhsn_asset():
         if re.search("manual", context["run_id"]):
             manual_dataset = context["params"].get("manual_dataset_id")
             latest_file = get_s3_latest_file_metadata(
-                CONST.AWS_CONN_ID,
-                CONST.AWS_S3_BUCKET,
+                GLOBAL_CONST.AWS_CONN_ID,
+                GLOBAL_CONST.AWS_S3_BUCKET,
                 CONST.PIPELINE_ID,
                 metadata_prefix=manual_dataset,
             )
             if context["params"].get("force_download_new") or not latest_file:
-                result = make_asset_result(manual_dataset)
+                result = make_asset_result(CONST.PIPELINE_ID, manual_dataset)
                 context["ti"].xcom_push(key="filename", value=result["filename"])
-                context["ti"].xcom_push(key="dataset_id", value=result["dataset_id"])
+                context["ti"].xcom_push(key="dataset_id", value=CONST.DATASET_ID_LOOKUP[manual_dataset])
                 return "pull_from_api"
             else:
                 context["ti"].xcom_push(key="filename", value=latest_file.filename)
@@ -79,15 +71,15 @@ def nhsn_asset():
     def check_for_updates(**context):
         for prefix, dataset_id in [("main", CONST.MAIN_DATASET_ID), ("prelim", CONST.PRELIM_DATASET_ID)]:
             if check_if_socrata_updated(
-                aws_conn_id=CONST.AWS_CONN_ID,
-                s3_bucket=CONST.AWS_S3_BUCKET,
+                aws_conn_id=GLOBAL_CONST.AWS_CONN_ID,
+                s3_bucket=GLOBAL_CONST.AWS_S3_BUCKET,
                 pipeline_id=CONST.PIPELINE_ID,
                 socrata_prefix=prefix,
                 dataset_id=dataset_id,
             ):
-                result = make_asset_result(prefix)
+                result = make_asset_result(CONST.PIPELINE_ID, prefix)
                 context["ti"].xcom_push(key="filename", value=result["filename"])
-                context["ti"].xcom_push(key="dataset_id", value=result["dataset_id"])
+                context["ti"].xcom_push(key="dataset_id", value=dataset_id)
                 return PokeReturnValue(is_done=True)
 
         return PokeReturnValue(is_done=False)
@@ -107,10 +99,10 @@ def nhsn_asset():
     sensor = check_for_updates()
     pull_nhsn_from_api = SocrataToS3Operator(
         task_id="pull_from_api",
-        socrata_conn_id="socrata_conn_id",
-        aws_conn_id="aws_default",
+        socrata_conn_id=GLOBAL_CONST.SOCRATA_CONN_ID,
+        aws_conn_id=GLOBAL_CONST.AWS_CONN_ID,
         dataset_id="{{ ti.xcom_pull(task_ids='branch_on_run_type', key='dataset_id') or ti.xcom_pull(task_ids='check_for_updates', key='dataset_id') }}",
-        s3_bucket=CONST.AWS_S3_BUCKET,
+        s3_bucket=GLOBAL_CONST.AWS_S3_BUCKET,
         s3_key="{{ ti.xcom_pull(task_ids='branch_on_run_type', key='filename') or ti.xcom_pull(task_ids='check_for_updates', key='filename') }}",
         trigger_rule="none_failed_min_one_success",
         retries=10,

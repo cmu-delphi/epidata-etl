@@ -27,21 +27,22 @@ def make_asset_result(data_type):
 
 @dag(
     start_date=datetime(2025, 4, 1),
-    dag_id="va_respiratory_asset_ingestion",
-    tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, CONST.PIPELINE_ID, GLOBAL_CONST.TAG_ASSET_GENERATOR],
+    dag_id=f"{CONST.PIPELINE_ID}_asset_ingestion",
+    tags=[
+        GLOBAL_CONST.TAG_REAL_INDICATOR,
+        CONST.PIPELINE_ID,
+        GLOBAL_CONST.TAG_ASSET_GENERATOR,
+        GLOBAL_CONST.TAG_UNDER_CONSTRUCTION,
+    ],
     params={
         "manual_dataset_id": Param(
             "cases",
             type="string",
             enum=list(CONST.RAW_FILE_TYPE_MAPPING.keys()),
             description="Which dataset to download from? Only one will be triggered. For manual runs only.",
-        ),
-        "force_download_new": Param(
-            default=False,
-            type="boolean",
-            description="If true, forces re-download of source data, even if that data is already in the S3 bucket. Useful for manual dev runs.",
-        ),
-    },
+        )
+    }
+    | GLOBAL_CONST.FORCE_DOWNLOAD_PARAM,
     schedule=CONST.SCHEDULE,
     max_active_runs=1,
 )
@@ -54,7 +55,9 @@ def va_respiratory_asset():
     def branch_on_run_type(**context):
         if re.search("manual", context["run_id"]):
             data_type = context["params"].get("manual_dataset_id")
-            latest_file = get_s3_latest_file_metadata(CONST.AWS_CONN_ID, CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID)
+            latest_file = get_s3_latest_file_metadata(
+                GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID
+            )
             if context["params"].get("force_download_new") or not latest_file:
                 result = make_asset_result(data_type)
                 context["ti"].xcom_push(key="s3_filename", value=result["s3_filename"])
@@ -83,7 +86,7 @@ def va_respiratory_asset():
             log.info("Checking dataset", metadata=metadata, raw_file_suffix=raw_file_suffix)
 
             latest_s3_file = get_s3_latest_file_metadata(
-                CONST.AWS_CONN_ID, CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID, metadata_prefix=metadata
+                GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID, metadata_prefix=metadata
             )
 
             if not latest_s3_file:
@@ -153,10 +156,10 @@ def va_respiratory_asset():
 
     pull_va_respiratory_from_website = HttpToS3Operator(
         task_id=f"pull_{CONST.PIPELINE_ID}_from_website",
-        aws_conn_id="aws_default",
-        http_conn_id="va_respiratory_default",
+        aws_conn_id=GLOBAL_CONST.AWS_CONN_ID,
+        http_conn_id=CONST.HTTP_CONN_ID,
         endpoint="/DataFileDownloads?container=seasonal-review&filePath={{ ti.xcom_pull(task_ids='branch_on_run_type', key='raw_filename') or ti.xcom_pull(task_ids='check_if_updated', key='raw_filename') }}",
-        s3_bucket=CONST.AWS_S3_BUCKET,
+        s3_bucket=GLOBAL_CONST.AWS_S3_BUCKET,
         s3_key="{{ ti.xcom_pull(task_ids='branch_on_run_type', key='s3_filename') or ti.xcom_pull(task_ids='check_if_updated', key='s3_filename') }}",
         trigger_rule="none_failed_min_one_success",
     )

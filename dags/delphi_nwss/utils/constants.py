@@ -115,9 +115,3 @@ GEOS = {
     # "county": "county_fips",  # TODO add after we figure out how to deal with the geo aggregations
 }
 DATA_SOURCES = {"cdc_verily": "cdc", "state_territory": "state_terr", "wws": "wws", "cdc_biobot": "cdc"}
-
-# If "day", then the second report in a day will be treated as a patch. If
-# "week", then the second report in a week will be treated as a patch. If
-# "hour", then the second report in an hour will be treated as a patch. And so
-# on.
-DAG_REPORT_CADENCE = "day"

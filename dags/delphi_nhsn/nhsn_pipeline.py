@@ -22,7 +22,7 @@ from dags.delphi_nhsn.utils.nhsn_tasks import nhsn_geomapping, normalize_nhsn_ta
     tags=[
         GLOBAL_CONST.TAG_REAL_INDICATOR,
         GLOBAL_CONST.TAG_ASSET_CONSUMER,
-        "nhsn",
+        CONST.PIPELINE_ID,
     ],
     template_searchpath=[
         f"{GLOBAL_CONST.BASE_SQL_PATH}/nhsn/",
@@ -90,14 +90,14 @@ def nhsn():
             "overwrite": overwrite_flag,
             "primary_keys": CONST.LONG_TABLE_PRIMARY_KEYS,
         },
-        postgres_conn_id=CONST.PG_CONN_ID,
+        postgres_conn_id=GLOBAL_CONST.PG_CONN_ID,
     )
 
     pull_nhsn_from_s3 = S3ToPostgresOperator(
         task_id="pull_nhsn_from_s3",
-        aws_conn_id=CONST.AWS_CONN_ID,
-        postgres_conn_id=CONST.PG_CONN_ID,
-        s3_bucket=CONST.AWS_S3_BUCKET,
+        aws_conn_id=GLOBAL_CONST.AWS_CONN_ID,
+        postgres_conn_id=GLOBAL_CONST.PG_CONN_ID,
+        s3_bucket=GLOBAL_CONST.AWS_S3_BUCKET,
         s3_key=filename,
         postgres_table_name=f"{CONST.PIPELINE_ID}.{load_table_prefix}_{source_date_str}",
         schema_types=None,
@@ -125,9 +125,9 @@ def nhsn():
     acq_name = get_acq_name(load_table_prefix)
     # the final step that loads data into the API; all signal processing Tasks should ultimately chain to this:
     acquisition_task = AcquisitionOperator(
-        postgres_conn_id=CONST.PG_CONN_ID,
-        ssh_conn_id="acquisition_ssh_default",
-        cronicle_conn_id="cronicle_default",
+        postgres_conn_id=GLOBAL_CONST.PG_CONN_ID,
+        ssh_conn_id=GLOBAL_CONST.ACQUISITION_CONN_ID,
+        cronicle_conn_id=GLOBAL_CONST.CRONICLE_CONN_ID,
         time_type="week",
         issue_date=source_date_str,
         source=acq_name,
@@ -146,7 +146,7 @@ def nhsn():
     # 2. Setup versioning tables and triggers.
     # 3. Load everything from the single table into the versioned table.
     versioning_tasks = make_versioning_tasks(
-        CONST.PG_CONN_ID,
+        GLOBAL_CONST.PG_CONN_ID,
         CONST.PIPELINE_ID,
         column_types={
             "signal": "TEXT",

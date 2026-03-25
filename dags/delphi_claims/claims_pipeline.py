@@ -15,19 +15,20 @@ from dags.delphi_claims.utils.claims_task_groups import (
 )
 from dags.delphi_claims.utils.claims_tasks import create_long_table, get_table_postfix
 
-claims_asset = Asset(CONST.ASSET)
-
 
 @dag(
+    # preserving dag_id name to keep history together
     dag_id=CONST.PIPELINE_ID,
-    schedule=claims_asset,
+    schedule=Asset(CONST.ASSET_NAME),
     start_date=pendulum.datetime(2017, 8, 15, tz="America/New_York"),
     catchup=False,
-    tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, "claims", GLOBAL_CONST.TAG_ASSET_CONSUMER],
+    tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, CONST.PIPELINE_ID, GLOBAL_CONST.TAG_ASSET_CONSUMER],
     template_searchpath=CONST.SEARCHPATH,
     user_defined_macros={"zip": zip},
 )
 def claims_data():
+    claims_asset = Asset(CONST.ASSET_NAME)
+
     @task(inlets=[claims_asset])
     def get_overwrite_flag(triggering_asset_events):
         return get_asset_metadata_value(

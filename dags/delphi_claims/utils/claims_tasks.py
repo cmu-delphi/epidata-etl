@@ -24,7 +24,7 @@ FTP_ROOT_DIR = "/claims/receiving"
 schedule = CronDataIntervalTimetable("0 0 * * *", timezone="UTC")
 
 
-claims_asset = Asset(CONST.ASSET)
+claims_asset = Asset(CONST.ASSET_NAME)
 
 
 @task(
@@ -35,7 +35,7 @@ claims_asset = Asset(CONST.ASSET)
 def create_normalized(geo_level_col, geo_prefix, table_postfix, **context):
     """Create a normalized table for the from the raw one. Note that this WILL always destroy the later table."""
     geo_table_postfix = geo_prefix + "_" + table_postfix
-    pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
+    pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     pg_hook.run_template(
         sql=Path("include/sql/claims/normalize_claims.sql"),
         params={
@@ -66,7 +66,7 @@ def create_normalized(geo_level_col, geo_prefix, table_postfix, **context):
 
 @task
 def calc_seven_day_sum(table_postfix, **context):
-    pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
+    pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     pg_hook.run_template(
         sql=Path("include/sql/common/calculate_parallel_seven_day_sum.sql"),
         params={
@@ -93,7 +93,7 @@ def get_table_postfix(triggering_asset_events):
 
 @task
 def create_long_table(table_postfix, overwrite, **context):
-    pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
+    pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     table_name = "long_" + table_postfix
     pg_hook.run_template(
         sql=Path("include/sql/common/create_and_overwrite_tables.sql"),
@@ -121,7 +121,7 @@ def create_long_table(table_postfix, overwrite, **context):
 @task
 def censor_ratio_and_insert(geo_level, table_postfix, indicator_source, **context):
     """remove the entries which have fewer than CENSOR_THRESHOLD entries."""
-    pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
+    pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     pg_hook.run_template(
         sql=Path("include/sql/claims/censor_ratio_insert.sql"),
         params={
@@ -155,7 +155,7 @@ def get_relevant_file_dicts(date_range: tuple[str, str], **context) -> list[dict
     """
     start_date, end_date = date_range
     ssh_hook = SSHHook(ssh_conn_id=CONST.FTP_CONN_ID)
-    pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
+    pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     paramiko_client = ssh_hook.get_conn()
     sftp_client = paramiko_client.open_sftp()
     sftp_client.chdir(CONST.FTP_ROOT_DIR)

@@ -4,6 +4,7 @@ import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Dict
 
 import pendulum
 import structlog
@@ -178,7 +179,9 @@ def get_report_ts_actual(tz: Timezone = Timezone("UTC"), **context):  # noqa: AR
 
 
 @task
-def run_sql(sql: str | Path, params: dict, postgres_conn_id: str = "postgres_default", **context):  # pragma: no cover
+def run_sql(
+    sql: str | Path, params: dict, postgres_conn_id: str = GLOBAL_CONST.PG_CONN_ID, **context
+):  # pragma: no cover
     from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
 
     pg_hook = PostgresHookDelphi(postgres_conn_id=postgres_conn_id)
@@ -358,3 +361,12 @@ def check_if_socrata_updated(
     logger.info("Latest API update timestamp: ", ts=latest_api_timestamp, dataset_id=dataset_id)
     # Compare timestamps
     return latest_api_timestamp > latest_s3_file.delphi_ts
+
+
+def make_asset_result(pipeline_id, file_prefix, file_ext=".csv.gz") -> Dict[str, str]:
+    now = pendulum.now()
+    filename = (
+        f"{pipeline_id}/{now.format('YYYYMMDD')}/{file_prefix}_{now.format(GLOBAL_CONST.TIMESTAMP_FORMAT)}{file_ext}"
+    )
+    result_dict = {"filename": filename}
+    return result_dict

@@ -11,20 +11,17 @@ from airflow.sdk.bases.sensor import PokeReturnValue
 import dags.common.utils.constants as GLOBAL_CONST
 import dags.delphi_nwss.utils.constants as CONST
 from dags.common.operators.socrata_s3_operator import SocrataToS3Operator
-from dags.common.utils.helper_functions import S3FileMetadata, check_if_socrata_updated, get_s3_latest_file_metadata
-
-
-def make_asset_result(disease):
-    now = pendulum.now()
-    filename = (
-        f"{CONST.PIPELINE_ID}/{now.format('YYYYMMDD')}/{disease}_{now.format(GLOBAL_CONST.TIMESTAMP_FORMAT)}.csv.gz"
-    )
-    return {"filename": filename, "dataset_id": CONST.DATASET_MAPPING[disease]}
+from dags.common.utils.helper_functions import (
+    S3FileMetadata,
+    check_if_socrata_updated,
+    get_s3_latest_file_metadata,
+    make_asset_result,
+)
 
 
 @dag(
     start_date=datetime(2025, 4, 1),
-    dag_id="nwss_socrata_asset_ingestion",
+    dag_id=f"{CONST.PIPELINE_ID}_socrata_asset_ingestion",
     tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, "nwss", "nwss_socrata", GLOBAL_CONST.TAG_ASSET_GENERATOR],
     schedule=CONST.SCHEDULE,
     max_active_runs=1,
@@ -34,13 +31,9 @@ def make_asset_result(disease):
             type="string",
             enum=list(CONST.DATASET_MAPPING.keys()),
             description="Which dataset to download from? Only one will be triggered. For manual runs only.",
-        ),
-        "force_download_new": Param(
-            default=False,
-            type="boolean",
-            description="If true, forces re-download of source data, even if that data is already in the S3 bucket. Useful for manual dev runs.",
-        ),
-    },
+        )
+    }
+    | GLOBAL_CONST.FORCE_DOWNLOAD_PARAM,
 )
 def nwss_socrata_asset():
     nwss_asset = Asset(CONST.ASSET_NAME)
@@ -59,9 +52,9 @@ def nwss_socrata_asset():
                 file_suffix=".csv.gz",
             )
             if context["params"].get("force_download_new") or not latest_file:
-                result = make_asset_result(disease)
+                result = make_asset_result(CONST.PIPELINE_ID, disease)
                 context["ti"].xcom_push(key="filename", value=result["filename"])
-                context["ti"].xcom_push(key="dataset_id", value=result["dataset_id"])
+                context["ti"].xcom_push(key="dataset_id", value=CONST.DATASET_MAPPING[disease])
                 return "pull_from_api"
             else:
                 context["ti"].xcom_push(key="filename", value=latest_file.filename)
@@ -87,9 +80,9 @@ def nwss_socrata_asset():
                 socrata_prefix=disease,
                 dataset_id=dataset_id,
             ):
-                result = make_asset_result(disease)
+                result = make_asset_result(CONST.PIPELINE_ID, disease)
                 context["ti"].xcom_push(key="filename", value=result["filename"])
-                context["ti"].xcom_push(key="dataset_id", value=result["dataset_id"])
+                context["ti"].xcom_push(key="dataset_id", value=CONST.DATASET_MAPPING[disease])
                 return PokeReturnValue(is_done=True)
 
         return PokeReturnValue(is_done=False)
@@ -110,7 +103,7 @@ def nwss_socrata_asset():
 
     pull_nwss_from_api = SocrataToS3Operator(
         task_id="pull_from_api",
-        socrata_conn_id="socrata_conn_id",
+        socrata_conn_id=GLOBAL_CONST.SOCRATA_CONN_ID,
         aws_conn_id=GLOBAL_CONST.AWS_CONN_ID,
         dataset_id="{{ ti.xcom_pull(task_ids='branch_on_run_type', key='dataset_id') or ti.xcom_pull(task_ids='check_for_updates', key='dataset_id') }}",
         s3_bucket=GLOBAL_CONST.AWS_S3_BUCKET,

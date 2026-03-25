@@ -3,36 +3,30 @@
 import re
 from datetime import datetime
 
-import pendulum
 from airflow.exceptions import AirflowFailException
-from airflow.sdk import Asset, Label, Metadata, Param, dag, task
+from airflow.sdk import Asset, Label, Metadata, dag, task
 from airflow.sdk.bases.sensor import PokeReturnValue
 
 import dags.common.utils.constants as GLOBAL_CONST
 import dags.delphi_nssp.utils.constants as CONST
 from dags.common.operators.http_to_s3_operator import HttpToS3Operator
-from dags.common.utils.helper_functions import S3FileMetadata, check_if_github_updated, get_s3_latest_file_metadata
+from dags.common.utils.helper_functions import (
+    S3FileMetadata,
+    check_if_github_updated,
+    get_s3_latest_file_metadata,
+    make_asset_result,
+)
 
-
-def make_asset_result():
-    now = pendulum.now()
-    filename = f"{CONST.PIPELINE_ID}/{now.format('YYYYMMDD')}/{CONST.GITHUB_PREFIX}_{now.format(GLOBAL_CONST.TIMESTAMP_FORMAT)}.parquet"
-    return {"filename": filename}
+FILE_EXT = ".parquet"
 
 
 @dag(
     start_date=datetime(2025, 4, 1),
-    dag_id="nssp_github_asset_ingestion",
-    tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, "nssp", "nssp_github", GLOBAL_CONST.TAG_ASSET_GENERATOR],
+    dag_id=f"{CONST.PIPELINE_ID}_github_asset_ingestion",
+    tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, CONST.PIPELINE_ID, "nssp_github", GLOBAL_CONST.TAG_ASSET_GENERATOR],
     schedule=CONST.SCHEDULE,
     max_active_runs=1,
-    params={
-        "force_download_new": Param(
-            default=False,
-            type="boolean",
-            description="If true, forces re-download of source data, even if that data is already in the S3 bucket. Useful for manual dev runs.",
-        ),
-    },
+    params=GLOBAL_CONST.FORCE_DOWNLOAD_PARAM,
 )
 def nssp_github_asset():
     nssp_asset = Asset(CONST.ASSET_NAME)
@@ -47,7 +41,7 @@ def nssp_github_asset():
                 metadata_prefix=CONST.GITHUB_PREFIX,
             )
             if context["params"].get("force_download_new") or not latest_file:
-                result = make_asset_result()
+                result = make_asset_result(CONST.PIPELINE_ID, CONST.GITHUB_PREFIX, file_ext=FILE_EXT)
                 context["ti"].xcom_push(key="filename", value=result["filename"])
                 return "pull_from_github"
             else:
@@ -67,15 +61,15 @@ def nssp_github_asset():
     )
     def check_for_updates(**context):
         if check_if_github_updated(
-            CONST.GITHUB_CONN_ID,
-            CONST.AWS_CONN_ID,
+            GLOBAL_CONST.GITHUB_API_CONN_ID,
+            GLOBAL_CONST.AWS_CONN_ID,
             f"repos/{CONST.OWNER}/{CONST.REPO}/commits?path={CONST.PATH}&per_page=1",
-            CONST.AWS_S3_BUCKET,
+            GLOBAL_CONST.AWS_S3_BUCKET,
             CONST.PIPELINE_ID,
             CONST.GITHUB_PREFIX,
             "*",
         ):
-            result = make_asset_result()
+            result = make_asset_result(CONST.PIPELINE_ID, file_prefix=CONST.GITHUB_PREFIX, file_ext=FILE_EXT)
             context["ti"].xcom_push(key="filename", value=result["filename"])
             return PokeReturnValue(is_done=True)
 
@@ -97,10 +91,10 @@ def nssp_github_asset():
 
     pull_nssp_from_github = HttpToS3Operator(
         task_id="pull_from_github",
-        http_conn_id="github_raw_content_default",
-        aws_conn_id="aws_default",
-        endpoint=f"/{CONST.OWNER}/{CONST.REPO}/refs/heads/main/{CONST.PATH}/latest.parquet",
-        s3_bucket=CONST.AWS_S3_BUCKET,
+        http_conn_id=GLOBAL_CONST.GITHUB_DATA_CONN_ID,
+        aws_conn_id=GLOBAL_CONST.AWS_CONN_ID,
+        endpoint=f"/{CONST.OWNER}/{CONST.REPO}/refs/heads/main/{CONST.PATH}/latest{FILE_EXT}",
+        s3_bucket=GLOBAL_CONST.AWS_S3_BUCKET,
         s3_key="{{ ti.xcom_pull(task_ids='branch_on_run_type', key='filename') or ti.xcom_pull(task_ids='check_for_updates', key='filename') }}",
         trigger_rule="none_failed_min_one_success",
     )

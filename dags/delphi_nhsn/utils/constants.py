@@ -31,10 +31,6 @@ EXTRACT_ONLY_GEOS = [
 ]
 LONG_TABLE_PRIMARY_KEYS = ["signal", "geo_type", "geo_value", "fill_method", "time_value"]
 
-# connection ids
-AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET", "localdev")
-PG_CONN_ID = "postgres_default"
-AWS_CONN_ID = "aws_default"
 
 # dataset identifiers
 PIPELINE_ID = "nhsn"

@@ -13,13 +13,13 @@ from dags.common.utils.helper_functions import get_s3_all_files_metadata
 
 
 @dag(
-    dag_id="nhsn_backfill_asset",
+    dag_id=f"{CONST.PIPELINE_ID}_backfill_asset",
     schedule=None,
     start_date=datetime(2024, 4, 17),
     catchup=False,
     tags=[
         GLOBAL_CONST.TAG_REAL_INDICATOR,
-        "nhsn",
+        CONST.PIPELINE_ID,
         GLOBAL_CONST.TAG_BACKFILL,
         GLOBAL_CONST.TAG_ASSET_GENERATOR,
     ],
@@ -54,7 +54,7 @@ def nhsn_backfill_dag():
         end_date = pendulum.from_format(context["params"]["end_date"], "YYYY-MM-DD")
 
         # Get all files metadata from S3 for this pipeline
-        s3_files = get_s3_all_files_metadata(CONST.AWS_CONN_ID, CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID)
+        s3_files = get_s3_all_files_metadata(GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID)
 
         # Filter down to just the files within the date range
         s3_files = [

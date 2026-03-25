@@ -13,11 +13,16 @@ from dags.delphi_claims.utils.claims_tasks import get_relevant_file_dicts
 
 
 @dag(
-    dag_id="claims_backfill_asset",
+    dag_id=f"{CONST.PIPELINE_ID}_backfill_asset",
     schedule=None,
     start_date=datetime(2024, 4, 17),
     catchup=False,
-    tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, "claims", GLOBAL_CONST.TAG_BACKFILL, GLOBAL_CONST.TAG_ASSET_GENERATOR],
+    tags=[
+        GLOBAL_CONST.TAG_REAL_INDICATOR,
+        CONST.PIPELINE_ID,
+        GLOBAL_CONST.TAG_BACKFILL,
+        GLOBAL_CONST.TAG_ASSET_GENERATOR,
+    ],
     # this is 1 because there is a bug when assets are generated at times that are too close together, see
     # https://github.com/apache/airflow/issues/54659
     max_active_tasks=1,
@@ -41,7 +46,7 @@ from dags.delphi_claims.utils.claims_tasks import get_relevant_file_dicts
     },
 )
 def backfill_dag():
-    claims_asset = Asset(CONST.ASSET)
+    claims_asset = Asset(CONST.ASSET_NAME)
 
     @task
     def data_date_range(**context):
