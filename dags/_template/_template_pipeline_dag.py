@@ -50,6 +50,8 @@ DATASET_ID = "test" # dataset identifier used for socrata / cdc sources
     max_active_runs=1,
 )
 def source():
+    overwrite_flag = RUNTIME_ENVIRONMENT in ["local", "development"]
+
     # TODO this solution does not account for race conditions
     check_updates = PythonSensor(
         task_id=f"check_{DAG_ID}_updates",
@@ -67,7 +69,7 @@ def source():
             "table_name": "source.pull_data",
             "columns": ALL_SOURCE_COLUMNS,
             "source": DAG_ID,
-            "runtime_environment": RUNTIME_ENVIRONMENT,
+            "overwrite": overwrite_flag,
         },
     )
 
@@ -130,7 +132,7 @@ def source():
         postgres_conn_id=PG_CONN_ID,
         schema_types=ALL_SOURCE_COLUMNS,
         s3_bucket=AWS_S3_BUCKET,
-        mode="drop-create",
+        mode="drop-create" if overwrite_flag else "create",
         trigger_rule="none_failed_min_one_success",
     )
 

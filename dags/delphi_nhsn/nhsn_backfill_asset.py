@@ -36,6 +36,11 @@ from dags.common.utils.helper_functions import get_s3_all_files_metadata
             type="boolean",
             description="Whether this backfill is for patching or not. Currently just a metadata flag with no other consequences.",
         ),
+        "delay_assets": Param(
+            10 * 60,
+            type="integer",
+            description="Seconds to sleep between asset events to avoid downstream DAG overwhelm. Default tuned to average ~10 min per legacy Acquisition run.",
+        ),
     },
 )
 def nhsn_backfill_dag():
@@ -76,19 +81,26 @@ def nhsn_backfill_dag():
         # Convert back to a list of dicts, so they can be serialized by Airflow
         return [s3_file.__dict__ for s3_file in latest_file_by_date.values()]
 
-    # Throttle concurrency to avoid creating too many Asset Events at once and
-    # running into https://github.com/apache/airflow/issues/54659
     @task(
         outlets=[Asset(CONST.ASSET_NAME)],
         map_index_template="{{ file_dict['filename'] }}",
         max_active_tis_per_dag=1,
     )
-    def create_asset_events(file_dict):
-        # Wait to mitigate downstream DAG overwhelm
-        time.sleep(1)
-
+    def create_asset_events(file_dict, **context):
+        file_dict["backfill"] = True
+        # The first asset doesn't need to sleep.
+        if context["ti"].map_index != 0:
+            # Throttle to avoid overwhelming legacy Acquisition.
+            # Also, Airflow will group asset events if they happen too quickly,
+            # so this helps avoid that:
+            # https://github.com/apache/airflow/issues/56750
+            time.sleep(context["params"].get("delay_assets", 1))
         yield Metadata(Asset(CONST.ASSET_NAME), file_dict)
 
+    # Due to luck, the Assets will be generated in the order of the input list,
+    # but Airflow doesn't guarantee this. It might change in the future. I don't
+    # know a way to future proof this. We'll just have to hope that doesn't
+    # happen.
     create_asset_events.expand(file_dict=get_files_list())
 
 

@@ -10,7 +10,7 @@ import dags.delphi_nhsn.utils.constants as CONST
 from dags.common.operators.acq_operator import AcquisitionOperator
 from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.task_groups.versioning import make_versioning_tasks
-from dags.common.utils.helper_functions import get_asset, run_sql
+from dags.common.utils.helper_functions import get_asset_metadata_value, run_sql
 from dags.delphi_nhsn.utils.nhsn_tasks import nhsn_geomapping, normalize_nhsn_table
 
 
@@ -38,30 +38,43 @@ def nhsn():
     @task(inlets=[nhsn_asset])
     def get_filename(triggering_asset_events):
         """Get the filename from the asset"""
-        return get_asset(triggering_asset_events, nhsn_asset, "filename")
+        return get_asset_metadata_value(triggering_asset_events, nhsn_asset, "filename")
 
     # TODO may want a task checking if this file has already been inserted
     @task(inlets=[nhsn_asset])
     def get_source_date(triggering_asset_events):
         """Get the logical date, either from local context, or from the asset."""
-        return get_asset(triggering_asset_events, nhsn_asset, "source_date")
+        return get_asset_metadata_value(triggering_asset_events, nhsn_asset, "source_date")
 
     @task(inlets=[nhsn_asset])
     def get_delphi_ts(triggering_asset_events):
         """Get the current date, either from local context, or from the asset."""
-        return get_asset(triggering_asset_events, nhsn_asset, "delphi_ts")
+        return get_asset_metadata_value(triggering_asset_events, nhsn_asset, "delphi_ts")
 
     @task(inlets=[nhsn_asset])
     def get_table_prefix(triggering_asset_events):
         """Get the data source to use as a prefix (either github or socrata)"""
-        return get_asset(triggering_asset_events, nhsn_asset, "metadata")
+        return get_asset_metadata_value(triggering_asset_events, nhsn_asset, "metadata")
+
+    @task(inlets=[nhsn_asset])
+    def get_overwrite_flag(triggering_asset_events):
+        return get_asset_metadata_value(
+            triggering_asset_events, nhsn_asset, "backfill", default=False
+        ) or CONST.RUNTIME_ENVIRONMENT in ["local", "development"]
+
+    @task
+    def overwrite_helper(overwrite_flag):
+        """Workaround for not being able to do conditional logic on XComArgs."""
+        return f"{'drop-create' if overwrite_flag else 'create'}"
 
     filename = get_filename()
     delphi_ts = get_delphi_ts()  # Unused atm.
     source_date_str = get_source_date()
     load_table_prefix = get_table_prefix()
+    overwrite_flag = get_overwrite_flag()
+    _overwrite_helper = overwrite_helper(overwrite_flag)
 
-    create_long_table = run_sql(
+    create_long_table = run_sql.override(task_id="create_long_table")(
         sql=Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/common/create_and_overwrite_tables.sql"),
         params={
             "source": CONST.PIPELINE_ID,
@@ -74,11 +87,10 @@ def nhsn():
                 "time_value": "DATE",
                 "value": "DOUBLE PRECISION",
             },
-            "runtime_environment": CONST.RUNTIME_ENVIRONMENT,
+            "overwrite": overwrite_flag,
             "primary_keys": CONST.LONG_TABLE_PRIMARY_KEYS,
         },
         postgres_conn_id=CONST.PG_CONN_ID,
-        task_id="create_long_table",
     )
 
     pull_nhsn_from_s3 = S3ToPostgresOperator(
@@ -89,7 +101,7 @@ def nhsn():
         s3_key=filename,
         postgres_table_name=f"{CONST.PIPELINE_ID}.{load_table_prefix}_{source_date_str}",
         schema_types=None,
-        mode="create" if CONST.RUNTIME_ENVIRONMENT in ["production", "staging"] else "drop-create",
+        mode=_overwrite_helper,
         trigger_rule="none_failed_min_one_success",
     )
 
@@ -126,6 +138,8 @@ def nhsn():
     filename >> pull_nhsn_from_s3
     source_date_str >> geomapping_group
     load_table_prefix >> create_long_table
+    overwrite_flag >> create_long_table
+    _overwrite_helper >> pull_nhsn_from_s3
     source_date_str >> create_long_table >> pull_nhsn_from_s3 >> signal_columns >> geomapping_group
 
     # 1. Create long table of all the data: signal, week_end, geo_value, fill_method, value. (done above)

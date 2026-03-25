@@ -146,35 +146,3 @@ def test_get_relevant_file_dicts_raises_when_no_files(mocker):
     with pytest.raises(ValueError, match="No relevant data."):
         get_relevant_file_dicts_fn(("2024-01-01", "2024-02-01"), **context)
 
-
-def test_create_asset_event_yields_metadata(mocker):
-    create_asset_event_fn = get_callable_from_task(claims_tasks.create_asset_event)
-
-    # Avoid test delay
-    mocker.patch("dags.delphi_claims.utils.claims_tasks.time.sleep")
-
-    # Replace Metadata with a lightweight stub to capture arguments
-    class DummyMetadata:
-        def __init__(self, asset, payload):
-            self.asset = asset
-            self.payload = payload
-
-    mocker.patch(
-        "dags.delphi_claims.utils.claims_tasks.Metadata",
-        side_effect=DummyMetadata,
-    )
-
-    file_dict = {
-        "date": "2024-01-10",
-        "filenames": ["file1.parquet"],
-        "table_postfix": "claims_202401",
-    }
-
-    events = list(create_asset_event_fn(file_dict))
-
-    assert len(events) == 1
-    event = events[0]
-    assert isinstance(event, DummyMetadata)
-    assert event.asset is claims_tasks.claims_asset
-    assert event.payload is file_dict
-

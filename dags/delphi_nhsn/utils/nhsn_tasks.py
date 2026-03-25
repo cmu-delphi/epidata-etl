@@ -3,8 +3,9 @@
 from pathlib import Path
 from typing import Literal
 
-import dags.delphi_nhsn.utils.constants as CONST
 from airflow.sdk import task
+
+import dags.delphi_nhsn.utils.constants as CONST
 from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
 
 

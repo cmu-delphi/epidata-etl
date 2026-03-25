@@ -1,4 +1,4 @@
-"""indicator pipeline for nndss (notifiable diease)"""
+"""indicator pipeline for nndss (notifiable disease)"""
 
 from datetime import datetime
 from pathlib import Path
@@ -54,6 +54,8 @@ def nndss():
         if table_prefix not in CONST.VALID_PREFIXES:
             raise AirflowFailException(f"{table_prefix} isn't one of the allowed prefixes: {CONST.VALID_PREFIXES}")
 
+        overwrite_flag = extra["backfill"] or CONST.RUNTIME_ENVIRONMENT in ["local", "development"]
+
         return {
             "s3_filename": extra["filename"],
             "source_date": extra["source_date"],
@@ -62,11 +64,16 @@ def nndss():
             "normalized_table_name": f"{table_prefix}_normalized_{extra['source_date']}",
             "long_table_name": f"{table_prefix}_{CONST.LONG_TABLE_NAME}_{extra['source_date']}",
             "acq_table_name": f"{table_prefix}_acq_table_{extra['source_date']}",
+            "overwrite_flag": overwrite_flag,
+            # We have to compute this ahead of time, since we can't do
+            # conditional logic on XComs outside a task and S3ToPostgresOperator
+            # doesn't do this logic internally.
+            "overwrite_helper": "drop-create" if overwrite_flag else "create",
         }
 
     dag_data = get_dag_data()
 
-    _create_long_table = run_sql(
+    _create_long_table = run_sql.override(task_id="create_long_table")(
         Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/common/create_and_overwrite_tables.sql"),
         params={
             "source": CONST.PIPELINE_ID,
@@ -80,9 +87,8 @@ def nndss():
                 "value": "DOUBLE PRECISION",
             },
             "primary_keys": CONST.LONG_TABLE_PRIMARY_KEYS,
-            "runtime_environment": CONST.RUNTIME_ENVIRONMENT,
+            "overwrite": dag_data["overwrite_flag"],
         },
-        task_id="create_long_table",
     )
 
     pull_nndss_from_s3 = S3ToPostgresOperator(
@@ -93,7 +99,7 @@ def nndss():
         s3_key=dag_data["s3_filename"],
         postgres_table_name=f"{CONST.PIPELINE_ID}.{dag_data['load_table_name']}",
         schema_types=None,
-        mode="create" if CONST.RUNTIME_ENVIRONMENT in ["production", "staging"] else "drop-create",
+        mode=dag_data["overwrite_helper"],
         trigger_rule="none_failed_min_one_success",
     )
 
@@ -110,8 +116,7 @@ def nndss():
         f"{CONST.PIPELINE_ID}.{dag_data['acq_table_name']}",
     )
 
-    # the final step that loads data into the API; all signal processing Tasks should ultimately chain to this and versioning:
-    # TODO: Operator doesn't work because handling time_values with epiweeks time is not implemented.
+    # TODO: Operator does not implement handling for time_values with epiweeks.
     # acquisition_task = AcquisitionOperator(
     #     postgres_conn_id=CONST.PG_CONN_ID,
     #     ssh_conn_id="acquisition_ssh_default",

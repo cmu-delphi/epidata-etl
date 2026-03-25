@@ -12,7 +12,7 @@ from dags.common.operators.acq_operator import AcquisitionOperator
 from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.task_groups.versioning import make_versioning_tasks
 from dags.common.utils.helper_functions import (
-    get_asset,
+    get_asset_metadata_value,
     run_sql,
 )
 from dags.delphi_nssp.utils.nssp_tasks import make_acq_table, normalize_nssp_table, nssp_geomapping
@@ -44,31 +44,44 @@ def nssp():
     @task(inlets=[nssp_asset])
     def get_s3_filename(triggering_asset_events):
         """Get the filename from the asset"""
-        return get_asset(triggering_asset_events, nssp_asset, "filename")
+        return get_asset_metadata_value(triggering_asset_events, nssp_asset, "filename")
 
     # TODO may want a task checking if this file has already been inserted
     @task(inlets=[nssp_asset])
     def get_source_date(triggering_asset_events):
         """Get the logical date, either from local context, or from the asset."""
-        return get_asset(triggering_asset_events, nssp_asset, "source_date")
+        return get_asset_metadata_value(triggering_asset_events, nssp_asset, "source_date")
 
     @task(inlets=[nssp_asset])
     def get_delphi_ts(triggering_asset_events):
         """Get the current date, either from local context, or from the asset."""
-        return get_asset(triggering_asset_events, nssp_asset, "delphi_ts")
+        return get_asset_metadata_value(triggering_asset_events, nssp_asset, "delphi_ts")
 
     @task(inlets=[nssp_asset])
     def get_table_prefix(triggering_asset_events):
         """Get the data source to use as a prefix (either github or socrata)"""
-        table_prefix = get_asset(triggering_asset_events, nssp_asset, "metadata")
+        table_prefix = get_asset_metadata_value(triggering_asset_events, nssp_asset, "metadata")
         if table_prefix not in CONST.VALID_PREFIXES:
             raise AirflowFailException(f"{table_prefix} isn't one of the allowed prefixes: {CONST.VALID_PREFIXES}")
         return table_prefix
+
+    @task(inlets=[nssp_asset])
+    def get_overwrite_flag(triggering_asset_events):
+        return get_asset_metadata_value(
+            triggering_asset_events, nssp_asset, "backfill", default=False
+        ) or CONST.RUNTIME_ENVIRONMENT in ["local", "development"]
+
+    @task
+    def overwrite_helper(overwrite_flag):
+        """Workaround for not being able to do conditional logic on XComArgs."""
+        return f"{'drop-create' if overwrite_flag else 'create'}"
 
     s3_filename = get_s3_filename()
     delphi_ts = get_delphi_ts()
     source_date_str = get_source_date()
     load_table_prefix = get_table_prefix()
+    overwrite_flag = get_overwrite_flag()
+    _overwrite_helper = overwrite_helper(overwrite_flag)
 
     @task
     def get_long_table_name(prefix, source_date_str):
@@ -76,7 +89,7 @@ def nssp():
 
     long_table_name = get_long_table_name(load_table_prefix, source_date_str)
 
-    _create_long_table = run_sql(
+    _create_long_table = run_sql.override(task_id="create_long_table")(
         Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/common/create_and_overwrite_tables.sql"),
         params={
             "source": CONST.PIPELINE_ID,
@@ -90,7 +103,7 @@ def nssp():
                 VERSIONING_VALUE_NAME: "DOUBLE PRECISION",
             },
             "primary_keys": CONST.LONG_TABLE_PRIMARY_KEYS,
-            "runtime_environment": CONST.RUNTIME_ENVIRONMENT,
+            "overwrite": overwrite_flag,
         },
     )
 
@@ -102,7 +115,7 @@ def nssp():
         s3_key=s3_filename,
         postgres_table_name=f"{CONST.PIPELINE_ID}.{load_table_prefix}_{source_date_str}",
         schema_types=None,
-        mode="create" if CONST.RUNTIME_ENVIRONMENT in ["production", "staging"] else "drop-create",
+        mode=_overwrite_helper,
         trigger_rule="none_failed_min_one_success",
     )
 
@@ -145,6 +158,8 @@ def nssp():
     source_date_str >> pull_nssp_from_s3
     s3_filename >> pull_nssp_from_s3
     source_date_str >> geomapping_task
+    overwrite_flag >> _create_long_table
+    _overwrite_helper >> pull_nssp_from_s3
     source_date_str >> _create_long_table >> pull_nssp_from_s3 >> normalize_load_table >> geomapping_task
 
     # 1. Create long table of all the data: signal, week_end, geo_value, fill_method, value. (done above)

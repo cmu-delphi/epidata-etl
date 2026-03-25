@@ -237,14 +237,37 @@ def determine_pull_source(
         return pull_old_task_id if key else f"check_{source}_updates"
 
 
-def get_asset(triggering_asset_events, asset_obj, metadata_name):  # pragma: no cover
+_NO_DEFAULT = object()
+
+
+def get_asset_metadata_value(
+    triggering_asset_events, asset_obj, metadata_key, default=_NO_DEFAULT
+) -> dict:  # pragma: no cover
     """Adding default warnings and potentially other processing to getting asset info."""
     asset_event = triggering_asset_events[asset_obj]
     if len(asset_event) == 0:
         raise ValueError(
             f"There are no events for this asset, {asset_obj}. Run the dag that generates this asset or manually add one."
         )
-    return asset_event[-1].extra[metadata_name]
+    if len(asset_event) > 1:
+        print(f"Asset events dump: {[e.extra for e in asset_event]}")
+        raise ValueError(
+            f"""The number of Asset events in the object is {len(asset_event)}.
+            We really shouldn't have more than one.
+            If you're seeing this, you're likely generating Asset Events too fast for the downstream pipeline
+            and Airflow is grouping them together.
+            See: https://github.com/apache/airflow/issues/56750.
+            We generally avoid this by adding a small throttle (one second is usually enough), but also by
+            increasing max_active_tasks to 1000 (to make sure there is always at least one slot open for the
+            next event).
+            """
+        )
+
+    value = asset_event[-1].extra.get(metadata_key, default)
+    # The user didn't supply a default, but the key is missing, so error.
+    if value is _NO_DEFAULT:
+        raise KeyError(f"Metadata key '{metadata_key}' not found in asset event.")
+    return value
 
 
 def print_asset_metadata(triggering_asset_events, asset_obj, logger, asset_index: int = -1):  # pragma: no cover

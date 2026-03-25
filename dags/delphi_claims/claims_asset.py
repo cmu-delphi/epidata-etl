@@ -1,11 +1,13 @@
 """Hospital-admissions and Doctors-visits ingestion."""
 
+import time
+
 import pendulum
-from airflow.sdk import Asset, dag, task
+from airflow.sdk import Asset, Metadata, dag, task
 
 import dags.common.utils.constants as GLOBAL_CONST
 import dags.delphi_claims.utils.constants as CONST
-from dags.delphi_claims.utils.claims_tasks import create_asset_event, get_relevant_file_dicts
+from dags.delphi_claims.utils.claims_tasks import get_relevant_file_dicts
 
 
 @dag(
@@ -33,13 +35,19 @@ def claims_asset():
         )
 
     dates = data_date_range()
-    rel_file_dicts = get_relevant_file_dicts.override(
+    files = get_relevant_file_dicts.override(
         # Try for 4 hours with 5 minute intervals.
         retries=240 // 5,
         retry_delay=pendulum.duration(minutes=5),
         retry_exponential_backoff=False,
     )(dates)
-    create_asset_event.expand(file_dict=rel_file_dicts)
+
+    @task(outlets=[claims_asset], map_index_template="{{ file_dict['table_postfix'] }}")
+    def add_asset_metadata(files: dict):
+        time.sleep(1)
+        yield Metadata(claims_asset, files)
+
+    add_asset_metadata.expand(files=files)
 
 
 claims_asset()

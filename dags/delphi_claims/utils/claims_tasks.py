@@ -1,17 +1,17 @@
 """tasks for delphi_claims"""
 
 import logging
-import time
 from pathlib import Path
+
+from airflow.exceptions import AirflowFailException
+from airflow.providers.ssh.hooks.ssh import SSHHook
+from airflow.sdk import Asset, task
+from airflow.timetables.interval import CronDataIntervalTimetable
 
 import dags.common.utils.constants as GLOBAL_CONST
 import dags.delphi_claims.utils.constants as CONST
-from airflow.exceptions import AirflowFailException
-from airflow.providers.ssh.hooks.ssh import SSHHook
-from airflow.sdk import Asset, Metadata, task
-from airflow.timetables.interval import CronDataIntervalTimetable
 from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
-from dags.common.utils.helper_functions import get_asset, print_asset_metadata
+from dags.common.utils.helper_functions import get_asset_metadata_value, print_asset_metadata
 from dags.delphi_claims.utils.claims_utils import parse_claims_ftp_filename
 
 # county and hrr are already present in the data
@@ -43,7 +43,9 @@ def create_normalized(geo_level_col, geo_prefix, table_postfix, **context):
             "from_table_name": "raw_" + table_postfix,
             "to_table_name": geo_table_postfix,
             "data_columns": CONST.DATA_COLUMNS,
-            "current_date": get_asset(context["triggering_asset_events"], claims_asset, "date").format("YYYY-MM-DD"),
+            "current_date": get_asset_metadata_value(context["triggering_asset_events"], claims_asset, "date").format(
+                "YYYY-MM-DD"
+            ),
             "geo_level_col": geo_level_col,
             "data_start_date": CONST.DATA_START_DATE,
         },
@@ -86,21 +88,34 @@ def get_table_postfix(triggering_asset_events):
     easier."""
     logger = logging.getLogger("airflow.task")
     print_asset_metadata(triggering_asset_events, claims_asset, logger)
-    return get_asset(triggering_asset_events, claims_asset, "table_postfix")
+    return get_asset_metadata_value(triggering_asset_events, claims_asset, "table_postfix")
 
 
 @task
-def create_long_table(table_postfix, **context):
+def create_long_table(table_postfix, overwrite, **context):
     pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
+    table_name = "long_" + table_postfix
     pg_hook.run_template(
-        sql=Path("include/sql/common/create_long_table.sql"),
+        sql=Path("include/sql/common/create_and_overwrite_tables.sql"),
         params={
-            "pipeline_id": CONST.PIPELINE_ID,
-            "long_table_name": "long_" + table_postfix,
+            "source": CONST.PIPELINE_ID,
+            "table_name": table_name,
+            "columns": {
+                "signal": "VARCHAR(255)",
+                "geo_type": "VARCHAR(255)",
+                "geo_value": "VARCHAR(255)",
+                "fill_method": "VARCHAR(255)",
+                "time_value": "DATE",
+                "value": "DOUBLE PRECISION",
+            },
+            "overwrite": overwrite,
         },
         context=context,
     )
-    return "long_" + table_postfix
+    pg_hook.run_template(
+        f"CREATE INDEX ON {CONST.PIPELINE_ID}.{table_name} (geo_type, signal, time_value);", params={}, context=context
+    )
+    return table_name
 
 
 @task
@@ -124,7 +139,7 @@ def censor_ratio_and_insert(geo_level, table_postfix, indicator_source, **contex
 
 
 @task
-def get_relevant_file_dicts(date_range: tuple[str, str], **context):
+def get_relevant_file_dicts(date_range: tuple[str, str], **context) -> list[dict]:
     """For determining the files to pull from the FTP for this particular run.
     Filter down to files between the start date and end date. chunks
     must be processed together; everything else should be put through the
@@ -182,13 +197,3 @@ def get_relevant_file_dicts(date_range: tuple[str, str], **context):
         return relevant_file_dicts
     else:
         raise ValueError("No relevant data.")
-
-
-@task(outlets=[claims_asset], map_index_template="{{ file_dict['table_postfix'] }}")
-def create_asset_event(file_dict):
-    # this delay is because there is a bug when assets are generated at times that are too close together, see
-    # https://github.com/apache/airflow/issues/54659
-    time.sleep(1)
-    print(f"adding asset for {file_dict['date']}")
-    print(f"which has files {file_dict['filenames']}")
-    yield Metadata(claims_asset, file_dict)

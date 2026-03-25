@@ -1,13 +1,15 @@
 "Each run represents a backfill of the claims files in the *FTP* folder."
 
 import logging
+import time
 from datetime import datetime
 
 import pendulum
-from airflow.sdk import Param, dag, task
+from airflow.sdk import Asset, Metadata, Param, dag, task
 
 import dags.common.utils.constants as GLOBAL_CONST
-from dags.delphi_claims.utils.claims_tasks import create_asset_event, get_relevant_file_dicts
+import dags.delphi_claims.utils.constants as CONST
+from dags.delphi_claims.utils.claims_tasks import get_relevant_file_dicts
 
 
 @dag(
@@ -31,9 +33,16 @@ from dags.delphi_claims.utils.claims_tasks import create_asset_event, get_releva
             description="True if we should add every file associated with each logical date. If False then only load the latest file.",
         ),
         "patching": Param(True, type="boolean"),
+        "delay_assets": Param(
+            60 * 60,
+            type="integer",
+            description="Seconds to sleep between asset events to avoid downstream DAG overwhelm. Default tuned to average ~1 hr per legacy Acquisition run.",
+        ),
     },
 )
 def backfill_dag():
+    claims_asset = Asset(CONST.ASSET)
+
     @task
     def data_date_range(**context):
         logger = logging.getLogger("airflow.task")
@@ -43,9 +52,29 @@ def backfill_dag():
         end_date = pendulum.from_format(context["params"]["end_date"], "YYYY-MM-DD")
         return (start_date, end_date)
 
+    @task(
+        outlets=[claims_asset],
+        map_index_template="{{ file_dict['table_postfix'] }}",
+        max_active_tis_per_dag=1,
+    )
+    def create_asset_events(file_dict, **context):
+        file_dict["backfill"] = True
+        # The first asset doesn't need to sleep.
+        if context["ti"].map_index != 0:
+            # Throttle to avoid overwhelming legacy Acquisition.
+            # Also, Airflow will group asset events if they happen too quickly,
+            # so this helps avoid that:
+            # https://github.com/apache/airflow/issues/56750
+            time.sleep(context["params"].get("delay_assets", 1))
+        yield Metadata(claims_asset, file_dict)
+
     dates = data_date_range()
     file_dicts = get_relevant_file_dicts(dates)
-    create_asset_event.expand(file_dict=file_dicts)
+    # Due to luck, the Assets will be generated in the order of the input list,
+    # but Airflow doesn't guarantee this. It might change in the future. I don't
+    # know a way to future proof this. We'll just have to hope that doesn't
+    # happen.
+    create_asset_events.expand(file_dict=file_dicts)
 
 
 backfill_dag()

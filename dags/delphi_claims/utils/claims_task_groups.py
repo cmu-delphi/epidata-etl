@@ -2,15 +2,16 @@
 
 from pathlib import Path
 
-import dags.delphi_claims.utils.constants as CONST
 from airflow.exceptions import AirflowFailException, AirflowSkipException
 from airflow.sdk import Asset, task, task_group
+
+import dags.delphi_claims.utils.constants as CONST
 from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.operators.acq_operator import AcquisitionOperator
 from dags.common.operators.geomap_operator import GeomapOperator
 from dags.common.task_groups.versioning import make_versioning_tasks
 from dags.common.utils.data_loading import load_from_sftp_to_postgres
-from dags.common.utils.helper_functions import get_asset
+from dags.common.utils.helper_functions import get_asset_metadata_value
 from dags.delphi_claims.utils.claims_tasks import (
     calc_seven_day_sum,
     censor_ratio_and_insert,
@@ -25,9 +26,13 @@ def load_ftp_data_into_postgres(table_postfix):
     @task(inlets=[claims_asset])
     def create_new_table(table_postfix, **context):
         """only create new tables and ingest if the data doesn't already exist."""
-        if get_asset(context["triggering_asset_events"], claims_asset, "table_pre-exists"):
+        if get_asset_metadata_value(context["triggering_asset_events"], claims_asset, "table_pre-exists"):
             raise AirflowSkipException()
         else:
+            backfill = get_asset_metadata_value(
+                context["triggering_asset_events"], claims_asset, "backfill", default=False
+            )
+            overwrite = backfill or CONST.RUNTIME_ENVIRONMENT in ["local", "development"]
             pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
             pg_hook.run_template(
                 sql=Path("include/sql/common/create_and_overwrite_tables.sql"),
@@ -35,7 +40,7 @@ def load_ftp_data_into_postgres(table_postfix):
                     "source": CONST.PIPELINE_ID,
                     "table_name": "raw_" + table_postfix,
                     "columns": CONST.SOURCE_COLTYPES,
-                    "runtime_environment": CONST.RUNTIME_ENVIRONMENT,
+                    "overwrite": overwrite,
                 },
                 context=context,
             )
@@ -43,12 +48,12 @@ def load_ftp_data_into_postgres(table_postfix):
     @task(inlets=[claims_asset])
     def get_chunk_filenames(triggering_asset_events):
         """pulling the filenames for different chunks out of the asset."""
-        return get_asset(triggering_asset_events, claims_asset, "filenames")
+        return get_asset_metadata_value(triggering_asset_events, claims_asset, "filenames")
 
     @task(inlets=[claims_asset], map_index_template="{{ filename }}")
     def migrate_ftp_to_postgres(table_postfix, filename, **context):
         # don't need to insert if the table already existed
-        if get_asset(context["triggering_asset_events"], claims_asset, "table_pre-exists"):
+        if get_asset_metadata_value(context["triggering_asset_events"], claims_asset, "table_pre-exists"):
             raise AirflowSkipException()
 
         load_from_sftp_to_postgres(
@@ -82,7 +87,7 @@ def process_county_or_hrr(geo_level, raw_geo_level, table_postfix):
 
     @task(inlets=[claims_asset])
     def get_source(triggering_asset_events):
-        return get_asset(triggering_asset_events, claims_asset, "source")
+        return get_asset_metadata_value(triggering_asset_events, claims_asset, "source")
 
     source = get_source()
     normalization >> source
@@ -126,7 +131,7 @@ def process_other_geo(geo_level, table_postfix):
 
     @task(inlets=[claims_asset])
     def get_source(triggering_asset_events):
-        return get_asset(triggering_asset_events, claims_asset, "source")
+        return get_asset_metadata_value(triggering_asset_events, claims_asset, "source")
 
     source = get_source()
     geo_7dsum >> source
@@ -146,7 +151,7 @@ def process_other_geo(geo_level, table_postfix):
 def get_acquisition_group(long_table):
     @task(inlets=[claims_asset])
     def get_ds_nodash(triggering_asset_events):
-        return get_asset(triggering_asset_events, claims_asset, "report_date")
+        return get_asset_metadata_value(triggering_asset_events, claims_asset, "report_date")
 
     ds_nodash = get_ds_nodash()
 
@@ -169,12 +174,12 @@ def get_versioning_group(long_table: str, table_postfix: str):
     @task(inlets=[claims_asset])
     def get_source(triggering_asset_events):
         """should be either inpatient or outpatient."""
-        return get_asset(triggering_asset_events, claims_asset, "source")
+        return get_asset_metadata_value(triggering_asset_events, claims_asset, "source")
 
     @task(inlets=[claims_asset])
     def get_ingestion_date(triggering_asset_events):
         """The time the file says it was added to the ftp system."""
-        return get_asset(triggering_asset_events, claims_asset, "date")
+        return get_asset_metadata_value(triggering_asset_events, claims_asset, "date")
 
     source = get_source()
     ingestion_date = get_ingestion_date()

@@ -13,8 +13,8 @@ import dags.delphi_nwss.utils.constants as CONST
 from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.operators.sql_double_template import SQLExecuteQueryDoubleOperator
-from dags.common.utils.helper_functions import get_asset
 from dags.common.task_groups.versioning import make_versioning_tasks
+from dags.common.utils.helper_functions import get_asset_metadata_value, run_sql
 
 # Required constants, commonly used in most dags
 RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT", "local")
@@ -42,26 +42,37 @@ def nwss():
     @task(inlets=[nwss_asset])
     def get_s3_filename(triggering_asset_events):
         """Get the filename from the asset"""
-        return get_asset(triggering_asset_events, nwss_asset, "filename")
+        return get_asset_metadata_value(triggering_asset_events, nwss_asset, "filename")
 
     # TODO may want a task checking if this file has already been inserted
     @task(inlets=[nwss_asset])
     def get_source_date(triggering_asset_events):
         """Get the logical date, either from local context, or from the asset."""
-        return get_asset(triggering_asset_events, nwss_asset, "source_date")
+        return get_asset_metadata_value(triggering_asset_events, nwss_asset, "source_date")
 
     @task(inlets=[nwss_asset])
     def get_delphi_ts(triggering_asset_events):
         """Get the current date, either from local context, or from the asset."""
-        return get_asset(triggering_asset_events, nwss_asset, "delphi_ts")
+        return get_asset_metadata_value(triggering_asset_events, nwss_asset, "delphi_ts")
 
     @task(inlets=[nwss_asset])
     def get_source_type(triggering_asset_events):
         """Get the data source to use as a prefix"""
-        table_prefix = get_asset(triggering_asset_events, nwss_asset, "metadata")
+        table_prefix = get_asset_metadata_value(triggering_asset_events, nwss_asset, "metadata")
         if table_prefix not in CONST.DATASET_MAPPING.keys():
             raise AirflowFailException(f"{table_prefix} isn't one of the allowed prefixes: {CONST.SOCRATA_PREFIX}")
         return table_prefix
+
+    @task(inlets=[nwss_asset])
+    def get_overwrite_flag(triggering_asset_events):
+        return get_asset_metadata_value(
+            triggering_asset_events, nwss_asset, "backfill", default=False
+        ) or CONST.RUNTIME_ENVIRONMENT in ["local", "development"]
+
+    @task
+    def overwrite_helper(overwrite_flag):
+        """Workaround for not being able to do conditional logic on XComArgs."""
+        return f"{'drop-create' if overwrite_flag else 'create'}"
 
     s3_filename = get_s3_filename()
     delphi_ts = get_delphi_ts()
@@ -70,16 +81,17 @@ def nwss():
     pull_table_name = f"{str(source_type)}_{source_date_str}"
     norm_table_name = f"{str(source_type)}_norm_{source_date_str}"
     long_table_name = f"{str(source_type)}_long_{source_date_str}"
+    overwrite_flag = get_overwrite_flag()
+    _overwrite_helper = overwrite_helper(overwrite_flag)
 
-    create_long_table = SQLExecuteQueryDoubleOperator(
-        task_id="create_long_table",
+    create_long_table = run_sql.override(task_id="create_long_table")(
         conn_id=GLOBAL_CONST.PG_CONN_ID,
-        sql="create_and_overwrite_tables.sql",
+        sql=Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/common/create_and_overwrite_tables.sql"),
         params={
             "source": CONST.PIPELINE_ID,
             "table_name": long_table_name,
             "columns": CONST.LONG_TABLE_COLUMNS,
-            "runtime_environment": RUNTIME_ENVIRONMENT,
+            "overwrite": overwrite_flag,
             "primary_keys": CONST.LONG_TABLE_PK,
         },
     )
@@ -90,7 +102,7 @@ def nwss():
         s3_key=s3_filename,
         postgres_table_name=".".join([CONST.PIPELINE_ID, pull_table_name]),
         schema_types=None,
-        mode="drop-create",
+        mode=_overwrite_helper,
         postgres_conn_id=GLOBAL_CONST.PG_CONN_ID,
         aws_conn_id=GLOBAL_CONST.AWS_CONN_ID,
         trigger_rule="none_failed_min_one_success",
@@ -165,8 +177,8 @@ def nwss():
         value_columns=CONST.VERSIONING_VALUE_COLUMNS,
     )
 
-    ([source_date_str, source_type] >> create_long_table)
-    ([source_date_str, source_type] >> pull_nwss_from_s3 >> normalize_table)
+    ([source_date_str, source_type, overwrite_flag] >> create_long_table)
+    ([source_date_str, source_type, _overwrite_helper] >> pull_nwss_from_s3 >> normalize_table)
     ([normalize_table, create_long_table] >> process_tasks >> versioning_tasks["after"])
 
 
