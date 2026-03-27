@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+import structlog
 from airflow.sdk import task
 
 import dags.common.utils.constants as GLOBAL_CONST
@@ -134,7 +135,7 @@ def nndss_geomapping(
     **context,
 ):  # pragma: no cover
     """Perform all geomapping operations in a single task."""
-
+    logger = structlog.get_logger("airflow.task")
     pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
 
     # Get all unique disease signals from the data
@@ -162,7 +163,7 @@ def nndss_geomapping(
         )
         for signal in signals_query
     ]
-    print(f"Processing disease signals: {disease_signals_name_map}")
+    logger.debug(f"Processing disease signals: {disease_signals_name_map}")
 
     # Phase 1: Extract present geos (nation)
     # TODO: Not implemented (currently EXTRACT_ONLY_GEOS is empty).
@@ -170,7 +171,7 @@ def nndss_geomapping(
         for geo_res in CONST.EXTRACT_ONLY_GEOS:
             _extract_present_geo(pg_hook, context, normalized_table_name, source_date_str, geo_res, disease_signal)
             _merge_geo_into_long_table(pg_hook, context, disease_signal, geo_res, "", long_table_name, source_date_str)
-            print(f"Completed extracting geos for disease: {disease_signal[1]}, geo_res: {geo_res}")
+            logger.debug(f"Completed extracting geos for disease: {disease_signal[1]}, geo_res: {geo_res}")
 
     # Phase 2: Geomap non-present geos (state, hhs)
     mapped_geos = list(set(CONST.GEOS) - set(CONST.EXTRACT_ONLY_GEOS))
@@ -208,7 +209,7 @@ def nndss_geomapping(
                 _merge_geo_into_long_table(
                     pg_hook, context, disease_signal, geo_res, fill_type, long_table_name, source_date_str
                 )
-                print(
+                logger.debug(
                     f"Completed geomapping for disease: {disease_signal[1]}, geo_res: {geo_res}, fill_type: {fill_type}"
                 )
 

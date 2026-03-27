@@ -5,6 +5,7 @@ import time
 from datetime import datetime
 
 import pendulum
+import structlog
 from airflow.sdk import Asset, Metadata, Param, dag, task
 
 import dags.common.utils.constants as GLOBAL_CONST
@@ -123,7 +124,11 @@ def nwss_backfill_dag():
             # Also, Airflow will group asset events if they happen too quickly,
             # so this helps avoid that:
             # https://github.com/apache/airflow/issues/56750
-            time.sleep(context["params"].get("delay_assets", 1))
+            delay_time = context["params"].get("delay_assets", 1)
+            logger = structlog.get_logger("airflow.task")
+            logger.debug(f"Wait for {delay_time} seconds")
+            time.sleep(delay_time)
+
         yield Metadata(Asset(CONST.ASSET_NAME), file_dict)
 
     # Due to luck, the Assets will be generated in the order of the input list,

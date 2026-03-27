@@ -1,8 +1,8 @@
 """tasks for delphi_claims"""
 
-import logging
 from pathlib import Path
 
+import structlog
 from airflow.exceptions import AirflowFailException
 from airflow.providers.ssh.hooks.ssh import SSHHook
 from airflow.sdk import Asset, task
@@ -86,7 +86,6 @@ def get_table_postfix(triggering_asset_events):
     """There may be several chunks, but they all go to the same table. This also
     prints out relevant attributes of the asset to make tracing backwards
     easier."""
-    logger = logging.getLogger("airflow.task")
     print_asset_metadata(triggering_asset_events, claims_asset, logger)
     return get_asset_metadata_value(triggering_asset_events, claims_asset, "table_postfix")
 
@@ -153,6 +152,8 @@ def get_relevant_file_dicts(date_range: tuple[str, str], **context) -> list[dict
     list_of_file_dicts: a dictionary with the entries
     filenames, date, source, chunk, table_pre-exists
     """
+    logger = structlog.get_logger("airflow.task")
+
     start_date, end_date = date_range
     ssh_hook = SSHHook(ssh_conn_id=CONST.FTP_CONN_ID)
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
@@ -161,13 +162,13 @@ def get_relevant_file_dicts(date_range: tuple[str, str], **context) -> list[dict
     sftp_client.chdir(CONST.FTP_ROOT_DIR)
     # organize the file_dicts by load_table
     table_postfix_dict = {}
-    print(f"looking for files between {start_date} and {end_date}")
+    logger.info("looking for files", start_date=start_date, end_date=end_date)
     for file_obj in sftp_client.listdir_attr():
         file_dict = parse_claims_ftp_filename(file_obj)
         # first make sure that we're inserting this file at all
         if file_dict is not None and start_date <= file_dict["date"] and file_dict["date"] < end_date:
             for key, value in file_dict.items():
-                print(f"{key}: {value}")
+                logger.debug(f"{key}: {value}")
             table_postfix = file_dict["table_postfix"]
             if table_postfix in table_postfix_dict:
                 # add another file to the list for this case

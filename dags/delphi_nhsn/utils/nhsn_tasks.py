@@ -3,6 +3,7 @@
 from pathlib import Path
 from typing import Literal
 
+import structlog
 from airflow.sdk import task
 
 import dags.common.utils.constants as GLOBAL_CONST
@@ -49,9 +50,10 @@ def normalize_nhsn_table(source_date_str, load_table_prefix, table_name_normaliz
 @task(pool="postgres_pool")
 def nhsn_geomapping(load_table_prefix: str, source_date_str: str, signals: list[str], geos, **context):
     """Extract geographies already present and map to those which aren't. This is based off of the nhsn version of this, but significantly simplified, as there are fewer geographies possible. The extraction conditions make this difficult to generalize."""
+    logger = structlog.get_logger("airflow.task")
     for geo_res in geos:
         for signal in signals:
-            print(f"{geo_res}  {signal}")
+            logger.debug(f"{geo_res}  {signal}")
             extract_present(source_date_str, load_table_prefix, geo_res, signal, **context)
             merge_nhsn_into_long_table(
                 signal,

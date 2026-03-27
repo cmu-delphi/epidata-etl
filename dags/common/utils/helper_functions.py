@@ -17,6 +17,8 @@ import dags.common.utils.constants as GLOBAL_CONST
 from dags.common.hooks.socrata_hook import SocrataHook
 from dags.common.utils.constants import TIMESTAMP_FORMAT, TIMESTAMP_REGEX
 
+logger = structlog.get_logger("airflow.task")
+
 
 @dataclass
 class S3FileMetadata:
@@ -70,8 +72,6 @@ def get_s3_all_files_metadata(
     """
     from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 
-    logger = structlog.get_logger("get_s3_all_files_metadata")
-
     if bucket_name is None:
         raise ValueError("the environment doesn't have a bucket defined")
 
@@ -81,19 +81,19 @@ def get_s3_all_files_metadata(
     # these all work. Note that apply_wildcard=True lets us use * in the middle
     # of the prefix, but it also requires a full match.
     prefix = f"{pipeline_id}/{date_to_check}/{metadata_prefix}*{file_suffix}"
-    logger.info(f"Listing S3 files with prefix: {prefix} in bucket: {bucket_name}")
+    logger.debug(f"Listing S3 files with prefix: {prefix} in bucket: {bucket_name}")
     list_of_files = s3_hook.list_keys(bucket_name=bucket_name, prefix=prefix, apply_wildcard=True)
-    logger.info(f"Found {len(list_of_files)} files in S3 for prefix: {prefix}")
+    logger.debug(f"Found {len(list_of_files)} files in S3 for prefix: {prefix}")
 
     # Parse metadata from filenames
     s3files: list[S3FileMetadata] = []
     for filename in list_of_files:
-        logger.info(f"Found S3 file: {filename}")
+        logger.debug(f"Found S3 file", s3_filename=filename)
         try:
             s3file = S3FileMetadata.from_s3_filename(filename)
             s3files.append(s3file)
         except ValueError:
-            logger.warning(f"Skipping file with unexpected format: {filename}")
+            logger.warning(f"Skipping file with unexpected format", s3_filename=filename)
             continue
 
     # Sort
@@ -119,12 +119,11 @@ def get_s3_latest_file_metadata(
 
 
 def get_updates_socrata(dataset_id: str) -> pendulum.DateTime:
-    logger = structlog.get_logger("check_updates_socrata")
     socrata_hook = SocrataHook()
     resp = socrata_hook.get_metadata(dataset_id=dataset_id)
     # TODO confirm that viewLastModified is update time for the data
     updated_ts = pendulum.from_timestamp(int(resp["viewLastModified"]), tz="UTC")
-    logger.info("Socrata dataset last updated timestamp: ", dataset_id=dataset_id, updated_ts=updated_ts, tz="UTC")
+    logger.debug("Socrata dataset last updated timestamp", dataset_id=dataset_id, updated_ts=updated_ts, tz="UTC")
     return updated_ts
 
 
@@ -223,7 +222,7 @@ def determine_pull_source(
     # which makes passing return values from taskflow api difficult.
     # this is temporary as we convert the dags to use assets
     key = get_s3_latest_file_metadata(aws_conn_id, bucket, source, context["ds_nodash"])
-    logger.info("Latest S3 file data: ", key=key)
+    logger.debug("Latest S3 file data", key=key)
     if run_type == "backfill":
         # Pull from file if possible, else stop backfill
         if key:
@@ -273,28 +272,25 @@ def get_asset_metadata_value(
     return value
 
 
-def print_asset_metadata(triggering_asset_events, asset_obj, logger, asset_index: int = -1):  # pragma: no cover
+def print_asset_metadata(triggering_asset_events, asset_obj, asset_index: int = -1):  # pragma: no cover
     """print the metadata of the asset.
 
     Parameters
     ----------
     triggering_asset_events: the context argument from a task of the same name
     asset_obj: the asset as constructed by `Asset(asset_name)`
-    logger: the logger
     asset_index: for each asset, triggering_asset_events records all of the
         events that happen leading up to this trigger. E.g. If a DAG depends on
         assets A AND B, and A triggers 3 times before B does, for asset A,
         `asset_index` indexes the 3 different events.
     """
-    logger.info("asset metadata:")
+    logger.debug("asset metadata")
     asset_event = triggering_asset_events[asset_obj][asset_index]
-    print(asset_event)
-    logger.info(f"    source_dag_id: {asset_event.source_dag_id}")
-    logger.info(f"    source_id: {asset_event.source_task_id}")
-    logger.info(f"    runtime: {pendulum.instance(asset_event.timestamp).format(GLOBAL_CONST.TIMESTAMP_FORMAT)}")
+    logger.debug(f"    source_dag_id: {asset_event.source_dag_id}")
+    logger.debug(f"    source_id: {asset_event.source_task_id}")
+    logger.debug(f"    runtime: {pendulum.instance(asset_event.timestamp).format(GLOBAL_CONST.TIMESTAMP_FORMAT)}")
     for name, item in asset_event.extra.items():
-        logger.info(f"    {name}: {item}")
-    print("")
+        logger.debug(f"    {name}: {item}")
 
 
 def check_if_github_updated(
@@ -306,11 +302,9 @@ def check_if_github_updated(
     github_prefix: str,
     file_suffix: str = "*",
 ) -> bool:  # pragma: no cover
-    logger = structlog.get_logger("airflow.task")
-
     # Get the metadata update time from Github.
     http_hook = HttpHook(http_conn_id=github_conn_id, method="GET")
-    logger.info(f"Checking GitHub API for updates at endpoint: {resource_url}")
+    logger.info("Checking GitHub API for updates", github_endpoint=resource_url)
     response = http_hook.run(resource_url)
     if response.status_code != 200:
         return False
@@ -347,7 +341,6 @@ def check_if_socrata_updated(
     dataset_id: str,
     file_suffix: str = "*",
 ):  # pragma: no cover
-    logger = structlog.get_logger("airflow.task")
     # Get the latest file from S3.
     latest_s3_file = get_s3_latest_file_metadata(
         aws_conn_id, s3_bucket, pipeline_id, metadata_prefix=socrata_prefix, file_suffix=file_suffix

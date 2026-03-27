@@ -3,6 +3,7 @@
 import time
 
 import pendulum
+import structlog
 from airflow.sdk import Asset, Metadata, dag, task
 
 import dags.common.utils.constants as GLOBAL_CONST
@@ -28,8 +29,9 @@ def claims_asset():
 
     @task
     def data_date_range(**context):
+        logger = structlog.get_logger("airflow.task")
         for key, val in context.items():
-            print(f"{key}: {val}")
+            logger.debug(f"{key}: {val}")
         return (
             context["logical_date"] - pendulum.duration(hours=22),
             context["logical_date"] + pendulum.duration(hours=2),
