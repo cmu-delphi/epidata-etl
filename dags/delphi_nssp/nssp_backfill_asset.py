@@ -17,7 +17,12 @@ from dags.common.utils.helper_functions import get_s3_all_files_metadata
     schedule=None,
     start_date=datetime(2024, 4, 17),
     catchup=False,
-    tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, "nssp", GLOBAL_CONST.TAG_BACKFILL, GLOBAL_CONST.TAG_ASSET_GENERATOR],
+    tags=[
+        GLOBAL_CONST.TAG_REAL_INDICATOR,
+        CONST.PIPELINE_ID,
+        GLOBAL_CONST.TAG_BACKFILL,
+        GLOBAL_CONST.TAG_ASSET_GENERATOR,
+    ],
     params={
         "start_date": Param(type="string", format="date"),
         "end_date": Param(type="string", format="date"),

@@ -96,15 +96,15 @@ def pipeline():
             "primary_keys": CONST.LONG_TABLE_PRIMARY_KEYS,
             "overwrite": overwrite_flag,
         },
-        postgres_conn_id=CONST.PG_CONN_ID,
+        postgres_conn_id=GLOBAL_CONST.PG_CONN_ID,
         task_id="create_long_table",
     )
 
     pull_from_s3 = S3ToPostgresOperator(
         task_id="pull_from_s3",
-        aws_conn_id=CONST.AWS_CONN_ID,
-        postgres_conn_id=CONST.PG_CONN_ID,
-        s3_bucket=CONST.AWS_S3_BUCKET,
+        aws_conn_id=GLOBAL_CONST.AWS_CONN_ID,
+        postgres_conn_id=GLOBAL_CONST.PG_CONN_ID,
+        s3_bucket=GLOBAL_CONST.AWS_S3_BUCKET,
         s3_key=filename,
         postgres_table_name=f"{CONST.PIPELINE_ID}.{load_table_prefix}_{source_date_str}",
         schema_types=None,
@@ -131,7 +131,7 @@ def pipeline():
     transform_data = EmptyOperator(task_id="transform_data")
 
     versioning_tasks = make_versioning_tasks(
-        CONST.PG_CONN_ID,
+        GLOBAL_CONST.PG_CONN_ID,
         CONST.PIPELINE_ID,
         column_types={
             "signal": "TEXT",

@@ -77,8 +77,8 @@ def asset():
     def check_for_updates(**context):
         for socrata_prefix, socrata_dataset_id in CONST.DATASET_MAPPING.items():
             if check_if_socrata_updated(
-                aws_conn_id=CONST.AWS_CONN_ID,
-                s3_bucket=CONST.AWS_S3_BUCKET,
+                aws_conn_id=GLOBAL_CONST.AWS_CONN_ID,
+                s3_bucket=GLOBAL_CONST.AWS_S3_BUCKET,
                 pipeline_id=CONST.PIPELINE_ID,
                 socrata_prefix=socrata_prefix,
                 dataset_id=socrata_dataset_id,

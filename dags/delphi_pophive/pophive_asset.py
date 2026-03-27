@@ -33,8 +33,8 @@ def pophive_asset():
     def branch_on_run_type(**context):
         if re.search("manual", context["run_id"]):
             latest_file = get_s3_latest_file_metadata(
-                CONST.AWS_CONN_ID,
-                CONST.AWS_S3_BUCKET,
+                GLOBAL_CONST.AWS_CONN_ID,
+                GLOBAL_CONST.AWS_S3_BUCKET,
                 CONST.PIPELINE_ID,
                 metadata_prefix=CONST.GITHUB_PREFIX,
             )
