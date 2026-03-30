@@ -276,6 +276,7 @@ class PostgresHookDelphi(PostgresHook):
         # Make sure the parameters are also rendered with the context.
         rendered_params = {key: context["ti"].task.render_template(value, context) for key, value in params.items()}
         self.logger.info("Context and rendered params", rendered_params=rendered_params)
+        context_plus["params"] = rendered_params
         sql = render_template(
             jinja_template,
             context_plus,
