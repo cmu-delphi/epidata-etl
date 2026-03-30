@@ -111,7 +111,7 @@ class PostgresHookDelphi(PostgresHook):
             downloaded_path = s3_hook.download_file(
                 key=s3_key, bucket_name=s3_bucket, local_path=tmpdir, preserve_file_name=True
             )
-            self.logger(f"Downloaded S3 file", s3_filepath=downloaded_path)
+            self.logger.info(f"Downloaded S3 file", s3_filepath=downloaded_path)
             if s3_key.endswith(".parquet"):
                 # TODO: Do this with duckdb?
                 df = pl.scan_parquet(downloaded_path)
