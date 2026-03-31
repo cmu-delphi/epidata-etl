@@ -5,7 +5,7 @@ airflow:
   connections:
     - conn_id: postgres_default
       conn_type: postgres
-      conn_host: postgres
+      conn_host: data-postgres
       conn_schema: postgres
       conn_login: postgres
       conn_password: postgres

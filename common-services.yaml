@@ -30,6 +30,20 @@ services:
     networks:
       - airflow
 
+  data-postgres:
+    # Matches our Amazon RDS version.
+    image: postgres:17.5
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: postgres
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - ./pgdata:/var/lib/postgresql/data
+    networks:
+      - airflow
+
   # epidata-db:
   #   build:
   #     context: ./src/delphi-epidata
