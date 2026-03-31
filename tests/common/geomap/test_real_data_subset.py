@@ -12,6 +12,17 @@ from tests.common.geomap.utils import (
 )
 from tests.conftest import CONSTS, get_table_data
 
+@pytest.fixture(autouse=True)
+def clean_output_tables(pg_hook_delphi):
+    yield
+    for from_code in ["county"]:
+        for to_code in ["state", "zip"]:
+            for test_type in ["count_fill_zero", "count_fill_ave", "rate_fill_zero", "rate_fill_ave"]:
+                pg_hook_delphi.run(
+                    f"DROP TABLE IF EXISTS test_schema.{from_code}_{to_code}_transformed_{test_type}__{CONSTS.DEFAULT_DS_NODASH}"
+                )
+
+
 def get_test_dataset():
     """Get the test dataset."""
     df = pl.DataFrame(
@@ -38,6 +49,7 @@ def test_dataset(pg_hook_delphi):
         mode="create",
     )
     yield
+    pg_hook_delphi.run(f"DROP TABLE IF EXISTS test_schema.test_dataset__{CONSTS.DEFAULT_DS_NODASH}")
 
 def polars_geo_aggregate(
     rate_like: bool,

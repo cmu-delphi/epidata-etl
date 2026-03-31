@@ -1,7 +1,6 @@
 """module for commonly used functions"""
 
 import re
-import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict
@@ -119,20 +118,13 @@ def get_s3_latest_file_metadata(
 
 
 def get_updates_socrata(dataset_id: str) -> pendulum.DateTime:
+    logger = structlog.get_logger("get_updates_socrata")
     socrata_hook = SocrataHook()
     resp = socrata_hook.get_metadata(dataset_id=dataset_id)
     # TODO confirm that viewLastModified is update time for the data
     updated_ts = pendulum.from_timestamp(int(resp["viewLastModified"]), tz="UTC")
     logger.debug("Socrata dataset last updated timestamp", dataset_id=dataset_id, updated_ts=updated_ts, tz="UTC")
     return updated_ts
-
-
-def check_updates_socrata(dataset_id, diff_in_minutes=15):
-    """Determine if socrata data source was updated within 24 hours. Used for http sensors."""
-    updated_ts = get_updates_socrata(dataset_id)
-    # Add small delay to mitigate race conditions (metadata can change before data is updated).
-    time.sleep(3)
-    return updated_ts.diff(pendulum.now()).in_minutes() < diff_in_minutes
 
 
 @task

@@ -255,10 +255,10 @@ class PostgresHookDelphi(PostgresHook):
             cursor.copy_expert(sql_to_execute, csv_reader)
             conn.commit()
         except Exception as e:
+            conn.rollback()
             raise ValueError(f"Error inserting into Postgres table: {e}")
         finally:
             cursor.close()
-            conn.close()
 
     def run_template(self, sql: str | Path, params: dict, context: dict, *args, **kwargs):  # pragma: no cover
         """Render a template and run the resulting SQL.

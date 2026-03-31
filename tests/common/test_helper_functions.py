@@ -10,7 +10,6 @@ from airflow.models import DagRun
 from dags.common.utils.constants import TIMESTAMP_FORMAT
 from dags.common.utils.helper_functions import (
     S3FileMetadata,
-    check_updates_socrata,
     determine_pull_source,
     get_s3_all_files_metadata,
     get_s3_latest_file_metadata,
@@ -18,21 +17,6 @@ from dags.common.utils.helper_functions import (
 
 from tests.conftest import CONSTS, SOCRATA_METADATA_FILEPATH
 
-
-@pytest.mark.parametrize("recently_updated", [True, False], ids=["recently_updated", "stale"])
-@pytest.mark.parametrize("filepath", SOCRATA_METADATA_FILEPATH, ids=lambda filepath: filepath.stem)
-def test_check_updates_socrata(filepath, recently_updated):
-    dataset_id = "rdmq-nq56"
-
-    with open(filepath) as f:
-        metadata = json.load(f)
-        if recently_updated:
-            metadata["viewLastModified"] = int(time.time())
-
-        with patch("dags.common.hooks.socrata_hook.SocrataHook.get_metadata") as mock_get_metadata:
-            mock_get_metadata.return_value = metadata
-
-            assert recently_updated == check_updates_socrata(dataset_id)
 
 
 @pytest.mark.parametrize("run_type", ["backfill", "scheduled", "manual"])

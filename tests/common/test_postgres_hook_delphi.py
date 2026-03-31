@@ -17,8 +17,15 @@ from unittest.mock import patch
 
 import pandas as pd
 import polars as pl
+import pytest
 
 from tests.conftest import create_postgres_table, get_table_data
+
+
+@pytest.fixture(autouse=True)
+def clean_test_table(pg_hook_delphi):
+    pg_hook_delphi.run("DROP TABLE IF EXISTS test_schema.test_table")
+    yield
 
 
 def test_write_polars_df_to_postgres(pg_hook_delphi, sample_csv_data, sample_schema_types):

@@ -34,6 +34,72 @@ from dags.common.task_groups.versioning import versioned_table_insert_sql
 
 SQL_DIR = CONSTS.SQL_ROOT / "common" / "versioning"
 TEST_SCENARIOS_DIR = CONSTS.DATA_PATH_FULL / "versioning"
+SHARED_PARAMS = {
+    "params": {
+        "pipeline_run_schema": "test_pipeline_runs",
+        "dag_schema": "test_schema_versioning",
+        "sub_source": "pytest_sub_source",
+        "column_types": {
+            "key": "VARCHAR(25)",
+            "value": "INT",
+        },
+        "primary_keys": ["key"],
+        "all_columns": {"key": "text", "value": "float"},
+        "value_columns": ["value"],
+        "value_tolerance": math.sqrt(sys.float_info.epsilon),
+        "debug_versioning": True,
+    }
+}
+
+@pytest.fixture(scope="session")
+def versioning_schema(pg_hook_delphi):
+    """Create schema, tables, triggers, and versioning function once for all tests."""
+    clear_everything(pg_hook_delphi, SHARED_PARAMS)
+    pg_hook_delphi.run(f"CREATE SCHEMA IF NOT EXISTS {SHARED_PARAMS['params']['dag_schema']};")
+    run_sql_file(pg_hook_delphi, SQL_DIR / "initialize.sql", SHARED_PARAMS)
+    run_sql_file(pg_hook_delphi, SQL_DIR / "triggers.sql", SHARED_PARAMS)
+    ingest_params = {"params": SHARED_PARAMS["params"] | {
+        "source_table_name": "pytest_raw",
+    }}
+    run_sql_file(pg_hook_delphi, SQL_DIR / "ingest.sql", ingest_params)
+    yield
+    clear_everything(pg_hook_delphi, SHARED_PARAMS)
+
+
+@pytest.fixture(autouse=True)
+def clean_data(pg_hook_delphi, versioning_schema):
+    """Truncate data tables after each test, preserving schema/triggers."""
+    yield
+    dag = SHARED_PARAMS["params"]["dag_schema"]
+    sub = SHARED_PARAMS["params"]["sub_source"]
+    prs = SHARED_PARAMS["params"]["pipeline_run_schema"]
+    pg_hook_delphi.run(f"DROP TABLE IF EXISTS {dag}.pytest_raw")
+    pg_hook_delphi.run(f"TRUNCATE {dag}_versioned.{sub} CASCADE")
+    pg_hook_delphi.run(f"TRUNCATE {dag}_versioned.{sub}_audit CASCADE")
+    pg_hook_delphi.run(f"TRUNCATE {prs}.pipeline_runs CASCADE")
+
+
+def clear_everything(pg_hook, params: dict):
+    """Clear all test tables and related objects."""
+    dag_schema = params["params"]["dag_schema"]
+    pipeline_run_schema = params["params"]["pipeline_run_schema"]
+    pg_hook.run(f"""DROP SCHEMA IF EXISTS {dag_schema} CASCADE;""")
+    pg_hook.run(f"""DROP SCHEMA IF EXISTS {dag_schema}_versioned CASCADE;""")
+    pg_hook.run(f"""DROP SCHEMA IF EXISTS {pipeline_run_schema} CASCADE;""")
+    trigger_list = [
+        f"after_anything_{dag_schema}",
+        f"after_insert_{dag_schema}",
+        f"after_update_{dag_schema}",
+    ]
+    for trigger in trigger_list:
+        pg_hook.run(f"""DROP TRIGGER IF EXISTS {trigger} ON {dag_schema}_versioned.main;""")
+    function_list = [
+        f"after_anything_function_{dag_schema}",
+        f"after_insert_function_{dag_schema}",
+        f"after_update_function_{dag_schema}",
+    ]
+    for function in function_list:
+        pg_hook.run(f"""DROP FUNCTION IF EXISTS {function};""")
 
 
 @dataclass
@@ -158,9 +224,7 @@ def run_insert_procedure(
 ):
     """Run the versioning insert and update procedure for a single file."""
     dag_schema = params["params"]["dag_schema"]
-    # Write test file data into raw table.
     load_csv_to_postgres(pg_hook, file_path, f"{dag_schema}.{source_table_name}")
-    # Cast value to INT
     pg_hook.run(f"ALTER TABLE {dag_schema}.{source_table_name} ALTER COLUMN value TYPE INT USING value::INT;")
     params["params"] = params["params"] | {
         "report_ts_nominal": report_ts_nominal,
@@ -170,48 +234,18 @@ def run_insert_procedure(
         "source_table_name": source_table_name,
     }
     versioned_table_insert_sql(pg_hook, params)
-    # Drop raw table.
     pg_hook.run(f"DROP TABLE IF EXISTS {dag_schema}.{source_table_name};")
 
-
-def clear_tables(pg_hook, params: dict):
-    """Clear all test tables and related objects."""
-    dag_schema = params["params"]["dag_schema"]
-    pipeline_run_schema = params["params"]["pipeline_run_schema"]
-    # Clear schemas.
-    pg_hook.run(f"""DROP SCHEMA IF EXISTS {dag_schema} CASCADE;""")
-    pg_hook.run(f"""DROP SCHEMA IF EXISTS {dag_schema}_versioned CASCADE;""")
-    pg_hook.run(f"""DROP SCHEMA IF EXISTS {pipeline_run_schema} CASCADE;""")
-    # Clear the triggers.
-    trigger_list = [
-        f"after_anything_{dag_schema}",
-        f"after_insert_{dag_schema}",
-        f"after_update_{dag_schema}",
-    ]
-    for trigger in trigger_list:
-        pg_hook.run(f"""DROP TRIGGER IF EXISTS {trigger} ON {dag_schema}_versioned.main;""")
-    # Clear the functions.
-    function_list = [
-        f"after_anything_function_{dag_schema}",
-        f"after_insert_function_{dag_schema}",
-        f"after_update_function_{dag_schema}",
-    ]
-    for function in function_list:
-        pg_hook.run(f"""DROP FUNCTION IF EXISTS {function};""")
 
 
 def normalize_dataframe_for_comparison(df: pl.DataFrame) -> pl.DataFrame:
     """Normalize a DataFrame for comparison: convert None/NULLs, sort."""
-    # Convert timestamps to daily resolution, since that's all we need and it
-    # removes unnecessary time information.
     df = df.with_columns(pl.col("report_ts_nominal_start").dt.date().cast(pl.Utf8))
-    # If the column is all NULLs, do not convert.
     if not df.filter(pl.col("report_ts_nominal_end").is_not_null()).is_empty():
         df = df.with_columns(pl.col("report_ts_nominal_end").dt.date().cast(pl.Utf8))
     df = df.with_columns(pl.col("report_ts_actual").dt.date().cast(pl.Utf8))
     df = df.sort(["key", "report_ts_nominal_start", "report_ts_actual"])
     return df
-
 
 SCENARIOS = discover_scenarios()
 SCENARIO_IDS = [s.name for s in SCENARIOS]
@@ -220,38 +254,12 @@ SCENARIO_IDS = [s.name for s in SCENARIOS]
 @pytest.mark.parametrize("scenario", SCENARIOS, ids=SCENARIO_IDS)
 def test_versioning_scenario(pg_hook_delphi, scenario: Scenario):
     """Test a versioning scenario."""
-    # Disable SQL logging for cleaner test output.
     pg_hook_delphi.log_sql = False
 
-    # Parameters needed by SQL templates.
-    params = {
-        "params": {
-            "pipeline_run_schema": f"test_pipeline_runs_{scenario.name}",
-            "dag_schema": f"test_schema_{scenario.name}",
-            "sub_source": "pytest_sub_source",
-            "column_types": {
-                "key": "VARCHAR(25)",
-                "value": "INT",
-                # "value2": "VARCHAR(25)",
-            },
-            "primary_keys": ["key"],
-            "all_columns": {"key": "text", "value": "float"},  # "value2": "text"},
-            "value_columns": ["value"],  # "value2"],
-            "value_tolerance": math.sqrt(sys.float_info.epsilon),
-            "userid": "pytest_user",
-            "version_history_comment": f"pytest_{scenario.name}",
-        }
-    }
+    import copy
+    params = copy.deepcopy(SHARED_PARAMS)
+    params["params"]["version_history_comment"] = f"pytest_{scenario.name}"
 
-    # Just in case, clear any leftover tables from previous runs.
-    clear_tables(pg_hook_delphi, params)
-
-    # Initialize versioning schema.
-    pg_hook_delphi.run(f"""CREATE SCHEMA IF NOT EXISTS {params["params"]["dag_schema"]};""")
-    run_sql_file(pg_hook_delphi, SQL_DIR / "initialize.sql", params)
-    run_sql_file(pg_hook_delphi, SQL_DIR / "triggers.sql", params)
-
-    # Run all insertions in order.
     for file_info in scenario.files:
         run_insert_procedure(
             pg_hook_delphi,
@@ -261,14 +269,11 @@ def test_versioning_scenario(pg_hook_delphi, scenario: Scenario):
             file_info.report_ts_actual,
         )
 
-    # Extract data from the versioned table.
     dag_schema = params["params"]["dag_schema"]
     result_timeline = get_table_data(
         pg_hook_delphi, f"{dag_schema}_versioned.{params['params']['sub_source']}", "polars"
     )
-    # Shut linter up.
     result_timeline = cast("pl.DataFrame", result_timeline)
-    # Subselect columns.
     result_timeline = result_timeline.select(
         [
             pl.col("report_ts_nominal_start"),
@@ -281,15 +286,12 @@ def test_versioning_scenario(pg_hook_delphi, scenario: Scenario):
     result_timeline = normalize_dataframe_for_comparison(result_timeline)
     expected_timeline = normalize_dataframe_for_comparison(scenario.expected_timeline)
 
-    # Compare the results.
     try:
         assert result_timeline.equals(expected_timeline), "Data mismatch between actual and expected results"
     except AssertionError as e:
-        # Write out the actual results for debugging
         output_path = scenario.path / "actual_result.csv"
         result_timeline.write_csv(output_path)
 
-        # Print detailed comparison
         print(f"\n{'=' * 80}")
         print(f"SCENARIO: {scenario.name}")
         print(f"Description: {scenario.description}")
@@ -302,9 +304,6 @@ def test_versioning_scenario(pg_hook_delphi, scenario: Scenario):
         print(f"\nActual results written to: {output_path}")
         print(f"{'=' * 80}\n")
         raise AssertionError(f"Scenario '{scenario.name}' failed: {e}") from e
-    finally:
-        # Clean up after test. You might want to disable this for debugging.
-        clear_tables(pg_hook_delphi, params)
 
 
 def test_discover_scenarios():
