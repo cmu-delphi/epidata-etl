@@ -86,7 +86,7 @@ def get_table_postfix(triggering_asset_events):
     """There may be several chunks, but they all go to the same table. This also
     prints out relevant attributes of the asset to make tracing backwards
     easier."""
-    print_asset_metadata(triggering_asset_events, claims_asset, logger)
+    print_asset_metadata(triggering_asset_events, claims_asset)
     return get_asset_metadata_value(triggering_asset_events, claims_asset, "table_postfix")
 
 

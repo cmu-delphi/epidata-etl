@@ -51,7 +51,7 @@ def nhsn_asset():
             if context["params"].get("force_download_new") or not latest_file:
                 result = make_asset_result(CONST.PIPELINE_ID, manual_dataset)
                 context["ti"].xcom_push(key="filename", value=result["filename"])
-                context["ti"].xcom_push(key="dataset_id", value=CONST.DATASET_ID_LOOKUP[manual_dataset])
+                context["ti"].xcom_push(key="dataset_id", value=CONST.REVERSE_DATASET_ID_LOOKUP[manual_dataset])
                 return "pull_from_api"
             else:
                 context["ti"].xcom_push(key="filename", value=latest_file.filename)
