@@ -17,10 +17,6 @@ from dags.common.utils.helper_functions import (
 )
 from dags.delphi_nssp.utils.nssp_tasks import make_acq_table, normalize_nssp_table, nssp_geomapping
 
-# TODO: Only here because staging/production already setup their versioning
-# tables with "val" column. Remove once those tables are rebuilt.
-VERSIONING_VALUE_NAME = "val" if CONST.RUNTIME_ENVIRONMENT in ["production", "staging"] else "value"
-
 
 @dag(
     dag_id=CONST.PIPELINE_ID,
@@ -100,7 +96,7 @@ def nssp():
                 "geo_value": "VARCHAR(255)",
                 "fill_method": "VARCHAR(255)",
                 "time_value": "DATE",
-                VERSIONING_VALUE_NAME: "DOUBLE PRECISION",
+                "value": "DOUBLE PRECISION",
             },
             "primary_keys": CONST.LONG_TABLE_PRIMARY_KEYS,
             "overwrite": overwrite_flag,
@@ -129,10 +125,10 @@ def nssp():
         source_date_str=source_date_str,
         load_table_prefix=load_table_prefix,
         crosswalk_version_id=CONST.CROSSWALK_VERSION,
-        value_col=VERSIONING_VALUE_NAME,
+        value_col="value",
     )
 
-    acq_table = make_acq_table(load_table_prefix, source_date_str, value_col=VERSIONING_VALUE_NAME)
+    acq_table = make_acq_table(load_table_prefix, source_date_str, value_col="value")
 
     geomapping_task >> acq_table
 
@@ -174,13 +170,13 @@ def nssp():
             "geo_value": "VARCHAR(255)",
             "fill_method": "VARCHAR(255)",
             "time_value": "DATE",
-            VERSIONING_VALUE_NAME: "DOUBLE PRECISION",
+            "value": "DOUBLE PRECISION",
         },
         primary_keys=CONST.LONG_TABLE_PRIMARY_KEYS,
         source_table_name=f"{load_table_prefix}_{CONST.LONG_TABLE_NAME}_{source_date_str}",
         report_ts_nominal=source_date_str,
         raw_file_name=s3_filename,
-        value_columns=[VERSIONING_VALUE_NAME],
+        value_columns=["value"],
         triggering_asset=None,
     )
 
