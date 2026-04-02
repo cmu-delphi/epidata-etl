@@ -9,7 +9,7 @@ import pendulum
 import structlog
 from airflow.sdk import Asset, task, task_group
 from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
-from dags.common.utils.helper_functions import get_asset
+from dags.common.utils.helper_functions import get_asset_metadata_value
 
 logger = structlog.get_logger("versioning_task_group")
 
@@ -59,7 +59,7 @@ def make_versioning_tasks(
         logger.info("Getting version runtime params", triggering_asset=triggering_asset)
         for param_name in CONST.VERSIONING_DAG_RUN_PARAMS.keys():
             if triggering_asset is not None:
-                rel_params[param_name] = get_asset(
+                rel_params[param_name] = get_asset_metadata_value(
                     context["triggering_asset_events"],
                     triggering_asset,
                     param_name,
@@ -558,9 +558,10 @@ def versioned_table_insert_sql(pg_hook, context_plus):
             """,
     }
 
-    from jinja2 import Template
-    from airflow.utils.helpers import render_template
     import time
+
+    from airflow.utils.helpers import render_template
+    from jinja2 import Template
 
     rendered_statements = {}
     for name, stmt in sql_statements.items():

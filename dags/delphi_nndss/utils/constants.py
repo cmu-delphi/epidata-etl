@@ -2,17 +2,7 @@
 
 import os
 
-PIPELINE_ID = "nndss"
-SOCRATA_ID = "x9gk-5huc"
-ASSET_NAME = "nndss_raw_asset"
-
-# connection ids
-AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET", "localdev")
-PG_CONN_ID = "postgres_default"
-AWS_CONN_ID = "aws_default"
-SOCRATA_CONN_ID = "socrata_conn_id"
-
-POKE_INTERVAL_IN_MIN = 60
+POKE_INTERVAL_IN_MIN = 10
 # Schedule override based on environment
 RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT", "local")
 SCHEDULE_OVERRIDE = os.getenv("NNDSS_ASSET_SCHEDULE", None)
@@ -26,15 +16,15 @@ match RUNTIME_ENVIRONMENT:
         # In local, just modify this variable to get the desired schedule.
         SCHEDULE = SCHEDULE_OVERRIDE or None
 
+PIPELINE_ID = "nndss"
 SOCRATA_PREFIX = "socrata"
 VALID_PREFIXES = [SOCRATA_PREFIX]
+DATASET_MAPPING = {SOCRATA_PREFIX: "x9gk-5huc"}
+ASSET_NAME = "nndss_raw_asset"
 
 LONG_TABLE_NAME = "long"
 CROSSWALK_VERSION = 20251017
 
-# If "day", then the second report in a day will be treated as a patch. If
-# "week", then the second report in a week will be treated as a patch.
-DAG_REPORT_CADENCE = "day"
 LONG_TABLE_PRIMARY_KEYS = ["signal", "geo_type", "geo_value", "fill_method", "time_value"]
 
 # Geo resolutions to process

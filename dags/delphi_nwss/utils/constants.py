@@ -2,9 +2,19 @@
 
 import os
 
-import pendulum
-from airflow.timetables.events import EventsTimetable
-from airflow.models import Variable
+POKE_INTERVAL_IN_MIN = 10
+# Schedule override based on environment
+RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT", "local")
+SCHEDULE_OVERRIDE = os.getenv("NWSS_ASSET_SCHEDULE", None)
+match RUNTIME_ENVIRONMENT:
+    case "production" | "staging":
+        # We generally want production and staging to run either continuously or
+        # at some regular schedule.
+        SCHEDULE = SCHEDULE_OVERRIDE or "@continuous"
+    case "development" | "local" | _:
+        # In development, we want to run only on manual runs, so we set the schedule to a single date.
+        # In local, just modify this variable to get the desired schedule.
+        SCHEDULE = SCHEDULE_OVERRIDE or None
 
 PIPELINE_ID = "nwss"
 DATASET_MAPPING = {
@@ -17,22 +27,6 @@ DATASET_MAPPING = {
 }
 
 ASSET_NAME = "nwss_raw_asset"
-
-POKE_INTERVAL_IN_MIN = 60
-# Schedule override based on environment
-RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT", "local")
-SCHEDULE_OVERRIDE = os.getenv("NWSS_ASSET_SCHEDULE", None)
-match RUNTIME_ENVIRONMENT:
-    case "production" | "staging":
-        # We generally want production and staging to run either continuously or
-        # at some regular schedule.
-        SCHEDULE = SCHEDULE_OVERRIDE or "0 0 * * 5"
-    case "development" | "local" | _:
-        # In development, we want to run only on manual runs, so we set the schedule to a single date.
-        # In local, just modify this variable to get the desired schedule.
-        SCHEDULE = SCHEDULE_OVERRIDE or EventsTimetable(
-            event_dates=[pendulum.from_format("2026-02-03T12:00:00", "YYYY-MM-DDTHH:mm:ss")]
-        )
 
 # data-aware constants (column names, types, and values)
 ALL_NWSS_COLUMNS = {
@@ -87,6 +81,9 @@ LONG_TABLE_COLUMNS = {
     "pcr_target_units": "TEXT",
 }
 
+SOCRATA_PREFIX = "socrata"
+
+# data-aware constants (column names, types, and values)
 DATE_COLUMN_NAME = "sample_collect_date"
 LONG_TABLE_PK = [
     "signal",
@@ -118,9 +115,3 @@ GEOS = {
     # "county": "county_fips",  # TODO add after we figure out how to deal with the geo aggregations
 }
 DATA_SOURCES = {"cdc_verily": "cdc", "state_territory": "state_terr", "wws": "wws", "cdc_biobot": "cdc"}
-
-# If "day", then the second report in a day will be treated as a patch. If
-# "week", then the second report in a week will be treated as a patch. If
-# "hour", then the second report in an hour will be treated as a patch. And so
-# on.
-DAG_REPORT_CADENCE = "day"

@@ -1,7 +1,6 @@
 CREATE SCHEMA IF NOT EXISTS {{ params.source }};
 
-{% if params.runtime_environment in ['local', 'development'] %}
--- You should only see this in local and development environments.
+{% if params.overwrite | default(false) %}
 DROP TABLE IF EXISTS {{ params.source }}.{{ params.table_name }};
 {% endif %}
 

@@ -2,13 +2,8 @@
 
 import os
 
-# Required constants, commonly used in most dags
-AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
-BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
-ASSET_NAME = "nhsn_raw_asset"
-
 # How often the sensor polls for new data
-POKE_INTERVAL_IN_MIN = 60
+POKE_INTERVAL_IN_MIN = 10
 # Schedule override based on environment
 RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT", "local")
 SCHEDULE_OVERRIDE = os.getenv("NHSN_SOCRATA_ASSET_SCHEDULE", None)
@@ -21,6 +16,11 @@ match RUNTIME_ENVIRONMENT:
         SCHEDULE = SCHEDULE_OVERRIDE or None
 
 
+# Required constants, commonly used in most dags
+AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
+BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
+ASSET_NAME = "nhsn_raw_asset"
+
 LONG_TABLE_NAME = "long"
 # TODO: this is probably a testing subset
 GEOS = ["state", "hhs", "nation"]
@@ -31,10 +31,6 @@ EXTRACT_ONLY_GEOS = [
 ]
 LONG_TABLE_PRIMARY_KEYS = ["signal", "geo_type", "geo_value", "fill_method", "time_value"]
 
-# connection ids
-AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET", "localdev")
-PG_CONN_ID = "postgres_default"
-AWS_CONN_ID = "aws_default"
 
 # dataset identifiers
 PIPELINE_ID = "nhsn"

@@ -1,7 +1,7 @@
 """Pophive (Github) indicator pipeline."""
 
-import os
 from datetime import datetime
+from pathlib import Path
 
 from airflow.sdk import Asset, dag, task, task_group
 
@@ -14,27 +14,9 @@ from dags.common.task_groups.versioning import make_versioning_tasks
 from dags.common.utils import constants as GLOBAL_CONST
 from dags.common.utils.constants import VERSIONING_DAG_RUN_PARAMS
 from dags.common.utils.helper_functions import (
-    get_asset,
+    get_asset_metadata_value,
+    run_sql,
 )
-
-# Required constants, commonly used in most dags
-RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT", "local")
-
-# connection ids
-AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET", "localdev")
-PG_CONN_ID = "postgres_default"
-AWS_CONN_ID = "aws_default"
-
-
-CROSSWALK_VERSION = 20251017
-LONG_TABLE_PREFIX = "pophive_long"
-SOURCE_TABLE_PREFIX = "pull_data"
-POKE_INTERVAL_MINUTES = 15
-# If "day", then the second report in a day will be treated as a patch. If
-# "week", then the second report in a week will be treated as a patch. If
-# "hour", then the second report in an hour will be treated as a patch. And so
-# on.
-DAG_REPORT_CADENCE = "week"
 
 
 @dag(
@@ -49,7 +31,7 @@ DAG_REPORT_CADENCE = "week"
         f"{GLOBAL_CONST.BASE_SQL_PATH}/common/versioning",
         f"{GLOBAL_CONST.BASE_SQL_PATH}/common/geomap",
     ],
-    params={**VERSIONING_DAG_RUN_PARAMS},
+    params=VERSIONING_DAG_RUN_PARAMS,
     max_active_runs=1000,
 )
 def pophive():
@@ -58,30 +40,42 @@ def pophive():
     @task(inlets=[pophive_asset])
     def get_s3_filename(triggering_asset_events):
         """Get the filename from the asset"""
-        return get_asset(triggering_asset_events, pophive_asset, "filename")
+        return get_asset_metadata_value(triggering_asset_events, pophive_asset, "filename")
 
     # TODO may want a task checking if this file has already been inserted
     @task(inlets=[pophive_asset])
     def get_source_date(triggering_asset_events):
         """Get the logical date, either from local context, or from the asset."""
-        return get_asset(triggering_asset_events, pophive_asset, "source_date")
+        return get_asset_metadata_value(triggering_asset_events, pophive_asset, "source_date")
 
     @task(inlets=[pophive_asset])
     def get_delphi_ts(triggering_asset_events):
         """Get the current date, either from local context, or from the asset."""
-        return get_asset(triggering_asset_events, pophive_asset, "delphi_ts")
+        return get_asset_metadata_value(triggering_asset_events, pophive_asset, "delphi_ts")
+
+    @task(inlets=[pophive_asset])
+    def get_overwrite_flag(triggering_asset_events):
+        return get_asset_metadata_value(
+            triggering_asset_events, pophive_asset, "backfill", default=False
+        ) or CONST.RUNTIME_ENVIRONMENT in ["local", "development"]
+
+    @task
+    def overwrite_helper(overwrite_flag):
+        """Workaround for not being able to do conditional logic on XComArgs."""
+        return f"{'drop-create' if overwrite_flag else 'create'}"
 
     s3_filename = get_s3_filename()
     delphi_ts = get_delphi_ts()
     source_date_str = get_source_date()
+    overwrite_flag = get_overwrite_flag()
+    _overwrite_helper = overwrite_helper(overwrite_flag)
 
-    create_long_table = SQLExecuteQueryDoubleOperator(
-        task_id="create_long_table",
-        conn_id=PG_CONN_ID,
-        sql="create_and_overwrite_tables.sql",
+    create_long_table = run_sql.override(task_id="create_long_table")(
+        conn_id=GLOBAL_CONST.PG_CONN_ID,
+        sql=Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/common/create_and_overwrite_tables.sql"),
         params={
             "source": CONST.PIPELINE_ID,
-            "table_name": f"{LONG_TABLE_PREFIX}_{source_date_str}",
+            "table_name": f"{CONST.LONG_TABLE_PREFIX}_{source_date_str}",
             "columns": {
                 "signal": "VARCHAR(255)",
                 "geo_type": "VARCHAR(255)",
@@ -91,19 +85,19 @@ def pophive():
                 "value": "DOUBLE PRECISION",
             },
             "primary_keys": ["signal", "geo_type", "geo_value", "fill_method", "time_value"],
-            "runtime_environment": RUNTIME_ENVIRONMENT,
+            "overwrite": f"{overwrite_flag}",
         },
     )
 
     pull_pophive_from_s3 = S3ToPostgresOperator(
         task_id=f"pull_{CONST.PIPELINE_ID}_from_s3",
-        aws_conn_id=AWS_CONN_ID,
-        postgres_conn_id=PG_CONN_ID,
-        s3_bucket=AWS_S3_BUCKET,
+        aws_conn_id=GLOBAL_CONST.AWS_CONN_ID,
+        postgres_conn_id=GLOBAL_CONST.PG_CONN_ID,
+        s3_bucket=GLOBAL_CONST.AWS_S3_BUCKET,
         s3_key=s3_filename,
-        postgres_table_name=f"{CONST.PIPELINE_ID}.{SOURCE_TABLE_PREFIX}_{source_date_str}",
+        postgres_table_name=f"{CONST.PIPELINE_ID}.{CONST.SOURCE_TABLE_PREFIX}_{source_date_str}",
+        mode=_overwrite_helper,
         schema_types=CONST.COMMON_SOURCE_COLUMNS,
-        mode="create" if RUNTIME_ENVIRONMENT in ["production", "staging"] else "drop-create",
         trigger_rule="none_failed_min_one_success",
     )
 
@@ -111,11 +105,11 @@ def pophive():
     table_name_normalized = f"pull_data_normalized_{source_date_str}"
     normalize_pophive_table = SQLExecuteQueryDoubleOperator(
         task_id="normalize_pophive_table",
-        conn_id=PG_CONN_ID,
+        conn_id=GLOBAL_CONST.PG_CONN_ID,
         sql="normalize_pophive_table.sql",
         params={
             "source": CONST.PIPELINE_ID,
-            "from_table_name": f"{SOURCE_TABLE_PREFIX}_{source_date_str}",
+            "from_table_name": f"{CONST.SOURCE_TABLE_PREFIX}_{source_date_str}",
             "to_table_name": table_name_normalized,
             "date_column": CONST.DATE_COLUMN_NAME,
             "signal_schema": CONST.SIGNAL_COLUMNS,
@@ -127,14 +121,14 @@ def pophive():
         },
     )
 
-    geomapping_tasks = pophive_geomapping_tasks(PG_CONN_ID, table_name_normalized, source_date_str)
+    geomapping_tasks = pophive_geomapping_tasks(GLOBAL_CONST.PG_CONN_ID, table_name_normalized, source_date_str)
 
     # the final step that loads data into the API; all signal processing Tasks should ultimately chain to this:
     acquisition_task = AcquisitionOperator(
-        postgres_conn_id=PG_CONN_ID,
-        ssh_conn_id="acquisition_ssh_default",
-        cronicle_conn_id="cronicle_default",
-        time_type="week",
+        postgres_conn_id=GLOBAL_CONST.PG_CONN_ID,
+        ssh_conn_id=GLOBAL_CONST.ACQUISITION_CONN_ID,
+        cronicle_conn_id=GLOBAL_CONST.CRONICLE_CONN_ID,
+        time_type=CONST.LEGACY_ACQ_TIME_TYPE,
         issue_date=source_date_str,
         # TODO: Bring this back at some point if we want to speed things up.
         # load_table=f"{CONST.PIPELINE_ID}.{LONG_TABLE_PREFIX}_{source_date_str}",
@@ -145,7 +139,7 @@ def pophive():
     # 2. Setup versioning tables and triggers.
     # 3. Load everything from the single table into the versioned table.
     versioning_tasks = make_versioning_tasks(
-        PG_CONN_ID,
+        GLOBAL_CONST.PG_CONN_ID,
         CONST.PIPELINE_ID,
         column_types={
             "signal": "VARCHAR(255)",
@@ -156,12 +150,14 @@ def pophive():
             "value": "DOUBLE PRECISION",
         },
         primary_keys=["signal", "geo_type", "geo_value", "fill_method", "time_value"],
-        source_table_name=f"{LONG_TABLE_PREFIX}_{source_date_str}",
+        source_table_name=f"{CONST.LONG_TABLE_PREFIX}_{source_date_str}",
         report_ts_nominal=source_date_str,
         raw_file_name=s3_filename,
         value_columns=["value"],
     )
 
+    overwrite_flag >> create_long_table
+    _overwrite_helper >> pull_pophive_from_s3
     s3_filename >> pull_pophive_from_s3
     source_date_str >> create_long_table >> pull_pophive_from_s3 >> normalize_pophive_table >> geomapping_tasks
     geomapping_tasks >> versioning_tasks["before"]
@@ -195,7 +191,7 @@ def pophive_geomapping_tasks(db_conn_id: str, table_name_normalized: str, source
                 task_id=f"merge_{signal}_nation",
                 conn_id=db_conn_id,
                 sql=f"""
-                    INSERT INTO {CONST.PIPELINE_ID}.{LONG_TABLE_PREFIX}_{source_date_str} (
+                    INSERT INTO {CONST.PIPELINE_ID}.{CONST.LONG_TABLE_PREFIX}_{source_date_str} (
                         signal, geo_type, geo_value, fill_method, time_value, value
                     )
                     SELECT '{signal}' as signal, 'nation' as geo_type, geo_value, 'source' as fill_method, time_value, val
@@ -230,7 +226,7 @@ def pophive_geomapping_tasks(db_conn_id: str, table_name_normalized: str, source
                 group_by_cols=["time_value"],
                 filter_conditions=f"data_table.{signal} IS NOT NULL AND data_table.geography <> '00'",
                 from_geo_col="geography",
-                crosswalk_version_id=CROSSWALK_VERSION,
+                crosswalk_version_id=CONST.CROSSWALK_VERSION,
                 pool="postgres_pool",
             )
 
@@ -238,7 +234,7 @@ def pophive_geomapping_tasks(db_conn_id: str, table_name_normalized: str, source
                 task_id=f"merge_{signal}_state",
                 conn_id=db_conn_id,
                 sql=f"""
-                    INSERT INTO {CONST.PIPELINE_ID}.{LONG_TABLE_PREFIX}_{source_date_str} (
+                    INSERT INTO {CONST.PIPELINE_ID}.{CONST.LONG_TABLE_PREFIX}_{source_date_str} (
                         signal, geo_type, geo_value, fill_method, time_value, value
                     )
 
@@ -277,14 +273,14 @@ def pophive_geomapping_tasks(db_conn_id: str, table_name_normalized: str, source
                         group_by_cols=["time_value"],
                         filter_conditions=f"data_table.{signal} IS NOT NULL AND data_table.geography <> '00'",
                         from_geo_col="geography",
-                        crosswalk_version_id=CROSSWALK_VERSION,
+                        crosswalk_version_id=CONST.CROSSWALK_VERSION,
                         pool="postgres_pool",
                     )
                     move_to_single_table = SQLExecuteQueryDoubleOperator(
                         task_id=f"merge_hhs_{signal}_{fill_type}",
                         conn_id=db_conn_id,
                         sql=f"""
-                            INSERT INTO {CONST.PIPELINE_ID}.{LONG_TABLE_PREFIX}_{source_date_str} (
+                            INSERT INTO {CONST.PIPELINE_ID}.{CONST.LONG_TABLE_PREFIX}_{source_date_str} (
                                 signal, geo_type, geo_value, fill_method, time_value, value
                             )
                             SELECT '{signal}' as signal, 'hhs' as geo_type, geo_value, '{fill_type}' as fill_method, time_value, val

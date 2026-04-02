@@ -111,7 +111,7 @@ class PostgresHookDelphi(PostgresHook):
             downloaded_path = s3_hook.download_file(
                 key=s3_key, bucket_name=s3_bucket, local_path=tmpdir, preserve_file_name=True
             )
-            print(f"Downloaded S3 file to: {downloaded_path}")
+            self.logger.info(f"Downloaded S3 file", s3_filepath=downloaded_path)
             if s3_key.endswith(".parquet"):
                 # TODO: Do this with duckdb?
                 df = pl.scan_parquet(downloaded_path)
@@ -149,7 +149,7 @@ class PostgresHookDelphi(PostgresHook):
             "drop-create", the table will be dropped before creation.
         """
         self.logger.info(
-            "Writing CSV file to Postgres: ",
+            "Writing CSV file to Postgres",
             csv_filepath=csv_filepath,
             postgres_table_name=postgres_table_name,
             mode=mode,
@@ -275,8 +275,8 @@ class PostgresHookDelphi(PostgresHook):
         context_plus = context.copy()
         # Make sure the parameters are also rendered with the context.
         rendered_params = {key: context["ti"].task.render_template(value, context) for key, value in params.items()}
+        self.logger.info("Context and rendered params", rendered_params=rendered_params)
         context_plus["params"] = rendered_params
-        self.logger.info("Context and rendered params: ", context_plus)
         sql = render_template(
             jinja_template,
             context_plus,

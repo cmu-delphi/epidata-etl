@@ -3,8 +3,10 @@
 from copy import deepcopy
 from pathlib import Path
 
+import structlog
 from airflow.sdk import task
 
+import dags.common.utils.constants as GLOBAL_CONST
 import dags.delphi_nssp.utils.constants as CONST
 from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.utils.geomap import run_geomap
@@ -15,7 +17,7 @@ def _get_table_columns(table_name: str, table_schema: str) -> list[str]:
 
     Useful when raw files have inconsistent columns.
     """
-    pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
+    pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     column_tuples = pg_hook.get_records(f"""
     SELECT column_name FROM information_schema.columns
     WHERE table_name = '{table_name}' AND
@@ -101,7 +103,7 @@ def _merge_geo_into_long_table(
 @task
 def normalize_nssp_table(source_date_str, load_table_prefix, table_name_normalized, **context):
     """Create a normalized table from the raw one. Note that this WILL always destroy the later table."""
-    pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
+    pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     from_table_name = f"{load_table_prefix}_{source_date_str}"
     # We need to know which columns are actually present in this raw table.
     present_columns = _get_table_columns(from_table_name, CONST.PIPELINE_ID)
@@ -150,15 +152,16 @@ def nssp_geomapping(
     **context,
 ):
     """Perform all geomapping operations in a single task."""
+    logger = structlog.get_logger("airflow.task")
 
-    pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
+    pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
 
     # Get the columns present, which could be fewer than we expect, but
     # gracefully handle fewer.
     from_table_name = f"{load_table_prefix}_{source_date_str}"
     present_columns = _get_table_columns(from_table_name, CONST.PIPELINE_ID)
     signal_columns = [CONST.SIGNALS_MAP[old_col] for old_col in present_columns if old_col in CONST.SIGNALS_MAP.keys()]
-    print(f"Present signal columns for geomapping: {signal_columns}")
+    logger.debug(f"Present signal columns for geomapping: {signal_columns}")
 
     # Phase 1: Extract present geos (nation, county, hsa_nci)
     for signal in signal_columns:
@@ -167,7 +170,9 @@ def nssp_geomapping(
             _merge_geo_into_long_table(
                 pg_hook, context, signal, geo_res, "", load_table_prefix, source_date_str, value_col
             )
-            print(f"Completed extracting already present geos for signal: {signal}, geo_res: {geo_res}, fill_type: ''")
+            logger.debug(
+                f"Completed extracting already present geos for signal: {signal}, geo_res: {geo_res}, fill_type: ''"
+            )
 
     # Phase 2: Geomap non-present geos (state, hhs, hrr, msa)
     mapped_geos = list(set(CONST.GEOS) - set(CONST.EXTRACT_ONLY_GEOS))
@@ -209,12 +214,12 @@ def nssp_geomapping(
                 _merge_geo_into_long_table(
                     pg_hook, context, signal, geo_res, fill_type, load_table_prefix, source_date_str, value_col
                 )
-                print(f"Completed geomapping for signal: {signal}, geo_res: {geo_res}, fill_type: {fill_type}")
+                logger.debug(f"Completed geomapping for signal: {signal}, geo_res: {geo_res}, fill_type: {fill_type}")
 
 
 @task
 def make_acq_table(load_table_prefix, source_date_str, value_col, **context):
-    pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
+    pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     from_table = f"{CONST.PIPELINE_ID}.{load_table_prefix}_{CONST.LONG_TABLE_NAME}_{source_date_str}"
     acquisition_table = f"{CONST.PIPELINE_ID}.{load_table_prefix}_acq_table_{source_date_str}"
     pg_hook.run_template(

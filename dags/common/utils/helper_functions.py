@@ -4,6 +4,7 @@ import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Dict
 
 import pendulum
 import structlog
@@ -15,6 +16,8 @@ from pendulum.tz import Timezone
 import dags.common.utils.constants as GLOBAL_CONST
 from dags.common.hooks.socrata_hook import SocrataHook
 from dags.common.utils.constants import TIMESTAMP_FORMAT, TIMESTAMP_REGEX
+
+logger = structlog.get_logger("airflow.task")
 
 
 @dataclass
@@ -69,8 +72,6 @@ def get_s3_all_files_metadata(
     """
     from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 
-    logger = structlog.get_logger("get_s3_all_files_metadata")
-
     if bucket_name is None:
         raise ValueError("the environment doesn't have a bucket defined")
 
@@ -80,19 +81,19 @@ def get_s3_all_files_metadata(
     # these all work. Note that apply_wildcard=True lets us use * in the middle
     # of the prefix, but it also requires a full match.
     prefix = f"{pipeline_id}/{date_to_check}/{metadata_prefix}*{file_suffix}"
-    logger.info(f"Listing S3 files with prefix: {prefix} in bucket: {bucket_name}")
+    logger.debug(f"Listing S3 files with prefix: {prefix} in bucket: {bucket_name}")
     list_of_files = s3_hook.list_keys(bucket_name=bucket_name, prefix=prefix, apply_wildcard=True)
-    logger.info(f"Found {len(list_of_files)} files in S3 for prefix: {prefix}")
+    logger.debug(f"Found {len(list_of_files)} files in S3 for prefix: {prefix}")
 
     # Parse metadata from filenames
     s3files: list[S3FileMetadata] = []
     for filename in list_of_files:
-        logger.info(f"Found S3 file: {filename}")
+        logger.debug(f"Found S3 file", s3_filename=filename)
         try:
             s3file = S3FileMetadata.from_s3_filename(filename)
             s3files.append(s3file)
         except ValueError:
-            logger.warning(f"Skipping file with unexpected format: {filename}")
+            logger.warning(f"Skipping file with unexpected format", s3_filename=filename)
             continue
 
     # Sort
@@ -118,12 +119,11 @@ def get_s3_latest_file_metadata(
 
 
 def get_updates_socrata(dataset_id: str) -> pendulum.DateTime:
-    logger = structlog.get_logger("check_updates_socrata")
     socrata_hook = SocrataHook()
     resp = socrata_hook.get_metadata(dataset_id=dataset_id)
     # TODO confirm that viewLastModified is update time for the data
     updated_ts = pendulum.from_timestamp(int(resp["viewLastModified"]), tz="UTC")
-    logger.info("Socrata dataset last updated timestamp: ", dataset_id=dataset_id, updated_ts=updated_ts, tz="UTC")
+    logger.debug("Socrata dataset last updated timestamp", dataset_id=dataset_id, updated_ts=updated_ts, tz="UTC")
     return updated_ts
 
 
@@ -178,7 +178,9 @@ def get_report_ts_actual(tz: Timezone = Timezone("UTC"), **context):  # noqa: AR
 
 
 @task
-def run_sql(sql: str | Path, params: dict, postgres_conn_id: str = "postgres_default", **context):  # pragma: no cover
+def run_sql(
+    sql: str | Path, params: dict, postgres_conn_id: str = GLOBAL_CONST.PG_CONN_ID, **context
+):  # pragma: no cover
     from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
 
     pg_hook = PostgresHookDelphi(postgres_conn_id=postgres_conn_id)
@@ -220,7 +222,7 @@ def determine_pull_source(
     # which makes passing return values from taskflow api difficult.
     # this is temporary as we convert the dags to use assets
     key = get_s3_latest_file_metadata(aws_conn_id, bucket, source, context["ds_nodash"])
-    logger.info("Latest S3 file data: ", key=key)
+    logger.debug("Latest S3 file data", key=key)
     if run_type == "backfill":
         # Pull from file if possible, else stop backfill
         if key:
@@ -237,38 +239,58 @@ def determine_pull_source(
         return pull_old_task_id if key else f"check_{source}_updates"
 
 
-def get_asset(triggering_asset_events, asset_obj, metadata_name):  # pragma: no cover
+_NO_DEFAULT = object()
+
+
+def get_asset_metadata_value(
+    triggering_asset_events, asset_obj, metadata_key, default=_NO_DEFAULT
+) -> dict:  # pragma: no cover
     """Adding default warnings and potentially other processing to getting asset info."""
     asset_event = triggering_asset_events[asset_obj]
     if len(asset_event) == 0:
         raise ValueError(
             f"There are no events for this asset, {asset_obj}. Run the dag that generates this asset or manually add one."
         )
-    return asset_event[-1].extra[metadata_name]
+    if len(asset_event) > 1:
+        print(f"Asset events dump: {[e.extra for e in asset_event]}")
+        raise ValueError(
+            f"""The number of Asset events in the object is {len(asset_event)}.
+            We really shouldn't have more than one.
+            If you're seeing this, you're likely generating Asset Events too fast for the downstream pipeline
+            and Airflow is grouping them together.
+            See: https://github.com/apache/airflow/issues/56750.
+            We generally avoid this by adding a small throttle (one second is usually enough), but also by
+            increasing max_active_tasks to 1000 (to make sure there is always at least one slot open for the
+            next event).
+            """
+        )
+
+    value = asset_event[-1].extra.get(metadata_key, default)
+    # The user didn't supply a default, but the key is missing, so error.
+    if value is _NO_DEFAULT:
+        raise KeyError(f"Metadata key '{metadata_key}' not found in asset event.")
+    return value
 
 
-def print_asset_metadata(triggering_asset_events, asset_obj, logger, asset_index: int = -1):  # pragma: no cover
+def print_asset_metadata(triggering_asset_events, asset_obj, asset_index: int = -1):  # pragma: no cover
     """print the metadata of the asset.
 
     Parameters
     ----------
     triggering_asset_events: the context argument from a task of the same name
     asset_obj: the asset as constructed by `Asset(asset_name)`
-    logger: the logger
     asset_index: for each asset, triggering_asset_events records all of the
         events that happen leading up to this trigger. E.g. If a DAG depends on
         assets A AND B, and A triggers 3 times before B does, for asset A,
         `asset_index` indexes the 3 different events.
     """
-    logger.info("asset metadata:")
+    logger.debug("asset metadata")
     asset_event = triggering_asset_events[asset_obj][asset_index]
-    print(asset_event)
-    logger.info(f"    source_dag_id: {asset_event.source_dag_id}")
-    logger.info(f"    source_id: {asset_event.source_task_id}")
-    logger.info(f"    runtime: {pendulum.instance(asset_event.timestamp).format(GLOBAL_CONST.TIMESTAMP_FORMAT)}")
+    logger.debug(f"    source_dag_id: {asset_event.source_dag_id}")
+    logger.debug(f"    source_id: {asset_event.source_task_id}")
+    logger.debug(f"    runtime: {pendulum.instance(asset_event.timestamp).format(GLOBAL_CONST.TIMESTAMP_FORMAT)}")
     for name, item in asset_event.extra.items():
-        logger.info(f"    {name}: {item}")
-    print("")
+        logger.debug(f"    {name}: {item}")
 
 
 def check_if_github_updated(
@@ -278,13 +300,11 @@ def check_if_github_updated(
     s3_bucket: str,
     pipeline_id: str,
     github_prefix: str,
-    file_suffix: str = ".csv.gz",
+    file_suffix: str = "*",
 ) -> bool:  # pragma: no cover
-    logger = structlog.get_logger("airflow.task")
-
     # Get the metadata update time from Github.
     http_hook = HttpHook(http_conn_id=github_conn_id, method="GET")
-    logger.info(f"Checking GitHub API for updates at endpoint: {resource_url}")
+    logger.info("Checking GitHub API for updates", github_endpoint=resource_url)
     response = http_hook.run(resource_url)
     if response.status_code != 200:
         return False
@@ -321,7 +341,6 @@ def check_if_socrata_updated(
     dataset_id: str,
     file_suffix: str = "*",
 ):  # pragma: no cover
-    logger = structlog.get_logger("airflow.task")
     # Get the latest file from S3.
     latest_s3_file = get_s3_latest_file_metadata(
         aws_conn_id, s3_bucket, pipeline_id, metadata_prefix=socrata_prefix, file_suffix=file_suffix
@@ -335,3 +354,12 @@ def check_if_socrata_updated(
     logger.info("Latest API update timestamp: ", ts=latest_api_timestamp, dataset_id=dataset_id)
     # Compare timestamps
     return latest_api_timestamp > latest_s3_file.delphi_ts
+
+
+def make_asset_result(pipeline_id, file_prefix, file_ext=".csv.gz") -> Dict[str, str]:
+    now = pendulum.now()
+    filename = (
+        f"{pipeline_id}/{now.format('YYYYMMDD')}/{file_prefix}_{now.format(GLOBAL_CONST.TIMESTAMP_FORMAT)}{file_ext}"
+    )
+    result_dict = {"filename": filename}
+    return result_dict

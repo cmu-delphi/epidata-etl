@@ -2,8 +2,10 @@
 
 from pathlib import Path
 
+import structlog
 from airflow.sdk import task
 
+import dags.common.utils.constants as GLOBAL_CONST
 import dags.delphi_nndss.utils.constants as CONST
 from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.utils.geomap import run_geomap
@@ -14,7 +16,7 @@ def _get_table_columns(table_name: str, table_schema: str) -> list[str]:  # prag
 
     Useful when raw files have inconsistent columns.
     """
-    pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
+    pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     column_tuples = pg_hook.get_records(f"""
     SELECT column_name FROM information_schema.columns
     WHERE table_name = '{table_name}' AND
@@ -99,7 +101,7 @@ def normalize_nndss_table(from_table_name, to_table_name, **context):  # pragma:
 
     This converts MMWR year+week to YYYYWW format and structures data for geomapping.
     """
-    pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
+    pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
 
     # Get columns present in the table
     present_columns = _get_table_columns(from_table_name, CONST.PIPELINE_ID)
@@ -133,7 +135,7 @@ def nndss_geomapping(
     **context,
 ):  # pragma: no cover
     """Perform all geomapping operations in a single task."""
-
+    logger = structlog.get_logger("airflow.task")
     pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
 
     # Get all unique disease signals from the data
@@ -161,7 +163,7 @@ def nndss_geomapping(
         )
         for signal in signals_query
     ]
-    print(f"Processing disease signals: {disease_signals_name_map}")
+    logger.debug(f"Processing disease signals: {disease_signals_name_map}")
 
     # Phase 1: Extract present geos (nation)
     # TODO: Not implemented (currently EXTRACT_ONLY_GEOS is empty).
@@ -169,7 +171,7 @@ def nndss_geomapping(
         for geo_res in CONST.EXTRACT_ONLY_GEOS:
             _extract_present_geo(pg_hook, context, normalized_table_name, source_date_str, geo_res, disease_signal)
             _merge_geo_into_long_table(pg_hook, context, disease_signal, geo_res, "", long_table_name, source_date_str)
-            print(f"Completed extracting geos for disease: {disease_signal[1]}, geo_res: {geo_res}")
+            logger.debug(f"Completed extracting geos for disease: {disease_signal[1]}, geo_res: {geo_res}")
 
     # Phase 2: Geomap non-present geos (state, hhs)
     mapped_geos = list(set(CONST.GEOS) - set(CONST.EXTRACT_ONLY_GEOS))
@@ -207,14 +209,14 @@ def nndss_geomapping(
                 _merge_geo_into_long_table(
                     pg_hook, context, disease_signal, geo_res, fill_type, long_table_name, source_date_str
                 )
-                print(
+                logger.debug(
                     f"Completed geomapping for disease: {disease_signal[1]}, geo_res: {geo_res}, fill_type: {fill_type}"
                 )
 
 
 @task
 def make_acq_table(from_table_name: str, acquisition_table_name: str, **context):  # pragma: no cover
-    pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
+    pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     pg_hook.run_template(
         sql=f"""
             DROP TABLE IF EXISTS {acquisition_table_name};

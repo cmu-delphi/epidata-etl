@@ -45,6 +45,8 @@ match RUNTIME_ENVIRONMENT:
     max_active_runs=1,
 )
 def quartz_covid():
+    overwrite_flag = RUNTIME_ENVIRONMENT in ["local", "development"]
+
     create_source_table = SQLExecuteQueryOperator(
         task_id="create_source_table",
         conn_id="postgres_default",
@@ -53,7 +55,7 @@ def quartz_covid():
             "table_name": "pull_data",
             "columns": ALL_SOURCE_COLUMNS,
             "source": DAG_ID,
-            "runtime_environment": RUNTIME_ENVIRONMENT,
+            "overwrite": overwrite_flag,
         },
     )
 
@@ -88,7 +90,7 @@ def quartz_covid():
         s3_key=s3_key,
         postgres_table_name=f"{DAG_ID}.pull_data_{'{{ ds_nodash }}'}",
         schema_types=ALL_SOURCE_COLUMNS,
-        mode="create" if RUNTIME_ENVIRONMENT in ["production", "staging"] else "drop-create",
+        mode="drop-create" if overwrite_flag else "create",
     )
 
     create_source_table >> s3_key >> pull_data_from_file

@@ -43,7 +43,7 @@ class S3ToPostgresOperator(BaseOperator):
         table will be dropped before creation.
     """
 
-    template_fields: Collection[str] = ("s3_key", "postgres_table_name")
+    template_fields: Collection[str] = ("s3_key", "postgres_table_name", "table_mode")
 
     def __init__(
         self,

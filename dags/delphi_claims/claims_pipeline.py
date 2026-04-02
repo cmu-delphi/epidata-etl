@@ -1,10 +1,11 @@
 """Hospital-admissions and Doctors-visits ingestion."""
 
 import pendulum
-from airflow.sdk import Asset, dag
+from airflow.sdk import Asset, dag, task
 
 import dags.common.utils.constants as GLOBAL_CONST
 import dags.delphi_claims.utils.constants as CONST
+from dags.common.utils.helper_functions import get_asset_metadata_value
 from dags.delphi_claims.utils.claims_task_groups import (
     get_acquisition_group,
     get_versioning_group,
@@ -14,20 +15,28 @@ from dags.delphi_claims.utils.claims_task_groups import (
 )
 from dags.delphi_claims.utils.claims_tasks import create_long_table, get_table_postfix
 
-claims_asset = Asset(CONST.ASSET)
-
 
 @dag(
+    # preserving dag_id name to keep history together
     dag_id=CONST.PIPELINE_ID,
-    schedule=claims_asset,
+    schedule=Asset(CONST.ASSET_NAME),
     start_date=pendulum.datetime(2017, 8, 15, tz="America/New_York"),
     catchup=False,
-    tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, "claims", GLOBAL_CONST.TAG_ASSET_CONSUMER],
+    tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, CONST.PIPELINE_ID, GLOBAL_CONST.TAG_ASSET_CONSUMER],
     template_searchpath=CONST.SEARCHPATH,
     user_defined_macros={"zip": zip},
 )
 def claims_data():
+    claims_asset = Asset(CONST.ASSET_NAME)
+
+    @task(inlets=[claims_asset])
+    def get_overwrite_flag(triggering_asset_events):
+        return get_asset_metadata_value(
+            triggering_asset_events, claims_asset, "backfill", default=False
+        ) or CONST.RUNTIME_ENVIRONMENT in ["local", "development"]
+
     table_postfix = get_table_postfix()
+    overwrite_flag = get_overwrite_flag()
     loading_group = load_ftp_data_into_postgres(table_postfix)
 
     county_group = process_county_or_hrr.override(group_id="process_county")("county", "patcountyfips", table_postfix)
@@ -37,7 +46,7 @@ def claims_data():
     loading_group["after"] >> county_group["before"]
     loading_group["after"] >> hrr_group["before"]
 
-    long_table = create_long_table(table_postfix=table_postfix)
+    long_table = create_long_table(table_postfix=table_postfix, overwrite=overwrite_flag)
     long_table >> county_group["after"]
     long_table >> hrr_group["after"]
 

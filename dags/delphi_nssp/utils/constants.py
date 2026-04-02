@@ -2,19 +2,8 @@
 
 import os
 
-PIPELINE_ID = "nssp"
-SOCRATA_ID = "rdmq-nq56"
-ASSET_NAME = "nssp_raw_asset"
-
-# connection ids
-AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET", "localdev")
-PG_CONN_ID = "postgres_default"
-AWS_CONN_ID = "aws_default"
-SOCRATA_CONN_ID = "socrata_conn_id"
-GITHUB_CONN_ID = "github_api_default"
-
 # How often the sensor polls for new data
-POKE_INTERVAL_IN_MIN = 60
+POKE_INTERVAL_IN_MIN = 10
 # Schedule override based on environment
 RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT", "local")
 SCHEDULE_OVERRIDE = os.getenv("NSSP_SOCRATA_ASSET_SCHEDULE", None)
@@ -28,6 +17,8 @@ match RUNTIME_ENVIRONMENT:
         # In local, just modify this variable to get the desired schedule.
         SCHEDULE = SCHEDULE_OVERRIDE or None
 
+PIPELINE_ID = "nssp"
+ASSET_NAME = "nssp_raw_asset"
 
 # Github endpoint variables
 OWNER = "CDCgov"
@@ -37,6 +28,8 @@ PATH = "auxiliary-data/nssp-raw-data"
 LONG_TABLE_NAME = "long"
 
 SOCRATA_PREFIX = "socrata"
+DATASET_MAPPING = {SOCRATA_PREFIX: "rdmq-nq56"}
+
 GITHUB_PREFIX = "github"
 VALID_PREFIXES = [SOCRATA_PREFIX, GITHUB_PREFIX]
 
@@ -51,7 +44,7 @@ CROSSWALK_VERSION = 20251017
 # "week", then the second report in a week will be treated as a patch. If
 # "hour", then the second report in an hour will be treated as a patch. And so
 # on.
-DAG_REPORT_CADENCE = "day"
+LEGACY_ACQ_TIME_TYPE = "week"
 LONG_TABLE_PRIMARY_KEYS = ["signal", "geo_type", "geo_value", "fill_method", "time_value"]
 
 RAW_KEY_COLUMNS = {

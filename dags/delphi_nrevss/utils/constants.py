@@ -2,16 +2,7 @@
 
 import os
 
-PIPELINE_ID = "nrevss"
-SOCRATA_ID = "rgnm-fkqb"
-ASSET_NAME = "nrevss_raw_asset"
-
-# connection ids
-AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET", "localdev")
-PG_CONN_ID = "postgres_default"
-AWS_CONN_ID = "aws_default"
-SOCRATA_CONN_ID = "socrata_conn_id"
-GITHUB_CONN_ID = "github_api_default"
+from dags.delphi_nndss.utils.constants import DATASET_MAPPING
 
 # How often the sensor polls for new data
 POKE_INTERVAL_IN_MIN = 10
@@ -28,5 +19,6 @@ match RUNTIME_ENVIRONMENT:
         # In local, just modify this variable to get the desired schedule.
         SCHEDULE = SCHEDULE_OVERRIDE or None
 
-
-SOCRATA_PREFIX = "socrata"
+PIPELINE_ID = "nrevss"
+ASSET_NAME = "nrevss_raw_asset"
+DATASET_MAPPING = {"socrata": "rgnm-fkqb"}

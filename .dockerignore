@@ -1,0 +1,11 @@
+# Ignore everything by default
+*
+
+# Astronomer runtime needs these
+!Dockerfile
+!dags/
+!include/
+!plugins/
+!packages.txt
+!requirements.txt
+!airflow_settings.yaml
