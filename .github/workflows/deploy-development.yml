@@ -4,6 +4,17 @@ name: Deploy development to epidata-etl-development
 on:
   push:
     branches: ["development"]
+    paths-ignore:
+      - '**/*.md'
+      - '**/__init__.py'
+      - 'dags/_template/**'
+      - 'dags/test/**'
+      - '*.yaml'
+      - '*.txt'
+      - 'Justfile'
+      - 'ruff.toml'
+      - 'minio-init.sh'
+      - '.env/**'
   workflow_dispatch:
 
 concurrency:

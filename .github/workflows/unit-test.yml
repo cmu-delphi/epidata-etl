@@ -6,13 +6,21 @@ name: DAG Unit Test
 on:
   push:
     branches: ["main", "staging", "development"]
-    paths:
-      - '**/*.py'
-      - '!**/*.md'
-      - '!**/__init__.py'
-      - '!dags/_template/**' # ignore template files
-      - '!dags/test/**' # ignore dev / test dags
-      - '!**/*.sql'
+    paths-ignore:
+      - '.github/**'
+      - '.astro/**'
+      - '**/*.md'
+      - '**/__init__.py'
+      - 'dags/_template/**'
+      - 'dags/test/**'
+      - '*.yaml'
+      - '*.txt'
+      - 'Justfile'
+      - 'ruff.toml'
+      - 'Dockerfile'
+      - 'minio-init.sh'
+      - 'packages.txt'
+      - '.env/**'
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     branches: ["main", "staging", "development"]
