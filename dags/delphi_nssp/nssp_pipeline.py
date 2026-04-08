@@ -31,7 +31,7 @@ from dags.delphi_nssp.utils.nssp_tasks import make_acq_table, normalize_nssp_tab
         f"{GLOBAL_CONST.BASE_SQL_PATH}/common/versioning",
         f"{GLOBAL_CONST.BASE_SQL_PATH}/common/geomap",
     ],
-    params={**GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS},
+    params=GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS,
     max_active_runs=1000,
 )
 def nssp():
@@ -67,6 +67,10 @@ def nssp():
             triggering_asset_events, nssp_asset, "backfill", default=False
         ) or CONST.RUNTIME_ENVIRONMENT in ["local", "development"]
 
+    @task(inlets=[nssp_asset])
+    def get_skip_acq_flag(triggering_asset_events):
+        return get_asset_metadata_value(triggering_asset_events, nssp_asset, "skip_acquisition", default=False)
+
     @task
     def overwrite_helper(overwrite_flag):
         """Workaround for not being able to do conditional logic on XComArgs."""
@@ -78,6 +82,7 @@ def nssp():
     load_table_prefix = get_table_prefix()
     overwrite_flag = get_overwrite_flag()
     _overwrite_helper = overwrite_helper(overwrite_flag)
+    skip_acq_flag = get_skip_acq_flag()
 
     @task
     def get_long_table_name(prefix, source_date_str):
@@ -149,6 +154,7 @@ def nssp():
         issue_date=source_date_str,
         source=acq_name,
         load_table=acq_table,
+        skip_flag=skip_acq_flag,
     )
 
     source_date_str >> pull_nssp_from_s3

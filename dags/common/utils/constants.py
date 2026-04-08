@@ -43,6 +43,14 @@ FORCE_DOWNLOAD_PARAM = {
     ),
 }
 
+SKIP_ACQ_PARAM = {
+    "skip_acquisition": Param(
+        default=False,
+        type="boolean",
+        description="If true, skips acquisition operations.",
+    )
+}
+
 # Timestamp used in file path generation. Note that these contain no tz information, but our
 # convention is to always use UTC. Make sure to be explicit i.e. pendulum.now(tz='UTC')
 # datetime format string (likely unused, here for reference)

@@ -49,7 +49,7 @@ class AcquisitionOperator(BaseOperator):
     None
     """
 
-    template_fields: Sequence[str] = ("load_table", "issue_date", "source")
+    template_fields: Sequence[str] = ("load_table", "issue_date", "source", "skip_flag")
 
     def __init__(
         self,
@@ -62,6 +62,7 @@ class AcquisitionOperator(BaseOperator):
         load_table: str | None = None,
         source: str | None = None,
         csv_dir: str | None = None,
+        skip_flag: bool = False,
         **kwargs,
     ):
         self.postgres_conn_id = postgres_conn_id
@@ -76,6 +77,7 @@ class AcquisitionOperator(BaseOperator):
         self.load_table = load_table
         self.source = source
         self.csv_dir = csv_dir
+        self.skip_flag = skip_flag
 
         if "task_id" not in kwargs:
             kwargs["task_id"] = "AcquisitionTask"
@@ -85,10 +87,6 @@ class AcquisitionOperator(BaseOperator):
         super().__init__(*args, **kwargs)
 
     def execute(self, **kwargs):
-        if os.getenv("SKIP_ACQUISITION_TASK", "false").lower() == "true":
-            # TODO: consider using this instead of or in addition to the above: RUNTIME_ENVIRONMENT=="forecasting"
-            raise AirflowSkipException("Skipping task due to SKIP_ACQUISITION_TASK==True.")
-
         ## create CSV files from data produced before this Task, transfer them to an "acquisition" machine, then start an acquisition job via Cronicle
         ##########
         # final full structure should look like this (w/ multiple CSV files) :
@@ -96,6 +94,9 @@ class AcquisitionOperator(BaseOperator):
         #     "{time_value:YYYYMMDD}_{geo_type}_{signal}.csv" )
         # filenames for weekly data should look like: "weekly_{time_value:YYYYWW}_{geo_type}_{signal}.csv"
         # TODO: should we put these in some specific scratch directory location, or is the local CWD ok?
+        if self.skip_flag or os.getenv("SKIP_ACQUISITION_TASK", "false").lower() == "true":
+            # TODO: consider using this instead of or in addition to the above: RUNTIME_ENVIRONMENT=="forecasting"
+            raise AirflowSkipException("Skipping task due to SKIP_ACQUISITION_TASK==True.")
 
         # get run parameters:
         context = kwargs["context"]
