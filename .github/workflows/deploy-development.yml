@@ -9,6 +9,7 @@ on:
       - '**/__init__.py'
       - 'dags/_template/**'
       - 'dags/test/**'
+      - 'docs/**'
       - '*.yaml'
       - '*.txt'
       - 'Justfile'
