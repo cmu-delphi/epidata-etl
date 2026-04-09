@@ -25,6 +25,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
+from unittest.mock import MagicMock
 
 import polars as pl
 import pytest
@@ -53,15 +54,11 @@ SHARED_PARAMS = {
 
 @pytest.fixture(scope="session")
 def versioning_schema(pg_hook_delphi):
-    """Create schema, tables, triggers, and versioning function once for all tests."""
+    """Create schema, tables, and triggers once for all tests."""
     clear_everything(pg_hook_delphi, SHARED_PARAMS)
     pg_hook_delphi.run(f"CREATE SCHEMA IF NOT EXISTS {SHARED_PARAMS['params']['dag_schema']};")
     run_sql_file(pg_hook_delphi, SQL_DIR / "initialize.sql", SHARED_PARAMS)
     run_sql_file(pg_hook_delphi, SQL_DIR / "triggers.sql", SHARED_PARAMS)
-    ingest_params = {"params": SHARED_PARAMS["params"] | {
-        "source_table_name": "pytest_raw",
-    }}
-    run_sql_file(pg_hook_delphi, SQL_DIR / "ingest.sql", ingest_params)
     yield
     clear_everything(pg_hook_delphi, SHARED_PARAMS)
 
@@ -212,6 +209,11 @@ def discover_scenarios() -> list[Scenario]:
     return scenarios
 
 
+_ti = MagicMock()
+_ti.task.render_template.side_effect = lambda v, _ctx: v
+_TEST_CONTEXT = {"ti": _ti}
+
+
 def run_insert_procedure(
         pg_hook,
         file_path: Path,
@@ -226,14 +228,15 @@ def run_insert_procedure(
     dag_schema = params["params"]["dag_schema"]
     load_csv_to_postgres(pg_hook, file_path, f"{dag_schema}.{source_table_name}")
     pg_hook.run(f"ALTER TABLE {dag_schema}.{source_table_name} ALTER COLUMN value TYPE INT USING value::INT;")
-    params["params"] = params["params"] | {
+    flat_params = params["params"] | {
         "report_ts_nominal": report_ts_nominal,
         "report_ts_actual": report_ts_actual,
         "userid": userid,
         "version_history_comment": version_history_comment,
         "source_table_name": source_table_name,
+        "add_versioning_debug_comments": params["params"].get("add_versioning_debug_comments", False),
     }
-    versioned_table_insert_sql(pg_hook, params)
+    versioned_table_insert_sql(pg_hook, flat_params, _TEST_CONTEXT)
     pg_hook.run(f"DROP TABLE IF EXISTS {dag_schema}.{source_table_name};")
 
 

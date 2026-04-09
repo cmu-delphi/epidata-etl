@@ -1,7 +1,9 @@
 """Task group that handles creating and maintaining a versioning schema."""
 
 import math
+import os
 import sys
+import time
 from pathlib import Path
 
 import dags.common.utils.constants as CONST
@@ -12,6 +14,8 @@ from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.utils.helper_functions import get_asset_metadata_value
 
 logger = structlog.get_logger("versioning_task_group")
+
+_SQL_DIR = Path("include/sql/common/versioning")
 
 
 @task_group
@@ -75,29 +79,15 @@ def make_versioning_tasks(
     @task(max_active_tis_per_dag=1)
     def set_versioning_setup(sub_source, **context):
         pg_hook = PostgresHookDelphi(postgres_conn_id=PG_CONN_ID)
-        setup_params = {
-            "pipeline_run_schema": pipeline_run_schema,
-            "dag_schema": DAG_ID,
-            "column_types": column_types,
-            "primary_keys": primary_keys,
-            "all_columns": all_columns,
-            "sub_source": sub_source,
-        }
-        # Define tables.
         pg_hook.run_template(
             sql=Path("include/sql/common/versioning/initialize.sql"),
-            params=setup_params,
-            context=context,
-        )
-        # Define the insertion stored procedure.
-        pg_hook.run_template(
-            sql=Path("include/sql/common/versioning/ingest.sql"),
-            params=setup_params
-            | {
-                "source_table_name": source_table_name,
-                "value_columns": value_columns,
-                "value_tolerance": value_tolerance,
-                "add_versioning_debug_comments": False,
+            params={
+                "pipeline_run_schema": pipeline_run_schema,
+                "dag_schema": DAG_ID,
+                "column_types": column_types,
+                "primary_keys": primary_keys,
+                "all_columns": all_columns,
+                "sub_source": sub_source,
             },
             context=context,
         )
@@ -166,11 +156,7 @@ def make_versioning_tasks(
             "add_versioning_debug_comments": version_runtime_params["add_versioning_debug_comments"],
         }
 
-        context_plus = context.copy()
-        rendered_params = {key: context["ti"].task.render_template(value, context) for key, value in params.items()}
-        context_plus["params"] = rendered_params
-
-        versioned_table_insert_sql(pg_hook, context_plus)
+        versioned_table_insert_sql(pg_hook, params, context)
 
     load_into_versioned_table = load_into_versioned_table_task(
         source_table_name,
@@ -222,27 +208,70 @@ def make_versioning_tasks(
     }
 
 
-def versioned_table_insert_sql(pg_hook, context_plus):
-    """Call the versioning function with runtime parameters.
+def versioned_table_insert_sql(pg_hook, params, context):
+    """Run the versioning ingest pipeline, timing each SQL step.
 
-    The function must already exist in {dag_schema}_versioned schema
-    (created by set_versioning_setup or the test session fixture).
+    Executes ingest-setup, ingest-previous-version, ingest-enrich, ingest-update,
+    ingest-insert, and optionally ingest-delete in sequence within a single
+    transaction. Each SQL file is a Jinja template rendered via
+    PostgresHookDelphi.render_sql.
     """
-    params = context_plus["params"]
-    schema = f"{params['dag_schema']}_versioned"
+
+    report_ts_nominal = str(params["report_ts_nominal"])
+
+    def _render(sql_file, extra_params=None):
+        p = params | extra_params if extra_params else params
+        return PostgresHookDelphi.render_sql(sql_file, p, context)
 
     conn = pg_hook.get_conn()
-    with conn.cursor() as cursor:
-        cursor.execute(
-            f"SELECT * FROM {schema}.versioned_table_insert(%s::timestamp, %s::timestamp, %s, %s, %s)",
-            (
-                str(params["report_ts_nominal"]),
-                str(params["report_ts_actual"]),
-                params.get("raw_file_name", ""),
-                params.get("userid", ""),
-                params.get("version_history_comment", ""),
-            ),
-        )
-        for name, duration, count in cursor.fetchall():
-            logger.info("SQL completed", name=name, duration_ms=duration, rowcount=count)
-    conn.commit()
+    try:
+        with conn.cursor() as cursor:
+            step_file_mapping = {
+                "define_previous_version": _SQL_DIR / "ingest-previous-version.sql",
+                "define_enriched_raw_table": _SQL_DIR / "ingest-enrich.sql",
+                "update_existing_rows": _SQL_DIR / "ingest-update.sql",
+                "insert_new_rows": _SQL_DIR / "ingest-insert.sql",
+                "delete_invalid_rows": _SQL_DIR / "ingest-delete.sql",
+            }
+
+            def _timed(name, sql, fetch_one=False, profile_mode=False):
+                t = time.perf_counter()
+                if not profile_mode:
+                    logger.info("Executing SQL", name=name, sql=sql)
+                cursor.execute(sql)
+                result = cursor.fetchone() if fetch_one else None
+                rowcount = cursor.rowcount
+                duration_ms = (time.perf_counter() - t) * 1000
+                logger.info(
+                    "SQL completed",
+                    name=name,
+                    duration_ms=duration_ms,
+                    rowcount=rowcount,
+                    report_ts_nominal=report_ts_nominal,
+                )
+                return result
+
+            profile_mode = os.environ.get("VERSIONING_PROFILE_MODE", "False").lower() == "true"
+
+            is_latest, current_pipeline_id, current_pipeline_ts, next_pipeline_ts = _timed(
+                "define_is_latest",
+                _render(_SQL_DIR / "ingest-setup.sql"),
+                fetch_one=True,
+                profile_mode=profile_mode,
+            )
+
+            merge_extra = {
+                "is_latest": is_latest,
+                "current_pipeline_id": current_pipeline_id,
+                "current_pipeline_ts": str(current_pipeline_ts),
+                "next_pipeline_ts": str(next_pipeline_ts) if next_pipeline_ts is not None else None,
+            }
+
+            for step, file_name in step_file_mapping.items():
+                _timed(step, _render(file_name, extra_params=merge_extra), profile_mode=profile_mode)
+
+        conn.commit()
+    except:
+        conn.rollback()
+    finally:
+        conn.close()
