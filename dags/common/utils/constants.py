@@ -70,6 +70,7 @@ AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET", "localdev")
 PG_CONN_ID = "postgres_default"
 AWS_CONN_ID = "aws_default"
 SOCRATA_CONN_ID = "socrata_conn_id"
+GCP_CONN_ID = "gcp_conn_default"
 CRONICLE_CONN_ID = "cronicle_default"
 ACQUISITION_CONN_ID = "acquisition_ssh_default"
 GITHUB_API_CONN_ID = "github_api_default"
