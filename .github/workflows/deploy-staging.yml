@@ -2,6 +2,14 @@ name: Deploy staging to epidata-etl-staging
 
 on:
   push:
+    paths:
+      - '**/*.py'
+      - '!**/*.md'
+      - '!**/__init__.py'
+      - '!dags/_template/**' # ignore template files
+      - 'Dockerfile'
+      - 'packages.txt'
+      - 'requirements.txt'
     branches:
       - staging
 

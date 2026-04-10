@@ -51,7 +51,7 @@ SOCRATA_METADATA_FILEPATH = list(Path(f"{CONSTS.TEST_ROOT_DIR}/data/sample/socra
 CENSUS_DATA_ROOT = f"{CONSTS.TEST_ROOT_DIR}/data/sample/census"
 
 
-@pytest.fixture(autouse=True)
+@pytest.fixture(autouse=True, scope="session")
 def mock_airflow_connections():
     """Mock Airflow connections for testing."""
     from airflow.models import Connection
@@ -64,7 +64,7 @@ def mock_airflow_connections():
                 port=5432,
                 login="postgres",
                 password="postgres",
-                extra=json.dumps({"connect_timeout": 1}),
+                extra=json.dumps({"connect_timeout": 5}),
             )
         elif conn_id == "aws_default":
             mock_conn = Connection(
@@ -151,7 +151,7 @@ def dagbag():
             user="postgres",
             password="postgres",
             dbname="postgres",
-            connect_timeout=1,
+            connect_timeout=5,
         )
 
         # Check if Airflow tables exist (specifically the dag table)
@@ -243,34 +243,46 @@ def postgres_conn(mock_airflow_connections):
             conn.close()
 
 
-@pytest.fixture
-def pg_hook(mock_airflow_connections):
-    """Create a Postgres hook that connects to the default local testing Postgres database.
+class _UnclosableConnection:
+    """Proxy that prevents Airflow's DbHook run()/get_records()/etc. from closing the connection.
 
-    See the tests in tests/common/test_data_loading.py e.g. `test_s3_to_postgres_csv`
-    for examples of how to use this fixture.
+    This allows us to reuse the same connection across multiple calls in a test,
+    which speeds up our test suite (especially the versioning tests).
     """
-    try:
-        pg_hook = PostgresHook()
-        pg_hook.get_conn() # Test the connection.
-        pg_hook.run("CREATE SCHEMA IF NOT EXISTS test_schema;") # type: ignore
-        yield pg_hook
-        pg_hook.run("DROP SCHEMA IF EXISTS test_schema CASCADE;") # type: ignore
-    except psycopg2.OperationalError as e:
-        pytest.skip(f"Could not connect to Postgres database: {e}")
+
+    def __init__(self, conn):
+        object.__setattr__(self, "_conn", conn)
+
+    def close(self):
+        # Rollback instead and leave a clean state.
+        self._conn.rollback()
+
+    def __getattr__(self, name):
+        return getattr(self._conn, name)
+
+    def __setattr__(self, name, value):
+        # Rollback before changing autocommit.
+        if name == "autocommit":
+            self._conn.rollback()
+        setattr(self._conn, name, value)
 
 
-@pytest.fixture
+@pytest.fixture(scope="session")
 def pg_hook_delphi(mock_airflow_connections):
     """Create a Postgres hook for testing or skip if not available."""
     try:
         pg_hook = PostgresHookDelphi()
-        pg_hook.get_conn() # Test the connection.
-        pg_hook.run("CREATE SCHEMA IF NOT EXISTS test_schema;") # type: ignore
+        real_conn = pg_hook.get_conn()
+        pg_hook.get_conn = lambda: _UnclosableConnection(real_conn)
+
+        pg_hook.run("CREATE SCHEMA IF NOT EXISTS test_schema;")
         yield pg_hook
-        pg_hook.run("DROP SCHEMA IF EXISTS test_schema CASCADE;") # type: ignore
+        pg_hook.run("DROP SCHEMA IF EXISTS test_schema CASCADE;")
     except psycopg2.OperationalError as e:
         pytest.skip(f"Could not connect to Postgres database: {e}")
+    finally:
+        if "real_conn" in locals():
+            real_conn.close()
 
 
 @pytest.fixture
@@ -439,23 +451,23 @@ def add_minio_files(minio_client, bucket_name, files):
 def get_callable_from_task(task_obj):
     """
     Extract the underlying Python callable from an Airflow SDK task decorator.
-    
+
     When a function is decorated with @task from airflow.sdk, it returns a Task object
     rather than the function itself. This helper extracts the original function so it
     can be tested directly without Airflow's task execution framework.
-    
+
     Parameters
     ----------
     task_obj : Any
         The task object (may be a function or a Task wrapper)
-        
+
     Returns
     -------
     callable
         The underlying Python callable function
     """
     import inspect
-    
+
     if inspect.isfunction(task_obj):
         return task_obj
 

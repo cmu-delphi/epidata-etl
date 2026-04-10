@@ -1,0 +1,1 @@
+SELECT * FROM sleeplabels.cmu_delphi.delphi_cmu_county_daily;

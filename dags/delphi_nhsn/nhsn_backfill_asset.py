@@ -41,7 +41,8 @@ from dags.common.utils.helper_functions import get_s3_all_files_metadata
             type="integer",
             description="Seconds to sleep between asset events to avoid downstream DAG overwhelm. Default tuned to average ~10 min per legacy Acquisition run.",
         ),
-    },
+    }
+    | GLOBAL_CONST.SKIP_ACQ_PARAM,
 )
 def nhsn_backfill_dag():
     @task
@@ -88,6 +89,7 @@ def nhsn_backfill_dag():
     )
     def create_asset_events(file_dict, **context):
         file_dict["backfill"] = True
+        file_dict["skip_acquisition"] = context["params"].get("skip_acquisition")
         # The first asset doesn't need to sleep.
         if context["ti"].map_index != 0:
             # Throttle to avoid overwhelming legacy Acquisition.

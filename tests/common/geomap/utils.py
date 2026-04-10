@@ -100,11 +100,14 @@ def load_reduced_crosswalk_df(pg_hook_delphi):
     """)
     # 3. Drop the load table.
     pg_hook_delphi.run("DROP TABLE test_schema.geomapper_crosswalk_20200101_load;")
+    yield
+    pg_hook_delphi.run("DROP TABLE IF EXISTS test_schema.crosswalk_data")
+    pg_hook_delphi.run("DROP TABLE IF EXISTS test_schema.crosswalk_versions")
 
 
 def test_fixture_load_reduced_crosswalk_df(pg_hook_delphi, load_reduced_crosswalk_df):
     """Test that the fixture loads the crosswalk data correctly."""
-    df = pg_hook_delphi.get_df("SELECT * FROM test_schema.crosswalk_data", df_type="polars")
+    df = get_table_data_query(pg_hook_delphi, "SELECT * FROM test_schema.crosswalk_data", "polars")
     assert len(df) > 0
 
 

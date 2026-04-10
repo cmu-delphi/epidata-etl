@@ -24,7 +24,7 @@ from dags.common.utils.helper_functions import (
     tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, CONST.PIPELINE_ID, GLOBAL_CONST.TAG_ASSET_GENERATOR],
     schedule=CONST.SCHEDULE,
     max_active_runs=1,
-    params=GLOBAL_CONST.FORCE_DOWNLOAD_PARAM,
+    params=GLOBAL_CONST.FORCE_DOWNLOAD_PARAM | GLOBAL_CONST.SKIP_ACQ_PARAM,
 )
 def pophive_asset():
     pophive_asset = Asset(CONST.ASSET_NAME)
@@ -81,8 +81,10 @@ def pophive_asset():
         filename = context["ti"].xcom_pull(task_ids="branch_on_run_type", key="filename") or context["ti"].xcom_pull(
             task_ids="check_for_updates", key="filename"
         )
-        s3file = S3FileMetadata.from_s3_filename(filename)
-        yield Metadata(pophive_asset, s3file.__dict__)
+        extra = S3FileMetadata.from_s3_filename(filename).__dict__ | {
+            "skip_acquisition": context["params"].get("skip_acquisition")
+        }
+        yield Metadata(asset=pophive_asset, extra=extra)
 
     branch = branch_on_run_type()
     sensor = check_for_updates()

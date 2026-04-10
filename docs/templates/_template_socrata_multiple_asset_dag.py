@@ -1,26 +1,30 @@
-'''
-Starter code for socrata asset ingestion
+"""
+Starter code for socrata asset ingestion with multiple dataset associated per source;
+eg) nwss has multiple datasets (flu, covid, rsv, etc...)
+
 
 This file also serves as high level documentation of how our pipeline works.
 
 Any changes that would impact the pipeline (eg: pipeline design, changes in common)
 should reflect the changes in this file.
-'''
-
+"""
 
 import re
 from datetime import datetime
 
+import dags.common.utils.constants as GLOBAL_CONST
+import docs.templates.utils.constants as CONST
 import pendulum
 from airflow.exceptions import AirflowFailException
-from airflow.sdk import Asset, Label, Metadata, dag, task, Param
+from airflow.sdk import Asset, Label, Metadata, Param, dag, task
 from airflow.sdk.bases.sensor import PokeReturnValue
-
-import dags.common.utils.constants as GLOBAL_CONST
-import dags._template.utils.constants as CONST
 from dags.common.operators.socrata_s3_operator import SocrataToS3Operator
-from dags.common.utils.helper_functions import S3FileMetadata, get_s3_latest_file_metadata, \
-    check_if_socrata_updated, make_asset_result
+from dags.common.utils.helper_functions import (
+    S3FileMetadata,
+    check_if_socrata_updated,
+    get_s3_latest_file_metadata,
+    make_socrata_asset_result,
+)
 
 
 @dag(
@@ -30,7 +34,14 @@ from dags.common.utils.helper_functions import S3FileMetadata, get_s3_latest_fil
     schedule=CONST.SCHEDULE,
     max_active_runs=1,
     params={
-        "force_download_new": GLOBAL_CONST.FORCE_DOWNLOAD_PARAM
+        # only necessary if there's more than one dataset associated with the source
+        "manual_dataset_id": Param(
+            "dataset_name1",
+            type="string",
+            enum=list(CONST.DATASET_MAPPING.keys()),
+            description="Which dataset to download from? Only one will be triggered. For manual runs only.",
+        ),
+        "force_download_new": GLOBAL_CONST.FORCE_DOWNLOAD_PARAM,
     },
 )
 def asset():
@@ -39,17 +50,17 @@ def asset():
     @task.branch
     def branch_on_run_type(**context):
         if re.search("manual", context["run_id"]):
-            (socrata_prefix, socrata_dataset_id), = CONST.DATASET_MAPPING.items()
+            manual_dataset = context["params"]["manual_dataset_id"]
             latest_file = get_s3_latest_file_metadata(
                 GLOBAL_CONST.AWS_CONN_ID,
                 GLOBAL_CONST.AWS_S3_BUCKET,
                 CONST.PIPELINE_ID,
-                metadata_prefix=socrata_prefix,
+                metadata_prefix=manual_dataset,
             )
             if context["params"].get("force_download_new") or not latest_file:
-                result = make_asset_result(CONST.PIPELINE_ID, )
+                result = make_socrata_asset_result(CONST.PIPELINE_ID, CONST.S3_FILEPREFIX, CONST.DATASET_MAPPING)
                 context["ti"].xcom_push(key="filename", value=result["filename"])
-                context["ti"].xcom_push(key="dataset_id", value=socrata_dataset_id)
+                context["ti"].xcom_push(key="dataset_id", value=result["dataset_id"])
                 return "pull_from_api"
             else:
                 context["ti"].xcom_push(key="filename", value=latest_file.filename)
@@ -67,18 +78,18 @@ def asset():
         mode="reschedule",
     )
     def check_for_updates(**context):
-        (socrata_prefix, socrata_dataset_id), = CONST.DATASET_MAPPING.items()
-        if check_if_socrata_updated(
-            GLOBAL_CONST.AWS_CONN_ID,
-            GLOBAL_CONST.AWS_S3_BUCKET,
-            CONST.PIPELINE_ID,
-            socrata_prefix,
-            socrata_dataset_id,
-        ):
-            result = make_asset_result(CONST.PIPELINE_ID, socrata_prefix)
-            context["ti"].xcom_push(key="filename", value=result["filename"])
-            context["ti"].xcom_push(key="dataset_id", value=socrata_dataset_id)
-            return PokeReturnValue(is_done=True)
+        for socrata_prefix, socrata_dataset_id in CONST.DATASET_MAPPING.items():
+            if check_if_socrata_updated(
+                aws_conn_id=GLOBAL_CONST.AWS_CONN_ID,
+                s3_bucket=GLOBAL_CONST.AWS_S3_BUCKET,
+                pipeline_id=CONST.PIPELINE_ID,
+                socrata_prefix=socrata_prefix,
+                dataset_id=socrata_dataset_id,
+            ):
+                result = make_socrata_asset_result(CONST.PIPELINE_ID, socrata_prefix, CONST.DATASET_MAPPING)
+                context["ti"].xcom_push(key="filename", value=result["filename"])
+                context["ti"].xcom_push(key="dataset_id", value=result["dataset_id"])
+                return PokeReturnValue(is_done=True)
 
         return PokeReturnValue(is_done=False)
 

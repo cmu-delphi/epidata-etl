@@ -67,12 +67,17 @@ def nhsn():
         """Workaround for not being able to do conditional logic on XComArgs."""
         return f"{'drop-create' if overwrite_flag else 'create'}"
 
+    @task(inlets=[nhsn_asset])
+    def get_skip_acq_flag(triggering_asset_events):
+        return get_asset_metadata_value(triggering_asset_events, nhsn_asset, "skip_acquisition", default=False)
+
     filename = get_filename()
     delphi_ts = get_delphi_ts()  # Unused atm.
     source_date_str = get_source_date()
     load_table_prefix = get_table_prefix()
     overwrite_flag = get_overwrite_flag()
     _overwrite_helper = overwrite_helper(overwrite_flag)
+    skip_acq_flag = get_skip_acq_flag()
 
     create_long_table = run_sql.override(task_id="create_long_table")(
         sql=Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/common/create_and_overwrite_tables.sql"),
@@ -132,6 +137,7 @@ def nhsn():
         issue_date=source_date_str,
         source=acq_name,
         load_table=f"{CONST.PIPELINE_ID}.{load_table_prefix}_{CONST.LONG_TABLE_NAME}_{source_date_str}",
+        skip_flag=skip_acq_flag,
     )
 
     source_date_str >> pull_nhsn_from_s3

@@ -27,6 +27,7 @@ from dags.delphi_claims.utils.claims_tasks import get_relevant_file_dicts
     # https://github.com/apache/airflow/issues/54659
     max_active_tasks=1,
     params=GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS
+    | GLOBAL_CONST.SKIP_ACQ_PARAM
     | {
         "start_date": Param(
             type="string", format="date", description="inclusive (any data released on this day is included)."
@@ -64,6 +65,7 @@ def backfill_dag():
     )
     def create_asset_events(file_dict, **context):
         file_dict["backfill"] = True
+        file_dict["skip_acquisition"] = context["params"].get("skip_acquisition")
         # The first asset doesn't need to sleep.
         if context["ti"].map_index != 0:
             # Throttle to avoid overwhelming legacy Acquisition.
@@ -71,7 +73,8 @@ def backfill_dag():
             # so this helps avoid that:
             # https://github.com/apache/airflow/issues/56750
             time.sleep(context["params"].get("delay_assets", 1))
-        yield Metadata(claims_asset, file_dict)
+
+        yield Metadata(asset=claims_asset, extra=file_dict)
 
     dates = data_date_range()
     file_dicts = get_relevant_file_dicts(dates)

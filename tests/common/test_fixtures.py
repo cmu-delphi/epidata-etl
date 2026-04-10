@@ -15,8 +15,8 @@ class TestFixtures:
         # Make sure the mock context is fresh every time.
         assert mock_context["dag"] != "modified"
 
-    def test_pg_hook(self, pg_hook):
-        assert pg_hook.get_conn() is not None
-        assert pg_hook.get_records("SELECT 1") == [(1,)]
-        assert pg_hook.get_first("SELECT 1") == (1,)
-        assert pg_hook.run("SELECT 1") is None
+    def test_pg_hook(self, pg_hook_delphi):
+        assert pg_hook_delphi.get_conn() is not None
+        assert pg_hook_delphi.get_records("SELECT 1") == [(1,)]
+        assert pg_hook_delphi.get_first("SELECT 1") == (1,)
+        assert pg_hook_delphi.run("SELECT 1") is None
