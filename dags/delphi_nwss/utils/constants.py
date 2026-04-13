@@ -20,10 +20,22 @@ PIPELINE_ID = "nwss"
 DATASET_MAPPING = {
     "flu": "ymmh-divb",
     "covid": "j9g8-acpt",
-    "measle": "akvg-8vrb",
+    "measles": "akvg-8vrb",
     "rsv": "45cq-cw4i",
     "mpox": "xpxn-rzgz",
     "flu_h5": "mtpu-urpp",
+}
+
+PCR_TARGET_SIGNAL_MAP = {
+    "fluav": "flu",
+    "sars-cov-2": "covid",
+    "mev_wt": "measles",
+    "rsv": "rsv",
+    "hmpxv": "mpox_all",
+    "hmpxv clade i": "mpox_clade_i",
+    "hmpxv clade ii": "mpox_clade_ii",
+    "nvo": "mpox_nvo",
+    "fluav a h5": "flu_h5",
 }
 
 ASSET_NAME = "nwss_raw_asset"

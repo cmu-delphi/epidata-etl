@@ -122,21 +122,28 @@ def nwss():
         },
     )
 
+    @task
+    def validate_pcr_targets(from_table_name):
+        pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+        rows = pg_hook.get_records(
+            f"SELECT DISTINCT pcr_target FROM {CONST.PIPELINE_ID}.{from_table_name} WHERE pcr_target IS NOT NULL"
+        )
+        unknown = {row[0] for row in rows} - CONST.PCR_TARGET_SIGNAL_MAP.keys()
+        if unknown:
+            raise AirflowFailException(f"Unknown pcr_target values with no signal mapping: {sorted(unknown)}")
+
+    @task(trigger_rule="all_done")
+    def dont_mark_dag_as_failure_task():
+        """This makes sure that the DAG's passing or failing doesn't depend on whether or not `validate_pcr_targets` passes or fails"""
+        pass
+
     @task_group()
-    def process_signal_tasks(source_type, from_table_name, source_date_str):
+    def process_signal_tasks(from_table_name, source_date_str):
         pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
 
         @task(pool="postgres_pool")
-        def parse_signal_data(source_type, from_table_name, geo_signal_combo, **context):
+        def parse_signal_data(from_table_name, geo_signal_combo, **context):
             geo, signal = geo_signal_combo
-            # sql = (
-            #         "select distinct "
-            #         + ", ".join(CONST.SIGNAL_META_COLUMNS)
-            #         + f" from {CONST.PIPELINE_ID}.{from_table_name}"
-            # )
-            # results = pg_hook.get_records(sql=sql)
-
-            # for metadata_values in results:
             pg_hook.run_template(
                 sql=Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/nwss_wastewater/parse_signal_data.sql"),
                 params={
@@ -149,19 +156,21 @@ def nwss():
                     "geo_col": CONST.GEOS[geo],
                     "time_col": CONST.DATE_COLUMN_NAME,
                     "signal": f"{signal}",
-                    "source_type": f"{source_type}",
                     "source_date_str": source_date_str,
                     "unique_cols": CONST.LONG_TABLE_PK,
+                    "pcr_target_map": CONST.PCR_TARGET_SIGNAL_MAP,
                 },
                 context=context,
             )
 
-        insert_long_table = parse_signal_data.partial(
-            source_type=source_type, source_date_str=source_date_str, from_table_name=from_table_name
-        ).expand(geo_signal_combo=list(product(CONST.GEOS.keys(), CONST.SIGNAL_COLUMNS)))
+        insert_long_table = parse_signal_data.partial(from_table_name=from_table_name).expand(
+            geo_signal_combo=list(product(CONST.GEOS.keys(), CONST.SIGNAL_COLUMNS))
+        )
+
+    pcr_target_check = validate_pcr_targets(from_table_name=norm_table_name)
+    dont_mark_dag_as_failure = dont_mark_dag_as_failure_task()
 
     process_tasks = process_signal_tasks(
-        source_type=source_type,
         from_table_name=norm_table_name,
         source_date_str=source_date_str,
     )
@@ -179,7 +188,8 @@ def nwss():
 
     ([source_date_str, source_type, overwrite_flag] >> create_long_table)
     ([source_date_str, source_type, _overwrite_helper] >> pull_nwss_from_s3 >> normalize_table)
-    ([normalize_table, create_long_table] >> process_tasks >> versioning_tasks["after"])
+    normalize_table >> pcr_target_check >> dont_mark_dag_as_failure
+    (normalize_table >> create_long_table >> process_tasks >> versioning_tasks["after"])
 
 
 nwss()
