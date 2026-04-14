@@ -6,6 +6,14 @@ import pytest
 from dags.common.operators.geomap_operator import GeomapOperator
 from polars.testing import assert_frame_equal
 from tests.common.geomap.utils import run_geomap_operator
+from tests.conftest import get_table_data_query
+
+
+@pytest.fixture(autouse=True)
+def clean_output_tables(pg_hook_delphi):
+    yield
+    for table in ["no_fill", "ave_fill", "a_output", "b_output", "c_output"]:
+        pg_hook_delphi.run(f"DROP TABLE IF EXISTS test_schema.{table}")
 
 
 @pytest.fixture
@@ -32,6 +40,7 @@ def county_state_crosswalk(pg_hook_delphi):
         mode="create",
     )
     yield crosswalk
+    pg_hook_delphi.run("DROP TABLE IF EXISTS test_schema.county_state_crosswalk")
 
 
 @pytest.fixture
@@ -67,6 +76,7 @@ def many_to_one_dataset(pg_hook_delphi):
         mode="create",
     )
     yield df
+    pg_hook_delphi.run("DROP TABLE IF EXISTS test_schema.many_to_one_dataset")
 
 
 # fmt: off
@@ -141,8 +151,8 @@ def test_many_one_no_missing(
             crosswalk_version_id=20231229,
         )
         run_geomap_operator(geo, mock_context)
-        result = pg_hook_delphi.get_df(
-            f"SELECT * FROM test_schema.no_fill", df_type="polars"
+        result = get_table_data_query(pg_hook_delphi,
+            f"SELECT * FROM test_schema.no_fill", "polars"
         )
         result = result.rename({"val": col})
         assert_frame_equal(result, expected.select(["time_value", "some_geo_col", col]))
@@ -167,8 +177,8 @@ def test_many_one_no_missing(
         )
         run_geomap_operator(geo, mock_context)
 
-        result = pg_hook_delphi.get_df(
-            f"SELECT * FROM test_schema.ave_fill", df_type="polars"
+        result = get_table_data_query(pg_hook_delphi,
+            f"SELECT * FROM test_schema.ave_fill", "polars"
         )
         result = result.rename({"val": col})
         assert_frame_equal(result, expected.select(["time_value", "some_geo_col", col]))
@@ -211,6 +221,7 @@ def many_to_one_nan_dataset(pg_hook_delphi):
         mode="create",
     )
     yield df
+    pg_hook_delphi.run("DROP TABLE IF EXISTS test_schema.many_to_one_nan_dataset")
 
 
 # what follows is the expected transformations to the state level for the above
@@ -382,8 +393,8 @@ def test_many_one_missing_data(
         )
         run_geomap_operator(geo, mock_context)
         results.append(
-            pg_hook_delphi.get_df(
-                f"SELECT * FROM test_schema.{col}_output", df_type="polars"
+            get_table_data_query(pg_hook_delphi,
+                f"SELECT * FROM test_schema.{col}_output", "polars"
             )
         )
     joined_single_results = (
@@ -428,6 +439,7 @@ def county_zip_crosswalk(pg_hook_delphi):
         mode="create",
     )
     yield crosswalk
+    pg_hook_delphi.run("DROP TABLE IF EXISTS test_schema.county_zip_crosswalk")
 
 
 @pytest.fixture
@@ -453,6 +465,7 @@ def many_to_many_nan_dataset(pg_hook_delphi):
         mode="create",
     )
     yield df
+    pg_hook_delphi.run("DROP TABLE IF EXISTS test_schema.many_to_many_nan_dataset")
 
 
 # fmt: off
@@ -625,8 +638,8 @@ def test_many_many_missing_data(
         )
         run_geomap_operator(geo, mock_context)
         results.append(
-            pg_hook_delphi.get_df(
-                f"SELECT * FROM test_schema.{col}_output", df_type="polars"
+            get_table_data_query(pg_hook_delphi,
+                f"SELECT * FROM test_schema.{col}_output", "polars"
             )
         )
     joined_single_results = (

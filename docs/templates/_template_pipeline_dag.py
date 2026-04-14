@@ -1,23 +1,23 @@
-'''
+"""
 Starter code for future dags.
 
 This file also serves as high level documentation of how our pipeline works.
 
 Any changes that would impact the pipeline (eg: pipeline design, changes in common)
 should reflect the changes in this file.
-'''
+"""
 
 from datetime import datetime
 from pathlib import Path
 
+import dags.common.utils.constants as GLOBAL_CONST
+import docs.templates.utils.constants as CONST
 from airflow.providers.standard.operators.empty import EmptyOperator
 from airflow.sdk import Asset, dag, task
-
-import dags.common.utils.constants as GLOBAL_CONST
-import dags._template.utils.constants as CONST
 from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.task_groups.versioning import make_versioning_tasks
 from dags.common.utils.helper_functions import get_asset_metadata_value, run_sql
+
 
 @dag(
     dag_id=CONST.PIPELINE_ID,
@@ -150,8 +150,6 @@ def pipeline():
     )
 
     pull_from_s3 >> normalize_data >> transform_data >> versioning_tasks
-
-
 
 
 pipeline()

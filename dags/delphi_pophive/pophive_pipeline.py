@@ -64,11 +64,16 @@ def pophive():
         """Workaround for not being able to do conditional logic on XComArgs."""
         return f"{'drop-create' if overwrite_flag else 'create'}"
 
+    @task(inlets=[pophive_asset])
+    def get_skip_acq_flag(triggering_asset_events):
+        return get_asset_metadata_value(triggering_asset_events, pophive_asset, "skip_acquisition", default=False)
+
     s3_filename = get_s3_filename()
     delphi_ts = get_delphi_ts()
     source_date_str = get_source_date()
     overwrite_flag = get_overwrite_flag()
     _overwrite_helper = overwrite_helper(overwrite_flag)
+    skip_acq_flag = get_skip_acq_flag()
 
     create_long_table = run_sql.override(task_id="create_long_table")(
         conn_id=GLOBAL_CONST.PG_CONN_ID,
@@ -130,6 +135,7 @@ def pophive():
         cronicle_conn_id=GLOBAL_CONST.CRONICLE_CONN_ID,
         time_type=CONST.LEGACY_ACQ_TIME_TYPE,
         issue_date=source_date_str,
+        skip_flag=skip_acq_flag,
         # TODO: Bring this back at some point if we want to speed things up.
         # load_table=f"{CONST.PIPELINE_ID}.{LONG_TABLE_PREFIX}_{source_date_str}",
     )

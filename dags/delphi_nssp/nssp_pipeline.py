@@ -17,10 +17,6 @@ from dags.common.utils.helper_functions import (
 )
 from dags.delphi_nssp.utils.nssp_tasks import make_acq_table, normalize_nssp_table, nssp_geomapping
 
-# TODO: Only here because staging/production already setup their versioning
-# tables with "val" column. Remove once those tables are rebuilt.
-VERSIONING_VALUE_NAME = "val" if CONST.RUNTIME_ENVIRONMENT in ["production", "staging"] else "value"
-
 
 @dag(
     dag_id=CONST.PIPELINE_ID,
@@ -35,7 +31,7 @@ VERSIONING_VALUE_NAME = "val" if CONST.RUNTIME_ENVIRONMENT in ["production", "st
         f"{GLOBAL_CONST.BASE_SQL_PATH}/common/versioning",
         f"{GLOBAL_CONST.BASE_SQL_PATH}/common/geomap",
     ],
-    params={**GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS},
+    params=GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS,
     max_active_runs=1000,
 )
 def nssp():
@@ -71,6 +67,10 @@ def nssp():
             triggering_asset_events, nssp_asset, "backfill", default=False
         ) or CONST.RUNTIME_ENVIRONMENT in ["local", "development"]
 
+    @task(inlets=[nssp_asset])
+    def get_skip_acq_flag(triggering_asset_events):
+        return get_asset_metadata_value(triggering_asset_events, nssp_asset, "skip_acquisition", default=False)
+
     @task
     def overwrite_helper(overwrite_flag):
         """Workaround for not being able to do conditional logic on XComArgs."""
@@ -82,6 +82,7 @@ def nssp():
     load_table_prefix = get_table_prefix()
     overwrite_flag = get_overwrite_flag()
     _overwrite_helper = overwrite_helper(overwrite_flag)
+    skip_acq_flag = get_skip_acq_flag()
 
     @task
     def get_long_table_name(prefix, source_date_str):
@@ -100,7 +101,7 @@ def nssp():
                 "geo_value": "VARCHAR(255)",
                 "fill_method": "VARCHAR(255)",
                 "time_value": "DATE",
-                VERSIONING_VALUE_NAME: "DOUBLE PRECISION",
+                "value": "DOUBLE PRECISION",
             },
             "primary_keys": CONST.LONG_TABLE_PRIMARY_KEYS,
             "overwrite": overwrite_flag,
@@ -129,10 +130,10 @@ def nssp():
         source_date_str=source_date_str,
         load_table_prefix=load_table_prefix,
         crosswalk_version_id=CONST.CROSSWALK_VERSION,
-        value_col=VERSIONING_VALUE_NAME,
+        value_col="value",
     )
 
-    acq_table = make_acq_table(load_table_prefix, source_date_str, value_col=VERSIONING_VALUE_NAME)
+    acq_table = make_acq_table(load_table_prefix, source_date_str, value_col="value")
 
     geomapping_task >> acq_table
 
@@ -153,6 +154,7 @@ def nssp():
         issue_date=source_date_str,
         source=acq_name,
         load_table=acq_table,
+        skip_flag=skip_acq_flag,
     )
 
     source_date_str >> pull_nssp_from_s3
@@ -174,13 +176,13 @@ def nssp():
             "geo_value": "VARCHAR(255)",
             "fill_method": "VARCHAR(255)",
             "time_value": "DATE",
-            VERSIONING_VALUE_NAME: "DOUBLE PRECISION",
+            "value": "DOUBLE PRECISION",
         },
         primary_keys=CONST.LONG_TABLE_PRIMARY_KEYS,
         source_table_name=f"{load_table_prefix}_{CONST.LONG_TABLE_NAME}_{source_date_str}",
         report_ts_nominal=source_date_str,
         raw_file_name=s3_filename,
-        value_columns=[VERSIONING_VALUE_NAME],
+        value_columns=["value"],
         triggering_asset=None,
     )
 

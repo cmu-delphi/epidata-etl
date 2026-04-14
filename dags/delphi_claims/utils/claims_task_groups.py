@@ -151,10 +151,15 @@ def process_other_geo(geo_level, table_postfix):
 @task_group
 def get_acquisition_group(long_table):
     @task(inlets=[claims_asset])
+    def get_skip_acq_flag(triggering_asset_events):
+        return get_asset_metadata_value(triggering_asset_events, claims_asset, "skip_acquisition", default=False)
+
+    @task(inlets=[claims_asset])
     def get_ds_nodash(triggering_asset_events):
         return get_asset_metadata_value(triggering_asset_events, claims_asset, "report_date")
 
     ds_nodash = get_ds_nodash()
+    skip_acq_flag = get_skip_acq_flag()
 
     acquisition_task = AcquisitionOperator(
         postgres_conn_id=GLOBAL_CONST.PG_CONN_ID,
@@ -163,6 +168,7 @@ def get_acquisition_group(long_table):
         load_table=f"{CONST.PIPELINE_ID}.{long_table}",
         issue_date=ds_nodash,
         source="health_system_partners",
+        skip_flag=skip_acq_flag,
     )
     return {
         "before": ds_nodash,

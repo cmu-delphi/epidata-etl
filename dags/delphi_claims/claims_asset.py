@@ -22,7 +22,7 @@ from dags.delphi_claims.utils.claims_tasks import get_relevant_file_dicts
     # this is 1 because there is a bug when assets are generated at times that are too close together, see
     # https://github.com/apache/airflow/issues/54659
     max_active_tasks=1,
-    params=GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS | GLOBAL_CONST.FORCE_DOWNLOAD_PARAM,
+    params=GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS | GLOBAL_CONST.FORCE_DOWNLOAD_PARAM | GLOBAL_CONST.SKIP_ACQ_PARAM,
 )
 def claims_asset():
     claims_asset = Asset(CONST.ASSET_NAME)
@@ -46,9 +46,11 @@ def claims_asset():
     )(dates)
 
     @task(outlets=[claims_asset], map_index_template="{{ files['table_postfix'] }}")
-    def add_asset_metadata(files: dict):
+    def add_asset_metadata(files: dict, **context):
         time.sleep(1)
-        yield Metadata(claims_asset, files)
+        extra = files | {"skip_acquisition": context["params"].get("skip_acquisition")}
+
+        yield Metadata(asset=claims_asset, extra=extra)
 
     add_asset_metadata.expand(files=files)
 

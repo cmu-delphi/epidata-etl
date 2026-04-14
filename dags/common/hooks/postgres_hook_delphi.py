@@ -255,31 +255,34 @@ class PostgresHookDelphi(PostgresHook):
             cursor.copy_expert(sql_to_execute, csv_reader)
             conn.commit()
         except Exception as e:
+            conn.rollback()
             raise ValueError(f"Error inserting into Postgres table: {e}")
         finally:
             cursor.close()
-            conn.close()
 
-    def run_template(self, sql: str | Path, params: dict, context: dict, *args, **kwargs):  # pragma: no cover
-        """Render a template and run the resulting SQL.
+    @staticmethod
+    def render_sql(sql: str | Path, params: dict, context: dict) -> str:
+        """Render a Jinja SQL template with params and Airflow context.
 
-        A simple extension to the base DBHook run that finds the relevant text
-        in the template searchpath. It does *not* render anything defined
-        outside of params, so you will have to pass e.g. ds_nodash in through
-        that.
+        Params are first rendered through Airflow's template engine (to
+        resolve macros like ``{{ ds_nodash }}`` inside param values), then
+        the SQL template is rendered with those resolved params.
         """
         if isinstance(sql, Path):
             sql = sql.read_text()
 
         jinja_template = Template(sql)
         context_plus = context.copy()
-        # Make sure the parameters are also rendered with the context.
         rendered_params = {key: context["ti"].task.render_template(value, context) for key, value in params.items()}
-        self.logger.info("Context and rendered params", rendered_params=rendered_params)
         context_plus["params"] = rendered_params
-        sql = render_template(
+        return render_template(
             jinja_template,
             context_plus,
             native=True,
         )
+
+    def run_template(self, sql: str | Path, params: dict, context: dict, *args, **kwargs):  # pragma: no cover
+        """Render a template and run the resulting SQL."""
+        sql = self.render_sql(sql, params, context)
+        self.logger.info("Rendered SQL", sql=sql)
         self.run(sql, *args, **kwargs)

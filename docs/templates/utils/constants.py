@@ -2,12 +2,9 @@
 
 import os
 
-from dags.delphi_nwss.utils.constants import SOCRATA_PREFIX
-
 # How often the sensor polls for new data
 POKE_INTERVAL_IN_MIN = 10
-# Schedule override based on environment
-RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT", "local")
+
 # Name this unique to your DAG, so we can target this setting in our Astro deploys
 SCHEDULE_OVERRIDE = os.getenv("ASSET_SCHEDULE", None)
 match RUNTIME_ENVIRONMENT:
@@ -28,6 +25,4 @@ S3_FILEPREFIX = "pull_data"
 SOURCE_CONN_ID = "source_conn_id"
 
 ################################# socrata specific constants #################################
-DATASET_MAPPING = {
-    "dataset_name1": "id1"
-}
+DATASET_MAPPING = {"dataset_name1": "id1"}

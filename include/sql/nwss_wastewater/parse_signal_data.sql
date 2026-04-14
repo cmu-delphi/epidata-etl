@@ -1,15 +1,25 @@
 INSERT INTO {{ params.pipeline_id }}.{{ params.to_table_name }}
+    (signal, nwss_source, geo_type, geo_value, fill_method, time_value, value, sample_index)
 (
-    SELECT '{{ params.source_type }}_{{ params.signal }}' AS signal
-          , source AS source
-          , major_lab_method AS major_lab_method
+    SELECT CASE pcr_target
+               -- normalize the names if necessary
+               {% for raw, renamed in params.pcr_target_map.items() -%}
+               WHEN '{{ raw }}' THEN '{{ renamed }}'
+               {% endfor -%}
+               ELSE pcr_target
+           END || '_{{ params.signal | replace("pcr_target_", "") }}' AS signal
+          , source AS nwss_source
           , '{{ params.geo_type }}' AS geo_type
           , {{ params.geo_col }} AS geo_value
           , 'source' AS fill_method
           , CAST({{ params.time_col }} AS DATE) AS time_value
-          , CAST({{ params.signal }} AS DOUBLE PRECISION) AS val
-          , pcr_target_units AS pcr_target_units
+          , CAST({{ params.signal }} AS DOUBLE PRECISION) AS value
+          , sample_index AS sample_index
     FROM {{ params.pipeline_id }}.{{ params.from_table_name }}
-    WHERE {{ params.signal }} IS NOT NULL
-)
-ON CONFLICT ({% for unq in params.unique_cols %}{% if not loop.first %}, {% endif %}{{ unq }}{% endfor %}) DO NOTHING;
+    WHERE {{ params.signal }} IS NOT NULL AND
+    (
+      {% for raw, renamed in params.pcr_target_map.items() -%}
+        pcr_target = '{{ raw }}'{{ " OR" if not loop.last }}
+      {% endfor -%}
+    )
+);

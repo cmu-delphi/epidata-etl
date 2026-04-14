@@ -58,6 +58,9 @@ coverage*.xml
 .pytest_cache
 *.pyc
 
+# Local Postgres data (separate from Airflow metadata DB)
+pgdata/
+
 # Dmitry's files
 .vscode/*
 uv.lock
