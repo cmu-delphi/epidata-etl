@@ -41,8 +41,7 @@ from dags.common.utils.helper_functions import get_s3_all_files_metadata
             type="integer",
             description="Seconds to sleep between asset events to avoid downstream DAG overwhelm. Default tuned to average ~1 hour per legacy Acquisition run.",
         ),
-    }
-    | GLOBAL_CONST.SKIP_ACQ_PARAM,
+    },
 )
 def pophive_backfill_dag():
     @task

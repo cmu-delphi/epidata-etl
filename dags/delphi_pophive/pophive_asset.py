@@ -24,7 +24,7 @@ from dags.common.utils.helper_functions import (
     tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, CONST.PIPELINE_ID, GLOBAL_CONST.TAG_ASSET_GENERATOR],
     schedule=CONST.SCHEDULE,
     max_active_runs=1,
-    params=GLOBAL_CONST.FORCE_DOWNLOAD_PARAM | GLOBAL_CONST.SKIP_ACQ_PARAM,
+    params=GLOBAL_CONST.FORCE_DOWNLOAD_PARAM,
 )
 def pophive_asset():
     pophive_asset = Asset(CONST.ASSET_NAME)
