@@ -27,6 +27,8 @@ PATH = "auxiliary-data/nssp-raw-data"
 
 LONG_TABLE_NAME = "long"
 
+TEST_SLACK = os.getenv("NSSP_TEST_SLACK", False)
+
 SOCRATA_PREFIX = "socrata"
 DATASET_MAPPING = {SOCRATA_PREFIX: "rdmq-nq56"}
 
@@ -39,6 +41,8 @@ GEOS = os.getenv("NSSP_GEOS", "nation,state,hhs,hrr,msa,county,hsa_nci").split("
 EXTRACT_ONLY_GEOS = ["nation", "county", "hsa_nci"]
 
 CROSSWALK_VERSION = 20251017
+
+NSSP_SLACK_CONN_ID = "nssp_slack_conn_id"
 
 # If "day", then the second report in a day will be treated as a patch. If
 # "week", then the second report in a week will be treated as a patch. If
