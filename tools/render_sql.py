@@ -42,7 +42,7 @@ PARAMS = {
         "primary_keys": ["key"],
         "all_columns": ["key", "value"],
         "value_columns": ["value"],
-        "sub_source": "main",
+        "version_table_name": "main",
         "value_tolerance": math.sqrt(sys.float_info.epsilon),
         "userid": "pytest_user",
         "version_history_comment": "pytest_comment",

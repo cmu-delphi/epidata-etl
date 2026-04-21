@@ -21,6 +21,8 @@ SELECT
             CAST({{ key }} AS DOUBLE PRECISION),
         {% elif params.columns[key].upper() == 'INT' -%}
             SPLIT_PART({{ key }}, '.', 1)::INT AS {{ key }},
+        {% elif params.columns[key].upper() == 'BOOLEAN' -%}
+            CASE WHEN lower({{ key }}) = 'yes' THEN TRUE WHEN lower({{ key }}) = 'no' THEN FALSE ELSE NULL END AS {{ key }},
         {% elif params.columns[key].upper() != 'TEXT' -%}
             CAST({{ key }} AS {{ params.columns[key] }}) AS {{ key }},
         {% else -%}

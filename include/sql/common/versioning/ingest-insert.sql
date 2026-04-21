@@ -2,10 +2,10 @@
 -- Reads from the `enriched_raw_table` temporary table created by ingest-enrich.sql.
 --
 -- Jinja parameters:
---   dag_schema, sub_source, all_columns, primary_keys, value_columns
+--   dag_schema, version_table_name, all_columns, primary_keys, value_columns
 --   add_versioning_debug_comments
 
-INSERT INTO {{ params.dag_schema }}_versioned.{{ params.sub_source }}
+INSERT INTO {{ params.dag_schema }}_versioned.{{ params.version_table_name }}
 (
     report_ts_nominal_start,
     report_ts_nominal_end,

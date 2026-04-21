@@ -16,14 +16,17 @@ is_latest_cte AS (
         THEN 1 ELSE 0 END AS is_latest
     FROM {{ params.pipeline_run_schema }}.pipeline_runs
     WHERE dag_name = '{{ params.dag_schema }}'
+      AND version_table_name = '{{ params.version_table_name }}'
 ),
 inserted AS (
     INSERT INTO {{ params.pipeline_run_schema }}.pipeline_runs
-        (report_ts_nominal, report_ts_actual, dag_name, raw_file_name, is_patch, userid, comments)
+        (report_ts_nominal, report_ts_actual, dag_name, version_table_name, dag_run_id, raw_file_name, is_patch, userid, comments)
     SELECT
         '{{ params.report_ts_nominal }}'::timestamp,
         '{{ params.report_ts_actual }}'::timestamp,
         '{{ params.dag_schema }}',
+        '{{ params.version_table_name }}',
+        '{{ params.dag_run_id }}',
         '{{ params.raw_file_name }}',
         CASE WHEN is_latest = 0 THEN TRUE ELSE FALSE END,
         '{{ params.userid }}',
@@ -35,6 +38,7 @@ next_pipeline AS (
     SELECT report_ts_nominal
     FROM {{ params.pipeline_run_schema }}.pipeline_runs
     WHERE dag_name = '{{ params.dag_schema }}'
+      AND version_table_name = '{{ params.version_table_name }}'
       AND report_ts_nominal > '{{ params.report_ts_nominal }}'::timestamp
     ORDER BY report_ts_nominal ASC, report_ts_actual DESC
     LIMIT 1

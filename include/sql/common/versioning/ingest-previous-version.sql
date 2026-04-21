@@ -8,7 +8,7 @@
 CREATE TEMPORARY TABLE previous_version ON COMMIT DROP AS (
 {% if params.is_latest == 1 %}
     SELECT *
-    FROM {{ params.dag_schema }}_versioned.{{ params.sub_source }} AS main
+    FROM {{ params.dag_schema }}_versioned.{{ params.version_table_name }} AS main
     WHERE
         main.report_ts_nominal_end IS NULL
         AND main.report_ts_nominal_start <= '{{ params.report_ts_nominal }}'::timestamp
@@ -19,7 +19,7 @@ CREATE TEMPORARY TABLE previous_version ON COMMIT DROP AS (
         {% endfor -%}
     )
     *
-    FROM {{ params.dag_schema }}_versioned.{{ params.sub_source }} AS main
+    FROM {{ params.dag_schema }}_versioned.{{ params.version_table_name }} AS main
     WHERE main.report_ts_nominal_start <= '{{ params.report_ts_nominal }}'::timestamp
     ORDER BY
         {% for key in params.primary_keys -%}

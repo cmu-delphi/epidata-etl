@@ -4,7 +4,7 @@
 -- TODO: deletions need more thorough review and test coverage.
 --
 -- Jinja parameters:
---   dag_schema, sub_source, source_table_name, primary_keys, value_columns
+--   dag_schema, version_table_name, source_table_name, primary_keys, value_columns
 --   current_pipeline_id, report_ts_nominal
 
 WITH delete_me AS (
@@ -13,7 +13,7 @@ WITH delete_me AS (
         v.{{ key }},
     {% endfor -%}
     v.report_ts_nominal_start
-    FROM {{ params.dag_schema }}_versioned.{{ params.sub_source }} AS v
+    FROM {{ params.dag_schema }}_versioned.{{ params.version_table_name }} AS v
         LEFT OUTER JOIN {{ params.dag_schema }}.{{ params.source_table_name }} AS r ON
         {% for key in params.primary_keys -%}
             r.{{ key }} = v.{{ key }} AND
@@ -29,7 +29,7 @@ WITH delete_me AS (
     -- only delete things which were last updated in a previous version
     v.pipeline_run_id < {{ params.current_pipeline_id }}
 )
-UPDATE {{ params.dag_schema }}_versioned.{{ params.sub_source }} AS main
+UPDATE {{ params.dag_schema }}_versioned.{{ params.version_table_name }} AS main
 SET
     pipeline_run_id = {{ params.current_pipeline_id }},
     is_deleted = TRUE
