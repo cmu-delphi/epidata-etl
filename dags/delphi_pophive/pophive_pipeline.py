@@ -6,7 +6,6 @@ from pathlib import Path
 from airflow.sdk import Asset, dag, task, task_group
 
 import dags.delphi_pophive.utils.constants as CONST
-
 from dags.common.operators.geomap_operator import GeomapOperator
 from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.operators.sql_double_template import SQLExecuteQueryDoubleOperator
@@ -161,6 +160,26 @@ def pophive_geomapping_tasks(db_conn_id: str, table_name_normalized: str, source
     @task_group
     def nation_tasks():
         map_nation_tasks = []
+        sus_table_name = f"null_age_group_table_{source_date_str}"
+        # only happens for the first 9 or drop of data where the null age group seem to reflect censored values
+        sus_condition = "age_group IS NULL"
+        save_suspicous_values = SQLExecuteQueryDoubleOperator(
+            task_id="save_suspicous_values",
+            conn_id=db_conn_id,
+            sql=f"""
+            DROP TABLE IF EXISTS {CONST.PIPELINE_ID}.{sus_table_name};
+            DO $$
+            BEGIN
+                IF (SELECT COUNT(*) FROM {CONST.PIPELINE_ID}.{table_name_normalized} WHERE {sus_condition}) > 0  THEN
+                    CREATE TABLE {CONST.PIPELINE_ID}.{sus_table_name} AS
+                    SELECT time_value, {",".join(CONST.SIGNAL_COLUMNS)} FROM {CONST.PIPELINE_ID}.{table_name_normalized} WHERE {sus_condition};
+                END IF;
+            END $$;
+            SELECT COUNT(1) FROM {CONST.PIPELINE_ID}.{table_name_normalized} WHERE {sus_condition};
+        """,
+            pool="postgres_pool",
+        )
+
         for signal in CONST.SIGNAL_COLUMNS:
             table_name = f"{signal}__nation__{source_date_str}"
             # Extract nation-level data - use United States row if present
@@ -185,12 +204,15 @@ def pophive_geomapping_tasks(db_conn_id: str, table_name_normalized: str, source
                         signal, geo_type, geo_value, age_group, fill_method, time_value, value
                     )
                     SELECT '{signal}' as signal, 'nation' as geo_type, geo_value, age_group, 'source' as fill_method, time_value, val
-                    FROM {CONST.PIPELINE_ID}.{table_name};
-                """,
+                    FROM {CONST.PIPELINE_ID}.{table_name}
+                    """
+                + """{% if ti.xcom_pull(task_ids='pophive_geomapping_tasks.nation_tasks.save_suspicous_values')[0][0] > 0 %}where age_group is not null{% endif %};
+                    """,
                 pool="postgres_pool",
             )
             map_nation >> move_to_single_table
             map_nation_tasks.append(map_nation)
+        save_suspicous_values >> map_nation_tasks
         return map_nation_tasks
 
     @task_group
