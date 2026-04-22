@@ -62,15 +62,20 @@ def sleep_cycle_asset():
 
         logger = structlog.get_logger("airflow.task")
         now = pendulum.now(tz="UTC")
+        latest_s3_file = get_s3_latest_file_metadata(
+            GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID, file_suffix=".csv.gz"
+        )
+        if not latest_s3_file:
+            logger.info("No S3 files found in archive. Assuming API is updated.")
+            return PokeReturnValue(is_done=True)
+
         bq_hook = BigQueryHook(gcp_conn_id=GLOBAL_CONST.GCP_CONN_ID, use_legacy_sql=False)
         dataset = bq_hook.get_dataset(dataset_id="cmu_delphi", project_id="sleeplabels")
         table_suffix = "delphi_cmu_county_daily"
         table_ref = dataset.table(table_suffix)
         client = bq_hook.get_client()
         table = client.get_table(table_ref)
-        latest_s3_file = get_s3_latest_file_metadata(
-            GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID, file_suffix=".csv.gz"
-        )
+
         last_modified = pendulum.instance(table.modified)
         logger.info("Dataset last modified timestamp: ", last_modified=last_modified, tz="UTC")
         logger.info("Current time timestamp: ", now=now, tz="UTC")
