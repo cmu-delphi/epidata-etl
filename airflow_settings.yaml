@@ -3,6 +3,9 @@
 
 airflow:
   connections:
+    - conn_id: nssp_slack_conn_id
+      conn_type: slack
+      conn_password: xoxb-
     - conn_id: postgres_default
       conn_type: postgres
       conn_host: data-postgres

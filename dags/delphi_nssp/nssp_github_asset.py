@@ -3,7 +3,9 @@
 import re
 from datetime import datetime
 
+import structlog
 from airflow.exceptions import AirflowFailException
+from airflow.providers.slack.notifications.slack import SlackNotifier
 from airflow.sdk import Asset, Label, Metadata, dag, task
 from airflow.sdk.bases.sensor import PokeReturnValue
 
@@ -23,7 +25,12 @@ FILE_EXT = ".parquet"
 @dag(
     start_date=datetime(2025, 4, 1),
     dag_id=f"{CONST.PIPELINE_ID}_github_asset_ingestion",
-    tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, CONST.PIPELINE_ID, "nssp_github", GLOBAL_CONST.TAG_ASSET_GENERATOR],
+    tags=[
+        GLOBAL_CONST.TAG_REAL_INDICATOR,
+        CONST.PIPELINE_ID,
+        f"{CONST.PIPELINE_ID}_github",
+        GLOBAL_CONST.TAG_ASSET_GENERATOR,
+    ],
     schedule=CONST.SCHEDULE,
     max_active_runs=1,
     params=GLOBAL_CONST.FORCE_DOWNLOAD_PARAM | GLOBAL_CONST.SKIP_ACQ_PARAM,
@@ -75,6 +82,16 @@ def nssp_github_asset():
 
         return PokeReturnValue(is_done=False)
 
+    pull_nssp_from_github = HttpToS3Operator(
+        task_id="pull_from_github",
+        http_conn_id=GLOBAL_CONST.GITHUB_DATA_CONN_ID,
+        aws_conn_id=GLOBAL_CONST.AWS_CONN_ID,
+        endpoint=f"/{CONST.OWNER}/{CONST.REPO}/refs/heads/main/{CONST.PATH}/latest{FILE_EXT}",
+        s3_bucket=GLOBAL_CONST.AWS_S3_BUCKET,
+        s3_key="{{ ti.xcom_pull(task_ids='branch_on_run_type', key='filename') or ti.xcom_pull(task_ids='check_for_updates', key='filename') }}",
+        trigger_rule="none_failed_min_one_success",
+    )
+
     @task(
         outlets=[nssp_asset],
         trigger_rule="none_failed_min_one_success",
@@ -91,21 +108,27 @@ def nssp_github_asset():
     branch = branch_on_run_type()
     sensor = check_for_updates()
 
-    pull_nssp_from_github = HttpToS3Operator(
-        task_id="pull_from_github",
-        http_conn_id=GLOBAL_CONST.GITHUB_DATA_CONN_ID,
-        aws_conn_id=GLOBAL_CONST.AWS_CONN_ID,
-        endpoint=f"/{CONST.OWNER}/{CONST.REPO}/refs/heads/main/{CONST.PATH}/latest{FILE_EXT}",
-        s3_bucket=GLOBAL_CONST.AWS_S3_BUCKET,
-        s3_key="{{ ti.xcom_pull(task_ids='branch_on_run_type', key='filename') or ti.xcom_pull(task_ids='check_for_updates', key='filename') }}",
-        trigger_rule="none_failed_min_one_success",
-    )
+    @task
+    def notify_slack_task(text: str = "github pull successful", **context) -> None:  # noqa: ARG001
+        logger = structlog.get_logger("airflow.task")
+        if CONST.RUNTIME_ENVIRONMENT == "production":
+            channel = "#nssp_external"
+        else:
+            channel = "#test-airflow-noti"
+            if not CONST.TEST_SLACK:
+                logger.info("Skipping slack notification")
+                return
+        slack_notifier = SlackNotifier(slack_conn_id=CONST.NSSP_SLACK_CONN_ID, channel=channel, text=text)
+        logger.info("Sending slack notification for nssp github pull", channel=channel)
+        slack_notifier.notify({})
 
     asset_metadata = add_asset_metadata()
+    notify_slack = notify_slack_task()
 
     branch >> Label("scheduled") >> sensor >> pull_nssp_from_github >> asset_metadata
     branch >> Label("download") >> pull_nssp_from_github >> asset_metadata
     branch >> Label("use cached") >> asset_metadata
+    asset_metadata >> notify_slack
 
 
 nssp_github_asset()

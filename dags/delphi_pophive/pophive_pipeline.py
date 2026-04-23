@@ -6,7 +6,6 @@ from pathlib import Path
 from airflow.sdk import Asset, dag, task, task_group
 
 import dags.delphi_pophive.utils.constants as CONST
-from dags.common.operators.acq_operator import AcquisitionOperator
 from dags.common.operators.geomap_operator import GeomapOperator
 from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.operators.sql_double_template import SQLExecuteQueryDoubleOperator
@@ -64,16 +63,11 @@ def pophive():
         """Workaround for not being able to do conditional logic on XComArgs."""
         return f"{'drop-create' if overwrite_flag else 'create'}"
 
-    @task(inlets=[pophive_asset])
-    def get_skip_acq_flag(triggering_asset_events):
-        return get_asset_metadata_value(triggering_asset_events, pophive_asset, "skip_acquisition", default=False)
-
     s3_filename = get_s3_filename()
     delphi_ts = get_delphi_ts()
     source_date_str = get_source_date()
     overwrite_flag = get_overwrite_flag()
     _overwrite_helper = overwrite_helper(overwrite_flag)
-    skip_acq_flag = get_skip_acq_flag()
 
     create_long_table = run_sql.override(task_id="create_long_table")(
         conn_id=GLOBAL_CONST.PG_CONN_ID,
@@ -85,11 +79,12 @@ def pophive():
                 "signal": "VARCHAR(255)",
                 "geo_type": "VARCHAR(255)",
                 "geo_value": "VARCHAR(255)",
+                "age_group": "VARCHAR(255)",
                 "fill_method": "VARCHAR(255)",
                 "time_value": "DATE",
                 "value": "DOUBLE PRECISION",
             },
-            "primary_keys": ["signal", "geo_type", "geo_value", "fill_method", "time_value"],
+            "primary_keys": ["signal", "geo_type", "geo_value", "age_group", "fill_method", "time_value"],
             "overwrite": f"{overwrite_flag}",
         },
     )
@@ -120,25 +115,12 @@ def pophive():
             "signal_schema": CONST.SIGNAL_COLUMNS,
             "columns_to_check": list(CONST.SIGNAL_COLUMNS.keys()),
             "age_groups_mapping": list(CONST.AGE_GROUPS_MAP.items()),
-            "age_groups": CONST.SQL_AGE_GROUPS,
             "key_columns": CONST.NORMALIZED_KEY_COLUMNS,
-            "rename_column_mapping": [["time", "time_value"]],
+            "rename_column_mapping": [["time", "time_value"], ["age", "age_group"]],
         },
     )
 
     geomapping_tasks = pophive_geomapping_tasks(GLOBAL_CONST.PG_CONN_ID, table_name_normalized, source_date_str)
-
-    # the final step that loads data into the API; all signal processing Tasks should ultimately chain to this:
-    acquisition_task = AcquisitionOperator(
-        postgres_conn_id=GLOBAL_CONST.PG_CONN_ID,
-        ssh_conn_id=GLOBAL_CONST.ACQUISITION_CONN_ID,
-        cronicle_conn_id=GLOBAL_CONST.CRONICLE_CONN_ID,
-        time_type=CONST.LEGACY_ACQ_TIME_TYPE,
-        issue_date=source_date_str,
-        skip_flag=skip_acq_flag,
-        # TODO: Bring this back at some point if we want to speed things up.
-        # load_table=f"{CONST.PIPELINE_ID}.{LONG_TABLE_PREFIX}_{source_date_str}",
-    )
 
     # Versioning MVP.
     # 1. Create long table of all the data: signal, week_end, geo_value, fill_method, value. (done above)
@@ -151,11 +133,13 @@ def pophive():
             "signal": "VARCHAR(255)",
             "geo_type": "VARCHAR(255)",
             "geo_value": "VARCHAR(255)",
+            "age_group": "VARCHAR(255)",
             "fill_method": "VARCHAR(255)",
             "time_value": "DATE",
             "value": "DOUBLE PRECISION",
         },
-        primary_keys=["signal", "geo_type", "geo_value", "fill_method", "time_value"],
+        primary_keys=["signal", "geo_type", "geo_value", "age_group", "fill_method", "time_value"],
+        metadata_keys=["signal", "age_group", "fill_method", "geo_type", "geo_value"],
         source_table_name=f"{CONST.LONG_TABLE_PREFIX}_{source_date_str}",
         report_ts_nominal=source_date_str,
         raw_file_name=s3_filename,
@@ -167,7 +151,6 @@ def pophive():
     s3_filename >> pull_pophive_from_s3
     source_date_str >> create_long_table >> pull_pophive_from_s3 >> normalize_pophive_table >> geomapping_tasks
     geomapping_tasks >> versioning_tasks["before"]
-    geomapping_tasks >> acquisition_task
 
 
 @task_group
@@ -177,7 +160,27 @@ def pophive_geomapping_tasks(db_conn_id: str, table_name_normalized: str, source
     @task_group
     def nation_tasks():
         map_nation_tasks = []
-        for signal in CONST.SIGNAL_AGE_COLUMNS:
+        sus_table_name = f"null_age_group_table_{source_date_str}"
+        # only happens for the first 9 or drop of data where the null age group seem to reflect censored values
+        sus_condition = "age_group IS NULL"
+        save_suspicous_values = SQLExecuteQueryDoubleOperator(
+            task_id="save_suspicous_values",
+            conn_id=db_conn_id,
+            sql=f"""
+            DROP TABLE IF EXISTS {CONST.PIPELINE_ID}.{sus_table_name};
+            DO $$
+            BEGIN
+                IF (SELECT COUNT(*) FROM {CONST.PIPELINE_ID}.{table_name_normalized} WHERE {sus_condition}) > 0  THEN
+                    CREATE TABLE {CONST.PIPELINE_ID}.{sus_table_name} AS
+                    SELECT time_value, {",".join(CONST.SIGNAL_COLUMNS)} FROM {CONST.PIPELINE_ID}.{table_name_normalized} WHERE {sus_condition};
+                END IF;
+            END $$;
+            SELECT COUNT(1) FROM {CONST.PIPELINE_ID}.{table_name_normalized} WHERE {sus_condition};
+        """,
+            pool="postgres_pool",
+        )
+
+        for signal in CONST.SIGNAL_COLUMNS:
             table_name = f"{signal}__nation__{source_date_str}"
             # Extract nation-level data - use United States row if present
             map_nation = SQLExecuteQueryDoubleOperator(
@@ -186,7 +189,7 @@ def pophive_geomapping_tasks(db_conn_id: str, table_name_normalized: str, source
                 sql=f"""
                     DROP TABLE IF EXISTS {CONST.PIPELINE_ID}.{table_name};
                     CREATE TABLE {CONST.PIPELINE_ID}.{table_name} AS
-                    SELECT time_value, 'us' as geo_value, {signal} as val
+                    SELECT time_value, 'us' as geo_value, age_group, {signal} as val
                     FROM {CONST.PIPELINE_ID}.{table_name_normalized} data_table
                     WHERE data_table.{signal} IS NOT NULL AND data_table.geography = '00';
                 """,
@@ -198,21 +201,24 @@ def pophive_geomapping_tasks(db_conn_id: str, table_name_normalized: str, source
                 conn_id=db_conn_id,
                 sql=f"""
                     INSERT INTO {CONST.PIPELINE_ID}.{CONST.LONG_TABLE_PREFIX}_{source_date_str} (
-                        signal, geo_type, geo_value, fill_method, time_value, value
+                        signal, geo_type, geo_value, age_group, fill_method, time_value, value
                     )
-                    SELECT '{signal}' as signal, 'nation' as geo_type, geo_value, 'source' as fill_method, time_value, val
-                    FROM {CONST.PIPELINE_ID}.{table_name};
-                """,
+                    SELECT '{signal}' as signal, 'nation' as geo_type, geo_value, age_group, 'source' as fill_method, time_value, val
+                    FROM {CONST.PIPELINE_ID}.{table_name}
+                    """
+                + """{% if ti.xcom_pull(task_ids='pophive_geomapping_tasks.nation_tasks.save_suspicous_values')[0][0] > 0 %}where age_group is not null{% endif %};
+                    """,
                 pool="postgres_pool",
             )
             map_nation >> move_to_single_table
             map_nation_tasks.append(map_nation)
+        save_suspicous_values >> map_nation_tasks
         return map_nation_tasks
 
     @task_group
     def state_tasks():
         map_state_tasks = []
-        for signal, sql_type in CONST.SIGNAL_AGE_COLUMNS.items():
+        for signal, sql_type in CONST.SIGNAL_COLUMNS.items():
             # If the column is float type, then it's rate-like.
             rate_like = sql_type == "float"
 
@@ -229,7 +235,7 @@ def pophive_geomapping_tasks(db_conn_id: str, table_name_normalized: str, source
                 from_code="state_num",
                 to_code="state",
                 data_col=signal,
-                group_by_cols=["time_value"],
+                group_by_cols=["time_value", "age_group"],
                 filter_conditions=f"data_table.{signal} IS NOT NULL AND data_table.geography <> '00'",
                 from_geo_col="geography",
                 crosswalk_version_id=CONST.CROSSWALK_VERSION,
@@ -241,10 +247,10 @@ def pophive_geomapping_tasks(db_conn_id: str, table_name_normalized: str, source
                 conn_id=db_conn_id,
                 sql=f"""
                     INSERT INTO {CONST.PIPELINE_ID}.{CONST.LONG_TABLE_PREFIX}_{source_date_str} (
-                        signal, geo_type, geo_value, fill_method, time_value, value
+                        signal, geo_type, geo_value, age_group, fill_method, time_value, value
                     )
 
-                    SELECT '{signal}' as signal, 'state' as geo_type, geo_value, 'source' as fill_method, time_value, val
+                    SELECT '{signal}' as signal, 'state' as geo_type, geo_value, age_group, 'source' as fill_method, time_value, val
                     FROM {CONST.PIPELINE_ID}.{table_name};
                 """,
                 pool="postgres_pool",
@@ -256,7 +262,7 @@ def pophive_geomapping_tasks(db_conn_id: str, table_name_normalized: str, source
     @task_group
     def hhs_tasks():
         map_hhs_tasks = []
-        for signal, sql_type in CONST.SIGNAL_AGE_COLUMNS.items():
+        for signal, sql_type in CONST.SIGNAL_COLUMNS.items():
             # If the column is float type, then it's rate-like.
             rate_like = sql_type == "float"
 
@@ -276,7 +282,7 @@ def pophive_geomapping_tasks(db_conn_id: str, table_name_normalized: str, source
                         from_code="state_num",
                         to_code="hhs",
                         data_col=signal,
-                        group_by_cols=["time_value"],
+                        group_by_cols=["time_value", "age_group"],
                         filter_conditions=f"data_table.{signal} IS NOT NULL AND data_table.geography <> '00'",
                         from_geo_col="geography",
                         crosswalk_version_id=CONST.CROSSWALK_VERSION,
@@ -287,9 +293,9 @@ def pophive_geomapping_tasks(db_conn_id: str, table_name_normalized: str, source
                         conn_id=db_conn_id,
                         sql=f"""
                             INSERT INTO {CONST.PIPELINE_ID}.{CONST.LONG_TABLE_PREFIX}_{source_date_str} (
-                                signal, geo_type, geo_value, fill_method, time_value, value
+                                signal, geo_type, geo_value, age_group, fill_method, time_value, value
                             )
-                            SELECT '{signal}' as signal, 'hhs' as geo_type, geo_value, '{fill_type}' as fill_method, time_value, val
+                            SELECT '{signal}' as signal, 'hhs' as geo_type, geo_value, age_group, '{fill_type}' as fill_method, time_value, val
                             FROM {CONST.PIPELINE_ID}.{to_table_name};
                         """,
                         pool="postgres_pool",

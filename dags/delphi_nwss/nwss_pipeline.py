@@ -51,11 +51,6 @@ def nwss():
         return get_asset_metadata_value(triggering_asset_events, nwss_asset, "source_date")
 
     @task(inlets=[nwss_asset])
-    def get_delphi_ts(triggering_asset_events):
-        """Get the current date, either from local context, or from the asset."""
-        return get_asset_metadata_value(triggering_asset_events, nwss_asset, "delphi_ts")
-
-    @task(inlets=[nwss_asset])
     def get_source_type(triggering_asset_events):
         """Get the data source to use as a prefix"""
         table_prefix = get_asset_metadata_value(triggering_asset_events, nwss_asset, "metadata")
@@ -75,26 +70,14 @@ def nwss():
         return f"{'drop-create' if overwrite_flag else 'create'}"
 
     s3_filename = get_s3_filename()
-    delphi_ts = get_delphi_ts()
     source_date_str = get_source_date()
     source_type = get_source_type()
     pull_table_name = f"{str(source_type)}_{source_date_str}"
     norm_table_name = f"{str(source_type)}_norm_{source_date_str}"
     long_table_name = f"{str(source_type)}_long_{source_date_str}"
+    aux_data_table_name = f"{str(source_type)}_details_{source_date_str}"
     overwrite_flag = get_overwrite_flag()
     _overwrite_helper = overwrite_helper(overwrite_flag)
-
-    create_long_table = run_sql.override(task_id="create_long_table")(
-        conn_id=GLOBAL_CONST.PG_CONN_ID,
-        sql=Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/common/create_and_overwrite_tables.sql"),
-        params={
-            "source": CONST.PIPELINE_ID,
-            "table_name": long_table_name,
-            "columns": CONST.LONG_TABLE_COLUMNS,
-            "overwrite": overwrite_flag,
-            "primary_keys": CONST.LONG_TABLE_PK,
-        },
-    )
 
     pull_nwss_from_s3 = S3ToPostgresOperator(
         task_id=f"pull_{CONST.PIPELINE_ID}_from_s3",
@@ -138,7 +121,31 @@ def nwss():
         pass
 
     @task_group()
-    def process_signal_tasks(from_table_name, source_date_str):
+    def process_signal_tasks(from_table_name, source_date_str, overwrite_flag):
+        create_long_table = run_sql.override(task_id="create_long_table")(
+            conn_id=GLOBAL_CONST.PG_CONN_ID,
+            sql=Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/common/create_and_overwrite_tables.sql"),
+            params={
+                "source": CONST.PIPELINE_ID,
+                "table_name": long_table_name,
+                "columns": CONST.SIGNAL_LONG_TABLE_COLUMNS,
+                "overwrite": overwrite_flag,
+                "primary_keys": CONST.LONG_TABLE_PK,
+            },
+        )
+
+        create_aux_data_table = run_sql.override(task_id="create_aux_data_table")(
+            conn_id=GLOBAL_CONST.PG_CONN_ID,
+            sql=Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/common/create_and_overwrite_tables.sql"),
+            params={
+                "source": CONST.PIPELINE_ID,
+                "table_name": aux_data_table_name,
+                "columns": CONST.AUX_DATA_COLUMNS,
+                "overwrite": overwrite_flag,
+                "primary_keys": CONST.AUX_DATA_PK,
+            },
+        )
+
         pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
 
         @task(pool="postgres_pool")
@@ -150,8 +157,6 @@ def nwss():
                     "pipeline_id": CONST.PIPELINE_ID,
                     "to_table_name": long_table_name,
                     "from_table_name": from_table_name,
-                    "columns": CONST.LONG_TABLE_COLUMNS,
-                    "date_column_name": CONST.DATE_COLUMN_NAME,
                     "geo_type": geo,
                     "geo_col": CONST.GEOS[geo],
                     "time_col": CONST.DATE_COLUMN_NAME,
@@ -167,29 +172,64 @@ def nwss():
             geo_signal_combo=list(product(CONST.GEOS.keys(), CONST.SIGNAL_COLUMNS))
         )
 
+        create_long_table >> insert_long_table
+
+        @task(pool="postgres_pool")
+        def populate_aux_data(from_table_name, **context):
+            pg_hook.run_template(
+                sql=Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/nwss_wastewater/parse_aux_data.sql"),
+                params={
+                    "pipeline_id": CONST.PIPELINE_ID,
+                    "to_table_name": aux_data_table_name,
+                    "from_table_name": from_table_name,
+                    "geo_col": CONST.GEOS["sewershed"],
+                    "time_col": CONST.DATE_COLUMN_NAME,
+                    "value_columns": CONST.AUX_DATA_VALUE_COLUMNS_TYPED,
+                },
+                context=context,
+            )
+
+        populate_details_task = populate_aux_data(from_table_name=from_table_name)
+        create_aux_data_table >> populate_details_task
+
     pcr_target_check = validate_pcr_targets(from_table_name=norm_table_name)
     dont_mark_dag_as_failure = dont_mark_dag_as_failure_task()
 
     process_tasks = process_signal_tasks(
         from_table_name=norm_table_name,
         source_date_str=source_date_str,
+        overwrite_flag=overwrite_flag,
     )
 
-    versioning_tasks = make_versioning_tasks(
+    signal_versioning_tasks = make_versioning_tasks.override(group_id="signal_versioning")(
         GLOBAL_CONST.PG_CONN_ID,
         CONST.PIPELINE_ID,
-        column_types=CONST.LONG_TABLE_COLUMNS,
-        primary_keys=CONST.VERSIONING_PK,
-        source_table_name=f"{long_table_name}",
+        column_types=CONST.SIGNAL_LONG_TABLE_COLUMNS,
+        primary_keys=CONST.LONG_TABLE_PK,
+        source_table_name=long_table_name,
         report_ts_nominal=source_date_str,
         raw_file_name=f"{s3_filename}",
-        value_columns=CONST.VERSIONING_VALUE_COLUMNS,
+        value_columns=CONST.SIGNAL_VALUE_COLUMNS,
+        version_table_name="main",
     )
 
-    ([source_date_str, source_type, overwrite_flag] >> create_long_table)
+    aux_data_versioning_tasks = make_versioning_tasks.override(group_id="aux_data_versioning")(
+        GLOBAL_CONST.PG_CONN_ID,
+        CONST.PIPELINE_ID,
+        column_types=CONST.AUX_DATA_COLUMNS,
+        primary_keys=CONST.AUX_DATA_PK,
+        source_table_name=aux_data_table_name,
+        report_ts_nominal=source_date_str,
+        raw_file_name=f"{s3_filename}",
+        value_columns=CONST.AUX_DATA_VALUE_COLUMNS,
+        version_table_name="aux_data",
+        metadata_keys=None,
+    )
+
     ([source_date_str, source_type, _overwrite_helper] >> pull_nwss_from_s3 >> normalize_table)
     normalize_table >> pcr_target_check >> dont_mark_dag_as_failure
-    (normalize_table >> create_long_table >> process_tasks >> versioning_tasks["after"])
+    (normalize_table >> process_tasks >> signal_versioning_tasks["after"])
+    process_tasks >> aux_data_versioning_tasks["after"]
 
 
 nwss()

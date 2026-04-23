@@ -212,7 +212,7 @@ def get_versioning_group(long_table: str, table_postfix: str):
         # file was ingested, so we're using that instead of the ts of the run.
         report_ts_nominal=ingestion_date,
         raw_file_name=table_postfix,
-        sub_source=source,
+        version_table_name=source,
         triggering_asset=claims_asset,
     )
     versioning_group_out = make_versioning_tasks.override(
@@ -235,7 +235,7 @@ def get_versioning_group(long_table: str, table_postfix: str):
         # file was ingested, so we're using that instead of the ts of the run.
         report_ts_nominal=ingestion_date,
         raw_file_name=table_postfix,
-        sub_source=source,
+        version_table_name=source,
         triggering_asset=claims_asset,
     )
 

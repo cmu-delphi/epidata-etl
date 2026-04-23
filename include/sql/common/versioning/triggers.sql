@@ -8,13 +8,13 @@
 -- * Source table already exists at dag_schema.source_table_name
 
 -- Record inserts into versioned table.
-CREATE OR REPLACE FUNCTION after_insert_function_{{ params.dag_schema }}()
+CREATE OR REPLACE FUNCTION after_insert_function_{{ params.dag_schema }}_{{ params.version_table_name }}()
 RETURNS TRIGGER
 LANGUAGE PLPGSQL AS $$
 BEGIN
 
     -- Record insert command
-    INSERT INTO {{ params.dag_schema }}_versioned.{{ params.sub_source}}_audit
+    INSERT INTO {{ params.dag_schema }}_versioned.{{ params.version_table_name}}_audit
     (
         -- specific to nndss
         report_ts_nominal_start,
@@ -45,22 +45,22 @@ BEGIN
 END;
 $$;
 -- Set new trigger.
-CREATE TRIGGER after_insert_{{ params.dag_schema }}_{{ params.sub_source }}
+CREATE TRIGGER after_insert_{{ params.dag_schema }}_{{ params.version_table_name }}
 AFTER INSERT
-ON {{ params.dag_schema }}_versioned.{{ params.sub_source }}
+ON {{ params.dag_schema }}_versioned.{{ params.version_table_name }}
 REFERENCING NEW TABLE AS NEW_VERSION
 FOR EACH STATEMENT
-EXECUTE FUNCTION after_insert_function_{{ params.dag_schema }}();
+EXECUTE FUNCTION after_insert_function_{{ params.dag_schema }}_{{ params.version_table_name }}();
 
 -- Record updates of versioned table.
-CREATE OR REPLACE FUNCTION after_update_function_{{ params.dag_schema }}()
+CREATE OR REPLACE FUNCTION after_update_function_{{ params.dag_schema }}_{{ params.version_table_name }}()
 RETURNS TRIGGER
 LANGUAGE PLPGSQL AS $$
 BEGIN
-    RAISE NOTICE '{{ params.dag_schema }}_versioned.{{ params.sub_source }}_versions_audit update: %, %', NEW, NOW();
+    RAISE NOTICE '{{ params.dag_schema }}_versioned.{{ params.version_table_name }}_versions_audit update: %, %', NEW, NOW();
 
     -- Record update command
-    INSERT INTO {{ params.dag_schema }}_versioned.{{ params.sub_source}}_audit
+    INSERT INTO {{ params.dag_schema }}_versioned.{{ params.version_table_name}}_audit
 
     (
         report_ts_nominal_start,
@@ -91,28 +91,28 @@ BEGIN
 END;
 $$;
 -- Set new trigger.
-CREATE TRIGGER after_update_{{ params.dag_schema }}_{{ params.sub_source }}
+CREATE TRIGGER after_update_{{ params.dag_schema }}_{{ params.version_table_name }}
 AFTER UPDATE
-ON {{ params.dag_schema }}_versioned.{{ params.sub_source }}
+ON {{ params.dag_schema }}_versioned.{{ params.version_table_name }}
 REFERENCING NEW TABLE AS NEW_VERSION
 FOR EACH STATEMENT
-EXECUTE FUNCTION after_update_function_{{ params.dag_schema }}();
+EXECUTE FUNCTION after_update_function_{{ params.dag_schema }}_{{ params.version_table_name }}();
 
 -- Refresh latest materialized view.
-CREATE OR REPLACE FUNCTION after_anything_{{ params.dag_schema }}()
+CREATE OR REPLACE FUNCTION after_anything_{{ params.dag_schema }}_{{ params.version_table_name }}()
 RETURNS TRIGGER
 LANGUAGE PLPGSQL
 AS
 $$
     BEGIN
 
-        REFRESH MATERIALIZED VIEW {{ params.dag_schema }}_versioned.{{ params.sub_source }}_latest;
+        REFRESH MATERIALIZED VIEW {{ params.dag_schema }}_versioned.{{ params.version_table_name }}_latest;
         RETURN NULL;
     END;
 $$;
 -- Set new trigger.
-CREATE TRIGGER after_anything_{{ params.dag_schema }}_{{ params.sub_source }}
+CREATE TRIGGER after_anything_{{ params.dag_schema }}_{{ params.version_table_name }}
 AFTER INSERT OR UPDATE OR DELETE
-ON {{ params.dag_schema }}_versioned.{{ params.sub_source }}
+ON {{ params.dag_schema }}_versioned.{{ params.version_table_name }}
 FOR EACH STATEMENT
-EXECUTE FUNCTION after_anything_{{ params.dag_schema }}();
+EXECUTE FUNCTION after_anything_{{ params.dag_schema }}_{{ params.version_table_name }}();

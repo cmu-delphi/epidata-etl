@@ -5,7 +5,7 @@
 -- Reads from the `previous_version` temporary table created by ingest-previous-version.sql.
 --
 -- Jinja parameters:
---   dag_schema, sub_source, source_table_name
+--   dag_schema, version_table_name, source_table_name
 --   primary_keys, all_columns, value_columns, column_types, value_tolerance
 --   report_ts_nominal  (t2: the current snapshot timestamp)
 --   next_pipeline_ts   (t2p: bound of current patch; None → NULL)
@@ -55,10 +55,12 @@ CREATE TEMPORARY TABLE enriched_raw_table ON COMMIT DROP AS (
             -- FALSE
             -- Only include rows where a value has changed (within tolerance).
             {% for value_col in params.value_columns -%}
-            {% if params.column_types[value_col].upper() != 'TEXT' -%}
+            {% if params.column_types[value_col].upper() in ('DOUBLE PRECISION', 'FLOAT', 'REAL', 'NUMERIC') -%}
                 ((pv.{{ value_col }} IS NULL AND r.{{ value_col }} IS NOT NULL) OR
                 (r.{{ value_col }} IS NULL AND pv.{{ value_col }} IS NOT NULL) OR
-                ABS(pv.{{ value_col }} - r.{{ value_col}}) > {{ params.value_tolerance }}) OR
+                ABS(pv.{{ value_col }} - r.{{ value_col }}) > {{ params.value_tolerance }}) OR
+            {% else -%}
+                (pv.{{ value_col }} IS DISTINCT FROM r.{{ value_col }}) OR
             {% endif -%}
             {% endfor -%}
             FALSE

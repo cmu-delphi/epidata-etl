@@ -41,6 +41,17 @@ respawn-astro-all: kill-astro-all
     docker volume prune -f
     just start-astro-all
 
+# Drop and recreate the data Postgres database.
+clear-data-postgres:
+    data_postgres=$(docker ps --filter "name=data-postgres" --format "{{{{.ID}}"); \
+    docker exec $data_postgres psql -U postgres -d template1 \
+        -c "DROP DATABASE IF EXISTS postgres WITH (FORCE);" \
+        -c "CREATE DATABASE postgres;"
+
+# Rebuild Astronomer stack, also dropping and recreating the data Postgres database.
+respawn-astro-all-clear-postgres: respawn-astro-all
+    just clear-data-postgres
+
 # Resource limited version
 start-astro-all-limits: start-registry touch-env
     mv docker-compose.override.yml docker-compose.override.orig.yml

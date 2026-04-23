@@ -1,0 +1,86 @@
+# Design choices for <SOURCENAME>
+
+<!--
+After filling this out, place in folder with the relevant dag.
+It will act as a record of our decisions and be useful for future reference.
+-->
+
+### Publishing restrictions
+
+<!--
+What are we allowed to publish, e.g. raw counts or some obfuscated derived metric?
+At what geo-level(s)?
+With what thresholds?
+And to whom -- publicly, or only limited to specific API key holders?
+-->
+
+### Values
+
+<!--
+What columns are available (names, meaning, data types)?
+Which do we want to mirror, and back up but not mirror?
+-->
+
+### Units
+
+<!--
+What are we transforming the raw input columns into (counts, percentages, ratios, etc)?
+-->
+
+### Uncertainty
+
+<!--
+Should we also publish a mesure of uncertainty (sample size, standard error, or quantiles)?
+-->
+
+### Temporal granularity
+
+<!--
+What is the the period of time covered by each reported value?
+What are the boundaries of the time period (e.g. days of the week at the week level)?
+How often is new data published?
+How often are revisions made?
+-->
+
+### Geolevels and geoaggregation
+
+<!--
+What geos are reported by the source?
+What additional geos do we want to publish?
+Do any need new geotypes supported in the geomapper?
+-->
+
+### Smoothing
+
+<!--
+Should we do any smoothing?
+7dav and 3wav are standard choices.
+7dav should be used as the default unless there's a good reason otherwise.
+-->
+
+### Order of processing
+
+<!--
+Transform, calculate ratio, geoaggregate, smooth in what order? Smoothing is generally done last.
+-->
+
+### Indicator sets (default is 1 source-pathogen combo = 1 set)
+
+<!--
+Are we using the default or defining another grouping?
+-->
+
+### Display names for EpiPortal and EpiVis
+
+<!--
+Tooltip info, indicator set names, etc. Roni likely to do these.
+These can be set later, too.
+-->
+
+### Source and indicator names for API
+
+<!--
+Source name (e.g. for dag and tables prefix).
+Name for each indicator.
+See Naming Conventions in wiki https://github.com/cmu-delphi/epidata-etl/wiki/Naming-Conventions#7-source-and-indicator
+-->

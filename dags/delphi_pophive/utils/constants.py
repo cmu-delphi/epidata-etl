@@ -44,16 +44,14 @@ CROSSWALK_VERSION = 20251017
 
 DATE_COLUMN_NAME = "time"
 
-SQL_AGE_GROUPS = ["less_1_yo", "1_4_yo", "18_49_yo", "5_17_yo", "50_64_yo", "more_65_yo", "total"]
-
 AGE_GROUPS_MAP = {
-    "<1 Years": "less_1_yo",
-    "1-4 Years": "1_4_yo",
-    "18-49 Years": "18_49_yo",
-    "5-17 Years": "5_17_yo",
-    "50-64 Years": "50_64_yo",
-    "65+ Years": "more_65_yo",
-    "Total": "total",
+    "<1 Years": "0-1",
+    "1-4 Years": "1-5",
+    "18-49 Years": "18-50",
+    "5-17 Years": "5-18",
+    "50-64 Years": "50-65",
+    "65+ Years": "65+",
+    "Total": "all",
 }
 
 NORMALIZED_KEY_COLUMNS = [
@@ -77,8 +75,4 @@ COMMON_SOURCE_COLUMNS = {
     "geography": "text",
     "age": "text",
     DATE_COLUMN_NAME: "date",
-}
-
-SIGNAL_AGE_COLUMNS = {
-    "_".join((signal, suffix)): keys for signal, keys in SIGNAL_COLUMNS.items() for suffix in SQL_AGE_GROUPS
 }

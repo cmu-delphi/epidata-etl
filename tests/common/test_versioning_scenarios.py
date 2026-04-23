@@ -39,7 +39,7 @@ SHARED_PARAMS = {
     "params": {
         "pipeline_run_schema": "test_pipeline_runs",
         "dag_schema": "test_schema_versioning",
-        "sub_source": "pytest_sub_source",
+        "version_table_name": "pytest_version_table_name",
         "column_types": {
             "key": "VARCHAR(25)",
             "value": "INT",
@@ -68,7 +68,7 @@ def clean_data(pg_hook_delphi, versioning_schema):
     """Truncate data tables after each test, preserving schema/triggers."""
     yield
     dag = SHARED_PARAMS["params"]["dag_schema"]
-    sub = SHARED_PARAMS["params"]["sub_source"]
+    sub = SHARED_PARAMS["params"]["version_table_name"]
     prs = SHARED_PARAMS["params"]["pipeline_run_schema"]
     pg_hook_delphi.run(f"DROP TABLE IF EXISTS {dag}.pytest_raw")
     pg_hook_delphi.run(f"TRUNCATE {dag}_versioned.{sub} CASCADE")
@@ -274,7 +274,7 @@ def test_versioning_scenario(pg_hook_delphi, scenario: Scenario):
 
     dag_schema = params["params"]["dag_schema"]
     result_timeline = get_table_data(
-        pg_hook_delphi, f"{dag_schema}_versioned.{params['params']['sub_source']}", "polars"
+        pg_hook_delphi, f"{dag_schema}_versioned.{params['params']['version_table_name']}", "polars"
     )
     result_timeline = cast("pl.DataFrame", result_timeline)
     result_timeline = result_timeline.select(

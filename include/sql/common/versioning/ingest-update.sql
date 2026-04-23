@@ -2,7 +2,7 @@
 -- Reads from the `enriched_raw_table` temporary table created by ingest-enrich.sql.
 --
 -- Jinja parameters:
---   dag_schema, sub_source, primary_keys, value_columns
+--   dag_schema, version_table_name, primary_keys, value_columns
 --   add_versioning_debug_comments
 
 WITH rows_to_update AS (
@@ -10,7 +10,7 @@ WITH rows_to_update AS (
     FROM enriched_raw_table
     WHERE case_type != 'new_key'
 )
-UPDATE {{ params.dag_schema }}_versioned.{{ params.sub_source }} AS main
+UPDATE {{ params.dag_schema }}_versioned.{{ params.version_table_name }} AS main
 SET
     report_ts_nominal_end = CASE
         WHEN r.case_type = 'update_exact_match' THEN r.t3
