@@ -116,7 +116,7 @@ def pophive():
             "columns_to_check": list(CONST.SIGNAL_COLUMNS.keys()),
             "age_groups_mapping": list(CONST.AGE_GROUPS_MAP.items()),
             "key_columns": CONST.NORMALIZED_KEY_COLUMNS,
-            "rename_column_mapping": [["time", "time_value"], ["age", "age_group"]],
+            "rename_column_mapping": list(CONST.COLUMN_RENAME_MAPPING.items()),
         },
     )
 
