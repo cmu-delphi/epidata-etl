@@ -1,38 +1,58 @@
-from datetime import datetime
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, call
 
 import pytest
-from airflow.models import DAG
+from airflow.exceptions import AirflowSkipException
 
-from dags.delphi_claims.utils import claims_task_groups
 import dags.common.utils.constants as GLOBAL_CONST
+from dags.delphi_claims.utils import claims_task_groups
 from tests.conftest import get_callable_from_task
 
 
-@pytest.fixture
-def mock_dag():
-    return DAG("mock_dag", start_date=datetime(2024, 1, 1))
-
-
-def test_migrate_ftp_to_postgres(mocker, mock_dag):
-    with mock_dag:
-        claims_task_groups.load_ftp_data_into_postgres("test_postfix")
-        migrate_task = mock_dag.get_task("load_ftp_data_into_postgres.migrate_ftp_to_postgres")
-        migrate_fn = get_callable_from_task(migrate_task)
-
-    mock_get_asset = mocker.patch("dags.delphi_claims.utils.claims_task_groups.get_asset_metadata_value")
-    mock_get_asset.return_value = False  # table_pre-exists = False
+def test_load_ftp_data_into_postgres(mocker):
+    mock_pg = MagicMock()
+    mock_pg.get_records.return_value = [(False,)]
+    mocker.patch("dags.delphi_claims.utils.claims_task_groups.PostgresHookDelphi", return_value=mock_pg)
 
     mock_load = mocker.patch("dags.delphi_claims.utils.claims_task_groups.load_from_sftp_to_postgres")
 
-    context = {"triggering_asset_events": {}}
-    migrate_fn("test_postfix", "file1.csv.gz", **context)
+    load_fn = get_callable_from_task(claims_task_groups.load_ftp_data_into_postgres)
+    load_fn("test_postfix", ["chunk1.csv.gz", "chunk2.csv.gz"], True)
 
-    mock_load.assert_called_with(
-        claims_task_groups.CONST.FTP_CONN_ID,
-        GLOBAL_CONST.PG_CONN_ID,
-        claims_task_groups.CONST.FTP_ROOT_DIR,
-        "file1.csv.gz",
-        f"{claims_task_groups.CONST.PIPELINE_ID}.raw_test_postfix",
-        mode="append",
+    table_name = f"{claims_task_groups.CONST.PIPELINE_ID}.raw_test_postfix"
+    assert mock_load.call_count == 2
+    mock_load.assert_has_calls(
+        [
+            call(
+                claims_task_groups.CONST.FTP_CONN_ID,
+                GLOBAL_CONST.PG_CONN_ID,
+                claims_task_groups.CONST.FTP_ROOT_DIR,
+                "chunk1.csv.gz",
+                table_name,
+                mode="drop-create",
+                schema_types=claims_task_groups.CONST.SOURCE_COLTYPES,
+            ),
+            call(
+                claims_task_groups.CONST.FTP_CONN_ID,
+                GLOBAL_CONST.PG_CONN_ID,
+                claims_task_groups.CONST.FTP_ROOT_DIR,
+                "chunk2.csv.gz",
+                table_name,
+                mode="append",
+                schema_types=claims_task_groups.CONST.SOURCE_COLTYPES,
+            ),
+        ]
     )
+
+
+def test_load_ftp_data_into_postgres_skips_when_table_exists(mocker):
+    mock_pg = MagicMock()
+    mock_pg.get_records.return_value = [(True,)]
+    mocker.patch("dags.delphi_claims.utils.claims_task_groups.PostgresHookDelphi", return_value=mock_pg)
+
+    mock_load = mocker.patch("dags.delphi_claims.utils.claims_task_groups.load_from_sftp_to_postgres")
+
+    load_fn = get_callable_from_task(claims_task_groups.load_ftp_data_into_postgres)
+    with pytest.raises(AirflowSkipException):
+        load_fn("test_postfix", [], False)
+
+    mock_load.assert_not_called()

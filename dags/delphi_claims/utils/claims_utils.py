@@ -1,13 +1,47 @@
 """Utility functions used by the claims pipeline."""
 
 import re
+from dataclasses import dataclass, field
 
 import pendulum
 
 TIMESTAMP_TABLENAME_FORMAT = "YYYY_MM_DDTHH_mm"
 
 
-def parse_claims_ftp_filename(file_obj):
+@dataclass
+class ClaimsFTPMetadata:
+    """Parsed metadata from an Vendor FTP filename.
+
+    Multiple chunked files with the same source+timestamp share a source_timestamp_key
+    and get merged via `merge_chunks`. For the first 6 months, the files were
+    chunked, and then they switched to unchunked files, so we have to be able to
+    handle both cases.
+    """
+
+    source: str
+    date: pendulum.DateTime
+    filenames: list[str] = field(default_factory=list)
+    chunk: int | None = None
+
+    @property
+    def source_timestamp_key(self) -> str:
+        return f"{self.source}__{self.date.in_tz('UTC').format(TIMESTAMP_TABLENAME_FORMAT).lower()}"
+
+    def merge_chunks(self, other: "ClaimsFTPMetadata"):
+        """Absorb another metadata's filenames (for chunked deliveries)."""
+        self.filenames.extend(other.filenames)
+
+    def to_dict(self) -> dict:
+        return {
+            "filenames": self.filenames,
+            "date": self.date,
+            "source": self.source,
+            "chunk": self.chunk,
+            "source_timestamp_key": self.source_timestamp_key,
+        }
+
+
+def parse_claims_ftp_filename(file_obj) -> ClaimsFTPMetadata | None:
     """Turn the filename into information about the contents."""
     filename = file_obj.filename
     # first, decide if this is even a candidate based on the last 6 characters
@@ -41,10 +75,6 @@ def parse_claims_ftp_filename(file_obj):
     else:
         date_format = "MMDDYYYY_HHmm"
     file_date = pendulum.from_format(file_date[:-3], date_format, tz=time_zone)
-    if chunk == "":
-        chunk = None
-    else:
-        chunk = int(chunk)
 
     # shorten the source if it's one of the two we expect, otherwise keep it
     # the same
@@ -56,10 +86,9 @@ def parse_claims_ftp_filename(file_obj):
     else:
         raise ValueError(f"source is an unexpected value of {source}")
 
-    return {
-        "filenames": [filename],
-        "date": file_date,
-        "source": source,
-        "chunk": chunk,
-        "table_postfix": f"{source}__{file_date.in_tz('UTC').format(TIMESTAMP_TABLENAME_FORMAT).lower()}",
-    }
+    return ClaimsFTPMetadata(
+        source=source,
+        date=file_date,
+        filenames=[filename],
+        chunk=int(chunk) if chunk else None,
+    )

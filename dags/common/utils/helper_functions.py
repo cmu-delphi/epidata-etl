@@ -355,3 +355,35 @@ def make_asset_result(pipeline_id, file_prefix, file_ext=".csv.gz") -> Dict[str,
     )
     result_dict = {"filename": filename}
     return result_dict
+
+
+def apply_backfill_order_flags(result: list[dict], context: dict, source_key: str | None = None) -> None:  # noqa: ARG001
+    """Set position-dependent control flags for a backfill asset sequence.
+
+    Per source group (or globally if source_key is None):
+      - Sets make_metadata_tables=True on the last entry.
+
+    Args:
+        result: Ordered list of file dicts, as they will be emitted as asset events.
+        context: Airflow task context.
+        source_key: Dict key to group entries by sub-source (e.g. "source" for
+            claims, "metadata" for NWSS). None treats all entries as one group.
+    """
+    if not result:
+        return
+
+    if source_key is not None:
+        groups: dict = {}
+        for entry in result:
+            groups.setdefault(entry.get(source_key), []).append(entry)
+    else:
+        groups = {None: result}
+
+    # Pre-seed every entry as False so merge_dag_params can't propagate the
+    # global DAG param value to non-final entries.
+    for entry in result:
+        entry["make_metadata_tables"] = False
+
+    for group in groups.values():
+        if context["params"].get("make_metadata_tables", False):
+            group[-1]["make_metadata_tables"] = True

@@ -23,9 +23,7 @@ from dags.delphi_claims.utils.claims_tasks import get_relevant_file_dicts
         GLOBAL_CONST.TAG_BACKFILL,
         GLOBAL_CONST.TAG_ASSET_GENERATOR,
     ],
-    # this is 1 because there is a bug when assets are generated at times that are too close together, see
-    # https://github.com/apache/airflow/issues/54659
-    max_active_tasks=1,
+    max_active_runs=1,
     params=GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS
     | GLOBAL_CONST.SKIP_ACQ_PARAM
     | {
@@ -37,6 +35,12 @@ from dags.delphi_claims.utils.claims_tasks import get_relevant_file_dicts
             True,
             type="boolean",
             description="True if we should add every file associated with each logical date. If False then only load the latest file.",
+        ),
+        "source_filter": Param(
+            default="both",
+            type="string",
+            enum=["both", "inpatient_adm", "outpatient_ov"],
+            description="Only include files matching this source type. 'both' means include both inpatient and outpatient files.",
         ),
         "patching": Param(True, type="boolean"),
         "delay_assets": Param(
@@ -60,12 +64,13 @@ def backfill_dag():
 
     @task(
         outlets=[claims_asset],
-        map_index_template="{{ file_dict['table_postfix'] }}",
+        map_index_template="{{ file_dict['source_timestamp_key'] }}",
         max_active_tis_per_dag=1,
     )
     def create_asset_events(file_dict, **context):
         file_dict["backfill"] = True
         file_dict["skip_acquisition"] = context["params"].get("skip_acquisition")
+        file_dict["report_date"] = context["ds_nodash"]
         # The first asset doesn't need to sleep.
         if context["ti"].map_index != 0:
             # Throttle to avoid overwhelming legacy Acquisition.

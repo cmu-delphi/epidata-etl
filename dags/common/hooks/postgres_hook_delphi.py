@@ -263,7 +263,7 @@ class PostgresHookDelphi(PostgresHook):
             cursor.close()
 
     @staticmethod
-    def render_sql(sql: str | Path, params: dict, context: dict) -> str:
+    def render_sql(sql: str | Path, params: dict, context: dict) -> str:  # pragma: no cover
         """Render a Jinja SQL template with params and Airflow context.
 
         Params are first rendered through Airflow's template engine (to

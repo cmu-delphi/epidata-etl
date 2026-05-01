@@ -109,6 +109,7 @@ def load_from_sftp_to_postgres(
     remote_filename: str,
     postgres_table_name: str,
     mode: Literal["create", "append", "drop-create"],
+    schema_types: dict[str, str] | None = None,
 ):
     import tempfile
 
@@ -133,7 +134,10 @@ def load_from_sftp_to_postgres(
     with tempfile.NamedTemporaryFile(suffix=suffix, delete=True) as tmpfile:
         sftp_client.get(remote_filename, tmpfile.name)
         pg_hook.write_csv_file_to_postgres(
-            csv_filepath=tmpfile.name, postgres_table_name=postgres_table_name, mode=mode
+            csv_filepath=tmpfile.name,
+            postgres_table_name=postgres_table_name,
+            schema_types=schema_types,
+            mode=mode,
         )
 
 
