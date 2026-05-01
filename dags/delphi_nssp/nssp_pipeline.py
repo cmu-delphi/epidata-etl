@@ -12,7 +12,9 @@ from dags.common.operators.acq_operator import AcquisitionOperator
 from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.task_groups.versioning import make_versioning_tasks
 from dags.common.utils.helper_functions import (
-    get_asset_metadata_value,
+    get_asset_metadata,
+    print_asset_metadata,
+    resolve_config_bundle,
     run_sql,
 )
 from dags.delphi_nssp.utils.nssp_tasks import make_acq_table, normalize_nssp_table, nssp_geomapping
@@ -31,80 +33,66 @@ from dags.delphi_nssp.utils.nssp_tasks import make_acq_table, normalize_nssp_tab
         f"{GLOBAL_CONST.BASE_SQL_PATH}/common/versioning",
         f"{GLOBAL_CONST.BASE_SQL_PATH}/common/geomap",
     ],
-    params=GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS,
     max_active_runs=1000,
 )
 def nssp():
     nssp_asset = Asset(CONST.ASSET_NAME)
 
-    @task(inlets=[nssp_asset])
-    def get_s3_filename(triggering_asset_events):
-        """Get the filename from the asset"""
-        return get_asset_metadata_value(triggering_asset_events, nssp_asset, "filename")
+    @task(inlets=[nssp_asset], multiple_outputs=True)
+    def resolve_pipeline_config(**context):
+        """Extract all metadata from the asset event and compute derived table names."""
+        triggering_asset_events = context["triggering_asset_events"]
+        print_asset_metadata(triggering_asset_events, nssp_asset)
+        asset_metadata = get_asset_metadata(triggering_asset_events, nssp_asset)
 
-    # TODO may want a task checking if this file has already been inserted
-    @task(inlets=[nssp_asset])
-    def get_source_date(triggering_asset_events):
-        """Get the logical date, either from local context, or from the asset."""
-        return get_asset_metadata_value(triggering_asset_events, nssp_asset, "source_date")
-
-    @task(inlets=[nssp_asset])
-    def get_delphi_ts(triggering_asset_events):
-        """Get the current date, either from local context, or from the asset."""
-        return get_asset_metadata_value(triggering_asset_events, nssp_asset, "delphi_ts")
-
-    @task(inlets=[nssp_asset])
-    def get_table_prefix(triggering_asset_events):
-        """Get the data source to use as a prefix (either github or socrata)"""
-        table_prefix = get_asset_metadata_value(triggering_asset_events, nssp_asset, "metadata")
+        table_prefix = asset_metadata.get("metadata", None)
+        if table_prefix is None:
+            raise AirflowFailException(
+                "Expected 'metadata' field in asset metadata to determine table prefix, but it wasn't present. Check upstream asset events."
+            )
         if table_prefix not in CONST.VALID_PREFIXES:
             raise AirflowFailException(f"{table_prefix} isn't one of the allowed prefixes: {CONST.VALID_PREFIXES}")
-        return table_prefix
+        if table_prefix == CONST.GITHUB_PREFIX:
+            acq_source = "nssp_github"
+        elif table_prefix == CONST.SOCRATA_PREFIX:
+            acq_source = "nssp"
+        else:
+            acq_source = f"nssp_{table_prefix}"
 
-    @task(inlets=[nssp_asset])
-    def get_overwrite_flag(triggering_asset_events):
-        return get_asset_metadata_value(
-            triggering_asset_events, nssp_asset, "backfill", default=False
-        ) or CONST.RUNTIME_ENVIRONMENT in ["local", "development"]
+        overwrite_flag = asset_metadata.get("is_backfill", False) or CONST.RUNTIME_ENVIRONMENT in [
+            "local",
+            "development",
+        ]
+        source_date = asset_metadata.get("source_date", None)
+        if source_date is None:
+            raise ValueError(
+                "Expected 'source_date' field in asset metadata, but it wasn't present. Check upstream asset events."
+            )
 
-    @task(inlets=[nssp_asset])
-    def get_skip_acq_flag(triggering_asset_events):
-        return get_asset_metadata_value(triggering_asset_events, nssp_asset, "skip_acquisition", default=False)
+        return {
+            **asset_metadata,
+            "table_prefix": table_prefix,
+            "load_table_name": f"{table_prefix}_{source_date}",
+            "normalized_table_name": f"{table_prefix}_normalized_{source_date}",
+            "long_table_name": f"{table_prefix}_{CONST.LONG_TABLE_NAME}_{source_date}",
+            "acq_source_name": acq_source,
+            "overwrite_flag": overwrite_flag,
+            "overwrite_mode": "drop-create" if overwrite_flag else "create",
+            "versioning_config": resolve_config_bundle(
+                GLOBAL_CONST.VERSIONING_CONFIG, triggering_asset_events, nssp_asset, context
+            ),
+        }
 
-    @task
-    def overwrite_helper(overwrite_flag):
-        """Workaround for not being able to do conditional logic on XComArgs."""
-        return f"{'drop-create' if overwrite_flag else 'create'}"
-
-    s3_filename = get_s3_filename()
-    delphi_ts = get_delphi_ts()
-    source_date_str = get_source_date()
-    load_table_prefix = get_table_prefix()
-    overwrite_flag = get_overwrite_flag()
-    _overwrite_helper = overwrite_helper(overwrite_flag)
-    skip_acq_flag = get_skip_acq_flag()
-
-    @task
-    def get_long_table_name(prefix, source_date_str):
-        return f"{prefix}_{CONST.LONG_TABLE_NAME}_{source_date_str}"
-
-    long_table_name = get_long_table_name(load_table_prefix, source_date_str)
+    config = resolve_pipeline_config()
 
     _create_long_table = run_sql.override(task_id="create_long_table")(
         Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/common/create_and_overwrite_tables.sql"),
         params={
             "source": CONST.PIPELINE_ID,
-            "table_name": long_table_name,
-            "columns": {
-                "signal": "VARCHAR(255)",
-                "geo_type": "VARCHAR(255)",
-                "geo_value": "VARCHAR(255)",
-                "fill_method": "VARCHAR(255)",
-                "time_value": "DATE",
-                "value": "DOUBLE PRECISION",
-            },
+            "table_name": config["long_table_name"],
+            "columns": CONST.LONG_TABLE_COLUMN_TYPES,
             "primary_keys": CONST.LONG_TABLE_PRIMARY_KEYS,
-            "overwrite": overwrite_flag,
+            "overwrite": config["overwrite_flag"],
         },
     )
 
@@ -113,56 +101,45 @@ def nssp():
         aws_conn_id=GLOBAL_CONST.AWS_CONN_ID,
         postgres_conn_id=GLOBAL_CONST.PG_CONN_ID,
         s3_bucket=GLOBAL_CONST.AWS_S3_BUCKET,
-        s3_key=s3_filename,
-        postgres_table_name=f"{CONST.PIPELINE_ID}.{load_table_prefix}_{source_date_str}",
+        s3_key=config["filename"],
+        postgres_table_name=f"{CONST.PIPELINE_ID}.{config['load_table_name']}",
         schema_types=None,
-        mode=_overwrite_helper,
+        mode=config["overwrite_mode"],
         trigger_rule="none_failed_min_one_success",
     )
 
-    @task
-    def get_normalized_table_name(load_table_prefix):
-        return f"{load_table_prefix}_normalized_{source_date_str}"
-
-    table_name_normalized = get_normalized_table_name(load_table_prefix)
-    normalize_load_table = normalize_nssp_table(source_date_str, load_table_prefix, table_name_normalized)
+    normalize_load_table = normalize_nssp_table(
+        config["source_date"], config["table_prefix"], config["normalized_table_name"]
+    )
     geomapping_task = nssp_geomapping(
-        source_date_str=source_date_str,
-        load_table_prefix=load_table_prefix,
+        source_date_str=config["source_date"],
+        load_table_prefix=config["table_prefix"],
         crosswalk_version_id=CONST.CROSSWALK_VERSION,
         value_col="value",
     )
 
-    acq_table = make_acq_table(load_table_prefix, source_date_str, value_col="value")
+    acq_table = make_acq_table(config["table_prefix"], config["source_date"], value_col="value")
 
-    geomapping_task >> acq_table
-
-    @task
-    def get_acq_name(load_table_prefix):
-        if load_table_prefix == CONST.GITHUB_PREFIX:
-            return "nssp_github"
-        elif load_table_prefix == CONST.SOCRATA_PREFIX:
-            return "nssp"
-
-    acq_name = get_acq_name(load_table_prefix)
-    # the final step that loads data into the API; all signal processing Tasks should ultimately chain to this and versioning:
     acquisition_task = AcquisitionOperator(
         postgres_conn_id=GLOBAL_CONST.PG_CONN_ID,
         ssh_conn_id=GLOBAL_CONST.ACQUISITION_CONN_ID,
         cronicle_conn_id=GLOBAL_CONST.CRONICLE_CONN_ID,
         time_type=CONST.LEGACY_ACQ_TIME_TYPE,
-        issue_date=source_date_str,
-        source=acq_name,
+        issue_date=config["source_date"],
+        source=config["acq_source_name"],
         load_table=acq_table,
-        skip_flag=skip_acq_flag,
+        skip_flag=config["skip_acquisition"],
     )
 
-    source_date_str >> pull_nssp_from_s3
-    s3_filename >> pull_nssp_from_s3
-    source_date_str >> geomapping_task
-    overwrite_flag >> _create_long_table
-    _overwrite_helper >> pull_nssp_from_s3
-    source_date_str >> _create_long_table >> pull_nssp_from_s3 >> normalize_load_table >> geomapping_task
+    (
+        config
+        >> _create_long_table
+        >> pull_nssp_from_s3
+        >> normalize_load_table
+        >> geomapping_task
+        >> acq_table
+        >> acquisition_task
+    )
 
     # 1. Create long table of all the data: signal, week_end, geo_value, fill_method, value. (done above)
     # 2. Setup versioning tables and triggers.
@@ -170,24 +147,14 @@ def nssp():
     versioning_tasks = make_versioning_tasks(
         GLOBAL_CONST.PG_CONN_ID,
         CONST.PIPELINE_ID,
-        column_types={
-            "signal": "VARCHAR(255)",
-            "geo_type": "VARCHAR(255)",
-            "geo_value": "VARCHAR(255)",
-            "fill_method": "VARCHAR(255)",
-            "time_value": "DATE",
-            "value": "DOUBLE PRECISION",
-        },
-        primary_keys=CONST.LONG_TABLE_PRIMARY_KEYS,
-        source_table_name=f"{load_table_prefix}_{CONST.LONG_TABLE_NAME}_{source_date_str}",
-        report_ts_nominal=source_date_str,
-        raw_file_name=s3_filename,
-        value_columns=["value"],
-        triggering_asset=None,
+        schema=CONST.VERSIONING_SCHEMA,
+        source_table_name=config["long_table_name"],
+        report_ts_nominal=config["source_date"],
+        raw_file_name=config["filename"],
+        versioning_config=config["versioning_config"],
     )
 
     geomapping_task >> versioning_tasks["before"]
-    geomapping_task >> acq_name >> acquisition_task
 
 
 nssp()

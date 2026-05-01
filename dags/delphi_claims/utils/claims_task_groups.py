@@ -50,12 +50,12 @@ def load_ftp_data_into_postgres(source_timestamp_key, filenames, overwrite_flag)
 
 
 @task_group
-def process_county_or_hrr(geo_level, raw_geo_level, source_timestamp_key, source, ingestion_date):
+def process_county_or_hrr(geo_level, raw_geo_level, source_timestamp_key, source, report_date):
     normalized_table_name = create_normalized.override(task_id=f"{geo_level}_create_normalized")(
         geo_level_col=raw_geo_level,
         geo_prefix=geo_level,
         source_timestamp_key=source_timestamp_key,
-        ingestion_date=ingestion_date,
+        report_date=report_date,
     )
     seven_day_sum = calc_seven_day_sum.override(task_id=f"{geo_level}_calc_seven_day_sum")(
         source_timestamp_key=normalized_table_name
@@ -111,7 +111,13 @@ def process_other_geo(geo_level, source_timestamp_key, source):
 
 
 @task_group
-def get_versioning_group(long_table, source_timestamp_key, source, ingestion_date):
+def get_versioning_group(
+    long_table: str,
+    source_timestamp_key: str,
+    report_date: str,
+    source: str,
+    versioning_config: dict,
+):
     # NOTE: these are separate task groups to use separate `max_active_tis_per_dag` settings!
     # If you make them the same task, inpatient will wait for outpatient to finish inserting, even though they're completely separate tables
     versioning_group_in = make_versioning_tasks.override(
@@ -119,46 +125,24 @@ def get_versioning_group(long_table, source_timestamp_key, source, ingestion_dat
     )(
         PG_CONN_ID=GLOBAL_CONST.PG_CONN_ID,
         DAG_ID=CONST.PIPELINE_ID,
-        column_types={
-            "signal": "VARCHAR(255)",
-            "geo_type": "VARCHAR(255)",
-            "geo_value": "VARCHAR(255)",
-            "fill_method": "VARCHAR(255)",
-            "time_value": "DATE",
-            "value": "DOUBLE PRECISION",
-        },
-        primary_keys=["signal", "geo_type", "geo_value", "fill_method", "time_value"],
+        schema=CONST.VERSIONING_SCHEMA,
         source_table_name=long_table,
-        value_columns=["value"],
-        # note that the file already contains more specific info about when the
-        # file was ingested, so we're using that instead of the ts of the run.
-        report_ts_nominal=ingestion_date,
+        report_ts_nominal=report_date,
         raw_file_name=source_timestamp_key,
-        version_table_name=source,
-        triggering_asset=claims_asset,
+        version_table_name="inpatient_adm",
+        versioning_config=versioning_config,
     )
     versioning_group_out = make_versioning_tasks.override(
         group_id="outpatient_versioning",
     )(
         PG_CONN_ID=GLOBAL_CONST.PG_CONN_ID,
         DAG_ID=CONST.PIPELINE_ID,
-        column_types={
-            "signal": "VARCHAR(255)",
-            "geo_type": "VARCHAR(255)",
-            "geo_value": "VARCHAR(255)",
-            "fill_method": "VARCHAR(255)",
-            "time_value": "DATE",
-            "value": "DOUBLE PRECISION",
-        },
-        primary_keys=["signal", "geo_type", "geo_value", "fill_method", "time_value"],
+        schema=CONST.VERSIONING_SCHEMA,
         source_table_name=long_table,
-        value_columns=["value"],
-        # note that the file already contains more specific info about when the
-        # file was ingested, so we're using that instead of the ts of the run.
-        report_ts_nominal=ingestion_date,
+        report_ts_nominal=report_date,
         raw_file_name=source_timestamp_key,
-        version_table_name=source,
-        triggering_asset=claims_asset,
+        version_table_name="outpatient_ov",
+        versioning_config=versioning_config,
     )
 
     @task.branch

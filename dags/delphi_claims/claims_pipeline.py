@@ -1,4 +1,4 @@
-"""Hospital-admissions and Doctors-visits ingestion."""
+"""Hospital-admissions and Doctors-visits  ingestion."""
 
 import pendulum
 from airflow.sdk import Asset, dag, task
@@ -6,7 +6,11 @@ from airflow.sdk import Asset, dag, task
 import dags.common.utils.constants as GLOBAL_CONST
 import dags.delphi_claims.utils.constants as CONST
 from dags.common.operators.acq_operator import AcquisitionOperator
-from dags.common.utils.helper_functions import get_asset_metadata_value, print_asset_metadata
+from dags.common.utils.helper_functions import (
+    get_asset_metadata,
+    print_asset_metadata,
+    resolve_config_bundle,
+)
 from dags.delphi_claims.utils.claims_task_groups import (
     get_versioning_group,
     load_ftp_data_into_postgres,
@@ -30,42 +34,40 @@ def claims_data():
     claims_asset = Asset(CONST.ASSET_NAME)
 
     @task(inlets=[claims_asset], multiple_outputs=True)
-    def get_dag_data(**context):
+    def resolve_pipeline_config(**context):
         """Extract all metadata from the asset event."""
         triggering_asset_events = context["triggering_asset_events"]
         print_asset_metadata(triggering_asset_events, claims_asset)
-        overwrite_flag = get_asset_metadata_value(
-            triggering_asset_events, claims_asset, "backfill", default=False
-        ) or CONST.RUNTIME_ENVIRONMENT in ["local", "development"]
+        asset_metadata = get_asset_metadata(triggering_asset_events, claims_asset)
+
+        overwrite_flag = asset_metadata.get("is_backfill", False) or CONST.RUNTIME_ENVIRONMENT in [
+            "local",
+            "development",
+        ]
+
         return {
-            "source_timestamp_key": get_asset_metadata_value(
-                triggering_asset_events, claims_asset, "source_timestamp_key"
-            ),
+            **asset_metadata,
             "overwrite_flag": overwrite_flag,
-            "source": get_asset_metadata_value(triggering_asset_events, claims_asset, "source"),
-            "report_date": get_asset_metadata_value(triggering_asset_events, claims_asset, "report_date"),
-            "ingestion_date": get_asset_metadata_value(triggering_asset_events, claims_asset, "date"),
-            "filenames": get_asset_metadata_value(triggering_asset_events, claims_asset, "filenames"),
-            "skip_acq_flag": get_asset_metadata_value(
-                triggering_asset_events, claims_asset, "skip_acquisition", default=False
+            "versioning_config": resolve_config_bundle(
+                GLOBAL_CONST.VERSIONING_CONFIG, triggering_asset_events, claims_asset, context
             ),
         }
 
-    dag_data = get_dag_data()
+    config = resolve_pipeline_config()
     load_raw_data = load_ftp_data_into_postgres(
-        dag_data["source_timestamp_key"], dag_data["filenames"], dag_data["overwrite_flag"]
+        config["source_timestamp_key"], config["filenames"], config["overwrite_flag"]
     )
     county_group = process_county_or_hrr.override(group_id="process_county")(
-        "county", "patcountyfips", dag_data["source_timestamp_key"], dag_data["source"], dag_data["ingestion_date"]
+        "county", "patcountyfips", config["source_timestamp_key"], config["source"], config["report_date"]
     )
     hrr_group = process_county_or_hrr.override(group_id="process_hrr")(
-        "hrr", "pathrrid", dag_data["source_timestamp_key"], dag_data["source"], dag_data["ingestion_date"]
+        "hrr", "pathrrid", config["source_timestamp_key"], config["source"], config["report_date"]
     )
     long_table = create_long_table(
-        source_timestamp_key=dag_data["source_timestamp_key"], overwrite=dag_data["overwrite_flag"]
+        source_timestamp_key=config["source_timestamp_key"], overwrite=config["overwrite_flag"]
     )
 
-    dag_data >> [load_raw_data, long_table]
+    config >> [load_raw_data, long_table]
     # always make sure we load the data (if it's not already there) before creating the normalized tables
     load_raw_data >> [county_group["before"], hrr_group["before"]]
     long_table >> [county_group["after"], hrr_group["after"]]
@@ -76,12 +78,16 @@ def claims_data():
         ssh_conn_id=GLOBAL_CONST.ACQUISITION_CONN_ID,
         cronicle_conn_id=GLOBAL_CONST.CRONICLE_CONN_ID,
         load_table=f"{CONST.PIPELINE_ID}.{long_table}",
-        issue_date=dag_data["report_date"],
+        issue_date=config["report_date"],
         source="health_system_partners",
-        skip_flag=dag_data["skip_acq_flag"],
+        skip_flag=config["skip_acquisition"],
     )
     versioning_group = get_versioning_group(
-        long_table, dag_data["source_timestamp_key"], dag_data["source"], dag_data["ingestion_date"]
+        long_table,
+        config["source_timestamp_key"],
+        config["report_date"],
+        config["source"],
+        config["versioning_config"],
     )
 
     county_group["after"] >> acquisition_task
@@ -91,7 +97,7 @@ def claims_data():
     # now that we have them at county/hrr resolution, we need to geomap.
     for geo_level in CONST.OTHER_GEOS:
         geomap_group = process_other_geo.override(group_id=f"process_{geo_level}")(
-            geo_level, dag_data["source_timestamp_key"], dag_data["source"]
+            geo_level, config["source_timestamp_key"], config["source"]
         )
         county_group["normalized"] >> geomap_group["before"]
         long_table >> geomap_group["after"]

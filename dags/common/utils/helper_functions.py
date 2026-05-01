@@ -1,6 +1,7 @@
 """module for commonly used functions"""
 
 import re
+from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict
@@ -264,6 +265,44 @@ def get_asset_metadata_value(
     return value
 
 
+def get_asset_metadata(triggering_asset_events, asset_obj) -> dict:  # pragma: no cover
+    """Adding default warnings and potentially other processing to getting asset info."""
+    asset_event = triggering_asset_events[asset_obj]
+    if len(asset_event) == 0:
+        raise ValueError(
+            f"There are no events for this asset, {asset_obj}. Run the dag that generates this asset or manually add one."
+        )
+    if len(asset_event) > 1:
+        print(f"Asset events dump: {[e.extra for e in asset_event]}")
+        raise ValueError(
+            f"""The number of Asset events in the object is {len(asset_event)}.
+            We really shouldn't have more than one.
+            If you're seeing this, you're likely generating Asset Events too fast for the downstream pipeline
+            and Airflow is grouping them together.
+            See: https://github.com/apache/airflow/issues/56750.
+            We generally avoid this by adding a small throttle (one second is usually enough), but also by
+            increasing max_active_tasks to 1000 (to make sure there is always at least one slot open for the
+            next event).
+            """
+        )
+
+    return asset_event[-1].extra
+
+
+def resolve_config_bundle(bundle, triggering_asset_events, asset_obj, context):  # pragma: no cover
+    """Resolve a `{name: default}` bundle against asset metadata, DAG context params, and defaults.
+
+    Precedence: asset event extra → context["params"] → bundle default.
+    """
+    resolved = {}
+    for name, default in bundle.items():
+        value = get_asset_metadata_value(triggering_asset_events, asset_obj, name, default=default)
+        if value is _NO_DEFAULT:
+            value = context["params"].get(name, default)
+        resolved[name] = value
+    return resolved
+
+
 def print_asset_metadata(triggering_asset_events, asset_obj, asset_index: int = -1):  # pragma: no cover
     """print the metadata of the asset.
 
@@ -361,7 +400,7 @@ def apply_backfill_order_flags(result: list[dict], context: dict, source_key: st
     """Set position-dependent control flags for a backfill asset sequence.
 
     Per source group (or globally if source_key is None):
-      - Sets make_metadata_tables=True on the last entry.
+      - Sets backfill_make_metadata_tables=True on the last entry.
 
     Args:
         result: Ordered list of file dicts, as they will be emitted as asset events.
@@ -379,11 +418,22 @@ def apply_backfill_order_flags(result: list[dict], context: dict, source_key: st
     else:
         groups = {None: result}
 
-    # Pre-seed every entry as False so merge_dag_params can't propagate the
+    # Pre-seed every entry as False so ensure_dag_params can't propagate the
     # global DAG param value to non-final entries.
     for entry in result:
-        entry["make_metadata_tables"] = False
+        entry["backfill_make_metadata_tables"] = False
 
     for group in groups.values():
-        if context["params"].get("make_metadata_tables", False):
-            group[-1]["make_metadata_tables"] = True
+        # The final entry in the group gets backfill_make_metadata_tables=True, if
+        # requested by DAG Params..
+        if context["params"].get("backfill_make_metadata_tables", False):
+            group[-1]["backfill_make_metadata_tables"] = True
+
+
+def ensure_dag_params(metadata: dict, dag_params, context) -> dict:
+    """Merge DAG run params into metadata without overwriting existing keys."""
+    new_metadata = deepcopy(metadata)
+    for k in dag_params:
+        if k not in metadata:
+            new_metadata[k] = context["params"].get(k)
+    return new_metadata

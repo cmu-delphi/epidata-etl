@@ -13,7 +13,7 @@ from airflow.sdk.bases.sensor import PokeReturnValue
 import dags.common.utils.constants as GLOBAL_CONST
 import dags.delphi_va_respiratory.utils.constants as CONST
 from dags.common.operators.http_to_s3_operator import HttpToS3Operator
-from dags.common.utils.helper_functions import S3FileMetadata, get_s3_latest_file_metadata
+from dags.common.utils.helper_functions import S3FileMetadata, ensure_dag_params, get_s3_latest_file_metadata
 
 
 def make_asset_result(data_type):
@@ -25,6 +25,20 @@ def make_asset_result(data_type):
     return {"s3_filename": s3_filename, "raw_filename": raw_filename}
 
 
+DAG_PARAMS = (
+    GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS
+    | GLOBAL_CONST.DAG_CONTROL_PARAMS
+    | {
+        "manual_dataset_id": Param(
+            "cases",
+            type="string",
+            enum=list(CONST.RAW_FILE_TYPE_MAPPING.keys()),
+            description="Which dataset to download from? Only one will be triggered. For manual runs only.",
+        )
+    }
+)
+
+
 @dag(
     start_date=datetime(2025, 4, 1),
     dag_id=f"{CONST.PIPELINE_ID}_asset_ingestion",
@@ -34,15 +48,7 @@ def make_asset_result(data_type):
         GLOBAL_CONST.TAG_ASSET_GENERATOR,
         GLOBAL_CONST.TAG_UNDER_CONSTRUCTION,
     ],
-    params={
-        "manual_dataset_id": Param(
-            "cases",
-            type="string",
-            enum=list(CONST.RAW_FILE_TYPE_MAPPING.keys()),
-            description="Which dataset to download from? Only one will be triggered. For manual runs only.",
-        )
-    }
-    | GLOBAL_CONST.FORCE_DOWNLOAD_PARAM,
+    params=DAG_PARAMS,
     schedule=CONST.SCHEDULE,
     max_active_runs=1,
 )
@@ -148,8 +154,9 @@ def va_respiratory_asset():
         filename = context["ti"].xcom_pull(task_ids="branch_on_run_type", key="s3_filename") or context["ti"].xcom_pull(
             task_ids="check_if_updated", key="s3_filename"
         )
-        s3file = S3FileMetadata.from_s3_filename(filename)
-        yield Metadata(va_respiratory_asset, s3file.__dict__)
+        file_dict = S3FileMetadata.from_s3_filename(filename).__dict__
+        merged_file = ensure_dag_params(file_dict, DAG_PARAMS, context)
+        yield Metadata(va_respiratory_asset, merged_file)
 
     branch = branch_on_run_type()
     sensor = check_if_updated()

@@ -13,9 +13,12 @@ from dags.common.operators.http_to_s3_operator import HttpToS3Operator
 from dags.common.utils.helper_functions import (
     S3FileMetadata,
     check_if_github_updated,
+    ensure_dag_params,
     get_s3_latest_file_metadata,
     make_asset_result,
 )
+
+DAG_PARAMS = GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS | GLOBAL_CONST.DAG_CONTROL_PARAMS
 
 
 @dag(
@@ -24,7 +27,7 @@ from dags.common.utils.helper_functions import (
     tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, CONST.PIPELINE_ID, GLOBAL_CONST.TAG_ASSET_GENERATOR],
     schedule=CONST.SCHEDULE,
     max_active_runs=1,
-    params=GLOBAL_CONST.FORCE_DOWNLOAD_PARAM,
+    params=DAG_PARAMS,
 )
 def pophive_asset():
     pophive_asset = Asset(CONST.ASSET_NAME)
@@ -81,10 +84,9 @@ def pophive_asset():
         filename = context["ti"].xcom_pull(task_ids="branch_on_run_type", key="filename") or context["ti"].xcom_pull(
             task_ids="check_for_updates", key="filename"
         )
-        extra = S3FileMetadata.from_s3_filename(filename).__dict__ | {
-            "skip_acquisition": context["params"].get("skip_acquisition")
-        }
-        yield Metadata(asset=pophive_asset, extra=extra)
+        file_dict = S3FileMetadata.from_s3_filename(filename).__dict__
+        merged_file = ensure_dag_params(file_dict, DAG_PARAMS, context)
+        yield Metadata(asset=pophive_asset, extra=merged_file)
 
     branch = branch_on_run_type()
     sensor = check_for_updates()

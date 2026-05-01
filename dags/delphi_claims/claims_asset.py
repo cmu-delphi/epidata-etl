@@ -4,11 +4,25 @@ import time
 
 import pendulum
 import structlog
-from airflow.sdk import Asset, Metadata, dag, task
+from airflow.sdk import Asset, Metadata, Param, dag, task
 
 import dags.common.utils.constants as GLOBAL_CONST
 import dags.delphi_claims.utils.constants as CONST
+from dags.common.utils.helper_functions import ensure_dag_params
 from dags.delphi_claims.utils.claims_tasks import get_relevant_file_dicts
+
+DAG_PARAMS = (
+    GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS
+    | GLOBAL_CONST.DAG_CONTROL_PARAMS
+    | {
+        "source_filter": Param(
+            default="both",
+            type="string",
+            enum=["both", "inpatient_adm", "outpatient_ov"],
+            description="Only include files matching this source type. 'both' means include both inpatient and outpatient files.",
+        ),
+    }
+)
 
 
 @dag(
@@ -22,7 +36,7 @@ from dags.delphi_claims.utils.claims_tasks import get_relevant_file_dicts
     # this is 1 because there is a bug when assets are generated at times that are too close together, see
     # https://github.com/apache/airflow/issues/54659
     max_active_runs=1,
-    params=GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS | GLOBAL_CONST.FORCE_DOWNLOAD_PARAM | GLOBAL_CONST.SKIP_ACQ_PARAM,
+    params=DAG_PARAMS,
 )
 def claims_asset():
     claims_asset = Asset(CONST.ASSET_NAME)
@@ -45,14 +59,20 @@ def claims_asset():
         retry_exponential_backoff=False,
     )(dates)
 
-    @task(outlets=[claims_asset], map_index_template="{{ files['source_timestamp_key'] }}")
-    def add_asset_metadata(files: dict, **context):
-        time.sleep(1)
-        extra = files | {"skip_acquisition": context["params"].get("skip_acquisition")}
+    @task(
+        outlets=[claims_asset],
+        map_index_template="{{ file['source_timestamp_key'] }}",
+        max_active_tis_per_dag=1,
+    )
+    def add_asset_metadata(file: dict, **context):
+        time.sleep(5)
+        # report_date is report_ts_nominal and it should match the date in the
+        # filename.
+        file["report_date"] = file["date"]
+        merged_file = ensure_dag_params(file, DAG_PARAMS, context)
+        yield Metadata(asset=claims_asset, extra=merged_file)
 
-        yield Metadata(asset=claims_asset, extra=extra)
-
-    add_asset_metadata.expand(files=files)
+    add_asset_metadata.expand(file=files)
 
 
 claims_asset()

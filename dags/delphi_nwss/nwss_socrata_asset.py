@@ -14,8 +14,22 @@ from dags.common.operators.socrata_s3_operator import SocrataToS3Operator
 from dags.common.utils.helper_functions import (
     S3FileMetadata,
     check_if_socrata_updated,
+    ensure_dag_params,
     get_s3_latest_file_metadata,
     make_asset_result,
+)
+
+DAG_PARAMS = (
+    GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS
+    | GLOBAL_CONST.DAG_CONTROL_PARAMS
+    | {
+        "manual_dataset_id": Param(
+            "flu",
+            type="string",
+            enum=list(CONST.DATASET_MAPPING.keys()),
+            description="Which dataset to download from? Only one will be triggered. For manual runs only.",
+        )
+    }
 )
 
 
@@ -25,15 +39,7 @@ from dags.common.utils.helper_functions import (
     tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, "nwss", "nwss_socrata", GLOBAL_CONST.TAG_ASSET_GENERATOR],
     schedule=CONST.SCHEDULE,
     max_active_runs=1,
-    params={
-        "manual_dataset_id": Param(
-            "flu",
-            type="string",
-            enum=list(CONST.DATASET_MAPPING.keys()),
-            description="Which dataset to download from? Only one will be triggered. For manual runs only.",
-        )
-    }
-    | GLOBAL_CONST.FORCE_DOWNLOAD_PARAM,
+    params=DAG_PARAMS,
 )
 def nwss_socrata_asset():
     nwss_asset = Asset(CONST.ASSET_NAME)
@@ -95,8 +101,9 @@ def nwss_socrata_asset():
         filename = context["ti"].xcom_pull(task_ids="branch_on_run_type", key="filename") or context["ti"].xcom_pull(
             task_ids="check_for_updates", key="filename"
         )
-        s3file = S3FileMetadata.from_s3_filename(filename)
-        yield Metadata(nwss_asset, s3file.__dict__)
+        file_dict = S3FileMetadata.from_s3_filename(filename).__dict__
+        merged_file = ensure_dag_params(file_dict, DAG_PARAMS, context)
+        yield Metadata(nwss_asset, merged_file)
 
     branch = branch_on_run_type()
     sensor = check_for_updates()

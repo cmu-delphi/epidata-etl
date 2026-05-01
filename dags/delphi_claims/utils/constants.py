@@ -81,6 +81,24 @@ INPATIENT_DATA_SIGNALS = {
     "covid_like": "hospital_admissions_claims_covid",
 }
 
+LONG_TABLE_COLUMN_TYPES = {
+    "signal": "VARCHAR(255)",
+    "geo_type": "VARCHAR(255)",
+    "geo_value": "VARCHAR(255)",
+    "fill_method": "VARCHAR(255)",
+    "time_value": "DATE",
+    "value": "DOUBLE PRECISION",
+}
+LONG_TABLE_PRIMARY_KEYS = ["signal", "geo_type", "geo_value", "fill_method", "time_value"]
+VERSIONING_SCHEMA = {
+    "column_types": LONG_TABLE_COLUMN_TYPES,
+    "primary_keys": LONG_TABLE_PRIMARY_KEYS,
+    "value_columns": ["value"],
+    "metadata_keys": ["signal", "fill_method", "geo_type", "geo_value"],
+    # Partition is disabled for now.
+    "partition_values": None,
+}
+
 # key columns
 KEY_COLUMNS = {
     "servicedate": "time_value",
@@ -89,3 +107,11 @@ KEY_COLUMNS = {
 }
 # renames of key columns effectively
 EXTRA_COLUMNS = {"pathrrname": "hrr_name"}
+
+# Ignore these files during backfill. These can either be temporary or permanent
+# workarounds. Try to annotate a quick reason why files are ignored.
+IGNORED_FILES = {
+    # CSV parser breaks on these two.
+    "EDI_AGG_OUTPATIENT_20210915_1450CDT.csv.gz",
+    "EDI_AGG_OUTPATIENT_20210916_0251CDT.csv.gz",
+}

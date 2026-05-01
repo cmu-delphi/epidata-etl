@@ -64,7 +64,7 @@ def pipeline():
     @task(inlets=[asset])
     def get_overwrite_flag(triggering_asset_events):
         return get_asset_metadata_value(
-            triggering_asset_events, asset, "backfill", default=False
+            triggering_asset_events, asset, "is_backfill", default=False
         ) or CONST.RUNTIME_ENVIRONMENT in ["local", "development"]
 
     @task

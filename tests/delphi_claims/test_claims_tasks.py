@@ -157,8 +157,8 @@ def test_get_relevant_file_dicts_source_filter(mocker):
         {},
     )
 
-    file_obj_in = object()
-    file_obj_out = object()
+    file_obj_in = MagicMock(filename="in.csv.gz")
+    file_obj_out = MagicMock(filename="out.csv.gz")
 
     def fake_parse(file_obj):
         if file_obj is file_obj_in:

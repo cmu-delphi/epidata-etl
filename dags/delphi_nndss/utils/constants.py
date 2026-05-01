@@ -26,6 +26,22 @@ LONG_TABLE_NAME = "long"
 CROSSWALK_VERSION = 20251017
 
 LONG_TABLE_PRIMARY_KEYS = ["signal", "geo_type", "geo_value", "fill_method", "time_value"]
+LONG_TABLE_COLUMN_TYPES = {
+    "signal": "TEXT",
+    "geo_type": "TEXT",
+    "geo_value": "TEXT",
+    "fill_method": "TEXT",
+    "time_value": "INTEGER",
+    "value": "DOUBLE PRECISION",
+}
+VERSIONING_SCHEMA = {
+    "column_types": LONG_TABLE_COLUMN_TYPES,
+    "primary_keys": LONG_TABLE_PRIMARY_KEYS,
+    "value_columns": ["value"],
+    "metadata_keys": ["signal", "fill_method", "geo_type", "geo_value"],
+    # Partition is disabled for now.
+    "partition_values": None,
+}
 
 # Geo resolutions to process
 # TODO: Implement aggregating to nation later.
@@ -54,3 +70,7 @@ EXCLUDED_LOCATIONS = [
     "u.s. virgin islands",
     "northern mariana islands",
 ]
+
+# Ignore these files during backfill. These can either be temporary or permanent
+# workarounds. Try to annotate a quick reason why files are ignored.
+IGNORED_FILES = set()

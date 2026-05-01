@@ -9,7 +9,26 @@ from airflow.sdk import Asset, Metadata, Param, dag, task
 
 import dags.common.utils.constants as GLOBAL_CONST
 import dags.delphi_pophive.utils.constants as CONST
-from dags.common.utils.helper_functions import get_s3_all_files_metadata
+from dags.common.utils.helper_functions import (
+    apply_backfill_order_flags,
+    ensure_dag_params,
+    get_s3_all_files_metadata,
+)
+
+DAG_PARAMS = (
+    GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS
+    | GLOBAL_CONST.DAG_CONTROL_PARAMS
+    | GLOBAL_CONST.BACKFILL_DAG_RUN_PARAMS
+    | {
+        "start_date": Param(type="string", format="date"),
+        "end_date": Param(type="string", format="date"),
+        "delay_assets": Param(
+            10 * 60,
+            type="integer",
+            description="Seconds to sleep between asset events to avoid downstream DAG overwhelm. Default tuned to average ~10 min per legacy Acquisition run.",
+        ),
+    }
+)
 
 
 @dag(
@@ -23,25 +42,7 @@ from dags.common.utils.helper_functions import get_s3_all_files_metadata
         GLOBAL_CONST.TAG_BACKFILL,
         GLOBAL_CONST.TAG_ASSET_GENERATOR,
     ],
-    params={
-        "start_date": Param(type="string", format="date"),
-        "end_date": Param(type="string", format="date"),
-        "load_all_files": Param(
-            False,
-            type="boolean",
-            description="True if we should add every file associated with each logical date. If False then only load the latest file.",
-        ),
-        "patching": Param(
-            False,
-            type="boolean",
-            description="Whether this backfill is for patching or not. Currently just a metadata flag with no other consequences.",
-        ),
-        "delay_assets": Param(
-            60 * 60,
-            type="integer",
-            description="Seconds to sleep between asset events to avoid downstream DAG overwhelm. Default tuned to average ~1 hour per legacy Acquisition run.",
-        ),
-    },
+    params=DAG_PARAMS,
 )
 def pophive_backfill_dag():
     @task
@@ -56,6 +57,9 @@ def pophive_backfill_dag():
         # Get all files metadata from S3 for this pipeline
         s3_files = get_s3_all_files_metadata(GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID)
 
+        # Filter out problematic files before any further processing
+        s3_files = [f for f in s3_files if f.filename not in CONST.IGNORED_FILES]
+
         # Filter down to just the files within the date range
         s3_files = [
             s3_file
@@ -63,23 +67,25 @@ def pophive_backfill_dag():
             if start_date <= pendulum.from_format(s3_file.source_date, "YYYYMMDD", tz="UTC") <= end_date
         ]
 
-        # If all files are requested, just return
+        # If all files are requested, skip deduplication
         if context["params"]["load_all_files"]:
-            return [s3_file.__dict__ for s3_file in s3_files]
-
-        # Else, group by source date and pick out the latest file for each date
-        latest_file_by_date = {}
-        for s3_file in s3_files:
-            source_date = s3_file.source_date
-            if source_date not in latest_file_by_date:
-                latest_file_by_date[source_date] = s3_file
-            else:
-                existing_file = latest_file_by_date[source_date]
-                if s3_file.delphi_ts > existing_file.delphi_ts:
+            result = [s3_file.__dict__ for s3_file in s3_files]
+        else:
+            # Else, group by source date and pick out the latest file for each date
+            latest_file_by_date = {}
+            for s3_file in s3_files:
+                source_date = s3_file.source_date
+                if source_date not in latest_file_by_date:
                     latest_file_by_date[source_date] = s3_file
+                else:
+                    existing_file = latest_file_by_date[source_date]
+                    if s3_file.delphi_ts > existing_file.delphi_ts:
+                        latest_file_by_date[source_date] = s3_file
+            result = [s3_file.__dict__ for s3_file in latest_file_by_date.values()]
 
-        # Convert back to a list of dicts, so they can be serialized by Airflow
-        return [s3_file.__dict__ for s3_file in latest_file_by_date.values()]
+        result.sort(key=lambda f: f["source_date"])
+        apply_backfill_order_flags(result, context)
+        return result
 
     @task(
         outlets=[Asset(CONST.ASSET_NAME)],
@@ -87,8 +93,8 @@ def pophive_backfill_dag():
         max_active_tis_per_dag=1,
     )
     def create_asset_events(file_dict, **context):
-        file_dict["backfill"] = True
-        file_dict["skip_acquisition"] = context["params"].get("skip_acquisition")
+        file_dict["is_backfill"] = True
+        merged_file = ensure_dag_params(file_dict, DAG_PARAMS, context)
         # The first asset doesn't need to sleep.
         if context["ti"].map_index != 0:
             # Throttle to avoid overwhelming legacy Acquisition.
@@ -96,7 +102,7 @@ def pophive_backfill_dag():
             # so this helps avoid that:
             # https://github.com/apache/airflow/issues/56750
             time.sleep(context["params"].get("delay_assets", 1))
-        yield Metadata(Asset(CONST.ASSET_NAME), file_dict)
+        yield Metadata(Asset(CONST.ASSET_NAME), merged_file)
 
     # Due to luck, the Assets will be generated in the order of the input list,
     # but Airflow doesn't guarantee this. It might change in the future. I don't

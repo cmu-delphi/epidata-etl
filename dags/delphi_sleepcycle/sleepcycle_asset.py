@@ -11,7 +11,14 @@ from airflow.sdk import Asset, Label, Metadata, PokeReturnValue, dag, task
 import dags.common.utils.constants as GLOBAL_CONST
 import dags.delphi_sleepcycle.utils.constants as CONST
 from dags.common.operators.bigquery_to_s3_operator import BigQueryToS3Operator
-from dags.common.utils.helper_functions import S3FileMetadata, get_s3_latest_file_metadata, make_asset_result
+from dags.common.utils.helper_functions import (
+    S3FileMetadata,
+    ensure_dag_params,
+    get_s3_latest_file_metadata,
+    make_asset_result,
+)
+
+DAG_PARAMS = GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS | GLOBAL_CONST.DAG_CONTROL_PARAMS
 
 
 @dag(
@@ -20,7 +27,7 @@ from dags.common.utils.helper_functions import S3FileMetadata, get_s3_latest_fil
     tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, CONST.PIPELINE_ID, GLOBAL_CONST.TAG_ASSET_GENERATOR],
     schedule=CONST.SCHEDULE,
     max_active_runs=1,
-    params=GLOBAL_CONST.FORCE_DOWNLOAD_PARAM,
+    params=DAG_PARAMS,
     template_searchpath=[
         f"{GLOBAL_CONST.BASE_SQL_PATH}/sleepcycle",
         f"{GLOBAL_CONST.BASE_SQL_PATH}/common",
@@ -108,8 +115,9 @@ def sleep_cycle_asset():
         filename = context["ti"].xcom_pull(task_ids="branch_on_run_type", key="filename") or context["ti"].xcom_pull(
             task_ids="check_for_updates", key="filename"
         )
-        s3file = S3FileMetadata.from_s3_filename(filename)
-        yield Metadata(sleep_cycle_asset, s3file.__dict__)
+        file_dict = S3FileMetadata.from_s3_filename(filename).__dict__
+        merged_file = ensure_dag_params(file_dict, DAG_PARAMS, context)
+        yield Metadata(sleep_cycle_asset, merged_file)
 
     run_type = branch_on_run_type()
     is_source_updated = check_if_updated()

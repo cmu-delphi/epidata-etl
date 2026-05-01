@@ -14,9 +14,12 @@ from dags.common.operators.socrata_s3_operator import SocrataToS3Operator
 from dags.common.utils.helper_functions import (
     S3FileMetadata,
     check_if_socrata_updated,
+    ensure_dag_params,
     get_s3_latest_file_metadata,
     make_asset_result,
 )
+
+DAG_PARAMS = GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS | GLOBAL_CONST.DAG_CONTROL_PARAMS
 
 
 @dag(
@@ -25,7 +28,7 @@ from dags.common.utils.helper_functions import (
     tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, CONST.PIPELINE_ID, "nssp_socrata", GLOBAL_CONST.TAG_ASSET_GENERATOR],
     schedule=CONST.SCHEDULE,
     max_active_runs=1,
-    params=GLOBAL_CONST.FORCE_DOWNLOAD_PARAM | GLOBAL_CONST.SKIP_ACQ_PARAM,
+    params=DAG_PARAMS,
 )
 def nssp_socrata_asset():
     nssp_asset = Asset(CONST.ASSET_NAME)
@@ -85,10 +88,9 @@ def nssp_socrata_asset():
         filename = context["ti"].xcom_pull(task_ids="branch_on_run_type", key="filename") or context["ti"].xcom_pull(
             task_ids="check_for_updates", key="filename"
         )
-        extra = S3FileMetadata.from_s3_filename(filename).__dict__ | {
-            "skip_acquisition": context["params"].get("skip_acquisition")
-        }
-        yield Metadata(asset=nssp_asset, extra=extra)
+        file_dict = S3FileMetadata.from_s3_filename(filename).__dict__
+        merged_file = ensure_dag_params(file_dict, DAG_PARAMS, context)
+        yield Metadata(asset=nssp_asset, extra=merged_file)
 
     branch = branch_on_run_type()
     sensor = check_for_updates()

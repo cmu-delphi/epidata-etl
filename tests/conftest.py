@@ -1,5 +1,6 @@
 import importlib
 import io
+import os
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -61,9 +62,10 @@ def mock_airflow_connections():
                 conn_id="postgres_default",
                 conn_type="postgres",
                 host="localhost",
-                port=5432,
+                port=int(os.getenv("POSTGRES_PORT", 5432)),
                 login="postgres",
                 password="postgres",
+                schema="postgres",
                 extra=json.dumps({"connect_timeout": 5}),
             )
         elif conn_id == "aws_default":
@@ -172,14 +174,16 @@ def dagbag():
 @pytest.fixture
 def mock_context():
     """Mock Airflow context if needed"""
+    mock_ti = MagicMock()
+    mock_ti.task.render_template.side_effect = lambda value, ctx: value
     return {
         "dag": MagicMock(),
         "task": MagicMock(),
+        "ti": mock_ti,
         "ts": CONSTS.DEFAULT_TS,
         "execution_date": CONSTS.DEFAULT_TS,
         "ds_nodash": CONSTS.DEFAULT_DS_NODASH,
         "ts_nodash": CONSTS.DEFAULT_TS_NODASH,
-        # add any other context vars you might need
     }
 
 

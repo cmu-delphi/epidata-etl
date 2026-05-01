@@ -129,6 +129,23 @@ AUX_DATA_VALUE_COLUMNS_TYPED = {
 AUX_DATA_COLUMNS = AUX_DATA_PK_TYPED | AUX_DATA_VALUE_COLUMNS_TYPED
 AUX_DATA_VALUE_COLUMNS = list(AUX_DATA_VALUE_COLUMNS_TYPED.keys())
 
+SIGNAL_VERSIONING_SCHEMA = {
+    "column_types": SIGNAL_LONG_TABLE_COLUMNS,
+    "primary_keys": LONG_TABLE_PK,
+    "value_columns": SIGNAL_VALUE_COLUMNS,
+    "metadata_keys": ["signal", "fill_method", "geo_type", "geo_value"],
+    # Partition is disabled for now.
+    "partition_values": None,
+}
+AUX_DATA_VERSIONING_SCHEMA = {
+    "column_types": AUX_DATA_COLUMNS,
+    "primary_keys": AUX_DATA_PK,
+    "value_columns": AUX_DATA_VALUE_COLUMNS,
+    "metadata_keys": None,
+    # Partition is disabled for now.
+    "partition_values": None,
+}
+
 SOCRATA_PREFIX = "socrata"
 
 DATE_COLUMN_NAME = "sample_collect_date"
@@ -140,3 +157,7 @@ GEOS = {
     # "county": "county_fips",  # TODO add after we figure out how to deal with the geo aggregations
 }
 DATA_SOURCES = {"cdc_verily": "cdc", "state_territory": "state_terr", "wws": "wws", "cdc_biobot": "cdc"}
+
+# Ignore these files during backfill. These can either be temporary or permanent
+# workarounds. Try to annotate a quick reason why files are ignored.
+IGNORED_FILES = set()

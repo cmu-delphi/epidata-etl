@@ -9,7 +9,31 @@ from airflow.sdk import Asset, Metadata, Param, dag, task
 
 import dags.common.utils.constants as GLOBAL_CONST
 import dags.delphi_claims.utils.constants as CONST
+from dags.common.utils.helper_functions import ensure_dag_params
 from dags.delphi_claims.utils.claims_tasks import get_relevant_file_dicts
+
+DAG_PARAMS = (
+    GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS
+    | GLOBAL_CONST.DAG_CONTROL_PARAMS
+    | GLOBAL_CONST.BACKFILL_DAG_RUN_PARAMS
+    | {
+        "start_date": Param(
+            type="string", format="date", description="inclusive (any data released on this day is included)."
+        ),
+        "end_date": Param(type="string", format="date", description="exclusive (data strictly before this date)."),
+        "source_filter": Param(
+            default="both",
+            type="string",
+            enum=["both", "inpatient_adm", "outpatient_ov"],
+            description="Only include files matching this source type. 'both' means include both inpatient and outpatient files.",
+        ),
+        "delay_assets": Param(
+            60 * 60,
+            type="integer",
+            description="Seconds to sleep between asset events to avoid downstream DAG overwhelm. Default tuned to average ~1 hr per legacy Acquisition run.",
+        ),
+    }
+)
 
 
 @dag(
@@ -24,31 +48,7 @@ from dags.delphi_claims.utils.claims_tasks import get_relevant_file_dicts
         GLOBAL_CONST.TAG_ASSET_GENERATOR,
     ],
     max_active_runs=1,
-    params=GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS
-    | GLOBAL_CONST.SKIP_ACQ_PARAM
-    | {
-        "start_date": Param(
-            type="string", format="date", description="inclusive (any data released on this day is included)."
-        ),
-        "end_date": Param(type="string", format="date", description="exclusive (data strictly before this date)."),
-        "load_all_files": Param(
-            True,
-            type="boolean",
-            description="True if we should add every file associated with each logical date. If False then only load the latest file.",
-        ),
-        "source_filter": Param(
-            default="both",
-            type="string",
-            enum=["both", "inpatient_adm", "outpatient_ov"],
-            description="Only include files matching this source type. 'both' means include both inpatient and outpatient files.",
-        ),
-        "patching": Param(True, type="boolean"),
-        "delay_assets": Param(
-            60 * 60,
-            type="integer",
-            description="Seconds to sleep between asset events to avoid downstream DAG overwhelm. Default tuned to average ~1 hr per legacy Acquisition run.",
-        ),
-    },
+    params=DAG_PARAMS,
 )
 def backfill_dag():
     claims_asset = Asset(CONST.ASSET_NAME)
@@ -68,9 +68,11 @@ def backfill_dag():
         max_active_tis_per_dag=1,
     )
     def create_asset_events(file_dict, **context):
-        file_dict["backfill"] = True
-        file_dict["skip_acquisition"] = context["params"].get("skip_acquisition")
-        file_dict["report_date"] = context["ds_nodash"]
+        file_dict["is_backfill"] = True
+        # report_date is report_ts_nominal and it should match the date in the
+        # filename.
+        file_dict["report_date"] = file_dict["date"]
+        merged_file = ensure_dag_params(file_dict, DAG_PARAMS, context)
         # The first asset doesn't need to sleep.
         if context["ti"].map_index != 0:
             # Throttle to avoid overwhelming legacy Acquisition.
@@ -79,7 +81,7 @@ def backfill_dag():
             # https://github.com/apache/airflow/issues/56750
             time.sleep(context["params"].get("delay_assets", 1))
 
-        yield Metadata(asset=claims_asset, extra=file_dict)
+        yield Metadata(asset=claims_asset, extra=merged_file)
 
     dates = data_date_range()
     file_dicts = get_relevant_file_dicts(dates)

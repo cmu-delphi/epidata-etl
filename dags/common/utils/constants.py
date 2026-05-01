@@ -16,6 +16,19 @@ TAG_DEPRECATED = "deprecated"
 TAG_UTILS = "utils"
 TAG_SOCRATA = "socrata"
 
+BACKFILL_DAG_RUN_PARAMS = {
+    "load_all_files": Param(
+        False,
+        type="boolean",
+        description="[Note: this is inconsistently implemented. https://github.com/cmu-delphi/epidata-etl/issues/672] True if we should add every file associated with each logical date. If False then only load the latest file.",
+    ),
+    "patching": Param(
+        False,
+        type="boolean",
+        description="Whether this backfill is for patching or not. Currently just a metadata flag with no other consequences.",
+    ),
+}
+
 # Metadata parameters for a given DAG run.
 VERSIONING_DAG_RUN_PARAMS = {
     "userid": Param(
@@ -33,22 +46,32 @@ VERSIONING_DAG_RUN_PARAMS = {
         type="boolean",
         description="Useful for debugging insertion operations. For each operation that happens on the table, this adds a brief comment on what operations have occured.",
     ),
+    "backfill_make_metadata_tables": Param(
+        default=False,
+        type="boolean",
+        description="If true, recomputes the metadata tables at the end of the backfill run.",
+    ),
 }
 
-FORCE_DOWNLOAD_PARAM = {
+# Resolved at runtime by resolve_config_bundle (asset metadata → context params → default).
+# Defaults sourced from the Airflow Param declarations above so they stay in sync.
+# is_backfill is set in asset event extra by backfill DAGs; not exposed as an Airflow Param,
+# but we still need it in the bundle for downstream logic.
+VERSIONING_CONFIG = {name: p.value for name, p in VERSIONING_DAG_RUN_PARAMS.items()} | {"is_backfill": False}
+
+# Operational control params surfaced on asset DAGs. DAGs that need them
+# typically merge the whole bundle in via `params=... | DAG_CONTROL_PARAMS`.
+DAG_CONTROL_PARAMS = {
     "force_download_new": Param(
         default=False,
         type="boolean",
         description="If true, forces re-download of source data, even if that data is already in the S3 bucket. Useful for manual dev runs.",
     ),
-}
-
-SKIP_ACQ_PARAM = {
     "skip_acquisition": Param(
         default=False,
         type="boolean",
         description="If true, skips acquisition operations.",
-    )
+    ),
 }
 
 # Timestamp used in file path generation. Note that these contain no tz information, but our

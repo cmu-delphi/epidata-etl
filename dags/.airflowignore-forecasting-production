@@ -8,7 +8,6 @@
 # !dag_to_deploy1/* # whitelist
 # !dag_to_deploy2/* # whitelist
 
-delphi_google_symptoms/*
 delphi_population/*
 delphi_quartz_covid/*
 delphi_quartz_flu/*

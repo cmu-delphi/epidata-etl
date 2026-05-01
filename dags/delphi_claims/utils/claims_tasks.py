@@ -28,7 +28,7 @@ schedule = CronDataIntervalTimetable("0 0 * * *", timezone="UTC")
     trigger_rule="none_failed_min_one_success",
     map_index_template="{{ source_timestamp_key }}",
 )
-def create_normalized(geo_level_col, geo_prefix, source_timestamp_key, ingestion_date, **context):
+def create_normalized(geo_level_col, geo_prefix, source_timestamp_key, report_date, **context):
     """Create a normalized table for the from the raw one. Note that this WILL always destroy the later table."""
     geo_source_timestamp_key = geo_prefix + "_" + source_timestamp_key
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
@@ -39,7 +39,7 @@ def create_normalized(geo_level_col, geo_prefix, source_timestamp_key, ingestion
             "from_table_name": "raw_" + source_timestamp_key,
             "to_table_name": geo_source_timestamp_key,
             "data_columns": CONST.DATA_COLUMNS,
-            "current_date": ingestion_date.format("YYYY-MM-DD"),
+            "current_date": report_date.format("YYYY-MM-DD"),
             "geo_level_col": geo_level_col,
             "data_start_date": CONST.DATA_START_DATE,
         },
@@ -127,7 +127,7 @@ def _scan_ftp_files(
 ) -> list[dict]:
     """Connect to FTP, scan for files in the date range, and return sorted file dicts.
 
-    Chunked files sharing a source_timestamp_key are merged. Corrupted files are skipped.
+    Chunked files sharing a source_timestamp_key are merged. Skips ignored files.
     """
     ssh_hook = SSHHook(ssh_conn_id=CONST.FTP_CONN_ID)
     paramiko_client = ssh_hook.get_conn()
@@ -140,6 +140,9 @@ def _scan_ftp_files(
     for file_obj in sftp_client.listdir_attr():
         metadata = parse_claims_ftp_filename(file_obj)
         if metadata is None or not (start_date <= metadata.date < end_date):
+            continue
+        if file_obj.filename in CONST.IGNORED_FILES:
+            print(f"skipping ignored file: {file_obj.filename}")
             continue
         print(metadata)
         if metadata.source_timestamp_key in by_source_timestamp_key:
@@ -165,7 +168,7 @@ def get_relevant_file_dicts(date_range: tuple[pendulum.DateTime, pendulum.DateTi
     """Discover FTP source files for this backfill run.
 
     Returns fully-annotated file dicts. All position-dependent flags
-    (time_window_days, make_metadata_tables, rebuild_constraints) are set here.
+    (time_window_days, backfill_make_metadata_tables, rebuild_constraints) are set here.
     create_asset_events only adds is_backfill and DAG-level params.
     """
     start_date, end_date = date_range

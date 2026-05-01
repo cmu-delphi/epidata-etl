@@ -6,12 +6,10 @@ import sys
 import time
 from pathlib import Path
 
-import dags.common.utils.constants as CONST
 import pendulum
 import structlog
-from airflow.sdk import Asset, task, task_group
+from airflow.sdk import task, task_group
 from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
-from dags.common.utils.helper_functions import get_asset_metadata_value
 
 logger = structlog.get_logger("versioning_task_group")
 
@@ -22,75 +20,51 @@ _SQL_DIR = Path("include/sql/common/versioning")
 def make_versioning_tasks(
     PG_CONN_ID: str,
     DAG_ID: str,
-    column_types: dict[str, str],
-    primary_keys: list[str],
+    schema: dict,
     source_table_name: str,
     report_ts_nominal: str,
     raw_file_name: str,
-    value_columns: list[str],
+    versioning_config: dict,
     version_table_name: str = "main",
-    metadata_keys: list[str] | None = ["signal", "fill_method", "geo_type", "geo_value"],
     # Dmitry: ~1e-08 for double precision on my machine. https://docs.python.org/3/library/sys.html#sys.float_info
     value_tolerance: float = math.sqrt(sys.float_info.epsilon),
     pipeline_run_schema: str = "versioning",
-    triggering_asset: Asset | None = None,
 ):  # pragma: no cover
     """Create versioning tasks for a pipeline.
-
-    If the data is coming from an asset, the parameters `userid`,
-    `version_history_comment` and `add_versioning_debug_comments` need to be
-    handed through that. Otherwise they are DAG parameters.
 
     Parameters:
     - PG_CONN_ID: the Airflow connection ID for the Postgres database
     - DAG_ID: the DAG ID, used as the schema name for versioned tables
               (tables land in {DAG_ID}_versioned)
-    - column_types: a dictionary of (name, type) pairs for all columns in the
-                    source table (both key and value columns)
-    - primary_keys: a list of the key columns (non-value columns, e.g. geo_value, time_value)
+    - schema: dict describing the source table layout. Keys:
+        - column_types: {col: type} for all columns (key + value)
+        - primary_keys: list of key columns (e.g. geo_value, time_value)
+        - value_columns: list of value columns; any diff → row-change
+        - metadata_keys: columns for metadata materialized views; None to skip
     - source_table_name: the name of the final staging table before versioning
     - report_ts_nominal: the nominal timestamp for the report
     - raw_file_name: the name of the raw data file (e.g. s3 key), used for auditing
-    - value_columns: the value columns in the table; if any differ from the
-                     previous version, the entire row is considered changed
+    - versioning_config: resolved control-param dict (see GLOBAL_CONST.VERSIONING_CONFIG)
+      built by `resolve_config_bundle` in `resolve_pipeline_config`.
     - version_table_name: suffix for the versioned table name and stored procedure,
                   allowing multiple versioned tables per DAG (default: "main")
-    - metadata_keys: columns to include in the metadata materialized views;
-                     pass None to skip metadata table creation entirely
     - value_tolerance: absolute tolerance for floating point comparisons against
                        the previous version (default: sqrt(machine epsilon))
     - pipeline_run_schema: schema for the shared pipeline_runs metadata table;
                            override in tests to avoid conflicting with local dev
-    - triggering_asset: if set, runtime params (userid, comment, debug flag) are
-                        read from this asset's metadata instead of DAG params
     """
 
+    column_types = schema["column_types"]
+    primary_keys = schema["primary_keys"]
+    value_columns = schema["value_columns"]
+    metadata_keys = schema.get("metadata_keys")
     all_columns = list(column_types.keys())
-
-    @task(inlets=[triggering_asset])
-    def get_version_runtime_params(triggering_asset, **context):
-        rel_params = {}
-        logger.info("Getting version runtime params", triggering_asset=triggering_asset)
-        for param_name in CONST.VERSIONING_DAG_RUN_PARAMS.keys():
-            if triggering_asset is not None:
-                rel_params[param_name] = get_asset_metadata_value(
-                    context["triggering_asset_events"],
-                    triggering_asset,
-                    param_name,
-                )
-            else:
-                # if we're not pulling from an asset, we're pulling from the
-                # global params
-                rel_params[param_name] = context["params"][param_name]
-        return rel_params
-
-    version_runtime_params = get_version_runtime_params(triggering_asset)
 
     @task(max_active_tis_per_dag=1)
     def set_versioning_setup(version_table_name, **context):
         pg_hook = PostgresHookDelphi(postgres_conn_id=PG_CONN_ID)
         pg_hook.run_template(
-            sql=Path("include/sql/common/versioning/initialize.sql"),
+            sql=_SQL_DIR / "initialize.sql",
             params={
                 "pipeline_run_schema": pipeline_run_schema,
                 "dag_schema": DAG_ID,
@@ -109,14 +83,12 @@ def make_versioning_tasks(
         pg_hook = PostgresHookDelphi(postgres_conn_id=PG_CONN_ID)
         # check to see if the triggers are already defined, because CREATE IF NOT EXISTS isn't valid PostgreSQL
         trigger_exists = pg_hook.get_records(
-            f"""
-            SELECT 1 FROM pg_trigger WHERE tgname = 'after_insert_{DAG_ID}_{version_table_name}';
-        """
+            f"SELECT 1 FROM pg_trigger WHERE tgname = 'after_insert_{DAG_ID}_{version_table_name}';"
         )
         logger.info("trigger_exists", trigger_exists=trigger_exists)
         if len(trigger_exists) == 0:
             pg_hook.run_template(
-                sql=Path("include/sql/common/versioning/triggers.sql"),
+                sql=_SQL_DIR / "triggers.sql",
                 params={
                     "pipeline_run_schema": pipeline_run_schema,
                     "dag_schema": DAG_ID,
@@ -126,9 +98,6 @@ def make_versioning_tasks(
                 },
                 context=context,
             )
-        else:
-            # ideally this would be an AirflowSkipException, but then `load_into_versioned_table` would also skip, or run regardless of the branch if we change the trigger rule.
-            pass
 
     versioning_triggers = set_versioning_triggers(version_table_name)
 
@@ -138,7 +107,7 @@ def make_versioning_tasks(
         report_ts_nominal: str,
         raw_file_name: str,
         version_table_name: str,
-        version_runtime_params: dict,
+        versioning_config: dict,
         **context,
     ):
         pg_hook = PostgresHookDelphi(postgres_conn_id=PG_CONN_ID)
@@ -151,20 +120,18 @@ def make_versioning_tasks(
         params = {
             "pipeline_run_schema": pipeline_run_schema,
             "dag_schema": DAG_ID,
+            "dag_run_id": context["run_id"],
+            "raw_file_name": raw_file_name,
             "source_table_name": source_table_name,
+            "version_table_name": version_table_name,
+            "report_ts_nominal": report_ts_nominal,
+            "report_ts_actual": report_ts_actual,
             "primary_keys": primary_keys,
             "all_columns": all_columns,
             "column_types": column_types,
             "value_columns": value_columns,
             "value_tolerance": value_tolerance,
-            "report_ts_nominal": report_ts_nominal,
-            "report_ts_actual": report_ts_actual,
-            "raw_file_name": raw_file_name,
-            "version_table_name": version_table_name,
-            "dag_run_id": context["run_id"],
-            "userid": version_runtime_params["userid"],
-            "version_history_comment": version_runtime_params["version_history_comment"],
-            "add_versioning_debug_comments": version_runtime_params["add_versioning_debug_comments"],
+            **versioning_config,
         }
 
         versioned_table_insert_sql(pg_hook, params, context)
@@ -174,20 +141,16 @@ def make_versioning_tasks(
         report_ts_nominal,
         raw_file_name,
         version_table_name,
-        version_runtime_params,
+        versioning_config,
     )
 
     @task(max_active_tis_per_dag=1)
-    def make_metadata_tables_task(
-        version_table_name: str,
-        **context,
-    ):
+    def make_metadata_tables_task(version_table_name: str, **context):
         if metadata_keys is None:
             return
-
         pg_hook = PostgresHookDelphi(postgres_conn_id=PG_CONN_ID)
         pg_hook.run_template(
-            sql=Path("include/sql/common/versioning/metadata.sql"),
+            sql=_SQL_DIR / "metadata.sql",
             params={
                 "pipeline_run_schema": pipeline_run_schema,
                 "dag_schema": DAG_ID,
@@ -200,15 +163,9 @@ def make_versioning_tasks(
 
     make_metadata_tables = make_metadata_tables_task(version_table_name)
 
-    (
-        version_runtime_params
-        >> versioning_setup
-        >> versioning_triggers
-        >> load_into_versioned_table
-        >> make_metadata_tables
-    )
+    (versioning_setup >> versioning_triggers >> load_into_versioned_table >> make_metadata_tables)
     return {
-        "before": version_runtime_params,
+        "before": versioning_setup,
         "after": load_into_versioned_table,
     }
 
