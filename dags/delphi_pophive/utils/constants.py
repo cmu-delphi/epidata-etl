@@ -42,7 +42,7 @@ LONG_TABLE_PREFIX = "pophive_long"
 SOURCE_TABLE_PREFIX = "pull_data"
 CROSSWALK_VERSION = 20251017
 
-DATE_COLUMN_NAME = "time"
+DATE_COLUMN_NAME = "time_value"
 
 AGE_GROUPS_MAP = {
     "<1 Years": "0-1",
@@ -56,23 +56,35 @@ AGE_GROUPS_MAP = {
 
 NORMALIZED_KEY_COLUMNS = [
     DATE_COLUMN_NAME,
-    "age",
+    "age_group",
     "geography",
 ]
 
 SIGNAL_COLUMNS = {
-    "epic_n_all_encounters_weekly": "int",
-    "epic_n_covid": "int",
-    "epic_n_flu": "int",
-    "epic_n_rsv": "int",
-    "epic_pct_rsv": "float",
-    "epic_pct_flu": "float",
-    "epic_pct_covid": "float",
+    "all_n_encounters_ed": "int",
+    "covid_n_ed": "int",
+    "flu_n_ed": "int",
+    "rsv_n_ed": "int",
+    "rsv_pct_ed": "float",
+    "flu_pct_ed": "float",
+    "covid_pct_ed": "float",
+}
+
+COLUMN_RENAME_MAPPING = {
+    "time": "time_value",
+    "age": "age_group",
+    "epic_n_all_encounters_weekly": "all_n_encounters_ed",
+    "epic_n_covid": "covid_n_ed",
+    "epic_n_flu": "flu_n_ed",
+    "epic_n_rsv": "rsv_n_ed",
+    "epic_pct_rsv": "rsv_pct_ed",
+    "epic_pct_flu": "flu_pct_ed",
+    "epic_pct_covid": "covid_pct_ed",
 }
 
 # Suppressed flags can be derived from the counts, so they are not included here.
 COMMON_SOURCE_COLUMNS = {
     "geography": "text",
     "age": "text",
-    DATE_COLUMN_NAME: "date",
+    "time": "date",
 }
