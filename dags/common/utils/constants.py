@@ -16,6 +16,7 @@ TAG_DEPRECATED = "deprecated"
 TAG_UTILS = "utils"
 TAG_SOCRATA = "socrata"
 
+# Params specific to backfill asset DAGs (not pipeline DAGs).
 BACKFILL_DAG_RUN_PARAMS = {
     "load_all_files": Param(
         False,
@@ -26,6 +27,22 @@ BACKFILL_DAG_RUN_PARAMS = {
         False,
         type="boolean",
         description="Whether this backfill is for patching or not. Currently just a metadata flag with no other consequences.",
+    ),
+    "queue_throttle_assets": Param(
+        True,
+        type="boolean",
+        description=(
+            "If True, use run_queue polling to throttle asset events: the next event is emitted once "
+            "the current pipeline's versioning step completes. "
+            "If False, fall back to a fixed delay_assets sleep between events. "
+            "Set to False when the downstream pipeline involves legacy Acquisition, which runs outside "
+            "Airflow and adds significant wall-clock time that the queue cannot observe."
+        ),
+    ),
+    "max_concurrent_pipeline_runs": Param(
+        10,
+        type="integer",
+        description="Max downstream pipeline runs allowed in-flight before the next asset event is emitted. Only used when queue_throttle_assets is True.",
     ),
 }
 

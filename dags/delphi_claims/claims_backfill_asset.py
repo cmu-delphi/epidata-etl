@@ -1,7 +1,6 @@
 "Each run represents a backfill of the claims files in the *FTP* folder."
 
 import logging
-import time
 from datetime import datetime
 
 import pendulum
@@ -9,7 +8,7 @@ from airflow.sdk import Asset, Metadata, Param, dag, task
 
 import dags.common.utils.constants as GLOBAL_CONST
 import dags.delphi_claims.utils.constants as CONST
-from dags.common.utils.helper_functions import ensure_dag_params
+from dags.common.utils.helper_functions import ensure_dag_params, throttle_backfill_asset_events
 from dags.delphi_claims.utils.claims_tasks import get_relevant_file_dicts
 
 DAG_PARAMS = (
@@ -30,7 +29,12 @@ DAG_PARAMS = (
         "delay_assets": Param(
             60 * 60,
             type="integer",
-            description="Seconds to sleep between asset events to avoid downstream DAG overwhelm. Default tuned to average ~1 hr per legacy Acquisition run.",
+            description=(
+                "Seconds to sleep between asset events. Only active when queue_throttle_assets=False."
+                "Default tuned to ~1 hr per legacy Acquisition run. "
+                "Set queue_throttle_assets=False and keep this at 3600 when running against a deployment "
+                "that includes legacy Acquisition; leave queue_throttle_assets=True otherwise."
+            ),
         ),
     }
 )
@@ -73,14 +77,15 @@ def backfill_dag():
         # filename.
         file_dict["report_date"] = file_dict["date"]
         merged_file = ensure_dag_params(file_dict, DAG_PARAMS, context)
-        # The first asset doesn't need to sleep.
-        if context["ti"].map_index != 0:
-            # Throttle to avoid overwhelming legacy Acquisition.
-            # Also, Airflow will group asset events if they happen too quickly,
-            # so this helps avoid that:
-            # https://github.com/apache/airflow/issues/56750
-            time.sleep(context["params"].get("delay_assets", 1))
-
+        throttle_backfill_asset_events(
+            context,
+            dag_id=CONST.PIPELINE_ID,
+            sources=[
+                merged_file["source"]
+            ],  # Two queues for Claims, since inpatient and outpatient go to different versioning tables.
+            queue_key=merged_file["source_timestamp_key"],
+            report_ts_nominal=merged_file["date"],
+        )
         yield Metadata(asset=claims_asset, extra=merged_file)
 
     dates = data_date_range()

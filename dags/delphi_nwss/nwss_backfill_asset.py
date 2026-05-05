@@ -1,11 +1,9 @@
-"""A DAG to queue Asset Events for pophive files in the S3 bucket."""
+"""A DAG to queue Asset Events for NWSS files in the S3 bucket."""
 
 import logging
-import time
 from datetime import datetime
 
 import pendulum
-import structlog
 from airflow.sdk import Asset, Metadata, Param, dag, task
 
 import dags.common.utils.constants as GLOBAL_CONST
@@ -14,6 +12,7 @@ from dags.common.utils.helper_functions import (
     apply_backfill_order_flags,
     ensure_dag_params,
     get_s3_all_files_metadata,
+    throttle_backfill_asset_events,
 )
 
 DAG_PARAMS = (
@@ -30,9 +29,14 @@ DAG_PARAMS = (
             description="Which dataset to download from? Only one will be triggered. For manual runs only.",
         ),
         "delay_assets": Param(
-            10 * 60,
+            30 * 60,
             type="integer",
-            description="Seconds to sleep between asset events to avoid downstream DAG overwhelm. Default tuned to average ~10 min per legacy Acquisition run.",
+            description=(
+                "Seconds to sleep between asset events. Only active when queue_throttle_assets=False."
+                "Default tuned to 30 min per legacy Acquisition run. "
+                "Set queue_throttle_assets=False and keep this at 1800 when running against a deployment "
+                "that includes legacy Acquisition; leave queue_throttle_assets=True otherwise."
+            ),
         ),
     }
 )
@@ -126,17 +130,13 @@ def nwss_backfill_dag():
     def create_asset_events(file_dict, **context):
         file_dict["is_backfill"] = True
         merged_file = ensure_dag_params(file_dict, DAG_PARAMS, context)
-        # The first asset doesn't need to sleep.
-        if context["ti"].map_index != 0:
-            # Throttle to avoid overwhelming legacy Acquisition.
-            # Also, Airflow will group asset events if they happen too quickly,
-            # so this helps avoid that:
-            # https://github.com/apache/airflow/issues/56750
-            delay_time = context["params"].get("delay_assets", 1)
-            logger = structlog.get_logger("airflow.task")
-            logger.debug(f"Wait for {delay_time} seconds")
-            time.sleep(delay_time)
-
+        throttle_backfill_asset_events(
+            context,
+            dag_id=CONST.PIPELINE_ID,
+            sources=["main"],  # Only one queue for NWSS, since all sources go to the same versioning table.
+            queue_key=merged_file["filename"],
+            report_ts_nominal=pendulum.from_format(merged_file["source_date"], "YYYYMMDD"),
+        )
         yield Metadata(Asset(CONST.ASSET_NAME), merged_file)
 
     # Due to luck, the Assets will be generated in the order of the input list,

@@ -1,7 +1,6 @@
 """A DAG to queue Asset Events for NSSP files in the S3 bucket."""
 
 import logging
-import time
 from datetime import datetime
 
 import pendulum
@@ -13,6 +12,7 @@ from dags.common.utils.helper_functions import (
     apply_backfill_order_flags,
     ensure_dag_params,
     get_s3_all_files_metadata,
+    throttle_backfill_asset_events,
 )
 
 DAG_PARAMS = (
@@ -23,9 +23,14 @@ DAG_PARAMS = (
         "start_date": Param(type="string", format="date"),
         "end_date": Param(type="string", format="date"),
         "delay_assets": Param(
-            15 * 60,
+            30 * 60,
             type="integer",
-            description="Seconds to sleep between asset events to avoid downstream DAG overwhelm. Default tuned to average ~15 min per legacy Acquisition run.",
+            description=(
+                "Seconds to sleep between asset events. Only active when queue_throttle_assets=False."
+                "Default tuned to 30 min per legacy Acquisition run. "
+                "Set queue_throttle_assets=False and keep this at 1800 when running against a deployment "
+                "that includes legacy Acquisition; leave queue_throttle_assets=True otherwise."
+            ),
         ),
     }
 )
@@ -95,13 +100,13 @@ def nssp_backfill_dag():
     def create_asset_events(file_dict, **context):
         file_dict["is_backfill"] = True
         merged_file = ensure_dag_params(file_dict, DAG_PARAMS, context)
-        # The first asset doesn't need to sleep.
-        if context["ti"].map_index != 0:
-            # Throttle to avoid overwhelming legacy Acquisition.
-            # Also, Airflow will group asset events if they happen too quickly,
-            # so this helps avoid that:
-            # https://github.com/apache/airflow/issues/56750
-            time.sleep(context["params"].get("delay_assets", 1))
+        throttle_backfill_asset_events(
+            context,
+            dag_id=CONST.PIPELINE_ID,
+            sources=["main"],  # Only one queue for NSSP, since main and prelim go to the same versioning table.
+            queue_key=merged_file["filename"],
+            report_ts_nominal=pendulum.from_format(merged_file["source_date"], "YYYYMMDD"),
+        )
         yield Metadata(Asset(CONST.ASSET_NAME), merged_file)
 
     # Due to luck, the Assets will be generated in the order of the input list,

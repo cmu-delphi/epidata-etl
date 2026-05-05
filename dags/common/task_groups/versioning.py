@@ -9,7 +9,10 @@ from pathlib import Path
 import pendulum
 import structlog
 from airflow.sdk import task, task_group
+from airflow.sdk.bases.sensor import PokeReturnValue
+from airflow.task.trigger_rule import TriggerRule
 from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
+from dags.common.utils.helper_functions import STALE_QUEUE_ENTRY_HOURS
 
 logger = structlog.get_logger("versioning_task_group")
 
@@ -59,6 +62,32 @@ def make_versioning_tasks(
     value_columns = schema["value_columns"]
     metadata_keys = schema.get("metadata_keys")
     all_columns = list(column_types.keys())
+
+    @task.sensor(poke_interval=10, timeout=24 * 60 * 60, mode="poke")
+    def wait_for_queue_ordering(report_ts_nominal, version_table_name):
+        pg_hook = PostgresHookDelphi(postgres_conn_id=PG_CONN_ID)
+        pg_hook.run(
+            f"""CREATE SCHEMA IF NOT EXISTS {pipeline_run_schema};
+            CREATE TABLE IF NOT EXISTS {pipeline_run_schema}.run_queue (
+              dag_id TEXT NOT NULL,
+              source TEXT NOT NULL,
+              queue_key TEXT NOT NULL,
+              report_ts_nominal TIMESTAMP NOT NULL,
+              created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+              PRIMARY KEY (dag_id, source, queue_key)
+            );"""
+        )
+        blocking = pg_hook.get_first(
+            f"""SELECT 1 FROM {pipeline_run_schema}.run_queue
+            WHERE dag_id = %s AND source = %s
+              AND report_ts_nominal < %s::timestamp
+              AND created_at > NOW() - INTERVAL '{STALE_QUEUE_ENTRY_HOURS} hours'
+            LIMIT 1""",
+            parameters=(DAG_ID, version_table_name, str(report_ts_nominal)),
+        )
+        return PokeReturnValue(is_done=blocking is None)
+
+    _wait_for_earlier_runs = wait_for_queue_ordering(report_ts_nominal, version_table_name)
 
     @task(max_active_tis_per_dag=1)
     def set_versioning_setup(version_table_name, **context):
@@ -163,7 +192,30 @@ def make_versioning_tasks(
 
     make_metadata_tables = make_metadata_tables_task(version_table_name)
 
-    (versioning_setup >> versioning_triggers >> load_into_versioned_table >> make_metadata_tables)
+    # TriggerRule.ALL_DONE ensures this runs even if upstream tasks fail. This
+    # NONE_FAILED_MIN_ONE_SUCCESS ensures this only fires if at least one
+    # upstream actually ran (not all skipped). This prevents the skipped
+    # branch in claims (inpatient vs outpatient) from prematurely dequeueing.
+    # If the active branch fails, the stale entry timeout handles cleanup.
+    @task(trigger_rule=TriggerRule.NONE_FAILED_MIN_ONE_SUCCESS)
+    def dequeue_run(raw_file_name, version_table_name, **context):
+        pg_hook = PostgresHookDelphi(postgres_conn_id=PG_CONN_ID)
+        pg_hook.run_template(
+            f"DELETE FROM {pipeline_run_schema}.run_queue WHERE dag_id = '{DAG_ID}' AND source = '{version_table_name}' AND queue_key = '{raw_file_name}'",
+            params={},
+            context=context,
+        )
+
+    _dequeue = dequeue_run(raw_file_name, version_table_name)
+
+    (
+        _wait_for_earlier_runs
+        >> versioning_setup
+        >> versioning_triggers
+        >> load_into_versioned_table
+        >> make_metadata_tables
+        >> _dequeue
+    )
     return {
         "before": versioning_setup,
         "after": load_into_versioned_table,

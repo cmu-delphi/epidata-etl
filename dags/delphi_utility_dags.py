@@ -4,6 +4,7 @@
 - drop_versioning_tables: nuke a pipeline's versioned schema + pipeline_runs history.
 - refresh_metadata_tables: recompute materialized metadata views for a pipeline table.
 - grant_schema_permissions: grant SELECT on a pipeline's versioned schema + versioning to a role.
+- clear_run_queue: delete rows from versioning.run_queue, optionally filtering by dag_id and/or queue_key, or drop the table entirely.
 
 Manual trigger only — schedule=None.
 """
@@ -221,3 +222,75 @@ def grant_schema_permissions():
 
 
 grant_schema_permissions()
+
+
+@dag(
+    dag_id="clear_run_queue",
+    schedule=None,
+    start_date=datetime(2025, 1, 1),
+    catchup=False,
+    tags=[GLOBAL_CONST.TAG_UTILS],
+    params={
+        "drop": Param(
+            False,
+            type="boolean",
+            description="If True, DROP the run_queue table entirely. If False (default), DELETE rows.",
+        ),
+        "dag_id": Param(
+            "",
+            enum=["", *PIPELINE_IDS],
+            description="If set, only delete rows matching this dag_id. Ignored when drop=True.",
+        ),
+        "queue_key": Param(
+            "",
+            description="If set, delete rows matching this queue_key (optionally scoped by dag_id). Ignored when drop=True.",
+        ),
+    },
+)
+def clear_run_queue():
+    @task
+    def clear(**context):
+        pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+        dag_id_filter = context["params"].get("dag_id") or None
+        queue_key_filter = context["params"].get("queue_key") or None
+        if context["params"]["drop"]:
+            print("Dropping versioning.run_queue")
+            pg_hook.run("DROP TABLE IF EXISTS versioning.run_queue")
+        elif queue_key_filter and dag_id_filter:
+            result = pg_hook.get_first(
+                "SELECT COUNT(*) FROM versioning.run_queue WHERE queue_key = %s AND dag_id = %s",
+                parameters=(queue_key_filter, dag_id_filter),
+            )
+            count = result[0] if result else 0
+            print(
+                f"Deleting {count} rows from versioning.run_queue where queue_key = '{queue_key_filter}' and dag_id = '{dag_id_filter}'"
+            )
+            pg_hook.run(
+                "DELETE FROM versioning.run_queue WHERE queue_key = %s AND dag_id = %s",
+                parameters=(queue_key_filter, dag_id_filter),
+            )
+        elif queue_key_filter:
+            result = pg_hook.get_first(
+                "SELECT COUNT(*) FROM versioning.run_queue WHERE queue_key = %s", parameters=(queue_key_filter,)
+            )
+            count = result[0] if result else 0
+            print(f"Deleting {count} rows from versioning.run_queue where queue_key = '{queue_key_filter}'")
+            pg_hook.run("DELETE FROM versioning.run_queue WHERE queue_key = %s", parameters=(queue_key_filter,))
+        elif dag_id_filter:
+            result = pg_hook.get_first(
+                "SELECT COUNT(*) FROM versioning.run_queue WHERE dag_id = %s", parameters=(dag_id_filter,)
+            )
+            count = result[0] if result else 0
+            print(f"Deleting {count} rows from versioning.run_queue where dag_id = '{dag_id_filter}'")
+            pg_hook.run("DELETE FROM versioning.run_queue WHERE dag_id = %s", parameters=(dag_id_filter,))
+        else:
+            result = pg_hook.get_first("SELECT COUNT(*) FROM versioning.run_queue")
+            count = result[0] if result else 0
+            print(f"Deleting {count} rows from versioning.run_queue")
+            pg_hook.run("DELETE FROM versioning.run_queue")
+        print("Done.")
+
+    clear()
+
+
+clear_run_queue()

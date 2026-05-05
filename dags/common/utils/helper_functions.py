@@ -1,6 +1,7 @@
 """module for commonly used functions"""
 
 import re
+import time
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,6 +18,8 @@ import dags.common.utils.constants as GLOBAL_CONST
 from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.hooks.socrata_hook import SocrataHook
 from dags.common.utils.constants import TIMESTAMP_FORMAT, TIMESTAMP_REGEX
+
+STALE_QUEUE_ENTRY_HOURS = 24
 
 logger = structlog.get_logger("airflow.task")
 
@@ -454,3 +457,101 @@ def cleanup_temp_tables_by_pattern(pipeline_id: str, pg_conn_id: str, cleanup: b
     print(f"Cleaning up {len(tables)} temp tables.")
     for table_name in tables:
         pg_hook.run(f"DROP TABLE IF EXISTS {pipeline_id}.{table_name} CASCADE")
+
+
+def enqueue_and_wait_for_capacity(
+    pg_conn_id: str,
+    dag_id: str,
+    sources: list[str],
+    queue_key: str,
+    report_ts_nominal,
+    max_concurrent: int = 1,
+    poll_interval: int = 10,
+    pipeline_run_schema: str = "versioning",
+):
+    """Wait until fewer than max_concurrent pipeline runs are in-flight for ALL sources, then enqueue.
+
+    Used by backfill asset DAGs to throttle how fast they emit asset events.
+    The corresponding dequeue happens in the pipeline's versioning task group
+    (dequeue_run, which fires on ALL_DONE).
+
+    Polls until every source in `sources` has capacity simultaneously before
+    inserting, so we never hold a slot in one queue while blocked on another.
+    """
+    from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
+
+    pg_hook = PostgresHookDelphi(postgres_conn_id=pg_conn_id)
+
+    pg_hook.run(
+        f"""CREATE SCHEMA IF NOT EXISTS {pipeline_run_schema};
+        CREATE TABLE IF NOT EXISTS {pipeline_run_schema}.run_queue (
+          dag_id TEXT NOT NULL,
+          source TEXT NOT NULL,
+          queue_key TEXT NOT NULL,
+          report_ts_nominal TIMESTAMP NOT NULL,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          PRIMARY KEY (dag_id, source, queue_key)
+        );"""
+    )
+
+    while True:
+        counts = {
+            source: (
+                pg_hook.get_first(
+                    f"""SELECT COUNT(*) FROM {pipeline_run_schema}.run_queue
+                    WHERE dag_id = %s AND source = %s AND created_at > NOW() - INTERVAL '{STALE_QUEUE_ENTRY_HOURS} hours'""",
+                    parameters=(dag_id, source),
+                )
+                or (0,)
+            )[0]
+            for source in sources
+        }
+        blocked = {s: c for s, c in counts.items() if c >= max_concurrent}
+        if not blocked:
+            break
+        logger.info(
+            "Waiting for pipeline capacity",
+            dag_id=dag_id,
+            in_flight=blocked,
+            max_concurrent=max_concurrent,
+        )
+        time.sleep(poll_interval)
+
+    for source in sources:
+        pg_hook.run(
+            f"INSERT INTO {pipeline_run_schema}.run_queue (dag_id, source, queue_key, report_ts_nominal) VALUES (%s, %s, %s, %s) ON CONFLICT DO NOTHING",
+            parameters=(dag_id, source, queue_key, report_ts_nominal),
+        )
+    logger.info(
+        "Enqueued run", dag_id=dag_id, sources=sources, queue_key=queue_key, report_ts_nominal=report_ts_nominal
+    )
+
+
+def throttle_backfill_asset_events(
+    context,
+    dag_id: str,
+    sources: list[str],
+    queue_key: str,
+    report_ts_nominal,
+) -> None:
+    """Throttle backfill asset event emission.
+
+    Uses FIFO run_queue polling when queue_throttle_assets=True (the default),
+    falling back to a fixed sleep otherwise. The sleep is skipped for the very
+    first mapped task instance to avoid unnecessary delay at the start of a run.
+
+    `sources` is a list of versioning queue names (i.e. version_table_name values)
+    used by the downstream pipeline. Capacity is checked across all of them before
+    any reservation is made.
+    """
+    if context["params"].get("queue_throttle_assets", True):
+        enqueue_and_wait_for_capacity(
+            pg_conn_id=GLOBAL_CONST.PG_CONN_ID,
+            dag_id=dag_id,
+            sources=sources,
+            queue_key=queue_key,
+            report_ts_nominal=report_ts_nominal,
+            max_concurrent=context["params"].get("max_concurrent_pipeline_runs", 1),
+        )
+    elif context["ti"].map_index != 0:
+        time.sleep(context["params"].get("delay_assets", 1))
