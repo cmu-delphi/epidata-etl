@@ -232,10 +232,30 @@ def nwss():
         versioning_config=config["versioning_config"],
     )
 
-    config >> pull_nwss_from_s3 >> normalize_table
-    normalize_table >> pcr_target_check >> dont_mark_dag_as_failure
-    normalize_table >> process_tasks >> signal_versioning_tasks["after"]
-    process_tasks >> aux_data_versioning_tasks["after"]
+    # Explicit table list because flu_ is a prefix of flu_h5_, so substring
+    # matching by date would have flu_ runs delete temp tables for flu_h5_ runs.
+    @task(trigger_rule="all_done")
+    def cleanup_temp_tables_task(cleanup, pull_table_name, norm_table_name, long_table_name, aux_data_table_name):
+        if not cleanup:
+            return
+        pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+        tables_to_drop = [pull_table_name, norm_table_name, long_table_name, aux_data_table_name]
+        for table_name in tables_to_drop:
+            pg_hook.run(f"DROP TABLE IF EXISTS {CONST.PIPELINE_ID}.{table_name} CASCADE")
+
+    cleanup = cleanup_temp_tables_task(
+        config["cleanup_temp_tables"],
+        config["pull_table_name"],
+        config["norm_table_name"],
+        config["long_table_name"],
+        config["aux_data_table_name"],
+    )
+
+    config >> pull_nwss_from_s3 >> normalize_table >> [pcr_target_check, process_tasks]
+    pcr_target_check >> dont_mark_dag_as_failure
+    process_tasks >> [signal_versioning_tasks["after"], aux_data_versioning_tasks["after"]]
+    signal_versioning_tasks["after"] >> cleanup
+    aux_data_versioning_tasks["after"] >> cleanup
 
 
 nwss()

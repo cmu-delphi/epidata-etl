@@ -14,6 +14,7 @@ from airflow.sdk import task
 from pendulum.tz import Timezone
 
 import dags.common.utils.constants as GLOBAL_CONST
+from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.hooks.socrata_hook import SocrataHook
 from dags.common.utils.constants import TIMESTAMP_FORMAT, TIMESTAMP_REGEX
 
@@ -437,3 +438,19 @@ def ensure_dag_params(metadata: dict, dag_params, context) -> dict:
         if k not in metadata:
             new_metadata[k] = context["params"].get(k)
     return new_metadata
+
+
+@task(trigger_rule="none_failed_min_one_success")
+def cleanup_temp_tables_by_pattern(pipeline_id: str, pg_conn_id: str, cleanup: bool, pattern: str):
+    """Drop temp tables in `pipeline_id` schema whose names contain `pattern`."""
+    if not cleanup:
+        return
+    pg_hook = PostgresHookDelphi(postgres_conn_id=pg_conn_id)
+    rows = pg_hook.get_records(
+        f"SELECT tablename FROM pg_tables WHERE schemaname = '{pipeline_id}' AND tablename LIKE '%{pattern}%'"
+    )
+    tables = [row[0] for row in rows]
+    print(f"Found {len(tables)} temp tables matching '{pattern}'.")
+    print(f"Cleaning up {len(tables)} temp tables.")
+    for table_name in tables:
+        pg_hook.run(f"DROP TABLE IF EXISTS {pipeline_id}.{table_name} CASCADE")

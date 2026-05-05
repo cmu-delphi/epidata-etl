@@ -68,6 +68,7 @@ omit = [
     "dags/delphi_*/**/*asset.py",
     "dags/delphi_*/**/constants.py",
     "dags/delphi_pipeline_init/*", #TODO need to remove after nndss & nwss gets implimented
+    "dags/delphi_utility_dags.py",
     # ignore our test dags folder
     "dags/test/*",
     # Ignore the operators folder, the tests they encourage are low value and

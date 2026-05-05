@@ -72,6 +72,11 @@ DAG_CONTROL_PARAMS = {
         type="boolean",
         description="If true, skips acquisition operations.",
     ),
+    "cleanup_temp_tables": Param(
+        default=os.getenv("CLEANUP_TEMP_TABLES", "true").lower() == "true",
+        type="boolean",
+        description="If true, drops temporary staging tables after the pipeline run completes.",
+    ),
 }
 
 # Timestamp used in file path generation. Note that these contain no tz information, but our

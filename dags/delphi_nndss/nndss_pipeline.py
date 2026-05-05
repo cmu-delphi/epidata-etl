@@ -11,6 +11,7 @@ import dags.delphi_nndss.utils.constants as CONST
 from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.task_groups.versioning import make_versioning_tasks
 from dags.common.utils.helper_functions import (
+    cleanup_temp_tables_by_pattern,
     get_asset_metadata,
     print_asset_metadata,
     resolve_config_bundle,
@@ -127,6 +128,10 @@ def nndss():
         versioning_config=config["versioning_config"],
     )
 
+    cleanup = cleanup_temp_tables_by_pattern(
+        CONST.PIPELINE_ID, GLOBAL_CONST.PG_CONN_ID, config["cleanup_temp_tables"], config["source_date"]
+    )
+
     (
         config
         >> _create_long_table
@@ -135,6 +140,7 @@ def nndss():
         >> geomapping_task
         >> versioning_tasks["before"]
     )
+    versioning_tasks["after"] >> cleanup
 
 
 nndss()

@@ -11,6 +11,7 @@ from dags.common.operators.acq_operator import AcquisitionOperator
 from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.task_groups.versioning import make_versioning_tasks
 from dags.common.utils.helper_functions import (
+    cleanup_temp_tables_by_pattern,
     get_asset_metadata,
     print_asset_metadata,
     resolve_config_bundle,
@@ -130,11 +131,6 @@ def nhsn():
         skip_flag=config["skip_acquisition"],
     )
 
-    config >> create_long_table >> pull_nhsn_from_s3 >> signal_columns >> geomapping_group
-
-    # 1. Create long table of all the data: signal, week_end, geo_value, fill_method, value. (done above)
-    # 2. Setup versioning tables and triggers.
-    # 3. Load everything from the single table into the versioned table.
     versioning_tasks = make_versioning_tasks(
         GLOBAL_CONST.PG_CONN_ID,
         CONST.PIPELINE_ID,
@@ -146,8 +142,20 @@ def nhsn():
         version_table_name="main",  # We use a single versioning table.
     )
 
-    geomapping_group >> versioning_tasks["before"]
-    geomapping_group >> acquisition_task
+    cleanup = cleanup_temp_tables_by_pattern(
+        CONST.PIPELINE_ID, GLOBAL_CONST.PG_CONN_ID, config["cleanup_temp_tables"], config["source_date"]
+    )
+
+    (
+        config
+        >> create_long_table
+        >> pull_nhsn_from_s3
+        >> signal_columns
+        >> geomapping_group
+        >> [versioning_tasks["before"], acquisition_task]
+    )
+    versioning_tasks["after"] >> cleanup
+    acquisition_task >> cleanup
 
 
 nhsn()
