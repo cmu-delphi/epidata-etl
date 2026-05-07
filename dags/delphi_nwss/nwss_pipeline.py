@@ -54,7 +54,7 @@ def nwss():
             raise AirflowFailException(
                 f"{source_type} isn't one of the allowed prefixes: {list(CONST.DATASET_MAPPING.keys())}"
             )
-        overwrite_flag = asset_metadata.get("is_backfill", False) or CONST.RUNTIME_ENVIRONMENT in [
+        overwrite_flag = asset_metadata.get("overwrite_flag", False) or CONST.RUNTIME_ENVIRONMENT in [
             "local",
             "development",
         ]
@@ -64,8 +64,11 @@ def nwss():
                 "Expected 'source_date' field in asset metadata, but it wasn't present. Check upstream asset events."
             )
 
+        versioning_config = resolve_config_bundle(
+            GLOBAL_CONST.VERSIONING_CONFIG, triggering_asset_events, nwss_asset, context
+        )
         return {
-            **asset_metadata,
+            **{k: v for k, v in asset_metadata.items() if k not in versioning_config},
             "source_type": source_type,
             "pull_table_name": f"{source_type}_{source_date}",
             "norm_table_name": f"{source_type}_norm_{source_date}",
@@ -73,9 +76,7 @@ def nwss():
             "aux_data_table_name": f"{source_type}_details_{source_date}",
             "overwrite_flag": overwrite_flag,
             "overwrite_mode": "drop-create" if overwrite_flag else "create",
-            "versioning_config": resolve_config_bundle(
-                GLOBAL_CONST.VERSIONING_CONFIG, triggering_asset_events, nwss_asset, context
-            ),
+            "versioning_config": versioning_config,
         }
 
     config = resolve_pipeline_config()

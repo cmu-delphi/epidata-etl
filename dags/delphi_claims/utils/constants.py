@@ -80,6 +80,12 @@ INPATIENT_DATA_SIGNALS = {
     "flu1": "hospital_admissions_claims_flu",
     "covid_like": "hospital_admissions_claims_covid",
 }
+# Signal names as they appear in the versioned long table (from censor_ratio_insert.sql).
+VERSIONED_SIGNALS = [
+    f"claims_{source}_{suffix}"
+    for source in ["inpatient_adm", "outpatient_ov"]
+    for suffix in ["pct_claims_covid", "pct_claims_flu", "pct_ari_other"]
+]
 
 LONG_TABLE_COLUMN_TYPES = {
     "signal": "VARCHAR(255)",
@@ -97,6 +103,7 @@ VERSIONING_SCHEMA = {
     "metadata_keys": ["signal", "fill_method", "geo_type", "geo_value"],
     # Partition is disabled for now.
     "partition_values": None,
+    # "partition_values": VERSIONED_SIGNALS,
 }
 
 # key columns

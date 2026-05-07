@@ -58,7 +58,7 @@ def nndss():
         if table_prefix not in CONST.VALID_PREFIXES:
             raise AirflowFailException(f"{table_prefix} isn't one of the allowed prefixes: {CONST.VALID_PREFIXES}")
 
-        overwrite_flag = asset_metadata.get("is_backfill", False) or CONST.RUNTIME_ENVIRONMENT in [
+        overwrite_flag = asset_metadata.get("overwrite_flag", False) or CONST.RUNTIME_ENVIRONMENT in [
             "local",
             "development",
         ]
@@ -68,8 +68,11 @@ def nndss():
                 "Expected 'source_date' field in asset metadata, but it wasn't present. Check upstream asset events."
             )
 
+        versioning_config = resolve_config_bundle(
+            GLOBAL_CONST.VERSIONING_CONFIG, triggering_asset_events, nndss_asset, context
+        )
         return {
-            **asset_metadata,
+            **{k: v for k, v in asset_metadata.items() if k not in versioning_config},
             "table_prefix": table_prefix,
             "load_table_name": f"{table_prefix}_{source_date}",
             "normalized_table_name": f"{table_prefix}_normalized_{source_date}",
@@ -77,9 +80,7 @@ def nndss():
             "acq_table_name": f"{table_prefix}_acq_table_{source_date}",
             "overwrite_flag": overwrite_flag,
             "overwrite_helper": "drop-create" if overwrite_flag else "create",
-            "versioning_config": resolve_config_bundle(
-                GLOBAL_CONST.VERSIONING_CONFIG, triggering_asset_events, nndss_asset, context
-            ),
+            "versioning_config": versioning_config,
         }
 
     config = resolve_pipeline_config()

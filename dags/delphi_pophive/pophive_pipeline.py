@@ -45,7 +45,7 @@ def pophive():
         print_asset_metadata(triggering_asset_events, pophive_asset)
         asset_metadata = get_asset_metadata(triggering_asset_events, pophive_asset)
 
-        overwrite_flag = asset_metadata.get("is_backfill", False) or CONST.RUNTIME_ENVIRONMENT in [
+        overwrite_flag = asset_metadata.get("overwrite_flag", False) or CONST.RUNTIME_ENVIRONMENT in [
             "local",
             "development",
         ]
@@ -55,16 +55,17 @@ def pophive():
                 "Expected 'source_date' field in asset metadata, but it wasn't present. Check upstream asset events."
             )
 
+        versioning_config = resolve_config_bundle(
+            GLOBAL_CONST.VERSIONING_CONFIG, triggering_asset_events, pophive_asset, context
+        )
         return {
-            **asset_metadata,
+            **{k: v for k, v in asset_metadata.items() if k not in versioning_config},
             "load_table_name": f"{CONST.SOURCE_TABLE_PREFIX}_{source_date}",
             "normalized_table_name": f"pull_data_normalized_{source_date}",
             "long_table_name": f"{CONST.LONG_TABLE_PREFIX}_{source_date}",
             "overwrite_flag": overwrite_flag,
             "overwrite_mode": "drop-create" if overwrite_flag else "create",
-            "versioning_config": resolve_config_bundle(
-                GLOBAL_CONST.VERSIONING_CONFIG, triggering_asset_events, pophive_asset, context
-            ),
+            "versioning_config": versioning_config,
         }
 
     config = resolve_pipeline_config()

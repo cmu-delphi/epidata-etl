@@ -68,18 +68,35 @@ VERSIONING_DAG_RUN_PARAMS = {
         type="boolean",
         description="Useful for debugging insertion operations. For each operation that happens on the table, this adds a brief comment on what operations have occured.",
     ),
-    "backfill_make_metadata_tables": Param(
-        default=False,
-        type="boolean",
-        description="If true, recomputes the metadata tables at the end of the backfill run.",
-    ),
 }
 
 # Resolved at runtime by resolve_config_bundle (asset metadata → context params → default).
-# Defaults sourced from the Airflow Param declarations above so they stay in sync.
-# is_backfill is set in asset event extra by backfill DAGs; not exposed as an Airflow Param,
-# but we still need it in the bundle for downstream logic.
-VERSIONING_CONFIG = {name: p.value for name, p in VERSIONING_DAG_RUN_PARAMS.items()} | {"is_backfill": False}
+# These are the fallback default values. Backfill and other DAGs can override
+# these as needed.
+DEFAULT_VERSIONING_CONFIG_BUNDLE = {
+    # Controls whether to create the versioning table with or without indices.
+    # Backfill runs overwrite this to False for faster ingest.
+    "init_versioning_with_indices": True,
+    # Controls whether to create the versioning table with PK/FK constraints.
+    # Backfill runs overwrite this to False for faster ingest.
+    "build_metadata_tables": True,
+    # Controls whether to create the versioning table with final PK/FK indices.
+    # Backfill runs overwrite this to False to skip the time-consuming index
+    # build, then set it to True on the final backfill event to build the
+    # indices after all data is ingested.
+    "finalize_versioning_with_indices": True,
+    # Only Claims uses the non-default values of the parameters below.
+    # Restricts versioning's previous-version scan to this many days before the
+    # report date. -1 means scan all data.
+    "time_window_days": -1,
+    # The date column used by time_window_days to limit the versioning scan window.
+    "time_window_column": "time_value",
+    # When True, only the first data drop of each calendar month skips time
+    # windowing (time_window_days=-1); subsequent drops in the same month use a
+    # 365-day window.
+    "monthly_snapshots": False,
+}
+VERSIONING_CONFIG = {name: p.value for name, p in VERSIONING_DAG_RUN_PARAMS.items()} | DEFAULT_VERSIONING_CONFIG_BUNDLE
 
 # Operational control params surfaced on asset DAGs. DAGs that need them
 # typically merge the whole bundle in via `params=... | DAG_CONTROL_PARAMS`.

@@ -41,17 +41,18 @@ def claims_data():
         print_asset_metadata(triggering_asset_events, claims_asset)
         asset_metadata = get_asset_metadata(triggering_asset_events, claims_asset)
 
-        overwrite_flag = asset_metadata.get("is_backfill", False) or CONST.RUNTIME_ENVIRONMENT in [
+        overwrite_flag = asset_metadata.get("overwrite_flag", False) or CONST.RUNTIME_ENVIRONMENT in [
             "local",
             "development",
         ]
 
+        versioning_config = resolve_config_bundle(
+            GLOBAL_CONST.VERSIONING_CONFIG, triggering_asset_events, claims_asset, context
+        )
         return {
-            **asset_metadata,
+            **{k: v for k, v in asset_metadata.items() if k not in versioning_config},
             "overwrite_flag": overwrite_flag,
-            "versioning_config": resolve_config_bundle(
-                GLOBAL_CONST.VERSIONING_CONFIG, triggering_asset_events, claims_asset, context
-            ),
+            "versioning_config": versioning_config,
         }
 
     config = resolve_pipeline_config()

@@ -5,6 +5,7 @@
 - refresh_metadata_tables: recompute materialized metadata views for a pipeline table.
 - grant_schema_permissions: grant SELECT on a pipeline's versioned schema + versioning to a role.
 - clear_run_queue: delete rows from versioning.run_queue, optionally filtering by dag_id and/or queue_key, or drop the table entirely.
+- finalize_versioning_with_indices: build primary key and foreign key constraints, and create necessary indexes on versioned tables and their audit tables.
 
 Manual trigger only — schedule=None.
 """
@@ -16,6 +17,7 @@ from airflow.sdk import Param, dag, task
 
 import dags.common.utils.constants as GLOBAL_CONST
 from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
+from dags.common.task_groups.versioning import build_versioning_indices
 
 PIPELINE_IDS = [
     "claims_data",
@@ -294,3 +296,53 @@ def clear_run_queue():
 
 
 clear_run_queue()
+
+
+@dag(
+    dag_id="build_versioning_indices",
+    schedule=None,
+    start_date=datetime(2025, 1, 1),
+    catchup=False,
+    tags=[GLOBAL_CONST.TAG_UTILS],
+    params={
+        "dag_schema": Param(
+            PIPELINE_IDS[0],
+            type="string",
+            enum=PIPELINE_IDS,
+            description="The pipeline schema prefix (e.g. 'nhsn' → nhsn_versioned).",
+        ),
+        "version_table_name": Param(
+            "main",
+            type="string",
+            description="Name of the versioned table (typically 'main').",
+        ),
+        "primary_keys": Param(
+            ["signal", "geo_type", "geo_value", "fill_method", "time_value"],
+            type="array",
+            description="Primary key columns for the versioned table.",
+        ),
+        "pipeline_run_schema": Param(
+            "versioning",
+            type="string",
+            description="Schema containing the pipeline_runs table (almost always 'versioning').",
+        ),
+    },
+)
+def build_versioning_indices():
+    @task
+    def rebuild(**context):
+        params = context["params"]
+        pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+        build_versioning_indices(
+            pg_hook,
+            dag_schema=params["dag_schema"],
+            version_table_name=params["version_table_name"],
+            primary_keys=params["primary_keys"],
+            pipeline_run_schema=params["pipeline_run_schema"],
+        )
+        print("Done.")
+
+    rebuild()
+
+
+build_versioning_indices()

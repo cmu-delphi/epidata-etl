@@ -400,11 +400,20 @@ def make_asset_result(pipeline_id, file_prefix, file_ext=".csv.gz") -> Dict[str,
     return result_dict
 
 
-def apply_backfill_order_flags(result: list[dict], context: dict, source_key: str | None = None) -> None:  # noqa: ARG001
+def apply_backfill_order_flags(
+    result: list[dict],
+    context: dict,
+    source_key: str | None = None,
+    date_key: str | None = None,
+) -> None:
     """Set position-dependent control flags for a backfill asset sequence.
 
     Per source group (or globally if source_key is None):
-      - Sets backfill_make_metadata_tables=True on the last entry.
+    - Sets build_metadata_tables=True and finalize_versioning_with_indices=True on the
+      last entry (False for all others).
+    - Sets time_window_days per entry: -1 for the first entry of each calendar
+      month when monthly_snapshots=True (or always -1 for the group's first entry),
+      otherwise the time_window_days DAG param value. Requires date_key to be set.
 
     Args:
         result: Ordered list of file dicts, as they will be emitted as asset events.
@@ -422,16 +431,17 @@ def apply_backfill_order_flags(result: list[dict], context: dict, source_key: st
     else:
         groups = {None: result}
 
-    # Pre-seed every entry as False so ensure_dag_params can't propagate the
-    # global DAG param value to non-final entries.
+    # Pre-seed every entry so ensure_dag_params can't propagate global DAG param
+    # values to non-final entries.
     for entry in result:
-        entry["backfill_make_metadata_tables"] = False
+        entry["build_metadata_tables"] = False
+        entry["finalize_versioning_with_indices"] = False
 
     for group in groups.values():
-        # The final entry in the group gets backfill_make_metadata_tables=True, if
-        # requested by DAG Params..
-        if context["params"].get("backfill_make_metadata_tables", False):
-            group[-1]["backfill_make_metadata_tables"] = True
+        if date_key is not None:
+            _apply_time_window(group, date_key, context)
+        group[-1]["build_metadata_tables"] = True
+        group[-1]["finalize_versioning_with_indices"] = True
 
 
 def ensure_dag_params(metadata: dict, dag_params, context) -> dict:
@@ -568,3 +578,28 @@ def throttle_asset_event(
         )
     elif "delay_assets" in context["params"] and context["ti"].map_index != 0:
         time.sleep(context["params"]["delay_assets"])
+
+
+def _apply_time_window(group: list[dict], date_key: str, context: dict) -> None:
+    """Assign time_window_days to each entry in a single source group."""
+    time_window_days = context["params"].get("time_window_days", -1)
+    monthly_snapshots = context["params"].get("monthly_snapshots", False)
+
+    if monthly_snapshots:
+        seen_months: set[tuple[int, int]] = set()
+        for entry in group:
+            val = entry[date_key]
+            if isinstance(val, str):
+                val = pendulum.from_format(val, "YYYYMMDD", tz="UTC")
+            month_key = (val.year, val.month)
+            if month_key not in seen_months:
+                entry["time_window_days"] = -1
+                seen_months.add(month_key)
+            else:
+                entry["time_window_days"] = time_window_days
+    else:
+        for entry in group:
+            entry["time_window_days"] = time_window_days
+
+    # First entry always scans the full history regardless of monthly_snapshots.
+    group[0]["time_window_days"] = -1

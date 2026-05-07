@@ -59,7 +59,7 @@ def nhsn():
         else:
             acq_source = f"nhsn_{table_prefix}"
 
-        overwrite_flag = asset_metadata.get("is_backfill", False) or CONST.RUNTIME_ENVIRONMENT in [
+        overwrite_flag = asset_metadata.get("overwrite_flag", False) or CONST.RUNTIME_ENVIRONMENT in [
             "local",
             "development",
         ]
@@ -69,8 +69,11 @@ def nhsn():
                 "Expected 'source_date' field in asset metadata, but it wasn't present. Check upstream asset events."
             )
 
+        versioning_config = resolve_config_bundle(
+            GLOBAL_CONST.VERSIONING_CONFIG, triggering_asset_events, nhsn_asset, context
+        )
         return {
-            **asset_metadata,
+            **{k: v for k, v in asset_metadata.items() if k not in versioning_config},
             "table_prefix": table_prefix,
             "load_table_name": f"{table_prefix}_{source_date}",
             "normalized_table_name": f"{table_prefix}_normalized_{source_date}",
@@ -79,9 +82,7 @@ def nhsn():
             "acq_source_name": acq_source,
             "overwrite_flag": overwrite_flag,
             "overwrite_mode": "drop-create" if overwrite_flag else "create",
-            "versioning_config": resolve_config_bundle(
-                GLOBAL_CONST.VERSIONING_CONFIG, triggering_asset_events, nhsn_asset, context
-            ),
+            "versioning_config": versioning_config,
         }
 
     config = resolve_pipeline_config()

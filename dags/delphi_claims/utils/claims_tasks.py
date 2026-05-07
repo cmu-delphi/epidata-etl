@@ -168,8 +168,8 @@ def get_relevant_file_dicts(date_range: tuple[pendulum.DateTime, pendulum.DateTi
     """Discover FTP source files for this backfill run.
 
     Returns fully-annotated file dicts. All position-dependent flags
-    (time_window_days, backfill_make_metadata_tables, rebuild_constraints) are set here.
-    create_asset_events only adds is_backfill and DAG-level params.
+    (time_window_days, build_metadata_tables, finalize_versioning_with_indices) are set here.
+    create_asset_events only adds init_versioning_with_indices and DAG-level params.
     """
     start_date, end_date = date_range
     source_filter = context["params"].get("source_filter", "both")
@@ -180,6 +180,6 @@ def get_relevant_file_dicts(date_range: tuple[pendulum.DateTime, pendulum.DateTi
     file_dicts = _scan_ftp_files(start_date, end_date, source_filter)
 
     if file_dicts:
-        apply_backfill_order_flags(file_dicts, context, source_key="source")
+        apply_backfill_order_flags(file_dicts, context, source_key="source", date_key="date")
 
     return file_dicts

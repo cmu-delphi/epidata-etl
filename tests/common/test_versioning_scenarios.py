@@ -31,7 +31,7 @@ import polars as pl
 import pytest
 
 from ..conftest import CONSTS, get_table_data, load_csv_to_postgres, run_sql_file
-from dags.common.task_groups.versioning import versioned_table_insert_sql
+from dags.common.task_groups.versioning import run_versioning_ingest
 
 SQL_DIR = CONSTS.SQL_ROOT / "common" / "versioning"
 TEST_SCENARIOS_DIR = CONSTS.DATA_PATH_FULL / "versioning"
@@ -49,6 +49,8 @@ SHARED_PARAMS = {
         "value_columns": ["value"],
         "value_tolerance": math.sqrt(sys.float_info.epsilon),
         "debug_versioning": True,
+        "time_window_column": "time_value",
+        "time_window_days": -1,
     }
 }
 
@@ -236,7 +238,10 @@ def run_insert_procedure(
         "source_table_name": source_table_name,
         "add_versioning_debug_comments": params["params"].get("add_versioning_debug_comments", False),
     }
-    versioned_table_insert_sql(pg_hook, flat_params, _TEST_CONTEXT)
+    mock_ti = MagicMock()
+    mock_ti.task.render_template.side_effect = lambda value, ctx: value
+    mock_context = {"ti": mock_ti}
+    run_versioning_ingest(pg_hook, flat_params, mock_context)
     pg_hook.run(f"DROP TABLE IF EXISTS {dag_schema}.{source_table_name};")
 
 

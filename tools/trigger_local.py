@@ -66,8 +66,6 @@ class Pipeline:
 
 COMMON_PARAMS = {
     "drop_temp_tables": False,  # Don't drop these, they're useful for debugging.
-    "backfill_make_metadata_tables": True,  # Not helpful, but it's worth it to test them.
-    "rebuild_constraints": True,  # Don't need these, but worth testing.
     "skip_acquisition": True,  # Don't need legacy acquisition.
     "queue_throttle_assets": True,  # Throttle asset events.
     "max_concurrent_pipeline_runs": 4,  # Trim down concurrency, to avoid problems.

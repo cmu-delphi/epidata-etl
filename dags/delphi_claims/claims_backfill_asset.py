@@ -16,6 +16,16 @@ DAG_PARAMS = (
     | GLOBAL_CONST.DAG_CONTROL_PARAMS
     | GLOBAL_CONST.BACKFILL_DAG_RUN_PARAMS
     | {
+        "time_window_days": Param(
+            default=365,
+            type="integer",
+            description="Restricts versioning's previous-version scan to this many days before the report date. -1 means scan all data.",
+        ),
+        "monthly_snapshots": Param(
+            True,
+            type="boolean",
+            description="When True, only the first data drop of each calendar month skips time windowing (time_window_days=-1); subsequent drops in the same month use a 365-day window.",
+        ),
         "source_filter": Param(
             default="both",
             type="string",
@@ -58,7 +68,8 @@ def backfill_dag():
         max_active_tis_per_dag=1,
     )
     def create_asset_events(file_dict, **context):
-        file_dict["is_backfill"] = True
+        file_dict["init_versioning_with_indices"] = False
+        file_dict["overwrite_flag"] = True
         # report_date is report_ts_nominal and it should match the date in the
         # filename.
         file_dict["report_date"] = file_dict["date"]
