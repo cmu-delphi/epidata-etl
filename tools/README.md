@@ -1,5 +1,62 @@
 # Tools
 
+## Trigger Local
+
+This is intended to be a fully-automated, luxury, pipeline integration testing tool. 
+
+### Quickstart
+
+Intended workflow:
+
+```sh
+# Switch to the development branch.
+git checkout development
+
+# Trigger all active DAGs (specified in the script) in backfill and regular asset mode. Runs geomap first.
+uv run tools/trigger_local.py run
+
+# Once all DAGs are done running without a problem, copy all active DAG versioning tables to the 'snapshot' schema.
+uv run tools/trigger_local.py snapshot
+
+# Switch to your feature branch.
+git checkout feature
+
+# Clear out old run data and run the pipeline again.
+uv run tools/trigger_local.py clean-run
+
+# Compares all active DAG versioning tables to the tables in the 'snapshot' schema.
+# Will report if there are any differences in the versioning tables.
+uv run tools/trigger_local.py compare
+```
+
+### Setup
+
+Setup requires specific files loaded in Minio for every DAG.
+This ensures that the snapshot doesn't drift and the comparison stays valid.
+You can download the needed files [here](https://drive.google.com/drive/folders/135NZdUAXGNChy98zFgVSdzVZPkUJw4Y7?usp=drive_link).
+Untar with `mkdir -p tests/data/full/ && tar xzf epidata-mini-s3.tar.gz -C tests/data/full/`. 
+Upload to your local Minio with `aws s3 cp tests/data/full/ s3://localdev --recursive` (or `just load-minio-test-data`).
+Check that the file structure is appropriate with `aws s3 ls s3://localdev --recursive`.
+You should now be set to use this script.
+(Note that the claims files are not included, since they are private and sensitive. 
+For the claims pipeline to work, update your connections with the right FTP credentials.)
+
+### Updating the files
+
+Whether we add a new DAG or just want to add some new files for testing, use this to bundle up the files
+and upload them to Google Drive.
+
+```sh
+# Pack up, preserving relative paths (exclude the versioning scenarios).
+tar czf epidata-mini-s3.tar.gz -C tests/data/full --exclude=./versioning
+
+# Peek into the archive, to inspect paths.
+tar tzf epidata-mini-s3.tar.gz | less
+
+# Unpack.
+mkdir -p tests/data/full/ && tar xzf epidata-mini-s3.tar.gz -C tests/data/full/
+```
+
 ## Deploy Development
 
 Primarily intended to be run in a github workflow, specifically `.github/workflows/deploy-development.yml`.
@@ -22,12 +79,17 @@ uv run tools/geo_cli.py --help
 ```
 
 The crosswalks 20190101 and 20200101 can be generated purely with online data.
-The crosswalk 20251017 depends on geocorr data `tests/data/full/geomap/geocorr2022_2514705059_clean.csv` (ask Dmitry) and online data.
+The crosswalk 20251017 depends on geocorr data, expected to be in
+`tests/data/full/geomap/geocorr2022_2514705059_clean.csv` (get it from [this
+Google Drive
+folder](https://drive.google.com/drive/u/1/folders/10YYBqjKNc9P2KPfxydFVD5uDWpc2pCN9)).
 
 The script tools/geo_cli.py can generate these crosswalks with (uses uv, but you can use the tool your prefer, the cli requires polars and pendulum)
 
 ```sh
+# Make the 2019 and 2020 crosswalks.
 uv run tools/geo_cli.py make-legacy-crosswalks
+# Make the 2025 crosswalk.
 uv run tools/geo_cli.py make-geocorr-crosswalk
 ```
 
@@ -38,6 +100,9 @@ Those scenarios are stored in the `tests/data/full/versioning` directory and
 then used by `tests/common/test_versioning_scenarios.py`.
 
 ```sh
+# Generate all test scenarios.
+uv run tools/generate_test_cases.py generate -s all
+# More specific commands.
 uv run tools/generate_test_cases.py --help
 ```
 

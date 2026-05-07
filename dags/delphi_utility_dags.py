@@ -1,6 +1,6 @@
 """Utility DAGs for versioning table maintenance.
 
-- clear_temp_tables: drop temp tables from a pipeline schema, optionally filtering by date string in table name.
+- drop_temp_tables: drop temp tables from a pipeline schema, optionally filtering by date string in table name.
 - drop_versioning_tables: nuke a pipeline's versioned schema + pipeline_runs history.
 - refresh_metadata_tables: recompute materialized metadata views for a pipeline table.
 - grant_schema_permissions: grant SELECT on a pipeline's versioned schema + versioning to a role.
@@ -31,7 +31,7 @@ PIPELINE_IDS = [
 
 
 @dag(
-    dag_id="clear_temp_tables",
+    dag_id="drop_temp_tables",
     schedule=None,
     start_date=datetime(2025, 1, 1),
     catchup=False,
@@ -49,7 +49,7 @@ PIPELINE_IDS = [
         ),
     },
 )
-def clear_temp_tables():
+def drop_temp_tables():
     @task
     def clear(**context):
         params = context["params"]
@@ -80,7 +80,7 @@ def clear_temp_tables():
     clear()
 
 
-clear_temp_tables()
+drop_temp_tables()
 
 
 @dag(

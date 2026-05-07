@@ -286,5 +286,6 @@ class PostgresHookDelphi(PostgresHook):
     def run_template(self, sql: str | Path, params: dict, context: dict, *args, **kwargs):  # pragma: no cover
         """Render a template and run the resulting SQL."""
         sql = self.render_sql(sql, params, context)
+        self.logger.info("Context and rendered params: ", context)
         self.logger.info("Rendered SQL", sql=sql)
         self.run(sql, *args, **kwargs)

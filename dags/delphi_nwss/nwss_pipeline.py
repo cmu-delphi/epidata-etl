@@ -235,7 +235,7 @@ def nwss():
     # Explicit table list because flu_ is a prefix of flu_h5_, so substring
     # matching by date would have flu_ runs delete temp tables for flu_h5_ runs.
     @task(trigger_rule="all_done")
-    def cleanup_temp_tables_task(cleanup, pull_table_name, norm_table_name, long_table_name, aux_data_table_name):
+    def drop_temp_tables_task(cleanup, pull_table_name, norm_table_name, long_table_name, aux_data_table_name):
         if not cleanup:
             return
         pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
@@ -243,8 +243,8 @@ def nwss():
         for table_name in tables_to_drop:
             pg_hook.run(f"DROP TABLE IF EXISTS {CONST.PIPELINE_ID}.{table_name} CASCADE")
 
-    cleanup = cleanup_temp_tables_task(
-        config["cleanup_temp_tables"],
+    cleanup = drop_temp_tables_task(
+        config["drop_temp_tables"],
         config["pull_table_name"],
         config["norm_table_name"],
         config["long_table_name"],

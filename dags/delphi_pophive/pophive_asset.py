@@ -3,6 +3,7 @@
 import re
 from datetime import datetime
 
+import pendulum
 from airflow.exceptions import AirflowFailException
 from airflow.sdk import Asset, Label, Metadata, dag, task
 from airflow.sdk.bases.sensor import PokeReturnValue
@@ -16,6 +17,7 @@ from dags.common.utils.helper_functions import (
     ensure_dag_params,
     get_s3_latest_file_metadata,
     make_asset_result,
+    throttle_asset_event,
 )
 
 DAG_PARAMS = GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS | GLOBAL_CONST.DAG_CONTROL_PARAMS
@@ -86,6 +88,13 @@ def pophive_asset():
         )
         file_dict = S3FileMetadata.from_s3_filename(filename).__dict__
         merged_file = ensure_dag_params(file_dict, DAG_PARAMS, context)
+        throttle_asset_event(
+            context,
+            dag_id=CONST.PIPELINE_ID,
+            sources=["main"],
+            queue_key=merged_file["filename"],
+            report_ts_nominal=pendulum.from_format(merged_file["source_date"], "YYYYMMDD"),
+        )
         yield Metadata(asset=pophive_asset, extra=merged_file)
 
     branch = branch_on_run_type()

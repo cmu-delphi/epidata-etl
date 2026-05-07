@@ -1,14 +1,12 @@
 """Hospital-admissions and Doctors-visits ingestion."""
 
-import time
-
 import pendulum
 import structlog
 from airflow.sdk import Asset, Metadata, Param, dag, task
 
 import dags.common.utils.constants as GLOBAL_CONST
 import dags.delphi_claims.utils.constants as CONST
-from dags.common.utils.helper_functions import ensure_dag_params
+from dags.common.utils.helper_functions import ensure_dag_params, throttle_asset_event
 from dags.delphi_claims.utils.claims_tasks import get_relevant_file_dicts
 
 DAG_PARAMS = (
@@ -33,9 +31,6 @@ DAG_PARAMS = (
     catchup=False,
     tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, CONST.PIPELINE_ID, GLOBAL_CONST.TAG_ASSET_GENERATOR],
     template_searchpath=CONST.SEARCHPATH,
-    # this is 1 because there is a bug when assets are generated at times that are too close together, see
-    # https://github.com/apache/airflow/issues/54659
-    max_active_runs=1,
     params=DAG_PARAMS,
 )
 def claims_asset():
@@ -65,11 +60,17 @@ def claims_asset():
         max_active_tis_per_dag=1,
     )
     def add_asset_metadata(file: dict, **context):
-        time.sleep(5)
         # report_date is report_ts_nominal and it should match the date in the
         # filename.
         file["report_date"] = file["date"]
         merged_file = ensure_dag_params(file, DAG_PARAMS, context)
+        throttle_asset_event(
+            context,
+            dag_id=CONST.PIPELINE_ID,
+            sources=[merged_file["source"]],
+            queue_key=merged_file["source_timestamp_key"],
+            report_ts_nominal=merged_file["date"],
+        )
         yield Metadata(asset=claims_asset, extra=merged_file)
 
     add_asset_metadata.expand(file=files)

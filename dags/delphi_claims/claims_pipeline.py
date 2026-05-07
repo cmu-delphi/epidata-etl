@@ -7,7 +7,7 @@ import dags.common.utils.constants as GLOBAL_CONST
 import dags.delphi_claims.utils.constants as CONST
 from dags.common.operators.acq_operator import AcquisitionOperator
 from dags.common.utils.helper_functions import (
-    cleanup_temp_tables_by_pattern,
+    drop_temp_tables_by_pattern,
     get_asset_metadata,
     print_asset_metadata,
     resolve_config_bundle,
@@ -105,8 +105,8 @@ def claims_data():
         geomap_group["after"] >> acquisition_task
         geomap_group["after"] >> versioning_group["before"]
 
-    cleanup = cleanup_temp_tables_by_pattern(
-        CONST.PIPELINE_ID, GLOBAL_CONST.PG_CONN_ID, config["cleanup_temp_tables"], config["source_timestamp_key"]
+    cleanup = drop_temp_tables_by_pattern(
+        CONST.PIPELINE_ID, GLOBAL_CONST.PG_CONN_ID, config["drop_temp_tables"], config["source_timestamp_key"]
     )
     versioning_group["after"] >> cleanup
     acquisition_task >> cleanup

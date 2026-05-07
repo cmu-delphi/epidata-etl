@@ -444,7 +444,7 @@ def ensure_dag_params(metadata: dict, dag_params, context) -> dict:
 
 
 @task(trigger_rule="none_failed_min_one_success")
-def cleanup_temp_tables_by_pattern(pipeline_id: str, pg_conn_id: str, cleanup: bool, pattern: str):
+def drop_temp_tables_by_pattern(pipeline_id: str, pg_conn_id: str, cleanup: bool, pattern: str):
     """Drop temp tables in `pipeline_id` schema whose names contain `pattern`."""
     if not cleanup:
         return
@@ -527,24 +527,37 @@ def enqueue_and_wait_for_capacity(
     )
 
 
-def throttle_backfill_asset_events(
+def throttle_asset_event(
     context,
     dag_id: str,
     sources: list[str],
     queue_key: str,
     report_ts_nominal,
 ) -> None:
-    """Throttle backfill asset event emission.
+    """Three-tier throttle applied before each asset event is emitted.
 
-    Uses FIFO run_queue polling when queue_throttle_assets=True (the default),
-    falling back to a fixed sleep otherwise. The sleep is skipped for the very
-    first mapped task instance to avoid unnecessary delay at the start of a run.
+    Tier 1 — base delay (always): sleep 5 s to prevent Airflow from coalescing
+    consecutive events into a single DAG run (upstream bug: apache/airflow#54659).
 
-    `sources` is a list of versioning queue names (i.e. version_table_name values)
-    used by the downstream pipeline. Capacity is checked across all of them before
-    any reservation is made.
+    Tier 2 — queue throttle (backfill default, queue_throttle_assets=True):
+    enqueue into run_queue and block until in-flight pipeline runs for this source
+    drop below max_concurrent_pipeline_runs. The pipeline dequeues on versioning
+    completion, giving FIFO ordering across runs. Skipped for map_index=0 so the
+    first event fires without waiting.
+
+    Tier 3 — fixed delay (backfill fallback, queue_throttle_assets=False):
+    sleep delay_assets seconds between events. Used when the downstream pipeline
+    includes legacy Acquisition (runs outside Airflow, so the queue cannot
+    observe its completion). Regular DAGs do not declare delay_assets and never
+    enter this branch.
+
+    `sources` is a list of versioning queue names (version_table_name values).
+    Capacity is checked across all of them before any reservation is made.
     """
-    if context["params"].get("queue_throttle_assets", True):
+    # Small delay to make sure Airflow doesn't clump Asset events into a
+    # single DAG run. See https://github.com/apache/airflow/issues/54659.
+    time.sleep(5)
+    if context["params"].get("queue_throttle_assets", False):
         enqueue_and_wait_for_capacity(
             pg_conn_id=GLOBAL_CONST.PG_CONN_ID,
             dag_id=dag_id,
@@ -553,5 +566,5 @@ def throttle_backfill_asset_events(
             report_ts_nominal=report_ts_nominal,
             max_concurrent=context["params"].get("max_concurrent_pipeline_runs", 1),
         )
-    elif context["ti"].map_index != 0:
-        time.sleep(context["params"].get("delay_assets", 1))
+    elif "delay_assets" in context["params"] and context["ti"].map_index != 0:
+        time.sleep(context["params"]["delay_assets"])

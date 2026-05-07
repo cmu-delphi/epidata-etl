@@ -65,6 +65,23 @@ def make_versioning_tasks(
 
     @task.sensor(poke_interval=10, timeout=24 * 60 * 60, mode="poke")
     def wait_for_queue_ordering(report_ts_nominal, version_table_name):
+        """Pipeline-side dequeue check (consumer).
+
+        Regular runs do not use this (queue is empty, so they pass through
+        immediately); backfill DAGs use this queue by default (unless
+        queue_throttle_assets=False).
+
+        The mode=poke is because the poke_interval is fast enough to where
+        mode=reschedule's overhead makes a big difference and causes a lot of
+        unnecessary work for the scheduler. In practice, the used worker slot is
+        not a big deal.
+
+        Polls until no earlier-nominal-timestamp entry for this DAG + source
+        exists in run_queue, ensuring FIFO ordering when multiple backfill runs
+        are in-flight. The asset-side producer (throttle_asset_event) enqueues
+        and waits for capacity; this sensor waits for earlier runs to clear
+        before versioning begins, then dequeues on completion.
+        """
         pg_hook = PostgresHookDelphi(postgres_conn_id=PG_CONN_ID)
         pg_hook.run(
             f"""CREATE SCHEMA IF NOT EXISTS {pipeline_run_schema};
@@ -92,6 +109,35 @@ def make_versioning_tasks(
     @task(max_active_tis_per_dag=1)
     def set_versioning_setup(version_table_name, **context):
         pg_hook = PostgresHookDelphi(postgres_conn_id=PG_CONN_ID)
+
+        # Avoid running DDL when tables already exist. CREATE TABLE IF NOT EXISTS
+        # takes AccessExclusiveLock unconditionally, and concurrent calls from
+        # different DAG runs deadlock on the lock upgrade against concurrent INSERTs.
+        versioned_schema = f"{DAG_ID}_versioned"
+        existing = {
+            (row[0], row[1])
+            for row in pg_hook.get_records(
+                f"""
+                SELECT table_schema, table_name FROM information_schema.tables
+                WHERE (table_schema = '{pipeline_run_schema}' AND table_name = 'pipeline_runs')
+                   OR (table_schema = '{versioned_schema}' AND table_name = '{version_table_name}')
+                   OR (table_schema = '{versioned_schema}' AND table_name = '{version_table_name}_audit')
+                """
+            )
+        }
+        needed = {
+            (pipeline_run_schema, "pipeline_runs"),
+            (versioned_schema, version_table_name),
+            (versioned_schema, f"{version_table_name}_audit"),
+        }
+        if existing == needed:
+            logger.info(
+                "Versioning tables already exist, skipping setup",
+                dag_schema=DAG_ID,
+                version_table_name=version_table_name,
+            )
+            return
+
         pg_hook.run_template(
             sql=_SQL_DIR / "initialize.sql",
             params={
@@ -245,7 +291,10 @@ def versioned_table_insert_sql(pg_hook, params, context):
                 "define_enriched_raw_table": _SQL_DIR / "ingest-enrich.sql",
                 "update_existing_rows": _SQL_DIR / "ingest-update.sql",
                 "insert_new_rows": _SQL_DIR / "ingest-insert.sql",
-                "delete_invalid_rows": _SQL_DIR / "ingest-delete.sql",
+                # TODO: Do not run delete - it is slow and its logic is
+                # untested. In practice, if we're running sequential backfills,
+                # we shouldn't need it anyway.
+                # "delete_invalid_rows": _SQL_DIR / "ingest-delete.sql",
             }
 
             def _timed(name, sql, fetch_one=False, profile_mode=False):
@@ -285,7 +334,8 @@ def versioned_table_insert_sql(pg_hook, params, context):
                 _timed(step, _render(file_name, extra_params=merge_extra), profile_mode=profile_mode)
 
         conn.commit()
-    except:
+    except Exception as e:
         conn.rollback()
+        raise e
     finally:
         conn.close()

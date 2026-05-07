@@ -32,18 +32,23 @@ BACKFILL_DAG_RUN_PARAMS = {
         True,
         type="boolean",
         description=(
-            "If True, use run_queue polling to throttle asset events: the next event is emitted once "
-            "the current pipeline's versioning step completes. "
-            "If False, fall back to a fixed delay_assets sleep between events. "
-            "Set to False when the downstream pipeline involves legacy Acquisition, which runs outside "
-            "Airflow and adds significant wall-clock time that the queue cannot observe."
+            "Backfill default override: emit each asset event only once the prior pipeline run has drained "
+            "the run_queue. Set to False when running against a deployment that includes legacy Acquisition, "
+            "which runs outside Airflow and adds wall-clock time that the queue cannot observe."
         ),
     ),
-    "max_concurrent_pipeline_runs": Param(
-        10,
+    "delay_assets": Param(
+        60 * 60,
         type="integer",
-        description="Max downstream pipeline runs allowed in-flight before the next asset event is emitted. Only used when queue_throttle_assets is True.",
+        description=(
+            "Seconds to sleep between asset events, on top of the 5 s base delay. "
+            "Only active when queue_throttle_assets=False (legacy-Acquisition fallback). "
+            "Default of 1 hour covers most legacy Acquisition run times. "
+            "Leave queue_throttle_assets=True unless the deployment includes legacy Acquisition running outside Airflow."
+        ),
     ),
+    "start_date": Param(type="string", format="date"),
+    "end_date": Param(type="string", format="date"),
 }
 
 # Metadata parameters for a given DAG run.
@@ -89,10 +94,25 @@ DAG_CONTROL_PARAMS = {
         type="boolean",
         description="If true, skips acquisition operations.",
     ),
-    "cleanup_temp_tables": Param(
+    "drop_temp_tables": Param(
         default=os.getenv("CLEANUP_TEMP_TABLES", "true").lower() == "true",
         type="boolean",
         description="If true, drops temporary staging tables after the pipeline run completes.",
+    ),
+    "queue_throttle_assets": Param(
+        default=False,
+        type="boolean",
+        description=(
+            "If True, the asset-emit task enqueues into run_queue and waits for capacity before emitting; "
+            "the downstream pipeline's versioning step dequeues on completion. Off by default for normal "
+            "scheduled runs (one-off events don't need throttling); turn on when triggering many DAGs at "
+            "once and you want the queue to serialize parallelism. Backfill DAGs override this to True."
+        ),
+    ),
+    "max_concurrent_pipeline_runs": Param(
+        default=10,
+        type="integer",
+        description="Max downstream pipeline runs allowed in-flight before the next asset event is emitted. Only used when queue_throttle_assets is True.",
     ),
 }
 

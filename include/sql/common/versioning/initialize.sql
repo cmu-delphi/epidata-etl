@@ -11,9 +11,8 @@
 -- Expectations:
 -- * Source table already exists at dag_schema.source_table_name
 
--- Serialize concurrent setup calls within the same dag to avoid race conditions
--- on the shared pipeline_runs table and schema creation.
-SELECT pg_advisory_xact_lock(hashtext('{{ params.pipeline_run_schema }}_{{ params.dag_schema }}_init'));
+-- Serialize concurrent first-run initializations to prevent lock-upgrade deadlocks.
+SELECT pg_advisory_xact_lock(hashtext('delphi_versioning_initialize'));
 
 -- Two namespaces: one for global metadata tables and one for DAG-specific versioning tables.
 CREATE SCHEMA IF NOT EXISTS {{ params.pipeline_run_schema }};

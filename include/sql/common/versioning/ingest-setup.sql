@@ -9,6 +9,11 @@
 -- next_pipeline only looks for report_ts_nominal > current, so the newly
 -- inserted row never appears there regardless.
 
+-- Serialize against concurrent initialize.sql runs (same lock, same hash).
+-- initialize.sql takes AccessExclusiveLock on pipeline_runs via CREATE TABLE IF NOT EXISTS;
+-- without this, an ingest INSERT can deadlock with a concurrent first-run setup.
+SELECT pg_advisory_xact_lock(hashtext('delphi_versioning_initialize'));
+
 WITH
 is_latest_cte AS (
     SELECT

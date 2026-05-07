@@ -8,7 +8,7 @@ from airflow.sdk import Asset, Metadata, Param, dag, task
 
 import dags.common.utils.constants as GLOBAL_CONST
 import dags.delphi_claims.utils.constants as CONST
-from dags.common.utils.helper_functions import ensure_dag_params, throttle_backfill_asset_events
+from dags.common.utils.helper_functions import ensure_dag_params, throttle_asset_event
 from dags.delphi_claims.utils.claims_tasks import get_relevant_file_dicts
 
 DAG_PARAMS = (
@@ -16,25 +16,11 @@ DAG_PARAMS = (
     | GLOBAL_CONST.DAG_CONTROL_PARAMS
     | GLOBAL_CONST.BACKFILL_DAG_RUN_PARAMS
     | {
-        "start_date": Param(
-            type="string", format="date", description="inclusive (any data released on this day is included)."
-        ),
-        "end_date": Param(type="string", format="date", description="exclusive (data strictly before this date)."),
         "source_filter": Param(
             default="both",
             type="string",
             enum=["both", "inpatient_adm", "outpatient_ov"],
             description="Only include files matching this source type. 'both' means include both inpatient and outpatient files.",
-        ),
-        "delay_assets": Param(
-            60 * 60,
-            type="integer",
-            description=(
-                "Seconds to sleep between asset events. Only active when queue_throttle_assets=False."
-                "Default tuned to ~1 hr per legacy Acquisition run. "
-                "Set queue_throttle_assets=False and keep this at 3600 when running against a deployment "
-                "that includes legacy Acquisition; leave queue_throttle_assets=True otherwise."
-            ),
         ),
     }
 )
@@ -77,7 +63,7 @@ def backfill_dag():
         # filename.
         file_dict["report_date"] = file_dict["date"]
         merged_file = ensure_dag_params(file_dict, DAG_PARAMS, context)
-        throttle_backfill_asset_events(
+        throttle_asset_event(
             context,
             dag_id=CONST.PIPELINE_ID,
             sources=[

@@ -4,7 +4,7 @@ import logging
 from datetime import datetime
 
 import pendulum
-from airflow.sdk import Asset, Metadata, Param, dag, task
+from airflow.sdk import Asset, Metadata, dag, task
 
 import dags.common.utils.constants as GLOBAL_CONST
 import dags.delphi_nssp.utils.constants as CONST
@@ -12,27 +12,11 @@ from dags.common.utils.helper_functions import (
     apply_backfill_order_flags,
     ensure_dag_params,
     get_s3_all_files_metadata,
-    throttle_backfill_asset_events,
+    throttle_asset_event,
 )
 
 DAG_PARAMS = (
-    GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS
-    | GLOBAL_CONST.DAG_CONTROL_PARAMS
-    | GLOBAL_CONST.BACKFILL_DAG_RUN_PARAMS
-    | {
-        "start_date": Param(type="string", format="date"),
-        "end_date": Param(type="string", format="date"),
-        "delay_assets": Param(
-            30 * 60,
-            type="integer",
-            description=(
-                "Seconds to sleep between asset events. Only active when queue_throttle_assets=False."
-                "Default tuned to 30 min per legacy Acquisition run. "
-                "Set queue_throttle_assets=False and keep this at 1800 when running against a deployment "
-                "that includes legacy Acquisition; leave queue_throttle_assets=True otherwise."
-            ),
-        ),
-    }
+    GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS | GLOBAL_CONST.DAG_CONTROL_PARAMS | GLOBAL_CONST.BACKFILL_DAG_RUN_PARAMS
 )
 
 
@@ -100,7 +84,7 @@ def nssp_backfill_dag():
     def create_asset_events(file_dict, **context):
         file_dict["is_backfill"] = True
         merged_file = ensure_dag_params(file_dict, DAG_PARAMS, context)
-        throttle_backfill_asset_events(
+        throttle_asset_event(
             context,
             dag_id=CONST.PIPELINE_ID,
             sources=["main"],  # Only one queue for NSSP, since main and prelim go to the same versioning table.
