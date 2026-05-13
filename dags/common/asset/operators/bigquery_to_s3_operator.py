@@ -4,7 +4,7 @@ from typing import Collection, Sequence
 
 from airflow.models import BaseOperator
 
-from dags.common.utils.data_loading import load_from_bigquery_to_s3
+from dags.common.asset.utils.data_loading import load_from_bigquery_to_s3
 
 
 class BigQueryToS3Operator(BaseOperator):

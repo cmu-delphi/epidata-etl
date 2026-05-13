@@ -5,14 +5,14 @@ from pathlib import Path
 
 from airflow.sdk import Asset, dag, task, task_group
 
+import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_pophive.utils.constants as CONST
-from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
-from dags.common.operators.geomap_operator import GeomapOperator
-from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
-from dags.common.operators.sql_double_template import SQLExecuteQueryDoubleOperator
-from dags.common.task_groups.versioning import make_versioning_tasks
-from dags.common.utils import constants as GLOBAL_CONST
-from dags.common.utils.helper_functions import (
+from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
+from dags.common.pipeline.operators.geomap_operator import GeomapOperator
+from dags.common.pipeline.operators.s3_postgres_operator import S3ToPostgresOperator
+from dags.common.pipeline.operators.sql_double_template import SQLExecuteQueryDoubleOperator
+from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
+from dags.common.pipeline.utils.helper_functions import (
     drop_temp_tables_by_pattern,
     get_asset_metadata,
     print_asset_metadata,
@@ -36,9 +36,7 @@ from dags.common.utils.helper_functions import (
     max_active_runs=1000,
 )
 def pophive():
-    pophive_asset = Asset(CONST.ASSET_NAME)
-
-    @task(inlets=[pophive_asset], multiple_outputs=True)
+    @task(inlets=[CONST.ASSET], multiple_outputs=True)
     def resolve_pipeline_config(**context):
         """Extract all metadata from the asset event and compute derived table names."""
         triggering_asset_events = context["triggering_asset_events"]

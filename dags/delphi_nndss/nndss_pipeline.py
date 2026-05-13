@@ -4,13 +4,13 @@ from datetime import datetime
 from pathlib import Path
 
 from airflow.exceptions import AirflowFailException
-from airflow.sdk import Asset, dag, task
+from airflow.sdk import dag, task
 
-import dags.common.utils.constants as GLOBAL_CONST
+import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nndss.utils.constants as CONST
-from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
-from dags.common.task_groups.versioning import make_versioning_tasks
-from dags.common.utils.helper_functions import (
+from dags.common.pipeline.operators.s3_postgres_operator import S3ToPostgresOperator
+from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
+from dags.common.pipeline.utils.helper_functions import (
     drop_temp_tables_by_pattern,
     get_asset_metadata,
     print_asset_metadata,
@@ -41,14 +41,12 @@ from dags.delphi_nndss.utils.nndss_tasks import nndss_geomapping, normalize_nnds
     max_active_runs=1000,
 )
 def nndss():
-    nndss_asset = Asset(CONST.ASSET_NAME)
-
-    @task(inlets=[nndss_asset], multiple_outputs=True)
+    @task(inlets=[CONST.ASSET], multiple_outputs=True)
     def resolve_pipeline_config(**context):
         """Extract all metadata from the asset event and compute derived table names."""
         triggering_asset_events = context["triggering_asset_events"]
-        print_asset_metadata(triggering_asset_events, nndss_asset)
-        asset_metadata = get_asset_metadata(triggering_asset_events, nndss_asset)
+        print_asset_metadata(triggering_asset_events, CONST.ASSET)
+        asset_metadata = get_asset_metadata(triggering_asset_events, CONST.ASSET)
 
         table_prefix = asset_metadata.get("metadata", None)
         if table_prefix is None:
@@ -69,7 +67,7 @@ def nndss():
             )
 
         versioning_config = resolve_config_bundle(
-            GLOBAL_CONST.VERSIONING_CONFIG, triggering_asset_events, nndss_asset, context
+            GLOBAL_CONST.VERSIONING_CONFIG, triggering_asset_events, CONST.ASSET, context
         )
         return {
             **{k: v for k, v in asset_metadata.items() if k not in versioning_config},

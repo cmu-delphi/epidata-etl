@@ -13,7 +13,6 @@ on:
       - '.astro/**'
       - '**/*.md'
       - '**/__init__.py'
-      - 'dags/_template/**'
       - 'dags/test/**'
       - '*.yaml'
       - '*.yml'

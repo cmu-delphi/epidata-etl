@@ -5,8 +5,8 @@ from typing import Collection
 import structlog
 from airflow.models import BaseOperator
 
-from dags.common.hooks.census_hook import CensusHook
-from dags.common.utils.data_loading import load_dict_iterator_to_s3_csv_gz
+from dags.common.asset.hooks.census_hook import CensusHook
+from dags.common.asset.utils.data_loading import load_dict_iterator_to_s3_csv_gz
 
 
 class CensusOperator(BaseOperator):

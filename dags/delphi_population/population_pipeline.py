@@ -6,10 +6,10 @@ from airflow.providers.standard.operators.empty import EmptyOperator
 from airflow.providers.standard.operators.python import BranchPythonOperator
 from airflow.sdk import dag, task_group
 
-import dags.common.utils.constants as GLOBAL_CONST
+import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_population.utils.constants as CONST
-from dags.common.operators.census_operator import CensusOperator
-from dags.common.utils.helper_functions import determine_pull_source
+from dags.common.asset.utils.helper_functions import determine_pull_source
+from dags.common.pipeline.operators.census_operator import CensusOperator
 from dags.delphi_population.utils.population_tasks import join_years_upload_postgres
 
 

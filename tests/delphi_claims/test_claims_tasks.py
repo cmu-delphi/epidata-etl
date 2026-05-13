@@ -4,8 +4,8 @@ import pendulum
 import pytest
 from airflow.exceptions import AirflowFailException
 
-from dags.delphi_claims.utils import claims_tasks
-from dags.delphi_claims.utils.claims_utils import ClaimsFTPMetadata
+from dags.delphi_claims_data.utils import claims_tasks
+from dags.delphi_claims_data.utils.claims_utils import ClaimsFTPMetadata
 from tests.conftest import get_callable_from_task
 
 
@@ -54,7 +54,7 @@ def test_get_relevant_file_dicts_returns_expected(mocker):
         return None
 
     mocker.patch(
-        "dags.delphi_claims.utils.claims_tasks.parse_claims_ftp_filename",
+        "dags.delphi_claims_data.utils.claims_tasks.parse_claims_ftp_filename",
         side_effect=fake_parse,
     )
 
@@ -80,7 +80,7 @@ def test_get_relevant_file_dicts_returns_expected(mocker):
     fake_ssh_client = FakeSSHClient(fake_sftp)
 
     mock_ssh_cls = mocker.patch(
-        "dags.delphi_claims.utils.claims_tasks.SSHHook",
+        "dags.delphi_claims_data.utils.claims_tasks.SSHHook",
     )
     mock_ssh = mock_ssh_cls.return_value
     mock_ssh.get_conn.return_value = fake_ssh_client
@@ -95,7 +95,7 @@ def test_get_relevant_file_dicts_returns_expected(mocker):
         (pendulum.datetime(2024, 1, 1), pendulum.datetime(2024, 2, 1)), **context
     )
 
-    # One aggregated dict for source_timestamp_key "claims__2024_01_10t00_00" (chunks merged)
+    # One aggregated dict for table_postfix "claims_202401"
     assert isinstance(result, list)
     assert len(result) == 1
     file_dict = result[0]
@@ -132,7 +132,7 @@ def test_get_relevant_file_dicts_raises_when_no_files(mocker):
     fake_ssh_client = FakeSSHClient(fake_sftp)
 
     mock_ssh_cls = mocker.patch(
-        "dags.delphi_claims.utils.claims_tasks.SSHHook",
+        "dags.delphi_claims_data.utils.claims_tasks.SSHHook",
     )
     mock_ssh = mock_ssh_cls.return_value
     mock_ssh.get_conn.return_value = fake_ssh_client
@@ -176,7 +176,7 @@ def test_get_relevant_file_dicts_source_filter(mocker):
         return None
 
     mocker.patch(
-        "dags.delphi_claims.utils.claims_tasks.parse_claims_ftp_filename",
+        "dags.delphi_claims_data.utils.claims_tasks.parse_claims_ftp_filename",
         side_effect=fake_parse,
     )
 
@@ -194,7 +194,7 @@ def test_get_relevant_file_dicts_source_filter(mocker):
             return self._sftp
 
     fake_sftp = FakeSFTPClient([file_obj_in, file_obj_out])
-    mock_ssh_cls = mocker.patch("dags.delphi_claims.utils.claims_tasks.SSHHook")
+    mock_ssh_cls = mocker.patch("dags.delphi_claims_data.utils.claims_tasks.SSHHook")
     mock_ssh_cls.return_value.get_conn.return_value = FakeSSHClient(fake_sftp)
 
     context = {"ds_nodash": "20240120", "params": {"source_filter": "inpatient_adm"}}

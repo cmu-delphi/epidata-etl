@@ -45,8 +45,8 @@ from airflow.providers.postgres.hooks.postgres import PostgresHook
 from airflow.providers.standard.operators.latest_only import LatestOnlyOperator
 from airflow.sdk import Param, dag, task, task_group
 
-from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
-from dags.common.utils.constants import BASE_SQL_PATH, TAG_UTILS
+from dags.common.core.constants import BASE_SQL_PATH, TAG_UTILS
+from dags.common.pipeline.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.delphi_geomap.constants import GeoCrosswalkConstants
 
 # connection ids

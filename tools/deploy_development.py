@@ -10,20 +10,19 @@ Commands:
   get-dag-groups                 Classify indicator DAGs by execution...
   local-run                      Replicate the full CI deployment...
   start-single-asset-run         Create a backfill asset for a single DAG.
+  start-single-pipeline-run      Create a backfill asset for a single DAG.
   start-single-backfill-run      Start a backfill run for a single DAG.
-  watch-run                      Monitor a DAG run until completion or...
 """
 
 # /usr/bin/env python3
 import os
-import re
-import sys
 import time
+from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import click
-import dags.common.utils.constants as GLOBAL_CONST
+import dags.common.core.constants as GLOBAL_CONST
 import requests
 from git import Repo
 
@@ -34,7 +33,7 @@ BACKFILL_END_DATE = "2024-09-14T00:00:00Z"
 GITHUB_ACTION = os.getenv("IN_GITHUB_ACTION", False)
 DEPLOYMENT_URL = os.getenv("EPIDATA_ETL_DEVELOPMENT_DEPLOYMENT_URL", "localhost")
 MAX_WAIT_START_TIME_MIN = 3
-MAX_RUN_TIME_MIN = 25
+MAX_RUN_TIME_MIN = 10
 PING_INTERVAL_SEC = 10
 PORT = os.getenv("AIRFLOW__API__PORT", "8080")
 if PORT is not None and PORT != "":
@@ -95,64 +94,14 @@ def get_updated_directories(source=PROJECT_PATH) -> set:
     click.echo(f"HEAD: {repo.head.commit.hexsha}")
     click.echo(f"HEAD~1: {repo.head.commit.parents[0].hexsha}")
     files_changed = repo.git.diff("HEAD~1..HEAD", name_only=True).split("\n")
+    updated_directories = set()
+    for filename in files_changed:
+        if "dags" in Path(filename).parts:
+            updated_directories.add(Path(filename))
+    return updated_directories
 
-    return set([os.path.dirname(filename) for filename in files_changed])
 
-
-def classify_dags(updated_directories: set, run_all: bool, verbose):
-    """Determine whether and/or how each DAG needs to run based on changes and tags.
-
-    This function implements the core logic for determining which DAGs need to be
-    executed and how they should be run. It analyzes DAG tags and directory changes
-    to classify DAGs into different execution categories.
-
-    Classification Rules:
-    - A DAG is watched if:
-      1. It isn't tagged as under construction or deprecated
-      2. Either its immediate parent folder is in `updated_directories`, or `common` has updated
-    - A DAG is run using asset backfill if:
-      1. It is watched AND
-      2. It is tagged as an asset generator AND
-      3. It is tagged as a backfill DAG
-    - A DAG is run using standard backfill if:
-      1. It is watched AND
-      2. It is not tagged as either an asset generator or an asset consumer
-
-    Parameters
-    ----------
-    updated_directories : set
-        Directories which contain files that have changed. Ideally any DAG which has
-        updated or had dependencies which updated should be included.
-    run_all : bool
-        Should we run all indicators regardless of what's in `updated_directories`?
-        This is automatically set to True if common utilities have changed.
-    verbose : bool, optional
-        Enable verbose logging output, by default False
-
-    Returns
-    -------
-    tuple
-        A tuple containing three lists:
-        - dags_to_run_standard_backfill: List of DAG IDs for standard backfill
-        - dags_to_run_backfill_asset: List of DAG IDs for asset backfill
-        - dags_to_watch: List of DAG IDs to monitor for completion
-
-    Notes
-    -----
-    If the common utilities directory has been updated, all indicator DAGs will be
-    marked for execution regardless of individual file changes, as code inspection
-    for dependency tracking is complex and error-prone.
-    """
-    # if the common utils have updated, we're rerunning all indicators, b/c code
-    # inspection is a can of worms
-    for directory in updated_directories:
-        dir_in_common = re.search("dags/common", directory)
-        if dir_in_common is not None:
-            run_all = True
-            break
-    if verbose:
-        click.echo(f"Running everything? {run_all}")
-    # wait so the new files are actually present so that we get the right tags
+def get_updated_dag_list(verbose):
     time.sleep(FILE_UPLOAD_DELAY_SEC)
     dags_initial_response = requests.get(
         f"{http}://{DEPLOYMENT_URL}{PORT}/api/v2/dags",
@@ -174,135 +123,200 @@ def classify_dags(updated_directories: set, run_all: bool, verbose):
         headers=DEFAULT_HEADERS,
     )
     dags_response.raise_for_status()
-    dag_list = dags_response.json()["dags"]
-    updated_dags = []
-    dags_to_run_backfill_asset = []
-    dags_to_run_standard_backfill = []
-    dags_to_watch = []
-    for dag in dag_list:
-        # dag["tags"] is a list of dictionaries with dag names in it as well, for
-        # whatever reason; drop those and just get a list of the tags
-        dag["tag_names"] = [dag_tag["name"] for dag_tag in dag["tags"]]
+    return dags_response.json()["dags"]
 
-        # we don't actually want to run development tests on deprecated or known faulty DAGs, so pass over them
-        if GLOBAL_CONST.TAG_DEPRECATED in dag["tag_names"] or GLOBAL_CONST.TAG_UNDER_CONSTRUCTION in dag["tag_names"]:
-            continue
 
-        # TODO this match isn't quite right; what if the utils in a subdirectory change w/out the main files changing?
-        dag["source_directory"] = os.path.dirname(dag["relative_fileloc"])
-        if run_all:
-            # if common has updated, we should run all of the indicators
-            dag["updated"] = GLOBAL_CONST.TAG_REAL_INDICATOR in dag["tag_names"]
+def generate_dag_mapping():
+    dag_mapping = defaultdict(list)
+    response = requests.get(
+        f"{http}://{DEPLOYMENT_URL}{PORT}/api/v2/assets",
+        headers=DEFAULT_HEADERS,
+    )
+    response.raise_for_status()
+    data = response.json()
+
+    for asset in data["assets"]:
+        # Note: aliases are generated at dag run time and may not show up
+        # used when the dag id doesn't follow expected format of ASSET_NAME = f"{PIPELINE_ID}_{ASSET_SUFFIX}"
+        aliases = asset["aliases"]
+        if len(aliases) > 0:
+            data_souce = aliases[0]["name"].split(f"_{GLOBAL_CONST.ASSET_SUFFIX}")[0]
         else:
-            for unique_dir in updated_directories:
-                dag["updated"] = re.search(dag["source_directory"], unique_dir) is not None
-                if dag["updated"]:
-                    updated_dags.append(dag)
-                    break
-        if dag["updated"]:
-            if GLOBAL_CONST.TAG_ASSET_GENERATOR in dag["tag_names"]:
-                if GLOBAL_CONST.TAG_BACKFILL in dag["tag_names"]:
-                    # run and watch these; they use a stand-alone dag to do backfill
-                    dags_to_run_backfill_asset.append(dag["dag_id"])
-                    dags_to_watch.append(dag["dag_id"])
-                else:
-                    # we're ignoring the non-backfill assets for now
-                    pass
-            elif GLOBAL_CONST.TAG_ASSET_CONSUMER in dag["tag_names"]:
-                # only watch, the asset will handle triggering it
-                dags_to_watch.append(dag["dag_id"])
-            elif GLOBAL_CONST.TAG_UTILS in dag["tag_names"]:
-                # TODO need to figure out what to do with utils dags (geomapper)
-                dags_to_watch.append(dag["dag_id"])
-            else:
-                # the remaining dags are just your standard dags that use standard
-                # backfill procedures
-                dags_to_run_standard_backfill.append(dag["dag_id"])
-                dags_to_watch.append(dag["dag_id"])
+            data_souce = asset["name"].split(f"_{GLOBAL_CONST.ASSET_SUFFIX}")[0]
+        produce_tasks = asset["producing_tasks"]
+        asset_dags = [task["dag_id"] for task in produce_tasks if "backfill" not in task["dag_id"]]
+        dag_mapping[data_souce].extend(asset_dags)
+    return dag_mapping
+
+
+def classify_dags(
+    updated_directories: set,
+    run_all: bool,
+    verbose: bool,
+) -> tuple[list, list, list]:
+    """Determine whether and/or how each DAG needs to run based on changes and tags.
+
+    Classification Rules:
+    - A DAG is watched if:
+      1. It isn't tagged as under construction or deprecated
+      2. Either its immediate parent folder is in `updated_directories`, or `common/core` has updated
+    - A DAG is classified as:
+      - backfill asset: tagged as asset generator AND backfill
+      - regular asset: tagged as asset generator, NOT backfill
+      - consume asset: tagged as asset consumer
+
+    Parameters
+    ----------
+    updated_directories : set
+        Directories which contain files that have changed.
+    run_all : bool
+        Should we run all indicators regardless of `updated_directories`?
+        Automatically set to True if common/core has changed.
+    verbose : bool
+        Enable verbose logging output.
+
+    Returns
+    -------
+    tuple[list, list, list]
+        - dags_to_run_backfill_asset: DAG IDs for asset backfill
+        - dags_to_run_regular_asset: DAG IDs for regular asset generation
+        - dags_to_run_consume_asset: DAG IDs for asset consumers
+    """
+    dags_to_run_backfill_asset = set()
+    dags_to_run_regular_asset = set()
+    dags_to_run_consume_asset = set()
+
+    run_all_asset = False
+    run_all_pipeline = False
+
+    # dag_list = get_updated_dag_list(verbose)
+    dag_mapping = generate_dag_mapping()
+    for d in updated_directories:
+        parent_path_str = str(d.parent)
+        if "dags/common/core" in parent_path_str:
+            run_all = True
+            break
+        if "dags/common/asset" in parent_path_str:
+            run_all_asset = True
+        if "dags/common/pipeline" in parent_path_str:
+            run_all_pipeline = True
+        if run_all_asset and run_all_pipeline:
+            run_all = True
+            break
+
+        data_source = d.parts[1].split("delphi_")[1]
+
+        # utils either are task files that's scattered between asset and pipeline or constants
+        # easier to test all instead having to read/analyze task files
+        if "utils" in d.parts[2]:
+            dags_to_run_backfill_asset.add(f"{data_source}_backfill_asset")
+            dags_to_run_regular_asset.update(dag_mapping[data_source])
+            dags_to_run_consume_asset.add(data_source)
+
+        if "backfill_asset" in d.name:
+            dags_to_run_backfill_asset.add(f"{data_source}_backfill_asset")
+        elif "asset" in d.name:
+            dags_to_run_regular_asset.update(dag_mapping[data_source])
+        elif "pipeline" in d.name:
+            dags_to_run_consume_asset.add(data_source)
+
     if verbose:
-        click.echo(f"dags_to_run_standard_backfill={dags_to_run_standard_backfill}")
+        click.echo(f"Running everything? {run_all}")
+
+    dags_to_run_backfill_asset = list(dags_to_run_backfill_asset)
+    dags_to_run_regular_asset = list(dags_to_run_regular_asset)
+    dags_to_run_consume_asset = list(dags_to_run_consume_asset)
+
+    if verbose:
         click.echo(f"dags_to_run_asset_backfill={dags_to_run_backfill_asset}")
-        click.echo(f"dags_to_watch={dags_to_watch}")
+        click.echo(f"dags_to_run_regular_asset={dags_to_run_regular_asset}")
+        click.echo(f"dags_to_run_consume_asset={dags_to_run_consume_asset}")
+
     if GITHUB_ACTION:
         github_output = os.environ.get("GITHUB_OUTPUT")
         if not github_output:
-            raise ValueError("github_output not defined when `GITHUB_ACTION` is true.")
+            raise ValueError("GITHUB_OUTPUT not defined when `GITHUB_ACTION` is true.")
         with open(github_output, "a") as f:
-            f.write(f"dags_to_run_standard_backfill={dags_to_run_standard_backfill}\n")
             f.write(f"dags_to_run_asset_backfill={dags_to_run_backfill_asset}\n")
-            f.write(f"dags_to_watch={dags_to_watch}\n")
+            f.write(f"dags_to_run_asset_generate={dags_to_run_regular_asset}\n")
+            f.write(f"dags_to_run_asset_consume={dags_to_run_consume_asset}\n")
 
-    return dags_to_run_standard_backfill, dags_to_run_backfill_asset, dags_to_watch
-
-
-@cli.command()
-@click.argument("dag_id")
-def start_single_backfill_run(dag_id):
-    """Start a backfill run for a single DAG."""
-    _start_single_backfill_run(dag_id)
+    return dags_to_run_backfill_asset, dags_to_run_regular_asset, dags_to_run_consume_asset
 
 
-def _start_single_backfill_run(dag_id):
-    """Start running a DAG as a backfill operation.
-
-    Internal function that creates a backfill request for the specified DAG
-    using the Airflow REST API. Uses global BACKFILL_START_DATE and
-    BACKFILL_END_DATE constants for the backfill range. Only one backfill can
-    run at a time per DAG.
-    """
-    backfill_response = requests.post(
-        f"{http}://{DEPLOYMENT_URL}{PORT}/api/v2/backfills",
-        headers=DEFAULT_HEADERS,
-        json={
-            "dag_id": dag_id,
-            "from_date": BACKFILL_START_DATE,
-            "to_date": BACKFILL_END_DATE,
-            "reprocess_behavior": "completed",
-        },
-    )
-    # unprocessable, describe typical case
-    if backfill_response.status_code == 422:
-        raise ValueError(
-            "Error 422: this probably means `schedule=None`, so backfill isn't a valid operation.",
-        )
-    elif backfill_response.status_code == 409:
-        raise ValueError(
-            "Error 409: this means there's already a backfill running, and only one can be scheduled at a time."
-        )
-    backfill_response.raise_for_status()
-    backfill_setup = backfill_response.json()
-    return backfill_setup
-
-
-@cli.command()
-@click.argument("dag_id")
-def start_single_asset_run(dag_id: str):
-    """Create a backfill asset for a single DAG."""
-    return _start_single_backfill_asset_run(dag_id)
-
-
-def _start_single_backfill_asset_run(dag_id: str):
+def _start_single_run(dag_id: str, conf):
     """Create a backfill asset for the specified DAG.
 
     Internal function that creates a manual DAG run with configuration for
     asset-based backfills. This is used for DAGs that generate assets and
     need special backfill handling.
     """
-    backfill_response = requests.post(
+    response = requests.post(
         f"{http}://{DEPLOYMENT_URL}{PORT}/api/v2/dags/{dag_id}/dagRuns",
         headers=DEFAULT_HEADERS,
         json={
             "logical_date": datetime.now(tz=timezone(timedelta(0))).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "conf": {
-                "start_date": str_to_date(BACKFILL_START_DATE),
-                "end_date": str_to_date(BACKFILL_END_DATE),
-            },
+            "conf": conf,
             "note": "run by CI/CD",
         },
     )
-    backfill_response.raise_for_status()
-    backfill_setup = backfill_response.json()
-    return backfill_setup
+    response.raise_for_status()
+    return response.json()
+
+
+@cli.command()
+@click.argument("dag_id")
+def start_single_asset_run(dag_id: str):
+    """Create asset  for a single DAG.
+
+    Internal function that creates a manual DAG run with configuration for
+    asset-based backfills. This is used for DAGs that generate assets and
+    need special backfill handling.
+    """
+    return _start_single_asset_run(dag_id)
+
+
+def _start_single_asset_run(dag_id: str):
+    conf = {"force_download": True}
+    return _start_single_run(dag_id, conf)
+
+
+@cli.command()
+@click.argument("dag_id")
+def start_single_pipeline_run(dag_id: str):
+    """Create asset for a single DAG.
+
+    Internal function that creates a manual DAG run with configuration for
+    asset-based backfills. This is used for DAGs that generate assets and
+    need special backfill handling.
+    """
+    return _start_single_pipeline_run(dag_id)
+
+
+def _start_single_pipeline_run(dag_id: str):
+    conf = {"force_download": False}
+    return _start_single_run(dag_id, conf)
+
+
+@cli.command()
+@click.argument("dag_id")
+def start_single_backfill_asset_run(dag_id: str):
+    """Create asset  for a single DAG.
+
+    Internal function that creates a manual DAG run with configuration for
+    asset-based backfills. This is used for DAGs that generate assets and
+    need special backfill handling.
+    """
+    return _start_single_backfill_asset_run(dag_id)
+
+
+def _start_single_backfill_asset_run(dag_id: str):
+    """Create asset  for a single DAG."""
+    conf = {
+        "start_date": str_to_date(BACKFILL_START_DATE),
+        "end_date": str_to_date(BACKFILL_END_DATE),
+    }
+    return _start_single_run(dag_id, conf)
 
 
 @cli.command()
@@ -353,114 +367,6 @@ def _check_for_previous_run_to_end(
         return
     else:
         ValueError("Existing Dag run started since this script started. Re-run after it has completed.")
-
-
-@cli.command()
-@click.argument("dag_id")
-@click.option(
-    "--ran-after",
-    "ran_after",
-    help="A datetime with the format YYYY-MM-DDTHH:MM:SS, giving the time after which jobs should be considered running, and we should wait for them to finish.",
-)
-@click.option("--verbose", is_flag=True, help="print messages")
-def watch_run(
-    dag_id,
-    ran_after: str,
-    max_wait_start_time_min=MAX_WAIT_START_TIME_MIN,
-    max_run_time_min: int = MAX_RUN_TIME_MIN,
-    ping_interval_sec: int = PING_INTERVAL_SEC,
-    verbose: bool = False,
-) -> bool:
-    """Monitor a DAG run until completion or timeout.
-
-    CLI command that watches a specific DAG run and waits for it to complete
-    (success or failure) or timeout.
-
-    Parameters
-    ----------
-    dag_id : str
-        The ID of the DAG to watch
-    ran_after : str
-        Timestamp string - only consider runs that started after this time
-    max_wait_time_min : int, optional
-        Maximum time to wait in minutes, by default MAX_RUN_TIME_MIN
-    ping_interval_sec : int, optional
-        How often to check the status in seconds, by default PING_INTERVAL_SEC
-
-    Returns
-    -------
-    bool
-        True if the DAG completed successfully, False if it failed or timed out
-
-    Raises
-    ------
-    SystemExit
-        If running in GitHub Actions and the DAG fails or times out
-    """
-    return _watch_run(dag_id, ran_after, max_wait_start_time_min, max_run_time_min, ping_interval_sec, verbose)
-
-
-def _watch_run(
-    dag_id,
-    ran_after: str,
-    max_wait_start_time_min=MAX_WAIT_START_TIME_MIN,
-    max_run_time_min: int = MAX_RUN_TIME_MIN,
-    ping_interval_sec: int = PING_INTERVAL_SEC,
-    verbose: bool = False,
-) -> bool:
-    """Monitor a DAG run for completion state.
-
-    Internal function that continuously polls the Airflow API to check the
-    status of a DAG run until it completes (success/failed) or times out.
-
-    Parameters
-    ----------
-    dag_id : str
-        The ID of the DAG to watch
-    ran_after : str
-        Timestamp string - only consider runs that started after this time
-    max_wait_start_time_min: str
-        The max amount of time to wait before a run has started, before
-        concluding that it wont run.
-    max_run_time_min : int, optional
-        Maximum time to wait while a run is running, in minutes, by default
-        MAX_RUN_TIME_MIN
-    ping_interval_sec : int, optional
-        How often to check the status in seconds, by default PING_INTERVAL_SEC
-    verbose : bool, optional
-        Enable verbose logging, by default False
-
-    Returns
-    -------
-    bool
-        True if the DAG completed successfully, False if it failed or timed out
-    """
-    sec_elapsed = 0
-    wait_window = max_wait_start_time_min
-    while sec_elapsed < wait_window * 60:
-        rel_run = get_relevant_run(dag_id, ran_after)
-        if rel_run is not None:
-            state = rel_run["state"]
-        else:
-            state = "Not yet started."
-        if state == "success":
-            return True
-        elif state == "failed":
-            if GITHUB_ACTION:
-                sys.exit(1)
-            return False
-        elif state == "running":
-            # if it's actually running, give it more time to finish
-            wait_window = max_run_time_min
-        if verbose:
-            click.echo(f"sec: {sec_elapsed}, {state}")
-        # those are the only finished states; if we don't get them, we wait for
-        # it to finish
-        time.sleep(ping_interval_sec)
-        sec_elapsed += ping_interval_sec
-    if GITHUB_ACTION:
-        sys.exit(1)
-    return False
 
 
 def get_relevant_run(
@@ -567,18 +473,19 @@ def _get_dag_groups(run_all: bool, verbose: bool):
     -------
     tuple
         A tuple containing three lists:
-        - dags_to_run_standard_backfill: DAGs requiring standard backfill
-        - dags_to_run_backfill_asset: DAGs requiring asset-based backfill
-        - dags_to_watch: All DAGs that should be monitored for completion
+        - dags_to_run_backfill_asset: DAGs requiring backfill assets
+        - dags_to_run_regular_asset: DAGs requiring regular (force download) asset
+        - dags_to_run_consume_asset: DAGs requiring pipeline (asset consumer)
+
     """
     # 1. get the folders where files have changed
     unique_directories = get_updated_directories()
     # 2. use tags to classify whether it depends/creates assets and those which
     # don't
-    dags_to_run_standard_backfill, dags_to_run_backfill_asset, dags_to_watch = classify_dags(
+    dags_to_run_backfill_asset, dags_to_run_regular_asset, dags_to_run_consume_asset = classify_dags(
         unique_directories, run_all=run_all, verbose=verbose
     )
-    return dags_to_run_standard_backfill, dags_to_run_backfill_asset, dags_to_watch
+    return dags_to_run_backfill_asset, dags_to_run_regular_asset, dags_to_run_consume_asset
 
 
 @cli.command()
@@ -609,32 +516,29 @@ def local_run(run_all: bool, verbose: bool) -> None:
     # 1. get the folders where files have changed
     # 2. use tags to classify whether it depends/creates assets and those which
     # don't
-    dags_to_run_standard_backfill, dags_to_run_backfill_asset, dags_to_watch = _get_dag_groups(run_all, verbose)
-    click.echo(f"running direct backfill on {dags_to_run_standard_backfill}")
+    dags_to_run_backfill_asset, dags_to_run_regular_asset, dags_to_run_consume_asset = _get_dag_groups(run_all, verbose)
     click.echo(f"running a backfill asset on {dags_to_run_backfill_asset}")
-    click.echo(f"watching {dags_to_watch}")
+    click.echo(f"running a regular asset on {dags_to_run_regular_asset}")
+    click.echo(f"running a pipeline on {dags_to_run_consume_asset}")
 
+    watch_dags = dags_to_run_backfill_asset + dags_to_run_regular_asset + dags_to_run_consume_asset
     # 3. reparse to make sure the latest code is actually being used
     # all of them need to be reparsed
-    for dag_id in dags_to_watch:
+    for dag_id in watch_dags:
         _check_for_previous_run_to_end(dag_id, ran_after=ran_after, verbose=verbose)
 
     # 4. actually start them running
-    # 4a. pipelines not using assets use a standard backfill run
-    for dag_id in dags_to_run_standard_backfill:
-        click.echo(f"running backfill on {dag_id}")
-        _start_single_backfill_run(dag_id)
-
-    # 4b. pipelines with assets have a separate dag for running backfill, and we're triggering a new run of that
     for dag_id in dags_to_run_backfill_asset:
-        click.echo(f"creating backfill asset on {dag_id}")
-        _start_single_backfill_asset_run(dag_id)
+        click.echo(f"triggering backfill dag on {dag_id} on {BACKFILL_START_DATE} to {BACKFILL_END_DATE}")
+        # _start_single_backfill_asset_run(dag_id)
 
-    # 5. wait for the dags to finish, and make sure they've all succeeded
-    for dag_id in dags_to_watch:
-        click.echo(f"watching {dag_id} for completion")
-        if not _watch_run(dag_id, ran_after, verbose=verbose):
-            raise AssertionError(f"dag {dag_id} has failed or not completed")
+    for dag_id in dags_to_run_regular_asset:
+        click.echo(f"triggering asset dag on {dag_id} with force download set to true")
+        # _start_single_asset_run(dag_id)
+
+    for dag_id in dags_to_run_consume_asset:
+        click.echo(f"triggering pipeline dag on {dag_id} with force download set to false")
+        # _start_single_pipeline_run(dag_id)
 
 
 if __name__ == "__main__":

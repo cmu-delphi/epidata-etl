@@ -2,11 +2,11 @@
 
 import os
 
+from airflow.sdk import Asset, AssetAlias
 from airflow.timetables.trigger import CronTriggerTimetable
 
-from dags.common.utils.constants import BASE_SQL_PATH
+from dags.common.core.constants import ASSET_SUFFIX, BASE_SQL_PATH, RUNTIME_ENVIRONMENT
 
-RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT", "local")
 SCHEDULE_OVERRIDE = os.getenv("CLAIMS_ASSET_SCHEDULE", None)
 match RUNTIME_ENVIRONMENT:
     case "production" | "staging":
@@ -53,13 +53,19 @@ DATA_START_DATE = "2019-10-01"
 # unique-ish per dag
 PIPELINE_ID = "claims_data"
 FTP_ROOT_DIR = "/claims/receiving"
+
+# do not delete unless starting the environment from scratch
+# or willing to migrate/update the airflow metadata db
 ASSET_NAME = "claims_raw_asset"
+
+ASSET = Asset(ASSET_NAME)
+ASSET_ALIAS_NAME = f"{PIPELINE_ID}_{ASSET_SUFFIX}"
+ASSET_ALIAS = AssetAlias(ASSET_ALIAS_NAME)
+
 CROSSWALK_VERSION = 20200101
 # note that we're using this crosswalk version because there is at least one fips code missing
 # from geocorr that is used in this dataset
 
-# Required constants, commonly used in most dags
-AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET", "localdev")
 
 # connection id
 FTP_CONN_ID = "ftp_delphi_default"

@@ -1,30 +1,30 @@
 """Hospital-admissions and Doctors-visits  ingestion."""
 
 import pendulum
-from airflow.sdk import Asset, dag, task
+from airflow.sdk import dag, task
 
-import dags.common.utils.constants as GLOBAL_CONST
-import dags.delphi_claims.utils.constants as CONST
-from dags.common.operators.acq_operator import AcquisitionOperator
-from dags.common.utils.helper_functions import (
+import dags.common.core.constants as GLOBAL_CONST
+import dags.delphi_claims_data.utils.constants as CONST
+from dags.common.pipeline.operators.acq_operator import AcquisitionOperator
+from dags.common.pipeline.utils.helper_functions import (
     drop_temp_tables_by_pattern,
     get_asset_metadata,
     print_asset_metadata,
     resolve_config_bundle,
 )
-from dags.delphi_claims.utils.claims_task_groups import (
+from dags.delphi_claims_data.utils.claims_task_groups import (
     get_versioning_group,
     load_ftp_data_into_postgres,
     process_county_or_hrr,
     process_other_geo,
 )
-from dags.delphi_claims.utils.claims_tasks import create_long_table
+from dags.delphi_claims_data.utils.claims_tasks import create_long_table
 
 
 @dag(
     # preserving dag_id name to keep history together
     dag_id=CONST.PIPELINE_ID,
-    schedule=Asset(CONST.ASSET_NAME),
+    schedule=CONST.ASSET_ALIAS,
     start_date=pendulum.datetime(2017, 8, 15, tz="America/New_York"),
     catchup=False,
     tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, CONST.PIPELINE_ID, GLOBAL_CONST.TAG_ASSET_CONSUMER],
@@ -32,14 +32,12 @@ from dags.delphi_claims.utils.claims_tasks import create_long_table
     user_defined_macros={"zip": zip},
 )
 def claims_data():
-    claims_asset = Asset(CONST.ASSET_NAME)
-
-    @task(inlets=[claims_asset], multiple_outputs=True)
+    @task(inlets=[CONST.ASSET_ALIAS], multiple_outputs=True)
     def resolve_pipeline_config(**context):
         """Extract all metadata from the asset event."""
         triggering_asset_events = context["triggering_asset_events"]
-        print_asset_metadata(triggering_asset_events, claims_asset)
-        asset_metadata = get_asset_metadata(triggering_asset_events, claims_asset)
+        print_asset_metadata(triggering_asset_events, CONST.ASSET_ALIAS)
+        asset_metadata = get_asset_metadata(triggering_asset_events, CONST.ASSET_ALIAS)
 
         overwrite_flag = asset_metadata.get("overwrite_flag", False) or CONST.RUNTIME_ENVIRONMENT in [
             "local",
@@ -47,7 +45,7 @@ def claims_data():
         ]
 
         versioning_config = resolve_config_bundle(
-            GLOBAL_CONST.VERSIONING_CONFIG, triggering_asset_events, claims_asset, context
+            GLOBAL_CONST.VERSIONING_CONFIG, triggering_asset_events, CONST.ASSET_ALIAS, context
         )
         return {
             **{k: v for k, v in asset_metadata.items() if k not in versioning_config},

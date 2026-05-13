@@ -2,12 +2,12 @@
 
 import os
 
-from dags.delphi_nndss.utils.constants import DATASET_MAPPING
+from airflow.sdk import Asset
+from dags.common.core.constants import ASSET_SUFFIX, RUNTIME_ENVIRONMENT
 
 # How often the sensor polls for new data
 POKE_INTERVAL_IN_MIN = 10
 # Schedule override based on environment
-RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT", "local")
 SCHEDULE_OVERRIDE = os.getenv("NREVSS_SOCRATA_ASSET_SCHEDULE", None)
 match RUNTIME_ENVIRONMENT:
     case "production" | "staging":
@@ -20,5 +20,6 @@ match RUNTIME_ENVIRONMENT:
         SCHEDULE = SCHEDULE_OVERRIDE or None
 
 PIPELINE_ID = "nrevss"
-ASSET_NAME = "nrevss_raw_asset"
+ASSET_NAME = f"{PIPELINE_ID}_{ASSET_SUFFIX}"
+ASSET = Asset(ASSET_NAME)
 DATASET_MAPPING = {"socrata": "rgnm-fkqb"}

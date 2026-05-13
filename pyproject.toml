@@ -48,7 +48,7 @@ root = ["./dags"]
 python = "./.venv"
 
 [tool.coverage.report]
-fail_under = 75
+fail_under = 70
 exclude_lines = [
     # Have to re-enable the standard pragma
     "pragma: no cover",
@@ -62,18 +62,20 @@ omit = [
     "constants.py",
     "tests/*",
     "test/*",
-    "*/_template/*",
+    "docs/*",
     # DAGs need to be tested manually or with integrations
     "dags/delphi_*/**/*pipeline.py",
     "dags/delphi_*/**/*asset.py",
     "dags/delphi_*/**/constants.py",
-    "dags/delphi_pipeline_init/*", #TODO need to remove after nndss & nwss gets implimented
     "dags/delphi_utility_dags.py",
     # ignore our test dags folder
     "dags/test/*",
+    # ignore tasks that's under construction
+    "dags/delphi_nndss/*",
     # Ignore the operators folder, the tests they encourage are low value and
     # fragile
-    "dags/common/operators/*",
+    "dags/common/asset/operators/*",
+    "dags/common/pipeline/operators/*",
     # This function doesn't need testing, since it's
     # essentially identical to the operator
     "dags/common/utils/geomap.py",

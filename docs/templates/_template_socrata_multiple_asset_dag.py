@@ -12,19 +12,20 @@ should reflect the changes in this file.
 import re
 from datetime import datetime
 
-import dags.common.utils.constants as GLOBAL_CONST
-import docs.templates.utils.constants as CONST
+import dags.common.core.constants as GLOBAL_CONST
 import pendulum
 from airflow.exceptions import AirflowFailException
 from airflow.sdk import Asset, Label, Metadata, Param, dag, task
 from airflow.sdk.bases.sensor import PokeReturnValue
-from dags.common.operators.socrata_s3_operator import SocrataToS3Operator
-from dags.common.utils.helper_functions import (
+from dags.common.asset.operators.socrata_s3_operator import SocrataToS3Operator
+from dags.common.pipeline.utils import (
     S3FileMetadata,
     check_if_socrata_updated,
     get_s3_latest_file_metadata,
     make_socrata_asset_result,
 )
+
+from docs import templates as CONST
 
 
 @dag(

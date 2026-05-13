@@ -31,7 +31,7 @@ import polars as pl
 import pytest
 
 from ..conftest import CONSTS, get_table_data, load_csv_to_postgres, run_sql_file
-from dags.common.task_groups.versioning import run_versioning_ingest
+from dags.common.pipeline.task_groups.versioning import run_versioning_ingest
 
 SQL_DIR = CONSTS.SQL_ROOT / "common" / "versioning"
 TEST_SCENARIOS_DIR = CONSTS.DATA_PATH_FULL / "versioning"

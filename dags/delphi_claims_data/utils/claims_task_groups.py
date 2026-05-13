@@ -1,21 +1,19 @@
 """task groups for claims."""
 
 from airflow.exceptions import AirflowFailException, AirflowSkipException
-from airflow.sdk import Asset, task, task_group
+from airflow.sdk import task, task_group
 
-import dags.common.utils.constants as GLOBAL_CONST
-import dags.delphi_claims.utils.constants as CONST
-from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
-from dags.common.operators.geomap_operator import GeomapOperator
-from dags.common.task_groups.versioning import make_versioning_tasks
-from dags.common.utils.data_loading import load_from_sftp_to_postgres
-from dags.delphi_claims.utils.claims_tasks import (
+import dags.common.core.constants as GLOBAL_CONST
+import dags.delphi_claims_data.utils.constants as CONST
+from dags.common.asset.utils.data_loading import load_from_sftp_to_postgres
+from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
+from dags.common.pipeline.operators.geomap_operator import GeomapOperator
+from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
+from dags.delphi_claims_data.utils.claims_tasks import (
     calc_seven_day_sum,
     censor_ratio_and_insert,
     create_normalized,
 )
-
-claims_asset = Asset(CONST.ASSET_NAME)
 
 
 @task

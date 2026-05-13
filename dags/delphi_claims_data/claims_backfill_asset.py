@@ -4,12 +4,12 @@ import logging
 from datetime import datetime
 
 import pendulum
-from airflow.sdk import Asset, Metadata, Param, dag, task
+from airflow.sdk import Metadata, Param, dag, task
 
-import dags.common.utils.constants as GLOBAL_CONST
-import dags.delphi_claims.utils.constants as CONST
-from dags.common.utils.helper_functions import ensure_dag_params, throttle_asset_event
-from dags.delphi_claims.utils.claims_tasks import get_relevant_file_dicts
+import dags.common.core.constants as GLOBAL_CONST
+import dags.delphi_claims_data.utils.constants as CONST
+from dags.common.asset.utils.helper_functions import ensure_dag_params, throttle_asset_event
+from dags.delphi_claims_data.utils.claims_tasks import get_relevant_file_dicts
 
 DAG_PARAMS = (
     GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS
@@ -51,8 +51,6 @@ DAG_PARAMS = (
     params=DAG_PARAMS,
 )
 def backfill_dag():
-    claims_asset = Asset(CONST.ASSET_NAME)
-
     @task
     def data_date_range(**context):
         logger = logging.getLogger("airflow.task")
@@ -63,7 +61,7 @@ def backfill_dag():
         return (start_date, end_date)
 
     @task(
-        outlets=[claims_asset],
+        outlets=[CONST.ASSET_ALIAS],
         map_index_template="{{ file_dict['source_timestamp_key'] }}",
         max_active_tis_per_dag=1,
     )
@@ -83,7 +81,8 @@ def backfill_dag():
             queue_key=merged_file["source_timestamp_key"],
             report_ts_nominal=merged_file["date"],
         )
-        yield Metadata(asset=claims_asset, extra=merged_file)
+        metadata = file_dict | {"alias": CONST.ASSET_ALIAS_NAME}
+        yield Metadata(asset=CONST.ASSET, extra=merged_file, alias=CONST.ASSET_ALIAS)
 
     dates = data_date_range()
     file_dicts = get_relevant_file_dicts(dates)

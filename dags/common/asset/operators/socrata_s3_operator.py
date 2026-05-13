@@ -5,7 +5,7 @@ from collections.abc import Collection
 import structlog
 from airflow.models import BaseOperator
 
-from dags.common.utils.data_loading import load_from_socrata_to_s3
+from dags.common.asset.utils.data_loading import load_from_socrata_to_s3
 
 
 class SocrataToS3Operator(BaseOperator):

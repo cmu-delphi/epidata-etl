@@ -4,7 +4,7 @@ import numpy as np
 import polars as pl
 import pytest
 
-from dags.common.operators.geomap_operator import GeomapOperator
+from dags.common.pipeline.operators.geomap_operator import GeomapOperator
 from tests.common.geomap.utils import (
     get_crosswalk_data,
     run_geomap_operator,

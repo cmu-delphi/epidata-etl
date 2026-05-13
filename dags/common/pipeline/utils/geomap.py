@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Literal, get_args
 
-from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
+from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 
 LIT_GEO_TYPES = Literal[
     "county",

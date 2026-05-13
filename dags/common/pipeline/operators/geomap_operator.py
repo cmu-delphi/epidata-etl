@@ -5,7 +5,7 @@ from typing import Literal, get_args
 
 import psycopg2
 
-from dags.common.operators.sql_double_template import SQLExecuteQueryDoubleOperator
+from dags.common.pipeline.operators.sql_double_template import SQLExecuteQueryDoubleOperator
 
 LIT_GEO_TYPES = Literal[
     "county",

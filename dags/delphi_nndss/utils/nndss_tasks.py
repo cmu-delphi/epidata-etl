@@ -5,10 +5,10 @@ from pathlib import Path
 import structlog
 from airflow.sdk import task
 
-import dags.common.utils.constants as GLOBAL_CONST
+import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nndss.utils.constants as CONST
-from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
-from dags.common.utils.geomap import run_geomap
+from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
+from dags.common.pipeline.utils.geomap import run_geomap
 
 
 def _get_table_columns(table_name: str, table_schema: str) -> list[str]:  # pragma: no cover

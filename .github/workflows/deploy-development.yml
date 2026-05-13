@@ -12,6 +12,7 @@ on:
       - 'docs/**'
       - 'docs/*'
       - '*.yaml'
+      - '*.yml'
       - '*.txt'
       - 'Justfile'
       - 'ruff.toml'
@@ -90,8 +91,8 @@ jobs:
       # Needed for DAGS to import correctly
       AIRFLOW_HOME: ${{ github.workspace }}
     outputs:
-      dags_to_run_standard_backfill: ${{ steps.determine_dag_ids.outputs.dags_to_run_standard_backfill }}
-      dags_to_run_asset_backfill: ${{ steps.determine_dag_ids.outputs.dags_to_run_asset_backfill }}
+      dags_to_run_asset_generate: ${{ steps.determine_dag_ids.outputs.dags_to_run_asset_generate }}
+      dags_to_run_asset_consume: ${{ steps.determine_dag_ids.outputs.dags_to_run_asset_consume }}
       dags_to_watch: ${{ steps.determine_dag_ids.outputs.dags_to_watch }}
     steps:
       - name: Checkout code
@@ -165,17 +166,17 @@ jobs:
           uv run tools/deploy_development.py check-for-previous-run-to-end ${{ matrix.dag_id }} --ran-after ${{ needs.set-start-timestamp.outputs.start_timestamp }}
           echo $GITHUB_OUTPUT
 
-  run-asset-backfill-dags:
+  run-asset-generate-dags:
     runs-on: ubuntu-latest
     needs: [parse-and-wait, get-dags-run-and-watch]
     env:
       # Needed for DAGS to import correctly
       AIRFLOW_HOME: ${{ github.workspace }}
-    if: ${{ needs.get-dags-run-and-watch.outputs.dags_to_run_asset_backfill != '[]' }}
+    if: ${{ needs.get-dags-run-and-watch.outputs.dags_to_run_asset_generate != '[]' }}
     strategy:
       fail-fast: false
       matrix:
-        dag_id: ${{ fromJson(needs.get-dags-run-and-watch.outputs.dags_to_run_asset_backfill) }}
+        dag_id: ${{ fromJson(needs.get-dags-run-and-watch.outputs.dags_to_run_asset_generate) }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -204,20 +205,17 @@ jobs:
           uv run tools/deploy_development.py start-single-asset-run ${{ matrix.dag_id }}
           echo $GITHUB_OUTPUT
 
-  watch-all-dags:
+  run-asset-consume-dags:
     runs-on: ubuntu-latest
-    needs: [set-start-timestamp, get-dags-run-and-watch, run-asset-backfill-dags]
+    needs: [parse-and-wait, get-dags-run-and-watch]
     env:
       # Needed for DAGS to import correctly
       AIRFLOW_HOME: ${{ github.workspace }}
-    if: |
-      always() &&
-      needs.get-dags-run-and-watch.outputs.dags_to_watch != '[]' &&
-      (needs.run-asset-backfill-dags.result == 'skipped' || needs.run-asset-backfill-dags.result == 'success')
+    if: ${{ needs.get-dags-run-and-watch.outputs.dags_to_run_asset_consume != '[]' }}
     strategy:
       fail-fast: false
       matrix:
-        dag_id: ${{ fromJson(needs.get-dags-run-and-watch.outputs.dags_to_watch) }}
+        dag_id: ${{ fromJson(needs.get-dags-run-and-watch.outputs.dags_to_run_asset_consume) }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -240,17 +238,17 @@ jobs:
           uv venv
           uv pip install -e ".[dev]"
 
-      - name: Watch DAG run for ${{ matrix.dag_id }}
-        id: watch_dag
+      - name: Trigger DAG run for ${{ matrix.dag_id }}
+        id: trigger_dag
         run: |
-          uv run tools/deploy_development.py watch-run ${{ matrix.dag_id }} --ran-after ${{ needs.set-start-timestamp.outputs.start_timestamp }} --verbose
+          uv run tools/deploy_development.py start_single_pipeline_run ${{ matrix.dag_id }}
           echo $GITHUB_OUTPUT
 
   cleanup:
     runs-on: ubuntu-latest
     # Cleanup should run after watch-dags have completed, regardless of whether run-dags or watch-dags was successful.
     # https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#example-not-requiring-successful-dependent-jobs
-    needs: [set-start-timestamp, run-asset-backfill-dags, watch-all-dags]
+    needs: [set-start-timestamp, run-asset-generate-dags, run-asset-consume-dags]
     if: always()
     steps:
       - name: Configure AWS credentials

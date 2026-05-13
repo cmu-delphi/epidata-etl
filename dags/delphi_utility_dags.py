@@ -15,9 +15,9 @@ from pathlib import Path
 
 from airflow.sdk import Param, dag, task
 
-import dags.common.utils.constants as GLOBAL_CONST
-from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
-from dags.common.task_groups.versioning import build_versioning_indices
+import dags.common.core.constants as GLOBAL_CONST
+from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
+from dags.common.pipeline.task_groups.versioning import build_versioning_indices
 
 PIPELINE_IDS = [
     "claims_data",

@@ -7,13 +7,13 @@ import pendulum
 import structlog
 from airflow.exceptions import AirflowFailException
 from airflow.providers.http.hooks.http import HttpHook
-from airflow.sdk import Asset, Label, Metadata, Param, dag, task
+from airflow.sdk import Label, Metadata, Param, dag, task
 from airflow.sdk.bases.sensor import PokeReturnValue
 
-import dags.common.utils.constants as GLOBAL_CONST
+import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_va_respiratory.utils.constants as CONST
-from dags.common.operators.http_to_s3_operator import HttpToS3Operator
-from dags.common.utils.helper_functions import S3FileMetadata, ensure_dag_params, get_s3_latest_file_metadata
+from dags.common.asset.operators.http_to_s3_operator import HttpToS3Operator
+from dags.common.asset.utils.helper_functions import S3FileMetadata, ensure_dag_params, get_s3_latest_file_metadata
 
 
 def make_asset_result(data_type):
@@ -54,8 +54,6 @@ DAG_PARAMS = (
 )
 def va_respiratory_asset():
     logger = structlog.get_logger("airflow.task")
-
-    va_respiratory_asset = Asset(CONST.ASSET_NAME)
 
     @task.branch
     def branch_on_run_type(**context):
@@ -147,7 +145,7 @@ def va_respiratory_asset():
         return PokeReturnValue(is_done=False)
 
     @task(
-        outlets=[va_respiratory_asset],
+        outlets=[CONST.ASSET],
         trigger_rule="none_failed_min_one_success",
     )
     def add_asset_metadata(**context):
@@ -156,7 +154,7 @@ def va_respiratory_asset():
         )
         file_dict = S3FileMetadata.from_s3_filename(filename).__dict__
         merged_file = ensure_dag_params(file_dict, DAG_PARAMS, context)
-        yield Metadata(va_respiratory_asset, merged_file)
+        yield Metadata(asset=CONST.ASSET, extra=merged_file)
 
     branch = branch_on_run_type()
     sensor = check_if_updated()

@@ -2,9 +2,16 @@
 
 import os
 
-POKE_INTERVAL_IN_MIN = 10
+from airflow.sdk import Asset
+
+from dags.common.core.constants import ASSET_SUFFIX, RUNTIME_ENVIRONMENT
+
+PIPELINE_ID = "nwss"
+ASSET_NAME = f"{PIPELINE_ID}_{ASSET_SUFFIX}"
+ASSET = Asset(ASSET_NAME)
+
+
 # Schedule override based on environment
-RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT", "local")
 SCHEDULE_OVERRIDE = os.getenv("NWSS_ASSET_SCHEDULE", None)
 match RUNTIME_ENVIRONMENT:
     case "production" | "staging":
@@ -16,7 +23,8 @@ match RUNTIME_ENVIRONMENT:
         # In local, just modify this variable to get the desired schedule.
         SCHEDULE = SCHEDULE_OVERRIDE or None
 
-PIPELINE_ID = "nwss"
+POKE_INTERVAL_IN_MIN = 10
+
 DATASET_MAPPING = {
     "flu": "ymmh-divb",
     "covid": "j9g8-acpt",

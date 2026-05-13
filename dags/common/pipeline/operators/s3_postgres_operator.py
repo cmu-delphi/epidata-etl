@@ -5,7 +5,7 @@ from typing import Literal
 
 from airflow.sdk import BaseOperator
 
-from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
+from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 
 
 class S3ToPostgresOperator(BaseOperator):

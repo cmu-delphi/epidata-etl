@@ -10,13 +10,14 @@ should reflect the changes in this file.
 from datetime import datetime
 from pathlib import Path
 
-import dags.common.utils.constants as GLOBAL_CONST
-import docs.templates.utils.constants as CONST
+import dags.common.core.constants as GLOBAL_CONST
 from airflow.providers.standard.operators.empty import EmptyOperator
 from airflow.sdk import Asset, dag, task
-from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
-from dags.common.task_groups.versioning import make_versioning_tasks
-from dags.common.utils.helper_functions import get_asset_metadata_value, run_sql
+from dags.common.pipeline.operators.s3_postgres_operator import S3ToPostgresOperator
+from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
+from dags.common.pipeline.utils.helper_functions import get_asset_metadata_value, run_sql
+
+from docs import templates as CONST
 
 
 @dag(

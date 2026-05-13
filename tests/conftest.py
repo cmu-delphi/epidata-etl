@@ -4,7 +4,7 @@ import os
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Literal, cast
 from unittest.mock import MagicMock, patch
 
 import boto3
@@ -15,7 +15,7 @@ import pytest
 from datetime import datetime
 from airflow.providers.postgres.hooks.postgres import PostgresHook
 from botocore.exceptions import ClientError
-from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
+from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 from airflow.sdk import DAG
 
 
@@ -126,9 +126,9 @@ def mock_airflow_connections():
         patch('airflow.providers.postgres.hooks.postgres.PostgresHook.get_connection', side_effect=mock_get_connection),
         patch('airflow.providers.common.sql.hooks.sql.DbApiHook.get_connection', side_effect=mock_get_connection),
         # Custom hooks:
-        patch('common.hooks.postgres_hook_delphi.PostgresHookDelphi.get_connection', side_effect=mock_get_connection),
-        patch('common.hooks.socrata_hook.SocrataHook.get_connection', side_effect=mock_get_connection),
-        patch('common.hooks.census_hook.CensusHook.get_connection', side_effect=mock_get_connection),
+        patch('common.pipeline.hooks.postgres_hook_delphi.PostgresHookDelphi.get_connection', side_effect=mock_get_connection),
+        patch('common.asset.hooks.socrata_hook.SocrataHook.get_connection', side_effect=mock_get_connection),
+        patch('common.asset.hooks.census_hook.CensusHook.get_connection', side_effect=mock_get_connection),
     ):
         yield
 

@@ -1,4 +1,4 @@
-"""tasks for delphi_claims"""
+"""tasks for delphi_claims_data"""
 
 from pathlib import Path
 
@@ -8,11 +8,11 @@ from airflow.providers.ssh.hooks.ssh import SSHHook
 from airflow.sdk import task
 from airflow.timetables.interval import CronDataIntervalTimetable
 
-import dags.common.utils.constants as GLOBAL_CONST
-import dags.delphi_claims.utils.constants as CONST
-from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
-from dags.common.utils.helper_functions import apply_backfill_order_flags
-from dags.delphi_claims.utils.claims_utils import ClaimsFTPMetadata, parse_claims_ftp_filename
+import dags.common.core.constants as GLOBAL_CONST
+import dags.delphi_claims_data.utils.constants as CONST
+from dags.common.asset.utils.helper_functions import apply_backfill_order_flags
+from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
+from dags.delphi_claims_data.utils.claims_utils import ClaimsFTPMetadata, parse_claims_ftp_filename
 
 # county and hrr are already present in the data
 OTHER_GEOS = ["msa", "hhs", "state", "nation"]

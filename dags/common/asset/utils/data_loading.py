@@ -8,7 +8,7 @@ from typing import Any, Iterator, Literal
 
 from airflow.exceptions import AirflowFailException
 
-from dags.common.utils.constants import USER_AGENT
+from dags.common.core.constants import USER_AGENT
 
 
 def load_from_socrata_to_s3(aws_conn_id: str, socrata_conn_id: str, dataset_id: str, s3_bucket: str, s3_key: str):
@@ -17,7 +17,7 @@ def load_from_socrata_to_s3(aws_conn_id: str, socrata_conn_id: str, dataset_id: 
 
     from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 
-    from dags.common.hooks.socrata_hook import SocrataHook
+    from dags.common.asset.hooks.socrata_hook import SocrataHook
 
     # Setup a streaming request for a file from Socrata.
     hook = SocrataHook(socrata_conn_id)
@@ -115,7 +115,7 @@ def load_from_sftp_to_postgres(
 
     from airflow.providers.ssh.hooks.ssh import SSHHook
 
-    from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
+    from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 
     if remote_filename.endswith(".csv.gz"):
         suffix = ".csv.gz"

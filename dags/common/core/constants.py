@@ -6,6 +6,10 @@ import os
 
 from airflow.sdk import Param
 
+RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT", "local")
+# commonly used constants
+ASSET_SUFFIX = "raw_asset"
+
 # useful tags
 TAG_ASSET_CONSUMER = "asset_consumer"
 TAG_ASSET_GENERATOR = "asset_generator"

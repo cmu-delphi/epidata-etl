@@ -6,12 +6,12 @@ from datetime import datetime
 import pendulum
 import structlog
 from airflow.exceptions import AirflowFailException
-from airflow.sdk import Asset, Label, Metadata, PokeReturnValue, dag, task
+from airflow.sdk import Label, Metadata, PokeReturnValue, dag, task
 
-import dags.common.utils.constants as GLOBAL_CONST
+import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_sleepcycle.utils.constants as CONST
-from dags.common.operators.bigquery_to_s3_operator import BigQueryToS3Operator
-from dags.common.utils.helper_functions import (
+from dags.common.asset.operators.bigquery_to_s3_operator import BigQueryToS3Operator
+from dags.common.asset.utils.helper_functions import (
     S3FileMetadata,
     ensure_dag_params,
     get_s3_latest_file_metadata,
@@ -34,8 +34,6 @@ DAG_PARAMS = GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS | GLOBAL_CONST.DAG_CONTROL_P
     ],
 )
 def sleep_cycle_asset():
-    sleep_cycle_asset = Asset(CONST.ASSET_NAME)
-
     @task.branch
     def branch_on_run_type(**context):
         if re.search("manual", context["run_id"]):
@@ -108,7 +106,7 @@ def sleep_cycle_asset():
     )
 
     @task(
-        outlets=[sleep_cycle_asset],
+        outlets=[CONST.ASSET_ALIAS],
         trigger_rule="none_failed_min_one_success",
     )
     def add_asset_metadata(**context):
@@ -117,7 +115,7 @@ def sleep_cycle_asset():
         )
         file_dict = S3FileMetadata.from_s3_filename(filename).__dict__
         merged_file = ensure_dag_params(file_dict, DAG_PARAMS, context)
-        yield Metadata(sleep_cycle_asset, merged_file)
+        yield Metadata(asset=CONST.ASSET, extra=merged_file)
 
     run_type = branch_on_run_type()
     is_source_updated = check_if_updated()

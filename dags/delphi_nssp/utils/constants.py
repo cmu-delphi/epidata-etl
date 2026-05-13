@@ -2,10 +2,15 @@
 
 import os
 
-# How often the sensor polls for new data
-POKE_INTERVAL_IN_MIN = 10
+from airflow.sdk import Asset
+
+from dags.common.core.constants import ASSET_SUFFIX, RUNTIME_ENVIRONMENT
+
+PIPELINE_ID = "nssp"
+ASSET_NAME = f"{PIPELINE_ID}_{ASSET_SUFFIX}"
+ASSET = Asset(ASSET_NAME)
+
 # Schedule override based on environment
-RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT", "local")
 SCHEDULE_OVERRIDE = os.getenv("NSSP_SOCRATA_ASSET_SCHEDULE", None)
 match RUNTIME_ENVIRONMENT:
     case "production" | "staging":
@@ -17,8 +22,8 @@ match RUNTIME_ENVIRONMENT:
         # In local, just modify this variable to get the desired schedule.
         SCHEDULE = SCHEDULE_OVERRIDE or None
 
-PIPELINE_ID = "nssp"
-ASSET_NAME = "nssp_raw_asset"
+# How often the sensor polls for new data
+POKE_INTERVAL_IN_MIN = 10
 
 # Github endpoint variables
 OWNER = "CDCgov"

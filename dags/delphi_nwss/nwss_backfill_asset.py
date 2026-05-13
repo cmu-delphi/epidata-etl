@@ -4,11 +4,11 @@ import logging
 from datetime import datetime
 
 import pendulum
-from airflow.sdk import Asset, Metadata, Param, dag, task
+from airflow.sdk import Metadata, Param, dag, task
 
-import dags.common.utils.constants as GLOBAL_CONST
+import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nwss.utils.constants as CONST
-from dags.common.utils.helper_functions import (
+from dags.common.asset.utils.helper_functions import (
     apply_backfill_order_flags,
     ensure_dag_params,
     get_s3_all_files_metadata,
@@ -111,7 +111,7 @@ def nwss_backfill_dag():
         return result
 
     @task(
-        outlets=[Asset(CONST.ASSET_NAME)],
+        outlets=[CONST.ASSET],
         map_index_template="{{ file_dict['filename'] }}",
         max_active_tis_per_dag=1,
     )
@@ -126,7 +126,7 @@ def nwss_backfill_dag():
             queue_key=merged_file["filename"],
             report_ts_nominal=pendulum.from_format(merged_file["source_date"], "YYYYMMDD"),
         )
-        yield Metadata(Asset(CONST.ASSET_NAME), merged_file)
+        yield Metadata(asset=CONST.ASSET, extra=merged_file)
 
     # Due to luck, the Assets will be generated in the order of the input list,
     # but Airflow doesn't guarantee this. It might change in the future. I don't

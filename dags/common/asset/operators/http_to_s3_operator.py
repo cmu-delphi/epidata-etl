@@ -4,7 +4,7 @@ from typing import Collection
 
 from airflow.models import BaseOperator
 
-from dags.common.utils.data_loading import load_from_http_to_s3
+from dags.common.asset.utils.data_loading import load_from_http_to_s3
 
 
 class HttpToS3Operator(BaseOperator):

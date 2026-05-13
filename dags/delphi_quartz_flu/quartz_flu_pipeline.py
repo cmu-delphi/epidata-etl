@@ -10,8 +10,8 @@ from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from airflow.sdk import dag, task
 from airflow.timetables.events import EventsTimetable
 
-import dags.common.utils.constants as GLOBAL_CONST
-from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
+import dags.common.core.constants as GLOBAL_CONST
+from dags.common.pipeline.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.delphi_quartz_flu.utils.constants import ALL_SOURCE_COLUMNS
 
 DAG_ID = "quartz_flu"

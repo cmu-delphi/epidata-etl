@@ -2,9 +2,12 @@
 
 import os
 
+from airflow.sdk import Asset
+
+from dags.common.core.constants import ASSET_SUFFIX, RUNTIME_ENVIRONMENT
+
 POKE_INTERVAL_IN_MIN = 10
 # Schedule override based on environment
-RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT", "local")
 SCHEDULE_OVERRIDE = os.getenv("NNDSS_ASSET_SCHEDULE", None)
 match RUNTIME_ENVIRONMENT:
     case "production" | "staging":
@@ -20,7 +23,8 @@ PIPELINE_ID = "nndss"
 SOCRATA_PREFIX = "socrata"
 VALID_PREFIXES = [SOCRATA_PREFIX]
 DATASET_MAPPING = {SOCRATA_PREFIX: "x9gk-5huc"}
-ASSET_NAME = "nndss_raw_asset"
+ASSET_NAME = f"{PIPELINE_ID}_{ASSET_SUFFIX}"
+ASSET = Asset(ASSET_NAME)
 
 LONG_TABLE_NAME = "long"
 CROSSWALK_VERSION = 20251017

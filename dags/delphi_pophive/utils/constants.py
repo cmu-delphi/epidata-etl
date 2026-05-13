@@ -2,11 +2,16 @@
 
 import os
 
+from airflow.sdk import Asset
+
+from dags.common.core.constants import ASSET_SUFFIX, RUNTIME_ENVIRONMENT
+
 # airflow config
 PIPELINE_ID = "pophive"
-ASSET_NAME = "pophive_raw_asset"
+ASSET_NAME = f"{PIPELINE_ID}_{ASSET_SUFFIX}"
+ASSET = Asset(ASSET_NAME)
+
 POKE_INTERVAL_IN_MIN = 10
-RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT", "local")
 SCHEDULE_OVERRIDE = os.getenv("POPHIVE_ASSET_SCHEDULE", None)
 
 match RUNTIME_ENVIRONMENT:
@@ -22,6 +27,7 @@ match RUNTIME_ENVIRONMENT:
     case "local" | _:
         # In local, just modify this variable to get the desired schedule.
         SCHEDULE = SCHEDULE_OVERRIDE or None
+
         # In local, we want to change the github repo
         OWNER = "cmu-delphi"
 

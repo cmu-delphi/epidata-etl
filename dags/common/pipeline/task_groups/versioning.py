@@ -10,8 +10,9 @@ import pendulum
 import structlog
 from airflow.sdk import PokeReturnValue, task, task_group
 from airflow.task.trigger_rule import TriggerRule
-from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
-from dags.common.utils.helper_functions import STALE_QUEUE_ENTRY_HOURS
+
+from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
+from dags.common.pipeline.utils.helper_functions import STALE_QUEUE_ENTRY_HOURS
 
 logger = structlog.get_logger("versioning_task_group")
 

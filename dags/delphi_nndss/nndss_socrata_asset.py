@@ -5,13 +5,13 @@ from datetime import datetime
 
 import pendulum
 from airflow.exceptions import AirflowFailException
-from airflow.sdk import Asset, Label, Metadata, dag, task
+from airflow.sdk import Label, Metadata, dag, task
 from airflow.sdk.bases.sensor import PokeReturnValue
 
-import dags.common.utils.constants as GLOBAL_CONST
+import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nndss.utils.constants as CONST
-from dags.common.operators.socrata_s3_operator import SocrataToS3Operator
-from dags.common.utils.helper_functions import (
+from dags.common.asset.operators.socrata_s3_operator import SocrataToS3Operator
+from dags.common.asset.utils.helper_functions import (
     S3FileMetadata,
     check_if_socrata_updated,
     ensure_dag_params,
@@ -31,8 +31,6 @@ DAG_PARAMS = GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS | GLOBAL_CONST.DAG_CONTROL_P
     params=DAG_PARAMS,
 )
 def nndss_socrata_asset():
-    nndss_asset = Asset(CONST.ASSET_NAME)
-
     @task.branch
     def branch_on_run_type(**context):
         if re.search("manual", context["run_id"]):
@@ -80,7 +78,7 @@ def nndss_socrata_asset():
         return PokeReturnValue(is_done=False)
 
     @task(
-        outlets=[nndss_asset],
+        outlets=[CONST.ASSET],
         trigger_rule="none_failed_min_one_success",
     )
     def add_asset_metadata(**context):
@@ -89,7 +87,7 @@ def nndss_socrata_asset():
         )
         file_dict = S3FileMetadata.from_s3_filename(filename).__dict__
         merged_file = ensure_dag_params(file_dict, DAG_PARAMS, context)
-        yield Metadata(asset=nndss_asset, extra=merged_file)
+        yield Metadata(asset=CONST.ASSET, extra=merged_file)
 
     branch = branch_on_run_type()
     sensor = check_for_updates()

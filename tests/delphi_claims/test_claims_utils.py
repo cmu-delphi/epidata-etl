@@ -3,7 +3,7 @@ from unittest.mock import MagicMock
 import pendulum
 import pytest
 
-from dags.delphi_claims.utils.claims_utils import ClaimsFTPMetadata, parse_claims_ftp_filename
+from dags.delphi_claims_data.utils.claims_utils import ClaimsFTPMetadata, parse_claims_ftp_filename
 
 
 @pytest.mark.parametrize(
