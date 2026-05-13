@@ -189,7 +189,6 @@ def classify_dags(
     run_all_asset = False
     run_all_pipeline = False
 
-    # dag_list = get_updated_dag_list(verbose)
     dag_mapping = generate_dag_mapping()
     for d in updated_directories:
         parent_path_str = str(d.parent)
@@ -198,8 +197,10 @@ def classify_dags(
             break
         if "dags/common/asset" in parent_path_str:
             run_all_asset = True
+            continue
         if "dags/common/pipeline" in parent_path_str:
             run_all_pipeline = True
+            continue
         if run_all_asset and run_all_pipeline:
             run_all = True
             break
@@ -222,6 +223,13 @@ def classify_dags(
 
     if verbose:
         click.echo(f"Running everything? {run_all}")
+
+    if run_all_asset or run_all_pipeline:
+        all_assets = [dag for dags in dag_mapping.values() for dag in dags if "asset_ingestion" in dag]
+        if run_all_asset:
+            dags_to_run_regular_asset = all_assets
+        if run_all_pipeline:
+            dags_to_run_consume_asset = all_assets
 
     dags_to_run_backfill_asset = list(dags_to_run_backfill_asset)
     dags_to_run_regular_asset = list(dags_to_run_regular_asset)
@@ -530,15 +538,15 @@ def local_run(run_all: bool, verbose: bool) -> None:
     # 4. actually start them running
     for dag_id in dags_to_run_backfill_asset:
         click.echo(f"triggering backfill dag on {dag_id} on {BACKFILL_START_DATE} to {BACKFILL_END_DATE}")
-        # _start_single_backfill_asset_run(dag_id)
+        _start_single_backfill_asset_run(dag_id)
 
     for dag_id in dags_to_run_regular_asset:
         click.echo(f"triggering asset dag on {dag_id} with force download set to true")
-        # _start_single_asset_run(dag_id)
+        _start_single_asset_run(dag_id)
 
     for dag_id in dags_to_run_consume_asset:
         click.echo(f"triggering pipeline dag on {dag_id} with force download set to false")
-        # _start_single_pipeline_run(dag_id)
+        _start_single_pipeline_run(dag_id)
 
 
 if __name__ == "__main__":
