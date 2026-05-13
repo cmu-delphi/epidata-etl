@@ -328,7 +328,7 @@ def enqueue_and_wait_for_capacity(
     Polls until every source in `sources` has capacity simultaneously before
     inserting, so we never hold a slot in one queue while blocked on another.
     """
-    from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
+    from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 
     pg_hook = PostgresHookDelphi(postgres_conn_id=pg_conn_id)
 
