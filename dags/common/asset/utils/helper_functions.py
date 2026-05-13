@@ -196,7 +196,7 @@ def check_if_github_updated(
     # Get the metadata update time from Github.
     http_hook = HttpHook(http_conn_id=github_conn_id, method="GET")
     logger.info("Checking GitHub API for updates", github_endpoint=resource_url)
-    response = http_hook.run(resource_url)
+    response = http_hook.run(resource_url, extra_options={"timeout": 10})
     if response.status_code != 200:
         return False
 
