@@ -96,13 +96,12 @@ uv run tools/geo_cli.py make-geocorr-crosswalk
 ## Generate Versioning Test Cases
 
 This tool generates versioning test case CSV files from declarative scenario definitions.
-Those scenarios are stored in the `tests/data/full/versioning` directory and
-then used by `tests/common/test_versioning_scenarios.py`.
+These are used by `tests/common/test_versioning_scenarios.py`.
 
 ```sh
-# Generate all test scenarios.
-uv run tools/generate_test_cases.py generate -s all
-# More specific commands.
+# Generate all test scenarios into 'tests/data/full/versioning'.
+uv run tools/generate_test_cases.py
+# See options.
 uv run tools/generate_test_cases.py --help
 ```
 
