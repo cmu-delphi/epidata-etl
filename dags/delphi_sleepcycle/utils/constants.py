@@ -9,7 +9,6 @@ from airflow.timetables.events import EventsTimetable
 from dags.common.core.constants import ASSET_SUFFIX
 
 # If True, will pull from API.
-FORCE_DOWNLOAD_NEW = False
 POKE_INTERVAL_IN_MIN = 10
 
 RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT", "local")

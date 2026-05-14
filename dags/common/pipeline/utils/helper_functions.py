@@ -10,7 +10,6 @@ from pendulum.tz import Timezone
 import dags.common.core.constants as GLOBAL_CONST
 
 logger = structlog.get_logger("airflow.task")
-STALE_QUEUE_ENTRY_HOURS = 24
 
 
 @task
@@ -142,6 +141,8 @@ def drop_temp_tables_by_pattern(pipeline_id: str, pg_conn_id: str, cleanup: bool
     """Drop temp tables in `pipeline_id` schema whose names contain `pattern`."""
     if not cleanup:
         return
+    from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
+
     pg_hook = PostgresHookDelphi(postgres_conn_id=pg_conn_id)
     rows = pg_hook.get_records(
         f"SELECT tablename FROM pg_tables WHERE schemaname = '{pipeline_id}' AND tablename LIKE '%{pattern}%'"

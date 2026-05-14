@@ -47,7 +47,7 @@ def sleep_cycle_asset():
                 return "pull_sleepcycle_from_api"
             else:
                 # If manual and there's a data file in S3, add metadata to asset.
-                context["ti"].xcom_push(key="filename", value=latest_file)
+                context["ti"].xcom_push(key="filename", value=latest_file.filename)
                 return "add_asset_metadata"
 
         # If scheduled, generate possible filename and use the sensor to wait for updates.
@@ -115,7 +115,7 @@ def sleep_cycle_asset():
         )
         file_dict = S3FileMetadata.from_s3_filename(filename).__dict__
         merged_file = ensure_dag_params(file_dict, DAG_PARAMS, context)
-        yield Metadata(asset=CONST.ASSET, extra=merged_file)
+        yield Metadata(asset=CONST.ASSET, extra=merged_file, alias=CONST.ASSET_ALIAS)
 
     run_type = branch_on_run_type()
     is_source_updated = check_if_updated()

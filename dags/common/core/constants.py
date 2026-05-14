@@ -20,6 +20,12 @@ TAG_DEPRECATED = "deprecated"
 TAG_UTILS = "utils"
 TAG_SOCRATA = "socrata"
 
+# param keys const used in tools/deploy_development.py
+QUEUE_THROTTLE_ASSETS_PARAM_KEY = "queue_throttle_assets"
+DELAY_ASSETS_PARAM_KEY = "delay_assets"
+FORCE_DOWNLOAD_NEW_PARAM_KEY = "force_download_new"
+DROP_TEMP_TABLES_PARAM_KEY = "drop_temp_tables"
+MAX_CONCURRENT_PIPELINE_RUNS_KEY = "max_concurrent_pipeline_runs"
 # Params specific to backfill asset DAGs (not pipeline DAGs).
 BACKFILL_DAG_RUN_PARAMS = {
     "load_all_files": Param(
@@ -32,7 +38,7 @@ BACKFILL_DAG_RUN_PARAMS = {
         type="boolean",
         description="Whether this backfill is for patching or not. Currently just a metadata flag with no other consequences.",
     ),
-    "queue_throttle_assets": Param(
+    QUEUE_THROTTLE_ASSETS_PARAM_KEY: Param(
         True,
         type="boolean",
         description=(
@@ -41,7 +47,7 @@ BACKFILL_DAG_RUN_PARAMS = {
             "which runs outside Airflow and adds wall-clock time that the queue cannot observe."
         ),
     ),
-    "delay_assets": Param(
+    DELAY_ASSETS_PARAM_KEY: Param(
         60 * 60,
         type="integer",
         description=(
@@ -105,7 +111,7 @@ VERSIONING_CONFIG = {name: p.value for name, p in VERSIONING_DAG_RUN_PARAMS.item
 # Operational control params surfaced on asset DAGs. DAGs that need them
 # typically merge the whole bundle in via `params=... | DAG_CONTROL_PARAMS`.
 DAG_CONTROL_PARAMS = {
-    "force_download_new": Param(
+    FORCE_DOWNLOAD_NEW_PARAM_KEY: Param(
         default=False,
         type="boolean",
         description="If true, forces re-download of source data, even if that data is already in the S3 bucket. Useful for manual dev runs.",
@@ -115,12 +121,12 @@ DAG_CONTROL_PARAMS = {
         type="boolean",
         description="If true, skips acquisition operations.",
     ),
-    "drop_temp_tables": Param(
+    DROP_TEMP_TABLES_PARAM_KEY: Param(
         default=os.getenv("CLEANUP_TEMP_TABLES", "true").lower() == "true",
         type="boolean",
         description="If true, drops temporary staging tables after the pipeline run completes.",
     ),
-    "queue_throttle_assets": Param(
+    QUEUE_THROTTLE_ASSETS_PARAM_KEY: Param(
         default=False,
         type="boolean",
         description=(
@@ -130,7 +136,7 @@ DAG_CONTROL_PARAMS = {
             "once and you want the queue to serialize parallelism. Backfill DAGs override this to True."
         ),
     ),
-    "max_concurrent_pipeline_runs": Param(
+    MAX_CONCURRENT_PIPELINE_RUNS_KEY: Param(
         default=10,
         type="integer",
         description="Max downstream pipeline runs allowed in-flight before the next asset event is emitted. Only used when queue_throttle_assets is True.",
@@ -165,3 +171,6 @@ GITHUB_DATA_CONN_ID = "github_raw_content_default"
 # user agent for source that we need to scrape
 DELPHI_URL = "https://delphi.cmu.edu/index.html"
 USER_AGENT = f"Mozilla/5.0 (compatible; delphibot/1.0; +{DELPHI_URL})"
+
+# used to throttle dags for versioning for both asset and pipeline dags
+STALE_QUEUE_ENTRY_HOURS = 24

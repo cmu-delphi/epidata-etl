@@ -87,9 +87,9 @@ def str_to_date(timestamp: str) -> str:
     return to_datetime(timestamp[:-1]).strftime("%Y-%m-%d")
 
 
-def get_updated_directories(source=PROJECT_PATH) -> set:
+def get_updated_directories() -> set:
     """Get directories containing files that have changed in the last commit."""
-    repo = Repo(source)
+    repo = Repo(PROJECT_PATH)
     assert not repo.bare
     click.echo(f"HEAD: {repo.head.commit.hexsha}")
     click.echo(f"HEAD~1: {repo.head.commit.parents[0].hexsha}")
@@ -127,6 +127,26 @@ def get_updated_dag_list(verbose):
 
 
 def generate_dag_mapping():
+    """
+    Fetches all assets from the Airflow API and generates a mapping of
+    data source names to asset DAGs.
+
+    Derives the data source key from each asset's alias (if present) or its
+    name, by stripping the ``_{ASSET_SUFFIX}`` suffix. Aliases take precedence
+    and are used when the DAG ID doesn't follow the ``{PIPELINE_ID}_{ASSET_SUFFIX}``
+    format, but may not be present as they are generated at DAG run time.
+
+    Returns:
+        defaultdict(list): ``{data_source_name: [dag_id, ...]}``
+
+    Raises:
+        requests.HTTPError: If the API request fails.
+
+    Note:
+        While data source names match their corresponding pipeline DAG IDs,
+        keys are not validated — mapped DAGs may be under construction
+        or not yet implemented. Refer to :func:`get_current_pipeline_dags`
+    """
     dag_mapping = defaultdict(list)
     response = requests.get(
         f"{http}://{DEPLOYMENT_URL}{PORT}/api/v2/assets",
@@ -149,8 +169,29 @@ def generate_dag_mapping():
     return dag_mapping
 
 
+def get_current_pipeline_dags():
+    """
+    Fetches all active pipeline DAGs from the Airflow API, filtered by the
+    asset consumer tag and excluding any DAGs tagged as under construction.
+    """
+    response = requests.get(
+        f"{http}://{DEPLOYMENT_URL}{PORT}/api/v2/dags?tags={GLOBAL_CONST.TAG_ASSET_CONSUMER}",
+        headers=DEFAULT_HEADERS,
+    )
+    response.raise_for_status()
+    current_dags = []
+    for entry in response.json()["dags"]:
+        tags = [tag_entry["name"] for tag_entry in entry["tags"]]
+        if GLOBAL_CONST.TAG_UNDER_CONSTRUCTION in tags:
+            continue
+        else:
+            current_dags.append(entry["dag_id"])
+    return current_dags
+
+
 def classify_dags(
     updated_directories: set,
+    dag_mapping: defaultdict,
     run_all: bool,
     verbose: bool,
 ) -> tuple[list, list, list]:
@@ -189,7 +230,6 @@ def classify_dags(
     run_all_asset = False
     run_all_pipeline = False
 
-    dag_mapping = generate_dag_mapping()
     for d in updated_directories:
         parent_path_str = str(d.parent)
         if "dags/common/core" in parent_path_str:
@@ -205,6 +245,9 @@ def classify_dags(
             run_all = True
             break
 
+        # ignore non indicator dags
+        if "delphi_" not in str(d):
+            continue
         data_source = d.parts[1].split("delphi_")[1]
 
         # utils either are task files that's scattered between asset and pipeline or constants
@@ -223,22 +266,31 @@ def classify_dags(
 
     if verbose:
         click.echo(f"Running everything? {run_all}")
+        if not run_all:
+            click.echo(f"Running every asset dag? {run_all_asset}")
+            click.echo(f"Running every pipeline dag? {run_all_pipeline}")
 
-    if run_all_asset or run_all_pipeline:
+    if run_all or run_all_asset or run_all_pipeline:
         all_assets = [dag for dags in dag_mapping.values() for dag in dags if "asset_ingestion" in dag]
+        all_pipeline = get_current_pipeline_dags()
+        if run_all:
+            dags_to_run_regular_asset = all_assets
+            dags_to_run_consume_asset = all_pipeline
         if run_all_asset:
             dags_to_run_regular_asset = all_assets
         if run_all_pipeline:
-            dags_to_run_consume_asset = all_assets
+            dags_to_run_consume_asset = all_pipeline
 
     dags_to_run_backfill_asset = list(dags_to_run_backfill_asset)
     dags_to_run_regular_asset = list(dags_to_run_regular_asset)
     dags_to_run_consume_asset = list(dags_to_run_consume_asset)
+    dags_to_watch = dags_to_run_backfill_asset + dags_to_run_regular_asset + dags_to_run_consume_asset
 
     if verbose:
         click.echo(f"dags_to_run_asset_backfill={dags_to_run_backfill_asset}")
         click.echo(f"dags_to_run_regular_asset={dags_to_run_regular_asset}")
         click.echo(f"dags_to_run_consume_asset={dags_to_run_consume_asset}")
+        click.echo(f"dags_to_watch={dags_to_watch}")
 
     if GITHUB_ACTION:
         github_output = os.environ.get("GITHUB_OUTPUT")
@@ -248,6 +300,7 @@ def classify_dags(
             f.write(f"dags_to_run_asset_backfill={dags_to_run_backfill_asset}\n")
             f.write(f"dags_to_run_asset_generate={dags_to_run_regular_asset}\n")
             f.write(f"dags_to_run_asset_consume={dags_to_run_consume_asset}\n")
+            f.write(f"dags_to_watch={dags_to_watch}\n")
 
     return dags_to_run_backfill_asset, dags_to_run_regular_asset, dags_to_run_consume_asset
 
@@ -259,16 +312,22 @@ def _start_single_run(dag_id: str, conf):
     asset-based backfills. This is used for DAGs that generate assets and
     need special backfill handling.
     """
+    repo = Repo(PROJECT_PATH)
+    commit_link = f"https://github.com/cmu-delphi/epidata-etl/commit/{repo.head.commit.hexsha}"
+    dag_type = "asset" if conf["force_download_new"] else "pipeline"
     response = requests.post(
         f"{http}://{DEPLOYMENT_URL}{PORT}/api/v2/dags/{dag_id}/dagRuns",
         headers=DEFAULT_HEADERS,
         json={
             "logical_date": datetime.now(tz=timezone(timedelta(0))).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "conf": conf,
-            "note": "run by CI/CD",
+            "note": f"{dag_type} run by CD/CI: {commit_link}",
         },
     )
     response.raise_for_status()
+    msg = f"triggering {dag_id} dag with force download set to {conf['force_download_new']}"
+    click.echo(msg)
+
     return response.json()
 
 
@@ -285,7 +344,11 @@ def start_single_asset_run(dag_id: str):
 
 
 def _start_single_asset_run(dag_id: str):
-    conf = {"force_download": True}
+    conf = {
+        GLOBAL_CONST.FORCE_DOWNLOAD_NEW_PARAM_KEY: True,
+        GLOBAL_CONST.QUEUE_THROTTLE_ASSETS_PARAM_KEY: True,
+        GLOBAL_CONST.DROP_TEMP_TABLES_PARAM_KEY: True,
+    }
     return _start_single_run(dag_id, conf)
 
 
@@ -302,8 +365,19 @@ def start_single_pipeline_run(dag_id: str):
 
 
 def _start_single_pipeline_run(dag_id: str):
-    conf = {"force_download": False}
-    return _start_single_run(dag_id, conf)
+    conf = {
+        GLOBAL_CONST.FORCE_DOWNLOAD_NEW_PARAM_KEY: False,
+        GLOBAL_CONST.QUEUE_THROTTLE_ASSETS_PARAM_KEY: True,
+        GLOBAL_CONST.DROP_TEMP_TABLES_PARAM_KEY: True,
+    }
+    current_pipeline_dag = get_current_pipeline_dags()
+    if dag_id in current_pipeline_dag:
+        # the proper way to trigger pipeline dag is to through the asset dag, but skip the download
+        dag_mapping = generate_dag_mapping()
+        associated_asset_dags = dag_mapping.get(dag_id)
+        if associated_asset_dags:
+            # shouldn't matter which source, we're checking pipeline behavior
+            return _start_single_run(associated_asset_dags[0], conf)
 
 
 @cli.command()
@@ -371,7 +445,7 @@ def _check_for_previous_run_to_end(
     existing_run = get_relevant_run(dag_id, ran_after)
     if existing_run is None:
         if verbose:
-            click.echo("no previous job")
+            click.echo(f"no previous job for {dag_id}")
         return
     else:
         ValueError("Existing Dag run started since this script started. Re-run after it has completed.")
@@ -405,9 +479,7 @@ def get_relevant_run(
     all_runs = requests.get(
         f"{http}://{DEPLOYMENT_URL}{PORT}/api/v2/dags/{dag_id}/dagRuns",
         headers=DEFAULT_HEADERS,
-        params={
-            "order_by": ["-run_after"],
-        },
+        params={"order_by": ["-run_after"], "limit": 3},
     )
     all_runs.raise_for_status()
     # convert to a datetime
@@ -461,10 +533,11 @@ def reparse_dag(dag_id: str) -> None:
 @click.option("--verbose", is_flag=True, help="print messages")
 def get_dag_groups(run_all: bool, verbose: bool):
     """Classify indicator DAGs by execution requirements."""
-    _get_dag_groups(run_all, verbose)
+    dag_mapping = generate_dag_mapping()
+    _get_dag_groups(run_all, dag_mapping, verbose)
 
 
-def _get_dag_groups(run_all: bool, verbose: bool):
+def _get_dag_groups(run_all: bool, dag_mapping: defaultdict, verbose: bool):
     """Internal function to classify DAGs by execution requirements.
 
     Check git changes and DAG tags to determine which DAGs need to be
@@ -491,7 +564,7 @@ def _get_dag_groups(run_all: bool, verbose: bool):
     # 2. use tags to classify whether it depends/creates assets and those which
     # don't
     dags_to_run_backfill_asset, dags_to_run_regular_asset, dags_to_run_consume_asset = classify_dags(
-        unique_directories, run_all=run_all, verbose=verbose
+        unique_directories, dag_mapping, run_all=run_all, verbose=verbose
     )
     return dags_to_run_backfill_asset, dags_to_run_regular_asset, dags_to_run_consume_asset
 
@@ -524,7 +597,11 @@ def local_run(run_all: bool, verbose: bool) -> None:
     # 1. get the folders where files have changed
     # 2. use tags to classify whether it depends/creates assets and those which
     # don't
-    dags_to_run_backfill_asset, dags_to_run_regular_asset, dags_to_run_consume_asset = _get_dag_groups(run_all, verbose)
+    dag_mapping = generate_dag_mapping()
+
+    dags_to_run_backfill_asset, dags_to_run_regular_asset, dags_to_run_consume_asset = _get_dag_groups(
+        run_all, dag_mapping, verbose
+    )
     click.echo(f"running a backfill asset on {dags_to_run_backfill_asset}")
     click.echo(f"running a regular asset on {dags_to_run_regular_asset}")
     click.echo(f"running a pipeline on {dags_to_run_consume_asset}")
@@ -541,12 +618,17 @@ def local_run(run_all: bool, verbose: bool) -> None:
         _start_single_backfill_asset_run(dag_id)
 
     for dag_id in dags_to_run_regular_asset:
-        click.echo(f"triggering asset dag on {dag_id} with force download set to true")
         _start_single_asset_run(dag_id)
 
+    # TODO figure out a way to trigger asset dags only
+    # meanwhile filter out pipeline dags that's already in dags_to_run_regular_asset
     for dag_id in dags_to_run_consume_asset:
-        click.echo(f"triggering pipeline dag on {dag_id} with force download set to false")
-        _start_single_pipeline_run(dag_id)
+        associated_asset_dags = dag_mapping[dag_id]
+        if any(dag in dags_to_run_regular_asset for dag in associated_asset_dags):
+            click.echo(f"{dag_id} already triggered by {associated_asset_dags}")
+            continue
+        else:
+            _start_single_pipeline_run(dag_id)
 
 
 if __name__ == "__main__":
