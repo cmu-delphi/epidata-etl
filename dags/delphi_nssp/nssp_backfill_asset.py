@@ -92,7 +92,7 @@ def nssp_backfill_dag():
             queue_key=merged_file["filename"],
             report_ts_nominal=pendulum.from_format(merged_file["source_date"], "YYYYMMDD"),
         )
-        yield Metadata(Asset(CONST.ASSET_NAME), merged_file)
+        yield Metadata(CONST.ASSET, merged_file)
 
     # Due to luck, the Assets will be generated in the order of the input list,
     # but Airflow doesn't guarantee this. It might change in the future. I don't

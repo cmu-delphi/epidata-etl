@@ -98,7 +98,7 @@ def pophive_asset():
             queue_key=merged_file["filename"],
             report_ts_nominal=pendulum.from_format(merged_file["source_date"], "YYYYMMDD"),
         )
-        yield Metadata(asset=CONST.ASSET, extra=extra)
+        yield Metadata(asset=CONST.ASSET, extra=merged_file)
 
     branch = branch_on_run_type()
     sensor = check_for_updates()

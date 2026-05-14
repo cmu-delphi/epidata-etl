@@ -41,8 +41,8 @@ def nssp():
     def resolve_pipeline_config(**context):
         """Extract all metadata from the asset event and compute derived table names."""
         triggering_asset_events = context["triggering_asset_events"]
-        print_asset_metadata(triggering_asset_events, nssp_asset)
-        asset_metadata = get_asset_metadata(triggering_asset_events, nssp_asset)
+        print_asset_metadata(triggering_asset_events, CONST.ASSET)
+        asset_metadata = get_asset_metadata(triggering_asset_events, CONST.ASSET)
 
         table_prefix = asset_metadata.get("metadata", None)
         if table_prefix is None:
@@ -69,7 +69,7 @@ def nssp():
             )
 
         versioning_config = resolve_config_bundle(
-            GLOBAL_CONST.VERSIONING_CONFIG, triggering_asset_events, nssp_asset, context
+            GLOBAL_CONST.VERSIONING_CONFIG, triggering_asset_events, CONST.ASSET, context
         )
         return {
             **{k: v for k, v in asset_metadata.items() if k not in versioning_config},
