@@ -68,7 +68,7 @@ SCHEMA_MAP = [
     ("totalconfflunewadmhosprep", "DOUBLE PRECISION", "hosprep_confirmed_admissions_flu_ew"),
     ("totalconfrsvnewadmhosprep", "DOUBLE PRECISION", "hosprep_confirmed_admissions_rsv_ew"),
     ("numinptbeds", "DOUBLE PRECISION", "inpatient_beds_ew"),
-    ("numinptbedsocc ", "DOUBLE PRECISION", "inpatient_beds_occupied_pct_ew"),
+    ("numinptbedsocc", "DOUBLE PRECISION", "inpatient_beds_occupied_pct_ew"),
 ]
 
 # Ignore these files during backfill. These can either be temporary or permanent
