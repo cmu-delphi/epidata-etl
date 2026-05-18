@@ -23,6 +23,7 @@ on:
       - 'minio-init.sh'
       - 'packages.txt'
       - '.env/**'
+      - '.bumpversion.toml'
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     branches: ["main", "staging", "development"]

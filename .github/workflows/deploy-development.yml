@@ -18,6 +18,7 @@ on:
       - 'ruff.toml'
       - 'minio-init.sh'
       - '.env/**'
+      - '.bumpversion.toml'
   workflow_dispatch:
 
 concurrency:
