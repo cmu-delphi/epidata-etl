@@ -1,12 +1,11 @@
 "Manage the datalake assets for va respiratory."
 
 import re
-from datetime import datetime
+from typing import Optional
 
 import pendulum
 import structlog
 from airflow.exceptions import AirflowFailException
-from airflow.providers.http.hooks.http import HttpHook
 from airflow.sdk import Label, Metadata, Param, dag, task
 from airflow.sdk.bases.sensor import PokeReturnValue
 
@@ -14,15 +13,24 @@ import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_va_respiratory.utils.constants as CONST
 from dags.common.asset.operators.http_to_s3_operator import HttpToS3Operator
 from dags.common.asset.utils.helper_functions import S3FileMetadata, ensure_dag_params, get_s3_latest_file_metadata
+from dags.delphi_va_respiratory.utils.helper_functions import scrape_csv_filename
 
 
-def make_asset_result(data_type):
+def make_asset_result(data_type, source_date: Optional[str] = None):
     now = pendulum.now()
-    date_str = now.format("YYYYMMDD")
+    source_file_date_format = "YYYY-MM-DD"
+    s3_prefix_date_format = "YYYYMMDD"
+    if not source_date:
+        source_file_date_str = now.format(source_file_date_format)
+        s3_prefix_date_str = now.format(s3_prefix_date_format)
+    else:
+        source_file_date_str = pendulum.parse(source_date).format(source_file_date_format)
+        s3_prefix_date_str = pendulum.parse(source_date).format(s3_prefix_date_format)
+
     timestamp_str = now.format(GLOBAL_CONST.TIMESTAMP_FORMAT)
-    s3_filename = f"{CONST.PIPELINE_ID}/{date_str}/{data_type}_{timestamp_str}.csv"
-    raw_filename = f"{date_str}_{CONST.RAW_FILE_TYPE_MAPPING[data_type]}.csv"
-    return {"s3_filename": s3_filename, "raw_filename": raw_filename}
+    s3_filename = f"{CONST.PIPELINE_ID}/{s3_prefix_date_str}/{data_type}_{timestamp_str}.csv"
+    source_filename = f"{source_file_date_str}_{CONST.RAW_FILE_TYPE_MAPPING[data_type]}.csv"
+    return {"s3_filename": s3_filename, "source_filename": source_filename}
 
 
 DAG_PARAMS = (
@@ -40,13 +48,12 @@ DAG_PARAMS = (
 
 
 @dag(
-    start_date=datetime(2025, 4, 1),
+    start_date=pendulum.datetime(2025, 4, 1),
     dag_id=f"{CONST.PIPELINE_ID}_asset_ingestion",
     tags=[
         GLOBAL_CONST.TAG_REAL_INDICATOR,
         CONST.PIPELINE_ID,
         GLOBAL_CONST.TAG_ASSET_GENERATOR,
-        GLOBAL_CONST.TAG_UNDER_CONSTRUCTION,
     ],
     params=DAG_PARAMS,
     schedule=CONST.SCHEDULE,
@@ -60,12 +67,15 @@ def va_respiratory_asset():
         if re.search("manual", context["run_id"]):
             data_type = context["params"].get("manual_dataset_id")
             latest_file = get_s3_latest_file_metadata(
-                GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID
+                GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID, data_type
             )
             if context["params"].get("force_download_new") or not latest_file:
+                log = logger.bind(task="branch_on_run_type")
+                raw_file_suffix = CONST.RAW_FILE_TYPE_MAPPING.get(data_type)
+                matches = scrape_csv_filename(raw_file_suffix, log)
                 result = make_asset_result(data_type)
                 context["ti"].xcom_push(key="s3_filename", value=result["s3_filename"])
-                context["ti"].xcom_push(key="raw_filename", value=result["raw_filename"])
+                context["ti"].xcom_push(key="source_filename", value=matches[0])
                 return f"pull_{CONST.PIPELINE_ID}_from_website"
             else:
                 context["ti"].xcom_push(key="s3_filename", value=latest_file.filename)
@@ -100,24 +110,10 @@ def va_respiratory_asset():
                 )
                 result = make_asset_result(metadata)
                 context["ti"].xcom_push(key="s3_filename", value=result["s3_filename"])
-                context["ti"].xcom_push(key="raw_filename", value=result["raw_filename"])
+                context["ti"].xcom_push(key="source_filename", value=result["source_filename"])
                 return PokeReturnValue(is_done=True)
 
-            log.info("Fetching VA website to check for updates", metadata=metadata)
-            http_hook = HttpHook(http_conn_id="va_respiratory_default")
-            response = http_hook.run(
-                "/Healthcare/SeasonalDiseaseReview", headers={"User-Agent": GLOBAL_CONST.USER_AGENT}
-            )
-            response.raise_for_status()
-
-            pattern = r'filePath=([^"\'&\s]+' + raw_file_suffix + "\.csv)"
-            matches = re.findall(pattern, response.text)
-            if not matches:
-                raise AirflowFailException(
-                    "Could not find expected filename pattern on VA website — filename may have changed"
-                )
-
-            log.info("Found filename matches on VA website", matches=matches, metadata=metadata)
+            matches = scrape_csv_filename(raw_file_suffix, log)
 
             for filename in matches:
                 file_date_str, file_suffix = filename.split("_")
@@ -136,7 +132,7 @@ def va_respiratory_asset():
                     )
                     result = make_asset_result(metadata)
                     context["ti"].xcom_push(key="s3_filename", value=result["s3_filename"])
-                    context["ti"].xcom_push(key="raw_filename", value=result["raw_filename"])
+                    context["ti"].xcom_push(key="source_filename", value=result["source_filename"])
                     return PokeReturnValue(is_done=True)
 
             log.info("No update found for dataset — will retry later", metadata=metadata)
@@ -163,7 +159,7 @@ def va_respiratory_asset():
         task_id=f"pull_{CONST.PIPELINE_ID}_from_website",
         aws_conn_id=GLOBAL_CONST.AWS_CONN_ID,
         http_conn_id=CONST.HTTP_CONN_ID,
-        endpoint="/DataFileDownloads?container=seasonal-review&filePath={{ ti.xcom_pull(task_ids='branch_on_run_type', key='raw_filename') or ti.xcom_pull(task_ids='check_if_updated', key='raw_filename') }}",
+        endpoint="/DataFileDownloads?container=seasonal-review&filePath={{ ti.xcom_pull(task_ids='branch_on_run_type', key='source_filename') or ti.xcom_pull(task_ids='check_if_updated', key='source_filename') }}",
         s3_bucket=GLOBAL_CONST.AWS_S3_BUCKET,
         s3_key="{{ ti.xcom_pull(task_ids='branch_on_run_type', key='s3_filename') or ti.xcom_pull(task_ids='check_if_updated', key='s3_filename') }}",
         trigger_rule="none_failed_min_one_success",
