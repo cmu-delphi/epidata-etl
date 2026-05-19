@@ -233,7 +233,7 @@ def nwss():
 
     # Explicit table list because flu_ is a prefix of flu_h5_, so substring
     # matching by date would have flu_ runs delete temp tables for flu_h5_ runs.
-    @task(trigger_rule="all_done")
+    @task
     def drop_temp_tables_task(cleanup, pull_table_name, norm_table_name, long_table_name, aux_data_table_name):
         if not cleanup:
             return

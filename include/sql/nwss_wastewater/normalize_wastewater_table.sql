@@ -45,9 +45,9 @@ SELECT
         {% if key in params.signal_columns -%}
             CAST({{ key }} AS DOUBLE PRECISION),
         {% elif params.columns[key].upper() == 'INT' -%}
-            SPLIT_PART({{ key }}, '.', 1)::INT AS {{ key }},
+            CASE WHEN pg_input_is_valid({{ key }}, 'NUMERIC') THEN SPLIT_PART({{ key }}, '.', 1)::INT ELSE NULL END AS {{ key }},
         {% elif params.columns[key].upper() == 'BOOLEAN' -%}
-            CASE WHEN lower({{ key }}) = 'yes' THEN TRUE WHEN lower({{ key }}) = 'no' THEN FALSE ELSE NULL END AS {{ key }},
+            CASE WHEN pg_input_is_valid({{ key }}, 'BOOLEAN') THEN {{ key }}::BOOLEAN ELSE NULL END AS {{ key }},
         {% elif params.columns[key].upper() != 'TEXT' -%}
             CAST({{ key }} AS {{ params.columns[key] }}) AS {{ key }},
         {% else -%}
