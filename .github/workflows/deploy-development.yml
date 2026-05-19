@@ -4,21 +4,19 @@ name: Deploy development to epidata-etl-development
 on:
   push:
     branches: ["development"]
-    paths-ignore:
-      - '**/*.md'
-      - '**/__init__.py'
-      - 'dags/_template/**'
-      - 'dags/test/**'
-      - 'docs/**'
-      - 'docs/*'
-      - '*.yaml'
-      - '*.yml'
-      - '*.txt'
-      - 'Justfile'
-      - 'ruff.toml'
-      - 'minio-init.sh'
-      - '.env/**'
-      - '.bumpversion.toml'
+    paths:
+      - 'dags/**/*.py'
+      - 'dags/.airflowignore'
+      - 'dags/.gitignore'
+      - 'includes/**'
+      - 'plugins/**'
+      - 'tools/deploy_development.py'
+      - 'packages.txt'
+      - 'requirements.txt'
+      - '.github/workflows/deploy-development.yml'
+      - '!dags/test/**'
+      - 'Dockerfile'
+      - '.dockerignore'
   workflow_dispatch:
 
 concurrency:
@@ -242,7 +240,7 @@ jobs:
       - name: Trigger DAG run for ${{ matrix.dag_id }}
         id: trigger_dag
         run: |
-          uv run tools/deploy_development.py start_single_pipeline_run ${{ matrix.dag_id }}
+          uv run tools/deploy_development.py start-single-pipeline-run ${{ matrix.dag_id }}
           echo $GITHUB_OUTPUT
 
   cleanup:
