@@ -3,23 +3,28 @@
 import re
 from datetime import datetime
 
+import pendulum
 import structlog
 from airflow.exceptions import AirflowFailException
 from airflow.providers.slack.notifications.slack import SlackNotifier
-from airflow.sdk import Asset, Label, Metadata, dag, task
+from airflow.sdk import Label, Metadata, dag, task
 from airflow.sdk.bases.sensor import PokeReturnValue
 
-import dags.common.utils.constants as GLOBAL_CONST
+import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nssp.utils.constants as CONST
-from dags.common.operators.http_to_s3_operator import HttpToS3Operator
-from dags.common.utils.helper_functions import (
+from dags.common.asset.operators.http_to_s3_operator import HttpToS3Operator
+from dags.common.asset.utils.helper_functions import (
     S3FileMetadata,
     check_if_github_updated,
+    ensure_dag_params,
     get_s3_latest_file_metadata,
     make_asset_result,
+    throttle_asset_event,
 )
 
 FILE_EXT = ".parquet"
+
+DAG_PARAMS = GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS | GLOBAL_CONST.DAG_CONTROL_PARAMS
 
 
 @dag(
@@ -33,11 +38,9 @@ FILE_EXT = ".parquet"
     ],
     schedule=CONST.SCHEDULE,
     max_active_runs=1,
-    params=GLOBAL_CONST.FORCE_DOWNLOAD_PARAM | GLOBAL_CONST.SKIP_ACQ_PARAM,
+    params=DAG_PARAMS,
 )
 def nssp_github_asset():
-    nssp_asset = Asset(CONST.ASSET_NAME)
-
     @task.branch
     def branch_on_run_type(**context):
         if re.search("manual", context["run_id"]):
@@ -65,6 +68,11 @@ def nssp_github_asset():
         poke_interval=CONST.POKE_INTERVAL_IN_MIN * 60,
         timeout=24 * 60 * 60,
         mode="reschedule",
+        # Handle transient GitHub API failures with retries
+        retries=4,
+        retry_delay=pendulum.duration(seconds=5),
+        retry_exponential_backoff=True,
+        max_retry_delay=pendulum.duration(minutes=CONST.POKE_INTERVAL_IN_MIN) / 2,
     )
     def check_for_updates(**context):
         if check_if_github_updated(
@@ -93,17 +101,23 @@ def nssp_github_asset():
     )
 
     @task(
-        outlets=[nssp_asset],
+        outlets=[CONST.ASSET],
         trigger_rule="none_failed_min_one_success",
     )
     def add_asset_metadata(**context):
         filename = context["ti"].xcom_pull(task_ids="branch_on_run_type", key="filename") or context["ti"].xcom_pull(
             task_ids="check_for_updates", key="filename"
         )
-        extra = S3FileMetadata.from_s3_filename(filename).__dict__ | {
-            "skip_acquisition": context["params"].get("skip_acquisition")
-        }
-        yield Metadata(asset=nssp_asset, extra=extra)
+        file_dict = S3FileMetadata.from_s3_filename(filename).__dict__
+        merged_file = ensure_dag_params(file_dict, DAG_PARAMS, context)
+        throttle_asset_event(
+            context,
+            dag_id=CONST.PIPELINE_ID,
+            sources=["main"],
+            queue_key=merged_file["filename"],
+            report_ts_nominal=pendulum.from_format(merged_file["source_date"], "YYYYMMDD"),
+        )
+        yield Metadata(asset=CONST.ASSET, extra=merged_file)
 
     branch = branch_on_run_type()
     sensor = check_for_updates()

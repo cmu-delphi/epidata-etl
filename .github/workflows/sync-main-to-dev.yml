@@ -1,0 +1,63 @@
+# .github/workflows/sync-main-to-dev.yml
+name: Sync Main to Dev
+
+on:
+  pull_request:
+    types:
+      - closed
+    branches:
+      - main
+
+jobs:
+  generate_release:
+    runs-on: ubuntu-latest
+    outputs:
+      release_issue_number: ${{ steps.get_release_ticket.outputs.release_issue_number }}
+    steps:
+      - name: Set GitHub Token
+        id: set_token
+        run: |
+          if [ -n "${{ secrets.GH_PAT }}" ]; then
+            echo "token=${{ secrets.GH_PAT }}" >> $GITHUB_OUTPUT
+          else
+            echo "token=${{ secrets.GITHUB_TOKEN }}" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ steps.set_token.outputs.token }}
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Extract version
+        id: extract_version
+        run: |
+          pip install bump-my-version
+          VERSION=$(grep -m1 'current_version' .bumpversion.toml | sed 's/.*= *"\(.*\)"/\1/')
+          echo "Current version: $VERSION"
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+
+      - name: Generate release
+        id: generate_release
+        uses: release-drafter/release-drafter@v5
+        with:
+          token: ${{ steps.set_token.outputs.token }}
+          version: ${{ steps.extract_version.outputs.version }}
+          tag: v${{ steps.extract_version.outputs.version }}
+          name: v${{ steps.extract_version.outputs.version }}
+          commitish: ${{ github.sha }}
+          publish: true
+
+  sync_main_to_dev:
+    needs: [generate_release]
+    uses: ./.github/workflows/sync-branches.yml
+    with:
+      base: development
+      head: main
+    secrets:
+      GH_PAT: ${{ secrets.GH_PAT }}

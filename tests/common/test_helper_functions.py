@@ -7,8 +7,8 @@ import pendulum
 import pytest
 from airflow.exceptions import AirflowFailException
 from airflow.models import DagRun
-from dags.common.utils.constants import TIMESTAMP_FORMAT
-from dags.common.utils.helper_functions import (
+from dags.common.core.constants import TIMESTAMP_FORMAT
+from dags.common.asset.utils.helper_functions import (
     S3FileMetadata,
     determine_pull_source,
     get_s3_all_files_metadata,
@@ -21,7 +21,7 @@ from tests.conftest import CONSTS, SOCRATA_METADATA_FILEPATH
 
 @pytest.mark.parametrize("run_type", ["backfill", "scheduled", "manual"])
 @pytest.mark.parametrize("response", [{"filename": "key1", "filedate": CONSTS.DEFAULT_DS_NODASH}, dict()])
-@mock.patch("dags.common.utils.helper_functions.get_s3_latest_file_metadata")
+@mock.patch("dags.common.asset.utils.helper_functions.get_s3_latest_file_metadata")
 def test_determine_pull_source(get_s3_latest_file_metadata, mock_context, run_type, response):
     get_s3_latest_file_metadata.return_value = response
     mock_context["dag_run"] = DagRun(run_type=run_type)

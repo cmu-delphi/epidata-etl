@@ -2,10 +2,15 @@
 
 import os
 
-# How often the sensor polls for new data
-POKE_INTERVAL_IN_MIN = 10
+from airflow.sdk import Asset
+
+from dags.common.core.constants import ASSET_SUFFIX, RUNTIME_ENVIRONMENT
+
+PIPELINE_ID = "nssp"
+ASSET_NAME = f"{PIPELINE_ID}_{ASSET_SUFFIX}"
+ASSET = Asset(ASSET_NAME)
+
 # Schedule override based on environment
-RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT", "local")
 SCHEDULE_OVERRIDE = os.getenv("NSSP_SOCRATA_ASSET_SCHEDULE", None)
 match RUNTIME_ENVIRONMENT:
     case "production" | "staging":
@@ -17,8 +22,8 @@ match RUNTIME_ENVIRONMENT:
         # In local, just modify this variable to get the desired schedule.
         SCHEDULE = SCHEDULE_OVERRIDE or None
 
-PIPELINE_ID = "nssp"
-ASSET_NAME = "nssp_raw_asset"
+# How often the sensor polls for new data
+POKE_INTERVAL_IN_MIN = 10
 
 # Github endpoint variables
 OWNER = "CDCgov"
@@ -50,6 +55,14 @@ NSSP_SLACK_CONN_ID = "nssp_slack_conn_id"
 # on.
 LEGACY_ACQ_TIME_TYPE = "week"
 LONG_TABLE_PRIMARY_KEYS = ["signal", "geo_type", "geo_value", "fill_method", "time_value"]
+LONG_TABLE_COLUMN_TYPES = {
+    "signal": "VARCHAR(255)",
+    "geo_type": "VARCHAR(255)",
+    "geo_value": "VARCHAR(255)",
+    "fill_method": "VARCHAR(255)",
+    "time_value": "DATE",
+    "value": "DOUBLE PRECISION",
+}
 
 RAW_KEY_COLUMNS = {
     DATE_COLUMN_NAME: "date",
@@ -97,6 +110,16 @@ SIGNALS_MAP = {
     "percent_visits_ari": "pct_ed_visits_ari",
 }
 
+VERSIONING_SCHEMA = {
+    "column_types": LONG_TABLE_COLUMN_TYPES,
+    "primary_keys": LONG_TABLE_PRIMARY_KEYS,
+    "value_columns": ["value"],
+    "metadata_keys": ["signal", "fill_method", "geo_type", "geo_value"],
+    # Partition is disabled for now.
+    "partition_values": None,
+    # "partition_values": list(SIGNALS_MAP.values()),
+}
+
 # github has it's own definitions for right now until it gets turned into an asset
 ALL_GITHUB_COLUMNS = {
     DATE_COLUMN_NAME: "date",
@@ -123,3 +146,7 @@ GITHUB_SIGNALS_MAP = {
     "percent_visits_rsv": "pct_ed_visits_rsv",
     "percent_visits_ari": "pct_ed_visits_ari",
 }
+
+# Ignore these files during backfill. These can either be temporary or permanent
+# workarounds. Try to annotate a quick reason why files are ignored.
+IGNORED_FILES = set()

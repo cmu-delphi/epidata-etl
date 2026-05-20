@@ -5,9 +5,7 @@ import gzip
 import io
 from unittest import mock
 
-import pandas as pd
-
-from dags.common.utils.data_loading import (
+from dags.common.asset.utils.data_loading import (
     load_dict_iterator_to_s3_csv_gz,
     load_from_bigquery_to_s3,
     load_from_http_to_s3,
@@ -84,7 +82,7 @@ def test_load_dict_iterator_to_s3_csv_gz(mock_load_file):
 
 
 @mock.patch("airflow.providers.amazon.aws.hooks.s3.S3Hook.load_file")
-@mock.patch("dags.common.hooks.socrata_hook.SocrataHook.get_data")
+@mock.patch("dags.common.asset.hooks.socrata_hook.SocrataHook.get_data")
 def test_load_from_socrata_to_s3(mock_get_data, mock_load_file):
     """Test loading data from Socrata to S3 as gzipped CSV.
 
@@ -225,7 +223,7 @@ def test_load_from_http_to_s3_gzipped(mock_http_run, mock_load_file):
     assert gzip.decompress(captured_content["bytes"]) == test_data
 
 
-@mock.patch("dags.common.hooks.postgres_hook_delphi.PostgresHookDelphi.write_csv_file_to_postgres")
+@mock.patch("dags.common.pipeline.hooks.postgres_hook_delphi.PostgresHookDelphi.write_csv_file_to_postgres")
 @mock.patch("airflow.providers.ssh.hooks.ssh.SSHHook.get_conn")
 def test_load_from_sftp_to_postgres(mock_get_conn, mock_write_csv):
     """Test loading CSV from SFTP to Postgres.
@@ -336,7 +334,7 @@ def test_load_from_bigquery_to_s3_empty_result(mock_get_client):
         assert "no rows" in str(e).lower()
 
 
-@mock.patch("dags.common.hooks.socrata_hook.SocrataHook.get_data")
+@mock.patch("dags.common.asset.hooks.socrata_hook.SocrataHook.get_data")
 def test_load_from_socrata_to_s3_error(mock_get_data):
     """Test that non-200 status from Socrata raises an error.
 

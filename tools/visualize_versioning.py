@@ -74,30 +74,20 @@ def ensure_datetime(dt):
     return dt
 
 
-@app.command()
-def create_visualization(
-    test_data_dir: Annotated[
-        Path,
-        typer.Argument(help="Directory containing IPTest_*.csv files"),
-    ],
-    snapshot_file: Annotated[
-        Path,
-        typer.Argument(help="Path to snapshot.csv file with version ranges"),
-    ],
-    output: Annotated[
-        Path,
-        typer.Argument(help="Output HTML file"),
-    ] = Path("visualization.html"),
-):
-    """Create an interactive visualization of versioning data."""
-    # Validate inputs
-    if not test_data_dir.exists():
-        typer.echo(f"Error: Test data directory not found: {test_data_dir}", err=True)
-        raise typer.Exit(1)
+DEFAULT_VERSIONING_DIR = Path(__file__).parent.parent / "tests/data/full/versioning"
+
+
+def _visualize_one(test_data_dir: Path, snapshot_file: Path | None, output: Path | None) -> None:
+    """Visualize a single scenario directory."""
+    if snapshot_file is None:
+        snapshot_file = test_data_dir / "expected_timeline.csv"
 
     if not snapshot_file.exists():
         typer.echo(f"Error: Snapshot file not found: {snapshot_file}", err=True)
         raise typer.Exit(1)
+
+    if output is None:
+        output = test_data_dir / f"visualization_{test_data_dir.name}.html"
 
     # Parse data
     typer.echo(f"Parsing test files from: {test_data_dir}")
@@ -160,7 +150,7 @@ def create_visualization(
     # Add insertion points as scatter markers
     for ins in insertions:
         key = ins["key"]
-        source_ts = ins["source_timestamp"]
+        source_ts = ins["report_ts_nominal"]
         pipeline_ts = ins["report_ts_actual"]
         value = ins["value"]
         is_patch = ins["is_patch"]
@@ -280,7 +270,7 @@ def create_visualization(
 
     # Update layout
     title_text = (
-        f"Versioning Data Lifelines<br>"
+        f"Versioning Data Lifelines: {test_data_dir.name}<br>"
         f"<sub>Forward insertions: {forward_count} (circles on diagonal) | "
         f"Patches: {patch_count} (diamonds above diagonal) | "
         f"Version ranges: {len(version_ranges)} (horizontal bars)</sub>"
@@ -341,6 +331,45 @@ def create_visualization(
         typer.echo(f"  {case_type}: {count}")
 
     return fig
+
+
+@app.command()
+def create_visualization(
+    test_data_dir: Annotated[
+        Path | None,
+        typer.Argument(
+            help="Directory containing IPTest_*.csv files. Defaults to all scenarios in tests/data/full/versioning/."
+        ),
+    ] = None,
+    snapshot_file: Annotated[
+        Path | None,
+        typer.Option(
+            help="Path to expected_timeline.csv with version ranges. Defaults to expected_timeline.csv in test_data_dir."
+        ),
+    ] = None,
+    output: Annotated[
+        Path | None,
+        typer.Option(help="Output HTML file. Defaults to visualization.html inside the scenario directory."),
+    ] = None,
+):
+    """Create an interactive visualization of versioning data.
+
+    With no arguments, generates a visualization for every scenario in
+    tests/data/full/versioning/, saving visualization.html into each scenario directory.
+    """
+    if test_data_dir is None:
+        if not DEFAULT_VERSIONING_DIR.exists():
+            typer.echo(f"Error: Default versioning directory not found: {DEFAULT_VERSIONING_DIR}", err=True)
+            raise typer.Exit(1)
+        scenario_dirs = sorted(d for d in DEFAULT_VERSIONING_DIR.iterdir() if d.is_dir())
+        for scenario_dir in scenario_dirs:
+            typer.echo(f"\n--- {scenario_dir.name} ---")
+            _visualize_one(scenario_dir, snapshot_file=None, output=None)
+    else:
+        if not test_data_dir.exists():
+            typer.echo(f"Error: Test data directory not found: {test_data_dir}", err=True)
+            raise typer.Exit(1)
+        _visualize_one(test_data_dir, snapshot_file=snapshot_file, output=output)
 
 
 if __name__ == "__main__":

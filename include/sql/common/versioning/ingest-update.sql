@@ -1,42 +1,34 @@
--- Update existing rows in the versioned table.
--- Reads from the `enriched_raw_table` temporary table created by ingest-enrich.sql.
+-- UPDATE existing rows in the versioned table.
+-- Reads from the `_enriched` temporary table created by ingest-enrich.sql.
+--
+-- Uses ctid from previous_version for direct physical row updates, avoiding
+-- full table scans of the versioned table.
 --
 -- Jinja parameters:
---   dag_schema, version_table_name, primary_keys, value_columns
+--   dag_schema, version_table_name, all_columns, value_columns
 --   add_versioning_debug_comments
 
-WITH rows_to_update AS (
-    SELECT *
-    FROM enriched_raw_table
-    WHERE case_type != 'new_key'
-)
-UPDATE {{ params.dag_schema }}_versioned.{{ params.version_table_name }} AS main
+UPDATE {{ params.dag_schema }}_versioned.{{ params.version_table_name }} AS target
 SET
     report_ts_nominal_end = CASE
-        WHEN r.case_type = 'update_exact_match' THEN r.t3
-        WHEN r.case_type = 'split_right' THEN r.t2p
-        WHEN r.case_type IN ('split_middle', 'split_left') THEN r.t2
-        WHEN r.case_type = 'new_key' THEN NULL
+        WHEN e.case_type = 'update_exact_match' THEN e.t3
+        WHEN e.case_type = 'split_right' THEN e.t2p
+        WHEN e.case_type IN ('split_middle', 'split_left') THEN e.t2
     END,
     {% for value_col in params.value_columns -%}
-        {{ value_col }} = CASE
-            -- Update to new value only when t1 matches t2.
-            WHEN r.case_type IN ('update_exact_match', 'split_right') THEN r.{{ value_col }}
-            -- All other cases, use the previous value.
-            ELSE r.previous_{{ value_col }}
-        END,
+    {{ value_col }} = CASE
+        WHEN e.case_type IN ('update_exact_match', 'split_right') THEN e.{{ value_col }}
+        ELSE e.previous_{{ value_col }}
+    END,
     {% endfor -%}
-    pipeline_run_id = r.pipeline_run_id,
-    report_ts_actual = r.current_report_ts_actual,
+    pipeline_run_id = e.pipeline_run_id,
+    report_ts_actual = e.current_report_ts_actual,
     comments =
         {% if params.add_versioning_debug_comments -%}
-        main.comments || ' Updated (' || r.case_type || '): ' || CAST(r.pipeline_run_id AS TEXT)
+        target.comments || ' Updated (' || e.case_type || '): ' || CAST(e.pipeline_run_id AS TEXT)
         {% else -%}
-        main.comments
+        target.comments
         {% endif -%}
-FROM rows_to_update AS r
-WHERE
-    {% for key in params.primary_keys -%}
-        main.{{ key }} = r.{{ key }} AND
-    {% endfor -%}
-    main.report_ts_nominal_start = r.t1;
+FROM _enriched AS e
+WHERE target.ctid = e.row_ctid
+    AND e.case_type != 'new_key';

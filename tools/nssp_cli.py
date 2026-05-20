@@ -782,5 +782,83 @@ def dedup(
         print("\nDeduplication complete!")
 
 
+@app.command()
+def geo_stability(
+    data_dir: Path = JOINED_ARCHIVE_DIR,
+):
+    """Check if geography keys are constant across all versions.
+
+    Loads each version, extracts unique geography values, and reports which
+    geos are always present vs intermittent, plus when the set changes.
+    """
+    from collections import Counter
+
+    if not data_dir.exists():
+        print(f"Error: Directory not found: {data_dir}")
+        raise typer.Exit(1)
+
+    files = get_csv_gz_files(data_dir)
+    if not files:
+        print(f"No CSV.gz files found in {data_dir}")
+        return
+
+    print(f"Analyzing geography keys across {len(files)} versions\n")
+
+    geo_sets: dict[str, set[str]] = {}
+    for f in files:
+        df = pl.read_csv(f, columns=["geography"])
+        geo_sets[f.name] = set(df["geography"].unique().to_list())
+
+    all_geos = set().union(*geo_sets.values())
+    constant_geos = set.intersection(*geo_sets.values())
+
+    print(f"Total unique geo values seen: {len(all_geos)}")
+    print(f"Present in ALL versions:      {len(constant_geos)}")
+    print()
+
+    presence: Counter[str] = Counter()
+    for geos in geo_sets.values():
+        for g in geos:
+            presence[g] += 1
+
+    n_files = len(files)
+    always = sorted(g for g, c in presence.items() if c == n_files)
+    intermittent = sorted(
+        ((g, c) for g, c in presence.items() if c < n_files),
+        key=lambda x: (-x[1], x[0]),
+    )
+
+    print(f"Always present ({len(always)}):")
+    for g in always:
+        print(f"  {g}")
+    print()
+
+    if intermittent:
+        print(f"Intermittent ({len(intermittent)}):")
+        for g, c in intermittent:
+            pct = c / n_files * 100
+            print(f"  {g}: {c}/{n_files} versions ({pct:.0f}%)")
+    else:
+        print("No intermittent geos — all are present in every version.")
+
+    print("\n--- Geo set changes over time ---")
+    prev_name = None
+    prev_geos_set = None
+    for name in sorted(geo_sets):
+        geos = geo_sets[name]
+        if prev_geos_set is not None:
+            added = geos - prev_geos_set
+            removed = prev_geos_set - geos
+            if added or removed:
+                parts = [f"{name}:"]
+                if added:
+                    parts.append(f"+{len(added)} added={sorted(added)}")
+                if removed:
+                    parts.append(f"-{len(removed)} removed={sorted(removed)}")
+                print("  ".join(parts))
+        prev_name = name
+        prev_geos_set = geos
+
+
 if __name__ == "__main__":
     app()

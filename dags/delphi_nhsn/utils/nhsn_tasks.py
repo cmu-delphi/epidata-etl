@@ -6,9 +6,9 @@ from typing import Literal
 import structlog
 from airflow.sdk import task
 
-import dags.common.utils.constants as GLOBAL_CONST
+import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nhsn.utils.constants as CONST
-from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
+from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 
 
 def _get_table_columns(table_name: str, table_schema: str) -> list[str]:

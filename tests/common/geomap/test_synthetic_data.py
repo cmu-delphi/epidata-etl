@@ -3,7 +3,7 @@ from datetime import date
 import numpy as np
 import polars as pl
 import pytest
-from dags.common.operators.geomap_operator import GeomapOperator
+from dags.common.pipeline.operators.geomap_operator import GeomapOperator
 from polars.testing import assert_frame_equal
 from tests.common.geomap.utils import run_geomap_operator
 from tests.conftest import get_table_data_query

@@ -5,15 +5,18 @@ from pathlib import Path
 
 from airflow.sdk import Asset, dag, task, task_group
 
+import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_pophive.utils.constants as CONST
-from dags.common.operators.geomap_operator import GeomapOperator
-from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
-from dags.common.operators.sql_double_template import SQLExecuteQueryDoubleOperator
-from dags.common.task_groups.versioning import make_versioning_tasks
-from dags.common.utils import constants as GLOBAL_CONST
-from dags.common.utils.constants import VERSIONING_DAG_RUN_PARAMS
-from dags.common.utils.helper_functions import (
-    get_asset_metadata_value,
+from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
+from dags.common.pipeline.operators.geomap_operator import GeomapOperator
+from dags.common.pipeline.operators.s3_postgres_operator import S3ToPostgresOperator
+from dags.common.pipeline.operators.sql_double_template import SQLExecuteQueryDoubleOperator
+from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
+from dags.common.pipeline.utils.helper_functions import (
+    drop_temp_tables_by_pattern,
+    get_asset_metadata,
+    print_asset_metadata,
+    resolve_config_bundle,
     run_sql,
 )
 
@@ -30,62 +33,50 @@ from dags.common.utils.helper_functions import (
         f"{GLOBAL_CONST.BASE_SQL_PATH}/common/versioning",
         f"{GLOBAL_CONST.BASE_SQL_PATH}/common/geomap",
     ],
-    params=VERSIONING_DAG_RUN_PARAMS,
     max_active_runs=1000,
 )
 def pophive():
-    pophive_asset = Asset(CONST.ASSET_NAME)
+    @task(inlets=[CONST.ASSET], multiple_outputs=True)
+    def resolve_pipeline_config(**context):
+        """Extract all metadata from the asset event and compute derived table names."""
+        triggering_asset_events = context["triggering_asset_events"]
+        print_asset_metadata(triggering_asset_events, CONST.ASSET)
+        asset_metadata = get_asset_metadata(triggering_asset_events, CONST.ASSET)
 
-    @task(inlets=[pophive_asset])
-    def get_s3_filename(triggering_asset_events):
-        """Get the filename from the asset"""
-        return get_asset_metadata_value(triggering_asset_events, pophive_asset, "filename")
+        overwrite_flag = asset_metadata.get("overwrite_flag", False) or CONST.RUNTIME_ENVIRONMENT in [
+            "local",
+            "development",
+        ]
+        source_date = asset_metadata.get("source_date", None)
+        if source_date is None:
+            raise ValueError(
+                "Expected 'source_date' field in asset metadata, but it wasn't present. Check upstream asset events."
+            )
 
-    # TODO may want a task checking if this file has already been inserted
-    @task(inlets=[pophive_asset])
-    def get_source_date(triggering_asset_events):
-        """Get the logical date, either from local context, or from the asset."""
-        return get_asset_metadata_value(triggering_asset_events, pophive_asset, "source_date")
+        versioning_config = resolve_config_bundle(
+            GLOBAL_CONST.VERSIONING_CONFIG, triggering_asset_events, CONST.ASSET, context
+        )
+        return {
+            **{k: v for k, v in asset_metadata.items() if k not in versioning_config},
+            "load_table_name": f"{CONST.SOURCE_TABLE_PREFIX}_{source_date}",
+            "normalized_table_name": f"pull_data_normalized_{source_date}",
+            "long_table_name": f"{CONST.LONG_TABLE_PREFIX}_{source_date}",
+            "overwrite_flag": overwrite_flag,
+            "overwrite_mode": "drop-create" if overwrite_flag else "create",
+            "versioning_config": versioning_config,
+        }
 
-    @task(inlets=[pophive_asset])
-    def get_delphi_ts(triggering_asset_events):
-        """Get the current date, either from local context, or from the asset."""
-        return get_asset_metadata_value(triggering_asset_events, pophive_asset, "delphi_ts")
-
-    @task(inlets=[pophive_asset])
-    def get_overwrite_flag(triggering_asset_events):
-        return get_asset_metadata_value(
-            triggering_asset_events, pophive_asset, "backfill", default=False
-        ) or CONST.RUNTIME_ENVIRONMENT in ["local", "development"]
-
-    @task
-    def overwrite_helper(overwrite_flag):
-        """Workaround for not being able to do conditional logic on XComArgs."""
-        return f"{'drop-create' if overwrite_flag else 'create'}"
-
-    s3_filename = get_s3_filename()
-    delphi_ts = get_delphi_ts()
-    source_date_str = get_source_date()
-    overwrite_flag = get_overwrite_flag()
-    _overwrite_helper = overwrite_helper(overwrite_flag)
+    config = resolve_pipeline_config()
 
     create_long_table = run_sql.override(task_id="create_long_table")(
         conn_id=GLOBAL_CONST.PG_CONN_ID,
         sql=Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/common/create_and_overwrite_tables.sql"),
         params={
             "source": CONST.PIPELINE_ID,
-            "table_name": f"{CONST.LONG_TABLE_PREFIX}_{source_date_str}",
-            "columns": {
-                "signal": "VARCHAR(255)",
-                "geo_type": "VARCHAR(255)",
-                "geo_value": "VARCHAR(255)",
-                "age_group": "VARCHAR(255)",
-                "fill_method": "VARCHAR(255)",
-                "time_value": "DATE",
-                "value": "DOUBLE PRECISION",
-            },
-            "primary_keys": ["signal", "geo_type", "geo_value", "age_group", "fill_method", "time_value"],
-            "overwrite": f"{overwrite_flag}",
+            "table_name": config["long_table_name"],
+            "columns": CONST.LONG_TABLE_COLUMN_TYPES,
+            "primary_keys": CONST.LONG_TABLE_PRIMARY_KEYS,
+            "overwrite": config["overwrite_flag"],
         },
     )
 
@@ -94,33 +85,39 @@ def pophive():
         aws_conn_id=GLOBAL_CONST.AWS_CONN_ID,
         postgres_conn_id=GLOBAL_CONST.PG_CONN_ID,
         s3_bucket=GLOBAL_CONST.AWS_S3_BUCKET,
-        s3_key=s3_filename,
-        postgres_table_name=f"{CONST.PIPELINE_ID}.{CONST.SOURCE_TABLE_PREFIX}_{source_date_str}",
-        mode=_overwrite_helper,
+        s3_key=config["filename"],
+        postgres_table_name=f"{CONST.PIPELINE_ID}.{config['load_table_name']}",
+        mode=config["overwrite_mode"],
         schema_types=CONST.COMMON_SOURCE_COLUMNS,
         trigger_rule="none_failed_min_one_success",
     )
 
-    # TODO: Standardize this across DAGs?
-    table_name_normalized = f"pull_data_normalized_{source_date_str}"
-    normalize_pophive_table = SQLExecuteQueryDoubleOperator(
-        task_id="normalize_pophive_table",
-        conn_id=GLOBAL_CONST.PG_CONN_ID,
-        sql="normalize_pophive_table.sql",
-        params={
-            "source": CONST.PIPELINE_ID,
-            "from_table_name": f"{CONST.SOURCE_TABLE_PREFIX}_{source_date_str}",
-            "to_table_name": table_name_normalized,
-            "date_column": CONST.DATE_COLUMN_NAME,
-            "signal_schema": CONST.SIGNAL_COLUMNS,
-            "columns_to_check": list(CONST.SIGNAL_COLUMNS.keys()),
-            "age_groups_mapping": list(CONST.AGE_GROUPS_MAP.items()),
-            "key_columns": CONST.NORMALIZED_KEY_COLUMNS,
-            "rename_column_mapping": list(CONST.COLUMN_RENAME_MAPPING.items()),
-        },
-    )
+    @task(pool="postgres_pool")
+    def normalize_pophive_table(load_table_name, normalized_table_name, **context):
+        hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+        hook.run_template(
+            sql=Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/pophive/normalize_pophive_table.sql"),
+            params={
+                "source": CONST.PIPELINE_ID,
+                "from_table_name": load_table_name,
+                "to_table_name": normalized_table_name,
+                "date_column": CONST.DATE_COLUMN_NAME,
+                "signal_schema": CONST.SIGNAL_COLUMNS,
+                "columns_to_check": list(CONST.SIGNAL_COLUMNS.keys()),
+                "age_groups_mapping": list(CONST.AGE_GROUPS_MAP.items()),
+                "key_columns": CONST.NORMALIZED_KEY_COLUMNS,
+                "rename_column_mapping": list(CONST.COLUMN_RENAME_MAPPING.items()),
+            },
+            context=context,
+        )
 
-    geomapping_tasks = pophive_geomapping_tasks(GLOBAL_CONST.PG_CONN_ID, table_name_normalized, source_date_str)
+    normalize_pophive = normalize_pophive_table(config["load_table_name"], config["normalized_table_name"])
+
+    # f-strings force XComArgs into Jinja template strings, which operators
+    # need for params/template_fields that go through Param validation.
+    geomapping_tasks = pophive_geomapping_tasks(
+        GLOBAL_CONST.PG_CONN_ID, f"{config['normalized_table_name']}", f"{config['source_date']}"
+    )
 
     # Versioning MVP.
     # 1. Create long table of all the data: signal, week_end, geo_value, fill_method, value. (done above)
@@ -129,28 +126,26 @@ def pophive():
     versioning_tasks = make_versioning_tasks(
         GLOBAL_CONST.PG_CONN_ID,
         CONST.PIPELINE_ID,
-        column_types={
-            "signal": "VARCHAR(255)",
-            "geo_type": "VARCHAR(255)",
-            "geo_value": "VARCHAR(255)",
-            "age_group": "VARCHAR(255)",
-            "fill_method": "VARCHAR(255)",
-            "time_value": "DATE",
-            "value": "DOUBLE PRECISION",
-        },
-        primary_keys=["signal", "geo_type", "geo_value", "age_group", "fill_method", "time_value"],
-        metadata_keys=["signal", "age_group", "fill_method", "geo_type", "geo_value"],
-        source_table_name=f"{CONST.LONG_TABLE_PREFIX}_{source_date_str}",
-        report_ts_nominal=source_date_str,
-        raw_file_name=s3_filename,
-        value_columns=["value"],
+        schema=CONST.VERSIONING_SCHEMA,
+        source_table_name=config["long_table_name"],
+        report_ts_nominal=config["source_date"],
+        raw_file_name=config["filename"],
+        versioning_config=config["versioning_config"],
     )
 
-    overwrite_flag >> create_long_table
-    _overwrite_helper >> pull_pophive_from_s3
-    s3_filename >> pull_pophive_from_s3
-    source_date_str >> create_long_table >> pull_pophive_from_s3 >> normalize_pophive_table >> geomapping_tasks
-    geomapping_tasks >> versioning_tasks["before"]
+    cleanup = drop_temp_tables_by_pattern(
+        CONST.PIPELINE_ID, GLOBAL_CONST.PG_CONN_ID, config["drop_temp_tables"], config["source_date"]
+    )
+
+    (
+        config
+        >> create_long_table
+        >> pull_pophive_from_s3
+        >> normalize_pophive
+        >> geomapping_tasks
+        >> versioning_tasks["before"]
+    )
+    versioning_tasks["after"] >> cleanup
 
 
 @task_group

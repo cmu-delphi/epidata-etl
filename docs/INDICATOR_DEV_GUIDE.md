@@ -165,7 +165,7 @@ To set up the development environment, see the [README](https://github.com/cmu-d
 
 ### Development
 
-To get started, Delphi has a [basic code template](https://github.com/cmu-delphi/epidata-etl/tree/development/dags/_template) that you should copy into a new directory in the [`epidata-etl` repo's](https://github.com/cmu-delphi/epidata-etl/) `dags` directory.
+To get started, Delphi has a [basic code template](https://github.com/cmu-delphi/epidata-etl/tree/development/docs/templates) that you should copy into a new directory in the [`epidata-etl` repo's](https://github.com/cmu-delphi/epidata-etl/) `dags` directory.
 It can also be helpful to read through other indicators, especially if they share a data source, host (BigQuery, Socrata, etc), or format.
 
 Generally, indicators have:

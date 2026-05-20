@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 from unittest.mock import patch
 
-from dags.common.hooks import census_hook
+from dags.common.asset.hooks import census_hook
 
 from tests.conftest import CONSTS
 

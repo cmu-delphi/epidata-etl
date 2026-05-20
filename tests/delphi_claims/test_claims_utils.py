@@ -1,10 +1,13 @@
 from unittest.mock import MagicMock
-import pytest
+
 import pendulum
-from dags.delphi_claims.utils.claims_utils import parse_claims_ftp_filename
+import pytest
+
+from dags.delphi_claims_data.utils.claims_utils import ClaimsFTPMetadata, parse_claims_ftp_filename
+
 
 @pytest.mark.parametrize(
-    "filename, expected_source, expected_chunk, expected_date, expected_table_postfix",
+    "filename, expected_source, expected_chunk, expected_date, expected_source_timestamp_key",
     [
         (
             "EDI_AGG_OUTPATIENT_3_06022020_0352CDT.csv.gz",
@@ -30,17 +33,19 @@ from dags.delphi_claims.utils.claims_utils import parse_claims_ftp_filename
     ],
 )
 def test_parse_claims_ftp_filename_success(
-    filename, expected_source, expected_chunk, expected_date, expected_table_postfix
+    filename, expected_source, expected_chunk, expected_date, expected_source_timestamp_key
 ):
     file_obj = MagicMock()
     file_obj.filename = filename
-    
+
     result = parse_claims_ftp_filename(file_obj)
-    
-    assert result["source"] == expected_source
-    assert result["chunk"] == expected_chunk
-    assert result["date"] == expected_date
-    assert result["table_postfix"] == expected_table_postfix
+
+    assert isinstance(result, ClaimsFTPMetadata)
+    assert result.source == expected_source
+    assert result.chunk == expected_chunk
+    assert result.date == expected_date
+    assert result.source_timestamp_key == expected_source_timestamp_key
+
 
 @pytest.mark.parametrize(
     "filename, expected_error_match",
@@ -55,6 +60,7 @@ def test_parse_claims_ftp_filename_errors(filename, expected_error_match):
     with pytest.raises(ValueError, match=expected_error_match):
         parse_claims_ftp_filename(file_obj)
 
+
 @pytest.mark.parametrize(
     "filename",
     [
@@ -66,3 +72,20 @@ def test_parse_claims_ftp_filename_ignored(filename):
     file_obj = MagicMock()
     file_obj.filename = filename
     assert parse_claims_ftp_filename(file_obj) is None
+
+
+def test_merge_chunks():
+    meta1 = ClaimsFTPMetadata(source="outpatient_ov", date=pendulum.now(), filenames=["a.csv.gz"], chunk=1)
+    meta2 = ClaimsFTPMetadata(source="outpatient_ov", date=pendulum.now(), filenames=["b.csv.gz"], chunk=2)
+    meta1.merge_chunks(meta2)
+    assert meta1.filenames == ["a.csv.gz", "b.csv.gz"]
+
+
+def test_to_dict():
+    date = pendulum.datetime(2024, 1, 10, 12, 0, tz="UTC")
+    meta = ClaimsFTPMetadata(source="inpatient_adm", date=date, filenames=["f.csv.gz"], chunk=None)
+    d = meta.to_dict()
+    assert d["source"] == "inpatient_adm"
+    assert d["filenames"] == ["f.csv.gz"]
+    assert d["source_timestamp_key"] == meta.source_timestamp_key
+    assert d["date"] == date
