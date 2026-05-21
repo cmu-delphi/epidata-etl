@@ -44,6 +44,7 @@ def load_ftp_data_into_postgres(source_timestamp_key, filenames, overwrite_flag)
             table_name,
             mode=mode,
             schema_types=CONST.SOURCE_COLTYPES,
+            ignore_errors=True,
         )
 
 
