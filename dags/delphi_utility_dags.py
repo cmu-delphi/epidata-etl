@@ -17,7 +17,7 @@ from airflow.sdk import Param, dag, task
 
 import dags.common.core.constants as GLOBAL_CONST
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
-from dags.common.pipeline.task_groups.versioning import build_versioning_indices
+from dags.common.pipeline.task_groups.versioning import build_versioning_indices, grant_schema_permissions
 
 PIPELINE_IDS = [
     "claims_data",
@@ -199,31 +199,18 @@ refresh_metadata_tables()
         ),
     },
 )
-def grant_schema_permissions():
+def _grant_schema_permissions():
     @task
     def grant(**context):
         params = context["params"]
-        pipeline_id = params["pipeline_id"]
-        role = params["role"]
         pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-        schema = f"{pipeline_id}_versioned"
-
-        print(f"Granting SELECT on '{schema}' and 'versioning' to role '{role}'")
-        pg_hook.run(f"""
-        GRANT USAGE ON SCHEMA {schema} TO {role};
-        GRANT SELECT ON ALL TABLES IN SCHEMA {schema} TO {role};
-        ALTER DEFAULT PRIVILEGES IN SCHEMA {schema} GRANT SELECT ON TABLES TO {role};
-        -- Also grant permissions to versioning, in case the role needs to query pipeline_runs.
-        GRANT USAGE ON SCHEMA versioning TO {role};
-        GRANT SELECT ON ALL TABLES IN SCHEMA versioning TO {role};
-        ALTER DEFAULT PRIVILEGES IN SCHEMA versioning GRANT SELECT ON TABLES TO {role};
-        """)
+        grant_schema_permissions(pg_hook, dag_schema=params["pipeline_id"], role=params["role"])
         print("Done.")
 
     grant()
 
 
-grant_schema_permissions()
+_grant_schema_permissions()
 
 
 @dag(
@@ -328,7 +315,7 @@ clear_run_queue()
         ),
     },
 )
-def build_versioning_indices():
+def _build_versioning_indices():
     @task
     def rebuild(**context):
         params = context["params"]
@@ -345,4 +332,4 @@ def build_versioning_indices():
     rebuild()
 
 
-build_versioning_indices()
+_build_versioning_indices()
