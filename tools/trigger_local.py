@@ -217,7 +217,6 @@ def _has_no_data(pipeline_id: str) -> bool:
 # ── Airflow helpers ───────────────────────────────────────────────────────────
 
 CLAIMS_FTP_CONN_ID = "ftp_delphi_default"
-_SCHEDULER_CONTAINER = "airflow-demo_7434b2-scheduler-1"
 _CHECK_SCRIPT = f"""
 from airflow.models.connection import Connection
 from airflow import settings
@@ -228,6 +227,30 @@ session.close()
 """
 
 
+def _scheduler_container() -> str:
+    """Locate the running Airflow scheduler container by its Compose service label.
+
+    Astro appends a hash to the Compose project, so container names aren't stable —
+    the service label is. Mirrors the `dexec` recipe in the Justfile.
+    """
+    import subprocess
+
+    result = subprocess.run(
+        ["docker", "ps", "-qf", "label=com.docker.compose.service=scheduler", "-f", "name=delphi-etl"],
+        capture_output=True,
+        text=True,
+    )
+    containers = result.stdout.split()
+    if result.returncode != 0 or not containers:
+        typer.echo(
+            "Could not find a running Airflow scheduler container "
+            "(label com.docker.compose.service=scheduler, name match 'delphi-etl').\n"
+            "Is the local Astro stack running? See the Justfile for start commands."
+        )
+        raise typer.Exit(1)
+    return containers[0]
+
+
 def _ftp_creds_status() -> str:
     """Return 'default' if the FTP connection still has the placeholder password, else 'custom'.
 
@@ -235,15 +258,15 @@ def _ftp_creds_status() -> str:
     """
     import subprocess
 
+    container = _scheduler_container()
     result = subprocess.run(
-        ["docker", "exec", _SCHEDULER_CONTAINER, "python", "-c", _CHECK_SCRIPT],
+        ["docker", "exec", container, "python", "-c", _CHECK_SCRIPT],
         capture_output=True,
         text=True,
     )
     if result.returncode != 0:
         typer.echo(
-            f"Could not reach container '{_SCHEDULER_CONTAINER}' to check FTP credentials.\n"
-            f"Update _SCHEDULER_CONTAINER in {__file__} to match your running scheduler container.\n"
+            f"Could not check FTP credentials in scheduler container '{container}'.\n"
             f"docker stderr: {result.stderr.strip()}"
         )
         raise typer.Exit(1)

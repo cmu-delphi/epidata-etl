@@ -48,6 +48,20 @@ clear-data-postgres:
         -c "DROP DATABASE IF EXISTS postgres WITH (FORCE);" \
         -c "CREATE DATABASE postgres;"
 
+# Exec a command in an Astro-managed container, located by Compose service
+# name. Astro-managed services (scheduler, api-server, dag-processor, etc.)
+# can't pin container_name without breaking Astro CLI's container discovery,
+# so reference them this way instead of by a hardcoded container name.
+# Usage: just dexec dag-processor airflow dags list
+dexec service +cmd:
+    #!/usr/bin/env bash
+    cid=$(docker ps -qf "label=com.docker.compose.service={{service}}" -f "name=delphi-etl")
+    if [ -z "$cid" ]; then
+        echo "No running container for service '{{service}}'." >&2
+        exit 1
+    fi
+    docker exec "$cid" {{cmd}}
+
 # Rebuild Astronomer stack, also dropping and recreating the data Postgres database.
 respawn-astro-all-clear-postgres: respawn-astro-all
     just clear-data-postgres
@@ -159,7 +173,7 @@ touch-env:
     if [ ! -f {{env_dir}}/{{env_file}} ]; then
         mkdir {{env_dir}}
         touch {{env_dir}}/{{env_file}}
-        echo "AWS_ENDPOINT_URL=http://airflow-demo-minio-1:9000" >> {{env_dir}}/{{env_file}}
+        echo "AWS_ENDPOINT_URL=http://delphi-etl-minio-1:9000" >> {{env_dir}}/{{env_file}}
         echo "AWS_ACCESS_KEY_ID=localdev" >> {{env_dir}}/{{env_file}}
         echo "AWS_SECRET_ACCESS_KEY=localdev4321!" >> {{env_dir}}/{{env_file}}
         echo "AWS_S3_BUCKET=localdev" >> {{env_dir}}/{{env_file}}

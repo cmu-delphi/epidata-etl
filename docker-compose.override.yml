@@ -1,3 +1,7 @@
 ---
 include:
   - common-services.yaml
+
+networks:
+  airflow:
+    name: delphi-etl-network
