@@ -4,10 +4,9 @@ import numpy as np
 import polars as pl
 import pytest
 
-from dags.common.pipeline.operators.geomap_operator import GeomapOperator
+from dags.common.pipeline.operators.geomap_operator import run_geomap
 from tests.common.geomap.utils import (
     get_crosswalk_data,
-    run_geomap_operator,
     load_reduced_crosswalk_df,
 )
 from tests.conftest import CONSTS, get_table_data
@@ -226,14 +225,14 @@ def test_geomap_aggregation_real_data(pg_hook_delphi, test_dataset, load_reduced
     pg_hook_delphi.log_sql = False
 
     to_table_prefix = f"{from_code}_{to_code}_transformed_{test_type}"
-    geo = GeomapOperator(
-        task_id=f"test_geomap_aggregation_{test_type}_{from_code}_{to_code}",
-        conn_id="postgres_default",
+    run_geomap(
+        pg_hook=pg_hook_delphi,
+        context=mock_context,
         rate_like=rate_like,
         source="test_schema",
         missing_fill_ave=missing_fill_ave,
-        from_table_name=f"test_dataset__{'{{ ds_nodash }}'}",
-        to_table_name=f"{to_table_prefix}__{'{{ ds_nodash }}'}",
+        from_table_name=f"test_dataset__{CONSTS.DEFAULT_DS_NODASH}",
+        to_table_name=f"{to_table_prefix}__{CONSTS.DEFAULT_DS_NODASH}",
         from_code=from_code,
         to_code=to_code,
         data_col="val",
@@ -241,7 +240,6 @@ def test_geomap_aggregation_real_data(pg_hook_delphi, test_dataset, load_reduced
         crosswalk_table_name="test_schema.crosswalk_data",
         crosswalk_version_id=20200101,
     )
-    run_geomap_operator(geo, mock_context)
     sql_aggregated_df = get_table_data(
         pg_hook_delphi, f"test_schema.{to_table_prefix}__{CONSTS.DEFAULT_DS_NODASH}", "polars"
     )

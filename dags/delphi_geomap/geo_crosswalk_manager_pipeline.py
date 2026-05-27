@@ -40,7 +40,6 @@ from pathlib import Path
 import pendulum
 import structlog
 from airflow.providers.amazon.aws.hooks.s3 import S3Hook
-from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from airflow.providers.postgres.hooks.postgres import PostgresHook
 from airflow.providers.standard.operators.latest_only import LatestOnlyOperator
 from airflow.sdk import Param, dag, task, task_group
@@ -48,6 +47,7 @@ from airflow.sdk import Param, dag, task, task_group
 from dags.common.core.constants import BASE_SQL_PATH, TAG_UTILS
 from dags.common.pipeline.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.delphi_geomap.constants import GeoCrosswalkConstants
+from dags.delphi_geomap.crosswalk_loading import init_crosswalk_schema
 
 # connection ids
 AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET", "localdev")
@@ -89,17 +89,15 @@ def geo_crosswalk_dag():
     # https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/dags.html#latest-only
     latest_only = LatestOnlyOperator(task_id="latest_only")
 
-    # Initialize the database.
-    db_init = SQLExecuteQueryOperator(
-        task_id="db_init",
-        sql="geo_crosswalk_manager_init.sql",
-        params={
-            "schema_name": DAG_ID,
-            # We need to filter out the population column because it's not a geo column.
-            "geo_cols": {k: v for k, v in DAG_CONSTANTS.RAW_LOAD_SCHEMA_DB.items() if k != "population"},
-        },
-        conn_id=PG_CONN_ID,
-    )
+    @task
+    def _db_init():
+        init_crosswalk_schema(
+            pg_hook=PostgresHook(postgres_conn_id=PG_CONN_ID),
+            schema_name=DAG_ID,
+            geo_cols={k: v for k, v in DAG_CONSTANTS.RAW_LOAD_SCHEMA_DB.items() if k != "population"},
+        )
+
+    db_init = _db_init()
 
     # Get the new crosswalk files.
     s3_paths_to_process = get_new_crosswalk_files_task(
@@ -250,54 +248,23 @@ def insert_data_into_crosswalk_tables_task(
     **context,
 ):
     """Insert data into the crosswalk_data table."""
+    from dags.delphi_geomap.crosswalk_loading import insert_crosswalk_version
+
     pg_hook = PostgresHook(postgres_conn_id=db_conn_id)
-    conn = pg_hook.get_conn()
     if BACKDATE_CROSSWALK_VERSIONS:
         timestamp = datetime.strptime(version_id, "%Y%m%d").replace(tzinfo=timezone.utc)
     else:
         timestamp = datetime.strptime(context["ds_nodash"], "%Y%m%d")
-    try:
-        with conn.cursor() as cur:
-            # 1. Create a new version row.
-            cur.execute(
-                f"""
-                INSERT INTO {db_schema_name}.crosswalk_versions
-                    (version_id, source_file, source_file_etag, created_timestamp)
-                VALUES ('{version_id}', '{source_file}', '{source_file_etag}', '{timestamp}');
-                """
-            )
-
-            # 2. Copy raw → versioned table.
-            cols_str = ", ".join(DAG_CONSTANTS.RAW_LOAD_SCHEMA_DB.keys())
-            cur.execute(
-                f"""
-                INSERT INTO {db_schema_name}.crosswalk_data
-                    (version_id, {cols_str})
-                SELECT {version_id}, {cols_str}
-                FROM {load_table_name};
-                """
-            )
-
-            # 3. Drop the load table.
-            cur.execute(f"DROP TABLE {load_table_name};")
-        conn.commit()  # all good – atomically commit
-    except Exception as e:
-        conn.rollback()  # *anything* fails → roll back
-        raise ValueError(
-            f"""
-            Crosswalk manager failed to insert data for version {version_id}.
-            The two most common failure reasons are:
-            1. The version ID already exists in the database. This name is
-            based on the file name, so make sure to bump the version number
-            if you're adding a new version for the same date. Otherwise,
-            you might need to manually delete the existing version.
-            2. The crosswalk data is invalid and it violates the unique
-            constraints. Check the crosswalk data in S3 and make sure it's
-            valid.
-            """
-        ) from e
-    finally:
-        conn.close()
+    insert_crosswalk_version(
+        pg_hook=pg_hook,
+        schema_name=db_schema_name,
+        version_id=version_id,
+        source_file=source_file,
+        source_file_etag=source_file_etag,
+        load_table_name=load_table_name,
+        created_timestamp=timestamp,
+        columns=DAG_CONSTANTS.RAW_LOAD_SCHEMA_DB,
+    )
 
 
 geo_crosswalk_dag()

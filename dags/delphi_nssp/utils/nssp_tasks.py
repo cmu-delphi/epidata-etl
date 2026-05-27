@@ -9,7 +9,7 @@ from airflow.sdk import task
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nssp.utils.constants as CONST
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
-from dags.common.pipeline.utils.geomap import run_geomap
+from dags.common.pipeline.operators.geomap_operator import run_geomap
 
 
 def _get_table_columns(table_name: str, table_schema: str) -> list[str]:
