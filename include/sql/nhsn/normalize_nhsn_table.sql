@@ -11,3 +11,7 @@ FROM {{ params.source }}.{{ params.from_table_name }};
 -- Lower case.
 UPDATE {{ params.source }}.{{ params.to_table_name }}
 SET geo_value = LOWER(geo_value);
+
+-- Normalize to Saturday (ISO week Mon–Sun, Saturday = Monday + 5 days).
+UPDATE {{ params.source }}.{{ params.to_table_name }}
+SET time_value = DATE_TRUNC('week', time_value)::DATE + 5;
