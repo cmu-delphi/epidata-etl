@@ -1,8 +1,9 @@
 """module for commonly used functions"""
 
+import gzip
+import hashlib
 import re
-import time
-from copy import deepcopy
+import tempfile
 from dataclasses import dataclass
 from typing import Dict
 
@@ -224,6 +225,33 @@ def check_if_github_updated(
     return github_update_ts > latest_s3_file.delphi_ts
 
 
+def get_socrata_content_hash(dataset_id: str) -> str:  # pragma: no cover
+    """Download a Socrata dataset and return the MD5 of its gzip-compressed content.
+
+    Uses mtime=0 for deterministic gzip output, matching how load_from_socrata_to_s3 stores files.
+    """
+    hook = SocrataHook()
+    response = hook.get_data(dataset_id)
+    md5 = hashlib.md5()
+    with tempfile.NamedTemporaryFile(delete=True) as tmp:
+        with gzip.GzipFile(filename=f"{dataset_id}.csv", fileobj=tmp, mode="wb", mtime=0) as gzfile:
+            for chunk in response.iter_content(chunk_size=1024 * 1024):
+                gzfile.write(chunk)
+        tmp.seek(0)
+        for chunk in iter(lambda: tmp.read(8192), b""):
+            md5.update(chunk)
+    return md5.hexdigest()
+
+
+def get_s3_etag(aws_conn_id: str, s3_bucket: str, s3_key: str) -> str:  # pragma: no cover
+    """Return the ETag (MD5 hex) of an S3 object, with surrounding quotes stripped."""
+    from airflow.providers.amazon.aws.hooks.s3 import S3Hook
+
+    s3_hook = S3Hook(aws_conn_id=aws_conn_id)
+    head = s3_hook.get_conn().head_object(Bucket=s3_bucket, Key=s3_key)
+    return head["ETag"].strip('"')
+
+
 def check_if_socrata_updated(
     aws_conn_id: str,
     s3_bucket: str,
@@ -243,8 +271,21 @@ def check_if_socrata_updated(
     # Get the metadata update time from Socrata.
     latest_api_timestamp = get_updates_socrata(dataset_id)
     logger.info("Latest API update timestamp: ", ts=latest_api_timestamp, dataset_id=dataset_id)
-    # Compare timestamps
-    return latest_api_timestamp > latest_s3_file.delphi_ts
+    if latest_api_timestamp <= latest_s3_file.delphi_ts:
+        return False
+
+    logger.info("Metadata indicates update; verifying content hash", dataset_id=dataset_id)
+    # NOTE: if this is overly slow or expensive, we can instead do this check in SocrataToS3Operator
+    current_hash = get_socrata_content_hash(dataset_id)
+    previous_etag = get_s3_etag(aws_conn_id, s3_bucket, latest_s3_file.filename)
+    logger.info("Content hash comparison", current=current_hash, previous=previous_etag)
+    if current_hash == previous_etag:
+        logger.info(
+            "Content unchanged despite metadata update; Socrata propagation lag detected", dataset_id=dataset_id
+        )
+        return False
+
+    return True
 
 
 def make_asset_result(pipeline_id, file_prefix, file_ext=".csv.gz") -> Dict[str, str]:
