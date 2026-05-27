@@ -119,11 +119,38 @@ def drop_versioning_tables():
             print(f"Ensuring index {idx} on {tbl_schema}.{table}")
             pg_hook.run(f"CREATE INDEX IF NOT EXISTS {idx} ON {tbl_schema}.{table} (pipeline_run_id)")
 
-        pg_hook.run(
-            "DELETE FROM versioning.pipeline_runs WHERE dag_name = %s",
-            parameters=(pipeline_id,),
-        )
-        pg_hook.run(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
+        # Run the DROP on a single connection with a short lock_timeout so we
+        # fail fast instead of silently waiting behind a long-running backfill.
+        # On timeout, list sessions currently holding locks on the target schema
+        # so the operator can see who is blocking.
+        conn = pg_hook.get_conn()
+        conn.autocommit = True
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SET lock_timeout = '30s'")
+                try:
+                    cur.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
+                except Exception:
+                    cur.execute(
+                        """
+                        SELECT a.pid, a.state, now() - a.query_start AS duration, a.query
+                        FROM pg_locks l
+                        JOIN pg_stat_activity a ON a.pid = l.pid
+                        JOIN pg_class c ON c.oid = l.relation
+                        JOIN pg_namespace n ON n.oid = c.relnamespace
+                        WHERE n.nspname = %s AND a.pid != pg_backend_pid()
+                        """,
+                        (schema,),
+                    )
+                    for row in cur.fetchall():
+                        print(f"Blocker: pid={row[0]} state={row[1]} duration={row[2]}\n  {row[3]}")
+                    raise
+                cur.execute(
+                    "DELETE FROM versioning.pipeline_runs WHERE dag_name = %s",
+                    (pipeline_id,),
+                )
+        finally:
+            conn.close()
         print("Done.")
 
     drop()
