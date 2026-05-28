@@ -76,7 +76,6 @@ RAW_KEY_COLUMNS = {
     "hsa": "text",
     "hsa_counties": "text",
     "hsa_nci_id": "text",
-    "county": "text",
     "trend_source": "text",
     "buildnumber": "date",
 }
@@ -133,7 +132,6 @@ ALL_GITHUB_COLUMNS = {
     "hsa": "text",
     "hsa_counties": "text",
     "hsa_nci_id": "text",
-    "county": "text",
     "trend_source": "text",
     "percent_visits_covid": "float4",
     "percent_visits_influenza": "float4",

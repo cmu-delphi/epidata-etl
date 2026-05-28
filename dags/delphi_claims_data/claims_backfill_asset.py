@@ -81,7 +81,6 @@ def backfill_dag():
             queue_key=merged_file["source_timestamp_key"],
             report_ts_nominal=merged_file["date"],
         )
-        metadata = file_dict | {"alias": CONST.ASSET_ALIAS_NAME}
         yield Metadata(asset=CONST.ASSET, extra=merged_file, alias=CONST.ASSET_ALIAS)
 
     dates = data_date_range()

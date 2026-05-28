@@ -8,68 +8,17 @@ from unittest.mock import MagicMock, patch
 
 import pendulum
 import pytest
-from airflow.exceptions import AirflowFailException
-from airflow.models import DagRun
 from dags.common.core.constants import TIMESTAMP_FORMAT
 from dags.common.asset.utils.helper_functions import (
     S3FileMetadata,
     check_if_socrata_updated,
-    determine_pull_source,
     get_s3_all_files_metadata,
     get_s3_etag,
     get_s3_latest_file_metadata,
     get_socrata_content_hash,
 )
 
-from tests.conftest import CONSTS, SOCRATA_METADATA_FILEPATH, add_minio_files, create_minio_bucket
-
-
-
-@pytest.mark.parametrize("run_type", ["backfill", "scheduled", "manual"])
-@pytest.mark.parametrize("response", [{"filename": "key1", "filedate": CONSTS.DEFAULT_DS_NODASH}, dict()])
-@mock.patch("dags.common.asset.utils.helper_functions.get_s3_latest_file_metadata")
-def test_determine_pull_source(get_s3_latest_file_metadata, mock_context, run_type, response):
-    get_s3_latest_file_metadata.return_value = response
-    mock_context["dag_run"] = DagRun(run_type=run_type)
-    source = "source"
-    bucket = "bucket"
-    aws_conn_id = "aws_default"
-    # if trying to run backfill and there is no file, the task should fail with no retries
-    if run_type == "backfill" and not response:
-        with pytest.raises(AirflowFailException):
-            determine_pull_source(aws_conn_id, source, bucket, **mock_context)
-    else:
-        task_id = determine_pull_source(aws_conn_id, source, bucket, **mock_context)
-
-        # if file exists should default to task id to pull from file
-        if response:
-            assert task_id == f"pull_{source}_from_file"
-        else:
-            # manual runs should bypass sensors
-            if run_type == "manual":
-                assert task_id == f"pull_{source}_from_api"
-            elif run_type == "scheduled":
-                assert task_id == f"check_{source}_updates"
-
-    get_s3_latest_file_metadata.assert_called_once_with(aws_conn_id, bucket, source, CONSTS.DEFAULT_DS_NODASH)
-
-
-@pytest.mark.parametrize("run_type", ["backfill", "scheduled", "manual"])
-@mock.patch("airflow.providers.amazon.aws.hooks.s3.S3Hook.list_keys")
-def test_determine_pull_source_failed(mock_s3_hook, mock_context, run_type):
-    with pytest.raises(Exception):
-        mock_s3_hook.head_object.return_value = {}
-        mock_context["dag_run"] = DagRun(run_type=run_type)
-        source = "source"
-        key_prefix = f"{source}/pull_data"
-        bucket = "bucket"
-        task_id = determine_pull_source(key_prefix, source, bucket, **mock_context)
-
-        assert task_id is None if run_type == "backfill" else f"pull_{source}_from_api"
-
-        assert mock_s3_hook.head_object.assert_called_with(
-            key=f"{key_prefix}_{mock_context['ds_nodash']}.parquet", bucket_name=bucket
-        )
+from tests.conftest import SOCRATA_METADATA_FILEPATH, add_minio_files, create_minio_bucket
 
 
 @pytest.mark.parametrize(

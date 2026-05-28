@@ -635,32 +635,59 @@ def run(
         _wait_until_idle(headers, "all")
 
 
+def _filter_versioned_tables(dag_id: str | None) -> list[VersionedTable]:
+    """Substring-filter `VERSIONED_TABLES` by qualified_name. Exits if no match."""
+    if not dag_id:
+        return VERSIONED_TABLES
+    tables = [t for t in VERSIONED_TABLES if dag_id in t.qualified_name]
+    if not tables:
+        valid = ", ".join(t.qualified_name for t in VERSIONED_TABLES)
+        typer.echo(f"No versioned tables match '{dag_id}'. Valid: {valid}")
+        raise typer.Exit(1)
+    return tables
+
+
 @app.command()
-def snapshot() -> None:
-    """Copy versioned tables into the snapshot schema for later comparison via `compare`."""
+def snapshot(
+    dag_id: str | None = typer.Option(default=None, help="Substring filter on versioned table qualified_name."),
+) -> None:
+    """Copy versioned tables into the snapshot schema for later comparison via `compare`.
+
+    Without --dag-id, recreates the snapshot schema from scratch. With --dag-id, only the
+    matching tables are (re)snapshotted; existing snapshots for other tables are preserved.
+    """
+    tables = _filter_versioned_tables(dag_id)
     conn = _pg_connect(PG_DB)
     conn.autocommit = True
     with conn.cursor() as cur:
-        typer.echo(f"Dropping and recreating schema {SNAPSHOT_SCHEMA}...")
-        cur.execute(f"DROP SCHEMA IF EXISTS {SNAPSHOT_SCHEMA} CASCADE")
-        cur.execute(f"CREATE SCHEMA {SNAPSHOT_SCHEMA}")
-        for table in VERSIONED_TABLES:
+        if dag_id is None:
+            typer.echo(f"Dropping and recreating schema {SNAPSHOT_SCHEMA}...")
+            cur.execute(f"DROP SCHEMA IF EXISTS {SNAPSHOT_SCHEMA} CASCADE")
+            cur.execute(f"CREATE SCHEMA {SNAPSHOT_SCHEMA}")
+        else:
+            cur.execute(f"CREATE SCHEMA IF NOT EXISTS {SNAPSHOT_SCHEMA}")
+        for table in tables:
             if not _table_exists(cur, table.qualified_name):
                 typer.echo(f"  skipping {table.qualified_name} (does not exist)")
                 continue
             typer.echo(f"  {table.qualified_name} -> {table.snapshot_qualified_name}")
+            cur.execute(f"DROP TABLE IF EXISTS {table.snapshot_qualified_name}")
             cur.execute(f"CREATE TABLE {table.snapshot_qualified_name} AS SELECT * FROM {table.qualified_name}")
     conn.close()
     typer.echo("Done.")
 
 
 @app.command()
-def compare(verbose: bool = typer.Option(False, "-v", help="Print generated SQL for each table.")) -> None:
+def compare(
+    dag_id: str | None = typer.Option(default=None, help="Substring filter on versioned table qualified_name."),
+    verbose: bool = typer.Option(False, "-v", help="Print generated SQL for each table."),
+) -> None:
     """Diff versioning tables between postgres (live) and snapshot."""
+    tables = _filter_versioned_tables(dag_id)
     conn = _pg_connect(PG_DB)
 
     any_diff = False
-    for table in VERSIONED_TABLES:
+    for table in tables:
         typer.echo(f"\n{table.qualified_name}")
         with conn.cursor() as cur:
             live_exists = _table_exists(cur, table.qualified_name)

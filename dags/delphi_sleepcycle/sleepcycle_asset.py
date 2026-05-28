@@ -92,7 +92,7 @@ def sleep_cycle_asset():
             return PokeReturnValue(is_done=False)
 
     pull_sleepcycle_from_api = BigQueryToS3Operator(
-        task_id=f"pull_sleepcycle_from_api",
+        task_id="pull_sleepcycle_from_api",
         aws_conn_id=GLOBAL_CONST.AWS_CONN_ID,
         gcp_conn_id=GLOBAL_CONST.GCP_CONN_ID,
         bigquery_sql="pull_from_bigquery.sql",

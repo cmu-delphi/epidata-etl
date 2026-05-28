@@ -188,6 +188,10 @@ touch-env:
 reload-settings-yaml:
     astro dev object import
 
+format:
+    uv run ruff check --fix dags tests
+    uv run ruff format dags tests
+
 # Queue up many DAG runs using Astro CLI and a file containing a list of dates.
 #
 # Usage example: `just make-dag-runs nssp tests/data/full/nssp/pull_data_*.csv.gz`

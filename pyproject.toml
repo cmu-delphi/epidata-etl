@@ -35,10 +35,7 @@ dev = [
 
 [tool.pytest.ini_options]
 pythonpath = ["dags"]
-testpaths = [
-    "tests/common",
-    "tests/delphi_*"
-]
+testpaths = ["tests/common", "tests/delphi_*"]
 
 [tool.pyright]
 pythonpath = ["dags"]
@@ -46,6 +43,25 @@ pythonpath = ["dags"]
 [tool.ty.environment]
 root = ["./dags"]
 python = "./.venv"
+
+[tool.ruff]
+line-length = 120
+force-exclude = true
+src = ["dags"]
+exclude = [
+    ".git",
+    ".pyenv",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".venv",
+    ".vscode",
+    "__pypackages__",
+    "venv",
+    "_template",
+    ".astro",
+    "__init__.py",
+]
+extend-exclude = ["tests"]
 
 [tool.coverage.report]
 fail_under = 70

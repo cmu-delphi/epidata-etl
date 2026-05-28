@@ -283,7 +283,7 @@ def run_versioning_ingest(pg_hook, params, context, make_metadata_tables: bool =
         p = params | extra_params if extra_params else params
         return PostgresHookDelphi.render_sql(sql_file, p, context)
 
-    logger.info(f"Running versioning ingest with params", **params)
+    logger.info("Running versioning ingest with params", **params)
 
     profile_mode = os.environ.get("VERSIONING_PROFILE_MODE", "False").lower() == "true"
 

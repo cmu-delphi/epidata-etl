@@ -4,12 +4,13 @@ import gzip
 import hashlib
 import re
 import tempfile
+import time
+from copy import deepcopy
 from dataclasses import dataclass
 from typing import Dict
 
 import pendulum
 import structlog
-from airflow.exceptions import AirflowFailException
 from airflow.providers.http.hooks.http import HttpHook
 
 import dags.common.core.constants as GLOBAL_CONST
@@ -87,12 +88,12 @@ def get_s3_all_files_metadata(
     # Parse metadata from filenames
     s3files: list[S3FileMetadata] = []
     for filename in list_of_files:
-        logger.debug(f"Found S3 file", s3_filename=filename)
+        logger.debug("Found S3 file", s3_filename=filename)
         try:
             s3file = S3FileMetadata.from_s3_filename(filename)
             s3files.append(s3file)
         except ValueError:
-            logger.warning(f"Skipping file with unexpected format", s3_filename=filename)
+            logger.warning("Skipping file with unexpected format", s3_filename=filename)
             continue
 
     # Sort
@@ -125,64 +126,6 @@ def get_updates_socrata(dataset_id: str) -> pendulum.DateTime:
     updated_ts = pendulum.from_timestamp(int(resp["viewLastModified"]), tz="UTC")
     logger.debug("Socrata dataset last updated timestamp", dataset_id=dataset_id, updated_ts=updated_ts, tz="UTC")
     return updated_ts
-
-
-def determine_pull_source(
-    aws_conn_id: str,
-    source: str,
-    bucket: str,
-    pull_old_task_id: str | None = None,
-    pull_fresh_task_id: str | None = None,
-    file_not_found_task_id: str | None = None,
-    **context,
-) -> str | None:
-    """Determine pulling source data from api or file stash.
-
-    Parameters
-    ----------
-    aws_conn_id: AWS connection ID.
-    source: name of data being pulled (may be the source name or dataset type). Only needed if `pull_*_task_id` is `None`.
-    bucket: bucket name.
-    pull_old_task_id:   A unique identifier for subsequent tasks that would pull from archive (files)
-    pull_fresh_task_id: A unique identifier for subsequent tasks that would pull fresh source data (api)
-    file_not_found_task_id: A unique identifier for subsequent tasks that would be run if the file is not found (cleanup work)
-    """
-    dag_run = context["dag_run"]
-    run_type = dag_run.run_type
-    logger = structlog.get_logger("determine_pull_source")
-
-    # use default task_id naming paradigm
-    if pull_old_task_id is None:
-        pull_old_task_id = f"pull_{source}_from_file"
-
-    if pull_fresh_task_id is None:
-        pull_fresh_task_id = f"pull_{source}_from_api"
-
-    # NOTE this function is run for the second time, because many of our components use operators
-    # which makes passing return values from taskflow api difficult.
-    # this is temporary as we convert the dags to use assets
-    key = get_s3_latest_file_metadata(aws_conn_id, bucket, source, context["ds_nodash"])
-    logger.debug("Latest S3 file data", key=key)
-    if run_type == "backfill":
-        # Pull from file if possible, else stop backfill
-        if key:
-            return pull_old_task_id
-        else:
-            # If there is cleanup work to do, do it. Otherwise, fail the backfill.
-            if file_not_found_task_id is not None:
-                return file_not_found_task_id
-            raise AirflowFailException("No files to backfill")
-    elif run_type == "manual":
-        return pull_old_task_id if key else pull_fresh_task_id
-    else:
-        # Pull from file if possible, else pull from API
-        return pull_old_task_id if key else f"check_{source}_updates"
-
-    value = asset_event[-1].extra.get(metadata_key, default)
-    # The user didn't supply a default, but the key is missing, so error.
-    if value is _NO_DEFAULT:
-        raise KeyError(f"Metadata key '{metadata_key}' not found in asset event.")
-    return value
 
 
 def check_if_github_updated(

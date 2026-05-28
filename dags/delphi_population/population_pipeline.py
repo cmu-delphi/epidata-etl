@@ -1,6 +1,7 @@
 """'ETL' for population data."""
 
 import pendulum
+from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from airflow.providers.standard.operators.empty import EmptyOperator
 from airflow.providers.standard.operators.python import BranchPythonOperator
@@ -8,9 +9,15 @@ from airflow.sdk import dag, task_group
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_population.utils.constants as CONST
-from dags.common.asset.utils.helper_functions import determine_pull_source
 from dags.common.pipeline.operators.census_operator import CensusOperator
 from dags.delphi_population.utils.population_tasks import join_years_upload_postgres
+
+
+def _branch_on_s3_key(s3_key: str, key_exists_task_id: str, key_missing_task_id: str) -> str:
+    hook = S3Hook(aws_conn_id=GLOBAL_CONST.AWS_CONN_ID)
+    if hook.check_for_key(key=s3_key, bucket_name=GLOBAL_CONST.AWS_S3_BUCKET):
+        return key_exists_task_id
+    return key_missing_task_id
 
 
 @dag(
@@ -54,16 +61,16 @@ def population():
                         # do we already have this saved in the bucket?
                         should_pull = BranchPythonOperator(
                             task_id=f"determine_pull_method_{task_str}",
-                            python_callable=determine_pull_source,
+                            python_callable=_branch_on_s3_key,
                             op_kwargs={
-                                "key_prefix": f"{CONST.DAG_ID}/pull_data_{task_str}",
-                                "pull_old_task_id": f"{task_str}.no_op",
-                                "pull_fresh_task_id": f"{task_str}.pull_from_census_api",
+                                "s3_key": f"{CONST.DAG_ID}/pull_data_{task_str}_{'{{ ds_nodash }}'}.csv.gz",
+                                "key_exists_task_id": f"{task_str}.no_op",
+                                "key_missing_task_id": f"{task_str}.pull_from_census_api",
                             },
                             do_xcom_push=False,
                         )
                         pull_data_from_api = CensusOperator(
-                            task_id=f"pull_from_census_api",
+                            task_id="pull_from_census_api",
                             census_conn_id=CONST.CENSUS_CONN_ID,
                             aws_conn_id=GLOBAL_CONST.AWS_CONN_ID,
                             dataset_ids=dataset_dict,
@@ -74,7 +81,7 @@ def population():
                             s3_key=f"{CONST.DAG_ID}/pull_data_{task_str}_{'{{ ds_nodash }}'}.csv.gz",
                         )
                         # TODO this is apparently needed to allow a pass-through if the data doesn't need to be pulled
-                        pull_data_from_s3 = EmptyOperator(task_id=f"no_op")
+                        pull_data_from_s3 = EmptyOperator(task_id="no_op")
                         should_pull >> [pull_data_from_api, pull_data_from_s3]  # type: ignore
 
                     year_jobs.append(maybe_pull())
