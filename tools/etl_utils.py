@@ -1320,10 +1320,20 @@ AWS_ENV_VARS_TO_CLEAR = (
     "AWS_DEFAULT_PROFILE",
 )
 
+# Local minio creds — match docker-compose.override.yml and parquet_sort_bench defaults.
+LOCAL_MINIO_ENDPOINT = "http://localhost:9000"
+LOCAL_MINIO_KEY = "localdev"
+LOCAL_MINIO_SECRET = "localdev4321!"
+
 
 @contextlib.contextmanager
 def _aws_session(profile: Profile):
-    """Yield (boto3.Session, bucket) for PROFILE, clearing AWS_* env vars for non-local."""
+    """Yield (boto3.Session, s3_client, bucket) for PROFILE.
+
+    For non-local profiles, AWS_* env vars are cleared so boto3 reads ~/.aws/credentials.
+    For local, the s3 client is wired against minio (endpoint + creds).
+    The Session is yielded too for callers that need raw credentials (e.g. polars storage_options).
+    """
     import boto3
 
     aws_profile, bucket = PROFILE_AWS[profile]
@@ -1332,7 +1342,16 @@ def _aws_session(profile: Profile):
         env_backup = {k: os.environ.pop(k, None) for k in AWS_ENV_VARS_TO_CLEAR}
     try:
         session = boto3.Session(profile_name=aws_profile) if aws_profile else boto3.Session()
-        yield session, bucket
+        if profile == Profile.local:
+            client = session.client(
+                "s3",
+                endpoint_url=LOCAL_MINIO_ENDPOINT,
+                aws_access_key_id=LOCAL_MINIO_KEY,
+                aws_secret_access_key=LOCAL_MINIO_SECRET,
+            )
+        else:
+            client = session.client("s3")
+        yield session, client, bucket
     finally:
         for k, v in env_backup.items():
             if v is not None:
@@ -1349,8 +1368,7 @@ def list_delphi_buckets(
     See PROFILE_AWS for the profile -> (aws credentials profile, bucket) map.
     Non-local profiles clear AWS_* env vars so boto3 reads ~/.aws/credentials.
     """
-    with _aws_session(profile) as (session, bucket):
-        s3 = session.client("s3")
+    with _aws_session(profile) as (_session, s3, bucket):
         aws_profile, _ = PROFILE_AWS[profile]
         label = f"[aws:{aws_profile}] " if aws_profile else ""
         print(f"{label}Listing s3://{bucket}/{prefix}")
@@ -1397,9 +1415,9 @@ def read_s3_file(
     uri = key if key.startswith("s3://") else f"s3://{bucket}/{key}"
     storage_options: dict[str, str] = {}
     if profile == Profile.local:
-        storage_options["endpoint_url"] = "http://localhost:9000"
+        storage_options["endpoint_url"] = LOCAL_MINIO_ENDPOINT
     else:
-        with _aws_session(profile) as (session, _):
+        with _aws_session(profile) as (session, _client, _bucket):
             creds = session.get_credentials().get_frozen_credentials()
             storage_options = {
                 "aws_access_key_id": creds.access_key,
@@ -1429,8 +1447,8 @@ def s3_download(
     profile: Profile = PROFILE_OPTION,
 ):
     """Download S3_KEY from the profile's bucket to LOCAL_PATH."""
-    with _aws_session(profile) as (session, bucket):
-        session.client("s3").download_file(bucket, key, str(local_path))
+    with _aws_session(profile) as (_session, s3, bucket):
+        s3.download_file(bucket, key, str(local_path))
         print(f"Downloaded s3://{bucket}/{key} -> {local_path}")
 
 
@@ -1442,8 +1460,7 @@ def s3_list_keys(
     """List S3 keys under the profile's bucket, optionally filtered by a fnmatch pattern."""
     import fnmatch
 
-    with _aws_session(profile) as (session, bucket):
-        s3 = session.client("s3")
+    with _aws_session(profile) as (_session, s3, bucket):
         literal_prefix = pattern.split("*", 1)[0] if "*" in pattern else pattern
         is_glob = any(c in pattern for c in "*?[")
         paginator = s3.get_paginator("list_objects_v2")
@@ -1456,6 +1473,31 @@ def s3_list_keys(
                 print(key)
                 total += 1
         print(f"\n{total} key(s).", file=sys.stderr)
+
+
+@app.command()
+def mirror_key(
+    key: str = typer.Argument(..., help="Source S3 key (under the source profile's bucket)."),
+    src: Profile = typer.Option(..., "--from", "--src", help="Source profile."),
+    dst: Profile = typer.Option(Profile.local, "--to", "--dst", help="Destination profile."),
+    dst_key: Optional[str] = typer.Option(None, "--dst-key", help="Destination key (defaults to source key)."),
+):
+    """Copy an S3 object between profile buckets — e.g. forecast_prod -> local minio for repro work."""
+    import tempfile
+
+    if src == dst:
+        typer.echo("--from and --to are the same profile; nothing to mirror.", err=True)
+        raise typer.Exit(1)
+
+    out_key = dst_key or key
+    with _aws_session(src) as (_s, src_client, src_bucket), tempfile.NamedTemporaryFile() as tmp:
+        print(f"Downloading s3://{src_bucket}/{key} ...")
+        src_client.download_file(src_bucket, key, tmp.name)
+        print(f"  {Path(tmp.name).stat().st_size:,} bytes")
+        with _aws_session(dst) as (_s2, dst_client, dst_bucket):
+            print(f"Uploading -> s3://{dst_bucket}/{out_key} ...")
+            dst_client.upload_file(tmp.name, dst_bucket, out_key)
+    print("Done.")
 
 
 ASTRO_BASE_URL = "https://cmdhym5wh1gmf01nbj7h2af1m.1m.astronomer.run/d7h2af1m"
