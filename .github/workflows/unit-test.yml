@@ -59,7 +59,7 @@ jobs:
 
       - name: Lint
         run: |
-          uv run ruff format --diff
+          uv run ruff check dags
       - name: Generate versioning tests
         run: |
           uv run tools/generate_test_cases.py

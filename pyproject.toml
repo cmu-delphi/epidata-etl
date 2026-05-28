@@ -48,19 +48,6 @@ python = "./.venv"
 line-length = 120
 force-exclude = true
 src = ["dags"]
-exclude = [
-    ".git",
-    ".pyenv",
-    ".pytest_cache",
-    ".ruff_cache",
-    ".venv",
-    ".vscode",
-    "__pypackages__",
-    "venv",
-    "_template",
-    ".astro",
-    "__init__.py",
-]
 extend-exclude = ["tests"]
 
 [tool.coverage.report]
