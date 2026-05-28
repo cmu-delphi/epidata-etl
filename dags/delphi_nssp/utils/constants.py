@@ -33,6 +33,7 @@ PATH = "auxiliary-data/nssp-raw-data"
 LONG_TABLE_NAME = "long"
 
 TEST_SLACK = os.getenv("NSSP_TEST_SLACK", False)
+SEND_SLACK = os.getenv("NSSP_SEND_SLACK", False)
 
 SOCRATA_PREFIX = "socrata"
 DATASET_MAPPING = {SOCRATA_PREFIX: "rdmq-nq56"}
