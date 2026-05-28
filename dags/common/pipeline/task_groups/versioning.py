@@ -35,6 +35,17 @@ def make_versioning_tasks(
 ):  # pragma: no cover
     """Create versioning tasks for a pipeline.
 
+    This function returns a dictionary with keys "before" and "after". The contents of this dictionary must be added
+    to the DAG in order, like:
+    ```
+    versioning_tasks = make_versioning_tasks(...)
+    ...
+    first task
+    >> next task
+    >> versioning_tasks.get("before")
+    >> versioning_tasks.get("after")
+    ```
+
     Parameters:
     - PG_CONN_ID: the Airflow connection ID for the Postgres database
     - DAG_ID: the DAG ID, used as the schema name for versioned tables
