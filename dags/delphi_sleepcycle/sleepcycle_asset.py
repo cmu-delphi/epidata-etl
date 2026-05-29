@@ -106,7 +106,7 @@ def sleep_cycle_asset():
     )
 
     @task(
-        outlets=[CONST.ASSET_ALIAS],
+        outlets=[CONST.ASSET],
         trigger_rule="none_failed_min_one_success",
     )
     def add_asset_metadata(**context):
@@ -115,7 +115,7 @@ def sleep_cycle_asset():
         )
         file_dict = S3FileMetadata.from_s3_filename(filename).__dict__
         merged_file = ensure_dag_params(file_dict, DAG_PARAMS, context)
-        yield Metadata(asset=CONST.ASSET, extra=merged_file, alias=CONST.ASSET_ALIAS)
+        yield Metadata(asset=CONST.ASSET, extra=merged_file)
 
     run_type = branch_on_run_type()
     is_source_updated = check_if_updated()

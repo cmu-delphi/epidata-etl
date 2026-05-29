@@ -2,10 +2,10 @@
 
 import os
 
-from airflow.sdk import Asset, AssetAlias
+from airflow.sdk import Asset
 from airflow.timetables.trigger import CronTriggerTimetable
 
-from dags.common.core.constants import ASSET_SUFFIX, BASE_SQL_PATH, RUNTIME_ENVIRONMENT
+from dags.common.core.constants import BASE_SQL_PATH, RUNTIME_ENVIRONMENT
 
 SCHEDULE_OVERRIDE = os.getenv("CLAIMS_ASSET_SCHEDULE", None)
 match RUNTIME_ENVIRONMENT:
@@ -59,8 +59,6 @@ FTP_ROOT_DIR = "/claims/receiving"
 ASSET_NAME = "claims_raw_asset"
 
 ASSET = Asset(ASSET_NAME)
-ASSET_ALIAS_NAME = f"{PIPELINE_ID}_{ASSET_SUFFIX}"
-ASSET_ALIAS = AssetAlias(ASSET_ALIAS_NAME)
 
 CROSSWALK_VERSION = 20200101
 # note that we're using this crosswalk version because there is at least one fips code missing
