@@ -221,6 +221,118 @@ def load_from_sftp_to_s3(
         s3_hook.load_file(filename=tmpfile.name, key=s3_key, bucket_name=s3_bucket, replace=True)
 
 
+def fetch_fluview_metadata() -> dict:
+    """Fetch current issue, season, and location IDs from CDC FluView.
+
+    Returns a dict with:
+      - issue: current epiweek as int (e.g. 202540)
+      - season_id: current season ID as int
+      - tier_ids: dict mapping tier name ("nat","hhs","cen","sta") to CDC region type ID
+      - location_ids: dict mapping tier name to sorted list of CDC location IDs
+    """
+    import requests
+
+    resp = requests.get(
+        "https://gis.cdc.gov/grasp/flu2/GetPhase02InitApp?appVersion=Public",
+        headers={"User-Agent": "delphibot/1.0 (+https://delphi.cmu.edu/)"},
+    )
+    resp.raise_for_status()
+    data = resp.json()
+
+    def get_tier_id(name):
+        for row in data["regiontypes"]:
+            if row["description"] == name:
+                return row["regiontypeid"]
+        raise ValueError(f"Tier not found in CDC metadata: {name!r}")
+
+    return {
+        "issue": int(data["mmwr"][-1]["yearweek"]),
+        "season_id": int(data["mmwr"][-1]["seasonid"]),
+        "tier_ids": {
+            "nat": get_tier_id("National"),
+            "hhs": get_tier_id("HHS Regions"),
+            "cen": get_tier_id("Census Divisions"),
+            "sta": get_tier_id("State"),
+        },
+        "location_ids": {
+            "nat": [0],
+            "hhs": sorted(set(row["hhsregionid"] for row in data["hhsregion"])),
+            "cen": sorted(set(row["censusregionid"] for row in data["censusregions"])),
+            "sta": sorted(set(row["stateid"] for row in data["states"])),
+        },
+    }
+
+
+def fetch_fluview_zip(tier_id: int, location_ids: list[int], season_ids: list[int]) -> bytes:
+    """POST to CDC FluView and return raw zip bytes for one tier.
+
+    Measured zip sizes across 2 seasons (2025-03):
+      nat: ~0.01 MB, hhs: ~0.05 MB, cen: ~0.04 MB, sta: ~0.10 MB
+    Total across all 4 tiers: ~0.20 MB compressed. Safe to hold in memory.
+    """
+    import requests
+
+    def entry(num, name=None):
+        return {"ID": num, "Name": name if name else num}
+
+    resp = requests.post(
+        "https://gis.cdc.gov/grasp/flu2/PostPhase02DataDownload",
+        json={
+            "AppVersion": "Public",
+            "DatasourceDT": [entry(1, "ILINet"), entry(0, "WHO_NREVSS")],
+            "RegionTypeId": tier_id,
+            "SubRegionsDT": [entry(loc) for loc in sorted(location_ids)],
+            "SeasonsDT": [entry(s) for s in sorted(season_ids)],
+        },
+        headers={"User-Agent": "delphibot/1.0 (+https://delphi.cmu.edu/)"},
+    )
+    resp.raise_for_status()
+    return resp.content
+
+
+def extract_sheet_from_fluview_zip(zip_bytes: bytes, sheet_name: str) -> Iterator[list[str]]:
+    """Yield CSV rows from a named sheet inside a FluView zip.
+
+    Measured uncompressed sheet sizes across 2 seasons (2025-03):
+                              nat     hhs     cen     sta
+      ILINet.csv:            6 KB    60 KB   61 KB  235 KB
+      Clinical labs:         5 KB    47 KB   48 KB  174 KB
+      Public health labs:    4 KB    37 KB   39 KB    7 KB
+    Total uncompressed across all tiers and sheets: ~723 KB. Safe to hold in memory.
+    """
+    import io
+    import zipfile
+
+    with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
+        with zf.open(sheet_name) as f:
+            yield from csv.reader(io.StringIO(f.read().decode("utf-8")))
+
+
+def load_fluview_tier_to_s3(
+    aws_conn_id: str,
+    tier_id: int,
+    location_ids: list[int],
+    season_ids: list[int],
+    s3_bucket: str,
+    s3_key_ilinet: str,
+    s3_key_clinical: str,
+    s3_key_public: str,
+) -> None:
+    """Download one FluView tier and store all 3 signal sheets to S3 as csv.gz.
+
+    Downloads the zip once and extracts each sheet to avoid redundant HTTP requests.
+    All data fits comfortably in memory (~0.20 MB compressed total across all 4 tiers).
+    """
+    zip_bytes = fetch_fluview_zip(tier_id, location_ids, season_ids)
+    for sheet_name, s3_key in [
+        ("ILINet.csv", s3_key_ilinet),
+        ("ICL_NREVSS_Clinical_Labs.csv", s3_key_clinical),
+        ("ICL_NREVSS_Public_Health_Labs.csv", s3_key_public),
+    ]:
+        rows = extract_sheet_from_fluview_zip(zip_bytes, sheet_name)
+        load_list_iterator_to_s3_csv_gz(aws_conn_id=aws_conn_id, data=rows, key=s3_key, bucket=s3_bucket)
+
+
 def load_list_iterator_to_s3_csv_gz(
     aws_conn_id: str, data: Iterator[list[Any]] | list[list[Any]], key: str, bucket: str
 ):
