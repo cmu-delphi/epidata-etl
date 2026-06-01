@@ -9,6 +9,7 @@ from airflow.sdk import task
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nhsn.utils.constants as CONST
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
+from dags.common.pipeline.operators.geomap_operator import run_geomap
 
 
 def _get_table_columns(table_name: str, table_schema: str) -> list[str]:
@@ -49,12 +50,32 @@ def normalize_nhsn_table(source_date_str, load_table_prefix, table_name_normaliz
 
 @task(pool="postgres_pool")
 def nhsn_geomapping(load_table_prefix: str, source_date_str: str, signals: list[str], geos, **context):
-    """Extract geographies already present and map to those which aren't. This is based off of the nhsn version of this, but significantly simplified, as there are fewer geographies possible. The extraction conditions make this difficult to generalize."""
+    """Extract geographies already present and map to those which aren't."""
     logger = structlog.get_logger("airflow.task")
+    pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+    normalized_table_name = f"{load_table_prefix}_normalized_{source_date_str}"
+
     for geo_res in geos:
         for signal in signals:
             logger.debug(f"{geo_res}  {signal}")
-            extract_present(source_date_str, load_table_prefix, geo_res, signal, **context)
+            if geo_res in CONST.EXTRACT_ONLY_GEOS:
+                extract_present(source_date_str, load_table_prefix, geo_res, signal, **context)
+            else:
+                run_geomap(
+                    pg_hook=pg_hook,
+                    context=context,
+                    source=CONST.PIPELINE_ID,
+                    rate_like=False,
+                    missing_fill_ave=False,
+                    from_table_name=normalized_table_name,
+                    to_table_name=f"{signal}__{geo_res}__{source_date_str}",
+                    from_code="state",
+                    to_code=geo_res,
+                    data_col=signal,
+                    group_by_cols=["time_value"],
+                    crosswalk_version_id=CONST.CROSSWALK_VERSION,
+                    filter_conditions="data_table.geo_value NOT IN ('us','usa') AND data_table.geo_value NOT LIKE '%region%'",
+                )
             merge_nhsn_into_long_table(
                 signal,
                 geo_res,

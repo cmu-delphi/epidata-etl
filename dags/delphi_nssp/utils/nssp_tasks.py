@@ -147,7 +147,7 @@ def normalize_nssp_table(source_date_str, load_table_prefix, table_name_normaliz
 def nssp_geomapping(
     source_date_str: str,
     load_table_prefix: str,
-    crosswalk_version_id: int,
+    crosswalk_table_name: str,
     value_col: str,
     **context,
 ):
@@ -183,7 +183,7 @@ def nssp_geomapping(
         for geo_res in mapped_geos:
             for fill_type in fill_types:
                 # Determine source geo params
-                if geo_res in ["state", "hhs"]:
+                if geo_res in ["state", "hhs", "census_region", "census_division"]:
                     from_code = "state_name"
                     filter_conditions = "data_table.county = 'All' AND data_table.geography != 'United States'"
                     from_geo_col = "geography"
@@ -206,7 +206,7 @@ def nssp_geomapping(
                     to_code=geo_res,
                     data_col=signal,
                     group_by_cols=["time_value"],
-                    crosswalk_version_id=crosswalk_version_id,
+                    crosswalk_table_name=crosswalk_table_name,
                     filter_conditions=filter_conditions,
                     from_geo_col=from_geo_col,
                 )

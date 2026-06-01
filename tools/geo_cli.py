@@ -4,12 +4,18 @@
 #     "fastexcel",
 #     "pendulum",
 #     "polars",
+#     "typer>=0.21.1",
 # ]
 # ///
 """Geomapping utilities.
 
 See individual function docstrings for more details. Also see the bottom of the
 file for CLI usage.
+
+Uploading crosswalks to S3 now lives in tools/etl_utils.py:
+
+    uv run tools/etl_utils.py upload-crosswalks --no-dry-run            # all buckets
+    uv run tools/etl_utils.py s3-sync <local> <profile>:<prefix>       # general sync
 """
 
 import sys
@@ -20,6 +26,13 @@ import polars as pl
 PROJECT_DIR = Path(__file__).resolve().parents[1]
 OUTPUT_FILE_PATH = Path(f"{PROJECT_DIR}/tests/data/full/geomap/")
 SAMPLE_FILE_PATH = Path(f"{PROJECT_DIR}/tests/data/sample/geomap/")
+CENSUS_REGIONS_FILE_PATH = OUTPUT_FILE_PATH / "census_regions_divisions.csv"
+
+# Make the in-repo `dags` package importable for the canonical crosswalk
+# schema. The module imported below is intentionally airflow-free so it works
+# under this script's PEP 723 environment.
+sys.path.insert(0, str(PROJECT_DIR))
+from dags.common.pipeline.utils.crosswalk_schema import normalize_crosswalk  # noqa: E402
 
 TODAY = "20251017"
 
@@ -28,13 +41,12 @@ def consolidate_crosswalks(year: int):
     """Consolidate old GeoMapper crosswalks to a single file that can be loaded to Postgres.
 
     Input: CSVs from GeoMapper (pulled via network from GitHub).
-    Output: two Parquet files with schema matching `convert_geocorr_parquet.py`.
+    Output: two Parquet files conforming to `CROSSWALK_PARQUET_SCHEMA` in
+    `dags/common/pipeline/utils/crosswalk_schema.py`.
     Constraints:
     - the `schema_overrides` need to match the column names in the CSV files
-    - the `selected_cols` need to match schema (in order) in
-    `convert_geocorr_parquet.py`
-    - the `selected_cols` need to match schema (in order) in
-    `dags/delphi_geomap/constants.py`
+    - join outputs must include every column in `CROSSWALK_PARQUET_SCHEMA`;
+      `normalize_crosswalk` enforces this at write time
 
     Notes:
     - Consolidates data files (both 2019 and 2020) from the old delphi_utils repo:
@@ -62,40 +74,14 @@ def consolidate_crosswalks(year: int):
         "weight": pl.Float64(),
     }
     # These renames will ensure the columns in the output are consistent with
-    # GeoCorr.
+    # GeoCorr. Final column selection and ordering is enforced by
+    # `normalize_crosswalk` against the canonical schema.
     col_renames = {
         "fips": "county",
         "state_id": "state",
         "state_code": "state_num",
         "hsa": "hsa_dha",
     }
-    # These are the columns that will be selected for the output.
-    selected_cols = [
-        # Geographic identifiers
-        "county",
-        "zip",
-        "state",
-        "state_name",
-        "state_num",
-        # Metropolitan areas (the newest term is cbsa, but currently using msa for compatiblity with api)
-        "msa",
-        # Health regions
-        "hrr",
-        "hsa_dha",
-        "hsa_nci",
-        "hhs",
-        # National
-        "nation",
-        # Additional info
-        "county_name",
-        "zip_name",
-        "msa_name",
-        "hsa_dha_name",
-        "hsa_nci_name",
-        "hrr_name",
-        # Population
-        "population",
-    ]
     print(f"Reading data from {geomapper_github_url}...")
     # Get FIPS-ZIP crosswalk file.
     fips_zip_crosswalk = pl.read_csv(
@@ -168,10 +154,29 @@ def consolidate_crosswalks(year: int):
     )
     fips_zip_pop = fips_zip_pop.join(new_data, on="county", how="left")
 
+    # Add Census region and division columns.
+    census_data = pl.read_csv(
+        CENSUS_REGIONS_FILE_PATH,
+        schema_overrides={
+            "state": pl.String(),
+            "census_region_num": pl.String(),
+            "census_region_name": pl.String(),
+            "census_division_num": pl.String(),
+            "census_division_name": pl.String(),
+        },
+    ).rename({"census_region_num": "census_region", "census_division_num": "census_division"})
+    fips_zip_pop = fips_zip_pop.join(census_data, on="state", how="left").with_columns(
+        pl.col("census_region").fill_null("0"),
+        pl.col("census_division").fill_null("0"),
+        pl.col("census_region_name").fill_null("US Territory"),
+        pl.col("census_division_name").fill_null("US Territory"),
+    )
+
     # === End of additional columns ===
 
-    # Select and order the columns to match the schema in `dags/delphi_geomap/constants.py`.
-    fips_zip_pop = fips_zip_pop.select(selected_cols)
+    # Conform to the canonical schema: text dtypes, sentinel-NULL normalization,
+    # column order. Raises if any expected column is missing or unexpected.
+    fips_zip_pop = normalize_crosswalk(fips_zip_pop)
 
     # Create output directory if it doesn't exist.
     if not OUTPUT_FILE_PATH.exists():
@@ -198,13 +203,13 @@ def convert_geocorr_to_parquet():
     """Converting GeoCorr data to Parquet.
 
     Input: CSV from GeoCorr (see instructions to generate below).
-    Output: Parquet file with schema matching `consolidate_geomapper.py`.
+    Output: Parquet file conforming to `CROSSWALK_PARQUET_SCHEMA` in
+    `dags/common/pipeline/utils/crosswalk_schema.py`.
     Constraints:
-    - the schema_overrides need to match the column names in the Parquet file
-    - the rename_map.values() need to match schema (in order) in
-    `consolidate_geomapper.py`
-    - the rename_map.values() need to match schema (in order) in
-    `dags/delphi_geomap/constants.py`
+    - the `schema_overrides` need to match the column names in the input CSV
+    - the renamed/joined frame must include every column in
+      `CROSSWALK_PARQUET_SCHEMA`; `normalize_crosswalk` enforces this at write
+      time
 
     Input CSV obtained from https://mcdc.missouri.edu/applications/geocorr2022.html.
     Further instructions:
@@ -272,11 +277,14 @@ def convert_geocorr_to_parquet():
         "HSAName": "hsa_dha_name",
         "hsa_nci_name": "hsa_nci_name",
         "HRRName": "hrr_name",
+        # Census regions
+        "census_region": "census_region",
+        "census_division": "census_division",
+        "census_region_name": "census_region_name",
+        "census_division_name": "census_division_name",
         # Population
         "pop20": "population",
     }
-    # The columns that will be selected for the output.
-    selected_cols = list(col_renames.values())
     # Read GeoCorr data.
     print(f"Reading {input_file_path}...")
     df = pl.read_csv(input_file_path, schema_overrides=schema_overrides)
@@ -324,10 +332,29 @@ def convert_geocorr_to_parquet():
     )
     df = df.join(new_data, on="county", how="left")
 
+    # Add Census region and division columns.
+    census_data = pl.read_csv(
+        CENSUS_REGIONS_FILE_PATH,
+        schema_overrides={
+            "state": pl.String(),
+            "census_region_num": pl.String(),
+            "census_region_name": pl.String(),
+            "census_division_num": pl.String(),
+            "census_division_name": pl.String(),
+        },
+    ).rename({"census_region_num": "census_region", "census_division_num": "census_division"})
+    df = df.join(census_data, on="state", how="left").with_columns(
+        pl.col("census_region").fill_null("0"),
+        pl.col("census_division").fill_null("0"),
+        pl.col("census_region_name").fill_null("US Territory"),
+        pl.col("census_division_name").fill_null("US Territory"),
+    )
+
     # === End of additional columns ===
 
-    # Select and order the columns to match the schema in `dags/delphi_geomap/constants.py`.
-    df = df.select(selected_cols)
+    # Conform to the canonical schema: text dtypes, sentinel-NULL normalization,
+    # column order. Raises if any expected column is missing.
+    df = normalize_crosswalk(df)
 
     # Write output file, either hard-code or not.
     df.write_parquet(OUTPUT_FILE_PATH / f"geomapper_crosswalk_{TODAY}.parquet")

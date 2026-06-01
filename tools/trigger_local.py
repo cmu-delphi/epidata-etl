@@ -34,7 +34,8 @@ _REPO_ROOT = Path(__file__).parent.parent
 _DATA_DIR = _REPO_ROOT / "tests" / "data" / "full"
 
 # ── Airflow connection ────────────────────────────────────────────────────────
-AIRFLOW_HOST = os.getenv("AIRFLOW_HOST", "localhost:8080")
+_airflow_port = os.getenv("AIRFLOW__API__PORT", "8080")
+AIRFLOW_HOST = os.getenv("AIRFLOW_HOST", f"localhost:{_airflow_port}")
 BASE_URL = f"http://{AIRFLOW_HOST}"
 
 # ── Postgres connection ───────────────────────────────────────────────────────

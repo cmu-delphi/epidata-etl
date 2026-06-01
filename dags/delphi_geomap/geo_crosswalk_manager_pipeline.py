@@ -9,17 +9,18 @@ Notes on running the DAG:
   requires the BACKDATE_CROSSWALK_VERSIONS = True in the DAG (see below).
 - On subsequent runs the DAG will only load new crosswalk files.
 - The crosswalk files are expected to be in the format
-  "geo_crosswalk_YYYYMMDDvN.parquet" where YYYYMMDD is the date of the crosswalk
-  and N is a version number.
+  "geomapper_crosswalk_YYYYMMDD.parquet" where YYYYMMDD is the version id.
 - We strongly suggest that every indicator DAG pin the crosswalk version ID and
-  migrate it mindfully and intentionally.
+  migrate it mindfully and intentionally. The pinned id resolves to a
+  per-version table via `dags.common.pipeline.utils.crosswalk.resolve_crosswalk_table`.
 - The existing crosswalk files are assumed to be in `tests/data/full/geomap`.
   Ask a team member if you need the files. They can be loaded into Minio S3 with
   `just load-minio-test-data`.
-- The schema of the crosswalk files is expected to match exactly. If the schema
-  needs to be updated (likely if we add new geo codes, which will add new
-  columns), a manual intervention will be required to adjust the tables. Likely
-  a statistical developer will need to run a bunch of analysis beforehand.
+- Each crosswalk lands in its own table named `crosswalk_YYYYMMDD`. Schema is
+  derived from the parquet file at load time, so crosswalks can carry different
+  columns/types across versions. Column names are taken from the parquet
+  verbatim; producers are responsible for matching the downstream contract
+  (e.g. `population`, geo-code columns referenced by geomap SQL).
 
 Notes on crosswalk data:
 - These crosswalk files will be updated once a year or so. A statistical developer
@@ -46,7 +47,6 @@ from airflow.sdk import Param, dag, task, task_group
 
 from dags.common.core.constants import BASE_SQL_PATH, TAG_UTILS
 from dags.common.pipeline.operators.s3_postgres_operator import S3ToPostgresOperator
-from dags.delphi_geomap.constants import GeoCrosswalkConstants
 from dags.delphi_geomap.crosswalk_loading import init_crosswalk_schema
 
 # connection ids
@@ -56,7 +56,6 @@ AWS_CONN_ID = "aws_default"
 
 # unique-ish per dag (some may share constants)
 DAG_ID = "geomap"
-DAG_CONSTANTS = GeoCrosswalkConstants()
 S3_KEY = DAG_ID
 BACKDATE_CROSSWALK_VERSIONS = True
 
@@ -94,7 +93,6 @@ def geo_crosswalk_dag():
         init_crosswalk_schema(
             pg_hook=PostgresHook(postgres_conn_id=PG_CONN_ID),
             schema_name=DAG_ID,
-            geo_cols={k: v for k, v in DAG_CONSTANTS.RAW_LOAD_SCHEMA_DB.items() if k != "population"},
         )
 
     db_init = _db_init()
@@ -128,12 +126,18 @@ def process_file_task_group(
     db_schema_name: str,
     db_conn_id: str,
 ):
-    # Get the version ids, get load table name, and validate.
+    # Get the version id, derive the per-file schema from the parquet header,
+    # name the staging load table, and validate.
     version_id = get_version_id_task(s3_path=s3_path)
     load_table_name = get_load_table_name(version_id, db_schema_name)
+    load_schema = derive_load_schema_task(
+        s3_path=s3_path,
+        s3_bucket=s3_bucket,
+        aws_conn_id=aws_conn_id,
+    )
     valid_crosswalk = check_crosswalk_valid(load_table_name)
 
-    # Load crosswalk files into a loading table in the database.
+    # Load crosswalk files into a staging table in the database.
     load_crosswalk_file = S3ToPostgresOperator(
         task_id="load_crosswalk_file",
         aws_conn_id=aws_conn_id,
@@ -141,7 +145,7 @@ def process_file_task_group(
         s3_bucket=s3_bucket,
         s3_key=s3_path,
         postgres_table_name=load_table_name,
-        schema_types=DAG_CONSTANTS.RAW_LOAD_SCHEMA_DB,
+        schema_types=load_schema,
         mode="create",
     )
     source_file_etag = get_source_file_etag_task(
@@ -150,19 +154,20 @@ def process_file_task_group(
         aws_conn_id=aws_conn_id,
     )
 
-    # Insert the data into the crosswalk_data table.
-    insert_data_into_crosswalk_data = insert_data_into_crosswalk_tables_task(
+    # Register the version and promote the staging table to its final name.
+    register_crosswalk_version = register_crosswalk_version_task(
         version_id=version_id,
         source_file=s3_path,
         source_file_etag=source_file_etag,
         db_schema_name=db_schema_name,
         db_conn_id=db_conn_id,
         load_table_name=load_table_name,
+        table_schema=load_schema,
     )
     # this is technically redundant, just included to make the dependence above explicit
-    (version_id >> load_table_name >> load_crosswalk_file >> insert_data_into_crosswalk_data)
-    valid_crosswalk >> insert_data_into_crosswalk_data
-    source_file_etag >> insert_data_into_crosswalk_data
+    (version_id >> load_table_name >> load_crosswalk_file >> register_crosswalk_version)
+    valid_crosswalk >> register_crosswalk_version
+    source_file_etag >> register_crosswalk_version
 
 
 @task
@@ -204,7 +209,7 @@ def get_version_id_task(s3_path: str) -> str:
     """Get the version ID for a given file path.
 
     The file path is expected to be in the format
-    "geo_crosswalk_YYYYMMDD.parquet" where YYYYMMDD is the date of the
+    "geomapper_crosswalk_YYYYMMDD.parquet" where YYYYMMDD is the date of the
     crosswalk. Extract the YYYYMMDD.
     """
     try:
@@ -226,8 +231,22 @@ def check_crosswalk_valid(load_table_name: str):
 
 @task
 def get_load_table_name(version_id: str, db_schema_name: str) -> str:
-    """Create the name for the temporary load table for the data from version_id."""
+    """Create the name for the staging load table for the data from version_id.
+
+    The staging table is renamed to `crosswalk_{version_id}` once the version
+    is registered, so callers downstream should look up the final name through
+    `crosswalk_versions` rather than reconstructing it.
+    """
     return f"{db_schema_name}.crosswalk_raw_{version_id}"
+
+
+@task
+def derive_load_schema_task(s3_path: str, s3_bucket: str, aws_conn_id: str) -> dict[str, str]:
+    """Read the parquet header from S3 and return a {column: pg_type} dict."""
+    from dags.delphi_geomap.crosswalk_loading import fetch_parquet_schema_from_s3
+
+    s3_hook = S3Hook(aws_conn_id=aws_conn_id)
+    return fetch_parquet_schema_from_s3(s3_hook=s3_hook, s3_bucket=s3_bucket, s3_key=s3_path)
 
 
 @task
@@ -238,16 +257,17 @@ def get_source_file_etag_task(s3_path: str, s3_bucket: str, aws_conn_id: str) ->
 
 
 @task
-def insert_data_into_crosswalk_tables_task(
+def register_crosswalk_version_task(
     version_id: str,
     source_file: str,
     source_file_etag: str,
     db_schema_name: str,
     db_conn_id: str,
     load_table_name: str,
+    table_schema: dict[str, str],
     **context,
 ):
-    """Insert data into the crosswalk_data table."""
+    """Register the version and promote the staging table to its final name."""
     from dags.delphi_geomap.crosswalk_loading import insert_crosswalk_version
 
     pg_hook = PostgresHook(postgres_conn_id=db_conn_id)
@@ -263,7 +283,7 @@ def insert_data_into_crosswalk_tables_task(
         source_file_etag=source_file_etag,
         load_table_name=load_table_name,
         created_timestamp=timestamp,
-        columns=DAG_CONSTANTS.RAW_LOAD_SCHEMA_DB,
+        table_schema=table_schema,
     )
 
 

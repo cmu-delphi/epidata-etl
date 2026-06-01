@@ -131,7 +131,7 @@ def nndss_geomapping(
     normalized_table_name: str,
     long_table_name: str,
     source_date_str: str,
-    crosswalk_version_id: int,
+    crosswalk_table_name: str,
     **context,
 ):  # pragma: no cover
     """Perform all geomapping operations in a single task."""
@@ -201,7 +201,7 @@ def nndss_geomapping(
                     to_code=geo_res,
                     data_col="cases",
                     group_by_cols=["time_value"],
-                    crosswalk_version_id=crosswalk_version_id,
+                    crosswalk_table_name=crosswalk_table_name,
                     filter_conditions=filter_conditions,
                     from_geo_col=from_geo_col,
                 )

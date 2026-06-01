@@ -11,6 +11,7 @@ import dags.delphi_nssp.utils.constants as CONST
 from dags.common.pipeline.operators.acq_operator import AcquisitionOperator
 from dags.common.pipeline.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
+from dags.common.pipeline.utils.crosswalk import resolve_crosswalk_table_task
 from dags.common.pipeline.utils.helper_functions import (
     drop_temp_tables_by_pattern,
     get_asset_metadata,
@@ -111,10 +112,11 @@ def nssp():
     normalize_load_table = normalize_nssp_table(
         config["source_date"], config["table_prefix"], config["normalized_table_name"]
     )
+    crosswalk_table_name = resolve_crosswalk_table_task(version_id=CONST.CROSSWALK_VERSION)
     geomapping_task = nssp_geomapping(
         source_date_str=config["source_date"],
         load_table_prefix=config["table_prefix"],
-        crosswalk_version_id=CONST.CROSSWALK_VERSION,
+        crosswalk_table_name=crosswalk_table_name,
         value_col="value",
     )
 

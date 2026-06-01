@@ -18,12 +18,16 @@ See `uv run tools/nssp_cli.py --help` for available commands.
 See README.md for more details.
 """
 
-import gzip
+import csv
 import hashlib
 import json
+import multiprocessing
 import os
+import re
 import shutil
-from collections import defaultdict
+import subprocess
+from collections import Counter, defaultdict
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
 
@@ -40,10 +44,18 @@ app = typer.Typer()
 PROJECT_DIR = Path(__file__).parent
 OUTPUT_DIR = PROJECT_DIR / "nssp_raw_data"
 PROD_ARCHIVE_DIR = OUTPUT_DIR / "prod_archive"
+COVIDCAST_BACKUP_DIR = OUTPUT_DIR / "covidcast_indicators_backup"
 GITHUB_DOWNLOAD_OUTPUT_DIR = OUTPUT_DIR / "github_archive"
-GITHUB_PROCESSED_OUTPUT_DIR = OUTPUT_DIR / "nssp_github"
-PROD_PROCESSED_OUTPUT_DIR = OUTPUT_DIR / "nssp"
-JOINED_ARCHIVE_DIR = OUTPUT_DIR / "nssp_joined"
+ORGANIZED_DATA_DIR = OUTPUT_DIR / "organized_data"
+MANIFEST_PATH = OUTPUT_DIR / "manifest.csv"
+
+S3_BUCKETS = {
+    "development": "delphi-forecasting-s3-development",
+    "production": "delphi-forecasting-s3-production",
+}
+S3_NSSP_PREFIX = "nssp/"
+S3_LOCAL_BUCKET = "localdev"
+
 # Data Processing Configuration
 SCHEMA_OVERRIDES = {"hsa_nci_id": pl.Utf8, "fips": pl.Utf8, "county": pl.Utf8, "hsa": pl.Utf8}
 
@@ -179,263 +191,467 @@ def fetch_github():
     print(f"  Total: {len(downloaded_files)}")
 
 
-# --- PROCESS DOWNLOADED NSSP RAW DATA FILES ---
+# --- FORMAT COMMANDS ---
 
 
-def _extract_date_and_timestamp(file_path: Path, add_time_component: bool) -> tuple[str, str]:
-    """Extract date and timestamp from filename.
+def _get_columns(f: Path) -> frozenset[str]:
+    if f.suffix == ".parquet":
+        return frozenset(pl.read_parquet(f, n_rows=0).columns)
+    return frozenset(pl.read_csv(f, n_rows=0, null_values=["NA"], schema_overrides=SCHEMA_OVERRIDES).columns)
 
-    Args:
-        file_path: Path to the input file
-        add_time_component: If True, adds T090000 to filenames that only have dates
 
-    Returns:
-        Tuple of (date_str, timestamp_str)
+def _compute_common_hash(f: Path, cols: list[str]) -> str:
+    """Hash the sorted content of cols in f, for duplicate detection.
+
+    Normalises numeric-looking String columns to Float64 before sorting so that
+    sources which store Socrata values as strings (covidcast parquet) hash
+    identically to sources that infer numeric types (prod csv.gz).
     """
-    # Get base name without extension
-    if file_path.suffix == ".gz":
-        # Handle .csv.gz files
-        base_name = file_path.name.replace(".csv.gz", "")
+    if f.suffix == ".parquet":
+        df = pl.read_parquet(f, columns=cols)
     else:
-        # Handle .csv and .parquet files
-        base_name = file_path.stem
+        df = pl.read_csv(f, columns=cols, null_values=["NA"], schema_overrides=SCHEMA_OVERRIDES)
+    casts = {}
+    for col in df.columns:
+        if df[col].dtype == pl.Utf8 and col not in SCHEMA_OVERRIDES:
+            cast_col = df[col].cast(pl.Float64, strict=False)
+            if cast_col.null_count() == df[col].null_count():
+                casts[col] = cast_col
+    if casts:
+        df = df.with_columns(**casts)
+    df = df.select(cols).sort(cols)
+    sha = hashlib.sha256()
+    for row in df.iter_rows():
+        sha.update("|".join("" if v is None else str(v) for v in row).encode())
+        sha.update(b"\n")
+    return sha.hexdigest()
 
-    if add_time_component:
-        # Extract date from filename (e.g., 20240418 -> 20240418)
-        date_str = base_name
-        timestamp_str = f"{date_str}T090000"
+
+def _hash_task(task: tuple[Path, list[str]]) -> tuple[Path, str]:
+    f, cols = task
+    return f, _compute_common_hash(f, cols)
+
+
+def _extract_date_from_path(file_path: Path) -> str:
+    """Extract YYYYMMDD date from the parent directory name."""
+    return file_path.parent.name
+
+
+def _load_source_map() -> dict[str, str]:
+    if not MANIFEST_PATH.exists():
+        print("Warning: manifest.csv not found; source annotations will be unavailable.")
+        return {}
+    with MANIFEST_PATH.open(newline="") as fh:
+        return {row["path"]: row["source"] for row in csv.DictReader(fh)}
+
+
+def _append_manifest(output_path: Path, source: str) -> None:
+    rel = output_path.relative_to(ORGANIZED_DATA_DIR)
+    date = output_path.parent.name
+    kind = output_path.name.split("_")[0]
+    write_header = not MANIFEST_PATH.exists()
+    with MANIFEST_PATH.open("a", newline="") as fh:
+        writer = csv.writer(fh)
+        if write_header:
+            writer.writerow(["path", "source", "date", "type"])
+        writer.writerow([rel, source, date, kind])
+
+
+def _convert_socrata_file(task: tuple[Path, Path]) -> str:
+    src, dst = task
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if dst.suffix == ".parquet":
+        df = pl.read_parquet(src)
+        tz_cols = [c for c, d in df.schema.items() if isinstance(d, pl.Datetime) and d.time_zone]
+        if tz_cols:
+            df = df.with_columns(pl.col(c).dt.convert_time_zone("UTC").dt.replace_time_zone(None) for c in tz_cols)
+        df.write_parquet(dst)
     else:
-        # Extract timestamp from filename (e.g., github_20250924T161732 -> 20250924T161732)
-        # Remove any known prefixes
-        for prefix in ["github_", "socrata_", "pull_data_"]:
-            if base_name.startswith(prefix):
-                timestamp_str = base_name.replace(prefix, "", 1)
-                break
-        else:
-            timestamp_str = base_name
-        date_str = timestamp_str[:8]
-
-    return date_str, timestamp_str
+        shutil.copy2(src, dst)
+    return f"Converted {src.name} -> {dst.name}"
 
 
-def _process_csv_file(input_path: Path, output_path: Path) -> bool:
-    """Process a CSV file: read, clean, compress, and write.
+def _format_socrata_archive(src_dir: Path, source: str, dry_run: bool) -> None:
+    """Shared conversion logic for prod and covidcast-indicators archives."""
+    tasks: list[tuple[Path, Path]] = []
 
-    Returns:
-        True if successful, False otherwise
-    """
-    df = pl.read_csv(input_path, schema_overrides=SCHEMA_OVERRIDES)
-    if "BuildNumber" in df.columns:
-        print(f"  Dropping 'BuildNumber' column from {input_path.name}")
-        df = df.drop("BuildNumber")
-    # Use Pandas because Polars does not yet support writing compressed CSV
-    # https://github.com/pola-rs/polars/issues/13227
-    df.to_pandas().to_csv(output_path, index=False, compression="gzip")
-    return True
+    for file in sorted(src_dir.glob("*")):
+        match = re.search(r"^(\d{8})(_secondary)?(_prelim)?\.(csv\.gz|parquet)$", file.name)
+        if not match:
+            print(f"Skipping unrecognised file: {file.name}")
+            continue
+        dt_date = match.group(1)
+        secondary_suffix = "_secondary" if match.group(2) else ""
+        ext = ".parquet" if match.group(4) == "parquet" else ".csv.gz"
+        new_dir = ORGANIZED_DATA_DIR / dt_date
+        new_file = new_dir / f"socrata_{dt_date}T090000{secondary_suffix}{ext}"
 
-
-def _process_csv_gz_file(input_path: Path, output_path: Path) -> bool:
-    """Process a CSV.GZ file: just copy it (already compressed).
-
-    Returns:
-        True if successful, False otherwise
-    """
-    shutil.copy2(input_path, output_path)
-    return True
-
-
-def _process_parquet_file(input_path: Path, output_path: Path) -> bool:
-    """Process a Parquet file: read, clean, and write as compressed CSV.
-
-    Returns:
-        True if successful, False otherwise
-    """
-    df = pl.read_parquet(input_path)
-    if "BuildNumber" in df.columns:
-        print(f"  Dropping 'BuildNumber' column from {input_path.name}")
-        df = df.drop("BuildNumber")
-    # Use Pandas because Polars does not yet support writing compressed CSV
-    # https://github.com/pola-rs/polars/issues/13227
-    df.to_pandas().to_csv(output_path, index=False, compression="gzip")
-    return True
-
-
-def process_archive(input_dir: Path, output_dir: Path, add_time_component: bool = False, prefix: str = "pull_data_"):
-    """Process all files in input directory (convert to csv.gz, ensure consistent schema).
-
-    - Converts CSV/Parquet files to compressed CSV (.csv.gz)
-    - Copies CSV.GZ files directly (already compressed)
-    - Ensures consistent schema by dropping unwanted columns (e.g., BuildNumber) for CSV/Parquet
-    - Appends a time component (T090000) to filenames that only have dates (for prod files)
-    - Organizes output files into date-based subdirectories (e.g., output_dir/20240418/socrata_20240418T090000.csv.gz)
-
-    Args:
-        input_dir: Directory containing raw CSV/CSV.GZ/Parquet files
-        output_dir: Base directory for processed files (files will be in date subdirectories)
-        add_time_component: If True, adds T090000 to filenames that only have dates (for prod files)
-        prefix: Prefix for output filenames (e.g., "github_", "socrata_")
-    """
-    output_dir.mkdir(exist_ok=True, parents=True)
-
-    if not input_dir.exists():
-        print(f"Error: Input directory not found: {input_dir}")
-        return
-
-    # Get all files with supported extensions
-    all_files = []
-    for pattern in ["*.csv", "*.csv.gz", "*.parquet"]:
-        all_files.extend(input_dir.glob(pattern))
-
-    # Sort files for consistent processing order
-    all_files = sorted(all_files)
-
-    if not all_files:
-        print(f"No CSV, CSV.GZ, or Parquet files found in {input_dir}")
-        return
-
-    # Count files by type
-    csv_count = sum(1 for f in all_files if f.suffix == ".csv" and not f.name.endswith(".csv.gz"))
-    csv_gz_count = sum(1 for f in all_files if f.name.endswith(".csv.gz"))
-    parquet_count = sum(1 for f in all_files if f.suffix == ".parquet")
-
-    print(f"Found {csv_count} CSV files, {csv_gz_count} CSV.GZ files, and {parquet_count} Parquet files")
-    print(f"\n{'=' * 60}")
-
-    # Process all files
-    print("Processing files...")
-    for i, input_path in enumerate(all_files, 1):
-        # Extract date and timestamp
-        date_str, timestamp_str = _extract_date_and_timestamp(input_path, add_time_component)
-
-        # Create date-based subdirectory
-        date_subdir = output_dir / date_str
-        date_subdir.mkdir(exist_ok=True, parents=True)
-
-        # Create output path
-        output_filename = f"{prefix}{timestamp_str}.csv.gz"
-        output_path = date_subdir / output_filename
-
-        # Skip if already processed
-        if output_path.exists():
-            print(f"[{i}/{len(all_files)}] Skipping (exists): {date_str}/{output_filename}")
+        if dry_run:
+            print(f"Dry run: would convert {file.name} -> {new_file}")
             continue
 
-        # Determine file type and action
-        if input_path.name.endswith(".csv.gz"):
-            action = "Copying"
-            processor = _process_csv_gz_file
-        elif input_path.suffix == ".csv":
-            action = "Processing"
-            processor = _process_csv_file
-        elif input_path.suffix == ".parquet":
-            action = "Processing"
-            processor = _process_parquet_file
-        else:
-            print(f"[{i}/{len(all_files)}] Skipping (unsupported): {input_path.name}")
-            continue
+        if new_file.exists():
+            cols = sorted(_get_columns(file) & _get_columns(new_file))
+            if _compute_common_hash(file, cols) == _compute_common_hash(new_file, cols):
+                print(f"Skipping {file.name}: identical content already at {new_file.name}")
+                continue
+            print(f"Warning: {file.name} conflicts with existing {new_file.name}; writing with later timestamp")
+            for ii in range(1, 3600):
+                total = 9 * 3600 + ii
+                new_file = (
+                    new_dir
+                    / f"socrata_{dt_date}T{total // 3600:02d}{(total % 3600) // 60:02d}{total % 60:02d}{secondary_suffix}{ext}"
+                )
+                if not new_file.exists():
+                    break
 
-        print(f"[{i}/{len(all_files)}] {action}: {input_path.name} -> {date_str}/{output_filename}")
+        tasks.append((file, new_file))
 
-        # Process the file
-        try:
-            processor(input_path, output_path)
-        except Exception as e:
-            print(f"  ✗ Error: {e}")
+    if dry_run or not tasks:
+        return
 
-    print(f"\n{'=' * 60}")
-    print("Processing complete!")
-
-    # Summary
-    processed_files = sorted(output_dir.glob("**/*.csv.gz"))
-    print(f"\nSummary:")
-    print(f"  Processed files: {len(processed_files)}")
-    print(f"  Output directory: {output_dir}")
-
-    if processed_files:
-        print(f"\nDate range:")
-        # Extract timestamps by removing known prefixes
-        dates = []
-        for f in processed_files:
-            timestamp = f.stem.replace(".csv", "")
-            for p in ["github_", "socrata_", "pull_data_"]:
-                timestamp = timestamp.replace(p, "")
-            dates.append(timestamp)
-        print(f"  First: {min(dates)}")
-        print(f"  Last: {max(dates)}")
-
-
-# --- COMBINE PROD AND GITHUB NSSP RAW DATA FILES ---
+    print(f"Converting {len(tasks)} files...")
+    with ProcessPoolExecutor(max_workers=os.cpu_count(), mp_context=multiprocessing.get_context("spawn")) as pool:
+        futures = {pool.submit(_convert_socrata_file, task): task for task in tasks}
+        for future in as_completed(futures):
+            src, dst = futures[future]
+            print(future.result())
+            _append_manifest(dst, source)
 
 
 @app.command()
-def combine_archives():
-    """Build a joined archive of all processed NSSP raw data files.
+def process_prod(
+    prod_dir: Path = PROD_ARCHIVE_DIR,
+    dry_run: bool = True,
+):
+    """Convert prod-server backup files into the organized_data layout.
 
-    Combines files from both prod and github processed directories into a single
-    joined archive, maintaining the date-based subdirectory structure. Files with
-    the same date will be placed in the same subdirectory.
+    Files are named YYYYMMDD[_prelim].{csv.gz,parquet}; secondary files are skipped.
     """
-    JOINED_ARCHIVE_DIR.mkdir(exist_ok=True, parents=True)
+    if not prod_dir.exists():
+        print(f"Error: Directory not found: {prod_dir}")
+        raise typer.Exit(1)
+    _format_socrata_archive(prod_dir, "prod", dry_run)
 
-    # Get all processed files from both sources
-    prod_files = sorted(PROD_PROCESSED_OUTPUT_DIR.glob("**/*.csv.gz")) if PROD_PROCESSED_OUTPUT_DIR.exists() else []
-    github_files = (
-        sorted(GITHUB_PROCESSED_OUTPUT_DIR.glob("**/*.csv.gz")) if GITHUB_PROCESSED_OUTPUT_DIR.exists() else []
-    )
 
-    all_files = prod_files + github_files
+@app.command()
+def process_covidcast_indicators(
+    covidcast_dir: Path = COVIDCAST_BACKUP_DIR,
+    dry_run: bool = True,
+):
+    """Convert CovidCast indicators backup files into the organized_data layout.
 
-    if not all_files:
-        print("No processed files found to combine.")
-        return
+    Files are named YYYYMMDD[_prelim].{csv.gz,parquet}; secondary files are skipped.
+    """
+    if not covidcast_dir.exists():
+        print(f"Error: Directory not found: {covidcast_dir}")
+        raise typer.Exit(1)
+    _format_socrata_archive(covidcast_dir, "covidcast", dry_run)
 
-    print(f"Found {len(prod_files)} prod files and {len(github_files)} github files")
-    print(f"\n{'=' * 60}")
 
-    # Copy all files maintaining date-based subdirectory structure
-    for i, input_path in enumerate(all_files, 1):
-        # Extract date from parent directory name (e.g., nssp/20240418/file.csv.gz -> 20240418)
-        date_str = input_path.parent.name
+@app.command()
+def process_github(dry_run: bool = True):
+    """Convert GitHub archive snapshots into the organized_data layout.
 
-        # Create date subdirectory in joined archive
-        date_subdir = JOINED_ARCHIVE_DIR / date_str
-        date_subdir.mkdir(exist_ok=True, parents=True)
+    CSV files are compressed to csv.gz; parquet files are copied as-is with
+    timezone columns converted to UTC and stripped if present.
+    """
+    if not GITHUB_DOWNLOAD_OUTPUT_DIR.exists():
+        print(f"Error: Directory not found: {GITHUB_DOWNLOAD_OUTPUT_DIR}")
+        raise typer.Exit(1)
 
-        output_path = date_subdir / input_path.name
-
-        # Skip if already exists
-        if output_path.exists():
-            print(f"[{i}/{len(all_files)}] Skipping (exists): {date_str}/{input_path.name}")
+    for file in sorted(GITHUB_DOWNLOAD_OUTPUT_DIR.glob("*")):
+        match = re.search(r"^github_(\d{8}T\d{6})\.(csv|parquet)$", file.name)
+        if not match:
+            print(f"Skipping unrecognised file: {file.name}")
             continue
-
-        shutil.copy2(input_path, output_path)
-        print(
-            f"[{i}/{len(all_files)}] Copied: {input_path.parent.parent.name}/{date_str}/{input_path.name} -> {date_str}/{input_path.name}"
-        )
-
-    print(f"\n{'=' * 60}")
-    print("Combining complete!")
-
-    # Summary
-    combined_files = sorted(JOINED_ARCHIVE_DIR.glob("**/*.csv.gz"))
-    print(f"\nSummary:")
-    print(f"  Combined files: {len(combined_files)}")
-    print(f"  Output directory: {JOINED_ARCHIVE_DIR}")
-
-    if combined_files:
-        dates = [f.parent.name for f in combined_files]
-        print(f"\nDate range:")
-        print(f"  First: {min(set(dates))}")
-        print(f"  Last: {max(set(dates))}")
+        timestamp, fmt = match.group(1), match.group(2)
+        dt_date = timestamp[:8]
+        ext = ".parquet" if fmt == "parquet" else ".csv.gz"
+        new_dir = ORGANIZED_DATA_DIR / dt_date
+        new_file = new_dir / f"github_{timestamp}{ext}"
+        if dry_run:
+            print(f"Dry run: would convert {file.name} -> {new_file}")
+            continue
+        if new_file.exists():
+            print(f"Skipping {file.name}: output already exists")
+            continue
+        print(f"Converting {file.name} -> {new_file}")
+        new_dir.mkdir(parents=True, exist_ok=True)
+        if fmt == "parquet":
+            df = pl.read_parquet(file)
+            tz_cols = [c for c, d in df.schema.items() if isinstance(d, pl.Datetime) and d.time_zone]
+            if tz_cols:
+                df = df.with_columns(pl.col(c).dt.convert_time_zone("UTC").dt.replace_time_zone(None) for c in tz_cols)
+            df.write_parquet(new_file)
+        else:
+            pl.read_csv(file, null_values=["NA"], schema_overrides=SCHEMA_OVERRIDES).to_pandas().to_csv(
+                new_file, index=False, compression="gzip"
+            )
+        _append_manifest(new_file, "github")
 
 
 @app.command()
 def do_all():
-    """Fetch, process, and combine NSSP raw data files into a joined archive."""
+    """Fetch and process all NSSP raw data sources into the organized_data layout."""
     fetch_github()
-    process_archive(GITHUB_DOWNLOAD_OUTPUT_DIR, GITHUB_PROCESSED_OUTPUT_DIR, add_time_component=False, prefix="github_")
-    process_archive(PROD_ARCHIVE_DIR, PROD_PROCESSED_OUTPUT_DIR, add_time_component=True, prefix="socrata_")
-    combine_archives()
+    process_github(dry_run=False)
+    process_prod(dry_run=False)
+    process_covidcast_indicators(dry_run=False)
+
+
+@app.command()
+def dedup(
+    data_dir: Path = ORGANIZED_DATA_DIR,
+    dry_run: bool = typer.Option(True, help="If True, only print what would be deleted without actually deleting."),
+):
+    """Remove duplicate files, keeping only the earliest version.
+
+    Compares files on their full column set; identical files keep the earliest-dated copy.
+    """
+    if not data_dir.exists():
+        print(f"Error: Directory not found: {data_dir}")
+        raise typer.Exit(1)
+
+    source_map = _load_source_map()
+    files = sorted([*data_dir.glob("**/*.csv.gz"), *data_dir.glob("**/*.parquet")])
+    if not files:
+        print(f"No .csv.gz or .parquet files found in {data_dir}")
+        return
+    print(f"Found {len(files)} files to analyze...")
+
+    print("Reading column sets...")
+    with ProcessPoolExecutor(max_workers=os.cpu_count(), mp_context=multiprocessing.get_context("spawn")) as pool:
+        col_sets = dict(zip(files, pool.map(_get_columns, files)))
+
+    tasks = [(f, sorted(col_sets[f])) for f in files]
+    print(f"Computing {len(tasks)} hashes in parallel...")
+    hash_to_files: dict[str, list[Path]] = defaultdict(list)
+    hashes_done = 0
+    with ProcessPoolExecutor(max_workers=os.cpu_count(), mp_context=multiprocessing.get_context("spawn")) as pool:
+        futures = [pool.submit(_hash_task, t) for t in tasks]
+        for future in as_completed(futures):
+            f, h = future.result()
+            hash_to_files[h].append(f)
+            hashes_done += 1
+            if hashes_done % 50 == 0 or hashes_done == len(tasks):
+                print(f"  [{hashes_done}/{len(tasks)}] hashes done...")
+
+    def _fmt(f: Path) -> str:
+        rel = str(f.relative_to(data_dir))
+        return f"{rel} [{source_map.get(rel, 'unknown')}]"
+
+    files_to_delete: list[Path] = []
+    cross_source_kept: Counter[str] = Counter()
+    duplicate_sets = 0
+
+    for h, file_list in hash_to_files.items():
+        if len(file_list) <= 1:
+            continue
+        sorted_files = sorted(file_list, key=lambda f: (_extract_date_from_path(f), 0 if f.suffix == ".parquet" else 1))
+        keep_file = sorted_files[0]
+        delete_files = sorted_files[1:]
+        sources = {source_map.get(str(f.relative_to(data_dir)), "unknown") for f in file_list}
+        if len(sources) > 1:
+            cross_source_kept[source_map.get(str(keep_file.relative_to(data_dir)), "unknown")] += 1
+        duplicate_sets += 1
+        print(f"\nDuplicate set (hash: {h[:12]}...):")
+        print(f"  Keep:   {_fmt(keep_file)}")
+        for f in delete_files:
+            print(f"  Delete: {_fmt(f)}")
+        files_to_delete.extend(delete_files)
+
+    print(f"\n{'=' * 60}")
+    print(f"Summary:")
+    print(f"  Total files: {len(files)}")
+    print(f"  Unique files: {len(hash_to_files)}")
+    print(f"  Duplicate sets: {duplicate_sets}")
+    print(f"  Files to delete: {len(files_to_delete)}")
+    print(f"  Cross-source duplicates: {sum(cross_source_kept.values())}")
+    for source, count in sorted(cross_source_kept.items()):
+        print(f"    Kept {source}: {count}")
+
+    if not files_to_delete:
+        print("\nNo duplicates found.")
+        return
+
+    if dry_run:
+        print("\n[DRY RUN] No files were modified. Run with --no-dry-run to apply.")
+    else:
+        _apply_changes(files_to_delete, [], data_dir)
+
+
+def _apply_changes(
+    files_to_delete: list[Path],
+    files_to_move: list[tuple[Path, Path]],
+    data_dir: Path,
+) -> None:
+    print(f"\nDeleting {len(files_to_delete)} duplicate files...")
+    for file_path in files_to_delete:
+        file_path.unlink()
+        print(f"  Deleted: {file_path.relative_to(data_dir)}")
+
+    if files_to_move:
+        print(f"\nMoving {len(files_to_move)} files to earlier date directories...")
+        for src, dst in files_to_move:
+            if dst.exists():
+                print(f"  Warning: destination {dst.relative_to(data_dir)} already exists, skipping")
+                continue
+            src.rename(dst)
+            print(f"  Moved: {src.relative_to(data_dir)} -> {dst.relative_to(data_dir)}")
+
+    for dir_path in sorted(data_dir.glob("**/"), reverse=True):
+        if dir_path.is_dir() and not any(dir_path.iterdir()):
+            dir_path.rmdir()
+            print(f"  Removed empty directory: {dir_path.relative_to(data_dir)}")
+
+    print("\nDeduplication complete!")
+
+
+@app.command()
+def geo_stability(
+    data_dir: Path = ORGANIZED_DATA_DIR,
+):
+    """Check if geography keys are constant across all versions.
+
+    Loads each version, extracts unique geography values, and reports which
+    geos are always present vs intermittent, plus when the set changes.
+    """
+    if not data_dir.exists():
+        print(f"Error: Directory not found: {data_dir}")
+        raise typer.Exit(1)
+
+    files = sorted(f for f in data_dir.glob("**/*.csv.gz") if "_secondary" not in f.name)
+    if not files:
+        print(f"No CSV.gz files found in {data_dir}")
+        return
+
+    print(f"Analyzing geography keys across {len(files)} versions\n")
+
+    geo_sets: dict[str, set[str]] = {}
+    for f in files:
+        df = pl.read_csv(f, columns=["geography"])
+        geo_sets[f.name] = set(df["geography"].unique().to_list())
+
+    all_geos = set().union(*geo_sets.values())
+    constant_geos = set.intersection(*geo_sets.values())
+
+    print(f"Total unique geo values seen: {len(all_geos)}")
+    print(f"Present in ALL versions:      {len(constant_geos)}")
+    print()
+
+    presence: Counter[str] = Counter()
+    for geos in geo_sets.values():
+        for g in geos:
+            presence[g] += 1
+
+    n_files = len(files)
+    always = sorted(g for g, c in presence.items() if c == n_files)
+    intermittent = sorted(
+        ((g, c) for g, c in presence.items() if c < n_files),
+        key=lambda x: (-x[1], x[0]),
+    )
+
+    print(f"Always present ({len(always)}):")
+    for g in always:
+        print(f"  {g}")
+    print()
+
+    if intermittent:
+        print(f"Intermittent ({len(intermittent)}):")
+        for g, c in intermittent:
+            pct = c / n_files * 100
+            print(f"  {g}: {c}/{n_files} versions ({pct:.0f}%)")
+    else:
+        print("No intermittent geos — all are present in every version.")
+
+    print("\n--- Geo set changes over time ---")
+    prev_name = None
+    prev_geos_set = None
+    for name in sorted(geo_sets):
+        geos = geo_sets[name]
+        if prev_geos_set is not None:
+            added = geos - prev_geos_set
+            removed = prev_geos_set - geos
+            if added or removed:
+                parts = [f"{name}:"]
+                if added:
+                    parts.append(f"+{len(added)} added={sorted(added)}")
+                if removed:
+                    parts.append(f"-{len(removed)} removed={sorted(removed)}")
+                print("  ".join(parts))
+        prev_name = name
+        prev_geos_set = geos
+
+
+@app.command()
+def upload(
+    target: str | None = typer.Argument(
+        default=None, help="Target environment: 'development', 'production', or 'both'"
+    ),
+    data_dir: Path = ORGANIZED_DATA_DIR,
+    dry_run: bool = True,
+):
+    """Download the current remote data as a local backup, then upload organized_data to S3.
+
+    Downloads the current remote nssp/ prefix to tools/nssp_raw_data/remote_backup_TIMESTAMP/
+    before syncing, so the previous state can be restored locally if needed.
+    Defaults to dry-run; pass --no-dry-run to apply.
+    """
+    valid = [*S3_BUCKETS.keys(), "both", "local"]
+    if target not in valid:
+        if target is not None:
+            print(f"Error: unknown target '{target}'.")
+        print(f"Valid targets: {', '.join(valid)}")
+        print(f"  Buckets: { {k: v for k, v in S3_BUCKETS.items()} }")
+        print(f"  Local bucket: {S3_LOCAL_BUCKET} (uses $AWS_ENDPOINT_URL)")
+        raise typer.Exit(1)
+
+    if not data_dir.exists():
+        print(f"Error: data directory not found: {data_dir}")
+        raise typer.Exit(1)
+
+    targets = list(S3_BUCKETS.keys()) if target == "both" else [target]
+    timestamp = datetime.now().strftime("%Y%m%dT%H%M%S")
+
+    minio_vars = {
+        "AWS_ENDPOINT_URL",
+        "AWS_ENDPOINT_URL_S3",
+        "AWS_ACCESS_KEY_ID",
+        "AWS_SECRET_ACCESS_KEY",
+        "AWS_SESSION_TOKEN",
+    }
+    aws_env = {k: v for k, v in os.environ.items() if k not in minio_vars}
+
+    for env_name in targets:
+        bucket = S3_LOCAL_BUCKET if env_name == "local" else S3_BUCKETS[env_name]
+        target_env = os.environ.copy() if env_name == "local" else aws_env
+        remote = f"s3://{bucket}/{S3_NSSP_PREFIX}"
+        backup_dir = OUTPUT_DIR / f"remote_backup_{env_name}_{timestamp}"
+
+        print(f"\n{'=' * 60}")
+        print(f"Target: {env_name} ({bucket})")
+
+        backup_cmd = ["aws", "s3", "sync", remote, str(backup_dir) + "/"]
+        upload_cmd = ["aws", "s3", "sync", str(data_dir) + "/", remote, "--delete"]
+
+        if dry_run:
+            if env_name != "local":
+                print(f"  Dry run: would back up {remote} -> {backup_dir}/")
+            print(f"  Dry run: would sync --delete {data_dir}/ -> {remote}")
+        else:
+            if env_name != "local":
+                print(f"  Backing up {remote} -> {backup_dir}/")
+                backup_dir.mkdir(parents=True, exist_ok=True)
+                result = subprocess.run(backup_cmd, env=target_env)
+                if result.returncode != 0:
+                    print(f"  Error: backup failed (exit {result.returncode}), aborting upload.")
+                    raise typer.Exit(1)
+
+            print(f"  Uploading {data_dir}/ -> {remote} (--delete)")
+            subprocess.run(upload_cmd, check=True, env=target_env)
+
+    print("\nDone.")
 
 
 # --- ANALYZE NSSP RAW DATA FILES ---
@@ -453,7 +669,7 @@ def get_csv_gz_files(data_dir: Path) -> list[Path]:
 def get_data_info(file_path: Path) -> tuple[int, dict, list]:
     """Load data into dataframe and filter out non-numeric rows."""
     # Read full file
-    df = pl.read_csv(file_path, schema_overrides=SCHEMA_OVERRIDES)
+    df = pl.read_csv(file_path, schema_overrides=SCHEMA_OVERRIDES, null_values=["NA"])
     # Filter out rows with non-numeric percent_visits_covid
     df = df.filter(
         pl.col("percent_visits_covid").cast(pl.Float64, strict=False).is_not_null(),
@@ -474,10 +690,12 @@ def analyze_files(data_dir: Path) -> dict[str, dict]:
 
     file_metadata = {}
     for file_path in files:
-        timestamp_str = _extract_date_and_timestamp(file_path, add_time_component=False)[1]
-        if timestamp_str is None:
-            print(f"Skipping file with unparseable date: {file_path.name}")
-            continue
+        stem = file_path.name.replace(".csv.gz", "")
+        for pfx in ("github_", "socrata_", "pull_data_"):
+            if stem.startswith(pfx):
+                stem = stem[len(pfx) :]
+                break
+        timestamp_str = stem
 
         print(f"Processing {file_path.name}...")
 
@@ -632,7 +850,7 @@ def analyze_schema_changes(file_metadata: dict):
 
 
 @app.command()
-def analyze_nssp(data_dir: Path = JOINED_ARCHIVE_DIR):
+def analyze_nssp(data_dir: Path = ORGANIZED_DATA_DIR):
     """Analyze column and schema changes, produce a time series plot of the row counts, and more."""
     print("Starting NSSP data analysis...")
 
@@ -685,179 +903,6 @@ def create_test_files():
         dest_path = dir_path / file_path.name
         shutil.copy2(file_path, dest_path)
         print(f"Copied: {file_path.name} -> {dest_path.relative_to(PROJECT_DIR.parent)}")
-
-
-def _compute_content_hash(file_path: Path) -> str:
-    """Compute SHA-256 hash of the uncompressed content of a gzipped file."""
-    sha256 = hashlib.sha256()
-    with gzip.open(file_path, "rb") as f:
-        for chunk in iter(lambda: f.read(65536), b""):
-            sha256.update(chunk)
-    return sha256.hexdigest()
-
-
-def _extract_date_from_path(file_path: Path) -> str:
-    """Extract YYYYMMDD date from the parent directory name."""
-    return file_path.parent.name
-
-
-@app.command()
-def dedup(
-    data_dir: Path = JOINED_ARCHIVE_DIR,
-    dry_run: bool = typer.Option(True, help="If True, only print what would be deleted without actually deleting."),
-):
-    """Remove duplicate files, keeping only the earliest version.
-
-    Since we stitched together the archive above from multiple sources, some
-    snapshots might end up time-traveling forward, which can break the actual
-    observed values. This script ensures this doesn't happen by removing
-    duplicate files with identical content, keeping only the earliest one.
-
-    Finds all .csv.gz files, computes their content hash, and for files with
-    identical content, keeps only the one from the earliest date (based on
-    the YYYYMMDD parent directory name).
-    """
-    if not data_dir.exists():
-        print(f"Error: Directory not found: {data_dir}")
-        raise typer.Exit(1)
-
-    # Find all csv.gz files
-    files = sorted(data_dir.glob("**/*.csv.gz"))
-    if not files:
-        print(f"No .csv.gz files found in {data_dir}")
-        return
-
-    print(f"Found {len(files)} files to analyze...")
-
-    # Compute hashes and group by hash
-    hash_to_files: dict[str, list[Path]] = defaultdict(list)
-    for i, file_path in enumerate(files, 1):
-        print(f"[{i}/{len(files)}] Hashing: {file_path.relative_to(data_dir)}")
-        content_hash = _compute_content_hash(file_path)
-        hash_to_files[content_hash].append(file_path)
-
-    # Find duplicates
-    duplicates_found = 0
-    files_to_delete: list[Path] = []
-
-    for content_hash, file_list in hash_to_files.items():
-        if len(file_list) > 1:
-            # Sort by date (YYYYMMDD from parent directory), keep earliest
-            sorted_files = sorted(file_list, key=lambda f: _extract_date_from_path(f))
-            keep_file = sorted_files[0]
-            delete_files = sorted_files[1:]
-
-            duplicates_found += 1
-            print(f"\nDuplicate set (hash: {content_hash[:12]}...):")
-            print(f"  Keep:   {keep_file.relative_to(data_dir)}")
-            for df in delete_files:
-                print(f"  Delete: {df.relative_to(data_dir)}")
-                files_to_delete.append(df)
-
-    print(f"\n{'=' * 60}")
-    print(f"Summary:")
-    print(f"  Total files: {len(files)}")
-    print(f"  Unique files: {len(hash_to_files)}")
-    print(f"  Duplicate sets: {duplicates_found}")
-    print(f"  Files to delete: {len(files_to_delete)}")
-
-    if not files_to_delete:
-        print("\nNo duplicates found.")
-        return
-
-    if dry_run:
-        print("\n[DRY RUN] No files were deleted. Run with --no-dry-run to delete.")
-    else:
-        print(f"\nDeleting {len(files_to_delete)} duplicate files...")
-        for file_path in files_to_delete:
-            file_path.unlink()
-            print(f"  Deleted: {file_path.relative_to(data_dir)}")
-
-        # Clean up empty directories
-        for dir_path in sorted(data_dir.glob("**/"), reverse=True):
-            if dir_path.is_dir() and not any(dir_path.iterdir()):
-                dir_path.rmdir()
-                print(f"  Removed empty directory: {dir_path.relative_to(data_dir)}")
-
-        print("\nDeduplication complete!")
-
-
-@app.command()
-def geo_stability(
-    data_dir: Path = JOINED_ARCHIVE_DIR,
-):
-    """Check if geography keys are constant across all versions.
-
-    Loads each version, extracts unique geography values, and reports which
-    geos are always present vs intermittent, plus when the set changes.
-    """
-    from collections import Counter
-
-    if not data_dir.exists():
-        print(f"Error: Directory not found: {data_dir}")
-        raise typer.Exit(1)
-
-    files = get_csv_gz_files(data_dir)
-    if not files:
-        print(f"No CSV.gz files found in {data_dir}")
-        return
-
-    print(f"Analyzing geography keys across {len(files)} versions\n")
-
-    geo_sets: dict[str, set[str]] = {}
-    for f in files:
-        df = pl.read_csv(f, columns=["geography"])
-        geo_sets[f.name] = set(df["geography"].unique().to_list())
-
-    all_geos = set().union(*geo_sets.values())
-    constant_geos = set.intersection(*geo_sets.values())
-
-    print(f"Total unique geo values seen: {len(all_geos)}")
-    print(f"Present in ALL versions:      {len(constant_geos)}")
-    print()
-
-    presence: Counter[str] = Counter()
-    for geos in geo_sets.values():
-        for g in geos:
-            presence[g] += 1
-
-    n_files = len(files)
-    always = sorted(g for g, c in presence.items() if c == n_files)
-    intermittent = sorted(
-        ((g, c) for g, c in presence.items() if c < n_files),
-        key=lambda x: (-x[1], x[0]),
-    )
-
-    print(f"Always present ({len(always)}):")
-    for g in always:
-        print(f"  {g}")
-    print()
-
-    if intermittent:
-        print(f"Intermittent ({len(intermittent)}):")
-        for g, c in intermittent:
-            pct = c / n_files * 100
-            print(f"  {g}: {c}/{n_files} versions ({pct:.0f}%)")
-    else:
-        print("No intermittent geos — all are present in every version.")
-
-    print("\n--- Geo set changes over time ---")
-    prev_name = None
-    prev_geos_set = None
-    for name in sorted(geo_sets):
-        geos = geo_sets[name]
-        if prev_geos_set is not None:
-            added = geos - prev_geos_set
-            removed = prev_geos_set - geos
-            if added or removed:
-                parts = [f"{name}:"]
-                if added:
-                    parts.append(f"+{len(added)} added={sorted(added)}")
-                if removed:
-                    parts.append(f"-{len(removed)} removed={sorted(removed)}")
-                print("  ".join(parts))
-        prev_name = name
-        prev_geos_set = geos
 
 
 if __name__ == "__main__":

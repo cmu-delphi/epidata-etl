@@ -24,8 +24,6 @@ WITH crosswalk AS (
       SUM(population) AS pop
   FROM
       {{ params.crosswalk_table_name }}
-  WHERE
-      version_id = {{ params.crosswalk_version }}
   GROUP BY
       {{ params.from_code }}, {{ params.to_code }}
 ),
@@ -38,8 +36,6 @@ source_geo_pop AS (
       CAST(SUM(population) AS float) AS pop
   FROM
       {{ params.crosswalk_table_name }}
-  WHERE
-      version_id = {{ params.crosswalk_version }}
   GROUP BY
   -- TODO what if from_code is NULL in the crosswalk?
   -- what do we do with from_codes not present in the dataset
@@ -83,12 +79,12 @@ GROUP BY
     {% endfor -%}
     crosswalk.to_code
 HAVING
-    -- TODO: We probably need to get some custom per-geo-code filtering. This is
-    -- a temporary solution.
-    crosswalk.to_code IS NOT NULL AND
-    crosswalk.to_code != '' AND
-    crosswalk.to_code != ' ' AND
-    crosswalk.to_code != 'NA'
+    -- The crosswalk is one wide row per census tract with optional membership
+    -- in every target geography. A tract that isn't in any HRR shows up as a
+    -- NULL hrr on a row that may still be valid for hhs/msa/etc., so the
+    -- per-target NULL filter is intrinsic to the table shape, not a workaround.
+    -- Sentinel values ('', ' ', 'NA') are normalized to NULL at parquet load.
+    crosswalk.to_code IS NOT NULL
 ORDER BY
   crosswalk.to_code,
   {% for group_col in params.group_by_cols -%}

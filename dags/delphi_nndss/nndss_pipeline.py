@@ -10,6 +10,7 @@ import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nndss.utils.constants as CONST
 from dags.common.pipeline.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
+from dags.common.pipeline.utils.crosswalk import resolve_crosswalk_table_task
 from dags.common.pipeline.utils.helper_functions import (
     drop_temp_tables_by_pattern,
     get_asset_metadata,
@@ -107,11 +108,12 @@ def nndss():
     )
 
     normalize_load_table = normalize_nndss_table(config["load_table_name"], config["normalized_table_name"])
+    crosswalk_table_name = resolve_crosswalk_table_task(version_id=CONST.CROSSWALK_VERSION)
     geomapping_task = nndss_geomapping(
         normalized_table_name=config["normalized_table_name"],
         long_table_name=config["long_table_name"],
         source_date_str=config["source_date"],
-        crosswalk_version_id=CONST.CROSSWALK_VERSION,
+        crosswalk_table_name=crosswalk_table_name,
     )
 
     # 1. Create long table of all the data: signal, week_end, geo_value, fill_method, value. (done above)

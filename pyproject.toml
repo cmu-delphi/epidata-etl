@@ -34,8 +34,12 @@ dev = [
 ]
 
 [tool.pytest.ini_options]
-pythonpath = ["dags"]
-testpaths = ["tests/common", "tests/delphi_*"]
+pythonpath = [".", "dags"]
+testpaths = [
+    "tests/common",
+    "tests/delphi_*",
+    "tests/tools",
+]
 
 [tool.pyright]
 pythonpath = ["dags"]

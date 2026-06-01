@@ -28,8 +28,6 @@ WITH crosswalk AS (
       SUM(population) AS pop
   FROM
       {{ params.crosswalk_table_name }}
-  WHERE
-      version_id = {{ params.crosswalk_version }}
   GROUP BY
       {{ params.from_code }}, {{ params.to_code }}
 ),
@@ -41,9 +39,6 @@ source_pop AS (
       CAST(SUM(population) AS float) AS pop
   FROM
       {{ params.crosswalk_table_name }} pop_table
-  -- Filter to just the present from_geos.
-  WHERE
-      version_id = {{ params.crosswalk_version }}
   GROUP BY
       {{ params.from_code }}
 ),
@@ -56,9 +51,6 @@ target_pop AS (
       CAST(SUM(population) AS float) AS pop
   FROM
       {{ params.crosswalk_table_name }} pop_table
-  -- Filter to just the present to_geos.
-  WHERE
-      version_id = {{ params.crosswalk_version }}
   GROUP BY
       {{ params.to_code }}
 ),
@@ -97,8 +89,6 @@ target_nonmissing_pop AS (
   INNER JOIN data_keys
   ON
     data_keys.{{ params.from_geo_col }} = pop_table.{{ params.from_code }}
-  WHERE
-      version_id = {{ params.crosswalk_version }}
   GROUP BY
       {% for group_col in params.group_by_cols -%}
         {{ group_col }},
@@ -159,14 +149,12 @@ GROUP BY
     {% endfor -%}
     crosswalk.{{ params.to_code }}
 HAVING
-    -- TODO: We probably need to get some custom per-geo-code filtering. This is
-    -- a temporary solution. A concrete instance where this comes up: our
-    -- crosswalk has rows where the hrr is " " and the name says "not in an
-    -- HRR".
-    crosswalk.{{ params.to_code }} IS NOT NULL AND
-    crosswalk.{{ params.to_code }} != '' AND
-    crosswalk.{{ params.to_code }} != ' ' AND
-    crosswalk.{{ params.to_code }} != 'NA'
+    -- The crosswalk is one wide row per census tract with optional membership
+    -- in every target geography. A tract that isn't in any HRR shows up as a
+    -- NULL hrr on a row that may still be valid for hhs/msa/etc., so the
+    -- per-target NULL filter is intrinsic to the table shape, not a workaround.
+    -- Sentinel values ('', ' ', 'NA') are normalized to NULL at parquet load.
+    crosswalk.{{ params.to_code }} IS NOT NULL
 ORDER BY
   crosswalk.{{ params.to_code }},
   {% for group_col in params.group_by_cols -%}

@@ -50,3 +50,26 @@ jobs:
               echo "$response"
               exit 1
           fi
+      # Reload the geo crosswalk tables on every deploy. clear_existing_tables
+      # forces a full reload (drop + reinsert) so schema/data changes shipped in
+      # the deploy take effect without a manual migration.
+      - name: trigger geomap DAG with force reload
+        id: trigger_geomap
+        run: |
+          echo "Triggering geomap DAG with clear_existing_tables=true"
+          response=$(curl --retry 5 --retry-delay 5 -s -w "%{http_code}" -X POST "https://${{ env.DEPLOYMENT_URL }}/api/v2/dags/geomap/dagRuns" \
+              -H 'Content-Type: application/json' \
+              -H 'Cache-Control: no-cache' \
+              -H "Authorization: Bearer ${{ env.ASTRO_API_TOKEN }}" \
+              -d "{
+                  \"logical_date\": \"$(date -u +'%Y-%m-%dT%H:%M:%SZ')\",
+                  \"conf\": {\"clear_existing_tables\": true},
+                  \"note\": \"force-reload geomap crosswalk tables triggered by CD/CI\"
+                  }")
+
+          http_code="${response: -3}"
+          if [[ "$http_code" -ne 200 ]]; then
+              echo "ERROR: Failed to trigger geomap DAG. HTTP code: $http_code"
+              echo "$response"
+              exit 1
+          fi

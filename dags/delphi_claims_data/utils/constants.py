@@ -43,7 +43,7 @@ SOURCE_COLTYPES = {
 DATA_COLUMNS = ["denominator", "flu1", "covid_like", "flu_like", "mixed"]
 
 # geos, minus the already included county/fips and hrr
-OTHER_GEOS = ["msa", "hhs", "state", "nation"]
+OTHER_GEOS = ["msa", "hhs", "state", "census_region", "census_division", "nation"]
 
 CENSOR_THRESHOLD = 100
 COVID_INCLUDES_UNKNOWN_END_DATE = "2021-06-01"

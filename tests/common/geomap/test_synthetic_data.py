@@ -24,14 +24,13 @@ def county_state_crosswalk(pg_hook_delphi):
     """
     crosswalk = pl.DataFrame(
         {
-            "version_id": [20231229] * 7,
             "county": ["0101", "0102", "0201", "0202", "0301", "0401", "0402"],
             "state": ["al", "al", "ca", "ca", "nd", "me", "me"],
             "population": [10, 11, 20, 21, 30, 40, 41],
         },
         strict=False,
     )
-    crosswalk_schema = {"version_id": "int4", "county": "varchar(4)", "state": "varchar(2)", "population": "int8"}
+    crosswalk_schema = {"county": "varchar(4)", "state": "varchar(2)", "population": "int8"}
     pg_hook_delphi.write_polars_df_to_postgres(
         crosswalk,
         "test_schema.county_state_crosswalk",
@@ -127,7 +126,6 @@ GEOMAP_COMMON_KWARGS = {
     "from_geo_col": "geo_value",
     "to_geo_col": "some_geo_col",
     "crosswalk_table_name": "test_schema.county_state_crosswalk",
-    "crosswalk_version_id": 20231229,
 }
 
 
@@ -402,14 +400,13 @@ def county_zip_crosswalk(pg_hook_delphi):
     """
     crosswalk = pl.DataFrame(
         {
-            "version_id": [20231229] * 7,
             "county": ["1", "2", "2", "2", "3", "3", "4"],
             "zip": ["10", "10", "20", "30", "20", "30", "40"],
             "population": [11, 12, 22, 32, 23, 33, 44],
         },
         strict=False,
     )
-    crosswalk_schema = {"version_id": "int4", "county": "varchar(4)", "zip": "varchar(2)", "population": "int8"}
+    crosswalk_schema = {"county": "varchar(4)", "zip": "varchar(2)", "population": "int8"}
     pg_hook_delphi.write_polars_df_to_postgres(
         crosswalk,
         "test_schema.county_zip_crosswalk",
@@ -454,7 +451,6 @@ GEOMAP_ZIP_KWARGS = {
     "from_geo_col": "geo_value",
     "to_geo_col": "some_geo_col",
     "crosswalk_table_name": "test_schema.county_zip_crosswalk",
-    "crosswalk_version_id": 20231229,
 }
 
 # fmt: off

@@ -11,6 +11,7 @@ from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.pipeline.operators.geomap_operator import run_geomap
 from dags.common.pipeline.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
+from dags.common.pipeline.utils.crosswalk import resolve_crosswalk_table_task
 from dags.common.pipeline.utils.helper_functions import (
     drop_temp_tables_by_pattern,
     get_asset_metadata,
@@ -112,8 +113,14 @@ def pophive():
 
     normalize_pophive = normalize_pophive_table(config["load_table_name"], config["normalized_table_name"])
 
+    # f-strings force XComArgs into Jinja template strings, which operators
+    # need for params/template_fields that go through Param validation.
+    crosswalk_table_name = resolve_crosswalk_table_task(version_id=CONST.CROSSWALK_VERSION)
     geomapping_tasks = pophive_geomapping_tasks(
-        GLOBAL_CONST.PG_CONN_ID, f"{config['normalized_table_name']}", f"{config['source_date']}"
+        GLOBAL_CONST.PG_CONN_ID,
+        f"{config['normalized_table_name']}",
+        f"{config['source_date']}",
+        crosswalk_table_name,
     )
 
     # Versioning MVP.
@@ -146,7 +153,13 @@ def pophive():
 
 
 @task(pool="postgres_pool")
-def pophive_geomapping_tasks(db_conn_id: str, table_name_normalized: str, source_date_str: str, **context):
+def pophive_geomapping_tasks(
+    db_conn_id: str,
+    table_name_normalized: str,
+    source_date_str: str,
+    crosswalk_table_name: str,
+    **context,
+):
     """All geomapping for Pophive — nation, state, and HHS — in a single task."""
     pg_hook = PostgresHookDelphi(postgres_conn_id=db_conn_id)
 
@@ -207,7 +220,7 @@ def pophive_geomapping_tasks(db_conn_id: str, table_name_normalized: str, source
             group_by_cols=["time_value", "age_group"],
             filter_conditions=f"data_table.{signal} IS NOT NULL AND data_table.geography <> '00'",
             from_geo_col="geography",
-            crosswalk_version_id=CONST.CROSSWALK_VERSION,
+            crosswalk_table_name=crosswalk_table_name,
         )
         _merge_to_long_table(signal, "state", "source", table_name)
 
@@ -229,7 +242,7 @@ def pophive_geomapping_tasks(db_conn_id: str, table_name_normalized: str, source
                 group_by_cols=["time_value", "age_group"],
                 filter_conditions=f"data_table.{signal} IS NOT NULL AND data_table.geography <> '00'",
                 from_geo_col="geography",
-                crosswalk_version_id=CONST.CROSSWALK_VERSION,
+                crosswalk_table_name=crosswalk_table_name,
             )
             _merge_to_long_table(signal, "hhs", fill_type, to_table_name)
 

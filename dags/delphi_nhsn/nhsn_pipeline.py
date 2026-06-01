@@ -116,7 +116,7 @@ def nhsn():
         load_table_prefix=config["table_prefix"],
         source_date_str=config["source_date"],
         signals=signal_columns,
-        geos=CONST.EXTRACT_ONLY_GEOS,
+        geos=CONST.GEOS,
     )
 
     acquisition_task = AcquisitionOperator(

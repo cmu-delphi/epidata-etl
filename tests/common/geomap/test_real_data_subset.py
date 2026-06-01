@@ -61,18 +61,17 @@ def polars_geo_aggregate(
     from_code_col: str,
     to_code_col: str,
     crosswalk_df: pl.DataFrame,
-    version_id: int,
 ) -> pl.DataFrame:
     """A Polars implementation of the geomap operator."""
     if not rate_like and not missing_fill_ave:
         # A port of map_count_like.sql.
         crosswalk = (
-            crosswalk_df.filter(pl.col("version_id") == version_id)
+            crosswalk_df
             .group_by([from_code, to_code])
             .agg(pl.col("population").sum().alias("crosswalk_pop"))
         )
         source_geo_pop = (
-            crosswalk_df.filter(pl.col("version_id") == version_id)
+            crosswalk_df
             .group_by([from_code])
             .agg(pl.col("population").sum().alias("source_pop"))
         )
@@ -90,23 +89,23 @@ def polars_geo_aggregate(
     elif not rate_like and missing_fill_ave:
         # A port of map_count_like_fill_ave.sql.
         crosswalk = (
-            crosswalk_df.filter(pl.col("version_id") == version_id)
+            crosswalk_df
             .group_by([from_code, to_code])
             .agg(pl.col("population").sum().alias("crosswalk_pop"))
         )
         source_pop = (
-            crosswalk_df.filter(pl.col("version_id") == version_id)
+            crosswalk_df
             .group_by([from_code])
             .agg(pl.col("population").sum().alias("source_pop"))
         )
         target_pop = (
-            crosswalk_df.filter(pl.col("version_id") == version_id)
+            crosswalk_df
             .group_by([to_code])
             .agg(pl.col("population").sum().alias("target_pop"))
         )
         data_keys = df.select(group_by_cols + [from_code_col]).unique()
         target_nonmissing_pop = (
-            crosswalk_df.filter(pl.col("version_id") == version_id)
+            crosswalk_df
             .join(data_keys, left_on=from_code, right_on=from_code_col, how="inner")
             .group_by([to_code] + group_by_cols)
             .agg(pl.col("population").sum().alias("target_nonmissing_pop"))
@@ -131,12 +130,12 @@ def polars_geo_aggregate(
     elif rate_like and not missing_fill_ave:
         # A port of map_rate_like.sql.
         crosswalk = (
-            crosswalk_df.filter(pl.col("version_id") == version_id)
+            crosswalk_df
             .group_by([from_code, to_code])
             .agg(pl.col("population").sum().alias("crosswalk_pop"))
         )
         target_code_pop = (
-            crosswalk_df.filter(pl.col("version_id") == version_id)
+            crosswalk_df
             .group_by([to_code])
             .agg(pl.col("population").sum().alias("target_pop"))
         )
@@ -167,7 +166,7 @@ def polars_geo_aggregate(
     elif rate_like and missing_fill_ave:
         # A port of map_rate_like_fill_ave.sql.
         crosswalk = (
-            crosswalk_df.filter(pl.col("version_id") == version_id)
+            crosswalk_df
             .group_by([from_code, to_code])
             .agg(pl.col("population").sum().alias("crosswalk_pop"))
         )
@@ -180,7 +179,7 @@ def polars_geo_aggregate(
             .unique()
         )
         target_code_pop = (
-            crosswalk_df.filter(pl.col("version_id") == version_id)
+            crosswalk_df
             .join(data_keys, left_on=from_code, right_on=from_code_col, how="inner")
             .group_by([to_code] + group_by_cols)
             .agg(pl.col("population").sum().alias("target_pop"))
@@ -237,14 +236,13 @@ def test_geomap_aggregation_real_data(pg_hook_delphi, test_dataset, load_reduced
         to_code=to_code,
         data_col="val",
         group_by_cols=["time_value"],
-        crosswalk_table_name="test_schema.crosswalk_data",
-        crosswalk_version_id=20200101,
+        crosswalk_table_name="test_schema.crosswalk_20200101",
     )
     sql_aggregated_df = get_table_data(
         pg_hook_delphi, f"test_schema.{to_table_prefix}__{CONSTS.DEFAULT_DS_NODASH}", "polars"
     )
     sql_aggregated_df = sql_aggregated_df.rename({"geo_value": to_code_col})
-    crosswalk_df = get_crosswalk_data(pg_hook_delphi, "test_schema.crosswalk_data", 20200101, "polars")
+    crosswalk_df = get_crosswalk_data(pg_hook_delphi, "test_schema.crosswalk_20200101", "polars")
     test_dataset = get_test_dataset()
     test_dataset = test_dataset.rename({"geo_value": from_code_col})
     python_aggregated_df = polars_geo_aggregate(
@@ -258,7 +256,6 @@ def test_geomap_aggregation_real_data(pg_hook_delphi, test_dataset, load_reduced
         from_code_col=from_code_col,
         to_code_col=to_code_col,
         crosswalk_df=crosswalk_df,
-        version_id=20200101
     )
 
     sql_result = sql_aggregated_df.select([to_code_col, "time_value", "val"])

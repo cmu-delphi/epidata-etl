@@ -18,6 +18,8 @@ LIT_GEO_TYPES = Literal[
     "hsa_dha",
     "hsa_nci",
     "hhs",
+    "census_region",
+    "census_division",
     "county_name",
     "zip_name",
     "msa_name",
@@ -41,11 +43,10 @@ def run_geomap(
     to_code: str,
     data_col: str | list[str],
     group_by_cols: list[str],
-    crosswalk_version_id: int,
+    crosswalk_table_name: str,
     filter_conditions: str = "TRUE",
     from_geo_col: str = "geo_value",
     to_geo_col: str = "geo_value",
-    crosswalk_table_name: str = "geomap.crosswalk_data",
     data_col_to: str | list[str] = "val",
 ) -> None:
     """Execute geomapping SQL to aggregate data from one geo level to another.
@@ -77,16 +78,16 @@ def run_geomap(
         when ``missing_fill_ave`` is True.
     group_by_cols
         Columns to group by (e.g. ``["time_value"]``).
-    crosswalk_version_id
-        Version ID for the crosswalk table.
+    crosswalk_table_name
+        Schema-qualified per-version crosswalk table name. DAGs should resolve
+        this from a pinned ``crosswalk_version_id`` via
+        ``dags.common.pipeline.utils.crosswalk.resolve_crosswalk_table_task``.
     filter_conditions
         SQL WHERE clause fragment applied to the source data.
     from_geo_col
         Column in ``from_table_name`` containing the source geo code.
     to_geo_col
         Column name for the target geo code in the output table.
-    crosswalk_table_name
-        Schema-qualified crosswalk table name.
     data_col_to
         Output column name(s) corresponding to ``data_col``. When ``data_col``
         is a list, ``data_col_to`` must be a list of the same length.
@@ -132,7 +133,6 @@ def run_geomap(
         "from_geo_col": from_geo_col,
         "to_geo_col": to_geo_col,
         "filter_conditions": filter_conditions,
-        "crosswalk_version": crosswalk_version_id,
         "source": source,
     }
 
@@ -149,6 +149,10 @@ class GeomapOperator(BaseOperator):
     See ``run_geomap`` for full parameter documentation.
     """
 
+    # crosswalk_table_name is templated so DAGs can pipe the XCom output of
+    # resolve_crosswalk_table_task into it.
+    template_fields = ("from_table_name", "to_table_name", "crosswalk_table_name", "filter_conditions")
+
     def __init__(
         self,
         conn_id: str,
@@ -161,11 +165,10 @@ class GeomapOperator(BaseOperator):
         to_code: LIT_GEO_TYPES,
         data_col: str | list[str],
         group_by_cols: list[str],
-        crosswalk_version_id: int,
+        crosswalk_table_name: str,
         filter_conditions: str = "TRUE",
         from_geo_col: str = "geo_value",
         to_geo_col: str = "geo_value",
-        crosswalk_table_name: str = "geomap.crosswalk_data",
         data_col_to: str | list[str] = "val",
         **kwargs,
     ):
@@ -180,7 +183,6 @@ class GeomapOperator(BaseOperator):
         self.to_code = to_code
         self.data_col = data_col
         self.group_by_cols = group_by_cols
-        self.crosswalk_version_id = crosswalk_version_id
         self.filter_conditions = filter_conditions
         self.from_geo_col = from_geo_col
         self.to_geo_col = to_geo_col
@@ -201,7 +203,6 @@ class GeomapOperator(BaseOperator):
             to_code=self.to_code,
             data_col=self.data_col,
             group_by_cols=self.group_by_cols,
-            crosswalk_version_id=self.crosswalk_version_id,
             filter_conditions=self.filter_conditions,
             from_geo_col=self.from_geo_col,
             to_geo_col=self.to_geo_col,

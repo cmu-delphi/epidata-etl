@@ -93,9 +93,9 @@ drop_temp_tables()
     tags=[GLOBAL_CONST.TAG_UTILS],
     params={
         "pipeline_id": Param(
-            PIPELINE_IDS[0],
-            type="string",
-            enum=PIPELINE_IDS,
+            None,
+            type=["string", "null"],
+            enum=[None, *PIPELINE_IDS],
             description="Which pipeline's versioned schema + pipeline_runs entries to drop.",
         )
     },
@@ -104,6 +104,8 @@ def drop_versioning_tables():
     @task
     def drop(**context):
         pipeline_id = context["params"]["pipeline_id"]
+        if not pipeline_id:
+            raise ValueError("pipeline_id is required — select a pipeline before running.")
         pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
         schema = f"{pipeline_id}_versioned"
         print(f"Dropping schema {schema} and pipeline_runs entries for {pipeline_id}")

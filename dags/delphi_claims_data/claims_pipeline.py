@@ -6,6 +6,7 @@ from airflow.sdk import dag, task
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_claims_data.utils.constants as CONST
 from dags.common.pipeline.operators.acq_operator import AcquisitionOperator
+from dags.common.pipeline.utils.crosswalk import resolve_crosswalk_table_task
 from dags.common.pipeline.utils.helper_functions import (
     drop_temp_tables_by_pattern,
     get_asset_metadata,
@@ -95,9 +96,10 @@ def claims_data():
     county_group["after"] >> versioning_group["before"]
     hrr_group["after"] >> versioning_group["before"]
     # now that we have them at county/hrr resolution, we need to geomap.
+    crosswalk_table_name = resolve_crosswalk_table_task(version_id=CONST.CROSSWALK_VERSION)
     for geo_level in CONST.OTHER_GEOS:
         geomap_group = process_other_geo.override(group_id=f"process_{geo_level}")(
-            geo_level, config["source_timestamp_key"], config["source"]
+            geo_level, config["source_timestamp_key"], config["source"], crosswalk_table_name
         )
         county_group["normalized"] >> geomap_group["before"]
         long_table >> geomap_group["after"]

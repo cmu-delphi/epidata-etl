@@ -31,7 +31,9 @@ Default profile is local.
 """
 
 import contextlib
+import datetime
 import gzip
+import hashlib
 import os
 import re
 import subprocess
@@ -1475,29 +1477,225 @@ def s3_list_keys(
         print(f"\n{total} key(s).", file=sys.stderr)
 
 
-@app.command()
-def mirror_key(
-    key: str = typer.Argument(..., help="Source S3 key (under the source profile's bucket)."),
-    src: Profile = typer.Option(..., "--from", "--src", help="Source profile."),
-    dst: Profile = typer.Option(Profile.local, "--to", "--dst", help="Destination profile."),
-    dst_key: Optional[str] = typer.Option(None, "--dst-key", help="Destination key (defaults to source key)."),
-):
-    """Copy an S3 object between profile buckets — e.g. forecast_prod -> local minio for repro work."""
-    import tempfile
+# ---------------------------------------------------------------------------
+# S3 sync — a small rsync-like primitive over the profile system. Endpoints are
+# either a local path or "<profile>:<prefix>" (e.g. forecast_prod:geomap/).
+# ---------------------------------------------------------------------------
+def _parse_s3_location(loc: str) -> tuple[Optional[Profile], str]:
+    """Parse a sync endpoint: '<profile>:<prefix>' -> (Profile, prefix); else (None, local_path)."""
+    head, sep, tail = loc.partition(":")
+    if sep:
+        with contextlib.suppress(ValueError):
+            return Profile(head), tail
+    return None, loc
 
-    if src == dst:
-        typer.echo("--from and --to are the same profile; nothing to mirror.", err=True)
+
+def _norm_prefix(prefix: str) -> str:
+    """Normalize an S3 prefix to '' or a trailing-slash 'dir/' form for key joining."""
+    prefix = prefix.lstrip("/")
+    if prefix and not prefix.endswith("/"):
+        prefix += "/"
+    return prefix
+
+
+def _remote_objects(client, bucket: str, prefix: str) -> dict[str, dict]:
+    """Return {key: object_summary} for every object under PREFIX."""
+    out: dict[str, dict] = {}
+    paginator = client.get_paginator("list_objects_v2")
+    for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
+        for obj in page.get("Contents") or []:
+            out[obj["Key"]] = obj
+    return out
+
+
+def _local_md5(path: Path) -> str:
+    h = hashlib.md5()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _differs(local_path: Path, remote_obj: Optional[dict]) -> bool:
+    """True if LOCAL_PATH should be (re)transferred vs REMOTE_OBJ (missing/size/ETag mismatch)."""
+    if remote_obj is None or not local_path.exists():
+        return True
+    if remote_obj["Size"] != local_path.stat().st_size:
+        return True
+    etag = remote_obj["ETag"].strip('"')
+    # Multipart ETags aren't a plain md5 of the object, and the part size that
+    # produced them isn't recoverable — fall back to the size match above (same
+    # heuristic `aws s3 sync` uses when it can't compare content).
+    if "-" in etag:
+        return False
+    return _local_md5(local_path) != etag
+
+
+def _sync_up(src: Path, patterns: list[str], profile: Profile, prefix: str, *, delete: bool, dry_run: bool) -> None:
+    """Sync a local file/dir up to PROFILE's bucket under PREFIX."""
+    if src.is_file():
+        files, base = [src], src.parent
+    elif src.is_dir():
+        files = sorted({f for pat in patterns for f in src.glob(pat) if f.is_file()})
+        base = src
+    else:
+        typer.echo(f"No such file or directory: {src}", err=True)
         raise typer.Exit(1)
 
-    out_key = dst_key or key
-    with _aws_session(src) as (_s, src_client, src_bucket), tempfile.NamedTemporaryFile() as tmp:
-        print(f"Downloading s3://{src_bucket}/{key} ...")
-        src_client.download_file(src_bucket, key, tmp.name)
-        print(f"  {Path(tmp.name).stat().st_size:,} bytes")
+    prefix = _norm_prefix(prefix)
+    with _aws_session(profile) as (_s, client, bucket):
+        remote = _remote_objects(client, bucket, prefix)
+        wanted: set[str] = set()
+        for f in files:
+            key = prefix + f.relative_to(base).as_posix()
+            wanted.add(key)
+            if _differs(f, remote.get(key)):
+                print(f"  upload {key}")
+                if not dry_run:
+                    client.upload_file(str(f), bucket, key)
+            else:
+                print(f"  skip   {key}")
+        if delete:
+            for key in sorted(set(remote) - wanted):
+                print(f"  delete {key}")
+                if not dry_run:
+                    client.delete_object(Bucket=bucket, Key=key)
+
+
+def _sync_down(profile: Profile, prefix: str, dest: Path, *, delete: bool, dry_run: bool) -> None:
+    """Sync PROFILE's bucket PREFIX down to local DEST directory."""
+    prefix = _norm_prefix(prefix)
+    with _aws_session(profile) as (_s, client, bucket):
+        remote = _remote_objects(client, bucket, prefix)
+        wanted: set[Path] = set()
+        for key, obj in sorted(remote.items()):
+            rel = key[len(prefix) :]
+            if not rel:  # the prefix placeholder object itself
+                continue
+            target = dest / rel
+            wanted.add(target)
+            if _differs(target, obj):
+                print(f"  download {key} -> {target}")
+                if not dry_run:
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    client.download_file(bucket, key, str(target))
+            else:
+                print(f"  skip     {key}")
+        if delete and dest.is_dir():
+            for f in dest.rglob("*"):
+                if f.is_file() and f not in wanted:
+                    print(f"  delete   {f}")
+                    if not dry_run:
+                        f.unlink()
+
+
+def _sync_across(src: Profile, src_prefix: str, dst: Profile, dst_prefix: str, *, delete: bool, dry_run: bool) -> None:
+    """Sync one bucket prefix to another (staged through a temp file per object)."""
+    import tempfile
+
+    src_prefix, dst_prefix = _norm_prefix(src_prefix), _norm_prefix(dst_prefix)
+    with _aws_session(src) as (_s, src_client, src_bucket):
+        src_objs = _remote_objects(src_client, src_bucket, src_prefix)
         with _aws_session(dst) as (_s2, dst_client, dst_bucket):
-            print(f"Uploading -> s3://{dst_bucket}/{out_key} ...")
-            dst_client.upload_file(tmp.name, dst_bucket, out_key)
-    print("Done.")
+            dst_objs = _remote_objects(dst_client, dst_bucket, dst_prefix)
+            wanted: set[str] = set()
+            for key, obj in sorted(src_objs.items()):
+                rel = key[len(src_prefix) :]
+                if not rel:
+                    continue
+                dst_key = dst_prefix + rel
+                wanted.add(dst_key)
+                existing = dst_objs.get(dst_key)
+                if existing and existing["Size"] == obj["Size"] and existing["ETag"] == obj["ETag"]:
+                    print(f"  skip   {dst_key}")
+                    continue
+                print(f"  copy   {key} -> {dst_key}")
+                if not dry_run:
+                    with tempfile.NamedTemporaryFile() as tmp:
+                        src_client.download_file(src_bucket, key, tmp.name)
+                        dst_client.upload_file(tmp.name, dst_bucket, dst_key)
+            if delete:
+                for key in sorted(set(dst_objs) - wanted):
+                    print(f"  delete {key}")
+                    if not dry_run:
+                        dst_client.delete_object(Bucket=dst_bucket, Key=key)
+
+
+@app.command()
+def s3_sync(
+    source: str = typer.Argument(..., help="Local path or '<profile>:<prefix>' (e.g. forecast_prod:geomap/)."),
+    dest: str = typer.Argument(..., help="Local path or '<profile>:<prefix>'."),
+    pattern: list[str] = typer.Option(
+        ["*"], "--pattern", help="Glob(s) applied when SOURCE is a local dir; repeat the flag. Supports **."
+    ),
+    delete: bool = typer.Option(False, help="Delete destination entries with no source counterpart (rsync --delete)."),
+    dry_run: bool = typer.Option(True, help="Plan only. Pass --no-dry-run to apply."),
+):
+    """Sync files between a local directory and/or profile buckets.
+
+    Each of SOURCE and DEST is either a local path or '<profile>:<prefix>'.
+    Supersedes the old mirror_key (bucket->bucket) by also handling local<->bucket.
+    Transfers only changed objects (size + md5/ETag); --delete prunes extras.
+    Defaults to a dry run; pass --no-dry-run to apply.
+    """
+    src_profile, src_loc = _parse_s3_location(source)
+    dst_profile, dst_loc = _parse_s3_location(dest)
+
+    print(f"{'[DRY RUN] ' if dry_run else ''}{source} -> {dest}")
+    if src_profile is None and dst_profile is None:
+        typer.echo("At least one of SOURCE/DEST must be a '<profile>:<prefix>' S3 location.", err=True)
+        raise typer.Exit(1)
+    if src_profile is None:
+        _sync_up(Path(src_loc), pattern, dst_profile, dst_loc, delete=delete, dry_run=dry_run)
+    elif dst_profile is None:
+        _sync_down(src_profile, src_loc, Path(dst_loc), delete=delete, dry_run=dry_run)
+    else:
+        _sync_across(src_profile, src_loc, dst_profile, dst_loc, delete=delete, dry_run=dry_run)
+    print("\n(Dry run — nothing changed.)" if dry_run else "\nDone.")
+
+
+CROSSWALK_DIR = Path(__file__).parents[1] / "tests" / "data" / "full" / "geomap"
+CROSSWALK_KEY_PREFIX = "geomap"
+CROSSWALK_PATTERNS = ["*.csv.gz", "*.csv", "*.parquet"]
+CROSSWALK_BACKUP_DIR = Path(__file__).parent / "geomap_backups"
+
+
+@app.command()
+def upload_crosswalks(
+    directory: Path = typer.Option(CROSSWALK_DIR, help="Local directory of crosswalk files."),
+    prefix: str = typer.Option(CROSSWALK_KEY_PREFIX, help="Key prefix under each bucket."),
+    pattern: list[str] = typer.Option(
+        CROSSWALK_PATTERNS, "--pattern", help="Glob pattern(s) to upload; repeat the flag for multiple."
+    ),
+    profile: list[Profile] = typer.Option(
+        None, "--profile", help="Target profile(s); repeat the flag. Default: every non-local profile."
+    ),
+    delete: bool = typer.Option(False, help="Prune bucket files under the prefix with no local counterpart."),
+    backup: bool = typer.Option(True, help="Back up each bucket's prefix under geomap_backups/ before syncing."),
+    dry_run: bool = typer.Option(True, help="Plan only. Pass --no-dry-run to apply."),
+):
+    """Fan crosswalk files out to all the delphi S3 buckets (forecasting + legacy ETL).
+
+    Consolidates the upload-crosswalks-to-buckets shell helper and geo_cli's upload():
+    for each target profile it (optionally) backs up the remote prefix to geomap_backups/,
+    then syncs DIRECTORY up to s3://<bucket>/<prefix>/ via the shared s3_sync core.
+    Targets default to every non-local profile (derived from PROFILE_AWS — no separate
+    list to keep in sync). Defaults to a dry run; pass --no-dry-run to apply.
+    """
+    targets = profile or [p for p in Profile if p != Profile.local]
+    timestamp = datetime.datetime.now().strftime("%Y%m%dT%H%M%S")
+
+    for p in targets:
+        aws_profile, bucket = PROFILE_AWS[p]
+        label = f"[aws:{aws_profile}] " if aws_profile else ""
+        print(f"\n{'[DRY RUN] ' if dry_run else ''}{label}{p.value} -> s3://{bucket}/{_norm_prefix(prefix)}")
+        if backup:
+            backup_dir = CROSSWALK_BACKUP_DIR / f"{p.value}_{timestamp}"
+            print(f"  backup -> {backup_dir}/")
+            _sync_down(p, prefix, backup_dir, delete=False, dry_run=dry_run)
+        _sync_up(directory, pattern, p, prefix, delete=delete, dry_run=dry_run)
+
+    print("\n(Dry run — nothing uploaded.)" if dry_run else "\nUpload complete.")
 
 
 ASTRO_BASE_URL = "https://cmdhym5wh1gmf01nbj7h2af1m.1m.astronomer.run/d7h2af1m"

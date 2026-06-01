@@ -43,7 +43,7 @@ VALID_PREFIXES = [SOCRATA_PREFIX, GITHUB_PREFIX]
 
 # data-aware constants (column names, types, and values)
 DATE_COLUMN_NAME = "week_end"
-GEOS = os.getenv("NSSP_GEOS", "nation,state,hhs,hrr,msa,county,hsa_nci").split(",")
+GEOS = os.getenv("NSSP_GEOS", "nation,state,hhs,census_region,census_division,hrr,msa,county,hsa_nci").split(",")
 EXTRACT_ONLY_GEOS = ["nation", "county", "hsa_nci"]
 
 CROSSWALK_VERSION = 20251017
