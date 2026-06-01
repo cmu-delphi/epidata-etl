@@ -16,6 +16,7 @@ from dags.common.pipeline.utils.crosswalk import resolve_crosswalk_table_task
 from dags.common.pipeline.utils.helper_functions import (
     drop_temp_tables_by_pattern,
     get_asset_metadata,
+    make_create_schema_task,
     print_asset_metadata,
     resolve_config_bundle,
     run_sql,
@@ -70,6 +71,8 @@ def pophive():
         }
 
     config = resolve_pipeline_config()
+
+    create_schemas = make_create_schema_task(CONST.PIPELINE_ID)
 
     create_long_table = run_sql.override(task_id="create_long_table")(
         conn_id=GLOBAL_CONST.PG_CONN_ID,
@@ -146,6 +149,7 @@ def pophive():
 
     (
         config
+        >> create_schemas
         >> create_long_table
         >> pull_pophive_from_s3
         >> normalize_pophive

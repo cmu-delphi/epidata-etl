@@ -10,6 +10,7 @@ from airflow.sdk import dag, task_group
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_population.utils.constants as CONST
 from dags.common.pipeline.operators.census_operator import CensusOperator
+from dags.common.pipeline.utils.helper_functions import make_create_schema_task
 from dags.delphi_population.utils.population_tasks import join_years_upload_postgres
 
 
@@ -101,7 +102,8 @@ def population():
                 year_jobs >> joining_data  # type: ignore
 
             geo_dataset_jobs.append(pull_format())
-    create_source_table >> geo_dataset_jobs  # type: ignore
+    create_schemas = make_create_schema_task(CONST.DAG_ID, versioning_schema=None)
+    create_schemas >> create_source_table >> geo_dataset_jobs  # type: ignore
 
 
 population()

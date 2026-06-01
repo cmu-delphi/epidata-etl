@@ -10,6 +10,7 @@ from dags.common.pipeline.utils.crosswalk import resolve_crosswalk_table_task
 from dags.common.pipeline.utils.helper_functions import (
     drop_temp_tables_by_pattern,
     get_asset_metadata,
+    make_create_schema_task,
     print_asset_metadata,
     resolve_config_bundle,
 )
@@ -55,6 +56,7 @@ def claims_data():
         }
 
     config = resolve_pipeline_config()
+    create_schemas = make_create_schema_task(CONST.PIPELINE_ID)
     load_raw_data = load_ftp_data_into_postgres(
         config["source_timestamp_key"], config["filenames"], config["overwrite_flag"]
     )
@@ -68,7 +70,8 @@ def claims_data():
         source_timestamp_key=config["source_timestamp_key"], overwrite=config["overwrite_flag"]
     )
 
-    config >> [load_raw_data, long_table]
+    config >> create_schemas >> [load_raw_data, long_table]
+
     # always make sure we load the data (if it's not already there) before creating the normalized tables
     load_raw_data >> [county_group["before"], hrr_group["before"]]
     long_table >> [county_group["after"], hrr_group["after"]]

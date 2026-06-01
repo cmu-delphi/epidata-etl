@@ -238,8 +238,6 @@ class PostgresHookDelphi(PostgresHook):
             sql_to_execute = copy_sql
         elif mode in ["create", "drop-create"]:
             # Drop table if needed, then copy the data into it.
-            schema = postgres_table_name.split(".")[0]
-            create_schema_sql = f"CREATE SCHEMA IF NOT EXISTS {schema};"
             if mode == "drop-create":
                 drop_sql = f"DROP TABLE IF EXISTS {postgres_table_name};"
             else:
@@ -256,7 +254,7 @@ class PostgresHookDelphi(PostgresHook):
             else:
                 alter_table_sql = ""
             # Put it all together.
-            sql_to_execute = f"{create_schema_sql}\n{drop_sql}\n{create_table_sql}\n{alter_table_sql}\n{copy_sql}\n"
+            sql_to_execute = f"{drop_sql}\n{create_table_sql}\n{alter_table_sql}\n{copy_sql}\n"
         else:
             raise NotImplementedError(f"Postgres upload mode {mode} is not implemented")
 

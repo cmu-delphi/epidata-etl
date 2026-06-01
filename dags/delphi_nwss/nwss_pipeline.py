@@ -15,6 +15,7 @@ from dags.common.pipeline.operators.s3_postgres_operator import S3ToPostgresOper
 from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
 from dags.common.pipeline.utils.helper_functions import (
     get_asset_metadata,
+    make_create_schema_task,
     print_asset_metadata,
     resolve_config_bundle,
     run_sql,
@@ -81,6 +82,8 @@ def nwss():
         }
 
     config = resolve_pipeline_config()
+
+    create_schemas = make_create_schema_task(CONST.PIPELINE_ID)
 
     pull_nwss_from_s3 = S3ToPostgresOperator(
         task_id=f"pull_{CONST.PIPELINE_ID}_from_s3",
@@ -297,7 +300,7 @@ def nwss():
         config["aux_data_table_name"],
     )
 
-    config >> pull_nwss_from_s3 >> normalize_table >> [data_validation, process_tasks]
+    config >> create_schemas >> pull_nwss_from_s3 >> normalize_table >> [data_validation, process_tasks]
     data_validation >> dont_mark_dag_as_failure
     process_tasks >> [signal_versioning_tasks["after"], aux_data_versioning_tasks["after"]]
     signal_versioning_tasks["after"] >> cleanup

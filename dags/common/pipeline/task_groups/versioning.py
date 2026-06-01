@@ -95,9 +95,9 @@ def make_versioning_tasks(
         before versioning begins, then dequeues on completion.
         """
         pg_hook = PostgresHookDelphi(postgres_conn_id=PG_CONN_ID)
+        # pipeline_run_schema is created upstream by the create_schemas task.
         pg_hook.run(
-            f"""CREATE SCHEMA IF NOT EXISTS {pipeline_run_schema};
-            CREATE TABLE IF NOT EXISTS {pipeline_run_schema}.run_queue (
+            f"""CREATE TABLE IF NOT EXISTS {pipeline_run_schema}.run_queue (
               dag_id TEXT NOT NULL,
               source TEXT NOT NULL,
               queue_key TEXT NOT NULL,

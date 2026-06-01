@@ -15,6 +15,7 @@ from dags.common.pipeline.utils.crosswalk import resolve_crosswalk_table_task
 from dags.common.pipeline.utils.helper_functions import (
     drop_temp_tables_by_pattern,
     get_asset_metadata,
+    make_create_schema_task,
     print_asset_metadata,
     resolve_config_bundle,
     run_sql,
@@ -89,6 +90,8 @@ def nhsn():
 
     config = resolve_pipeline_config()
 
+    create_schemas = make_create_schema_task(CONST.PIPELINE_ID)
+
     create_long_table = run_sql.override(task_id="create_long_table")(
         sql=Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/common/create_and_overwrite_tables.sql"),
         params={
@@ -151,6 +154,7 @@ def nhsn():
 
     (
         config
+        >> create_schemas
         >> create_long_table
         >> pull_nhsn_from_s3
         >> signal_columns

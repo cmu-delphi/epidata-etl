@@ -202,6 +202,25 @@ def resolve_ma_params(
     return ma_params
 
 
+def make_create_schema_task(
+    pipeline_id: str,
+    versioning_schema: str | None = "versioning",
+    postgres_conn_id: str = GLOBAL_CONST.PG_CONN_ID,
+):
+    """Return a task that ensures the pipeline's schemas exist before any DB work.
+
+    This is a factory (not itself a @task): it returns a configured run_sql task.
+    create_schemas.sql checks whether the schemas already exist first and only takes
+    pg_advisory_xact_lock when one is missing, so the common (already-created) case
+    skips the global lock entirely while concurrent DDL races are still avoided.
+    """
+    return run_sql.override(task_id="create_schemas")(
+        sql=Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/common/create_schemas.sql"),
+        params={"pipeline_id": pipeline_id, "versioning_schema": versioning_schema},
+        postgres_conn_id=postgres_conn_id,
+    )
+
+
 @task(trigger_rule="none_failed_min_one_success")
 def drop_temp_tables_by_pattern(pipeline_id: str, pg_conn_id: str, cleanup: bool, pattern: str):
     """Drop temp tables in `pipeline_id` schema whose names contain `pattern`."""

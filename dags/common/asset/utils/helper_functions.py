@@ -317,8 +317,11 @@ def enqueue_and_wait_for_capacity(
 
     pg_hook = PostgresHookDelphi(postgres_conn_id=pg_conn_id)
 
+    # Uses the same advisory lock as create_schemas.sql
+    # (hashtext('delphi_create_schemas')) to prevent races.
     pg_hook.run(
-        f"""CREATE SCHEMA IF NOT EXISTS {pipeline_run_schema};
+        f"""SELECT pg_advisory_xact_lock(hashtext('delphi_create_schemas'));
+        CREATE SCHEMA IF NOT EXISTS {pipeline_run_schema};
         CREATE TABLE IF NOT EXISTS {pipeline_run_schema}.run_queue (
           dag_id TEXT NOT NULL,
           source TEXT NOT NULL,

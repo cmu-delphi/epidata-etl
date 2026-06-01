@@ -1,6 +1,7 @@
 from unittest import mock
 import tempfile
 
+from airflow.exceptions import AirflowSkipException
 from dags.common.pipeline.operators.acq_operator import AcquisitionOperator
 import dags.common.pipeline.operators.acq_operator as acq_op_module
 import psycopg2
@@ -13,6 +14,8 @@ def test_AcquisitionOperator():
         with tempfile.TemporaryDirectory() as tmpdirname:
             op = AcquisitionOperator(postgres_conn_id="postgres_default", ssh_conn_id="def", cronicle_conn_id="ghi", csv_dir=tmpdirname)
         op.execute(context=mock.MagicMock())
+    except AirflowSkipException as e:
+        pytest.skip(f"Acquisition task skipped (SKIP_ACQUISITION_TASK set): {e}")
     except psycopg2.DatabaseError as e:
         pytest.skip(f"Probbly couldn't connect to a database???  {e}")
 
