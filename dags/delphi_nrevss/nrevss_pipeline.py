@@ -1,5 +1,6 @@
 """NREVSS socrata indicator pipeline."""
 
+import re
 from datetime import datetime
 from pathlib import Path
 
@@ -53,6 +54,9 @@ def nrevss():
             raise AirflowFailException(
                 "Expected 'filename' in asset metadata but it wasn't present. Check upstream asset events."
             )
+        # Use the per-file timestamp (not source_date) as the table-name prefix
+        # so multiple files sharing a source_date don't collide on table names.
+        file_ts = re.search(r"(\d{8}T\d{6})", filename).group(1).lower()
 
         overwrite_flag = asset_metadata.get("overwrite_flag", False) or CONST.RUNTIME_ENVIRONMENT in [
             "local",
@@ -64,13 +68,14 @@ def nrevss():
         )
         return {
             **{k: v for k, v in asset_metadata.items() if k not in versioning_config},
+            "file_ts": file_ts,
             "overwrite_flag": overwrite_flag,
             "overwrite_mode": "drop-create" if overwrite_flag else "create",
-            "pull_table_name": f"{CONST.PIPELINE_ID}_{source_date}",
-            "norm_table_name": f"{CONST.PIPELINE_ID}_norm_{source_date}",
-            "long_table_name": f"{CONST.PIPELINE_ID}_long_{source_date}",
-            "wma_table_name": f"{CONST.PIPELINE_ID}_3wav_{source_date}",
-            "processed_table_name": f"{CONST.PIPELINE_ID}_processed_{source_date}",
+            "pull_table_name": f"{CONST.PIPELINE_ID}_{file_ts}",
+            "norm_table_name": f"{CONST.PIPELINE_ID}_norm_{file_ts}",
+            "long_table_name": f"{CONST.PIPELINE_ID}_long_{file_ts}",
+            "wma_table_name": f"{CONST.PIPELINE_ID}_3wav_{file_ts}",
+            "processed_table_name": f"{CONST.PIPELINE_ID}_processed_{file_ts}",
             "versioning_config": versioning_config,
         }
 
@@ -180,7 +185,7 @@ def nrevss():
     )
 
     cleanup = drop_temp_tables_by_pattern(
-        CONST.PIPELINE_ID, GLOBAL_CONST.PG_CONN_ID, config["cleanup_temp_tables"], config["source_date"]
+        CONST.PIPELINE_ID, GLOBAL_CONST.PG_CONN_ID, config["cleanup_temp_tables"], config["file_ts"]
     )
 
     pull_nrevss_from_s3 >> normalize_table >> calculate_3wma

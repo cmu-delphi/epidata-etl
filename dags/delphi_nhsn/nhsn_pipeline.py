@@ -1,5 +1,6 @@
 "DAG to process NHSN files from any source into the postgres tables."
 
+import re
 from datetime import datetime
 from pathlib import Path
 
@@ -10,6 +11,7 @@ import dags.delphi_nhsn.utils.constants as CONST
 from dags.common.pipeline.operators.acq_operator import AcquisitionOperator
 from dags.common.pipeline.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
+from dags.common.pipeline.utils.crosswalk import resolve_crosswalk_table_task
 from dags.common.pipeline.utils.helper_functions import (
     drop_temp_tables_by_pattern,
     get_asset_metadata,
@@ -66,16 +68,18 @@ def nhsn():
             raise ValueError(
                 "Expected 'source_date' field in asset metadata, but it wasn't present. Check upstream asset events."
             )
+        file_ts = re.search(r"(\d{8}T\d{6})", asset_metadata["filename"]).group(1).lower()
 
         versioning_config = resolve_config_bundle(
             GLOBAL_CONST.VERSIONING_CONFIG, triggering_asset_events, CONST.ASSET, context
         )
         return {
             **{k: v for k, v in asset_metadata.items() if k not in versioning_config},
+            "file_ts": file_ts,
             "table_prefix": table_prefix,
-            "load_table_name": f"{table_prefix}_{source_date}",
-            "normalized_table_name": f"{table_prefix}_normalized_{source_date}",
-            "long_table_name": f"{table_prefix}_{CONST.LONG_TABLE_NAME}_{source_date}",
+            "load_table_name": f"{table_prefix}_{file_ts}",
+            "normalized_table_name": f"{table_prefix}_normalized_{file_ts}",
+            "long_table_name": f"{table_prefix}_{CONST.LONG_TABLE_NAME}_{file_ts}",
             "version_table_name": table_prefix,
             "acq_source_name": acq_source,
             "overwrite_flag": overwrite_flag,
@@ -109,14 +113,14 @@ def nhsn():
         trigger_rule="none_failed_min_one_success",
     )
 
-    signal_columns = normalize_nhsn_table(
-        config["source_date"], config["table_prefix"], config["normalized_table_name"]
-    )
+    signal_columns = normalize_nhsn_table(config["file_ts"], config["table_prefix"], config["normalized_table_name"])
+    crosswalk_table_name = resolve_crosswalk_table_task(version_id=CONST.CROSSWALK_VERSION)
     geomapping_group = nhsn_geomapping(
         load_table_prefix=config["table_prefix"],
-        source_date_str=config["source_date"],
+        file_ts=config["file_ts"],
         signals=signal_columns,
         geos=CONST.GEOS,
+        crosswalk_table_name=crosswalk_table_name,
     )
 
     acquisition_task = AcquisitionOperator(
@@ -142,7 +146,7 @@ def nhsn():
     )
 
     cleanup = drop_temp_tables_by_pattern(
-        CONST.PIPELINE_ID, GLOBAL_CONST.PG_CONN_ID, config["drop_temp_tables"], config["source_date"]
+        CONST.PIPELINE_ID, GLOBAL_CONST.PG_CONN_ID, config["drop_temp_tables"], config["file_ts"]
     )
 
     (

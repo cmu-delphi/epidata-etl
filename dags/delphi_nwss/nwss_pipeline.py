@@ -1,5 +1,6 @@
 """NWSS wastewater pipeline."""
 
+import re
 from datetime import datetime
 from itertools import product
 from pathlib import Path
@@ -65,13 +66,15 @@ def nwss():
         versioning_config = resolve_config_bundle(
             GLOBAL_CONST.VERSIONING_CONFIG, triggering_asset_events, CONST.ASSET, context
         )
+        file_ts = re.search(r"(\d{8}T\d{6})", asset_metadata["filename"]).group(1).lower()
         return {
             **{k: v for k, v in asset_metadata.items() if k not in versioning_config},
+            "file_ts": file_ts,
             "source_type": source_type,
-            "pull_table_name": f"{source_type}_{source_date}",
-            "norm_table_name": f"{source_type}_norm_{source_date}",
-            "long_table_name": f"{source_type}_long_{source_date}",
-            "aux_data_table_name": f"{source_type}_details_{source_date}",
+            "pull_table_name": f"{source_type}_{file_ts}",
+            "norm_table_name": f"{source_type}_norm_{file_ts}",
+            "long_table_name": f"{source_type}_long_{file_ts}",
+            "aux_data_table_name": f"{source_type}_details_{file_ts}",
             "overwrite_flag": overwrite_flag,
             "overwrite_mode": "drop-create" if overwrite_flag else "create",
             "versioning_config": versioning_config,

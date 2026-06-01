@@ -29,7 +29,7 @@ def _get_table_columns(table_name: str, table_schema: str) -> list[str]:
 def _extract_present_geo(
     pg_hook: PostgresHookDelphi,
     context: dict,
-    source_date_str: str,
+    file_ts: str,
     load_table_prefix: str,
     geo_res: str,
     signal: str,
@@ -45,13 +45,13 @@ def _extract_present_geo(
         filter_conditions = "data_table.hsa_nci_id IS NOT NULL AND data_table.hsa_nci_id != 'All'"
         geo_value_col = "data_table.hsa_nci_id"
 
-    table_name = f"{signal}__{geo_res}__{source_date_str}"
+    table_name = f"{signal}__{geo_res}__{file_ts}"
     pg_hook.run_template(
         sql=f"""
             DROP TABLE IF EXISTS {CONST.PIPELINE_ID}.{table_name};
             CREATE TABLE {CONST.PIPELINE_ID}.{table_name} AS
             SELECT time_value, {geo_value_col} as geo_value, MIN({signal}) as val
-            FROM {CONST.PIPELINE_ID}.{load_table_prefix}_normalized_{source_date_str} data_table
+            FROM {CONST.PIPELINE_ID}.{load_table_prefix}_normalized_{file_ts} data_table
             WHERE {filter_conditions}
             GROUP BY time_value, geo_value
             ORDER BY geo_value, time_value DESC;
@@ -69,7 +69,7 @@ def _merge_geo_into_long_table(
     geo_res: str,
     fill_type: str,
     load_table_prefix: str,
-    source_date_str: str,
+    file_ts: str,
     value_col: str,
 ) -> None:
     """Merge a geomapped table into the long table."""
@@ -86,10 +86,10 @@ def _merge_geo_into_long_table(
         insert_fill_type = fill_type
         short_fill = f"_f{fill_type[0]}"
 
-    from_table_name = f"{signal}{short_fill}__{geo_res}__{source_date_str}"
+    from_table_name = f"{signal}{short_fill}__{geo_res}__{file_ts}"
     pg_hook.run_template(
         sql=f"""
-            INSERT INTO {CONST.PIPELINE_ID}.{load_table_prefix}_{CONST.LONG_TABLE_NAME}_{source_date_str} (
+            INSERT INTO {CONST.PIPELINE_ID}.{load_table_prefix}_{CONST.LONG_TABLE_NAME}_{file_ts} (
                 signal, geo_type, geo_value, fill_method, time_value, {value_col}
             )
             SELECT '{signal}' as signal, '{geo_res}' as geo_type, geo_value, '{insert_fill_type}' as fill_method, time_value, val
@@ -101,10 +101,10 @@ def _merge_geo_into_long_table(
 
 
 @task
-def normalize_nssp_table(source_date_str, load_table_prefix, table_name_normalized, **context):
+def normalize_nssp_table(file_ts, load_table_prefix, table_name_normalized, **context):
     """Create a normalized table from the raw one. Note that this WILL always destroy the later table."""
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-    from_table_name = f"{load_table_prefix}_{source_date_str}"
+    from_table_name = f"{load_table_prefix}_{file_ts}"
     # We need to know which columns are actually present in this raw table.
     present_columns = _get_table_columns(from_table_name, CONST.PIPELINE_ID)
     rename_mapping = deepcopy(CONST.SIGNALS_MAP)
@@ -145,7 +145,7 @@ def normalize_nssp_table(source_date_str, load_table_prefix, table_name_normaliz
 
 @task(pool="postgres_pool")
 def nssp_geomapping(
-    source_date_str: str,
+    file_ts: str,
     load_table_prefix: str,
     crosswalk_table_name: str,
     value_col: str,
@@ -158,7 +158,7 @@ def nssp_geomapping(
 
     # Get the columns present, which could be fewer than we expect, but
     # gracefully handle fewer.
-    from_table_name = f"{load_table_prefix}_{source_date_str}"
+    from_table_name = f"{load_table_prefix}_{file_ts}"
     present_columns = _get_table_columns(from_table_name, CONST.PIPELINE_ID)
     signal_columns = [CONST.SIGNALS_MAP[old_col] for old_col in present_columns if old_col in CONST.SIGNALS_MAP.keys()]
     logger.debug(f"Present signal columns for geomapping: {signal_columns}")
@@ -166,9 +166,9 @@ def nssp_geomapping(
     # Phase 1: Extract present geos (nation, county, hsa_nci)
     for signal in signal_columns:
         for geo_res in CONST.EXTRACT_ONLY_GEOS:
-            _extract_present_geo(pg_hook, context, source_date_str, load_table_prefix, geo_res, signal)
+            _extract_present_geo(pg_hook, context, file_ts, load_table_prefix, geo_res, signal)
             _merge_geo_into_long_table(
-                pg_hook, context, signal, geo_res, "", load_table_prefix, source_date_str, value_col
+                pg_hook, context, signal, geo_res, "", load_table_prefix, file_ts, value_col
             )
             logger.debug(
                 f"Completed extracting already present geos for signal: {signal}, geo_res: {geo_res}, fill_type: ''"
@@ -177,7 +177,7 @@ def nssp_geomapping(
     # Phase 2: Geomap non-present geos (state, hhs, hrr, msa)
     mapped_geos = list(set(CONST.GEOS) - set(CONST.EXTRACT_ONLY_GEOS))
     fill_types = ["zero", "ave"]
-    normalized_table_name = f"{load_table_prefix}_normalized_{source_date_str}"
+    normalized_table_name = f"{load_table_prefix}_normalized_{file_ts}"
 
     for signal in signal_columns:
         for geo_res in mapped_geos:
@@ -192,7 +192,7 @@ def nssp_geomapping(
                     filter_conditions = "data_table.county != 'All' AND data_table.geography != 'United States'"
                     from_geo_col = "fips"
 
-                to_table_name = f"{signal}_f{fill_type[0]}__{geo_res}__{source_date_str}"
+                to_table_name = f"{signal}_f{fill_type[0]}__{geo_res}__{file_ts}"
 
                 run_geomap(
                     pg_hook=pg_hook,
@@ -212,16 +212,16 @@ def nssp_geomapping(
                 )
 
                 _merge_geo_into_long_table(
-                    pg_hook, context, signal, geo_res, fill_type, load_table_prefix, source_date_str, value_col
+                    pg_hook, context, signal, geo_res, fill_type, load_table_prefix, file_ts, value_col
                 )
                 logger.debug(f"Completed geomapping for signal: {signal}, geo_res: {geo_res}, fill_type: {fill_type}")
 
 
 @task
-def make_acq_table(load_table_prefix, source_date_str, value_col, **context):
+def make_acq_table(load_table_prefix, file_ts, value_col, **context):
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-    from_table = f"{CONST.PIPELINE_ID}.{load_table_prefix}_{CONST.LONG_TABLE_NAME}_{source_date_str}"
-    acquisition_table = f"{CONST.PIPELINE_ID}.{load_table_prefix}_acq_table_{source_date_str}"
+    from_table = f"{CONST.PIPELINE_ID}.{load_table_prefix}_{CONST.LONG_TABLE_NAME}_{file_ts}"
+    acquisition_table = f"{CONST.PIPELINE_ID}.{load_table_prefix}_acq_table_{file_ts}"
     pg_hook.run_template(
         sql=f"""
             DROP TABLE IF EXISTS {acquisition_table};

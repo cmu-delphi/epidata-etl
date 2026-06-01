@@ -1,5 +1,6 @@
 """Pophive (Github) indicator pipeline."""
 
+import re
 from datetime import datetime
 from pathlib import Path
 
@@ -47,20 +48,22 @@ def pophive():
             "local",
             "development",
         ]
-        source_date = asset_metadata.get("source_date", None)
-        if source_date is None:
+        file_ts = re.search(r"(\d{8}T\d{6})", asset_metadata["filename"])
+        if file_ts is None:
             raise ValueError(
-                "Expected 'source_date' field in asset metadata, but it wasn't present. Check upstream asset events."
+                "Expected filename to contain a timestamp in the format YYYYMMDDTHHMMSS, but it wasn't present or didn't match the expected format. Check upstream asset events and filename formatting."
             )
+        file_ts = file_ts.group(1).lower()
 
         versioning_config = resolve_config_bundle(
             GLOBAL_CONST.VERSIONING_CONFIG, triggering_asset_events, CONST.ASSET, context
         )
         return {
             **{k: v for k, v in asset_metadata.items() if k not in versioning_config},
-            "load_table_name": f"{CONST.SOURCE_TABLE_PREFIX}_{source_date}",
-            "normalized_table_name": f"pull_data_normalized_{source_date}",
-            "long_table_name": f"{CONST.LONG_TABLE_PREFIX}_{source_date}",
+            "file_ts": file_ts,
+            "load_table_name": f"{CONST.SOURCE_TABLE_PREFIX}_{file_ts}",
+            "normalized_table_name": f"pull_data_normalized_{file_ts}",
+            "long_table_name": f"{CONST.LONG_TABLE_PREFIX}_{file_ts}",
             "overwrite_flag": overwrite_flag,
             "overwrite_mode": "drop-create" if overwrite_flag else "create",
             "versioning_config": versioning_config,
@@ -118,8 +121,8 @@ def pophive():
     crosswalk_table_name = resolve_crosswalk_table_task(version_id=CONST.CROSSWALK_VERSION)
     geomapping_tasks = pophive_geomapping_tasks(
         GLOBAL_CONST.PG_CONN_ID,
-        f"{config['normalized_table_name']}",
-        f"{config['source_date']}",
+        config["normalized_table_name"],
+        config["file_ts"],
         crosswalk_table_name,
     )
 
@@ -138,7 +141,7 @@ def pophive():
     )
 
     cleanup = drop_temp_tables_by_pattern(
-        CONST.PIPELINE_ID, GLOBAL_CONST.PG_CONN_ID, config["drop_temp_tables"], config["source_date"]
+        CONST.PIPELINE_ID, GLOBAL_CONST.PG_CONN_ID, config["drop_temp_tables"], config["file_ts"]
     )
 
     (
@@ -156,7 +159,7 @@ def pophive():
 def pophive_geomapping_tasks(
     db_conn_id: str,
     table_name_normalized: str,
-    source_date_str: str,
+    file_ts: str,
     crosswalk_table_name: str,
     **context,
 ):
@@ -165,7 +168,7 @@ def pophive_geomapping_tasks(
 
     def _merge_to_long_table(signal, geo_type, fill_method, from_table):
         pg_hook.run(f"""
-            INSERT INTO {CONST.PIPELINE_ID}.{CONST.LONG_TABLE_PREFIX}_{source_date_str} (
+            INSERT INTO {CONST.PIPELINE_ID}.{CONST.LONG_TABLE_PREFIX}_{file_ts} (
                 signal, geo_type, geo_value, age_group, fill_method, time_value, value
             )
             SELECT '{signal}' as signal, '{geo_type}' as geo_type, geo_value, age_group,
@@ -177,7 +180,7 @@ def pophive_geomapping_tasks(
 
     # Nation is a simple select.
     for signal in CONST.SIGNAL_COLUMNS:
-        table_name = f"{signal}__nation__{source_date_str}"
+        table_name = f"{signal}__nation__{file_ts}"
         pg_hook.run(f"""
             DROP TABLE IF EXISTS {CONST.PIPELINE_ID}.{table_name};
             CREATE TABLE {CONST.PIPELINE_ID}.{table_name} AS
@@ -189,7 +192,7 @@ def pophive_geomapping_tasks(
 
     # Save suspicious null-age-group rows before further geomapping. Only happens for
     # the first 9 or drop of data where null age_group seems to reflect censored values.
-    sus_table_name = f"null_age_group_table_{source_date_str}"
+    sus_table_name = f"null_age_group_table_{file_ts}"
     sus_condition = "age_group IS NULL"
     pg_hook.run(f"""
         DROP TABLE IF EXISTS {CONST.PIPELINE_ID}.{sus_table_name};
@@ -205,7 +208,7 @@ def pophive_geomapping_tasks(
     # State and HHS require geomapping.
     for signal, sql_type in CONST.SIGNAL_COLUMNS.items():
         rate_like = sql_type == "float"
-        table_name = f"{signal}__state__{source_date_str}"
+        table_name = f"{signal}__state__{file_ts}"
         run_geomap(
             pg_hook=pg_hook,
             context=context,
@@ -227,7 +230,7 @@ def pophive_geomapping_tasks(
     for signal, sql_type in CONST.SIGNAL_COLUMNS.items():
         rate_like = sql_type == "float"
         for fill_type in ["zero", "ave"]:
-            to_table_name = f"{signal}_f{fill_type[0]}__hhs__{source_date_str}"
+            to_table_name = f"{signal}_f{fill_type[0]}__hhs__{file_ts}"
             run_geomap(
                 pg_hook=pg_hook,
                 context=context,
