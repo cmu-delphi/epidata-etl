@@ -25,6 +25,8 @@ import click
 import dags.common.core.constants as GLOBAL_CONST
 import requests
 from git import Repo
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 # to understand this script, it is probably useful to reference the Airflow REST API documentation at https://airflow.apache.org/docs/apache-airflow/stable/stable-rest-api-ref.html#operation/bulk_variables
 
@@ -35,16 +37,46 @@ DEPLOYMENT_URL = os.getenv("EPIDATA_ETL_DEVELOPMENT_DEPLOYMENT_URL", "localhost"
 MAX_WAIT_START_TIME_MIN = 3
 MAX_RUN_TIME_MIN = 10
 PING_INTERVAL_SEC = 10
+# How long to wait for the dag-processor to re-parse a DAG after a forced
+# reparse before giving up and failing the trigger.
+DAG_PARSE_TIMEOUT_SEC = 120
+DAG_PARSE_POLL_INTERVAL_SEC = 5
 PORT = os.getenv("AIRFLOW__API__PORT", "8080")
 if PORT is not None and PORT != "":
     PORT = ":" + PORT
 SCRIPT_START_TIME = datetime.now(tz=timezone(timedelta(0))).strftime(GLOBAL_CONST.VERBOSE_TIMESTAMP_DATETIME_FORMAT)
 ASTRO_API_TOKEN = os.getenv("EPIDATA_ETL_DATA_OPS_WORKSPACE_AUTHOR_TOKEN", None)
 PROJECT_PATH = Path(__file__).parent.parent
+
+
+def _build_retrying_session() -> requests.Session:
+    """A Session that retries transient failures against the Airflow/Astro API.
+
+    Firing DAG-run triggers is CI's whole job now (deploy -> fire -> exit), so a
+    network blip or a 5xx must not fail a deploy's triggers on the first attempt.
+    POST is added to allowed_methods (urllib3 omits it by default) because the
+    trigger is a POST; a retry reuses the same request body, so logical_date
+    stays fixed and a retry after a lost response can only 409, never
+    double-trigger. Connection errors retry automatically.
+    """
+    retry = Retry(
+        total=5,
+        backoff_factor=2,
+        status_forcelist=(429, 500, 502, 503, 504),
+        allowed_methods=frozenset({"GET", "POST", "PUT"}),
+    )
+    adapter = HTTPAdapter(max_retries=retry)
+    session = requests.Session()
+    session.mount("http://", adapter)
+    session.mount("https://", adapter)
+    return session
+
+
+SESSION = _build_retrying_session()
 # switch the context based on the deployment url
 if ASTRO_API_TOKEN is None:
     # if this is local, we need to make our own token
-    auth_response = requests.post(
+    auth_response = SESSION.post(
         f"http://{DEPLOYMENT_URL}{PORT}/auth/token",
         headers={"Content-Type": "application/x-www-form-urlencoded"},
         # these are the default for local deployments
@@ -52,11 +84,8 @@ if ASTRO_API_TOKEN is None:
     )
     ASTRO_API_TOKEN = auth_response.json().get("access_token")
     http = "http"
-    # no need to wait for files to upload if we're on localhost
-    FILE_UPLOAD_DELAY_SEC = 0
 else:
     http = "https"
-    FILE_UPLOAD_DELAY_SEC = 120
 DEFAULT_HEADERS = {"Accept": "application/json", "Authorization": f"Bearer {ASTRO_API_TOKEN}"}
 
 
@@ -76,6 +105,15 @@ def to_datetime(timestamp: str) -> datetime:
 def from_datetime(timestamp: datetime) -> str:
     """Convert a datetime object to a formatted timestamp string."""
     return timestamp.strftime(GLOBAL_CONST.VERBOSE_TIMESTAMP_DATETIME_FORMAT)
+
+
+def _parse_api_datetime(timestamp: str) -> datetime:
+    """Parse an Airflow REST API ISO-8601 timestamp into an aware datetime.
+
+    The API returns values like ``2024-01-01T12:00:00.123456Z``; fromisoformat
+    accepts the offset form, so we normalize a trailing ``Z`` to ``+00:00``.
+    """
+    return datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
 
 
 def str_to_date(timestamp: str) -> str:
@@ -101,31 +139,6 @@ def get_updated_directories() -> set:
     return updated_directories
 
 
-def get_updated_dag_list(verbose):
-    time.sleep(FILE_UPLOAD_DELAY_SEC)
-    dags_initial_response = requests.get(
-        f"{http}://{DEPLOYMENT_URL}{PORT}/api/v2/dags",
-        headers=DEFAULT_HEADERS,
-    )
-    dags_initial_response.raise_for_status()
-    dag_initial_list = dags_initial_response.json()["dags"]
-    # go through the dags and make sure they're parsed
-    for dag in dag_initial_list:
-        # frequently get a 409 if we try to reparse dags too quickly
-        time.sleep(1)
-        if verbose:
-            click.echo(f"reparsing {dag['dag_id']}")
-        reparse_dag(dag["dag_id"])
-
-    # now that we know they're up to date, go through and see which have actually changed
-    dags_response = requests.get(
-        f"{http}://{DEPLOYMENT_URL}{PORT}/api/v2/dags",
-        headers=DEFAULT_HEADERS,
-    )
-    dags_response.raise_for_status()
-    return dags_response.json()["dags"]
-
-
 def generate_dag_mapping():
     """
     Fetches all assets from the Airflow API and generates a mapping of
@@ -148,7 +161,7 @@ def generate_dag_mapping():
         or not yet implemented. Refer to :func:`get_current_pipeline_dags`
     """
     dag_mapping = defaultdict(list)
-    response = requests.get(
+    response = SESSION.get(
         f"{http}://{DEPLOYMENT_URL}{PORT}/api/v2/assets",
         headers=DEFAULT_HEADERS,
     )
@@ -174,7 +187,7 @@ def get_current_pipeline_dags():
     Fetches all active pipeline DAGs from the Airflow API, filtered by the
     asset consumer tag and excluding any DAGs tagged as under construction.
     """
-    response = requests.get(
+    response = SESSION.get(
         f"{http}://{DEPLOYMENT_URL}{PORT}/api/v2/dags?tags={GLOBAL_CONST.TAG_ASSET_CONSUMER}",
         headers=DEFAULT_HEADERS,
     )
@@ -312,10 +325,14 @@ def _start_single_run(dag_id: str, conf):
     asset-based backfills. This is used for DAGs that generate assets and
     need special backfill handling.
     """
+    # Block until the dag-processor has re-parsed the freshly deployed code, so
+    # we never trigger a run against a stale DAG version.
+    wait_for_dag_parsed(dag_id)
+
     repo = Repo(PROJECT_PATH)
     commit_link = f"https://github.com/cmu-delphi/epidata-etl/commit/{repo.head.commit.hexsha}"
     dag_type = "asset" if conf["force_download_new"] else "pipeline"
-    response = requests.post(
+    response = SESSION.post(
         f"{http}://{DEPLOYMENT_URL}{PORT}/api/v2/dags/{dag_id}/dagRuns",
         headers=DEFAULT_HEADERS,
         json={
@@ -324,6 +341,14 @@ def _start_single_run(dag_id: str, conf):
             "note": f"{dag_type} run by CD/CI: {commit_link}",
         },
     )
+    # A 409 means a run already exists for this logical_date. Since SESSION
+    # retries reuse the same body (same logical_date), this is what a retry sees
+    # after the first attempt actually reached the server but its response was
+    # lost — the trigger already happened, so treat it as success rather than
+    # double-triggering or failing the deploy.
+    if response.status_code == 409:
+        click.echo(f"{dag_id} already triggered for this logical_date (idempotent retry); skipping")
+        return None
     response.raise_for_status()
     msg = f"triggering {dag_id} dag with force download set to {conf['force_download_new']}"
     click.echo(msg)
@@ -476,7 +501,7 @@ def get_relevant_run(
     dict | None
         The DAG run information if found, None if no matching run exists
     """
-    all_runs = requests.get(
+    all_runs = SESSION.get(
         f"{http}://{DEPLOYMENT_URL}{PORT}/api/v2/dags/{dag_id}/dagRuns",
         headers=DEFAULT_HEADERS,
         params={"order_by": ["-run_after"], "limit": 3},
@@ -495,31 +520,74 @@ def get_relevant_run(
     return None
 
 
-def reparse_dag(dag_id: str) -> None:
-    """Force Airflow to reparse a DAG file to ensure latest code is used.
-
-    Triggers a reparse operation for the specified DAG to ensure that any recent
-    code changes are reflected in the Airflow environment. This is needed in
-    astro specifically before running tests to guarantee we're testing the
-    latest code. In that context we also include a delay to allow file
-    synchronization to complete before attempting the reparse operation.
-    """
-    dag_id = "claims_data"
-    details_response = requests.get(
+def get_dag_details(dag_id: str) -> dict:
+    """Fetch the Airflow DAG details object (file_token, last_parsed_time, ...)."""
+    response = SESSION.get(
         f"{http}://{DEPLOYMENT_URL}{PORT}/api/v2/dags/{dag_id}",
         headers=DEFAULT_HEADERS,
     )
-    details_response.raise_for_status()
-    file_token = details_response.json()["file_token"]
+    response.raise_for_status()
+    return response.json()
 
+
+def reparse_dag(dag_id: str) -> None:
+    """Ask Airflow to reparse a DAG file so the latest deployed code is used.
+
+    Requests a reparse of the given DAG's file. Note this only *queues* the
+    reparse; it does not wait for it to finish. Use wait_for_dag_parsed if you
+    need to block until the new code is actually loaded.
+    """
+    file_token = get_dag_details(dag_id)["file_token"]
     if file_token is None or file_token == "null":
-        raise ValueError("file_token has no value")
+        raise ValueError(f"file_token has no value for {dag_id}")
 
-    reparse_response = requests.put(
+    reparse_response = SESSION.put(
         f"{http}://{DEPLOYMENT_URL}{PORT}/api/v2/parseDagFile/{file_token}",
         headers=DEFAULT_HEADERS | {"Cache-Control": "no-cache"},
     )
+    # The reparse request is keyed by file (PK = md5(bundle_name:relative_fileloc)),
+    # so a 409 means a parse for this file is already pending — which is exactly
+    # the state we want before polling. This happens on a SESSION retry after a
+    # lost response, or when another DAG in the same file is reparsed in parallel.
+    # Treat it as success rather than failing the trigger.
+    if reparse_response.status_code == 409:
+        return
     reparse_response.raise_for_status()
+
+
+def wait_for_dag_parsed(
+    dag_id: str,
+    timeout_sec: int = DAG_PARSE_TIMEOUT_SEC,
+    interval_sec: int = DAG_PARSE_POLL_INTERVAL_SEC,
+    verbose: bool = True,
+) -> None:
+    """Force a reparse and block until Airflow confirms the DAG was re-parsed.
+
+    Astro's deploy completes before this trigger job starts, so the new code is
+    already on the deployment — but the dag-processor may not have re-serialized
+    it yet. Triggering a run before then would launch stale code. We request a
+    reparse and poll last_parsed_time until it advances past the value seen
+    before the request. Comparing against the prior value (rather than wall-clock
+    "now") sidesteps clock skew between the CI runner and the Airflow server.
+    """
+    previous = get_dag_details(dag_id).get("last_parsed_time")
+    previous_dt = _parse_api_datetime(previous) if previous else None
+
+    reparse_dag(dag_id)
+
+    deadline = time.monotonic() + timeout_sec
+    while time.monotonic() < deadline:
+        current = get_dag_details(dag_id).get("last_parsed_time")
+        current_dt = _parse_api_datetime(current) if current else None
+        # A brand-new DAG has no prior parse, so any parse counts; otherwise we
+        # need the timestamp to have moved forward past our reparse request.
+        if current_dt is not None and (previous_dt is None or current_dt > previous_dt):
+            if verbose:
+                click.echo(f"{dag_id} re-parsed at {current}")
+            return
+        time.sleep(interval_sec)
+
+    raise TimeoutError(f"timed out after {timeout_sec}s waiting for {dag_id} to be re-parsed")
 
 
 # utilities defined, now we get into what is actually run from the cli
