@@ -76,8 +76,12 @@ def sleep_cycle_asset():
 
         bq_hook = BigQueryHook(gcp_conn_id=GLOBAL_CONST.GCP_CONN_ID, use_legacy_sql=False)
         dataset = bq_hook.get_dataset(dataset_id="cmu_delphi", project_id="sleeplabels")
-        table_suffix = "delphi_cmu_county_daily"
-        table_ref = dataset.table(table_suffix)
+        # TEMPORARY OVERRIDE: We pull data from delphi_cmu_county_daily, but its
+        # `modified` timestamp is currently stale upstream and never advances, so the
+        # sensor would never fire. Poll county_daily's `modified` as a proxy for
+        # freshness until the upstream timestamp on delphi_cmu_county_daily is fixed.
+        freshness_table = "county_daily"
+        table_ref = dataset.table(freshness_table)
         client = bq_hook.get_client()
         table = client.get_table(table_ref)
 
