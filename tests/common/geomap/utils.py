@@ -40,7 +40,7 @@ SAMPLE_CROSSWALK_SCHEMA: dict[str, str] = {
 @pytest.fixture
 def load_reduced_crosswalk_df(pg_hook_delphi):
     """Geomapper crosswalk for all states on 2020-01-01."""
-    from dags.delphi_geomap.crosswalk_loading import init_crosswalk_schema, insert_crosswalk_version
+    from dags.delphi_geomap.crosswalk_loading import build_crosswalk_aggregates, init_crosswalk_schema, insert_crosswalk_version
 
     if not Path(GEOMAP_DATA_SAMPLE_ROOT / "geomapper_crosswalk_20200101_az.csv").exists():
         pytest.skip("Crosswalk 20200101 data not found")
@@ -64,7 +64,11 @@ def load_reduced_crosswalk_df(pg_hook_delphi):
         created_timestamp=datetime(2020, 1, 1, tzinfo=timezone.utc),
         table_schema=SAMPLE_CROSSWALK_SCHEMA,
     )
+    geo_cols = [col for col in SAMPLE_CROSSWALK_SCHEMA if col != "population"]
+    build_crosswalk_aggregates(pg_hook_delphi, "test_schema.crosswalk_20200101", geo_cols)
     yield
+    pg_hook_delphi.run("DROP TABLE IF EXISTS test_schema.crosswalk_20200101_pairs")
+    pg_hook_delphi.run("DROP TABLE IF EXISTS test_schema.crosswalk_20200101_geo_pop")
     pg_hook_delphi.run("DROP TABLE IF EXISTS test_schema.crosswalk_20200101")
     pg_hook_delphi.run("DROP TABLE IF EXISTS test_schema.crosswalk_versions")
 

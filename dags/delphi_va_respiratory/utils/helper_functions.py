@@ -30,7 +30,7 @@ def scrape_csv_filename(raw_file_suffix, log) -> List[str]:
     response = http_hook.run("/Healthcare/SeasonalDiseaseReview", headers={"User-Agent": USER_AGENT})
     response.raise_for_status()
 
-    pattern = r'filePath=([^"\'&\s]+' + raw_file_suffix + "\.csv)"
+    pattern = r'filePath=([^"\'&\s]+' + raw_file_suffix + r"\.csv)"
     matches = re.findall(pattern, response.text)
     if not matches:
         raise AirflowFailException("Could not find expected filename pattern on VA website — filename may have changed")

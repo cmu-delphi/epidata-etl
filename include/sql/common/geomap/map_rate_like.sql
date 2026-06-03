@@ -21,29 +21,27 @@ DROP TABLE IF EXISTS {{ params.source }}.{{ params.to_table_name }};
 
 -- Create the load table.
 CREATE TABLE {{ params.source }}.{{ params.to_table_name }} AS
--- Crosswalk table rows are at the census tract level. Group these up to (likely
--- larger) regions in the intersection of from/to geocodes.
+-- Precomputed pairwise population intersections for the (from_code, to_code) pair.
 WITH crosswalk AS (
   SELECT
-      {{ params.from_code }},
-      {{ params.to_code }},
-      SUM(population) AS pop
+      from_val AS {{ params.from_code }},
+      to_val AS {{ params.to_code }},
+      pop
   FROM
-      {{ params.crosswalk_table_name }}
-  GROUP BY
-      {{ params.from_code }}, {{ params.to_code }}
+      {{ params.crosswalk_table_name }}_pairs
+  WHERE
+      from_type = '{{ params.from_code }}' AND to_type = '{{ params.to_code }}'
 ),
--- Get the total population in the target code so we can re-normalize later,
--- converting it to a float to get division correct. In this version, we include
--- non-reporting source geos in the total population.
+-- Precomputed total population per to_code geography. Includes non-reporting
+-- source geos in the denominator (zero-fill behaviour for rate-like data).
 target_code_pop AS (
   SELECT
-      {{ params.to_code }},
-      CAST(SUM(population) AS float) AS pop
+      geo_val AS {{ params.to_code }},
+      CAST(pop AS float) AS pop
   FROM
-      {{ params.crosswalk_table_name }}
-  GROUP BY
-      {{ params.to_code }}
+      {{ params.crosswalk_table_name }}_geo_pop
+  WHERE
+      geo_type = '{{ params.to_code }}'
 )
 -- This is the main query. Roughly, it does the following:
 -- 1. We combine the data table with the crosswalk table on the source geocode

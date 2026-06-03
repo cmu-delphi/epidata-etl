@@ -49,7 +49,9 @@ def normalize_nhsn_table(file_ts, load_table_prefix, table_name_normalized, **co
 
 
 @task(pool="postgres_pool")
-def nhsn_geomapping(load_table_prefix: str, file_ts: str, signals: list[str], geos, crosswalk_table_name: str, **context):
+def nhsn_geomapping(
+    load_table_prefix: str, file_ts: str, signals: list[str], geos, crosswalk_table_name: str, **context
+):
     """Extract geographies already present and map to those which aren't."""
     logger = structlog.get_logger("airflow.task")
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)

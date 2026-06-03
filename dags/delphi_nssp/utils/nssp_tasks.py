@@ -1,9 +1,7 @@
 """tasks for delphi_nssp"""
 
-from copy import deepcopy
 from pathlib import Path
 
-import structlog
 from airflow.sdk import task
 
 import dags.common.core.constants as GLOBAL_CONST
@@ -26,77 +24,64 @@ def _get_table_columns(table_name: str, table_schema: str) -> list[str]:
     return [column[0] for column in column_tuples]
 
 
-def _extract_present_geo(
-    pg_hook: PostgresHookDelphi,
-    context: dict,
+# Geos already present in the source data, just needing extraction (no crosswalk
+# aggregation). Each entry is (geo_res, filter, geo_value_expr).
+_EXTRACT_GEO_CONFIGS = [
+    ("nation", "data_table.geography = 'United States'", "'us'"),
+    ("county", "data_table.county != 'All' AND data_table.geography != 'United States'", "data_table.fips"),
+    ("hsa_nci", "data_table.hsa_nci_id IS NOT NULL AND data_table.hsa_nci_id != 'All'", "data_table.hsa_nci_id"),
+]
+
+
+def _build_present_geos_sql(
     file_ts: str,
     load_table_prefix: str,
-    geo_res: str,
-    signal: str,
+    value_col: str,
 ) -> str:
-    """Extract data for geographies already present in source (nation, county, hsa_nci)."""
-    if geo_res == "nation":
-        filter_conditions = "data_table.geography = 'United States'"
-        geo_value_col = "'us'"
-    elif geo_res == "county":
-        filter_conditions = "data_table.county != 'All' AND data_table.geography != 'United States'"
-        geo_value_col = "data_table.fips"
-    elif geo_res == "hsa_nci":
-        filter_conditions = "data_table.hsa_nci_id IS NOT NULL AND data_table.hsa_nci_id != 'All'"
-        geo_value_col = "data_table.hsa_nci_id"
+    """Build the INSERT that extracts all present geos into the long table.
 
-    table_name = f"{signal}__{geo_res}__{file_ts}"
-    pg_hook.run_template(
-        sql=f"""
-            DROP TABLE IF EXISTS {CONST.PIPELINE_ID}.{table_name};
-            CREATE TABLE {CONST.PIPELINE_ID}.{table_name} AS
-            SELECT time_value, {geo_value_col} as geo_value, MIN({signal}) as val
-            FROM {CONST.PIPELINE_ID}.{load_table_prefix}_normalized_{file_ts} data_table
-            WHERE {filter_conditions}
-            GROUP BY time_value, geo_value
-            ORDER BY geo_value, time_value DESC;
-        """,
-        params={},
-        context=context,
+    Reads from the long-format normalized table, so no per-signal loop is
+    needed — GROUP BY signal handles every signal in one statement.
+    """
+    normalized_long = f"{CONST.PIPELINE_ID}.{load_table_prefix}_normalized_{file_ts}"
+    long_table = f"{CONST.PIPELINE_ID}.{load_table_prefix}_{CONST.LONG_TABLE_NAME}_{file_ts}"
+
+    union_parts = []
+    for geo_res, filter_cond, geo_value_col in _EXTRACT_GEO_CONFIGS:
+        union_parts.append(
+            f"SELECT signal, '{geo_res}' as geo_type, "
+            f"{geo_value_col} as geo_value, 'source' as fill_method, "
+            f"time_value, MIN(value) as {value_col} "
+            f"FROM {normalized_long} data_table "
+            f"WHERE {filter_cond} "
+            f"GROUP BY signal, time_value, geo_value"
+        )
+
+    return (
+        f"INSERT INTO {long_table} (signal, geo_type, geo_value, fill_method, time_value, {value_col})\n"
+        f"{'\n UNION ALL '.join(union_parts)};"
     )
-    return table_name
 
 
-def _merge_geo_into_long_table(
-    pg_hook: PostgresHookDelphi,
-    context: dict,
-    signal: str,
+def _build_merge_sql(
+    geomapped_table: str,
     geo_res: str,
-    fill_type: str,
+    fill_method: str,
     load_table_prefix: str,
     file_ts: str,
     value_col: str,
-) -> None:
-    """Merge a geomapped table into the long table."""
-    if geo_res == "state" and fill_type == "ave":
-        # Duplicate of zero-fill for state; skip
-        return
-    elif geo_res in CONST.EXTRACT_ONLY_GEOS:
-        insert_fill_type = "source"
-        short_fill = ""
-    elif geo_res == "state":
-        insert_fill_type = "source"
-        short_fill = "_fz"
-    else:
-        insert_fill_type = fill_type
-        short_fill = f"_f{fill_type[0]}"
+) -> str:
+    """Build the INSERT that merges a geomapped intermediate table into the long table.
 
-    from_table_name = f"{signal}{short_fill}__{geo_res}__{file_ts}"
-    pg_hook.run_template(
-        sql=f"""
-            INSERT INTO {CONST.PIPELINE_ID}.{load_table_prefix}_{CONST.LONG_TABLE_NAME}_{file_ts} (
-                signal, geo_type, geo_value, fill_method, time_value, {value_col}
-            )
-            SELECT '{signal}' as signal, '{geo_res}' as geo_type, geo_value, '{insert_fill_type}' as fill_method, time_value, val
-            FROM {CONST.PIPELINE_ID}.{from_table_name};
-        """,
-        params={},
-        context=context,
+    The intermediate table already carries the ``signal`` column (it was a
+    group_by col in the transform), so this is a straight copy with the geo
+    metadata stamped on.
+    """
+    long_table = f"{CONST.PIPELINE_ID}.{load_table_prefix}_{CONST.LONG_TABLE_NAME}_{file_ts}"
+    return (
+        f"INSERT INTO {long_table} (signal, geo_type, geo_value, fill_method, time_value, {value_col})\n"
+        f"SELECT signal, '{geo_res}' as geo_type, geo_value, '{fill_method}' as fill_method, time_value, val\n"
+        f"FROM {CONST.PIPELINE_ID}.{geomapped_table};"
     )
 
 
@@ -107,9 +92,6 @@ def normalize_nssp_table(file_ts, load_table_prefix, table_name_normalized, **co
     from_table_name = f"{load_table_prefix}_{file_ts}"
     # We need to know which columns are actually present in this raw table.
     present_columns = _get_table_columns(from_table_name, CONST.PIPELINE_ID)
-    rename_mapping = deepcopy(CONST.SIGNALS_MAP)
-    # Also rename week_end to time_value.
-    rename_mapping[CONST.DATE_COLUMN_NAME] = "time_value"
     pg_hook.run_template(
         sql=Path("include/sql/nssp/normalize_nssp_table.sql"),
         params={
@@ -133,10 +115,11 @@ def normalize_nssp_table(file_ts, load_table_prefix, table_name_normalized, **co
                 for col_name, col_type in CONST.ALL_COLUMNS.items()
                 if (col_name in present_columns and col_type == "text")
             ],
-            "rename_column_mapping": [
-                (old_col_name, new_col_name)
-                for old_col_name, new_col_name in rename_mapping.items()
-                if old_col_name in present_columns
+            # The date column name before rename — aliased to time_value in the pivot.
+            "date_column": CONST.DATE_COLUMN_NAME,
+            # (old_name, new_name) pairs for signal columns — used in the CROSS JOIN LATERAL VALUES.
+            "signal_rename_pairs": [
+                (old_col, CONST.SIGNALS_MAP[old_col]) for old_col in present_columns if old_col in CONST.SIGNALS_MAP
             ],
         },
         context=context,
@@ -151,49 +134,53 @@ def nssp_geomapping(
     value_col: str,
     **context,
 ):
-    """Perform all geomapping operations in a single task."""
-    logger = structlog.get_logger("airflow.task")
+    """Perform all geomapping operations in a single transaction.
 
+    Reads from the long-format normalized table (signal, value columns) created
+    by normalize_nssp_table. Because the table is long, ``signal`` is just
+    another group_by col: each (geo_res, fill_method) runs ONE common transform
+    that handles every signal via GROUP BY signal — replacing the old per-signal
+    Python loop. NSSP signals are all rate-like.
+
+    Every statement (present-geo extraction, the per-(geo, fill) transforms, and
+    their merges) is collected and run in one ``pg_hook.run()`` call, i.e. one
+    transaction with a single commit. This both avoids per-statement transaction
+    overhead and makes the whole geomapping step atomic: a failure rolls the
+    long table back to empty rather than leaving it half-populated.
+    """
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
 
-    # Get the columns present, which could be fewer than we expect, but
-    # gracefully handle fewer.
-    from_table_name = f"{load_table_prefix}_{file_ts}"
-    present_columns = _get_table_columns(from_table_name, CONST.PIPELINE_ID)
-    signal_columns = [CONST.SIGNALS_MAP[old_col] for old_col in present_columns if old_col in CONST.SIGNALS_MAP.keys()]
-    logger.debug(f"Present signal columns for geomapping: {signal_columns}")
+    statements = []
 
-    # Phase 1: Extract present geos (nation, county, hsa_nci)
-    for signal in signal_columns:
-        for geo_res in CONST.EXTRACT_ONLY_GEOS:
-            _extract_present_geo(pg_hook, context, file_ts, load_table_prefix, geo_res, signal)
-            _merge_geo_into_long_table(
-                pg_hook, context, signal, geo_res, "", load_table_prefix, file_ts, value_col
-            )
-            logger.debug(
-                f"Completed extracting already present geos for signal: {signal}, geo_res: {geo_res}, fill_type: ''"
-            )
+    # Phase 1: Extract present geos (nation, county, hsa_nci) — single INSERT.
+    statements.append(_build_present_geos_sql(file_ts, load_table_prefix, value_col))
 
-    # Phase 2: Geomap non-present geos (state, hhs, hrr, msa)
+    # Phase 2: Geomap non-present geos (state, hhs, census_region, census_division, hrr, msa).
     mapped_geos = list(set(CONST.GEOS) - set(CONST.EXTRACT_ONLY_GEOS))
-    fill_types = ["zero", "ave"]
     normalized_table_name = f"{load_table_prefix}_normalized_{file_ts}"
+    fill_types = ["zero", "ave"]
 
-    for signal in signal_columns:
-        for geo_res in mapped_geos:
-            for fill_type in fill_types:
-                # Determine source geo params
-                if geo_res in ["state", "hhs", "census_region", "census_division"]:
-                    from_code = "state_name"
-                    filter_conditions = "data_table.county = 'All' AND data_table.geography != 'United States'"
-                    from_geo_col = "geography"
-                else:
-                    from_code = "county"
-                    filter_conditions = "data_table.county != 'All' AND data_table.geography != 'United States'"
-                    from_geo_col = "fips"
+    for geo_res in mapped_geos:
+        if geo_res in ["state", "hhs", "census_region", "census_division"]:
+            from_code = "state_name"
+            filter_conditions = "data_table.county = 'All' AND data_table.geography != 'United States'"
+            from_geo_col = "geography"
+        else:
+            from_code = "county"
+            filter_conditions = "data_table.county != 'All' AND data_table.geography != 'United States'"
+            from_geo_col = "fips"
 
-                to_table_name = f"{signal}_f{fill_type[0]}__{geo_res}__{file_ts}"
+        for fill_type in fill_types:
+            # State ave-fill is identical to state zero-fill (a single source geo
+            # maps to itself), so skip it to avoid duplicate rows.
+            if geo_res == "state" and fill_type == "ave":
+                continue
 
+            to_table_name = f"f{fill_type[0]}__{geo_res}__{file_ts}"
+
+            # Render (don't execute) the transform; it CREATEs an intermediate
+            # table that the merge below reads, both in the same transaction.
+            statements.append(
                 run_geomap(
                     pg_hook=pg_hook,
                     context=context,
@@ -204,17 +191,32 @@ def nssp_geomapping(
                     to_table_name=to_table_name,
                     from_code=from_code,
                     to_code=geo_res,
-                    data_col=signal,
-                    group_by_cols=["time_value"],
+                    # Long table: one value column, signal carried as a group_by col.
+                    data_col=value_col,
+                    group_by_cols=["time_value", "signal"],
                     crosswalk_table_name=crosswalk_table_name,
                     filter_conditions=filter_conditions,
                     from_geo_col=from_geo_col,
+                    return_sql=True,
                 )
+            )
 
-                _merge_geo_into_long_table(
-                    pg_hook, context, signal, geo_res, fill_type, load_table_prefix, file_ts, value_col
+            # State is already at state granularity, so its zero-fill is really a
+            # passthrough — record it as 'source' to match the old flow.
+            fill_method = "source" if geo_res == "state" else fill_type
+            statements.append(
+                _build_merge_sql(
+                    to_table_name,
+                    geo_res,
+                    fill_method,
+                    load_table_prefix,
+                    file_ts,
+                    value_col,
                 )
-                logger.debug(f"Completed geomapping for signal: {signal}, geo_res: {geo_res}, fill_type: {fill_type}")
+            )
+
+    # One transaction, one commit: atomic and free of per-statement overhead.
+    pg_hook.run("\n".join(statements))
 
 
 @task

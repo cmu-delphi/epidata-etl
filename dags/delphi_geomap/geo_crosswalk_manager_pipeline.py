@@ -44,7 +44,6 @@ from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 from airflow.providers.postgres.hooks.postgres import PostgresHook
 from airflow.providers.standard.operators.latest_only import LatestOnlyOperator
 from airflow.sdk import Param, dag, task, task_group
-
 from dags.common.core.constants import BASE_SQL_PATH, TAG_UTILS
 from dags.common.pipeline.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.delphi_geomap.crosswalk_loading import init_crosswalk_schema
@@ -164,10 +163,17 @@ def process_file_task_group(
         load_table_name=load_table_name,
         table_schema=load_schema,
     )
+    build_aggregates = build_crosswalk_aggregates_task(
+        version_id=version_id,
+        db_schema_name=db_schema_name,
+        table_schema=load_schema,
+        db_conn_id=db_conn_id,
+    )
     # this is technically redundant, just included to make the dependence above explicit
     (version_id >> load_table_name >> load_crosswalk_file >> register_crosswalk_version)
     valid_crosswalk >> register_crosswalk_version
     source_file_etag >> register_crosswalk_version
+    register_crosswalk_version >> build_aggregates
 
 
 @task
@@ -254,6 +260,22 @@ def get_source_file_etag_task(s3_path: str, s3_bucket: str, aws_conn_id: str) ->
     """Get the etag for a given file path."""
     s3_hook = S3Hook(aws_conn_id=aws_conn_id)
     return s3_hook.get_key(s3_path, s3_bucket).get()["ETag"].strip('"')
+
+
+@task
+def build_crosswalk_aggregates_task(
+    version_id: str,
+    db_schema_name: str,
+    table_schema: dict[str, str],
+    db_conn_id: str,
+):
+    """Build precomputed aggregate tables for a newly registered crosswalk version."""
+    from dags.delphi_geomap.crosswalk_loading import build_crosswalk_aggregates
+
+    pg_hook = PostgresHook(postgres_conn_id=db_conn_id)
+    crosswalk_table_name = f"{db_schema_name}.crosswalk_{version_id}"
+    geo_cols = [col for col in table_schema if col != "population"]
+    build_crosswalk_aggregates(pg_hook, crosswalk_table_name, geo_cols)
 
 
 @task

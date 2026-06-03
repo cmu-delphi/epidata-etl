@@ -9,15 +9,15 @@
 #     "pendulum>=3.2.0",
 #     "polars>=1.39.3",
 #     "psycopg2-binary>=2.9.11",
-#     "python-dotenv>=1.2.2",
 #     "typer>=0.24.1",
 # ]
 # ///
 """Versioning write + read benchmark CLI.
 
-Connects to Postgres via .env.me. Profiles are selectable with --profile on any
-DB-connected command; the PG profiles use `{PREFIX}_HOST/USER/PASSWORD/PORT` in
-.env.me. S3 commands also use --profile via PROFILE_S3_BUCKETS / PROFILE_AWS.
+Reads all credentials from the environment (load them via direnv/.envrc).
+Profiles are selectable with --profile on any DB-connected command; the PG
+profiles use `{PREFIX}_HOST/USER/PASSWORD/PORT` env vars. S3 commands also use
+--profile via PROFILE_S3_BUCKETS / PROFILE_AWS.
 
   local          -> LOCAL_*
   forecast_dev   -> FORECAST_DEV_*
@@ -47,14 +47,12 @@ from typing import Optional
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import typer
-from dotenv import dotenv_values, load_dotenv
 
 app = typer.Typer(help="Versioning write+read benchmark.")
 
 # ---------------------------------------------------------------------------
 # Config — edit to target a different pipeline/table
 # ---------------------------------------------------------------------------
-ENV_FILE = Path(__file__).parents[1] / ".env.me"
 DB_NAME = "postgres"
 TEST_DB_NAME = "versioning_testing"
 
@@ -122,12 +120,14 @@ PROFILE_OPTION = typer.Option(
 
 
 def _get_creds(profile: Profile) -> dict:
-    env = dotenv_values(ENV_FILE)
+    env = os.environ
     prefix = PROFILE_PREFIXES[profile]
     required = [f"{prefix}_HOST", f"{prefix}_USER", f"{prefix}_PASSWORD"]
     missing = [k for k in required if not env.get(k)]
     if missing:
-        typer.echo(f"Missing env vars in {ENV_FILE} for profile '{profile.value}': {', '.join(missing)}", err=True)
+        typer.echo(
+            f"Missing env vars for profile '{profile.value}' (load them via direnv): {', '.join(missing)}", err=True
+        )
         raise typer.Exit(1)
     return {
         "host": env[f"{prefix}_HOST"],
@@ -1077,7 +1077,11 @@ def nuke_snapshots(
 def _sftp_connect():
     import paramiko
 
-    load_dotenv(".env.me")
+    required = ["CLAIMS_HOST", "CLAIMS_USER", "CLAIMS_PASS"]
+    missing = [k for k in required if not os.getenv(k)]
+    if missing:
+        typer.echo(f"Missing env vars (load them via direnv): {', '.join(missing)}", err=True)
+        raise typer.Exit(1)
     client = paramiko.SSHClient()
     client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
     client.connect(
@@ -1709,16 +1713,15 @@ def astro_task_timings(
 ):
     """Fetch task instance timings across all DAG runs from the Astronomer deployment.
 
-    Requires ASTRO_FORECASTING_DEPLOY_TOKEN in the environment (or .env.me).
+    Requires ASTRO_FORECASTING_DEPLOY_TOKEN in the environment.
     """
     import json
 
     import httpx
 
-    load_dotenv(ENV_FILE)
     token = os.getenv("ASTRO_FORECASTING_DEPLOY_TOKEN")
     if not token:
-        typer.echo("Missing ASTRO_FORECASTING_DEPLOY_TOKEN in env / .env.me", err=True)
+        typer.echo("Missing ASTRO_FORECASTING_DEPLOY_TOKEN in env (load it via direnv)", err=True)
         raise typer.Exit(1)
 
     r = httpx.get(

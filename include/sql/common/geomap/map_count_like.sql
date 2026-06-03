@@ -15,31 +15,26 @@ SET work_mem = '16MB';
 DROP TABLE IF EXISTS {{ params.source }}.{{ params.to_table_name }};
 
 CREATE TABLE {{ params.source }}.{{ params.to_table_name }} AS
--- Crosswalk table rows are at the census tract level. Group these up to (likely
--- larger) regions  in the intersection of from/to geocodes.
+-- Precomputed pairwise population intersections for the (from_code, to_code) pair.
 WITH crosswalk AS (
   SELECT
-      {{ params.from_code }} as from_code,
-      {{ params.to_code }} as to_code,
-      SUM(population) AS pop
+      from_val AS from_code,
+      to_val AS to_code,
+      pop
   FROM
-      {{ params.crosswalk_table_name }}
-  GROUP BY
-      {{ params.from_code }}, {{ params.to_code }}
+      {{ params.crosswalk_table_name }}_pairs
+  WHERE
+      from_type = '{{ params.from_code }}' AND to_type = '{{ params.to_code }}'
 ),
--- Get the total population in the from code so we can contribute to each tocode
--- a fraction of the value corresponding to (fromcode \intersect tocode) /
--- fromcode. Converting it to a float to get division correct
+-- Precomputed total population per from_code geography.
 source_geo_pop AS (
   SELECT
-      {{ params.from_code }} as from_code,
-      CAST(SUM(population) AS float) AS pop
+      geo_val AS from_code,
+      CAST(pop AS float) AS pop
   FROM
-      {{ params.crosswalk_table_name }}
-  GROUP BY
-  -- TODO what if from_code is NULL in the crosswalk?
-  -- what do we do with from_codes not present in the dataset
-      {{ params.from_code }}
+      {{ params.crosswalk_table_name }}_geo_pop
+  WHERE
+      geo_type = '{{ params.from_code }}'
 )
 SELECT
     {% for group_col in params.group_by_cols -%}

@@ -4,6 +4,7 @@ import numpy as np
 import polars as pl
 import pytest
 from dags.common.pipeline.operators.geomap_operator import run_geomap
+from dags.delphi_geomap.crosswalk_loading import build_crosswalk_aggregates
 from polars.testing import assert_frame_equal
 from tests.conftest import get_table_data_query
 
@@ -37,8 +38,11 @@ def county_state_crosswalk(pg_hook_delphi):
         crosswalk_schema,
         mode="create",
     )
+    build_crosswalk_aggregates(pg_hook_delphi, "test_schema.county_state_crosswalk", ["county", "state"])
     yield crosswalk
     pg_hook_delphi.run("DROP TABLE IF EXISTS test_schema.county_state_crosswalk")
+    pg_hook_delphi.run("DROP TABLE IF EXISTS test_schema.county_state_crosswalk_pairs")
+    pg_hook_delphi.run("DROP TABLE IF EXISTS test_schema.county_state_crosswalk_geo_pop")
 
 
 @pytest.fixture
@@ -413,8 +417,11 @@ def county_zip_crosswalk(pg_hook_delphi):
         crosswalk_schema,
         mode="create",
     )
+    build_crosswalk_aggregates(pg_hook_delphi, "test_schema.county_zip_crosswalk", ["county", "zip"])
     yield crosswalk
     pg_hook_delphi.run("DROP TABLE IF EXISTS test_schema.county_zip_crosswalk")
+    pg_hook_delphi.run("DROP TABLE IF EXISTS test_schema.county_zip_crosswalk_pairs")
+    pg_hook_delphi.run("DROP TABLE IF EXISTS test_schema.county_zip_crosswalk_geo_pop")
 
 
 @pytest.fixture

@@ -7,12 +7,10 @@ from airflow.sdk import BaseOperator
 
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 
-LIT_GEO_TYPES = Literal[
+LIT_GEO_KEY_TYPES = Literal[
     "county",
     "zip",
     "state",
-    "state_num",
-    "state_name",
     "msa",
     "hrr",
     "hsa_dha",
@@ -20,15 +18,22 @@ LIT_GEO_TYPES = Literal[
     "hhs",
     "census_region",
     "census_division",
+    "nation",
+]
+LIT_GEO_VALUE_TYPES = Literal[
+    "state_num",
+    "state_name",
     "county_name",
     "zip_name",
     "msa_name",
     "hsa_dha_name",
     "hsa_nci_name",
     "hrr_name",
-    "nation",
 ]
-geo_types = get_args(LIT_GEO_TYPES)
+LIT_GEO_TYPES = LIT_GEO_KEY_TYPES | LIT_GEO_VALUE_TYPES
+geo_key_types = get_args(LIT_GEO_KEY_TYPES)
+geo_value_types = get_args(LIT_GEO_VALUE_TYPES)
+geo_types = geo_key_types + geo_value_types
 
 
 def run_geomap(
@@ -48,7 +53,8 @@ def run_geomap(
     from_geo_col: str = "geo_value",
     to_geo_col: str = "geo_value",
     data_col_to: str | list[str] = "val",
-) -> None:
+    return_sql: bool = False,
+) -> str | None:
     """Execute geomapping SQL to aggregate data from one geo level to another.
 
     Parameters
@@ -91,9 +97,13 @@ def run_geomap(
     data_col_to
         Output column name(s) corresponding to ``data_col``. When ``data_col``
         is a list, ``data_col_to`` must be a list of the same length.
+    return_sql
+        When True, render and return the SQL string instead of executing it.
+        Lets callers collect several geomap statements and run them together in
+        a single transaction.
     """
-    assert from_code in geo_types, f"'{from_code}' is not in {geo_types}"
-    assert to_code in geo_types, f"'{to_code}' is not in {geo_types}"
+    assert from_code in geo_key_types, f"'{from_code}' is not in {geo_key_types}"
+    assert to_code in geo_key_types, f"'{to_code}' is not in {geo_key_types}"
     assert isinstance(group_by_cols, list), "group_by_cols must be a list"
 
     if missing_fill_ave:
@@ -136,11 +146,15 @@ def run_geomap(
         "source": source,
     }
 
+    if return_sql:
+        return pg_hook.render_sql(Path(f"include/sql/common/geomap/{sql_file}"), params, context)
+
     pg_hook.run_template(
         sql=Path(f"include/sql/common/geomap/{sql_file}"),
         params=params,
         context=context,
     )
+    return None
 
 
 class GeomapOperator(BaseOperator):

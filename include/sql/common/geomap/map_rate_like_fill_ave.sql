@@ -19,17 +19,16 @@ DROP TABLE IF EXISTS {{ params.source }}.{{ params.to_table_name }};
 
 -- Create the load table.
 CREATE TABLE {{ params.source }}.{{ params.to_table_name }} AS
--- Crosswalk table rows are at the census tract level. Group these up to (likely
--- larger) regions in the intersection of from/to geocodes.
+-- Precomputed pairwise population intersections for the (from_code, to_code) pair.
 WITH crosswalk AS (
   SELECT
-      {{ params.from_code }},
-      {{ params.to_code }},
-      SUM(population) AS pop
+      from_val AS {{ params.from_code }},
+      to_val AS {{ params.to_code }},
+      pop
   FROM
-      {{ params.crosswalk_table_name }}
-  GROUP BY
-      {{ params.from_code }}, {{ params.to_code }}
+      {{ params.crosswalk_table_name }}_pairs
+  WHERE
+      from_type = '{{ params.from_code }}' AND to_type = '{{ params.to_code }}'
 ),
 -- Get the unique keys in the data (i.e. time_value and geo_key pairs).
 data_keys AS (
@@ -39,38 +38,41 @@ data_keys AS (
       {% endfor -%}
       {{ params.from_geo_col }}
   FROM
-      {{ params.source }}.{{ params.from_table_name }}
+      {{ params.source }}.{{ params.from_table_name }} data_table
   WHERE
-    -- TODO: This breaks because the filter conditions hard-code data_table?
-    -- Filter conditions applied to data table.
-    -- {{ params.filter_conditions }} AND
+    -- Filter conditions applied to data table. These can reference data_table
+    -- columns (the source is aliased as data_table here too), which matters for
+    -- long tables holding multiple geo granularities at once: the average-fill
+    -- denominator must be computed over the correct source-geo subset.
+    {{ params.filter_conditions }} AND
     -- Also filter out nulls and NaNs.
     {% for data_col, data_col_to in params.data_cols -%}
         {{ data_col }} IS NOT NULL AND
         CAST({{ data_col }} AS float4) != 'NaN'{{"" if loop.last else " AND" }}
     {% endfor -%}
 ),
--- Get the total population in the target code so we can re-normalize later,
--- converting it to a float to get division correct. In this version, we do not
--- include non-reporting source geos in the total population.
+-- Total population of each to_code, summed only over present from_code values
+-- (so missing source geos don't inflate the denominator — ave-fill behaviour).
 target_code_pop AS (
   SELECT
       {% for group_col in params.group_by_cols -%}
         {{ group_col }},
       {% endfor -%}
-      {{ params.to_code }},
-      CAST(SUM(population) AS float) AS pop
+      pair_table.to_val AS {{ params.to_code }},
+      CAST(SUM(pair_table.pop) AS float) AS pop
   FROM
-      {{ params.crosswalk_table_name }} pop_table
+      {{ params.crosswalk_table_name }}_pairs pair_table
   -- Filter to just the present from_geos.
   INNER JOIN data_keys
   ON
-    data_keys.{{ params.from_geo_col }} = pop_table.{{ params.from_code }}
+    data_keys.{{ params.from_geo_col }} = pair_table.from_val
+  WHERE
+    pair_table.from_type = '{{ params.from_code }}' AND pair_table.to_type = '{{ params.to_code }}'
   GROUP BY
       {% for group_col in params.group_by_cols -%}
         {{ group_col }},
       {% endfor -%}
-      {{ params.to_code }}
+      pair_table.to_val
 )
 -- This is the main query. Roughly, it does the following:
 -- 1. We combine the data table with the crosswalk table on the source geocode

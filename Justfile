@@ -52,6 +52,8 @@ clear-data-postgres:
 # name. Astro-managed services (scheduler, api-server, dag-processor, etc.)
 # can't pin container_name without breaking Astro CLI's container discovery,
 # so reference them this way instead of by a hardcoded container name.
+# Note that you might need to double-quote when passing commands into
+# a command inside the container.
 # Usage: just dexec dag-processor airflow dags list
 dexec service +cmd:
     #!/usr/bin/env bash
@@ -150,6 +152,9 @@ wsl-fix:
 # Run tests with host machine's pytest.
 pytest:
     pytest tests --cov=dags --cov-config=pyproject.toml --cov-report=term-missing
+# Run tests with host machine's pytest.
+uv-pytest:
+    uv run pytest tests --cov=dags --cov-config=pyproject.toml --cov-report=term-missing
 
 # Run pytest with Astronomer.
 astro-pytest:
@@ -264,3 +269,58 @@ test-versioning-scenarios:
 load-nssp-full-minio:
     #!/usr/bin/env bash
     aws s3 cp "tools/nssp_raw_data/nssp_joined/" "s3://localdev/nssp" --recursive
+
+# Regression test revisions: end-to-end versioning regression check between two
+# commits. Builds a baseline from `base`, snapshots its versioning tables, then
+# rebuilds from `revision` and diffs against that snapshot. Surfaces regressions
+# that only show up after a full pipeline run.
+#
+# - revision: required, the candidate commit/revision to test against the
+#   baseline.
+# - dag_id: optional, restricts clean-run to pipelines matching this substring
+#   (passed through as the tool's --pipeline filter).
+# - respawn: opt-in, default off. Set to "true" to rebuild the Astro stack
+#   before each pass (slow, but guarantees a clean slate).
+# - base: baseline revision, defaults to `development`.
+#
+# Uses jj when a local .jj directory is present, otherwise falls back to plain
+# git checkout.
+#
+# Usage: just regression-test <revision> [dag_id] [respawn] [base]
+regression-test revision dag_id="" respawn="false" base="development":
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    checkout() {
+        if [ -d .jj ]; then
+            jj new "$1"
+        else
+            git checkout "$1"
+        fi
+    }
+
+    maybe_respawn() {
+        if [ "{{respawn}}" = "true" ]; then
+            just respawn-astro-all
+        fi
+    }
+
+    clean_run() {
+        if [ -n "{{dag_id}}" ]; then
+            uv run tools/trigger_local.py clean-run --include-geomap --pipeline "{{dag_id}}"
+        else
+            uv run tools/trigger_local.py clean-run --include-geomap
+        fi
+    }
+
+    # Baseline pass: run and snapshot the versioning tables.
+    checkout "{{base}}"
+    maybe_respawn
+    clean_run
+    uv run tools/trigger_local.py snapshot
+
+    # Candidate pass: run and diff against the baseline snapshot.
+    checkout "{{revision}}"
+    maybe_respawn
+    clean_run
+    uv run tools/trigger_local.py compare
