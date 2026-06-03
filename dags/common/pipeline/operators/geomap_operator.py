@@ -102,7 +102,7 @@ def run_geomap(
         Lets callers collect several geomap statements and run them together in
         a single transaction.
     """
-    assert from_code in geo_key_types, f"'{from_code}' is not in {geo_key_types}"
+    assert from_code in geo_types, f"'{from_code}' is not in {geo_types}"
     assert to_code in geo_key_types, f"'{to_code}' is not in {geo_key_types}"
     assert isinstance(group_by_cols, list), "group_by_cols must be a list"
 
