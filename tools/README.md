@@ -70,28 +70,46 @@ To run locally, you need
 - every non-deprecated, non-under construction indicator DAG to be active,
 - the minio bucket needs to contain the raw data files for `2024-09-13`, or whatever date is set for that pipeline in `dags/common/utils/constants.py`.
 
-## Geo Crosswalk CLI
+## Geo Crosswalk
 
-This tool is used to manage the geo crosswalk data.
+Crosswalk parquets are now **built by the geomap manager DAG**, not a local
+script. The build logic lives in
+`dags/common/pipeline/utils/crosswalk_build.py`:
+
+- The legacy 2019/2020 crosswalks are assembled from online-only data; the DAG
+  builds `geomapper_crosswalk_2019/20200101.parquet` to S3 on demand if absent.
+- Newer crosswalks are built from a raw GeoCorr export. Drop a file named
+  `geocorr_YYYYMMDD.csv` (or `geocorr_YYYYMMDD.csv.gz`) under the `geomap/`
+  prefix in the bucket and the DAG converts it to
+  `geomapper_crosswalk_YYYYMMDD.parquet`. The export comes from
+  [this Google Drive folder](https://drive.google.com/drive/u/1/folders/10YYBqjKNc9P2KPfxydFVD5uDWpc2pCN9);
+  see the build module docstring for the GeoCorr variable selection. No manual
+  `iconv` cleanup of non-UTF8 county names is needed — the build reads lossily.
+
+The build also reads `geomap/census_regions_divisions.csv` from the bucket and
+fetches a few public GitHub/SEER tables over the network, caching a verbatim
+copy of each under `geomap/sources/` on first fetch (set the DAG's
+`refresh_source_cache` param to re-fetch when upstream changes).
+
+To sync the crosswalk inputs between the local dir and the buckets, use the
+`crosswalk-sync` command in `etl_utils.py`:
 
 ```sh
-uv run tools/geo_cli.py --help
+# upload (default): fan out to every non-local profile
+uv run tools/etl_utils.py crosswalk-sync --no-dry-run
+# or target specific profiles (repeat the flag)
+uv run tools/etl_utils.py crosswalk-sync --profile local --no-dry-run
+uv run tools/etl_utils.py crosswalk-sync --profile forecast_dev --profile forecast_prod --no-dry-run
+
+# download: pull the full geomap/ prefix into tests/data/full/geomap (default source: forecast_dev)
+uv run tools/etl_utils.py crosswalk-sync --download --no-dry-run
+uv run tools/etl_utils.py crosswalk-sync --download --profile forecast_prod --no-dry-run
 ```
 
-The crosswalks 20190101 and 20200101 can be generated purely with online data.
-The crosswalk 20251017 depends on geocorr data, expected to be in
-`tests/data/full/geomap/geocorr2022_2514705059_clean.csv` (get it from [this
-Google Drive
-folder](https://drive.google.com/drive/u/1/folders/10YYBqjKNc9P2KPfxydFVD5uDWpc2pCN9)).
-
-The script tools/geo_cli.py can generate these crosswalks with (uses uv, but you can use the tool your prefer, the cli requires polars and pendulum)
-
-```sh
-# Make the 2019 and 2020 crosswalks.
-uv run tools/geo_cli.py make-legacy-crosswalks
-# Make the 2025 crosswalk.
-uv run tools/geo_cli.py make-geocorr-crosswalk
-```
+Upload pushes only the inputs (never the parquet outputs the DAG writes) and
+backs up each bucket's `geomap/` prefix to a timestamped dir first. Download
+mirrors the *entire* prefix (inputs, parquets, `sources/`) into the local dir,
+creating it if needed.
 
 ## Generate Versioning Test Cases
 

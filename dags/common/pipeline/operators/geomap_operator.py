@@ -1,4 +1,8 @@
-"""Operator for mapping between different geographic levels."""
+"""Operator for mapping between different geographic levels.
+
+See https://github.com/cmu-delphi/epidata-etl/wiki/Geomapping-Documentation
+for architecture details and instructions on adding new geographic types.
+"""
 
 from pathlib import Path
 from typing import Literal, get_args

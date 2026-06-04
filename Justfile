@@ -125,6 +125,12 @@ load-minio-test-data:
     # e.g. tests/data/full/geomap/geomapper_crosswalk_20190101.parquet -> s3://localdev/geomap/geomapper_crosswalk_20190101.parquet
     aws s3 cp "tests/data/full" "s3://localdev/" --recursive --exclude "*" --include "*.csv.gz" --include "*.parquet"
 
+    # The geomap crosswalk build reads raw inputs (geocorr_YYYYMMDD.csv[.gz] and
+    # census_regions_divisions.csv) directly from S3, so sync those too. Gzipped
+    # geocorr exports are already covered by the *.csv.gz rule above; this picks
+    # up the plain-.csv inputs (census table and any uncompressed geocorr).
+    aws s3 cp "tests/data/full/geomap" "s3://localdev/geomap/" --recursive --exclude "*" --include "*.csv"
+
 
 # Clear existing bucket. Not always needed, but sometimes handy.
 clear-minio-test-data:

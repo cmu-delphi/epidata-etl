@@ -10,11 +10,11 @@ if TYPE_CHECKING:
     from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 
 
-def scan_parquet_from_s3(s3_hook: S3Hook, s3_bucket: str, s3_key: str) -> pl.LazyFrame:
-    """Lazily scan a parquet object from S3 via range reads.
+def _s3_storage_options(s3_hook: S3Hook) -> dict[str, str]:
+    """Build polars/object_store storage options from an Airflow S3 hook.
 
-    Polars uses object_store under the hood, so operations that only need
-    the footer (e.g. `collect_schema`) avoid downloading the full file.
+    Shared by the read and write helpers so credential handling (including the
+    MinIO http endpoint used in local dev) stays in one place.
     """
     creds = s3_hook.get_credentials()
     storage_options = {
@@ -27,4 +27,18 @@ def scan_parquet_from_s3(s3_hook: S3Hook, s3_bucket: str, s3_key: str) -> pl.Laz
     }
     if creds.token:
         storage_options["aws_session_token"] = creds.token
-    return pl.scan_parquet(f"s3://{s3_bucket}/{s3_key}", storage_options=storage_options)
+    return storage_options
+
+
+def scan_parquet_from_s3(s3_hook: S3Hook, s3_bucket: str, s3_key: str) -> pl.LazyFrame:
+    """Lazily scan a parquet object from S3 via range reads.
+
+    Polars uses object_store under the hood, so operations that only need
+    the footer (e.g. `collect_schema`) avoid downloading the full file.
+    """
+    return pl.scan_parquet(f"s3://{s3_bucket}/{s3_key}", storage_options=_s3_storage_options(s3_hook))
+
+
+def write_parquet_to_s3(df: pl.DataFrame, s3_hook: S3Hook, s3_bucket: str, s3_key: str) -> None:
+    """Write a polars DataFrame to S3 as parquet, overwriting any existing key."""
+    df.write_parquet(f"s3://{s3_bucket}/{s3_key}", storage_options=_s3_storage_options(s3_hook))

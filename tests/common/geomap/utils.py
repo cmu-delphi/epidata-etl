@@ -46,6 +46,12 @@ def load_reduced_crosswalk_df(pg_hook_delphi):
         pytest.skip("Crosswalk 20200101 data not found")
 
     df = pl.read_csv(GEOMAP_DATA_SAMPLE_ROOT / "geomapper_crosswalk_20200101_az.csv", infer_schema=False)
+
+    # init resets the crosswalk_* tables, so it must run before the raw load
+    # table is written — otherwise the table we just created gets dropped out
+    # from under us (mirrors the DAG's _db_init -> load -> register order).
+    # test_schema itself is created by the pg_hook_delphi fixture.
+    init_crosswalk_schema(pg_hook_delphi, "test_schema")
     pg_hook_delphi.write_polars_df_to_postgres(
         df,
         "test_schema.crosswalk_raw_20200101",
@@ -53,7 +59,6 @@ def load_reduced_crosswalk_df(pg_hook_delphi):
         mode="create",
     )
 
-    init_crosswalk_schema(pg_hook_delphi, "test_schema")
     insert_crosswalk_version(
         pg_hook=pg_hook_delphi,
         schema_name="test_schema",

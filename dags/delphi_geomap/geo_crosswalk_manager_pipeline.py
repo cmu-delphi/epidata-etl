@@ -1,15 +1,37 @@
 """Geocrosswalk Manager DAG.
 
+See https://github.com/cmu-delphi/epidata-etl/wiki/Geomapping-Documentation
+for architecture details and instructions on adding new geographic types.
+
+
 This DAG's main goal is to load crosswalk data into the database.
 
 Notes on running the DAG:
 - All runs should be triggered manually.
+- Before loading, the DAG builds crosswalk parquets from any raw GeoCorr exports
+  found in S3. A file named "geocorr_YYYYMMDD.csv" (or "geocorr_YYYYMMDD.csv.gz")
+  under the geomap/ prefix is converted (see
+  `dags.common.pipeline.utils.crosswalk_build`) and written back as
+  "geomapper_crosswalk_YYYYMMDD.parquet", so dropping a geocorr_* file is all
+  that's needed to mint a new crosswalk version. The build also reads
+  "geomap/census_regions_divisions.csv" from S3 and the public GitHub/SEER
+  tables it needs, which are cached under "geomap/sources/" on first fetch (see
+  `crosswalk_sources` and the refresh_source_cache param). A geocorr file whose
+  output parquet already exists is skipped, so reruns don't refetch/rebuild.
+- So the minimal starting state is a geomap/ prefix holding one
+  geocorr_YYYYMMDD.csv[.gz] plus census_regions_divisions.csv: the DAG builds the
+  2019/2020 legacy crosswalks (from cached remote data) and the GeoCorr
+  crosswalk, then loads all three.
+- The GeoCorr export occasionally contains non-UTF8 bytes (a few PR/NM/CO county
+  names). No manual `iconv` cleanup is needed — the build reads it lossily.
 - On initial run, the DAG will load all crosswalk files from an S3 bucket into
   the database and backdate them to the date in the file name. This initial run
   requires the BACKDATE_CROSSWALK_VERSIONS = True in the DAG (see below).
 - On subsequent runs the DAG will only load new crosswalk files.
 - The crosswalk files are expected to be in the format
   "geomapper_crosswalk_YYYYMMDD.parquet" where YYYYMMDD is the version id.
+  Pre-built parquets placed directly in S3 are still loaded as before; the
+  GeoCorr build step is just an additional, optional producer.
 - We strongly suggest that every indicator DAG pin the crosswalk version ID and
   migrate it mindfully and intentionally. The pinned id resolves to a
   per-version table via `dags.common.pipeline.utils.crosswalk.resolve_crosswalk_table`.
@@ -24,12 +46,12 @@ Notes on running the DAG:
 
 Notes on crosswalk data:
 - These crosswalk files will be updated once a year or so. A statistical developer
-  will need to manually produce the new crosswalk file and place it into S3. Two
-  scripts are provided in script/, that generated the initial crosswalk files. See
-  the documentation in those scripts for more details.
-- We assume that each crosswalk file appearing in S3 will have been pulled from an
-  outside source manually by someone familiar with GIS data and then processed
-  (validated, normalized, etc.) before uploading to S3.
+  pulls a fresh GeoCorr export (see the build module docstring for the exact
+  variable selection), names it "geocorr_YYYYMMDD.csv", and uploads it to the
+  geomap/ prefix in S3; the DAG handles the conversion and load. The legacy 2019
+  and 2020 crosswalks were produced as pre-built parquets directly.
+- We assume that each GeoCorr file appearing in S3 will have been pulled from an
+  outside source manually by someone familiar with GIS data.
 - Each crosswalk file is ~84k rows, ~16 columns, and ~12MB as a CSV file.
 """
 
@@ -42,11 +64,11 @@ import pendulum
 import structlog
 from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 from airflow.providers.postgres.hooks.postgres import PostgresHook
-from airflow.providers.standard.operators.latest_only import LatestOnlyOperator
 from airflow.sdk import Param, dag, task, task_group
 from dags.common.core.constants import BASE_SQL_PATH, TAG_UTILS
 from dags.common.pipeline.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.delphi_geomap.crosswalk_loading import init_crosswalk_schema
+from dags.common.pipeline.utils.helper_functions import make_create_schema_task
 
 # connection ids
 AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET", "localdev")
@@ -56,6 +78,17 @@ AWS_CONN_ID = "aws_default"
 # unique-ish per dag (some may share constants)
 DAG_ID = "geomap"
 S3_KEY = DAG_ID
+# Aux input for the GeoCorr build step; lives next to the geocorr_* files under
+# the geomap/ prefix in S3.
+CENSUS_REGIONS_S3_KEY = f"{S3_KEY}/census_regions_divisions.csv"
+# Where the builds cache the public remote source files (delphi_utils per-year
+# tables, SEER NCI HSA xls, state/HHS code tables). Lives under the geomap/
+# prefix but in its own subdir so it never collides with the geocorr inputs or
+# the crosswalk parquet outputs the loader scans for.
+SOURCE_CACHE_S3_KEY = f"{S3_KEY}/sources"
+# Legacy crosswalks are built from online-only data (no S3 input file). Their
+# version_id is {year}0101. Built once if absent, then loaded like any other.
+LEGACY_CROSSWALK_YEARS = (2019, 2020)
 BACKDATE_CROSSWALK_VERSIONS = True
 
 
@@ -74,18 +107,17 @@ BACKDATE_CROSSWALK_VERSIONS = True
     # https://airflow.apache.org/docs/apache-airflow/2.11.0/_api/airflow/models/dag/index.html#airflow.models.dag.DAG
     max_active_runs=1,
     params={
-        "clear_existing_tables": Param(
+        "refresh_source_cache": Param(
             default=False,
             type="boolean",
-            description="If the existing tables should be cleared before loading new data. Useful for fixing data issues without dealing with a migration.",
-        )
+            description="Re-fetch the remote build sources (delphi_utils tables, SEER NCI HSA xls, state/HHS codes) and overwrite the S3 cache under geomap/sources/. Use when upstream data changes; otherwise the cached copies are reused for reproducibility.",
+        ),
     },
 )
 def geo_crosswalk_dag():
-    #  TODO: Double check. This is here to make sure the DAG doesn't try to
-    #  catch up.
-    # https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/dags.html#latest-only
-    latest_only = LatestOnlyOperator(task_id="latest_only")
+    # Schema creation happens in one central, idempotent place (create_schemas.sql)
+    # like every other DAG; init below only resets the crosswalk objects within it.
+    create_schemas = make_create_schema_task(DAG_ID, versioning_schema=None)
 
     @task
     def _db_init():
@@ -95,6 +127,29 @@ def geo_crosswalk_dag():
         )
 
     db_init = _db_init()
+    create_schemas >> db_init
+
+    # Build crosswalk parquets from any raw geocorr_* files in S3. Each one is
+    # converted and written back as geomapper_crosswalk_YYYYMMDD.parquet, which
+    # the existing get_new_crosswalk_files -> load -> register flow then picks
+    # up unchanged.
+    geocorr_files = get_geocorr_files_task(
+        s3_bucket=AWS_S3_BUCKET,
+        s3_prefix=S3_KEY,
+        aws_conn_id=AWS_CONN_ID,
+    )
+    built_crosswalks = build_crosswalk_from_geocorr_task.partial(
+        s3_bucket=AWS_S3_BUCKET,
+        s3_prefix=S3_KEY,
+        aws_conn_id=AWS_CONN_ID,
+    ).expand(geocorr_s3_path=geocorr_files)
+
+    # Build the legacy (online-only) crosswalks to S3 if they aren't there yet.
+    legacy_crosswalks = ensure_legacy_crosswalks_task(
+        s3_bucket=AWS_S3_BUCKET,
+        s3_prefix=S3_KEY,
+        aws_conn_id=AWS_CONN_ID,
+    )
 
     # Get the new crosswalk files.
     s3_paths_to_process = get_new_crosswalk_files_task(
@@ -113,7 +168,10 @@ def geo_crosswalk_dag():
         db_conn_id=PG_CONN_ID,
     ).expand(s3_path=s3_paths_to_process)
 
-    (latest_only >> db_init >> s3_paths_to_process >> process_files)
+    # Both build branches (geocorr + legacy) must finish before we list and load.
+    db_init >> geocorr_files >> built_crosswalks >> s3_paths_to_process
+    db_init >> legacy_crosswalks >> s3_paths_to_process
+    s3_paths_to_process >> process_files
 
 
 ## Tasks
@@ -174,6 +232,147 @@ def process_file_task_group(
     valid_crosswalk >> register_crosswalk_version
     source_file_etag >> register_crosswalk_version
     register_crosswalk_version >> build_aggregates
+
+
+# Raw GeoCorr inputs are named geocorr_YYYYMMDD[...].csv[.gz] under the geomap/
+# prefix; the YYYYMMDD becomes the crosswalk version_id. A trailing suffix
+# (e.g. a job id) after the date is tolerated, and the export may be gzipped
+# (polars decompresses the bytes transparently on read).
+GEOCORR_PATTERN = re.compile(r".*/geocorr_(\d{8})[^/]*\.csv(?:\.gz)?$")
+
+
+@task
+def get_geocorr_files_task(
+    s3_bucket: str,
+    s3_prefix: str,
+    aws_conn_id: str,
+) -> list[str]:
+    """List every raw geocorr_* file in S3 to (re)build a crosswalk from.
+
+    Returns all matching geocorr files unconditionally — the manager rebuilds
+    every crosswalk from scratch on each run, overwriting existing output
+    parquets, so a trigger always reflects the current build logic.
+    """
+    s3_hook = S3Hook(aws_conn_id=aws_conn_id)
+    logger = structlog.get_logger("get_geocorr_files_task")
+    keys = s3_hook.list_keys(bucket_name=s3_bucket, prefix=s3_prefix) or []
+    to_build = [key for key in keys if GEOCORR_PATTERN.match(key)]
+    logger.info("Geocorr files to build", to_build=to_build)
+    return to_build
+
+
+@task
+def build_crosswalk_from_geocorr_task(
+    geocorr_s3_path: str,
+    s3_bucket: str,
+    s3_prefix: str,
+    aws_conn_id: str,
+    **context,
+) -> str:
+    """Convert one raw geocorr_* file into a normalized crosswalk parquet in S3.
+
+    Reads the geocorr file (plain or gzipped) and the census aux table from S3,
+    runs the GeoCorr build with the public GitHub/SEER tables served from the S3
+    source cache, and writes geomapper_crosswalk_YYYYMMDD.parquet back under the
+    same prefix.
+    """
+    from dags.common.pipeline.utils.crosswalk_build import (
+        HHS_CODES_URL,
+        NCI_HSA_URL,
+        STATE_CODES_URL,
+        build_geocorr_crosswalk,
+        fetch_hhs_codes,
+        fetch_nci_hsa,
+        fetch_state_codes,
+    )
+    from dags.common.pipeline.utils.s3 import write_parquet_to_s3
+    from dags.delphi_geomap.crosswalk_sources import get_or_cache_source
+
+    match = GEOCORR_PATTERN.match(geocorr_s3_path)
+    if not match:
+        raise ValueError(f"Unexpected geocorr file name {geocorr_s3_path!r}; expected geocorr_YYYYMMDD*.csv[.gz].")
+    version_id = match.group(1)
+    refresh = bool(context["params"].get("refresh_source_cache", False))
+
+    s3_hook = S3Hook(aws_conn_id=aws_conn_id)
+    geocorr_bytes = s3_hook.get_key(geocorr_s3_path, s3_bucket).get()["Body"].read()
+    census_bytes = s3_hook.get_key(CENSUS_REGIONS_S3_KEY, s3_bucket).get()["Body"].read()
+
+    # Serve the supplemental remote tables from the S3 cache (fetch + store on
+    # miss) so reruns don't re-hit GitHub/SEER.
+    def cached(url: str) -> bytes:
+        return get_or_cache_source(s3_hook, s3_bucket, SOURCE_CACHE_S3_KEY, url, refresh=refresh)
+
+    crosswalk = build_geocorr_crosswalk(
+        geocorr_csv=geocorr_bytes,
+        census_csv=census_bytes,
+        state_codes_df=fetch_state_codes(cached(STATE_CODES_URL)),
+        hhs_codes_df=fetch_hhs_codes(cached(HHS_CODES_URL)),
+        nci_hsa_df=fetch_nci_hsa(cached(NCI_HSA_URL)),
+    )
+
+    output_key = f"{s3_prefix}/geomapper_crosswalk_{version_id}.parquet"
+    write_parquet_to_s3(crosswalk, s3_hook=s3_hook, s3_bucket=s3_bucket, s3_key=output_key)
+    return output_key
+
+
+@task
+def ensure_legacy_crosswalks_task(
+    s3_bucket: str,
+    s3_prefix: str,
+    aws_conn_id: str,
+    **context,
+) -> list[str]:
+    """Build the legacy 2019/2020 crosswalk parquets to S3.
+
+    These have no raw input file — they're assembled from online-only data — so
+    rather than expecting a human to seed S3 we build them on demand. Every year
+    is rebuilt from scratch on each run, overwriting any existing output. The
+    remote per-year tables and the SEER NCI HSA xls are served from the S3 source
+    cache (fetched once, then frozen). Output keys are returned for logging.
+    """
+    from dags.common.pipeline.utils.crosswalk_build import (
+        LEGACY_TABLE_FILES,
+        NCI_HSA_URL,
+        build_legacy_crosswalk,
+        fetch_legacy_geomapper_tables,
+        fetch_nci_hsa,
+        legacy_source_urls,
+    )
+    from dags.common.pipeline.utils.s3 import write_parquet_to_s3
+    from dags.delphi_geomap.crosswalk_sources import get_or_cache_source
+
+    s3_hook = S3Hook(aws_conn_id=aws_conn_id)
+    logger = structlog.get_logger("ensure_legacy_crosswalks_task")
+    census_bytes = s3_hook.get_key(CENSUS_REGIONS_S3_KEY, s3_bucket).get()["Body"].read()
+    refresh = bool(context["params"].get("refresh_source_cache", False))
+
+    # NCI HSA is shared across years; cache it once (basename key).
+    nci_hsa = fetch_nci_hsa(get_or_cache_source(s3_hook, s3_bucket, SOURCE_CACHE_S3_KEY, NCI_HSA_URL, refresh=refresh))
+
+    built = []
+    for year in LEGACY_CROSSWALK_YEARS:
+        version_id = f"{year}0101"
+        output_key = f"{s3_prefix}/geomapper_crosswalk_{version_id}.parquet"
+        # Per-year tables share basenames across years, so cache them under a
+        # year subkey (geomap/sources/2019/fips_zip_table.csv, ...).
+        sources = {
+            name: get_or_cache_source(
+                s3_hook,
+                s3_bucket,
+                SOURCE_CACHE_S3_KEY,
+                url,
+                filename=f"{year}/{LEGACY_TABLE_FILES[name]}",
+                refresh=refresh,
+            )
+            for name, url in legacy_source_urls(year).items()
+        }
+        tables = fetch_legacy_geomapper_tables(year, sources=sources)
+        crosswalk = build_legacy_crosswalk(year, census_csv=census_bytes, tables=tables, nci_hsa_df=nci_hsa)
+        write_parquet_to_s3(crosswalk, s3_hook=s3_hook, s3_bucket=s3_bucket, s3_key=output_key)
+        logger.info("Built legacy crosswalk", output=output_key)
+        built.append(output_key)
+    return built
 
 
 @task

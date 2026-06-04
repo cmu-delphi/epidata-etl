@@ -157,3 +157,109 @@ def test_reparse_bumps_last_parsed_time_even_without_code_changes(airflow_api):
         time.sleep(2)
     else:
         pytest.fail(f"last_parsed_time did not advance past {before} within 60s (unchanged reparse)")
+
+
+# --- Contracts the trigger-and-wait / quiet-window utilities depend on ----------
+# These pin the additional Airflow responses introduced with trigger-and-wait:
+# the batch dagRuns/list query behind the quiet-window gate, the asset_consumer
+# tag filter behind get_current_pipeline_dags, the dagRun-state field behind
+# wait_for_run_terminal, the GET-404 behind wait_for_dag_registered, and the
+# is_paused PATCH behind unpause_dag.
+
+
+def test_dags_tag_filter_returns_only_tagged_dags_with_tag_names(airflow_api):
+    """get_current_pipeline_dags filters DAGs by the asset_consumer tag and reads
+    each DAG's tags as a list of {"name": ...}. Pin both, server-side filter and
+    the tag shape, so a busy cluster's consumer set is enumerated correctly.
+    """
+    headers, _ = airflow_api
+    resp = requests.get(
+        f"{BASE}/api/v2/dags",
+        headers=headers,
+        params={"tags": "asset_consumer", "limit": 200},
+        timeout=10,
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert "dags" in body
+    for dag in body["dags"]:
+        tag_names = {t["name"] for t in dag["tags"]}
+        assert "asset_consumer" in tag_names, dag["dag_id"]
+
+
+def test_batch_dagruns_list_filters_by_dag_ids_and_state(airflow_api):
+    """The quiet-window foundation: POST /dags/~/dagRuns/list filters server-side
+    by dag_ids + states and returns {"dag_runs": [...]}.
+
+    get_in_flight_consumer_dags relies on this exact shape to answer "which
+    consumer pipelines are queued/running right now?" in a single call rather than
+    paginating every run in the cluster.
+    """
+    headers, dag_id = airflow_api
+    requested_states = ["queued", "running", "success", "failed"]
+    resp = requests.post(
+        f"{BASE}/api/v2/dags/~/dagRuns/list",
+        headers=headers,
+        json={"dag_ids": [dag_id], "states": requested_states},
+        timeout=10,
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert "dag_runs" in body
+    # Whatever runs come back must honor both filters — that is what lets
+    # get_in_flight_consumer_dags trust the result without re-checking client-side.
+    for run in body["dag_runs"]:
+        assert run["dag_id"] == dag_id
+        assert run["state"] in requested_states
+
+
+def test_unknown_dag_get_returns_404(airflow_api):
+    """wait_for_dag_registered treats a 404 on GET /dags/{id} as "not parsed yet"
+    and anything else non-transient as a real error, so the 404 contract matters.
+    """
+    headers, _ = airflow_api
+    resp = requests.get(f"{BASE}/api/v2/dags/this_dag_does_not_exist_xyz", headers=headers, timeout=10)
+    assert resp.status_code == 404
+
+
+def test_patch_is_paused_is_supported(airflow_api):
+    """unpause_dag PATCHes is_paused. PATCH it to its *current* value (a no-op that
+    leaves the DAG's pause state untouched) and confirm the field round-trips.
+    """
+    headers, dag_id = airflow_api
+    current = _dag_details(headers, dag_id)["is_paused"]
+    resp = requests.patch(
+        f"{BASE}/api/v2/dags/{dag_id}",
+        headers=headers,
+        json={"is_paused": current},
+        timeout=10,
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["is_paused"] == current
+
+
+def test_dagrun_detail_exposes_state(airflow_api):
+    """wait_for_run_terminal polls GET /dags/{id}/dagRuns/{run_id} and keys on the
+    "state" field. Create a run at a far-past logical_date, confirm the field is
+    present, then delete it (mirrors the dedup test's create/cleanup discipline).
+    """
+    headers, dag_id = airflow_api
+    created_run_id = None
+    try:
+        created = _trigger(headers, dag_id, TEST_LOGICAL_DATE)
+        assert created.status_code == 200, created.text
+        created_run_id = created.json()["dag_run_id"]
+        detail = requests.get(
+            f"{BASE}/api/v2/dags/{dag_id}/dagRuns/{created_run_id}",
+            headers=headers,
+            timeout=10,
+        )
+        assert detail.status_code == 200, detail.text
+        assert "state" in detail.json()
+    finally:
+        if created_run_id is not None:
+            requests.delete(
+                f"{BASE}/api/v2/dags/{dag_id}/dagRuns/{created_run_id}",
+                headers=headers,
+                timeout=10,
+            )

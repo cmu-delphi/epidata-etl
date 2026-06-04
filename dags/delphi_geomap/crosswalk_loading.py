@@ -166,7 +166,14 @@ def build_crosswalk_aggregates(
 
 
 def init_crosswalk_schema(pg_hook: PostgresHook, schema_name: str) -> None:
-    """Create the crosswalk schema and registry table if they don't exist."""
+    """Reset the crosswalk objects for a from-scratch rebuild.
+
+    The schema itself is created centrally (see create_schemas.sql); this only
+    drops the crosswalk objects the manager owns — the registry plus every
+    per-version/staging ``crosswalk_*`` table — and recreates the registry, so
+    each run starts from a clean slate without touching anything else that might
+    share the schema. Assumes the schema already exists.
+    """
     sql_path = Path("include/sql/geo_crosswalk_manager/geo_crosswalk_manager_init.sql")
     sql = Template(sql_path.read_text()).render(params={"schema_name": schema_name})
     pg_hook.run(sql)

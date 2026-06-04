@@ -1,13 +1,16 @@
 """Canonical schema for the unified crosswalk parquet.
 
 This module is the single source of truth for what a crosswalk parquet must
-look like. The producer (`tools/geo_cli.py`) finalizes its frame with
-`normalize_crosswalk` before `write_parquet`; the loader
+look like. The producer (`dags/common/pipeline/utils/crosswalk_build.py`)
+finalizes its frame with `normalize_crosswalk` before writing; the loader
 (`dags/delphi_geomap/crosswalk_loading.py`) validates the parquet footer
 against the same schema before promoting it to a registered version.
 
-Kept free of airflow imports so the standalone producer script can import it
-via a sys.path shim.
+Kept free of airflow imports so the build module can stay unit-testable in
+isolation.
+
+See https://github.com/cmu-delphi/epidata-etl/wiki/Geomapping-Documentation
+for architecture details and instructions on adding new geographic types.
 """
 
 from __future__ import annotations

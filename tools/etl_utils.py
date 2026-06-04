@@ -359,7 +359,6 @@ def info(
     profile: Profile = PROFILE_OPTION,
 ):
     """Show table sizes and basic stats."""
-    long_table = DEFAULT_LONG_TABLE
     conn = _get_conn(profile)
     with conn.cursor() as cur:
         cur.execute(f"SELECT count(*) FROM {VERSIONED_TABLE}")
@@ -501,7 +500,7 @@ def migrate_enum(
             )
             cur.execute(f"ALTER TABLE {table} {alters}")
             cur.execute(f"ALTER TABLE {table} ENABLE TRIGGER ALL")
-            print(f"  Done.")
+            print("  Done.")
 
         # Sizes after.
         print("\nAfter:")
@@ -719,7 +718,7 @@ def bench_write(
         with conn.cursor() as cur:
             report_ts_nominal = _resolve_report_ts(cur, report_ts_nominal)
             print(f"\n{'#' * 80}")
-            print(f"  BENCH WRITE")
+            print("  BENCH WRITE")
             print(f"  long_table:        {long_table}")
             print(f"  report_ts_nominal: {report_ts_nominal}")
             print(f"{'#' * 80}")
@@ -1660,32 +1659,65 @@ def s3_sync(
 
 CROSSWALK_DIR = Path(__file__).parents[1] / "tests" / "data" / "full" / "geomap"
 CROSSWALK_KEY_PREFIX = "geomap"
-CROSSWALK_PATTERNS = ["*.csv.gz", "*.csv", "*.parquet"]
+# Only the geomap DAG's build inputs — never the parquet outputs the DAG writes
+# in-bucket (it overwrites those itself), nor the stale/derived files alongside them.
+CROSSWALK_PATTERNS = ["geocorr_*.csv", "geocorr_*.csv.gz", "census_regions_divisions.csv"]
 CROSSWALK_BACKUP_DIR = Path(__file__).parent / "geomap_backups"
 
 
+CROSSWALK_DOWNLOAD_PROFILE = Profile.forecast_dev
+
+
 @app.command()
-def upload_crosswalks(
+def crosswalk_sync(
+    download: bool = typer.Option(
+        False,
+        "--download/--upload",
+        help="Direction. Default uploads local inputs to buckets; --download pulls a bucket's prefix into DIRECTORY.",
+    ),
     directory: Path = typer.Option(CROSSWALK_DIR, help="Local directory of crosswalk files."),
     prefix: str = typer.Option(CROSSWALK_KEY_PREFIX, help="Key prefix under each bucket."),
     pattern: list[str] = typer.Option(
-        CROSSWALK_PATTERNS, "--pattern", help="Glob pattern(s) to upload; repeat the flag for multiple."
+        CROSSWALK_PATTERNS, "--pattern", help="Glob pattern(s); upload only. Repeat the flag for multiple."
     ),
     profile: list[Profile] = typer.Option(
-        None, "--profile", help="Target profile(s); repeat the flag. Default: every non-local profile."
+        None,
+        "--profile",
+        help=(
+            "Profile(s); repeat the flag. Upload default: every non-local profile. "
+            f"Download default: {CROSSWALK_DOWNLOAD_PROFILE.value} (single source)."
+        ),
     ),
-    delete: bool = typer.Option(False, help="Prune bucket files under the prefix with no local counterpart."),
-    backup: bool = typer.Option(True, help="Back up each bucket's prefix under geomap_backups/ before syncing."),
+    delete: bool = typer.Option(False, help="Prune destination entries under the prefix with no source counterpart."),
+    backup: bool = typer.Option(True, help="On upload, back up each bucket's prefix under geomap_backups/ first."),
     dry_run: bool = typer.Option(True, help="Plan only. Pass --no-dry-run to apply."),
 ):
-    """Fan crosswalk files out to all the delphi S3 buckets (forecasting + legacy ETL).
+    """Sync the geomap crosswalk inputs between the local dir and the delphi S3 buckets.
 
-    Consolidates the upload-crosswalks-to-buckets shell helper and geo_cli's upload():
-    for each target profile it (optionally) backs up the remote prefix to geomap_backups/,
-    then syncs DIRECTORY up to s3://<bucket>/<prefix>/ via the shared s3_sync core.
-    Targets default to every non-local profile (derived from PROFILE_AWS — no separate
-    list to keep in sync). Defaults to a dry run; pass --no-dry-run to apply.
+    Upload (default): fan the DAG's build inputs (raw geocorr_* exports +
+    census_regions_divisions.csv — never the parquet outputs the DAG overwrites
+    in-bucket) out to every non-local profile, backing up each remote prefix to
+    geomap_backups/ first.
+
+    Download (--download): pull the *entire* prefix (inputs, parquets, sources/)
+    from a single profile (default forecast_dev) down into DIRECTORY, creating
+    it if needed. The --pattern filter applies to uploads only.
+
+    Both directions use the shared, diff-based s3_sync core. Defaults to a dry
+    run; pass --no-dry-run to apply.
     """
+    if download:
+        if len(profile) > 1:
+            typer.echo("Download pulls from a single profile; pass at most one --profile.", err=True)
+            raise typer.Exit(1)
+        src = profile[0] if profile else CROSSWALK_DOWNLOAD_PROFILE
+        _, bucket = PROFILE_AWS[src]
+        print(f"{'[DRY RUN] ' if dry_run else ''}s3://{bucket}/{_norm_prefix(prefix)} -> {directory}/")
+        directory.mkdir(parents=True, exist_ok=True)
+        _sync_down(src, prefix, directory, delete=delete, dry_run=dry_run)
+        print("\n(Dry run — nothing downloaded.)" if dry_run else "\nDownload complete.")
+        return
+
     targets = profile or [p for p in Profile if p != Profile.local]
     timestamp = datetime.datetime.now().strftime("%Y%m%dT%H%M%S")
 
