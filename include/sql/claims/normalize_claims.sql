@@ -1,12 +1,12 @@
 -- always overwrite, the old table continues to be present
-DROP TABLE IF EXISTS {{ params.source }}.{{ params.to_table_name }};
+DROP TABLE IF EXISTS {{ params.dag_id }}.{{ params.to_table_name }};
 
 -- moving to a normalized table we do a couple of things
 -- 1. sum across the age column patagegroup and the hrr name column pathrrname; they seem to use the wrong hrr name occasionally; for example the intersection of hrr 304 and county 42105 is labeled as both PA - Erie and NY - Rochester.
 -- 2. drop various columns where NULLs make them uninterpretable
 -- 3. filter out time travelling data
 -- 4. drop the first of each month, because it has anomalously high values
-CREATE TABLE {{ params.source }}.{{ params.to_table_name }} AS
+CREATE TABLE {{ params.dag_id }}.{{ params.to_table_name }} AS
 SELECT
 -- keys
    servicedate AS time_value,
@@ -15,7 +15,7 @@ SELECT
 {% for data_col in params.data_columns -%}
    sum({{ data_col }}) as {{ data_col }}{{"" if loop.last else ", " }}
 {% endfor -%}
-FROM {{ params.source }}.{{ params.from_table_name }}
+FROM {{ params.dag_id }}.{{ params.from_table_name }}
 WHERE
     -- the date must not be null
     servicedate IS NOT NULL AND

@@ -10,14 +10,15 @@ should reflect the changes in this file.
 import re
 from datetime import datetime
 
-import dags.common.utils.constants as GLOBAL_CONST
-import docs.templates.utils.constants as CONST
+import dags.common.core.constants as GLOBAL_CONST
 import pendulum
 from airflow.exceptions import AirflowFailException
 from airflow.providers.standard.operators.empty import EmptyOperator
 from airflow.sdk import Asset, Label, Metadata, dag, task
 from airflow.sdk.bases.sensor import PokeReturnValue
-from dags.common.utils.helper_functions import S3FileMetadata, get_s3_latest_file_metadata, make_asset_result
+from dags.common.pipeline.utils.helper_functions import S3FileMetadata, get_s3_latest_file_metadata, make_asset_result
+
+from docs import templates as CONST
 
 
 @dag(

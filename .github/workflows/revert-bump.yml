@@ -1,0 +1,67 @@
+# .github/workflows/revert-version-bump.yml
+name: Revert Version Bump
+
+on:
+  pull_request:
+    types:
+      - closed
+    branches:
+      - main
+
+jobs:
+  revert_version_bump:
+    if: |
+      github.event.pull_request.merged == false &&
+      startsWith(github.event.pull_request.head.ref, 'staging')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set GitHub Token
+        id: set_token
+        run: |
+          if [ -n "${{ secrets.GH_PAT }}" ]; then
+            echo "token=${{ secrets.GH_PAT }}" >> $GITHUB_OUTPUT
+          else
+            echo "token=${{ secrets.GITHUB_TOKEN }}" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Checkout staging
+        uses: actions/checkout@v4
+        with:
+          ref: staging
+          fetch-depth: 0
+          token: ${{ steps.set_token.outputs.token }}
+
+      - name: Find and revert version bump commit
+        id: revert_commit
+        run: |
+          # Find the most recent version bump commit on staging
+          BUMP_COMMIT=$(git log --oneline --format="%H %s" staging \
+            | grep "^[a-f0-9]* chore: bump version to" \
+            | head -n 1 \
+            | awk '{print $1}')
+
+          if [ -z "$BUMP_COMMIT" ]; then
+            echo "No version bump commit found on staging. Nothing to revert."
+            exit 0
+          fi
+
+          echo "Found version bump commit: $BUMP_COMMIT"
+          echo "bump_commit=$BUMP_COMMIT" >> $GITHUB_OUTPUT
+
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          git revert --no-edit "$BUMP_COMMIT"
+
+      - name: Push revert to staging
+        if: steps.revert_commit.outputs.bump_commit != ''
+        run: |
+          git push origin staging
+
+      - name: Comment on closed PR
+        if: steps.revert_commit.outputs.bump_commit != ''
+        env:
+          GH_TOKEN: ${{ steps.set_token.outputs.token }}
+        run: |
+          gh pr comment ${{ github.event.pull_request.number }} \
+            --body "⏪ Version bump on \`staging\` has been reverted because this PR was closed without merging (commit \`${{ steps.revert_commit.outputs.bump_commit }}\`)."

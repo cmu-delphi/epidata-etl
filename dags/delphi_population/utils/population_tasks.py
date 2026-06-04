@@ -31,7 +31,7 @@ def join_years_upload_postgres(
     import polars as pl
     from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 
-    from dags.common.hooks.postgres_hook_delphi import PostgresHookDelphi
+    from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 
     pg_hook = PostgresHookDelphi(postgres_conn_id=db_conn_id)
     s3_hook = S3Hook(aws_conn_id=aws_conn_id)

@@ -2,11 +2,16 @@
 
 import os
 
+from airflow.sdk import Asset
+
+from dags.common.core.constants import ASSET_SUFFIX, RUNTIME_ENVIRONMENT
+
 # airflow config
 PIPELINE_ID = "pophive"
-ASSET_NAME = "pophive_raw_asset"
+ASSET_NAME = f"{PIPELINE_ID}_{ASSET_SUFFIX}"
+ASSET = Asset(ASSET_NAME)
+
 POKE_INTERVAL_IN_MIN = 10
-RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT", "local")
 SCHEDULE_OVERRIDE = os.getenv("POPHIVE_ASSET_SCHEDULE", None)
 
 match RUNTIME_ENVIRONMENT:
@@ -22,6 +27,7 @@ match RUNTIME_ENVIRONMENT:
     case "local" | _:
         # In local, just modify this variable to get the desired schedule.
         SCHEDULE = SCHEDULE_OVERRIDE or None
+
         # In local, we want to change the github repo
         OWNER = "cmu-delphi"
 
@@ -87,4 +93,39 @@ COMMON_SOURCE_COLUMNS = {
     "geography": "text",
     "age": "text",
     "time": "date",
+}
+
+LONG_TABLE_COLUMN_TYPES = {
+    "signal": "VARCHAR(255)",
+    "geo_type": "VARCHAR(255)",
+    "geo_value": "VARCHAR(255)",
+    "age_group": "VARCHAR(255)",
+    "fill_method": "VARCHAR(255)",
+    "time_value": "DATE",
+    "value": "DOUBLE PRECISION",
+}
+LONG_TABLE_PRIMARY_KEYS = ["signal", "geo_type", "geo_value", "age_group", "fill_method", "time_value"]
+VERSIONING_SCHEMA = {
+    "column_types": LONG_TABLE_COLUMN_TYPES,
+    "primary_keys": LONG_TABLE_PRIMARY_KEYS,
+    "value_columns": ["value"],
+    "metadata_keys": ["signal", "age_group", "fill_method", "geo_type", "geo_value"],
+    # Partition is disabled for now.
+    "partition_values": None,
+}
+
+# Ignore these files during backfill. These can either be temporary or permanent
+# workarounds. Try to annotate a quick reason why files are ignored.
+IGNORED_FILES = {
+    # ValueError: Error inserting into Postgres table: invalid input syntax for type date: "2023"
+    # CONTEXT:  COPY pull_data_20250811, line 52834, column time: "2023"
+    # InvalidDatetimeFormat: invalid input syntax for type date: "2023"
+    # CONTEXT:  COPY pull_data_20250811, line 52834, column time: "2023"
+    "pophive/20250811/pophive_cosmos_20250811T191622.csv.gz",
+    # These are having duplicate value problems. Probably worth doing a deduplication pass in normalization.
+    "pophive/20260312/pophive_cosmos_20260312T144604.csv.gz",
+    "pophive/20260312/pophive_cosmos_20260312T033359.csv.gz",
+    "pophive/20260319/pophive_cosmos_20260319T013815.csv.gz",
+    "pophive/20260323/pophive_cosmos_20260323T025950.csv.gz",
+    "pophive/20260323/pophive_cosmos_20260323T024943.csv.gz",
 }

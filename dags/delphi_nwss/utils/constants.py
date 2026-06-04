@@ -2,9 +2,16 @@
 
 import os
 
-POKE_INTERVAL_IN_MIN = 10
+from airflow.sdk import Asset
+
+from dags.common.core.constants import ASSET_SUFFIX, RUNTIME_ENVIRONMENT
+
+PIPELINE_ID = "nwss"
+ASSET_NAME = f"{PIPELINE_ID}_{ASSET_SUFFIX}"
+ASSET = Asset(ASSET_NAME)
+
+
 # Schedule override based on environment
-RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT", "local")
 SCHEDULE_OVERRIDE = os.getenv("NWSS_ASSET_SCHEDULE", None)
 match RUNTIME_ENVIRONMENT:
     case "production" | "staging":
@@ -16,7 +23,8 @@ match RUNTIME_ENVIRONMENT:
         # In local, just modify this variable to get the desired schedule.
         SCHEDULE = SCHEDULE_OVERRIDE or None
 
-PIPELINE_ID = "nwss"
+POKE_INTERVAL_IN_MIN = 10
+
 DATASET_MAPPING = {
     "flu": "ymmh-divb",
     "covid": "j9g8-acpt",
@@ -129,6 +137,23 @@ AUX_DATA_VALUE_COLUMNS_TYPED = {
 AUX_DATA_COLUMNS = AUX_DATA_PK_TYPED | AUX_DATA_VALUE_COLUMNS_TYPED
 AUX_DATA_VALUE_COLUMNS = list(AUX_DATA_VALUE_COLUMNS_TYPED.keys())
 
+SIGNAL_VERSIONING_SCHEMA = {
+    "column_types": SIGNAL_LONG_TABLE_COLUMNS,
+    "primary_keys": LONG_TABLE_PK,
+    "value_columns": SIGNAL_VALUE_COLUMNS,
+    "metadata_keys": ["signal", "fill_method", "geo_type", "geo_value"],
+    # Partition is disabled for now.
+    "partition_values": None,
+}
+AUX_DATA_VERSIONING_SCHEMA = {
+    "column_types": AUX_DATA_COLUMNS,
+    "primary_keys": AUX_DATA_PK,
+    "value_columns": AUX_DATA_VALUE_COLUMNS,
+    "metadata_keys": None,
+    # Partition is disabled for now.
+    "partition_values": None,
+}
+
 SOCRATA_PREFIX = "socrata"
 
 DATE_COLUMN_NAME = "sample_collect_date"
@@ -140,3 +165,7 @@ GEOS = {
     # "county": "county_fips",  # TODO add after we figure out how to deal with the geo aggregations
 }
 DATA_SOURCES = {"cdc_verily": "cdc", "state_territory": "state_terr", "wws": "wws", "cdc_biobot": "cdc"}
+
+# Ignore these files during backfill. These can either be temporary or permanent
+# workarounds. Try to annotate a quick reason why files are ignored.
+IGNORED_FILES = set()

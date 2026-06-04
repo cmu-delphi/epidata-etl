@@ -45,8 +45,8 @@ from airflow.providers.postgres.hooks.postgres import PostgresHook
 from airflow.providers.standard.operators.latest_only import LatestOnlyOperator
 from airflow.sdk import Param, dag, task, task_group
 
-from dags.common.operators.s3_postgres_operator import S3ToPostgresOperator
-from dags.common.utils.constants import BASE_SQL_PATH, TAG_UTILS
+from dags.common.core.constants import BASE_SQL_PATH, TAG_UTILS
+from dags.common.pipeline.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.delphi_geomap.constants import GeoCrosswalkConstants
 
 # connection ids
@@ -194,6 +194,10 @@ def get_new_crosswalk_files_task(
     registry_crosswalks = [x[0] for x in registry_crosswalks]
     s3_paths_to_process = [x for x in s3_paths_to_process if x not in registry_crosswalks]
     logger.info("S3 paths that are not in registry: ", s3_paths_to_process=s3_paths_to_process)
+    if not registry_crosswalks and not s3_paths_to_process:
+        raise ValueError(
+            "No crosswalk files found in S3 or registry. Please add crosswalk files to S3 before running the DAG."
+        )
     return s3_paths_to_process
 
 

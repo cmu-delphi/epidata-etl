@@ -91,5 +91,20 @@ def render_sql():
     print("Done!")
 
 
+@app.command()
+def render_one():
+    sql = """
+    SELECT main.*
+    FROM claims_data.long_outpatient_ov__2020_10_10t19_50 AS keys
+    INNER JOIN claims_data_versioned.outpatient_ov AS main
+    ON
+        {% for key in ["signal", "geo_type", "geo_value", "fill_method", "time_value"] -%}
+            main.{{ key }} = keys.{{ key }} AND
+        {% endfor -%}
+        main.report_ts_nominal_end IS NULL
+    """
+    print(jinja2.Template(sql).render(**PARAMS["params"]))
+
+
 if __name__ == "__main__":
     app()

@@ -1,0 +1,176 @@
+# .github/workflows/sync-branches.yml used for release
+# used for setting additional sync prs after create-release
+name: Sync PR Branches
+
+on:
+  workflow_call:
+    inputs:
+      base_to_head:
+        required: false
+        type: string
+      base:
+        required: true
+        type: string
+      head:
+        required: true
+        type: string
+    secrets:
+      GH_PAT:
+        required: false
+  workflow_dispatch:
+    inputs:
+      head_to_base:
+        description: 'Branches to sync (head -> base)'
+        required: true
+        type: choice
+        options:
+          - 'development_to_staging'
+          - 'staging_to_main'
+          - 'main_to_development'
+
+jobs:
+  create_sync_pr:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set GitHub Token
+        id: set_token
+        run: |
+          if [ -n "${{ secrets.GH_PAT }}" ]; then
+            echo "token=${{ secrets.GH_PAT }}" >> $GITHUB_OUTPUT
+          else
+            echo "token=${{ secrets.GITHUB_TOKEN }}" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Resolve base and head
+        id: resolve_branches
+        run: |
+          if [ -n "${{ inputs.head_to_base }}" ]; then
+            HEAD=$(echo "${{ inputs.head_to_base }}" | cut -d'_' -f1)
+            BASE=$(echo "${{ inputs.head_to_base }}" | cut -d'_' -f3)
+          else
+            BASE="${{ inputs.base }}"
+            HEAD="${{ inputs.head }}"
+          fi
+          echo "base=$BASE" >> $GITHUB_OUTPUT
+          echo "head=$HEAD" >> $GITHUB_OUTPUT
+
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ steps.set_token.outputs.token }}
+
+      - name: Get release ticket number
+        id: get_release_ticket
+        env:
+          GH_TOKEN: ${{ steps.set_token.outputs.token }}
+        run: |
+          ISSUE_NUMBER=$(gh issue list -l release --search "sort:created-desc" -L 1 --json number --jq '.[0].number')
+          if [ -z "$ISSUE_NUMBER" ]; then
+            echo "No release issue found"
+            exit 1
+          fi
+          echo "Release issue number: $ISSUE_NUMBER"
+          echo "release_issue_number=$ISSUE_NUMBER" >> $GITHUB_OUTPUT
+
+      - name: Generate commit list
+        id: generate_commits
+        run: |
+          git fetch origin ${{ steps.resolve_branches.outputs.base }} ${{ steps.resolve_branches.outputs.head }}
+          COMMITS=$(git log origin/${{ steps.resolve_branches.outputs.base }}..origin/${{ steps.resolve_branches.outputs.head }} --pretty=format:"%s|||%H" --first-parent | while IFS= read -r line || [ -n "$line" ]; do
+            subject=$(echo "$line" | sed 's/|||.*//')
+            echo "$subject" | grep -q '^Sync PR \[' && continue
+            hash=$(echo "$line" | sed 's/.*|||//')
+            PR=$(echo "$subject" | grep -o '#[0-9]*' | tail -1)
+            if [ -n "$PR" ]; then
+              echo "- $PR"
+            else
+              echo "- $subject https://github.com/${{ github.repository }}/commit/$hash"
+            fi
+          done)
+          echo "$COMMITS" > /tmp/commits.txt
+          echo "commits<<EOF" >> $GITHUB_OUTPUT
+          echo "$COMMITS" >> $GITHUB_OUTPUT
+          echo "EOF" >> $GITHUB_OUTPUT
+
+      - name: Create or update sync PR
+        id: create_pr
+        env:
+          GH_TOKEN: ${{ steps.set_token.outputs.token }}
+        run: |
+          cat > /tmp/pr_body.md << EOF
+          Associated with #${{ steps.get_release_ticket.outputs.release_issue_number }}.
+          ## Commits
+          ${{ steps.generate_commits.outputs.commits }}
+          EOF
+
+          EXISTING_PR=$(gh pr list \
+            --base ${{ steps.resolve_branches.outputs.base }} \
+            --head ${{ steps.resolve_branches.outputs.head }} \
+            --state open \
+            --json number,url \
+            --jq '.[0]')
+
+          EXISTING_PR_NUMBER=$(echo "$EXISTING_PR" | jq -r '.number // empty')
+          EXISTING_PR_URL=$(echo "$EXISTING_PR" | jq -r '.url // empty')
+
+          if [ -n "$EXISTING_PR_NUMBER" ]; then
+            echo "Found existing PR #$EXISTING_PR_NUMBER — updating"
+            gh pr edit "$EXISTING_PR_NUMBER" \
+              --title "Sync PR [${{ steps.resolve_branches.outputs.head }} -> ${{ steps.resolve_branches.outputs.base }}]" \
+              --body-file /tmp/pr_body.md
+            PR_URL="$EXISTING_PR_URL"
+            PR_NUMBER="$EXISTING_PR_NUMBER"
+            echo "Updated PR #$PR_NUMBER"
+          else
+            echo "No existing PR found — creating"
+            PR_URL=$(gh pr create \
+              --base ${{ steps.resolve_branches.outputs.base }} \
+              --head ${{ steps.resolve_branches.outputs.head }} \
+              --title "Sync PR [${{ steps.resolve_branches.outputs.head }} -> ${{ steps.resolve_branches.outputs.base }}]" \
+              --label chore \
+              --body-file /tmp/pr_body.md)
+            PR_NUMBER=$(echo "$PR_URL" | grep -oP '(?<=/pull/)\d+')
+            echo "Created PR #$PR_NUMBER"
+          fi
+
+          if [ -z "$PR_NUMBER" ]; then
+            echo "Failed to extract PR number"
+            exit 1
+          fi
+
+          echo "pr_number=$PR_NUMBER" >> $GITHUB_OUTPUT
+
+      - name: Update release issue
+        if: steps.create_pr.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ steps.set_token.outputs.token }}
+        run: |
+          PR_NUMBER=${{ steps.create_pr.outputs.pr_number }}
+          ISSUE_NUMBER=${{ steps.get_release_ticket.outputs.release_issue_number }}
+          
+          gh issue view "$ISSUE_NUMBER" --json body --jq '.body' > /tmp/issue_current.md
+          
+          NEW_COMMITS=$(cat << 'COMMITS_EOF'
+          ${{ steps.generate_commits.outputs.commits }}
+          COMMITS_EOF
+          while IFS= read -r entry || [ -n "$entry" ]; do
+            [ -z "$entry" ] && continue
+            if ! grep -qF "$entry" /tmp/issue_current.md; then
+              echo "$entry"
+            fi
+          done)
+          
+          NEW_PR_LINE="- #${PR_NUMBER}"
+          
+          awk \
+          -v commits="$NEW_COMMITS" \
+          -v pr="$NEW_PR_LINE" \
+          '
+          /\{\{COMMITS\}\}/  { print commits; print "{{COMMITS}}"; next }
+          /\{\{SYNC_PRS\}\}/ { print pr; print "{{SYNC_PRS}}"; next }
+          { print }
+          ' /tmp/issue_current.md > /tmp/issue_body.md
+          
+          gh issue edit "$ISSUE_NUMBER" --body-file /tmp/issue_body.md
+          echo "Updated issue #$ISSUE_NUMBER with new commits and $NEW_PR_LINE"

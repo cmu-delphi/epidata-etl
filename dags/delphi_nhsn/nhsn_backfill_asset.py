@@ -1,15 +1,23 @@
 """A DAG to queue Asset Events for NHSN files in the S3 bucket."""
 
 import logging
-import time
 from datetime import datetime
 
 import pendulum
-from airflow.sdk import Asset, Metadata, Param, dag, task
+from airflow.sdk import Metadata, dag, task
 
-import dags.common.utils.constants as GLOBAL_CONST
+import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nhsn.utils.constants as CONST
-from dags.common.utils.helper_functions import get_s3_all_files_metadata
+from dags.common.asset.utils.helper_functions import (
+    apply_backfill_order_flags,
+    ensure_dag_params,
+    get_s3_all_files_metadata,
+    throttle_asset_event,
+)
+
+DAG_PARAMS = (
+    GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS | GLOBAL_CONST.DAG_CONTROL_PARAMS | GLOBAL_CONST.BACKFILL_DAG_RUN_PARAMS
+)
 
 
 @dag(
@@ -23,26 +31,7 @@ from dags.common.utils.helper_functions import get_s3_all_files_metadata
         GLOBAL_CONST.TAG_BACKFILL,
         GLOBAL_CONST.TAG_ASSET_GENERATOR,
     ],
-    params={
-        "start_date": Param(type="string", format="date"),
-        "end_date": Param(type="string", format="date"),
-        "load_all_files": Param(
-            False,
-            type="boolean",
-            description="True if we should add every file associated with each logical date. If False then only load the latest file.",
-        ),
-        "patching": Param(
-            False,
-            type="boolean",
-            description="Whether this backfill is for patching or not. Currently just a metadata flag with no other consequences.",
-        ),
-        "delay_assets": Param(
-            10 * 60,
-            type="integer",
-            description="Seconds to sleep between asset events to avoid downstream DAG overwhelm. Default tuned to average ~10 min per legacy Acquisition run.",
-        ),
-    }
-    | GLOBAL_CONST.SKIP_ACQ_PARAM,
+    params=DAG_PARAMS,
 )
 def nhsn_backfill_dag():
     @task
@@ -64,40 +53,47 @@ def nhsn_backfill_dag():
             if start_date <= pendulum.from_format(s3_file.source_date, "YYYYMMDD", tz="UTC") <= end_date
         ]
 
+        # Filter out problematic files before any further processing
+        s3_files = [f for f in s3_files if f.filename not in CONST.IGNORED_FILES]
+
         # If all files are requested, just return
         if context["params"]["load_all_files"]:
-            return [s3_file.__dict__ for s3_file in s3_files]
-
-        # Else, group by source date and pick out the latest file for each date
-        latest_file_by_date = {}
-        for s3_file in s3_files:
-            source_date = s3_file.source_date
-            if source_date not in latest_file_by_date:
-                latest_file_by_date[source_date] = s3_file
-            else:
-                existing_file = latest_file_by_date[source_date]
-                if s3_file.delphi_ts > existing_file.delphi_ts:
+            result = [s3_file.__dict__ for s3_file in s3_files]
+        else:
+            # Else, group by source date and pick out the latest file for each date.
+            # Note that "main" and "prelim" are both considered and the latest is selected.
+            latest_file_by_date = {}
+            for s3_file in s3_files:
+                source_date = s3_file.source_date
+                if source_date not in latest_file_by_date:
                     latest_file_by_date[source_date] = s3_file
+                else:
+                    existing_file = latest_file_by_date[source_date]
+                    if s3_file.delphi_ts > existing_file.delphi_ts:
+                        latest_file_by_date[source_date] = s3_file
+            result = [s3_file.__dict__ for s3_file in latest_file_by_date.values()]
 
-        # Convert back to a list of dicts, so they can be serialized by Airflow
-        return [s3_file.__dict__ for s3_file in latest_file_by_date.values()]
+        result.sort(key=lambda f: f["source_date"])
+        apply_backfill_order_flags(result, context)
+        return result
 
     @task(
-        outlets=[Asset(CONST.ASSET_NAME)],
+        outlets=[CONST.ASSET],
         map_index_template="{{ file_dict['filename'] }}",
         max_active_tis_per_dag=1,
     )
     def create_asset_events(file_dict, **context):
-        file_dict["backfill"] = True
-        file_dict["skip_acquisition"] = context["params"].get("skip_acquisition")
-        # The first asset doesn't need to sleep.
-        if context["ti"].map_index != 0:
-            # Throttle to avoid overwhelming legacy Acquisition.
-            # Also, Airflow will group asset events if they happen too quickly,
-            # so this helps avoid that:
-            # https://github.com/apache/airflow/issues/56750
-            time.sleep(context["params"].get("delay_assets", 1))
-        yield Metadata(Asset(CONST.ASSET_NAME), file_dict)
+        file_dict["init_versioning_with_indices"] = False
+        file_dict["overwrite_flag"] = True
+        merged_file = ensure_dag_params(file_dict, DAG_PARAMS, context)
+        throttle_asset_event(
+            context,
+            dag_id=CONST.PIPELINE_ID,
+            sources=["main"],  # Only one queue for NHSN, since main and prelim go to the same versioning table.
+            queue_key=merged_file["filename"],
+            report_ts_nominal=pendulum.from_format(file_dict["source_date"], "YYYYMMDD"),
+        )
+        yield Metadata(CONST.ASSET, extra=merged_file)
 
     # Due to luck, the Assets will be generated in the order of the input list,
     # but Airflow doesn't guarantee this. It might change in the future. I don't

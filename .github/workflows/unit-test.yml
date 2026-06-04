@@ -6,25 +6,12 @@ name: DAG Unit Test
 on:
   push:
     branches: ["main", "staging", "development"]
-    paths-ignore:
-      - '.github/**'
-      - 'docs/**'
-      - 'docs/*'
-      - '.astro/**'
-      - '**/*.md'
-      - '**/__init__.py'
-      - 'dags/_template/**'
-      - 'dags/test/**'
-      - '*.yaml'
-      - '*.yml'
-      - '*.txt'
-      - 'Justfile'
-      - 'ruff.toml'
-      - 'Dockerfile'
-      - 'minio-init.sh'
+    paths:
+      - 'dags/**/*.py'
+      - 'includes/**'
       - 'packages.txt'
-      - '.env/**'
-  pull_request:
+      - 'requirements.txt'
+      - '!dags/test/**'
     types: [opened, synchronize, reopened, ready_for_review]
     branches: ["main", "staging", "development"]
 
@@ -74,7 +61,7 @@ jobs:
           uv run ruff format --diff
       - name: Generate versioning tests
         run: |
-          uv run tools/generate_test_cases.py generate -s all
+          uv run tools/generate_test_cases.py
       - name: Test with pytest
         run: |
           uv run pytest --cov=dags --cov-config=pyproject.toml

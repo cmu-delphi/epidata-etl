@@ -5,17 +5,32 @@ from datetime import datetime
 
 import pendulum
 from airflow.exceptions import AirflowFailException
-from airflow.sdk import Asset, Label, Metadata, Param, dag, task
+from airflow.sdk import Label, Metadata, Param, dag, task
 from airflow.sdk.bases.sensor import PokeReturnValue
 
-import dags.common.utils.constants as GLOBAL_CONST
+import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nwss.utils.constants as CONST
-from dags.common.operators.socrata_s3_operator import SocrataToS3Operator
-from dags.common.utils.helper_functions import (
+from dags.common.asset.operators.socrata_s3_operator import SocrataToS3Operator
+from dags.common.asset.utils.helper_functions import (
     S3FileMetadata,
     check_if_socrata_updated,
+    ensure_dag_params,
     get_s3_latest_file_metadata,
     make_asset_result,
+    throttle_asset_event,
+)
+
+DAG_PARAMS = (
+    GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS
+    | GLOBAL_CONST.DAG_CONTROL_PARAMS
+    | {
+        "manual_dataset_id": Param(
+            "flu",
+            type="string",
+            enum=list(CONST.DATASET_MAPPING.keys()),
+            description="Which dataset to download from? Only one will be triggered. For manual runs only.",
+        )
+    }
 )
 
 
@@ -25,19 +40,9 @@ from dags.common.utils.helper_functions import (
     tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, "nwss", "nwss_socrata", GLOBAL_CONST.TAG_ASSET_GENERATOR],
     schedule=CONST.SCHEDULE,
     max_active_runs=1,
-    params={
-        "manual_dataset_id": Param(
-            "flu",
-            type="string",
-            enum=list(CONST.DATASET_MAPPING.keys()),
-            description="Which dataset to download from? Only one will be triggered. For manual runs only.",
-        )
-    }
-    | GLOBAL_CONST.FORCE_DOWNLOAD_PARAM,
+    params=DAG_PARAMS,
 )
 def nwss_socrata_asset():
-    nwss_asset = Asset(CONST.ASSET_NAME)
-
     @task.branch
     def branch_on_run_type(**context):
         if re.search("manual", context["run_id"]):
@@ -88,15 +93,23 @@ def nwss_socrata_asset():
         return PokeReturnValue(is_done=False)
 
     @task(
-        outlets=[nwss_asset],
+        outlets=[CONST.ASSET],
         trigger_rule="none_failed_min_one_success",
     )
     def add_asset_metadata(**context):
         filename = context["ti"].xcom_pull(task_ids="branch_on_run_type", key="filename") or context["ti"].xcom_pull(
             task_ids="check_for_updates", key="filename"
         )
-        s3file = S3FileMetadata.from_s3_filename(filename)
-        yield Metadata(nwss_asset, s3file.__dict__)
+        file_dict = S3FileMetadata.from_s3_filename(filename).__dict__
+        merged_file = ensure_dag_params(file_dict, DAG_PARAMS, context)
+        throttle_asset_event(
+            context,
+            dag_id=CONST.PIPELINE_ID,
+            sources=["main"],
+            queue_key=merged_file["filename"],
+            report_ts_nominal=pendulum.from_format(merged_file["source_date"], "YYYYMMDD"),
+        )
+        yield Metadata(asset=CONST.ASSET, extra=merged_file)
 
     branch = branch_on_run_type()
     sensor = check_for_updates()

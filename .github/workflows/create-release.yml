@@ -1,0 +1,75 @@
+name: Create Release
+on:
+  workflow_dispatch:
+    inputs:
+      versionName:
+        description: 'Semantic Version Number (i.e., 5.5.0 or patch, minor, major)'
+        required: true
+        default: patch
+
+jobs:
+  create_release:
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      pull-requests: write
+    steps:
+      - name: Set GitHub Token
+        id: set_token
+        run: |
+          if [ -n "${{ secrets.GH_PAT }}" ]; then
+            echo "token=${{ secrets.GH_PAT }}" >> $GITHUB_OUTPUT
+          else
+            echo "token=${{ secrets.GITHUB_TOKEN }}" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ steps.set_token.outputs.token }}
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Validate development is ahead of main
+        run: |
+          git fetch origin main development
+          COMMIT_COUNT=$(git rev-list --count origin/main..origin/development)
+          if [ "$COMMIT_COUNT" -eq 0 ]; then
+            echo "Error: development has no commits ahead of main. Nothing to release."
+            exit 1
+          fi
+          echo "development is $COMMIT_COUNT commit(s) ahead of main."
+
+      - name: Get next version
+        id: get_next_version
+        run: |
+          pip install bump-my-version
+          VERSION=$(bump-my-version bump --config-file=.bumpversion.toml --dry-run ${{ inputs.versionName }} -v 2>&1 | grep -o 'New version will be [^ ]*' | awk '{print $NF}')
+          echo "Bumped to version: $VERSION"
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+
+      - name: Create Issue
+        id: create_issue
+        env:
+          GH_TOKEN: ${{ steps.set_token.outputs.token }}
+        run: |
+          ISSUE_URL=$(gh issue create \
+            --title "Release ${{ steps.get_next_version.outputs.version }}" \
+            --label "release" \
+            --body-file .github/templates/release.md)
+          ISSUE_NUMBER=${ISSUE_URL##*/}
+          echo "Created issue number: $ISSUE_NUMBER"
+          echo "release_issue_number=$ISSUE_NUMBER" >> $GITHUB_OUTPUT
+
+  sync_dev_to_staging:
+    needs: create_release
+    uses: ./.github/workflows/sync-branches.yml
+    with:
+      base: staging
+      head: development
+    secrets:
+      GH_PAT: ${{ secrets.GH_PAT }}

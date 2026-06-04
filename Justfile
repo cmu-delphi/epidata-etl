@@ -103,16 +103,12 @@ load-minio-test-data:
     aws s3 cp tests/data/sample/quartz/fakequartzdata.csv "s3://localdev/quartz-sars/${current_timestamp}/"
     aws s3 cp tests/data/sample/quartz/fakequartzdata.csv "s3://localdev/quartz-flu/${current_timestamp}/"
 
-    # Copy all .csv.gz and .parquet files from tests/data/full/**/**, preserving directory structure
+    # Copy all .csv.gz and .parquet files from tests/data/full to Minio. This will preserve the directory structure, so make sure the
+    # files there reflect how you want them to be on Minio. For instance:
     # e.g. tests/data/full/nssp/20241108/pull_data_20241108T090000.csv.gz -> s3://localdev/nssp/20241108/pull_data_20241108T090000.csv.gz
     # e.g. tests/data/full/geomap/geomapper_crosswalk_20190101.parquet -> s3://localdev/geomap/geomapper_crosswalk_20190101.parquet
-    find tests/data/full -type f \( -name "*.csv.gz" -o -name "*.parquet" \) | while read -r file; do
-        # Extract the relative path after tests/data/full/
-        relative_path="${file#tests/data/full/}"
+    aws s3 cp "tests/data/full" "s3://localdev/" --recursive --exclude "*" --include "*.csv.gz" --include "*.parquet"
 
-        # Copy to S3 preserving the directory structure
-        aws s3 cp "$file" "s3://localdev/$relative_path"
-    done
 
 # Clear existing bucket. Not always needed, but sometimes handy.
 clear-minio-test-data:

@@ -156,35 +156,26 @@ def generate(
         Path,
         typer.Option("--output-dir", "-o", help="Base directory for generated files"),
     ] = Path("tests/data/full/versioning"),
-    scenario_name: Annotated[
-        str | None,
-        typer.Option(
-            "--scenario-name", "-s", help="Name of the scenario to generate. Use 'all' to generate all scenarios."
-        ),
-    ] = None,
     dry_run: Annotated[
         bool,
         typer.Option("--dry-run", "-n", help="Show what would be generated without writing files"),
     ] = False,
+    clear: Annotated[
+        bool,
+        typer.Option("--clear/--no-clear", help="Clear the output directory before generating"),
+    ] = True,
 ):
-    """Generate CSV files and metadata for one or all scenarios."""
+    """Generate CSV files and metadata for all scenarios."""
     scenarios = get_all_scenarios()
 
-    if scenario_name is None:
-        typer.echo("Error: Scenario name is required. Use 'all' to generate all scenarios.", err=True)
-        raise typer.Exit(1)
+    if clear and not dry_run and output_dir.exists():
+        typer.echo(f"Clearing existing directory: {output_dir}")
+        shutil.rmtree(output_dir)
 
-    if scenario_name == "all":
-        typer.echo(f"Generating all {len(scenarios)} scenarios...")
-        typer.echo(f"Base output directory: {output_dir}\n")
+    typer.echo(f"Generating all {len(scenarios)} scenarios...")
+    typer.echo(f"Base output directory: {output_dir}\n")
 
-        for name in sorted(scenarios.keys()):
-            generate(output_dir=output_dir, scenario_name=name, dry_run=dry_run)
-    else:
-        if scenario_name not in scenarios:
-            typer.echo(f"Error: Unknown scenario '{scenario_name}'", err=True)
-            raise typer.Exit(1)
-
+    for scenario_name in sorted(scenarios.keys()):
         scenario = scenarios[scenario_name]
         scenario_output_dir = output_dir / scenario_name
 
@@ -194,70 +185,12 @@ def generate(
         typer.echo(f"Output directory: {scenario_output_dir}")
         typer.echo()
 
-        # If the directory exists, clear it and overwrite it.
-        if scenario_output_dir.exists():
-            typer.echo(f"Clearing existing directory: {scenario_output_dir}")
-            shutil.rmtree(scenario_output_dir)
-
         generated_files = generate_csv_files(scenario, scenario_output_dir, dry_run)
         generate_metadata(scenario, generated_files, scenario_output_dir / "metadata.txt", dry_run)
         generate_expected_timeline(scenario, scenario_output_dir / "expected_timeline.csv", dry_run)
 
         if not dry_run:
             typer.echo(f"\n✓ Successfully generated {len(generated_files)} CSV files for scenario '{scenario_name}'")
-
-
-@app.command()
-def list_scenarios():
-    """List all available test scenarios with optional coverage summary."""
-    scenarios = get_all_scenarios()
-
-    by_category: dict[str, list[Scenario]] = {}
-    for scenario in scenarios.values():
-        if scenario.category not in by_category:
-            by_category[scenario.category] = []
-        by_category[scenario.category].append(scenario)
-
-    typer.echo("Available test scenarios:\n")
-
-    for category in sorted(by_category.keys()):
-        typer.echo(f"{category.upper()}:")
-        for scenario in sorted(by_category[category], key=lambda s: s.name):
-            typer.echo(f"  {scenario.name}")
-            typer.echo(f"    {scenario.description}")
-            typer.echo(f"    Case types: {', '.join(row[5] for row in scenario.expected_ranges)}")
-        typer.echo()
-
-    typer.echo("=" * 60)
-    typer.echo("CASE TYPE COVERAGE SUMMARY\n")
-
-    case_type_coverage: dict[str, list[str]] = {}
-
-    for scenario in scenarios.values():
-        case_types = [row[5] for row in scenario.expected_ranges]
-        for case_type in case_types:
-            if case_type not in case_type_coverage:
-                case_type_coverage[case_type] = []
-            case_type_coverage[case_type].append(scenario.name)
-
-    typer.echo(f"Total scenarios: {len(scenarios)}")
-    typer.echo(f"Unique case types covered: {len(case_type_coverage)}\n")
-
-    expected_case_types = [
-        "new_key",
-        "update_exact_match",
-        "split_left",
-        "split_right",
-        "split_middle",
-    ]
-
-    for case_type in expected_case_types:
-        if case_type in case_type_coverage:
-            count = len(case_type_coverage[case_type])
-            typer.echo(f"✓ {case_type:20} {count:3} scenario(s)")
-        else:
-            typer.echo(f"✗ {case_type:20} NOT COVERED")
-    typer.echo()
 
 
 def get_all_scenarios() -> dict[str, Scenario]:
@@ -645,6 +578,177 @@ def get_all_scenarios() -> dict[str, Scenario]:
             ("2025-04-01", None, "Wyoming", 100000, "2025-07-01", "split_middle"),
         ],
     )
+
+    # fmt: off
+    # TODO: Fix these or route around them. 
+    # Discussion thread: https://github.com/cmu-delphi/epidata-etl/pull/587
+    # scenarios["idfk1"] = Scenario(
+    #     name="idfk1",
+    #     description="patches with sporadically-appearing keys",
+    #     category="idfk1",
+    #     timeline=[
+    #         ("2025-01-01", "2025-01-01", "A",  1),
+    #         ("2025-01-01", "2025-01-01", "BB", 10),
+
+    #         ("2025-01-04", "2025-01-04", "A",  4),
+    #         ("2025-01-04", "2025-01-04", "BB", 40),
+
+    #         # first patch, has no "BB" entry
+    #         ("2025-01-03", "2025-01-05", "A",  3),
+
+    #         # problematic: picks up jan 3 reporting date, even though "BB" was not reported then, with regressed value
+    #         ("2025-01-02", "2025-01-06", "BB", 20),
+    #     ],
+    #     expected_ranges=[
+    #         ("2025-01-01", "2025-01-03", "A",  1,  "2025-01-05", "?"),
+    #         ("2025-01-03", "2025-01-04", "A",  3,  "2025-01-05", "?"),
+    #         ("2025-01-04", None,         "A",  4,  "2025-01-04", "?"),
+    #         ("2025-01-01", "2025-01-02", "BB", 10, "2025-01-06", "?"),
+    #         ("2025-01-02", "2025-01-04", "BB", 20, "2025-01-06", "?"),
+    #         ("2025-01-04", None,         "BB", 40, "2025-01-04", "?"),
+    #     ],
+    # )
+    # scenarios["idfk2"] = Scenario(
+    #     name="idfk2",
+    #     description="patches with sporadically-appearing keys, simpler",
+    #     category="idfk2",
+    #     timeline=[
+    #         # load "X" on the 2nd, as normal
+    #         ("2025-01-02", "2025-01-02", "X", 2),
+    #         # patch "O" on the 3rd for data from the 1st
+    #         # problematic: doesnt get marked as an open-ended interval
+    #         ("2025-01-01", "2025-01-03", "O", 1),
+    #     ],
+    #     expected_ranges=[
+    #         ("2025-01-02", None, "X", 2, "2025-01-02", "?"),
+    #         ("2025-01-01", None, "O", 1, "2025-01-03", "?"),
+    #     ],
+    # )
+    # scenarios["idfk3"] = Scenario(
+    #     name="idfk3",
+    #     description="non-patch with sporadically-appearing keys, simpler",
+    #     category="idfk3",
+    #     timeline=[
+    #         # load "X" on the 2nd, as normal
+    #         ("2025-01-02", "2025-01-02", "X", 2),
+    #         # load "O" on the 1st, as normal
+    #         ("2025-01-01", "2025-01-01", "O", 1),
+    #     ],
+    #     expected_ranges=[
+    #         ("2025-01-02", None, "X", 2, "2025-01-02", "?"),
+    #         ("2025-01-01", None, "O", 1, "2025-01-01", "?"),
+    #     ],
+    # )
+    # # This scenario fails. But if you reverse the load order (rows 3 and 4
+    # # before rows 1 and 2), you'll get a different result that passes. (The X
+    # # will be bounded above rather than being open).
+    # scenarios["idfk4"] = Scenario(
+    #     name="idfk4",
+    #     description="patches with time value filtering",
+    #     category="idfk4",
+    #     timeline=[
+    #         # Load initial data.
+    #         ("2025-01-10", "2025-01-10", "Y", 1),
+    #         ("2025-01-10", "2025-01-10", "X", 2),
+    #         # Load next data drop.
+    #         ("2025-01-11", "2025-01-11", "Z", 11),
+    #         ("2025-01-11", "2025-01-11", "Y", 12),
+    #     ],
+    #     expected_ranges=[
+    #         ("2025-01-10", None, "X", 2, "2025-01-10", "?"),
+    #         ("2025-01-10", "2025-01-11", "Y", 2, "2025-01-11", "?"),
+    #         ("2025-01-11", None, "Y", 12, "2025-01-11", "?"),
+    #         ("2025-01-11", None, "Z", 11, "2025-01-11", "?"),
+    #     ],
+    # )
+
+    # The next two test cases are linked: they have different timelines, but the
+    # same expected output. This is to test that the order of patches doesn't
+    # affect the final result, as long as the timestamps are the same.
+    scenarios["patch_order_invariance11"] = Scenario(
+        name="patch_order_invariance11",
+        description="Forward data -> patch -> forward data -> patch -> ... ",
+        category="category_b",
+        timeline=[
+            # Forward: insert multiple values
+            ("2025-01-01", "2025-01-01", "A", 1),
+            ("2025-01-05", "2025-01-02", "A", 2),
+            # Patch 1: update in the middle
+            ("2025-01-02", "2025-01-03", "A", 3),
+            # Patch 2: update again
+            ("2025-01-03", "2025-01-04", "A", 4),
+        ],
+        expected_ranges=[
+            ("2025-01-01", "2025-01-02", "A", 1, "2025-01-03", "?"),
+            ("2025-01-02", "2025-01-03", "A", 3, "2025-01-04", "?"),
+            ("2025-01-03", "2025-01-05", "A", 4, "2025-01-04", "?"),
+            ("2025-01-05", None, "A", 2, "2025-01-02", "?"),
+        ],
+    )
+    scenarios["patch_order_invariance12"] = Scenario(
+        name="patch_order_invariance12",
+        description="Forward data -> patch -> forward data -> patch -> ... ",
+        category="category_b",
+        timeline=[
+            # Forward: insert multiple values
+            ("2025-01-01", "2025-01-01", "A", 1),
+            ("2025-01-05", "2025-01-02", "A", 2),
+            # Patch 2: update again
+            ("2025-01-03", "2025-01-03", "A", 4),
+            # Patch 1: update in the middle
+            ("2025-01-02", "2025-01-04", "A", 3),
+        ],
+        expected_ranges=[
+            ("2025-01-01", "2025-01-02", "A", 1, "2025-01-04", "?"),
+            ("2025-01-02", "2025-01-03", "A", 3, "2025-01-04", "?"),
+            ("2025-01-03", "2025-01-05", "A", 4, "2025-01-03", "?"),
+            ("2025-01-05", None, "A", 2, "2025-01-02", "?"),
+        ],
+    )
+
+    # A similar case to the above, but here the patch has the same data, so has
+    # a chance to be filtered out. This test crucially depends on patch
+    # "validity semantics": does a patch last until the next changed value or
+    # until the next pipeline run? If the former, then we will get a different
+    # result, depending on the order of the patches. If the latter, then we are
+    # order in variant. For this reason, we choose the latter semantics.
+    scenarios["patch_order_invariance21"] = Scenario(
+        name="patch_order_invariance21",
+        description="Forward data -> patch -> forward data -> patch -> ... ",
+        category="category_b",
+        timeline=[
+            # Forward: insert multiple values
+            ("2025-01-01", "2025-01-01", "A", 1),
+            # Patch 1: a duplicate value (should be no-op)
+            ("2025-01-05", "2025-01-02", "A", 1),
+            # Patch 2: update in the middle
+            ("2025-01-03", "2025-01-04", "A", 4),
+        ],
+        expected_ranges=[
+            ("2025-01-01", "2025-01-03", "A", 1, "2025-01-04", "?"),
+            ("2025-01-03", "2025-01-05", "A", 4, "2025-01-04", "?"),
+            ("2025-01-05", None, "A", 1, "2025-01-04", "?"),
+        ],
+    )
+    scenarios["patch_order_invariance22"] = Scenario(
+        name="patch_order_invariance22",
+        description="Forward data -> patch -> forward data -> patch -> ... ",
+        category="category_b",
+        timeline=[
+            # Forward: insert multiple values
+            ("2025-01-01", "2025-01-01", "A", 1),
+            # Patch 1: update in the middle
+            ("2025-01-03", "2025-01-02", "A", 4),
+            # Patch 2: update at the end
+            ("2025-01-05", "2025-01-04", "A", 1),
+        ],
+        expected_ranges=[
+            ("2025-01-01", "2025-01-03", "A", 1, "2025-01-02", "?"),
+            ("2025-01-03", "2025-01-05", "A", 4, "2025-01-04", "?"),
+            ("2025-01-05", None, "A", 1, "2025-01-04", "?"),
+        ],
+    )
+    # fmt: on
 
     return scenarios
 

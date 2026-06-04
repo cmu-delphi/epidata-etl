@@ -13,6 +13,31 @@ FROM {{ params.source }}.{{ params.from_table_name }}
 WHERE sample_id IS NOT NULL
 ON CONFLICT (sample_id) DO NOTHING;
 
+-- There are a couple early files with different schemas. Rename them.
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = '{{ params.source }}'
+          AND table_name = '{{ params.from_table_name }}'
+          AND column_name = 'sewershed_id'
+    ) THEN
+        ALTER TABLE {{ params.source }}.{{ params.from_table_name }}
+        RENAME COLUMN sewershed_id TO site;
+    END IF;
+
+    IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = '{{ params.source }}'
+          AND table_name = '{{ params.from_table_name }}'
+          AND column_name = 'wwtp_jurisdiction'
+    ) THEN
+        ALTER TABLE {{ params.source }}.{{ params.from_table_name }}
+        RENAME COLUMN wwtp_jurisdiction TO state_territory;
+    END IF;
+END $$;
+
+
 DROP TABLE IF EXISTS {{ params.source }}.{{ params.to_table_name }};
 CREATE TABLE {{ params.source }}.{{ params.to_table_name }} AS
 SELECT
@@ -20,9 +45,9 @@ SELECT
         {% if key in params.signal_columns -%}
             CAST({{ key }} AS DOUBLE PRECISION),
         {% elif params.columns[key].upper() == 'INT' -%}
-            SPLIT_PART({{ key }}, '.', 1)::INT AS {{ key }},
+            CASE WHEN pg_input_is_valid({{ key }}, 'NUMERIC') THEN SPLIT_PART({{ key }}, '.', 1)::INT ELSE NULL END AS {{ key }},
         {% elif params.columns[key].upper() == 'BOOLEAN' -%}
-            CASE WHEN lower({{ key }}) = 'yes' THEN TRUE WHEN lower({{ key }}) = 'no' THEN FALSE ELSE NULL END AS {{ key }},
+            CASE WHEN pg_input_is_valid({{ key }}, 'BOOLEAN') THEN {{ key }}::BOOLEAN ELSE NULL END AS {{ key }},
         {% elif params.columns[key].upper() != 'TEXT' -%}
             CAST({{ key }} AS {{ params.columns[key] }}) AS {{ key }},
         {% else -%}

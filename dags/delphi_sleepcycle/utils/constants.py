@@ -3,10 +3,12 @@
 import os
 
 import pendulum
+from airflow.sdk import Asset, AssetAlias
 from airflow.timetables.events import EventsTimetable
 
+from dags.common.core.constants import ASSET_SUFFIX
+
 # If True, will pull from API.
-FORCE_DOWNLOAD_NEW = False
 POKE_INTERVAL_IN_MIN = 10
 
 RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT", "local")
@@ -29,3 +31,6 @@ match RUNTIME_ENVIRONMENT:
 
 PIPELINE_ID = "sleepcycle"
 ASSET_NAME = "sleepcycle_asset"
+ASSET_ALIAS = f"{PIPELINE_ID}_{ASSET_SUFFIX}"
+ASSET = Asset(ASSET_NAME)
+ASSET_ALIAS = AssetAlias(ASSET_ALIAS)
