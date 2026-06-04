@@ -14,6 +14,13 @@
 -- This setting lasts for the user session.
 SET work_mem = '16MB';
 
+-- Stopgap: the geo-to-geo join matches the source table against an aggregated
+-- subquery on correlated keys (group cols + geo), which Postgres estimates as
+-- rows=1 and plans as a nested loop that rescans the source thousands of times
+-- (minutes per run). Forcing hash/merge joins sidesteps the misestimate.
+-- TODO: remove once the windowed-denominator rewrite lands (drops the self-join).
+SET enable_nestloop = off;
+
 -- Drop the load table if it exists to prevent errors.
 DROP TABLE IF EXISTS {{ params.source }}.{{ params.to_table_name }};
 
