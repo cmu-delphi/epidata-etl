@@ -14,7 +14,6 @@ on:
       - "!dags/test/**"
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    branches: ["main", "staging", "development"]
 
 permissions:
   contents: read

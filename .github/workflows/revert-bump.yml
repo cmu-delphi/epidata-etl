@@ -2,6 +2,7 @@
 name: Revert Version Bump
 
 on:
+  workflow_dispatch:
   pull_request:
     types:
       - closed
@@ -11,8 +12,11 @@ on:
 jobs:
   revert_version_bump:
     if: |
-      github.event.pull_request.merged == false &&
-      startsWith(github.event.pull_request.head.ref, 'staging')
+      github.event_name == 'workflow_dispatch' ||
+      (
+        github.event.pull_request.merged == false &&
+        startsWith(github.event.pull_request.head.ref, 'staging')
+      )
     runs-on: ubuntu-latest
     steps:
       - name: Set GitHub Token
