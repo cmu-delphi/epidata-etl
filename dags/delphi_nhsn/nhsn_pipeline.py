@@ -146,6 +146,7 @@ def nhsn():
         raw_file_name=config["filename"],
         versioning_config=config["versioning_config"],
         version_table_name="main",  # We use a single versioning table.
+        versioned_asset=CONST.VERSIONED_ASSET,
     )
 
     cleanup = drop_temp_tables_by_pattern(

@@ -23,6 +23,7 @@ match RUNTIME_ENVIRONMENT:
 PIPELINE_ID = "nhsn"
 ASSET_NAME = f"{PIPELINE_ID}_{ASSET_SUFFIX}"
 ASSET = Asset(ASSET_NAME)
+VERSIONED_ASSET = Asset(f"{PIPELINE_ID}_versioned_asset")
 
 LONG_TABLE_NAME = "long"
 GEOS = ["state", "hhs", "census_region", "census_division", "nation"]

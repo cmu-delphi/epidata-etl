@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pendulum
 import structlog
-from airflow.sdk import PokeReturnValue, task, task_group
+from airflow.sdk import Asset, PokeReturnValue, task, task_group
 from airflow.task.trigger_rule import TriggerRule
 
 from dags.common.core.constants import STALE_QUEUE_ENTRY_HOURS
@@ -32,6 +32,7 @@ def make_versioning_tasks(
     # Dmitry: ~1e-08 for double precision on my machine. https://docs.python.org/3/library/sys.html#sys.float_info
     value_tolerance: float = math.sqrt(sys.float_info.epsilon),
     pipeline_run_schema: str = "versioning",
+    versioned_asset: Asset | None = None,
 ):  # pragma: no cover
     """Create versioning tasks for a pipeline.
 
@@ -260,6 +261,22 @@ def make_versioning_tasks(
     _dequeue = dequeue_run(raw_file_name, version_table_name)
 
     (_wait_for_earlier_runs >> versioning_setup >> versioning_ingest >> [_dequeue, _rebuild])
+
+    if versioned_asset is not None:
+
+        @task(outlets=[versioned_asset])
+        def emit_versioned_asset_task(report_ts_nominal, **context):
+            from airflow.sdk import Metadata
+
+            yield Metadata(
+                asset=versioned_asset,
+                extra={"report_ts_nominal": str(report_ts_nominal)},
+                alias=versioned_asset,
+            )
+
+        _emit = emit_versioned_asset_task(report_ts_nominal)
+        versioning_ingest >> _emit
+
     return {
         "before": versioning_setup,
         "after": versioning_ingest,
