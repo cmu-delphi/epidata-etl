@@ -63,7 +63,7 @@ def claims_asset():
     )(dates)
 
     @task(
-        outlets=[CONST.ASSET_ALIAS],
+        outlets=[CONST.ASSET],
         map_index_template="{{ file['source_timestamp_key'] }}",
         max_active_tis_per_dag=1,
     )
@@ -82,7 +82,6 @@ def claims_asset():
         yield Metadata(
             asset=CONST.ASSET,
             extra=merged_file,
-            alias=CONST.ASSET_ALIAS,
         )
 
     add_asset_metadata.expand(file=files)

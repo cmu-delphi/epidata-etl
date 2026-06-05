@@ -74,7 +74,7 @@ def process_county_or_hrr(geo_level, raw_geo_level, source_timestamp_key, source
 
 
 @task_group
-def process_other_geo(geo_level, source_timestamp_key, source):
+def process_other_geo(geo_level, source_timestamp_key, source, crosswalk_table_name):
     geomapped = GeomapOperator(
         task_id=f"extract_{geo_level}_table",
         conn_id=GLOBAL_CONST.PG_CONN_ID,
@@ -89,7 +89,7 @@ def process_other_geo(geo_level, source_timestamp_key, source):
         data_col_to=CONST.DATA_COLUMNS,
         group_by_cols=["time_value"],
         from_geo_col="geo_value",
-        crosswalk_version_id=CONST.CROSSWALK_VERSION,
+        crosswalk_table_name=crosswalk_table_name,
     )
 
     geo_7dsum = calc_seven_day_sum.override(task_id=f"{geo_level}_calc_seven_day_sum")(

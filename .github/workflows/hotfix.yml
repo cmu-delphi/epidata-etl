@@ -1,0 +1,136 @@
+# .github/workflows/hotfix.yml
+name: Hotfix Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      versionName:
+        description: 'Version to bump to (e.g. 5.5.1 or patch)'
+        required: true
+        default: patch
+      hotfixBranch:
+        description: 'Branch containing the hotfix'
+        required: true
+        default: staging
+      usePatToken:
+        description: 'Use PAT token (required for forked repos) - used for testing'
+        required: false
+        default: 'false'
+        type: choice
+        options:
+          - 'false'
+          - 'true'
+
+jobs:
+  create_hotfix_issue:
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      pull-requests: write
+    outputs:
+      release_issue_number: ${{ steps.create_issue.outputs.release_issue_number }}
+    steps:
+      - name: Set GitHub Token
+        id: set_token
+        run: |
+          if [ "${{ inputs.usePatToken }}" = "true" ]; then
+            echo "token=${{ secrets.GH_PAT }}" >> $GITHUB_OUTPUT
+          else
+            echo "token=${{ secrets.GITHUB_TOKEN }}" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ steps.set_token.outputs.token }}
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Validate hotfix branch is ahead of staging
+        run: |
+          git fetch origin staging ${{ inputs.hotfixBranch }}
+          if [ "${{ inputs.hotfixBranch }}" = "staging" ]; then
+            echo "hotfixBranch is staging — skipping ahead-of-staging check."
+            exit 0
+          fi
+          COMMIT_COUNT=$(git rev-list --count origin/staging..origin/${{ inputs.hotfixBranch }})
+          if [ "$COMMIT_COUNT" -eq 0 ]; then
+            echo "Error: ${{ inputs.hotfixBranch }} has no commits ahead of staging. Nothing to hotfix."
+            exit 1
+          fi
+          echo "${{ inputs.hotfixBranch }} is $COMMIT_COUNT commit(s) ahead of staging."
+
+      - name: Get next version (dry run)
+        id: get_next_version
+        run: |
+          pip install bump-my-version
+          VERSION=$(bump-my-version bump --config-file=.bumpversion.toml --dry-run ${{ inputs.versionName }} -v 2>&1 | grep -o 'New version will be [^ ]*' | awk '{print $NF}')
+          echo "Bumped to version: $VERSION"
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+
+      - name: Generate commit list
+        id: commits
+        run: |
+          git fetch origin staging ${{ inputs.hotfixBranch }}
+          while IFS= read -r line || [ -n "$line" ]; do
+            subject=$(echo "$line" | sed 's/|||.*//')
+            hash=$(echo "$line" | tr -d '\r' | sed 's/.*|||//')
+            PR=$(echo "$subject" | grep -o '#[0-9][0-9]*' | tail -1)
+            if [ -n "$PR" ]; then
+              echo "- $PR" >> /tmp/commits.txt
+            else
+              echo "- https://github.com/${{ github.repository }}/commit/$hash" >> /tmp/commits.txt
+            fi
+          done < <(git log origin/staging..origin/${{ inputs.hotfixBranch }} --pretty=format:"%s|||%H" --no-merges)
+          echo "Generated commits:"
+          cat /tmp/commits.txt
+
+      - name: Create hotfix issue
+        id: create_issue
+        env:
+          GH_TOKEN: ${{ steps.set_token.outputs.token }}
+        run: |
+          COMMITS=$(cat /tmp/commits.txt)
+          awk -v commits="$COMMITS" '{gsub(/\{\{COMMITS\}\}/, commits); print}' .github/templates/release.md > /tmp/issue_body.md
+
+          ISSUE_URL=$(gh issue create \
+            --title "Release ${{ steps.get_next_version.outputs.version }}" \
+            --label "release,hotfix" \
+            --body-file /tmp/issue_body.md)
+          ISSUE_NUMBER=${ISSUE_URL##*/}
+          echo "Created hotfix issue: $ISSUE_NUMBER"
+          echo "release_issue_number=$ISSUE_NUMBER" >> $GITHUB_OUTPUT
+
+  merge_to_staging:
+    needs: create_hotfix_issue
+    if: inputs.hotfixBranch != 'staging'
+    uses: ./.github/workflows/sync-branches.yml
+    with:
+      base: staging
+      head: ${{ inputs.hotfixBranch }}
+    secrets:
+      GH_PAT: ${{ secrets.GH_PAT }}
+
+  bump_version:
+    needs: [create_hotfix_issue, merge_to_staging]
+    if: always() && needs.create_hotfix_issue.result == 'success' && (needs.merge_to_staging.result == 'success' || needs.merge_to_staging.result == 'skipped')
+    uses: ./.github/workflows/bump-version.yml
+    with:
+      version_name: ${{ inputs.versionName }}
+      branch: staging
+    secrets:
+      GH_PAT: ${{ secrets.GH_PAT }}
+
+  sync_staging_to_main:
+    needs: [bump_version]
+    uses: ./.github/workflows/sync-branches.yml
+    with:
+      base: main
+      head: staging
+      head_sha: ${{ needs.bump_version.outputs.commit_sha }}
+    secrets:
+      GH_PAT: ${{ secrets.GH_PAT }}

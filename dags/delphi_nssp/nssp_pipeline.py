@@ -1,5 +1,6 @@
 """indicator pipeline for nssp"""
 
+import re
 from datetime import datetime
 from pathlib import Path
 
@@ -11,9 +12,11 @@ import dags.delphi_nssp.utils.constants as CONST
 from dags.common.pipeline.operators.acq_operator import AcquisitionOperator
 from dags.common.pipeline.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
+from dags.common.pipeline.utils.crosswalk import resolve_crosswalk_table_task
 from dags.common.pipeline.utils.helper_functions import (
     drop_temp_tables_by_pattern,
     get_asset_metadata,
+    make_create_schema_task,
     print_asset_metadata,
     resolve_config_bundle,
     run_sql,
@@ -67,16 +70,18 @@ def nssp():
             raise ValueError(
                 "Expected 'source_date' field in asset metadata, but it wasn't present. Check upstream asset events."
             )
+        file_ts = re.search(r"(\d{8}T\d{6})", asset_metadata["filename"]).group(1).lower()
 
         versioning_config = resolve_config_bundle(
             GLOBAL_CONST.VERSIONING_CONFIG, triggering_asset_events, CONST.ASSET, context
         )
         return {
             **{k: v for k, v in asset_metadata.items() if k not in versioning_config},
+            "file_ts": file_ts,
             "table_prefix": table_prefix,
-            "load_table_name": f"{table_prefix}_{source_date}",
-            "normalized_table_name": f"{table_prefix}_normalized_{source_date}",
-            "long_table_name": f"{table_prefix}_{CONST.LONG_TABLE_NAME}_{source_date}",
+            "load_table_name": f"{table_prefix}_{file_ts}",
+            "normalized_table_name": f"{table_prefix}_normalized_{file_ts}",
+            "long_table_name": f"{table_prefix}_{CONST.LONG_TABLE_NAME}_{file_ts}",
             "acq_source_name": acq_source,
             "overwrite_flag": overwrite_flag,
             "overwrite_mode": "drop-create" if overwrite_flag else "create",
@@ -84,6 +89,7 @@ def nssp():
         }
 
     config = resolve_pipeline_config()
+    create_schemas = make_create_schema_task(CONST.PIPELINE_ID)
 
     _create_long_table = run_sql.override(task_id="create_long_table")(
         Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/common/create_and_overwrite_tables.sql"),
@@ -109,16 +115,17 @@ def nssp():
     )
 
     normalize_load_table = normalize_nssp_table(
-        config["source_date"], config["table_prefix"], config["normalized_table_name"]
+        config["file_ts"], config["table_prefix"], config["normalized_table_name"]
     )
+    crosswalk_table_name = resolve_crosswalk_table_task(version_id=CONST.CROSSWALK_VERSION)
     geomapping_task = nssp_geomapping(
-        source_date_str=config["source_date"],
+        file_ts=config["file_ts"],
         load_table_prefix=config["table_prefix"],
-        crosswalk_version_id=CONST.CROSSWALK_VERSION,
+        crosswalk_table_name=crosswalk_table_name,
         value_col="value",
     )
 
-    acq_table = make_acq_table(config["table_prefix"], config["source_date"], value_col="value")
+    acq_table = make_acq_table(config["table_prefix"], config["file_ts"], value_col="value")
 
     acquisition_task = AcquisitionOperator(
         postgres_conn_id=GLOBAL_CONST.PG_CONN_ID,
@@ -145,11 +152,12 @@ def nssp():
     )
 
     _cleanup = drop_temp_tables_by_pattern(
-        CONST.PIPELINE_ID, GLOBAL_CONST.PG_CONN_ID, config["drop_temp_tables"], config["source_date"]
+        CONST.PIPELINE_ID, GLOBAL_CONST.PG_CONN_ID, config["drop_temp_tables"], config["file_ts"]
     )
 
     (
         config
+        >> create_schemas
         >> _create_long_table
         >> pull_nssp_from_s3
         >> normalize_load_table

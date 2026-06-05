@@ -11,6 +11,7 @@ jobs:
   create_release:
     runs-on: ubuntu-latest
     permissions:
+      contents: read
       issues: write
       pull-requests: write
     steps:
@@ -47,11 +48,14 @@ jobs:
       - name: Get next version
         id: get_next_version
         run: |
-          pip install bump-my-version
-          VERSION=$(bump-my-version bump --config-file=.bumpversion.toml --dry-run ${{ inputs.versionName }} -v 2>&1 | grep -o 'New version will be [^ ]*' | awk '{print $NF}')
+          if [[ "${{ inputs.versionName }}" =~ ^[0-9]+\.[0-9]+(.[0-9]+)*$ ]]; then
+            VERSION="${{ inputs.versionName }}"
+          else
+            pip install bump-my-version
+            VERSION=$(bump-my-version bump --config-file=.bumpversion.toml --dry-run "${{ inputs.versionName }}" -v 2>&1 | grep -o 'New version will be [^ ]*' | awk '{print $NF}')
+          fi
           echo "Bumped to version: $VERSION"
           echo "version=$VERSION" >> $GITHUB_OUTPUT
-
       - name: Create Issue
         id: create_issue
         env:

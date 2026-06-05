@@ -1,115 +1,179 @@
-"""Operator for mapping between different geographic levels."""
+"""Operator for mapping between different geographic levels.
 
-from collections.abc import Sequence
+See https://github.com/cmu-delphi/epidata-etl/wiki/Geomapping-Documentation
+for architecture details and instructions on adding new geographic types.
+"""
+
+from pathlib import Path
 from typing import Literal, get_args
 
-import psycopg2
+from airflow.sdk import BaseOperator
 
-from dags.common.pipeline.operators.sql_double_template import SQLExecuteQueryDoubleOperator
+from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 
-LIT_GEO_TYPES = Literal[
+LIT_GEO_KEY_TYPES = Literal[
     "county",
     "zip",
     "state",
-    "state_num",
-    "state_name",
     "msa",
     "hrr",
     "hsa_dha",
     "hsa_nci",
     "hhs",
+    "census_region",
+    "census_division",
+    "nation",
+]
+LIT_GEO_VALUE_TYPES = Literal[
+    "state_num",
+    "state_name",
     "county_name",
     "zip_name",
     "msa_name",
     "hsa_dha_name",
     "hsa_nci_name",
     "hrr_name",
-    "nation",
 ]
-geo_types = get_args(LIT_GEO_TYPES)
+LIT_GEO_TYPES = LIT_GEO_KEY_TYPES | LIT_GEO_VALUE_TYPES
+geo_key_types = get_args(LIT_GEO_KEY_TYPES)
+geo_value_types = get_args(LIT_GEO_VALUE_TYPES)
+geo_types = geo_key_types + geo_value_types
 
 
-class GeomapOperator(SQLExecuteQueryDoubleOperator):
-    """Extend the SQL operator to replace a geocode.
-
-    Note that there are more parameters not listed which operate the same as
-    they would in the base `SQLExecuteQueryOperator`.
+def run_geomap(
+    pg_hook: PostgresHookDelphi,
+    context: dict,
+    source: str,
+    rate_like: bool,
+    missing_fill_ave: bool,
+    from_table_name: str,
+    to_table_name: str,
+    from_code: str,
+    to_code: str,
+    data_col: str | list[str],
+    group_by_cols: list[str],
+    crosswalk_table_name: str,
+    filter_conditions: str = "TRUE",
+    from_geo_col: str = "geo_value",
+    to_geo_col: str = "geo_value",
+    data_col_to: str | list[str] = "val",
+    return_sql: bool = False,
+) -> str | None:
+    """Execute geomapping SQL to aggregate data from one geo level to another.
 
     Parameters
     ----------
-    source: str
-        data source name used to specify the data schema
-    rate_like: bool
-        Are the numerical values in this data to be treated like rates or
-        counts? Rate-like data is normalized data, like data scaled by
-        population or percent data like NSSP or fractions of maximum value as in
-        wastewater. This is in contrast to count-like data, which is not scaled,
-        e.g. case counts.
-    missing_fill_average: bool
-        When the source is missing geo_values, how do we treat that missing
-        value? We have two main options: (a) fill it in with zero, (b) fill it
-        in with an average value. If `True`, we will fill missing values with an
-        average of the non-missing values. This introduces statistical
-        estimation into the dataset, so be sure that this is clear in the
-        documentation of the signal and is intended. If `False`, we will fill
-        missing values with zero. This can produce down-biased values, so this
-        should also be clearly documented for our users.
-    from_table_name: str
-        The name of the table (we will suffix `ds_nodash` to it) to be used as
-        the source of data, e.g. "delphi_nssp.pull_data".
-    to_table_name: str
-        The name of the table (we will suffix `ds_nodash` to it) to be used as
-        the target of data, e.g. "delphi_nssp.pull_data_state".
-    from_code: str
-        The geo code type we are converting from. Must be one of the geo_types
-        supported; see `LIT_GEO_TYPES` for a list.
-    to_code: str
-        The geo code type we are converting to. Must be one of the geo_types
-        supported; see `LIT_GEO_TYPES` for a list.
-    data_col: str | list[str]
-        Numerical column in from_table_name that will be aggregated. If both
-        `missing_fill_average` and `rate_like` are false, this can be multiple
-        columns. Otherwise you will have to transform each column separately.
-    group_by_cols: list[str]
-        Columns of from_table_name to group by, e.g. `time_value`.
-    crosswalk_version_id: int
-        This should be hand specified, as it depends on the dataset. To see
-        viable options, run the geomap DAG, then call `SELECT * FROM
-        geomap.crosswalk_versions;` to get a list of the options. A reasonable
-        default is 20250709, though you should talk to someone who has been
-        managing the crosswalks.
-    filter_conditions: str
-        An SQL condition narrowing down results. See `map_count_like.sql` for
-        where this filter gets injected. Note that the tables this filter can
-        reference are: (a) the pair-wise crosswalk population data `crosswalk`,
-        (b) the source data `data_table` (same as `from_table_name`), and (c)
-        the source geo population data `source_geo_pop`. This useful for
-        filtering datasets that may include multiple geo resolutions in the
-        source data. For example, NSSP reports both county, state level, and
-        national, so we have to filter to just state level before doing any
-        aggregation (see the NSSP DAG for the filter condition example).
-    from_geo_col: str
-        Name of the column in `from_table_name` containing the `from_code`.
-    to_geo_col: str
-        Name of the column in `to_table_name` containing the `to_code`.
-    crosswalk_table_name: str
-        The name of the schema and table containing the geo_mapping. This is
-        mostly used for internal testing.
-    sql: str
-        overwritten by GeomapOperator options, don't set it yourself.
-    params:
-        overwritten by other GeomapOperator options
+    pg_hook
+        Postgres hook to execute SQL with.
+    context
+        Airflow context dict (needs ``ti`` for template rendering).
+    source
+        Data source name / schema prefix.
+    rate_like
+        True for rate-like data (population-weighted average), False for
+        count-like data (simple sum).
+    missing_fill_ave
+        When True, fill missing geo values with the population-weighted average
+        of non-missing values. When False, treat missing as zero.
+    from_table_name
+        Source table name (may contain Airflow template variables).
+    to_table_name
+        Destination table name (may contain Airflow template variables).
+    from_code
+        Source geo code type (e.g. ``"county"``). Must be in ``LIT_GEO_TYPES``.
+    to_code
+        Target geo code type (e.g. ``"state"``). Must be in ``LIT_GEO_TYPES``.
+    data_col
+        Column(s) in ``from_table_name`` to aggregate. Must be a single string
+        when ``missing_fill_ave`` is True.
+    group_by_cols
+        Columns to group by (e.g. ``["time_value"]``).
+    crosswalk_table_name
+        Schema-qualified per-version crosswalk table name. DAGs should resolve
+        this from a pinned ``crosswalk_version_id`` via
+        ``dags.common.pipeline.utils.crosswalk.resolve_crosswalk_table_task``.
+    filter_conditions
+        SQL WHERE clause fragment applied to the source data.
+    from_geo_col
+        Column in ``from_table_name`` containing the source geo code.
+    to_geo_col
+        Column name for the target geo code in the output table.
+    data_col_to
+        Output column name(s) corresponding to ``data_col``. When ``data_col``
+        is a list, ``data_col_to`` must be a list of the same length.
+    return_sql
+        When True, render and return the SQL string instead of executing it.
+        Lets callers collect several geomap statements and run them together in
+        a single transaction.
     """
+    assert from_code in geo_types, f"'{from_code}' is not in {geo_types}"
+    assert to_code in geo_key_types, f"'{to_code}' is not in {geo_key_types}"
+    assert isinstance(group_by_cols, list), "group_by_cols must be a list"
 
-    templated_fields: Sequence[str] = (
-        "from_table_name",
-        "to_table_name",
-        "data_col",
+    if missing_fill_ave:
+        assert isinstance(data_col, str), "data_col must be a string when missing_fill_ave is True"
+        data_cols_list = [data_col]
+    elif isinstance(data_col, str):
+        data_cols_list = [data_col]
+    else:
+        data_cols_list = data_col
+
+    if isinstance(data_col_to, str):
+        data_col_to_list = [data_col_to]
+    else:
+        data_col_to_list = data_col_to
+
+    assert len(data_cols_list) == len(data_col_to_list), (
+        f"data_col ({len(data_cols_list)}) and data_col_to ({len(data_col_to_list)}) must have the same length"
     )
 
-    # define the .__init__() method that runs when the DAG is parsed
+    if rate_like and missing_fill_ave:
+        sql_file = "map_rate_like_fill_ave.sql"
+    elif rate_like:
+        sql_file = "map_rate_like.sql"
+    elif missing_fill_ave:
+        sql_file = "map_count_like_fill_ave.sql"
+    else:
+        sql_file = "map_count_like.sql"
+
+    params = {
+        "from_table_name": from_table_name,
+        "to_table_name": to_table_name,
+        "crosswalk_table_name": crosswalk_table_name,
+        "from_code": from_code,
+        "to_code": to_code,
+        "data_cols": list(zip(data_cols_list, data_col_to_list)),
+        "group_by_cols": group_by_cols,
+        "from_geo_col": from_geo_col,
+        "to_geo_col": to_geo_col,
+        "filter_conditions": filter_conditions,
+        "source": source,
+    }
+
+    if return_sql:
+        return pg_hook.render_sql(Path(f"include/sql/common/geomap/{sql_file}"), params, context)
+
+    pg_hook.run_template(
+        sql=Path(f"include/sql/common/geomap/{sql_file}"),
+        params=params,
+        context=context,
+    )
+    return None
+
+
+class GeomapOperator(BaseOperator):
+    """Airflow operator that wraps run_geomap() for use in DAG definitions.
+
+    See ``run_geomap`` for full parameter documentation.
+    """
+
+    # crosswalk_table_name is templated so DAGs can pipe the XCom output of
+    # resolve_crosswalk_table_task into it.
+    template_fields = ("from_table_name", "to_table_name", "crosswalk_table_name", "filter_conditions")
+
     def __init__(
         self,
+        conn_id: str,
         source: str,
         rate_like: bool,
         missing_fill_ave: bool,
@@ -119,74 +183,47 @@ class GeomapOperator(SQLExecuteQueryDoubleOperator):
         to_code: LIT_GEO_TYPES,
         data_col: str | list[str],
         group_by_cols: list[str],
-        crosswalk_version_id: int,
+        crosswalk_table_name: str,
         filter_conditions: str = "TRUE",
         from_geo_col: str = "geo_value",
         to_geo_col: str = "geo_value",
-        crosswalk_table_name: str = "geomap.crosswalk_data",
-        data_col_to: list[str] = ["val"],
-        *args,
+        data_col_to: str | list[str] = "val",
         **kwargs,
     ):
-        """Initialize."""
-        # Make sure geocodes are valid
-        assert from_code in geo_types, f"'{from_code}' is not in {geo_types}"
-        assert to_code in geo_types, f"'{to_code}' is not in {geo_types}"
-
-        if missing_fill_ave:
-            # either of these imply that each column must be handled separately
-            assert isinstance(data_col, str), "data_col must be a string"
-            # Left over from when data_cols was a list[str]. Might use it again in the future.
-            data_cols_list = [data_col]
-        elif isinstance(data_col, str):
-            data_cols_list = [data_col]
-        else:
-            data_cols_list = data_col
-        assert isinstance(group_by_cols, list), "group_by_cols must be a list"
-        # Assign class variables
+        super().__init__(**kwargs)
+        self.conn_id = conn_id
+        self.source = source
         self.rate_like = rate_like
-        self.missing_fil_ave = missing_fill_ave
-        self.params = {
-            "from_table_name": from_table_name,
-            "to_table_name": to_table_name,
-            "crosswalk_table_name": crosswalk_table_name,
-            "from_code": from_code,
-            "to_code": to_code,
-            "data_cols": list(zip(data_cols_list, data_col_to)),
-            "group_by_cols": group_by_cols,
-            "from_geo_col": from_geo_col,
-            "to_geo_col": to_geo_col,
-            "filter_conditions": filter_conditions,
-            "crosswalk_version": crosswalk_version_id,
-            "source": source,
-        }
-        # Determine which SQL file to use based on the class variables
-        if self.rate_like and self.missing_fil_ave:
-            self.sql = "map_rate_like_fill_ave.sql"
-        elif self.rate_like and not self.missing_fil_ave:
-            self.sql = "map_rate_like.sql"
-        elif not self.rate_like and self.missing_fil_ave:
-            self.sql = "map_count_like_fill_ave.sql"
-        elif not self.rate_like and not self.missing_fil_ave:
-            self.sql = "map_count_like.sql"
-        else:
-            raise Exception("logically impossible to get here")
-
-        # Assign the SQL file to the class variable
-        kwargs["sql"] = self.sql
-        kwargs["params"] = self.params
-        # Initialize the parent SQLExecuteQueryOperator
-        super().__init__(*args, **kwargs)
+        self.missing_fill_ave = missing_fill_ave
+        self.from_table_name = from_table_name
+        self.to_table_name = to_table_name
+        self.from_code = from_code
+        self.to_code = to_code
+        self.data_col = data_col
+        self.group_by_cols = group_by_cols
+        self.filter_conditions = filter_conditions
+        self.from_geo_col = from_geo_col
+        self.to_geo_col = to_geo_col
+        self.crosswalk_table_name = crosswalk_table_name
+        self.data_col_to = data_col_to
 
     def execute(self, context):
-        # Tiny test query to make sure the crosswalk data is loaded.
-        try:
-            hook = self.get_db_hook()
-            hook.get_conn().cursor().execute(f"SELECT * FROM {self.params['crosswalk_table_name']} LIMIT 1;")
-        except psycopg2.errors.UndefinedTable:
-            raise ValueError(
-                "Error executing GeomapOperator: crosswalk data is not loaded. "
-                "Please run the geo_crosswalk_manager DAG to load the crosswalk data."
-            )
-        # Actually execute the operator.
-        return super().execute(context)
+        pg_hook = PostgresHookDelphi(postgres_conn_id=self.conn_id)
+        run_geomap(
+            pg_hook=pg_hook,
+            context=context,
+            source=self.source,
+            rate_like=self.rate_like,
+            missing_fill_ave=self.missing_fill_ave,
+            from_table_name=self.from_table_name,
+            to_table_name=self.to_table_name,
+            from_code=self.from_code,
+            to_code=self.to_code,
+            data_col=self.data_col,
+            group_by_cols=self.group_by_cols,
+            filter_conditions=self.filter_conditions,
+            from_geo_col=self.from_geo_col,
+            to_geo_col=self.to_geo_col,
+            crosswalk_table_name=self.crosswalk_table_name,
+            data_col_to=self.data_col_to,
+        )

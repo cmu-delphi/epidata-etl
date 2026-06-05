@@ -1,5 +1,6 @@
 """indicator pipeline for nndss (notifiable disease)"""
 
+import re
 from datetime import datetime
 from pathlib import Path
 
@@ -10,9 +11,11 @@ import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nndss.utils.constants as CONST
 from dags.common.pipeline.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
+from dags.common.pipeline.utils.crosswalk import resolve_crosswalk_table_task
 from dags.common.pipeline.utils.helper_functions import (
     drop_temp_tables_by_pattern,
     get_asset_metadata,
+    make_create_schema_task,
     print_asset_metadata,
     resolve_config_bundle,
     run_sql,
@@ -65,23 +68,28 @@ def nndss():
             raise ValueError(
                 "Expected 'source_date' field in asset metadata, but it wasn't present. Check upstream asset events."
             )
+        # Use the per-file timestamp (not source_date) as the table-name prefix
+        # so multiple files sharing a source_date don't collide on table names.
+        file_ts = re.search(r"(\d{8}T\d{6})", asset_metadata["filename"]).group(1).lower()
 
         versioning_config = resolve_config_bundle(
             GLOBAL_CONST.VERSIONING_CONFIG, triggering_asset_events, CONST.ASSET, context
         )
         return {
             **{k: v for k, v in asset_metadata.items() if k not in versioning_config},
+            "file_ts": file_ts,
             "table_prefix": table_prefix,
-            "load_table_name": f"{table_prefix}_{source_date}",
-            "normalized_table_name": f"{table_prefix}_normalized_{source_date}",
-            "long_table_name": f"{table_prefix}_{CONST.LONG_TABLE_NAME}_{source_date}",
-            "acq_table_name": f"{table_prefix}_acq_table_{source_date}",
+            "load_table_name": f"{table_prefix}_{file_ts}",
+            "normalized_table_name": f"{table_prefix}_normalized_{file_ts}",
+            "long_table_name": f"{table_prefix}_{CONST.LONG_TABLE_NAME}_{file_ts}",
+            "acq_table_name": f"{table_prefix}_acq_table_{file_ts}",
             "overwrite_flag": overwrite_flag,
             "overwrite_helper": "drop-create" if overwrite_flag else "create",
             "versioning_config": versioning_config,
         }
 
     config = resolve_pipeline_config()
+    create_schemas = make_create_schema_task(CONST.PIPELINE_ID)
 
     _create_long_table = run_sql.override(task_id="create_long_table")(
         Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/common/create_and_overwrite_tables.sql"),
@@ -107,11 +115,12 @@ def nndss():
     )
 
     normalize_load_table = normalize_nndss_table(config["load_table_name"], config["normalized_table_name"])
+    crosswalk_table_name = resolve_crosswalk_table_task(version_id=CONST.CROSSWALK_VERSION)
     geomapping_task = nndss_geomapping(
         normalized_table_name=config["normalized_table_name"],
         long_table_name=config["long_table_name"],
-        source_date_str=config["source_date"],
-        crosswalk_version_id=CONST.CROSSWALK_VERSION,
+        file_ts=config["file_ts"],
+        crosswalk_table_name=crosswalk_table_name,
     )
 
     # 1. Create long table of all the data: signal, week_end, geo_value, fill_method, value. (done above)
@@ -128,11 +137,12 @@ def nndss():
     )
 
     cleanup = drop_temp_tables_by_pattern(
-        CONST.PIPELINE_ID, GLOBAL_CONST.PG_CONN_ID, config["drop_temp_tables"], config["source_date"]
+        CONST.PIPELINE_ID, GLOBAL_CONST.PG_CONN_ID, config["drop_temp_tables"], config["file_ts"]
     )
 
     (
         config
+        >> create_schemas
         >> _create_long_table
         >> pull_nndss_from_s3
         >> normalize_load_table

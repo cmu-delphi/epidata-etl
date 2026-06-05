@@ -34,7 +34,8 @@ _REPO_ROOT = Path(__file__).parent.parent
 _DATA_DIR = _REPO_ROOT / "tests" / "data" / "full"
 
 # ── Airflow connection ────────────────────────────────────────────────────────
-AIRFLOW_HOST = os.getenv("AIRFLOW_HOST", "localhost:8080")
+_airflow_port = os.getenv("AIRFLOW__API__PORT", "8080")
+AIRFLOW_HOST = os.getenv("AIRFLOW_HOST", f"localhost:{_airflow_port}")
 BASE_URL = f"http://{AIRFLOW_HOST}"
 
 # ── Postgres connection ───────────────────────────────────────────────────────
@@ -217,7 +218,6 @@ def _has_no_data(pipeline_id: str) -> bool:
 # ── Airflow helpers ───────────────────────────────────────────────────────────
 
 CLAIMS_FTP_CONN_ID = "ftp_delphi_default"
-_SCHEDULER_CONTAINER = "airflow-demo_7434b2-scheduler-1"
 _CHECK_SCRIPT = f"""
 from airflow.models.connection import Connection
 from airflow import settings
@@ -228,6 +228,30 @@ session.close()
 """
 
 
+def _scheduler_container() -> str:
+    """Locate the running Airflow scheduler container by its Compose service label.
+
+    Astro appends a hash to the Compose project, so container names aren't stable —
+    the service label is. Mirrors the `dexec` recipe in the Justfile.
+    """
+    import subprocess
+
+    result = subprocess.run(
+        ["docker", "ps", "-qf", "label=com.docker.compose.service=scheduler", "-f", "name=delphi-etl"],
+        capture_output=True,
+        text=True,
+    )
+    containers = result.stdout.split()
+    if result.returncode != 0 or not containers:
+        typer.echo(
+            "Could not find a running Airflow scheduler container "
+            "(label com.docker.compose.service=scheduler, name match 'delphi-etl').\n"
+            "Is the local Astro stack running? See the Justfile for start commands."
+        )
+        raise typer.Exit(1)
+    return containers[0]
+
+
 def _ftp_creds_status() -> str:
     """Return 'default' if the FTP connection still has the placeholder password, else 'custom'.
 
@@ -235,15 +259,15 @@ def _ftp_creds_status() -> str:
     """
     import subprocess
 
+    container = _scheduler_container()
     result = subprocess.run(
-        ["docker", "exec", _SCHEDULER_CONTAINER, "python", "-c", _CHECK_SCRIPT],
+        ["docker", "exec", container, "python", "-c", _CHECK_SCRIPT],
         capture_output=True,
         text=True,
     )
     if result.returncode != 0:
         typer.echo(
-            f"Could not reach container '{_SCHEDULER_CONTAINER}' to check FTP credentials.\n"
-            f"Update _SCHEDULER_CONTAINER in {__file__} to match your running scheduler container.\n"
+            f"Could not check FTP credentials in scheduler container '{container}'.\n"
             f"docker stderr: {result.stderr.strip()}"
         )
         raise typer.Exit(1)
@@ -612,32 +636,59 @@ def run(
         _wait_until_idle(headers, "all")
 
 
+def _filter_versioned_tables(dag_id: str | None) -> list[VersionedTable]:
+    """Substring-filter `VERSIONED_TABLES` by qualified_name. Exits if no match."""
+    if not dag_id:
+        return VERSIONED_TABLES
+    tables = [t for t in VERSIONED_TABLES if dag_id in t.qualified_name]
+    if not tables:
+        valid = ", ".join(t.qualified_name for t in VERSIONED_TABLES)
+        typer.echo(f"No versioned tables match '{dag_id}'. Valid: {valid}")
+        raise typer.Exit(1)
+    return tables
+
+
 @app.command()
-def snapshot() -> None:
-    """Copy versioned tables into the snapshot schema for later comparison via `compare`."""
+def snapshot(
+    dag_id: str | None = typer.Option(default=None, help="Substring filter on versioned table qualified_name."),
+) -> None:
+    """Copy versioned tables into the snapshot schema for later comparison via `compare`.
+
+    Without --dag-id, recreates the snapshot schema from scratch. With --dag-id, only the
+    matching tables are (re)snapshotted; existing snapshots for other tables are preserved.
+    """
+    tables = _filter_versioned_tables(dag_id)
     conn = _pg_connect(PG_DB)
     conn.autocommit = True
     with conn.cursor() as cur:
-        typer.echo(f"Dropping and recreating schema {SNAPSHOT_SCHEMA}...")
-        cur.execute(f"DROP SCHEMA IF EXISTS {SNAPSHOT_SCHEMA} CASCADE")
-        cur.execute(f"CREATE SCHEMA {SNAPSHOT_SCHEMA}")
-        for table in VERSIONED_TABLES:
+        if dag_id is None:
+            typer.echo(f"Dropping and recreating schema {SNAPSHOT_SCHEMA}...")
+            cur.execute(f"DROP SCHEMA IF EXISTS {SNAPSHOT_SCHEMA} CASCADE")
+            cur.execute(f"CREATE SCHEMA {SNAPSHOT_SCHEMA}")
+        else:
+            cur.execute(f"CREATE SCHEMA IF NOT EXISTS {SNAPSHOT_SCHEMA}")
+        for table in tables:
             if not _table_exists(cur, table.qualified_name):
                 typer.echo(f"  skipping {table.qualified_name} (does not exist)")
                 continue
             typer.echo(f"  {table.qualified_name} -> {table.snapshot_qualified_name}")
+            cur.execute(f"DROP TABLE IF EXISTS {table.snapshot_qualified_name}")
             cur.execute(f"CREATE TABLE {table.snapshot_qualified_name} AS SELECT * FROM {table.qualified_name}")
     conn.close()
     typer.echo("Done.")
 
 
 @app.command()
-def compare(verbose: bool = typer.Option(False, "-v", help="Print generated SQL for each table.")) -> None:
+def compare(
+    dag_id: str | None = typer.Option(default=None, help="Substring filter on versioned table qualified_name."),
+    verbose: bool = typer.Option(False, "-v", help="Print generated SQL for each table."),
+) -> None:
     """Diff versioning tables between postgres (live) and snapshot."""
+    tables = _filter_versioned_tables(dag_id)
     conn = _pg_connect(PG_DB)
 
     any_diff = False
-    for table in VERSIONED_TABLES:
+    for table in tables:
         typer.echo(f"\n{table.qualified_name}")
         with conn.cursor() as cur:
             live_exists = _table_exists(cur, table.qualified_name)

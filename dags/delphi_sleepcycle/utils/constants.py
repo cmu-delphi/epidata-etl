@@ -3,7 +3,7 @@
 import os
 
 import pendulum
-from airflow.sdk import Asset, AssetAlias
+from airflow.sdk import Asset
 from airflow.timetables.events import EventsTimetable
 
 from dags.common.core.constants import ASSET_SUFFIX
@@ -30,7 +30,5 @@ match RUNTIME_ENVIRONMENT:
 
 
 PIPELINE_ID = "sleepcycle"
-ASSET_NAME = "sleepcycle_asset"
-ASSET_ALIAS = f"{PIPELINE_ID}_{ASSET_SUFFIX}"
+ASSET_NAME = f"{PIPELINE_ID}_{ASSET_SUFFIX}"
 ASSET = Asset(ASSET_NAME)
-ASSET_ALIAS = AssetAlias(ASSET_ALIAS)

@@ -3,9 +3,9 @@ from datetime import date
 import numpy as np
 import polars as pl
 import pytest
-from dags.common.pipeline.operators.geomap_operator import GeomapOperator
+from dags.common.pipeline.operators.geomap_operator import run_geomap
+from dags.delphi_geomap.crosswalk_loading import build_crosswalk_aggregates
 from polars.testing import assert_frame_equal
-from tests.common.geomap.utils import run_geomap_operator
 from tests.conftest import get_table_data_query
 
 
@@ -25,22 +25,24 @@ def county_state_crosswalk(pg_hook_delphi):
     """
     crosswalk = pl.DataFrame(
         {
-            "version_id": [20231229] * 7,
             "county": ["0101", "0102", "0201", "0202", "0301", "0401", "0402"],
             "state": ["al", "al", "ca", "ca", "nd", "me", "me"],
             "population": [10, 11, 20, 21, 30, 40, 41],
         },
         strict=False,
     )
-    crosswalk_schema = {"version_id": "int4", "county": "varchar(4)", "state": "varchar(2)", "population": "int8"}
+    crosswalk_schema = {"county": "varchar(4)", "state": "varchar(2)", "population": "int8"}
     pg_hook_delphi.write_polars_df_to_postgres(
         crosswalk,
         "test_schema.county_state_crosswalk",
         crosswalk_schema,
         mode="create",
     )
+    build_crosswalk_aggregates(pg_hook_delphi, "test_schema.county_state_crosswalk", ["county", "state"])
     yield crosswalk
     pg_hook_delphi.run("DROP TABLE IF EXISTS test_schema.county_state_crosswalk")
+    pg_hook_delphi.run("DROP TABLE IF EXISTS test_schema.county_state_crosswalk_pairs")
+    pg_hook_delphi.run("DROP TABLE IF EXISTS test_schema.county_state_crosswalk_geo_pop")
 
 
 @pytest.fixture
@@ -71,7 +73,7 @@ def many_to_one_dataset(pg_hook_delphi):
     }
     pg_hook_delphi.write_polars_df_to_postgres(
         df,
-        f"test_schema.many_to_one_dataset",
+        "test_schema.many_to_one_dataset",
         df_schema,
         mode="create",
     )
@@ -120,6 +122,17 @@ many_one_rate_like_result = pl.DataFrame(
 # fmt: on
 
 
+GEOMAP_COMMON_KWARGS = {
+    "source": "test_schema",
+    "from_code": "county",
+    "to_code": "state",
+    "group_by_cols": ["time_value"],
+    "from_geo_col": "geo_value",
+    "to_geo_col": "some_geo_col",
+    "crosswalk_table_name": "test_schema.county_state_crosswalk",
+}
+
+
 @pytest.mark.parametrize(
     "rate_like, expected", [(False, many_one_count_like_result), (True, many_one_rate_like_result)]
 )
@@ -133,52 +146,34 @@ def test_many_one_no_missing(
 ):
     expected = expected.with_columns(a=pl.col("a").cast(pl.Float64), b=pl.col("b").cast(pl.Float64))
     for col in ["a", "b"]:
-        geo = GeomapOperator(
-            task_id="count_like_map",
-            conn_id="postgres_default",
+        run_geomap(
+            pg_hook=pg_hook_delphi,
+            context=mock_context,
             rate_like=rate_like,
             missing_fill_ave=False,
-            source="test_schema",
             from_table_name="many_to_one_dataset",
             to_table_name="no_fill",
-            from_code="county",
-            to_code="state",
             data_col=col,
-            group_by_cols=["time_value"],
-            from_geo_col="geo_value",
-            to_geo_col="some_geo_col",
-            crosswalk_table_name="test_schema.county_state_crosswalk",
-            crosswalk_version_id=20231229,
+            **GEOMAP_COMMON_KWARGS,
         )
-        run_geomap_operator(geo, mock_context)
         result = get_table_data_query(pg_hook_delphi,
-            f"SELECT * FROM test_schema.no_fill", "polars"
+            "SELECT * FROM test_schema.no_fill", "polars"
         )
         result = result.rename({"val": col})
         assert_frame_equal(result, expected.select(["time_value", "some_geo_col", col]))
 
-
-        geo = GeomapOperator(
-            task_id="count_like_map",
-            conn_id="postgres_default",
+        run_geomap(
+            pg_hook=pg_hook_delphi,
+            context=mock_context,
             rate_like=rate_like,
             missing_fill_ave=True,
-            source="test_schema",
             from_table_name="many_to_one_dataset",
             to_table_name="ave_fill",
-            from_code="county",
-            to_code="state",
             data_col=col,
-            group_by_cols=["time_value"],
-            from_geo_col="geo_value",
-            to_geo_col="some_geo_col",
-            crosswalk_table_name="test_schema.county_state_crosswalk",
-            crosswalk_version_id=20231229,
+            **GEOMAP_COMMON_KWARGS,
         )
-        run_geomap_operator(geo, mock_context)
-
         result = get_table_data_query(pg_hook_delphi,
-            f"SELECT * FROM test_schema.ave_fill", "polars"
+            "SELECT * FROM test_schema.ave_fill", "polars"
         )
         result = result.rename({"val": col})
         assert_frame_equal(result, expected.select(["time_value", "some_geo_col", col]))
@@ -216,7 +211,7 @@ def many_to_one_nan_dataset(pg_hook_delphi):
     df_schema = {"time_value": "date", "geo_value": "varchar(4)", "a": "int8", "b": "float8", "c": "int8"}
     pg_hook_delphi.write_polars_df_to_postgres(
         df,
-        f"test_schema.many_to_one_nan_dataset",
+        "test_schema.many_to_one_nan_dataset",
         df_schema,
         mode="create",
     )
@@ -354,44 +349,29 @@ def test_many_one_missing_data(
     # Data columns must be a singleton if either rate_like or ave_filling
     if missing_fill_ave:
         with pytest.raises(AssertionError):
-            geo = GeomapOperator(
-                task_id="count_like_map",
-                conn_id="postgres_default",
+            run_geomap(
+                pg_hook=pg_hook_delphi,
+                context=mock_context,
                 rate_like=rate_like,
                 missing_fill_ave=missing_fill_ave,
-                source="test_schema",
                 from_table_name="many_to_one_nan_dataset",
                 to_table_name="all_output",
-                from_code="county",
-                to_code="state",
                 data_col=["a", "b", "c"],
-                group_by_cols=["time_value"],
-                from_geo_col="geo_value",
-                to_geo_col="some_geo_col",
-                crosswalk_table_name="test_schema.county_state_crosswalk",
-                crosswalk_version_id=20231229,
+                **GEOMAP_COMMON_KWARGS,
             )
 
     results = []
     for col in ["a", "b", "c"]:
-        geo = GeomapOperator(
-            task_id="count_like_map",
-            conn_id="postgres_default",
+        run_geomap(
+            pg_hook=pg_hook_delphi,
+            context=mock_context,
             rate_like=rate_like,
             missing_fill_ave=missing_fill_ave,
-            source="test_schema",
             from_table_name="many_to_one_nan_dataset",
             to_table_name=f"{col}_output",
-            from_code="county",
-            to_code="state",
             data_col=col,
-            group_by_cols=["time_value"],
-            from_geo_col="geo_value",
-            to_geo_col="some_geo_col",
-            crosswalk_table_name="test_schema.county_state_crosswalk",
-            crosswalk_version_id=20231229,
+            **GEOMAP_COMMON_KWARGS,
         )
-        run_geomap_operator(geo, mock_context)
         results.append(
             get_table_data_query(pg_hook_delphi,
                 f"SELECT * FROM test_schema.{col}_output", "polars"
@@ -424,22 +404,24 @@ def county_zip_crosswalk(pg_hook_delphi):
     """
     crosswalk = pl.DataFrame(
         {
-            "version_id": [20231229] * 7,
             "county": ["1", "2", "2", "2", "3", "3", "4"],
             "zip": ["10", "10", "20", "30", "20", "30", "40"],
             "population": [11, 12, 22, 32, 23, 33, 44],
         },
         strict=False,
     )
-    crosswalk_schema = {"version_id": "int4", "county": "varchar(4)", "zip": "varchar(2)", "population": "int8"}
+    crosswalk_schema = {"county": "varchar(4)", "zip": "varchar(2)", "population": "int8"}
     pg_hook_delphi.write_polars_df_to_postgres(
         crosswalk,
         "test_schema.county_zip_crosswalk",
         crosswalk_schema,
         mode="create",
     )
+    build_crosswalk_aggregates(pg_hook_delphi, "test_schema.county_zip_crosswalk", ["county", "zip"])
     yield crosswalk
     pg_hook_delphi.run("DROP TABLE IF EXISTS test_schema.county_zip_crosswalk")
+    pg_hook_delphi.run("DROP TABLE IF EXISTS test_schema.county_zip_crosswalk_pairs")
+    pg_hook_delphi.run("DROP TABLE IF EXISTS test_schema.county_zip_crosswalk_geo_pop")
 
 
 @pytest.fixture
@@ -460,13 +442,23 @@ def many_to_many_nan_dataset(pg_hook_delphi):
     df_schema = {"time_value": "date", "geo_value": "varchar(4)", "a": "int8", "b": "float8", "c": "int8"}
     pg_hook_delphi.write_polars_df_to_postgres(
         df,
-        f"test_schema.many_to_many_nan_dataset",
+        "test_schema.many_to_many_nan_dataset",
         df_schema,
         mode="create",
     )
     yield df
     pg_hook_delphi.run("DROP TABLE IF EXISTS test_schema.many_to_many_nan_dataset")
 
+
+GEOMAP_ZIP_KWARGS = {
+    "source": "test_schema",
+    "from_code": "county",
+    "to_code": "zip",
+    "group_by_cols": ["time_value"],
+    "from_geo_col": "geo_value",
+    "to_geo_col": "some_geo_col",
+    "crosswalk_table_name": "test_schema.county_zip_crosswalk",
+}
 
 # fmt: off
 # we expect the result to just add the data, since each county/from_code is
@@ -599,44 +591,29 @@ def test_many_many_missing_data(
     # missingness might be different between different data columns.
     if missing_fill_ave:
         with pytest.raises(AssertionError):
-            geo = GeomapOperator(
-                task_id="count_like_map",
-                conn_id="postgres_default",
+            run_geomap(
+                pg_hook=pg_hook_delphi,
+                context=mock_context,
                 rate_like=rate_like,
                 missing_fill_ave=missing_fill_ave,
-                source="test_schema",
                 from_table_name="many_to_many_nan_dataset",
                 to_table_name="all_output",
-                from_code="county",
-                to_code="zip",
                 data_col=["a", "b", "c"],
-                group_by_cols=["time_value"],
-                from_geo_col="geo_value",
-                to_geo_col="some_geo_col",
-                crosswalk_table_name="test_schema.county_zip_crosswalk",
-                crosswalk_version_id=20231229,
+                **GEOMAP_ZIP_KWARGS,
             )
 
     results = []
     for col in ["a", "b", "c"]:
-        geo = GeomapOperator(
-            task_id="count_like_map",
-            conn_id="postgres_default",
+        run_geomap(
+            pg_hook=pg_hook_delphi,
+            context=mock_context,
             rate_like=rate_like,
             missing_fill_ave=missing_fill_ave,
-            source="test_schema",
             from_table_name="many_to_many_nan_dataset",
             to_table_name=f"{col}_output",
-            from_code="county",
-            to_code="zip",
             data_col=col,
-            group_by_cols=["time_value"],
-            from_geo_col="geo_value",
-            to_geo_col="some_geo_col",
-            crosswalk_table_name="test_schema.county_zip_crosswalk",
-            crosswalk_version_id=20231229,
+            **GEOMAP_ZIP_KWARGS,
         )
-        run_geomap_operator(geo, mock_context)
         results.append(
             get_table_data_query(pg_hook_delphi,
                 f"SELECT * FROM test_schema.{col}_output", "polars"

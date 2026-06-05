@@ -17,6 +17,8 @@ from datetime import datetime
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from airflow.sdk import dag
 
+from dags.common.pipeline.utils.helper_functions import make_create_schema_task
+
 AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
 BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
 
@@ -29,6 +31,8 @@ BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
     template_searchpath=[f"{BASE_SQL_PATH}/common"],
 )
 def test_env():
+    create_schemas = make_create_schema_task("test", versioning_schema=None)
+
     no_overwrite_1 = SQLExecuteQueryOperator(
         task_id="no_overwrite_1",
         conn_id="postgres_default",
@@ -76,6 +80,8 @@ def test_env():
             "overwrite": True,
         },
     )
+
+    create_schemas >> [overwrite_1, no_overwrite_1]
 
     # This works
     overwrite_1 >> overwrite_2

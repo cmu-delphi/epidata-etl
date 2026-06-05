@@ -17,6 +17,7 @@ from dags.common.asset.utils.helper_functions import (
     ensure_dag_params,
     get_s3_latest_file_metadata,
     make_asset_result,
+    throttle_asset_event,
 )
 
 DAG_PARAMS = GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS | GLOBAL_CONST.DAG_CONTROL_PARAMS
@@ -28,6 +29,7 @@ DAG_PARAMS = GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS | GLOBAL_CONST.DAG_CONTROL_P
     tags=[
         GLOBAL_CONST.TAG_REAL_INDICATOR,
         CONST.PIPELINE_ID,
+        f"{CONST.PIPELINE_ID}_asset",
         GLOBAL_CONST.TAG_ASSET_GENERATOR,
     ],
     schedule=CONST.SCHEDULE,
@@ -96,7 +98,15 @@ def nrevss_socrata_asset():
         )
         file_dict = S3FileMetadata.from_s3_filename(filename).__dict__
         merged_file = ensure_dag_params(file_dict, DAG_PARAMS, context)
-        yield Metadata(CONST.ASSET, merged_file)
+        throttle_asset_event(
+            context,
+            dag_id=CONST.PIPELINE_ID,
+            sources=["main"],
+            queue_key=merged_file["filename"],
+            report_ts_nominal=pendulum.from_format(merged_file["source_date"], "YYYYMMDD"),
+        )
+        if file_dict.get("metadata") == "socrata":
+            yield Metadata(asset=CONST.ASSET, extra=merged_file)
 
     branch = branch_on_run_type()
     sensor = check_for_updates()

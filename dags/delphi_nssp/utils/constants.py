@@ -33,6 +33,7 @@ PATH = "auxiliary-data/nssp-raw-data"
 LONG_TABLE_NAME = "long"
 
 TEST_SLACK = os.getenv("NSSP_TEST_SLACK", False)
+SEND_SLACK = os.getenv("NSSP_SEND_SLACK", False)
 
 SOCRATA_PREFIX = "socrata"
 DATASET_MAPPING = {SOCRATA_PREFIX: "rdmq-nq56"}
@@ -42,7 +43,7 @@ VALID_PREFIXES = [SOCRATA_PREFIX, GITHUB_PREFIX]
 
 # data-aware constants (column names, types, and values)
 DATE_COLUMN_NAME = "week_end"
-GEOS = os.getenv("NSSP_GEOS", "nation,state,hhs,hrr,msa,county,hsa_nci").split(",")
+GEOS = os.getenv("NSSP_GEOS", "nation,state,hhs,census_region,census_division,hrr,msa,county,hsa_nci").split(",")
 EXTRACT_ONLY_GEOS = ["nation", "county", "hsa_nci"]
 
 CROSSWALK_VERSION = 20251017
@@ -75,7 +76,6 @@ RAW_KEY_COLUMNS = {
     "hsa": "text",
     "hsa_counties": "text",
     "hsa_nci_id": "text",
-    "county": "text",
     "trend_source": "text",
     "buildnumber": "date",
 }
@@ -132,7 +132,6 @@ ALL_GITHUB_COLUMNS = {
     "hsa": "text",
     "hsa_counties": "text",
     "hsa_nci_id": "text",
-    "county": "text",
     "trend_source": "text",
     "percent_visits_covid": "float4",
     "percent_visits_influenza": "float4",

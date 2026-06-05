@@ -61,7 +61,7 @@ def backfill_dag():
         return (start_date, end_date)
 
     @task(
-        outlets=[CONST.ASSET_ALIAS],
+        outlets=[CONST.ASSET],
         map_index_template="{{ file_dict['source_timestamp_key'] }}",
         max_active_tis_per_dag=1,
     )
@@ -81,8 +81,7 @@ def backfill_dag():
             queue_key=merged_file["source_timestamp_key"],
             report_ts_nominal=merged_file["date"],
         )
-        metadata = file_dict | {"alias": CONST.ASSET_ALIAS_NAME}
-        yield Metadata(asset=CONST.ASSET, extra=merged_file, alias=CONST.ASSET_ALIAS)
+        yield Metadata(asset=CONST.ASSET, extra=merged_file)
 
     dates = data_date_range()
     file_dicts = get_relevant_file_dicts(dates)

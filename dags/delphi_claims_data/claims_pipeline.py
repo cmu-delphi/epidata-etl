@@ -6,9 +6,11 @@ from airflow.sdk import dag, task
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_claims_data.utils.constants as CONST
 from dags.common.pipeline.operators.acq_operator import AcquisitionOperator
+from dags.common.pipeline.utils.crosswalk import resolve_crosswalk_table_task
 from dags.common.pipeline.utils.helper_functions import (
     drop_temp_tables_by_pattern,
     get_asset_metadata,
+    make_create_schema_task,
     print_asset_metadata,
     resolve_config_bundle,
 )
@@ -24,7 +26,7 @@ from dags.delphi_claims_data.utils.claims_tasks import create_long_table
 @dag(
     # preserving dag_id name to keep history together
     dag_id=CONST.PIPELINE_ID,
-    schedule=CONST.ASSET_ALIAS,
+    schedule=CONST.ASSET,
     start_date=pendulum.datetime(2017, 8, 15, tz="America/New_York"),
     catchup=False,
     tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, CONST.PIPELINE_ID, GLOBAL_CONST.TAG_ASSET_CONSUMER],
@@ -32,12 +34,12 @@ from dags.delphi_claims_data.utils.claims_tasks import create_long_table
     user_defined_macros={"zip": zip},
 )
 def claims_data():
-    @task(inlets=[CONST.ASSET_ALIAS], multiple_outputs=True)
+    @task(inlets=[CONST.ASSET], multiple_outputs=True)
     def resolve_pipeline_config(**context):
         """Extract all metadata from the asset event."""
         triggering_asset_events = context["triggering_asset_events"]
-        print_asset_metadata(triggering_asset_events, CONST.ASSET_ALIAS)
-        asset_metadata = get_asset_metadata(triggering_asset_events, CONST.ASSET_ALIAS)
+        print_asset_metadata(triggering_asset_events, CONST.ASSET)
+        asset_metadata = get_asset_metadata(triggering_asset_events, CONST.ASSET)
 
         overwrite_flag = asset_metadata.get("overwrite_flag", False) or CONST.RUNTIME_ENVIRONMENT in [
             "local",
@@ -45,7 +47,7 @@ def claims_data():
         ]
 
         versioning_config = resolve_config_bundle(
-            GLOBAL_CONST.VERSIONING_CONFIG, triggering_asset_events, CONST.ASSET_ALIAS, context
+            GLOBAL_CONST.VERSIONING_CONFIG, triggering_asset_events, CONST.ASSET, context
         )
         return {
             **{k: v for k, v in asset_metadata.items() if k not in versioning_config},
@@ -54,6 +56,7 @@ def claims_data():
         }
 
     config = resolve_pipeline_config()
+    create_schemas = make_create_schema_task(CONST.PIPELINE_ID)
     load_raw_data = load_ftp_data_into_postgres(
         config["source_timestamp_key"], config["filenames"], config["overwrite_flag"]
     )
@@ -67,7 +70,8 @@ def claims_data():
         source_timestamp_key=config["source_timestamp_key"], overwrite=config["overwrite_flag"]
     )
 
-    config >> [load_raw_data, long_table]
+    config >> create_schemas >> [load_raw_data, long_table]
+
     # always make sure we load the data (if it's not already there) before creating the normalized tables
     load_raw_data >> [county_group["before"], hrr_group["before"]]
     long_table >> [county_group["after"], hrr_group["after"]]
@@ -95,9 +99,10 @@ def claims_data():
     county_group["after"] >> versioning_group["before"]
     hrr_group["after"] >> versioning_group["before"]
     # now that we have them at county/hrr resolution, we need to geomap.
+    crosswalk_table_name = resolve_crosswalk_table_task(version_id=CONST.CROSSWALK_VERSION)
     for geo_level in CONST.OTHER_GEOS:
         geomap_group = process_other_geo.override(group_id=f"process_{geo_level}")(
-            geo_level, config["source_timestamp_key"], config["source"]
+            geo_level, config["source_timestamp_key"], config["source"], crosswalk_table_name
         )
         county_group["normalized"] >> geomap_group["before"]
         long_table >> geomap_group["after"]

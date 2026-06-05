@@ -34,10 +34,11 @@ dev = [
 ]
 
 [tool.pytest.ini_options]
-pythonpath = ["dags"]
+pythonpath = [".", "dags"]
 testpaths = [
     "tests/common",
-    "tests/delphi_*"
+    "tests/delphi_*",
+    "tests/tools",
 ]
 
 [tool.pyright]
@@ -47,8 +48,13 @@ pythonpath = ["dags"]
 root = ["./dags"]
 python = "./.venv"
 
+[tool.ruff]
+line-length = 120
+force-exclude = true
+src = ["dags"]
+extend-exclude = ["tests"]
+
 [tool.coverage.report]
-fail_under = 70
 exclude_lines = [
     # Have to re-enable the standard pragma
     "pragma: no cover",

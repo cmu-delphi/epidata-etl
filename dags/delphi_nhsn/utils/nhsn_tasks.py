@@ -9,6 +9,7 @@ from airflow.sdk import task
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nhsn.utils.constants as CONST
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
+from dags.common.pipeline.operators.geomap_operator import run_geomap
 
 
 def _get_table_columns(table_name: str, table_schema: str) -> list[str]:
@@ -26,9 +27,9 @@ def _get_table_columns(table_name: str, table_schema: str) -> list[str]:
 
 
 @task
-def normalize_nhsn_table(source_date_str, load_table_prefix, table_name_normalized, **context) -> list[str]:
+def normalize_nhsn_table(file_ts, load_table_prefix, table_name_normalized, **context) -> list[str]:
     """Convert from load table to normalized signal table in the database."""
-    from_table_name = f"{load_table_prefix}_{source_date_str}"
+    from_table_name = f"{load_table_prefix}_{file_ts}"
     present_columns = _get_table_columns(from_table_name, CONST.PIPELINE_ID)
 
     reduced_schema_map = [item for item in CONST.SCHEMA_MAP if item[0] in present_columns]
@@ -48,23 +49,45 @@ def normalize_nhsn_table(source_date_str, load_table_prefix, table_name_normaliz
 
 
 @task(pool="postgres_pool")
-def nhsn_geomapping(load_table_prefix: str, source_date_str: str, signals: list[str], geos, **context):
-    """Extract geographies already present and map to those which aren't. This is based off of the nhsn version of this, but significantly simplified, as there are fewer geographies possible. The extraction conditions make this difficult to generalize."""
+def nhsn_geomapping(
+    load_table_prefix: str, file_ts: str, signals: list[str], geos, crosswalk_table_name: str, **context
+):
+    """Extract geographies already present and map to those which aren't."""
     logger = structlog.get_logger("airflow.task")
+    pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+    normalized_table_name = f"{load_table_prefix}_normalized_{file_ts}"
+
     for geo_res in geos:
         for signal in signals:
             logger.debug(f"{geo_res}  {signal}")
-            extract_present(source_date_str, load_table_prefix, geo_res, signal, **context)
+            if geo_res in CONST.EXTRACT_ONLY_GEOS:
+                extract_present(file_ts, load_table_prefix, geo_res, signal, **context)
+            else:
+                run_geomap(
+                    pg_hook=pg_hook,
+                    context=context,
+                    source=CONST.PIPELINE_ID,
+                    rate_like=False,
+                    missing_fill_ave=False,
+                    from_table_name=normalized_table_name,
+                    to_table_name=f"{signal}__{geo_res}__{file_ts}",
+                    from_code="state",
+                    to_code=geo_res,
+                    data_col=signal,
+                    group_by_cols=["time_value"],
+                    crosswalk_table_name=crosswalk_table_name,
+                    filter_conditions="data_table.geo_value NOT IN ('us','usa') AND data_table.geo_value NOT LIKE '%region%'",
+                )
             merge_nhsn_into_long_table(
                 signal,
                 geo_res,
                 load_table_prefix,
-                source_date_str,
+                file_ts,
                 **context,
             )
 
 
-def extract_present(source_date_str, load_table_prefix, geo_res: Literal["state", "nation", "hhs"], signal, **context):
+def extract_present(file_ts, load_table_prefix, geo_res: Literal["state", "nation", "hhs"], signal, **context):
     if geo_res == "nation":
         filter_conditions = "geo_value in ('us','usa')"
         geo_value_col = "'us'"  # Relabel to 'us' for consistency.
@@ -76,14 +99,14 @@ def extract_present(source_date_str, load_table_prefix, geo_res: Literal["state"
         geo_value_col = "REPLACE(geo_value, 'region ', '')"  # Relabel to just the region code.
     else:
         raise ValueError(f"non-supported geo_res {geo_res}")
-    table_name = f"{signal}__{geo_res}__{source_date_str}"
+    table_name = f"{signal}__{geo_res}__{file_ts}"
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     pg_hook.run_template(
         sql=f"""
             DROP TABLE IF EXISTS {CONST.PIPELINE_ID}.{table_name};
             CREATE TABLE {CONST.PIPELINE_ID}.{table_name} AS
             SELECT time_value, {geo_value_col} as geo_value, MIN({signal}) as val
-            FROM {CONST.PIPELINE_ID}.{load_table_prefix}_normalized_{source_date_str} data_table
+            FROM {CONST.PIPELINE_ID}.{load_table_prefix}_normalized_{file_ts} data_table
             WHERE {filter_conditions}
             GROUP BY time_value, geo_value
             ORDER BY geo_value, time_value DESC;
@@ -94,14 +117,14 @@ def extract_present(source_date_str, load_table_prefix, geo_res: Literal["state"
     return table_name
 
 
-def merge_nhsn_into_long_table(signal, geo_res, load_table_prefix, source_date_str, **context):
+def merge_nhsn_into_long_table(signal, geo_res, load_table_prefix, file_ts, **context):
     insert_fill_type = "source"
     short_fill = ""
-    from_table_name = f"{signal}{short_fill}__{geo_res}__{source_date_str}"
+    from_table_name = f"{signal}{short_fill}__{geo_res}__{file_ts}"
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     pg_hook.run_template(
         sql=f"""
-            INSERT INTO {CONST.PIPELINE_ID}.{load_table_prefix}_{CONST.LONG_TABLE_NAME}_{source_date_str} (
+            INSERT INTO {CONST.PIPELINE_ID}.{load_table_prefix}_{CONST.LONG_TABLE_NAME}_{file_ts} (
                 signal, geo_type, geo_value, fill_method, time_value, value
             )
             SELECT '{signal}' as signal, '{geo_res}' as geo_type, geo_value, '{insert_fill_type}' as fill_method, time_value, val

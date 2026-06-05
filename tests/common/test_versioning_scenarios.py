@@ -58,7 +58,13 @@ SHARED_PARAMS = {
 def versioning_schema(pg_hook_delphi):
     """Create schema, tables, and triggers once for all tests."""
     clear_everything(pg_hook_delphi, SHARED_PARAMS)
-    pg_hook_delphi.run(f"CREATE SCHEMA IF NOT EXISTS {SHARED_PARAMS['params']['dag_schema']};")
+    # In production these schemas are created upstream by the create_schemas task;
+    # initialize.sql assumes they already exist.
+    dag_schema = SHARED_PARAMS["params"]["dag_schema"]
+    pipeline_run_schema = SHARED_PARAMS["params"]["pipeline_run_schema"]
+    pg_hook_delphi.run(f"CREATE SCHEMA IF NOT EXISTS {dag_schema};")
+    pg_hook_delphi.run(f"CREATE SCHEMA IF NOT EXISTS {dag_schema}_versioned;")
+    pg_hook_delphi.run(f"CREATE SCHEMA IF NOT EXISTS {pipeline_run_schema};")
     run_sql_file(pg_hook_delphi, SQL_DIR / "initialize.sql", SHARED_PARAMS)
     run_sql_file(pg_hook_delphi, SQL_DIR / "triggers.sql", SHARED_PARAMS)
     yield

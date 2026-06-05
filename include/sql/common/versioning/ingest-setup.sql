@@ -19,7 +19,7 @@
 --   case in NWSS, which insert disjoint sets of files into the same
 --   versioning table.
 --
--- Shared advisory lock - concurrent ingests share freely. This is in contrast to 
+-- Shared advisory lock - concurrent ingests share freely. This is in contrast to
 -- DDL in initialize.sql, which is exclusive.
 SELECT pg_advisory_xact_lock_shared(hashtext('delphi_versioning_initialize'));
 

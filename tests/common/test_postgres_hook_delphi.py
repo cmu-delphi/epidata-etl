@@ -101,23 +101,23 @@ def test_write_csv_text_to_postgres_drop(pg_hook_delphi, sample_csv_data, sample
     expected = [(1, "Alice", 25, 95.5), (2, "Bob", 30, 87.2), (3, "Charlie", 35, 92.1)]
     assert result == expected
 
-def test_write_csv_text_to_postgres_creates_schema(pg_hook_delphi, sample_csv_data):
-    """Test that write_csv_text_to_postgres creates the schema if it doesn't exist."""
+def test_write_csv_text_to_postgres_requires_existing_schema(pg_hook_delphi, sample_csv_data):
+    """write_csv_text_to_postgres no longer creates schemas.
+
+    Schema creation is centralized in the create_schemas task, so writing to a
+    nonexistent schema must surface an error rather than silently create it.
+    """
     schema = "brand_new_schema"
     table_name = "test_table"
     pg_hook_delphi.run(f"DROP SCHEMA IF EXISTS {schema} CASCADE;")
 
     csv_reader = io.StringIO(sample_csv_data)
-    pg_hook_delphi.write_csv_text_to_postgres(
-        csv_reader=csv_reader,
-        postgres_table_name=f"{schema}.{table_name}",
-        mode="create",
-    )
-
-    result = get_table_data(pg_hook_delphi, f"{schema}.{table_name}", "records")
-    expected = [("1", "Alice", "25", "95.5"), ("2", "Bob", "30", "87.2"), ("3", "Charlie", "35", "92.1")]
-    assert result == expected
-    pg_hook_delphi.run(f"DROP SCHEMA IF EXISTS {schema} CASCADE;")
+    with pytest.raises(ValueError, match=f'schema "{schema}" does not exist'):
+        pg_hook_delphi.write_csv_text_to_postgres(
+            csv_reader=csv_reader,
+            postgres_table_name=f"{schema}.{table_name}",
+            mode="create",
+        )
 
 
 def test_write_csv_text_to_postgres_create(pg_hook_delphi, sample_csv_data):
