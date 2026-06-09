@@ -16,6 +16,7 @@ from dags.common.asset.utils.helper_functions import (
     ensure_dag_params,
     get_s3_latest_file_metadata,
     make_asset_result,
+    throttle_asset_event,
 )
 
 DAG_PARAMS = GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS | GLOBAL_CONST.DAG_CONTROL_PARAMS
@@ -52,7 +53,7 @@ def sleep_cycle_asset():
 
         # If scheduled, generate possible filename and use the sensor to wait for updates.
         elif re.search("scheduled", context["run_id"]):
-            return "check_if_updated"
+            return "check_for_updates"
         # when
         elif re.search("backfill", context["run_id"]):
             raise AirflowFailException("Backfill should be run with SLEEP_CYCLE_backfill_assets")
@@ -62,7 +63,7 @@ def sleep_cycle_asset():
         timeout=24 * 60 * 60,
         mode="reschedule",
     )
-    def check_if_updated(**context):
+    def check_for_updates(**context):
         from airflow.providers.google.cloud.hooks.bigquery import BigQueryHook
 
         logger = structlog.get_logger("airflow.task")
@@ -119,10 +120,17 @@ def sleep_cycle_asset():
         )
         file_dict = S3FileMetadata.from_s3_filename(filename).__dict__
         merged_file = ensure_dag_params(file_dict, DAG_PARAMS, context)
+        throttle_asset_event(
+            context,
+            dag_id=CONST.PIPELINE_ID,
+            sources=[CONST.PIPELINE_ID],
+            queue_key=merged_file["filename"],
+            report_ts_nominal=pendulum.from_format(merged_file["source_date"], "YYYYMMDD"),
+        )
         yield Metadata(asset=CONST.ASSET, extra=merged_file)
 
     run_type = branch_on_run_type()
-    is_source_updated = check_if_updated()
+    is_source_updated = check_for_updates()
     asset_metadata = add_asset_metadata()
 
     # Scheduled run, try to pull from API and load to S3.
