@@ -66,7 +66,7 @@ def nssp_github_asset():
 
     @task.sensor(
         poke_interval=CONST.POKE_INTERVAL_IN_MIN * 60,
-        timeout=24 * 60 * 60,
+        timeout=CONST.TIMEOUT_IN_DAYS * 24 * 60 * 60,
         mode="reschedule",
         # Handle transient GitHub API failures with retries
         retries=4,

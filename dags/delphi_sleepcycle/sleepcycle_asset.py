@@ -60,7 +60,7 @@ def sleep_cycle_asset():
 
     @task.sensor(
         poke_interval=CONST.POKE_INTERVAL_IN_MIN * 60,
-        timeout=24 * 60 * 60,
+        timeout=CONST.TIMEOUT_IN_HOURS * 60 * 60,
         mode="reschedule",
     )
     def check_for_updates(**context):

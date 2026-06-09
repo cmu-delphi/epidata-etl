@@ -7,6 +7,8 @@ from airflow.sdk import Asset
 from dags.common.core.constants import ASSET_SUFFIX, RUNTIME_ENVIRONMENT
 
 POKE_INTERVAL_IN_MIN = 10
+# somewhat more likely to be late than most weekly assets
+TIMEOUT_IN_DAYS = 10
 # Schedule override based on environment
 SCHEDULE_OVERRIDE = os.getenv("NNDSS_ASSET_SCHEDULE", None)
 match RUNTIME_ENVIRONMENT:

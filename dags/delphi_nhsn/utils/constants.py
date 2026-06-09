@@ -8,6 +8,7 @@ from dags.common.core.constants import ASSET_SUFFIX, RUNTIME_ENVIRONMENT
 
 # How often the sensor polls for new data
 POKE_INTERVAL_IN_MIN = 10
+TIMEOUT_IN_DAYS = 8
 # Schedule override based on environment
 SCHEDULE_OVERRIDE = os.getenv("NHSN_SOCRATA_ASSET_SCHEDULE", None)
 match RUNTIME_ENVIRONMENT:
