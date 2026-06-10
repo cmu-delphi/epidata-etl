@@ -82,9 +82,9 @@ def mock_airflow_connections():
                     "endpoint_url": "http://localhost:9000",
                 }
             )
-        elif conn_id == "socrata_conn_id":
+        elif conn_id == "socrata_default":
             mock_conn = Connection(
-                conn_id="socrata_conn_id",
+                conn_id="socrata_default",
                 conn_type="http",
                 host="localhost",
                 password="fake_app_token",
