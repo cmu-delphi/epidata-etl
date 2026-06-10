@@ -272,6 +272,24 @@ test-versioning-scenarios:
     # Run pytest with coverage.
     uv run pytest tests/common/test_versioning_scenarios.py --cov=dags --cov-config=pyproject.toml --cov-report=term-missing -v
 
+#
+# Nowcast R image
+#
+# Build the nowcast R Docker image.
+build-nowcast-r:
+    docker build -t nowcast_r:latest nowcast
+
+# Run the nowcast R container locally against the dev Postgres instance.
+# All env vars have defaults; override any of them on the command line:
+#   REPORT_DATE=2025-01-01 just run-nowcast
+#   SIGNAL=confirmed_admissions_flu_ew just run-nowcast
+run-nowcast:
+    nowcast/run_local.sh
+
+# Fast iteration variant: 1 chain, 50 warmup, 100 sampling iterations.
+run-nowcast-fast:
+    NOWCAST_FAST_MODE=1 nowcast/run_local.sh
+
 load-nssp-full-minio:
     #!/usr/bin/env bash
     aws s3 cp "tools/nssp_raw_data/nssp_joined/" "s3://localdev/nssp" --recursive

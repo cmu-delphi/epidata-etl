@@ -24,7 +24,7 @@ CmdStan is compiled from source — this is unavoidable and slow on first build,
 
 ## Updating packages
 
-Regenerate the lockfile using the same base image as the Dockerfile, from the `docker/nowcast_R/` directory:
+Regenerate the lockfile using the same base image as the Dockerfile, from the `nowcast/` directory:
 
 ```bash
 docker run --rm -it -v "$(pwd):/app" -w /app rocker/tidyverse:4.5.3 Rscript install_packages.R
