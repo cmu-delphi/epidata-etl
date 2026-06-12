@@ -1,7 +1,8 @@
 """Utility DAGs for versioning table maintenance.
 
 - drop_temp_tables: drop temp tables from a pipeline schema, optionally filtering by date string in table name.
-- drop_versioning_tables: nuke a pipeline's versioned schema + pipeline_runs history.
+- drop_versioning_tables: drop and recreate a pipeline's versioned schema.
+- cleanup_pipeline_runs: delete orphaned pipeline_runs (no referencing row in any versioned table).
 - refresh_metadata_tables: recompute materialized metadata views for a pipeline table.
 - grant_schema_permissions: grant SELECT on a pipeline's versioned schema + versioning to a role.
 - clear_run_queue: delete rows from versioning.run_queue, optionally filtering by dag_id and/or queue_key, or drop the table entirely.
@@ -108,57 +109,81 @@ def drop_versioning_tables():
             raise ValueError("pipeline_id is required — select a pipeline before running.")
         pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
         schema = f"{pipeline_id}_versioned"
-        print(f"Dropping schema {schema} and pipeline_runs entries for {pipeline_id}")
-
-        # Index pipeline_run_id on all tables in all *_versioned schemas before
-        # deleting from pipeline_runs — every versioned schema has a FK to
-        # pipeline_runs, so Postgres checks all of them on each deleted row.
-        all_versioned_tables = pg_hook.get_records(
-            "SELECT schemaname, tablename FROM pg_tables WHERE schemaname LIKE '%%_versioned'",
-        )
-        for tbl_schema, table in all_versioned_tables:
-            idx = f"{table}_pipeline_run_id"
-            print(f"Ensuring index {idx} on {tbl_schema}.{table}")
-            pg_hook.run(f"CREATE INDEX IF NOT EXISTS {idx} ON {tbl_schema}.{table} (pipeline_run_id)")
-
-        # Run the DROP on a single connection with a short lock_timeout so we
-        # fail fast instead of silently waiting behind a long-running backfill.
-        # On timeout, list sessions currently holding locks on the target schema
-        # so the operator can see who is blocking.
-        conn = pg_hook.get_conn()
-        conn.autocommit = True
-        try:
-            with conn.cursor() as cur:
-                cur.execute("SET lock_timeout = '30s'")
-                try:
-                    cur.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
-                except Exception:
-                    cur.execute(
-                        """
-                        SELECT a.pid, a.state, now() - a.query_start AS duration, a.query
-                        FROM pg_locks l
-                        JOIN pg_stat_activity a ON a.pid = l.pid
-                        JOIN pg_class c ON c.oid = l.relation
-                        JOIN pg_namespace n ON n.oid = c.relnamespace
-                        WHERE n.nspname = %s AND a.pid != pg_backend_pid()
-                        """,
-                        (schema,),
-                    )
-                    for row in cur.fetchall():
-                        print(f"Blocker: pid={row[0]} state={row[1]} duration={row[2]}\n  {row[3]}")
-                    raise
-                cur.execute(
-                    "DELETE FROM versioning.pipeline_runs WHERE dag_name = %s",
-                    (pipeline_id,),
-                )
-        finally:
-            conn.close()
+        print(f"Recreating schema {schema}")
+        pg_hook.run(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
+        pg_hook.run(f"CREATE SCHEMA {schema}")
         print("Done.")
 
     drop()
 
 
 drop_versioning_tables()
+
+
+def _versioned_tables_referencing_pipeline_runs(pg_hook):
+    """Top-level *_versioned tables that carry a pipeline_run_id column.
+
+    Enumerate by column presence rather than FK constraint: FKs are routinely
+    dropped for ingest speed, so a constraint-based search would miss tables
+    whose rows are still live. Select only top-level tables — a partitioned
+    parent (relkind 'p') covers all its partitions, so partition children (rows
+    in pg_inherits) are excluded.
+    """
+    return pg_hook.get_records(
+        """
+        SELECT n.nspname, c.relname
+        FROM pg_class c
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = 'pipeline_run_id' AND NOT a.attisdropped
+        WHERE n.nspname ~ '_versioned$'
+          AND c.relkind IN ('r', 'p')
+          AND NOT EXISTS (SELECT 1 FROM pg_inherits i WHERE i.inhrelid = c.oid)
+        """,
+    )
+
+
+def _ensure_pipeline_runs_index(pg_hook, tables):
+    """Index pipeline_run_id on each given table so the orphan anti-joins (and
+    any FK checks) hit an index instead of seq-scanning every versioned table.
+    Indexing a partitioned parent propagates to all its partitions.
+    """
+    for schema, table in tables:
+        idx = f"{table}_pipeline_run_id"
+        print(f"Ensuring index {idx} on {schema}.{table}")
+        pg_hook.run(f"CREATE INDEX IF NOT EXISTS {idx} ON {schema}.{table} (pipeline_run_id)")
+
+
+@dag(
+    dag_id="cleanup_pipeline_runs",
+    schedule=None,
+    start_date=datetime(2025, 1, 1),
+    catchup=False,
+    tags=[GLOBAL_CONST.TAG_UTILS],
+)
+def cleanup_pipeline_runs():
+    @task
+    def cleanup():
+        pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+        tables = _versioned_tables_referencing_pipeline_runs(pg_hook)
+        if not tables:
+            # No referencing tables would make every run look orphaned; refuse to
+            # wipe pipeline_runs on what is almost certainly a query/schema fluke.
+            print("No versioned tables with pipeline_run_id found; skipping to avoid deleting all pipeline_runs.")
+            return
+        _ensure_pipeline_runs_index(pg_hook, tables)
+        # A run is orphaned when no versioned table references its pipeline_run_id.
+        clauses = " AND ".join(
+            f"NOT EXISTS (SELECT 1 FROM {schema}.{table} ref WHERE ref.pipeline_run_id = pr.pipeline_run_id)"
+            for schema, table in tables
+        )
+        print(f"Deleting orphaned pipeline_runs (no referencing row across {len(tables)} versioned tables)")
+        pg_hook.run(f"DELETE FROM versioning.pipeline_runs pr WHERE {clauses}")
+        print("Done.")
+
+    cleanup()
+
+
+cleanup_pipeline_runs()
 
 
 @dag(

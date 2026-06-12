@@ -15,6 +15,7 @@ from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
 from dags.common.pipeline.utils.helper_functions import (
     drop_temp_tables_by_pattern,
     get_asset_metadata,
+    make_create_schema_task,
     print_asset_metadata,
     resolve_config_bundle,
     resolve_ma_params,
@@ -80,6 +81,7 @@ def nrevss():
         }
 
     config = resolve_pipeline_config()
+    create_schemas = make_create_schema_task(CONST.PIPELINE_ID)
 
     create_long_table = run_sql.override(task_id="create_long_table")(
         Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/common/create_and_overwrite_tables.sql"),
@@ -185,9 +187,10 @@ def nrevss():
     )
 
     cleanup = drop_temp_tables_by_pattern(
-        CONST.PIPELINE_ID, GLOBAL_CONST.PG_CONN_ID, config["cleanup_temp_tables"], config["file_ts"]
+        CONST.PIPELINE_ID, GLOBAL_CONST.PG_CONN_ID, config["drop_temp_tables"], config["file_ts"]
     )
 
+    config >> create_schemas >> [create_long_table, pull_nrevss_from_s3]
     pull_nrevss_from_s3 >> normalize_table >> calculate_3wma
     [create_long_table, calculate_3wma] >> process_signals
     process_signals >> versioning_tasks["before"] >> versioning_tasks["after"] >> cleanup

@@ -227,7 +227,7 @@ def test_load_from_socrata_etag_matches_content_hash_integration(mock_get_data, 
     mock_get_data.return_value = mock_response
 
     create_minio_bucket(minio_client, INTEG_BUCKET)
-    load_from_socrata_to_s3("aws_default", "socrata_conn_id", INTEG_DATASET_ID, INTEG_BUCKET, INTEG_S3_KEY)
+    load_from_socrata_to_s3("aws_default", "socrata_default", INTEG_DATASET_ID, INTEG_BUCKET, INTEG_S3_KEY)
 
     s3_etag = get_s3_etag("aws_default", INTEG_BUCKET, INTEG_S3_KEY)
     expected_hash = _compute_expected_hash(INTEG_CSV_CONTENT, INTEG_DATASET_ID)

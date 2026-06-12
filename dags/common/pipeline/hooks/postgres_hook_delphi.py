@@ -300,3 +300,20 @@ class PostgresHookDelphi(PostgresHook):
         self.logger.info("Context and rendered params: ", context)
         self.logger.info("Rendered SQL", sql=sql)
         self.run(sql, *args, **kwargs)
+
+    def run_locked(self, check_sql: str, ddl_sql: str, name: str = "locked_sql") -> bool:
+        """Execute ddl_sql under an advisory lock, skipping if check_sql returns a row.
+
+        check_sql should return a row when the DDL has already been applied
+        (i.e. it is a completion check, not a needs-work check).
+        ddl_sql should embed a pg_advisory_xact_lock() call as its first statement
+        so the lock is held for the duration of the DDL transaction.
+
+        Returns True if DDL was executed, False if skipped.
+        """
+        if self.get_first(check_sql):
+            self.logger.info("Skipping — already applied", name=name)
+            return False
+        self.logger.info("Executing", name=name)
+        self.run(ddl_sql)
+        return True

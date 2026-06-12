@@ -25,6 +25,7 @@ match RUNTIME_ENVIRONMENT:
 
 # How often the sensor polls for new data
 POKE_INTERVAL_IN_MIN = 10
+TIMEOUT_IN_DAYS = 8
 
 # Github endpoint variables
 OWNER = "CDCgov"

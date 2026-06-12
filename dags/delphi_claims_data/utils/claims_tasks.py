@@ -163,7 +163,11 @@ def _scan_ftp_files(
     return result
 
 
-@task
+@task(
+    retries=4 * 60 // 5,
+    retry_delay=pendulum.duration(minutes=5),
+    retry_exponential_backoff=False,
+)
 def get_relevant_file_dicts(date_range: tuple[pendulum.DateTime, pendulum.DateTime], **context) -> list[dict]:
     """Discover FTP source files for this backfill run.
 

@@ -10,6 +10,7 @@ from dags.common.core.constants import ASSET_SUFFIX
 
 # If True, will pull from API.
 POKE_INTERVAL_IN_MIN = 10
+TIMEOUT_IN_HOURS = 24
 
 RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT", "local")
 SCHEDULE_OVERRIDE = os.getenv("SLEEP_CYCLE_ASSET_SCHEDULE", None)
