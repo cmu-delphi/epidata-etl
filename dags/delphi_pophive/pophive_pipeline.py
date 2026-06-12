@@ -170,6 +170,13 @@ def pophive_geomapping_tasks(
     """All geomapping for Pophive — nation, state, and HHS — in a single task."""
     pg_hook = PostgresHookDelphi(postgres_conn_id=db_conn_id)
 
+    # One staging table reused across all signal/geo/fill iterations: each
+    # iteration drop-creates it, then immediately merges it into the long
+    # table, so reuse is safe within this sequential task. Avoids per-signal
+    # `{signal}__{geo}__{file_ts}` names, which risk Postgres' 63-char
+    # identifier truncation as signal names grow.
+    staging_table_name = f"geomap_staging_{file_ts}"
+
     def _merge_to_long_table(signal, geo_type, fill_method, from_table):
         pg_hook.run(f"""
             INSERT INTO {CONST.PIPELINE_ID}.{CONST.LONG_TABLE_PREFIX}_{file_ts} (
@@ -180,19 +187,19 @@ def pophive_geomapping_tasks(
             FROM {CONST.PIPELINE_ID}.{from_table}
             -- This filters out critical NULLs in early versions of the data.
             WHERE age_group IS NOT NULL AND time_value IS NOT NULL;
+            TRUNCATE TABLE {CONST.PIPELINE_ID}.{from_table};
         """)
 
     # Nation is a simple select.
     for signal in CONST.SIGNAL_COLUMNS:
-        table_name = f"{signal}__nation__{file_ts}"
         pg_hook.run(f"""
-            DROP TABLE IF EXISTS {CONST.PIPELINE_ID}.{table_name};
-            CREATE TABLE {CONST.PIPELINE_ID}.{table_name} AS
+            DROP TABLE IF EXISTS {CONST.PIPELINE_ID}.{staging_table_name};
+            CREATE TABLE {CONST.PIPELINE_ID}.{staging_table_name} AS
             SELECT time_value, 'us' as geo_value, age_group, {signal} as val
             FROM {CONST.PIPELINE_ID}.{table_name_normalized} data_table
             WHERE data_table.{signal} IS NOT NULL AND data_table.geography = '00';
         """)
-        _merge_to_long_table(signal, "nation", "source", table_name)
+        _merge_to_long_table(signal, "nation", "source", staging_table_name)
 
     # Save suspicious null-age-group rows before further geomapping. Only happens for
     # the first 9 or drop of data where null age_group seems to reflect censored values.
@@ -212,7 +219,6 @@ def pophive_geomapping_tasks(
     # State and HHS require geomapping.
     for signal, sql_type in CONST.SIGNAL_COLUMNS.items():
         rate_like = sql_type == "float"
-        table_name = f"{signal}__state__{file_ts}"
         run_geomap(
             pg_hook=pg_hook,
             context=context,
@@ -220,7 +226,7 @@ def pophive_geomapping_tasks(
             missing_fill_ave=False,
             source=CONST.PIPELINE_ID,
             from_table_name=table_name_normalized,
-            to_table_name=table_name,
+            to_table_name=staging_table_name,
             from_code="state_num",
             to_code="state",
             data_col=signal,
@@ -229,12 +235,11 @@ def pophive_geomapping_tasks(
             from_geo_col="geography",
             crosswalk_table_name=crosswalk_table_name,
         )
-        _merge_to_long_table(signal, "state", "source", table_name)
+        _merge_to_long_table(signal, "state", "source", staging_table_name)
 
     for signal, sql_type in CONST.SIGNAL_COLUMNS.items():
         rate_like = sql_type == "float"
         for fill_type in ["zero", "ave"]:
-            to_table_name = f"{signal}_f{fill_type[0]}__hhs__{file_ts}"
             run_geomap(
                 pg_hook=pg_hook,
                 context=context,
@@ -242,7 +247,7 @@ def pophive_geomapping_tasks(
                 missing_fill_ave=fill_type == "ave",
                 source=CONST.PIPELINE_ID,
                 from_table_name=table_name_normalized,
-                to_table_name=to_table_name,
+                to_table_name=staging_table_name,
                 from_code="state_num",
                 to_code="hhs",
                 data_col=signal,
@@ -251,7 +256,7 @@ def pophive_geomapping_tasks(
                 from_geo_col="geography",
                 crosswalk_table_name=crosswalk_table_name,
             )
-            _merge_to_long_table(signal, "hhs", fill_type, to_table_name)
+            _merge_to_long_table(signal, "hhs", fill_type, staging_table_name)
 
 
 pophive()

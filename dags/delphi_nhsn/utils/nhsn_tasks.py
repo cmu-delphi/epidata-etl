@@ -56,12 +56,19 @@ def nhsn_geomapping(
     logger = structlog.get_logger("airflow.task")
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     normalized_table_name = f"{load_table_prefix}_normalized_{file_ts}"
+    # One staging table reused across the signal/geo loop (each iteration
+    # drop-creates it, then merges it into the long table). It must carry
+    # load_table_prefix: main and prelim files share file_ts, so unprefixed
+    # names let concurrent runs clobber each other. Per-signal names like
+    # {signal}__{geo}__{file_ts} also overflowed Postgres' 63-char identifier
+    # limit for the census geos, silently truncating away the file_ts.
+    staging_table_name = f"{load_table_prefix}_geomap_staging_{file_ts}"
 
     for geo_res in geos:
         for signal in signals:
             logger.debug(f"{geo_res}  {signal}")
             if geo_res in CONST.EXTRACT_ONLY_GEOS:
-                extract_present(file_ts, load_table_prefix, geo_res, signal, **context)
+                extract_present(staging_table_name, file_ts, load_table_prefix, geo_res, signal, **context)
             else:
                 run_geomap(
                     pg_hook=pg_hook,
@@ -70,7 +77,7 @@ def nhsn_geomapping(
                     rate_like=False,
                     missing_fill_ave=False,
                     from_table_name=normalized_table_name,
-                    to_table_name=f"{signal}__{geo_res}__{file_ts}",
+                    to_table_name=staging_table_name,
                     from_code="state",
                     to_code=geo_res,
                     data_col=signal,
@@ -79,6 +86,7 @@ def nhsn_geomapping(
                     filter_conditions="data_table.geo_value NOT IN ('us','usa') AND data_table.geo_value NOT LIKE '%region%'",
                 )
             merge_nhsn_into_long_table(
+                staging_table_name,
                 signal,
                 geo_res,
                 load_table_prefix,
@@ -87,7 +95,9 @@ def nhsn_geomapping(
             )
 
 
-def extract_present(file_ts, load_table_prefix, geo_res: Literal["state", "nation", "hhs"], signal, **context):
+def extract_present(
+    table_name, file_ts, load_table_prefix, geo_res: Literal["state", "nation", "hhs"], signal, **context
+):
     if geo_res == "nation":
         filter_conditions = "geo_value in ('us','usa')"
         geo_value_col = "'us'"  # Relabel to 'us' for consistency.
@@ -99,7 +109,6 @@ def extract_present(file_ts, load_table_prefix, geo_res: Literal["state", "natio
         geo_value_col = "REPLACE(geo_value, 'region ', '')"  # Relabel to just the region code.
     else:
         raise ValueError(f"non-supported geo_res {geo_res}")
-    table_name = f"{signal}__{geo_res}__{file_ts}"
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     pg_hook.run_template(
         sql=f"""
@@ -117,10 +126,8 @@ def extract_present(file_ts, load_table_prefix, geo_res: Literal["state", "natio
     return table_name
 
 
-def merge_nhsn_into_long_table(signal, geo_res, load_table_prefix, file_ts, **context):
+def merge_nhsn_into_long_table(from_table_name, signal, geo_res, load_table_prefix, file_ts, **context):
     insert_fill_type = "source"
-    short_fill = ""
-    from_table_name = f"{signal}{short_fill}__{geo_res}__{file_ts}"
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     pg_hook.run_template(
         sql=f"""
@@ -129,6 +136,7 @@ def merge_nhsn_into_long_table(signal, geo_res, load_table_prefix, file_ts, **co
             )
             SELECT '{signal}' as signal, '{geo_res}' as geo_type, geo_value, '{insert_fill_type}' as fill_method, time_value, val
             FROM {CONST.PIPELINE_ID}.{from_table_name};
+            TRUNCATE TABLE {CONST.PIPELINE_ID}.{from_table_name};
         """,
         params={},
         context=context,
