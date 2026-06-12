@@ -11,6 +11,7 @@ epidemiological data using Airflow and Astronomer.
   - [Learning Airflow and Astronomer](#learning-airflow-and-astronomer)
   - [Development](#development)
     - [Setup](#setup)
+    - [Checking for Outdated Dependencies](#checking-for-outdated-dependencies)
   - [Quickstart](#quickstart)
     - [Running DAGs locally](#running-dags-locally)
       - [Getting test data](#getting-test-data)
@@ -134,6 +135,19 @@ uv pip install -e ".[dev]"
 # Run the tests
 just test
 ```
+
+### Checking for Outdated Dependencies
+
+To see which of the packages pinned in `requirements.txt` have newer releases
+available, run:
+
+```sh
+just outdated
+```
+
+This filters `uv pip list --outdated` down to just the pinned packages and
+prints links to the Astro Runtime and Airflow release notes, so you can review
+the relevant changelogs before bumping versions.
 
 ## Quickstart
 

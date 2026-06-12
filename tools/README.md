@@ -48,7 +48,7 @@ and upload them to Google Drive.
 
 ```sh
 # Pack up, preserving relative paths (exclude the versioning scenarios).
-tar czf epidata-mini-s3.tar.gz -C tests/data/full --exclude=./versioning
+tar czf epidata-mini-s3.tar.gz -C tests/data/full --exclude=./versioning .
 
 # Peek into the archive, to inspect paths.
 tar tzf epidata-mini-s3.tar.gz | less

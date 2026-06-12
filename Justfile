@@ -262,6 +262,16 @@ format:
     uv run ruff check --fix dags tests
     uv run ruff format dags tests
 
+# Show outdated packages, filtered to just the ones pinned in requirements.txt.
+# The trailing whitespace match (not \b) anchors to the end of the package
+# column, so e.g. `polars` won't drag in `polars-runtime-32`.
+outdated:
+    #!/usr/bin/env bash
+    uv pip list --outdated | grep -iE "^($(grep -oiE '^[a-z0-9][a-z0-9._-]*' requirements.txt | paste -sd'|'))[[:space:]]"
+    echo ""
+    echo "See https://www.astronomer.io/docs/runtime/runtime-release-notes/ for Astro Runtime updates."
+    echo "See https://airflow.apache.org/docs/apache-airflow/stable/release_notes.html for Airflow updates."
+
 # Queue up many DAG runs using Astro CLI and a file containing a list of dates.
 #
 # Usage example: `just make-dag-runs nssp tests/data/full/nssp/pull_data_*.csv.gz`
