@@ -77,7 +77,14 @@ def drop_temp_tables():
             + "."
         )
         for (table_name,) in tables:
-            pg_hook.run(f"DROP TABLE IF EXISTS {pipeline_id}.{table_name} CASCADE")
+            pg_hook.run_locked(
+                check_sql=f"SELECT 1 WHERE to_regclass('{pipeline_id}.{table_name}') IS NULL",
+                ddl_sql=f"""
+                    SELECT pg_advisory_xact_lock(hashtext('drop_table:{pipeline_id}.{table_name}'));
+                    DROP TABLE IF EXISTS {pipeline_id}.{table_name} CASCADE
+                """,
+                name=f"drop {pipeline_id}.{table_name}",
+            )
         print("Done.")
 
     clear()
@@ -110,8 +117,17 @@ def drop_versioning_tables():
         pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
         schema = f"{pipeline_id}_versioned"
         print(f"Recreating schema {schema}")
-        pg_hook.run(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
-        pg_hook.run(f"CREATE SCHEMA {schema}")
+        # check_sql=None-equivalent: recreating a schema is never "already
+        # applied", so gate on the advisory lock alone via an always-empty check.
+        pg_hook.run_locked(
+            check_sql="SELECT 1 WHERE FALSE",
+            ddl_sql=f"""
+                SELECT pg_advisory_xact_lock(hashtext('create_schema:{schema}'));
+                DROP SCHEMA IF EXISTS {schema} CASCADE;
+                CREATE SCHEMA {schema};
+            """,
+            name=f"recreate schema {schema}",
+        )
         print("Done.")
 
     drop()
@@ -150,7 +166,14 @@ def _ensure_pipeline_runs_index(pg_hook, tables):
     for schema, table in tables:
         idx = f"{table}_pipeline_run_id"
         print(f"Ensuring index {idx} on {schema}.{table}")
-        pg_hook.run(f"CREATE INDEX IF NOT EXISTS {idx} ON {schema}.{table} (pipeline_run_id)")
+        pg_hook.run_locked(
+            check_sql=f"SELECT 1 FROM pg_indexes WHERE schemaname = '{schema}' AND indexname = '{idx}'",
+            ddl_sql=f"""
+                SELECT pg_advisory_xact_lock(hashtext('constraint:{schema}.{table}'));
+                CREATE INDEX IF NOT EXISTS {idx} ON {schema}.{table} (pipeline_run_id)
+            """,
+            name=f"index {idx} on {schema}.{table}",
+        )
 
 
 @dag(
@@ -298,7 +321,14 @@ def clear_run_queue():
         queue_key_filter = context["params"].get("queue_key") or None
         if context["params"]["drop"]:
             print("Dropping versioning.run_queue")
-            pg_hook.run("DROP TABLE IF EXISTS versioning.run_queue")
+            pg_hook.run_locked(
+                check_sql="SELECT 1 WHERE to_regclass('versioning.run_queue') IS NULL",
+                ddl_sql="""
+                    SELECT pg_advisory_xact_lock(hashtext('create_table:versioning.run_queue'));
+                    DROP TABLE IF EXISTS versioning.run_queue
+                """,
+                name="drop versioning.run_queue",
+            )
         elif queue_key_filter and dag_id_filter:
             result = pg_hook.get_first(
                 "SELECT COUNT(*) FROM versioning.run_queue WHERE queue_key = %s AND dag_id = %s",
