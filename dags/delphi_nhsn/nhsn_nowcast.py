@@ -1,4 +1,4 @@
-"""Nowcasting pipeline for NHSN using epinowcast."""
+"""Nowcasting pipeline for NHSN signals."""
 
 import os
 from datetime import datetime
@@ -11,9 +11,19 @@ from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 
 NOWCAST_IMAGE = os.getenv("NOWCAST_R_IMAGE", "nowcast_r:latest")
 DOCKER_NETWORK = os.getenv("NOWCAST_DOCKER_NETWORK", "airflow")
-NOWCAST_SCHEMA = "nhsn_nowcast"
-NOWCAST_TABLE = "epinowcast"
-SIGNAL = "confirmed_admissions_covid_ew"
+
+NOWCAST_CONFIGS = [
+    {
+        "model": "epinowcast",
+        "signal": "confirmed_admissions_covid_ew",
+        "args": ["--chains", "2", "--iter-warmup", "500", "--iter-sampling", "500"],
+    },
+    {
+        "model": "delphirf",
+        "signal": "confirmed_admissions_covid_ew",
+        "args": ["--ref-lag", "182", "--lp-solver", "glpk", "--training-days", "365"],
+    },
+]
 
 
 @dag(
@@ -34,26 +44,46 @@ def nhsn_nowcast():
         return {"report_ts_nominal": asset_metadata["report_ts_nominal"]}
 
     @task
-    def run_epinowcast(report_ts_nominal: str):
+    def init_nowcast_registry():
+        from pathlib import Path
+
+        hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+        hook.run_locked(
+            Path("include/sql/nowcasting/init_registry_check.sql").read_text(),
+            Path("include/sql/nowcasting/init_registry_ddl.sql").read_text(),
+            name="init_nowcast_registry",
+        )
+
+    @task
+    def run_nowcast(nowcast_config: dict, report_ts_nominal: str):
         import docker
 
         hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
         conn = hook.get_connection(GLOBAL_CONST.PG_CONN_ID)
 
+        command = [
+            "Rscript",
+            "/app/run_nowcast.R",
+            "--model",
+            nowcast_config["model"],
+            "--signal",
+            nowcast_config["signal"],
+            "--report-date",
+            report_ts_nominal,
+            "--pipeline",
+            CONST.PIPELINE_ID,
+        ] + nowcast_config["args"]
+
         client = docker.from_env()
         logs = client.containers.run(
             image=NOWCAST_IMAGE,
-            command="Rscript /app/run_nowcast.R",
+            command=command,
             environment={
                 "PGHOST": conn.host,
                 "PGPORT": str(conn.port or 5432),
                 "PGDATABASE": conn.schema,
                 "PGUSER": conn.login,
                 "PGPASSWORD": conn.password or "",
-                "REPORT_DATE": report_ts_nominal,
-                "SIGNAL": SIGNAL,
-                "NOWCAST_SCHEMA": NOWCAST_SCHEMA,
-                "NOWCAST_TABLE": NOWCAST_TABLE,
             },
             network=DOCKER_NETWORK,
             remove=True,
@@ -64,7 +94,9 @@ def nhsn_nowcast():
         print(logs.decode("utf-8"))
 
     config = resolve_config()
-    run_epinowcast(config["report_ts_nominal"])
+    registry_ready = init_nowcast_registry()
+    expanded = run_nowcast.partial(report_ts_nominal=config["report_ts_nominal"]).expand(nowcast_config=NOWCAST_CONFIGS)
+    registry_ready >> expanded
 
 
 nhsn_nowcast()

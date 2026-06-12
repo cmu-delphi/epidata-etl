@@ -13,14 +13,12 @@ fi
 docker run --rm \
     --network "$DOCKER_NETWORK" \
     -v "$SCRIPT_DIR/run_nowcast.R:/app/run_nowcast.R" \
+    -v "$SCRIPT_DIR/delphi-api-nowcasters:/app/delphi-api-nowcasters" \
     ${PGHOST:+-e PGHOST="$PGHOST"} \
     ${PGPORT:+-e PGPORT="$PGPORT"} \
     ${PGDATABASE:+-e PGDATABASE="$PGDATABASE"} \
     ${PGUSER:+-e PGUSER="$PGUSER"} \
     ${PGPASSWORD:+-e PGPASSWORD="$PGPASSWORD"} \
-    ${REPORT_DATE:+-e REPORT_DATE="$REPORT_DATE"} \
-    ${SIGNAL:+-e SIGNAL="$SIGNAL"} \
-    ${NOWCAST_SCHEMA:+-e NOWCAST_SCHEMA="$NOWCAST_SCHEMA"} \
-    ${NOWCAST_TABLE:+-e NOWCAST_TABLE="$NOWCAST_TABLE"} \
+    ${NOWCAST_FAST_MODE:+-e NOWCAST_FAST_MODE="$NOWCAST_FAST_MODE"} \
     "${NOWCAST_R_IMAGE:-nowcast_r:latest}" \
-    Rscript /app/run_nowcast.R
+    bash -c 'Rscript -e "renv::install(\"local::/app/delphi-api-nowcasters\", library=\"/usr/local/lib/R/site-library\", prompt=FALSE)" && exec Rscript /app/run_nowcast.R "$@"' bash "$@"

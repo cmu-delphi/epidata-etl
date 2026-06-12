@@ -16,4 +16,7 @@ RUN Rscript -e "renv::restore(library = '/usr/local/lib/R/site-library')"
 
 RUN Rscript -e "cmdstanr::install_cmdstan(cores = parallel::detectCores(), quiet = TRUE)"
 
+COPY delphi-api-nowcasters/ /app/delphi-api-nowcasters/
+RUN Rscript -e "renv::install('local::/app/delphi-api-nowcasters', library='/usr/local/lib/R/site-library')"
+
 COPY run_nowcast.R /app/run_nowcast.R

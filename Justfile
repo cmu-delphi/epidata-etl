@@ -344,20 +344,27 @@ test-versioning-scenarios:
 #
 # Nowcast R image
 #
-# Build the nowcast R Docker image.
+# Regenerate nowcast/renv.lock. Run when R package dependencies change.
+build-nowcast-renv:
+    docker run --rm -it -v "$(pwd)/nowcast:/app" -w /app rocker/tidyverse:4.5.3 Rscript install_packages.R
+
 build-nowcast-r:
     docker build -t nowcast_r:latest nowcast
 
-# Run the nowcast R container locally against the dev Postgres instance.
-# All env vars have defaults; override any of them on the command line:
-#   REPORT_DATE=2025-01-01 just run-nowcast
-#   SIGNAL=confirmed_admissions_flu_ew just run-nowcast
-run-nowcast:
-    nowcast/run_local.sh
+# Run a nowcast model locally against the dev Postgres instance.
+# Usage: just run-nowcast epinowcast
+#        just run-nowcast delphirf --signal confirmed_admissions_flu_ew
+# Run a nowcast model locally. All args are forwarded to run_nowcast.R.
+# Examples:
+#   just run-nowcast --help
+#   just run-nowcast --model delphirf
+#   just run-nowcast --model epinowcast --signal confirmed_admissions_flu_ew
+run-nowcast *args="--model epinowcast":
+    nowcast/run_local.sh {{args}}
 
-# Fast iteration variant: 1 chain, 50 warmup, 100 sampling iterations.
-run-nowcast-fast:
-    NOWCAST_FAST_MODE=1 nowcast/run_local.sh
+# Fast iteration variant (epinowcast only): 1 chain, 50 warmup, 100 sampling.
+run-nowcast-fast *args="--model epinowcast":
+    NOWCAST_FAST_MODE=1 nowcast/run_local.sh {{args}}
 
 load-nssp-full-minio:
     #!/usr/bin/env bash
