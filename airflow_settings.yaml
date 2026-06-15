@@ -97,6 +97,15 @@ airflow:
           -----BEGIN PRIVATE KEY-----
           REPLACE_THIS_FILLER_TEXT
           -----END PRIVATE KEY-----
+    - conn_id: nickel_default
+      conn_type: sftp
+      conn_host: sftp.rwd.nickel.com
+      conn_login: rwd-cmu
+      conn_extra:
+        private_key: |
+          -----BEGIN RSA PRIVATE KEY-----
+          REPLACE_THIS_FILLER_TEXT
+          -----END RSA PRIVATE KEY-----
   pools:
     # - pool_name: default_pool
     #   pool_slot: 128
