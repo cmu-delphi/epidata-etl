@@ -335,11 +335,8 @@ def test_load_from_bigquery_to_s3_empty_result(mock_get_client):
 
 
 @mock.patch("dags.common.asset.hooks.socrata_hook.SocrataHook.get_data")
-def test_load_from_socrata_to_s3_error(mock_get_data):
-    """Test that non-200 status from Socrata raises an error.
-
-    Verifies that the function handles HTTP errors correctly.
-    """
+def test_load_from_socrata_to_s3_4xx_error(mock_get_data):
+    """Test that a 4xx from Socrata raises AirflowFailException (no retry)."""
     from airflow.exceptions import AirflowFailException
 
     # Mock error response
@@ -354,8 +351,8 @@ def test_load_from_socrata_to_s3_error(mock_get_data):
             socrata_conn_id="socrata_default",
             dataset_id="nonexistent-dataset",
             s3_bucket="test-bucket",
-            s3_key="test-key.csv.gz"
+            s3_key="test-key.csv.gz",
         )
         assert False, "Expected AirflowFailException"
-    except AirflowFailException as e:
-        assert "404" in str(e)
+    except AirflowFailException as ex:
+        assert "404" in str(ex)
