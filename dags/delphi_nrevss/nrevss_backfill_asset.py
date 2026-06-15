@@ -4,7 +4,7 @@ import logging
 from datetime import datetime
 
 import pendulum
-from airflow.sdk import Metadata, Param, dag, task
+from airflow.sdk import Metadata, dag, task
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nrevss.utils.constants as CONST
@@ -16,18 +16,7 @@ from dags.common.asset.utils.helper_functions import (
 )
 
 DAG_PARAMS = (
-    GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS
-    | GLOBAL_CONST.BACKFILL_DAG_RUN_PARAMS
-    | GLOBAL_CONST.DAG_CONTROL_PARAMS
-    | {
-        "start_date": Param(type="string", format="date"),
-        "end_date": Param(type="string", format="date"),
-        "delay_assets": Param(
-            15 * 60,
-            type="integer",
-            description="Seconds to sleep between asset events to avoid downstream DAG overwhelm. Default tuned to average ~15 min per legacy Acquisition run.",
-        ),
-    }
+    GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS | GLOBAL_CONST.DAG_CONTROL_PARAMS | GLOBAL_CONST.BACKFILL_DAG_RUN_PARAMS
 )
 
 

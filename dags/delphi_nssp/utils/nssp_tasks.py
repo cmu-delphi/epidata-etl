@@ -78,10 +78,13 @@ def _build_merge_sql(
     metadata stamped on.
     """
     long_table = f"{CONST.PIPELINE_ID}.{load_table_prefix}_{CONST.LONG_TABLE_NAME}_{file_ts}"
+    # Truncate after merging so leftover rows can never be double-inserted by
+    # a later iteration reusing the staging table.
     return (
         f"INSERT INTO {long_table} (signal, geo_type, geo_value, fill_method, time_value, {value_col})\n"
         f"SELECT signal, '{geo_res}' as geo_type, geo_value, '{fill_method}' as fill_method, time_value, val\n"
-        f"FROM {CONST.PIPELINE_ID}.{geomapped_table};"
+        f"FROM {CONST.PIPELINE_ID}.{geomapped_table};\n"
+        f"TRUNCATE TABLE {CONST.PIPELINE_ID}.{geomapped_table};"
     )
 
 
@@ -158,6 +161,12 @@ def nssp_geomapping(
     # Phase 2: Geomap non-present geos (state, hhs, census_region, census_division, hrr, msa).
     mapped_geos = list(set(CONST.GEOS) - set(CONST.EXTRACT_ONLY_GEOS))
     normalized_table_name = f"{load_table_prefix}_normalized_{file_ts}"
+    # One staging table reused by every (geo, fill) iteration: each transform
+    # drop-creates it and the merge right after reads it, still sequential
+    # inside the single transaction. It must carry load_table_prefix: github
+    # and socrata files can share file_ts, so unprefixed names would let
+    # concurrent runs clobber each other.
+    staging_table_name = f"{load_table_prefix}_geomap_staging_{file_ts}"
     fill_types = ["zero", "ave"]
 
     for geo_res in mapped_geos:
@@ -176,9 +185,7 @@ def nssp_geomapping(
             if geo_res == "state" and fill_type == "ave":
                 continue
 
-            to_table_name = f"f{fill_type[0]}__{geo_res}__{file_ts}"
-
-            # Render (don't execute) the transform; it CREATEs an intermediate
+            # Render (don't execute) the transform; it CREATEs the staging
             # table that the merge below reads, both in the same transaction.
             statements.append(
                 run_geomap(
@@ -188,7 +195,7 @@ def nssp_geomapping(
                     rate_like=True,
                     missing_fill_ave=(fill_type == "ave"),
                     from_table_name=normalized_table_name,
-                    to_table_name=to_table_name,
+                    to_table_name=staging_table_name,
                     from_code=from_code,
                     to_code=geo_res,
                     # Long table: one value column, signal carried as a group_by col.
@@ -206,7 +213,7 @@ def nssp_geomapping(
             fill_method = "source" if geo_res == "state" else fill_type
             statements.append(
                 _build_merge_sql(
-                    to_table_name,
+                    staging_table_name,
                     geo_res,
                     fill_method,
                     load_table_prefix,

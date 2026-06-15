@@ -30,7 +30,7 @@ airflow:
         {
           "endpoint_url": "http://minio:9000"
         }
-    - conn_id: socrata_conn_id
+    - conn_id: socrata_default
       conn_type: socrata
       conn_password: REPLACE_THIS_FILLER_TEXT
     - conn_id: gcp_conn_default

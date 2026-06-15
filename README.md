@@ -11,6 +11,7 @@ epidemiological data using Airflow and Astronomer.
   - [Learning Airflow and Astronomer](#learning-airflow-and-astronomer)
   - [Development](#development)
     - [Setup](#setup)
+    - [Checking for Outdated Dependencies](#checking-for-outdated-dependencies)
   - [Quickstart](#quickstart)
     - [Running DAGs locally](#running-dags-locally)
       - [Getting test data](#getting-test-data)
@@ -19,6 +20,7 @@ epidemiological data using Airflow and Astronomer.
   - [Repo Organization](#repo-organization)
     - [Overview](#overview)
     - [Configuration Files, Settings, and Secrets](#configuration-files-settings-and-secrets)
+      - [Private connections without a restart](#private-connections-without-a-restart)
   - [Testing](#testing)
     - [Testing Overview](#testing-overview)
     - [Running Unit Tests](#running-unit-tests)
@@ -133,6 +135,19 @@ uv pip install -e ".[dev]"
 # Run the tests
 just test
 ```
+
+### Checking for Outdated Dependencies
+
+To see which of the packages pinned in `requirements.txt` have newer releases
+available, run:
+
+```sh
+just outdated
+```
+
+This filters `uv pip list --outdated` down to just the pinned packages and
+prints links to the Astro Runtime and Airflow release notes, so you can review
+the relevant changelogs before bumping versions.
 
 ## Quickstart
 
@@ -295,6 +310,27 @@ Below we list the files used to set these variables (in approximate order of pre
   down Airflow services. The first time you run Airflow, you will need to import
   the contents of `test_variables.json` into the Variables tab. After that, it
   should persist across restarts.
+
+#### Private connections without a restart
+
+Connections in `airflow_settings.yaml` are checked into the repo (so no secrets),
+and connections defined via `.env/.dev.env` only take effect on a stack restart.
+To add private connections to a running stack, keep them in a git-ignored
+`.airflow_connections.local.yaml` and load them live with
+`just load-airflow-connections`. This removes the need to keep shuffling secrets
+out of `airflow_settings.yaml`.
+
+Recommended workflow:
+
+```sh
+# Wire your connections up in the Airflow UI first, then dump them into the
+# git-ignored file (one-time; repeat whenever you add or change a connection):
+just dump-airflow-connections
+
+# They now reload automatically on `just start-astro-all` / `just respawn-astro-all`,
+# or any time without a restart with:
+just load-airflow-connections
+```
 
 ## Testing
 

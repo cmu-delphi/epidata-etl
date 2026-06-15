@@ -82,6 +82,10 @@ def nssp():
             "load_table_name": f"{table_prefix}_{file_ts}",
             "normalized_table_name": f"{table_prefix}_normalized_{file_ts}",
             "long_table_name": f"{table_prefix}_{CONST.LONG_TABLE_NAME}_{file_ts}",
+            # Cleanup must be scoped to this run's prefix: github and socrata
+            # files can share file_ts, so a bare file_ts pattern would drop the
+            # sibling run's tables mid-flight. `%` is a LIKE wildcard.
+            "temp_table_pattern": f"{table_prefix}%{file_ts}",
             "acq_source_name": acq_source,
             "overwrite_flag": overwrite_flag,
             "overwrite_mode": "drop-create" if overwrite_flag else "create",
@@ -152,7 +156,7 @@ def nssp():
     )
 
     _cleanup = drop_temp_tables_by_pattern(
-        CONST.PIPELINE_ID, GLOBAL_CONST.PG_CONN_ID, config["drop_temp_tables"], config["file_ts"]
+        CONST.PIPELINE_ID, GLOBAL_CONST.PG_CONN_ID, config["drop_temp_tables"], config["temp_table_pattern"]
     )
 
     (

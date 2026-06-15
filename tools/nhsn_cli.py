@@ -39,6 +39,7 @@ import hashlib
 import multiprocessing
 import os
 import re
+import shutil
 import subprocess
 from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor, as_completed
@@ -61,6 +62,61 @@ S3_BUCKETS = {
 }
 S3_NHSN_PREFIX = "nhsn/"
 S3_LOCAL_BUCKET = "localdev"
+
+
+NEW_BUCKET_DIR = "tools/nhsn_raw_data/new_bucket_data"
+
+
+@app.command()
+def merge_new(
+    new_dir: Path = Path(NEW_BUCKET_DIR),
+    data_dir: Path = Path(OUTPUT_DIR),
+    after: str = typer.Option(
+        None, help="Only copy dates strictly after YYYYMMDD (default: latest date in organized_data)."
+    ),
+    dry_run: bool = True,
+):
+    """Copy date directories from new_bucket_data that are absent from organized_data.
+
+    Only dates strictly after the cutoff are considered — defaults to the latest
+    date already in organized_data, so stray backfill dates are ignored.
+    """
+    if not new_dir.exists():
+        print(f"Error: Directory not found: {new_dir}")
+        raise typer.Exit(1)
+
+    existing_dates = {d.name for d in data_dir.iterdir() if d.is_dir()} if data_dir.exists() else set()
+    cutoff = after if after is not None else (max(existing_dates) if existing_dates else "")
+    new_dates = sorted(
+        d for d in new_dir.iterdir() if d.is_dir() and re.fullmatch(r"\d{8}", d.name) and d.name > cutoff
+    )
+
+    missing = [d for d in new_dates if d.name not in existing_dates]
+    present = [d for d in new_dates if d.name in existing_dates]
+
+    print(f"Dates in new_bucket_data: {len(new_dates)}")
+    print(f"  Already in organized_data (skipped): {len(present)}")
+    print(f"  Missing from organized_data (to copy): {len(missing)}")
+
+    if not missing:
+        print("Nothing to copy.")
+        return
+
+    for src_date_dir in missing:
+        dest_date_dir = data_dir / src_date_dir.name
+        files = sorted(src_date_dir.iterdir())
+        for src_file in files:
+            dest_file = dest_date_dir / src_file.name
+            if dry_run:
+                print(f"Dry run: would copy {src_file.relative_to(new_dir)} -> {dest_file.relative_to(data_dir)}")
+            else:
+                dest_date_dir.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src_file, dest_file)
+                _append_manifest(dest_file, "bucket")
+                print(f"Copied {src_file.relative_to(new_dir)} -> {dest_file.relative_to(data_dir)}")
+
+    if dry_run:
+        print("\n[DRY RUN] No files were copied. Run with --no-dry-run to apply.")
 
 
 @app.command()
@@ -89,7 +145,7 @@ def format_archive(dry_run: bool = True):
         if not new_dir_path.exists():
             new_dir_path.mkdir(parents=True)
 
-        new_file_path = new_dir_path / new_file_name
+        new_file_path = _unique_path(new_dir_path / new_file_name)
 
         if not dry_run:
             print(f"Converting file {file} to {new_file_path}")
@@ -185,6 +241,19 @@ def _na_safe_from_clause(file: Path) -> str:
     return f"(SELECT {', '.join(parts)} FROM '{file}')"
 
 
+def _unique_path(path: Path) -> Path:
+    if not path.exists():
+        return path
+    stem = path.stem.split(".")[0]  # handle .csv.gz double-extension
+    suffixes = "".join(path.suffixes)
+    counter = 1
+    while True:
+        candidate = path.with_name(f"{stem}_{counter}{suffixes}")
+        if not candidate.exists():
+            return candidate
+        counter += 1
+
+
 def _append_manifest(output_path: Path, source: str) -> None:
     rel = output_path.relative_to(OUTPUT_DIR)
     date = output_path.parent.name
@@ -260,7 +329,7 @@ def dedup(
     unique_files = sum(1 for ff in components.values() if len(ff) == 1)
     duplicate_sets = sum(1 for ff in components.values() if len(ff) > 1)
     print(f"\n{'=' * 60}")
-    print(f"Summary:")
+    print("Summary:")
     print(f"  Total files: {len(files)}")
     print(f"  Unique files: {unique_files}")
     print(f"  Duplicate sets: {duplicate_sets}")
@@ -270,7 +339,7 @@ def dedup(
     for source, count in sorted(cross_source_kept.items()):
         print(f"    Kept {source}: {count}")
     if cross_source_conflicts:
-        print(f"\nCross-source conflict details:")
+        print("\nCross-source conflict details:")
         for keep, new_path, deletes in cross_source_conflicts:
             keep_rel = str(keep.relative_to(data_dir))
             keep_src = source_map.get(keep_rel, "unknown")
@@ -617,6 +686,7 @@ def upload(
             if env_name != "local":
                 print(f"  Dry run: would back up {remote} -> {backup_dir}/")
             print(f"  Dry run: would sync --delete {data_dir}/ -> {remote}")
+            subprocess.run(upload_cmd + ["--dryrun"], check=True, env=target_env)
         else:
             if env_name != "local":
                 print(f"  Backing up {remote} -> {backup_dir}/")

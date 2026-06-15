@@ -29,7 +29,7 @@ def _extract_present_geo(
     pg_hook: PostgresHookDelphi,
     context: dict,
     normalized_table_name: str,
-    file_ts: str,
+    table_name: str,
     geo_res: str,
     disease_signal: tuple[str, str],
 ) -> str:  # pragma: no cover
@@ -41,7 +41,6 @@ def _extract_present_geo(
     else:
         raise ValueError(f"Unexpected geo_res for extraction: {geo_res}")
 
-    table_name = f"{disease_signal[1]}__{geo_res}__{file_ts}"
     pg_hook.run_template(
         sql=f"""
             DROP TABLE IF EXISTS {CONST.PIPELINE_ID}.{table_name};
@@ -62,26 +61,19 @@ def _extract_present_geo(
 def _merge_geo_into_long_table(
     pg_hook: PostgresHookDelphi,
     context: dict,
+    from_table_name: str,
     disease_signal: tuple[str, str],
     geo_res: str,
     fill_type: str,
     long_table_name: str,
-    file_ts: str,
 ) -> None:  # pragma: no cover
     """Merge a geomapped table into the long table."""
-    if geo_res in CONST.EXTRACT_ONLY_GEOS:
+    if geo_res in CONST.EXTRACT_ONLY_GEOS or geo_res == "state":
         insert_fill_type = "source"
-        short_fill = ""
-    elif geo_res == "state":
-        insert_fill_type = "source"
-        short_fill = "_fz"
     else:
         insert_fill_type = fill_type
-        short_fill = f"_f{fill_type[0]}"
 
-    # Signal name is disease_signal with optional fill suffix
     api_signal = f"{disease_signal[1]}_cases"
-    from_table_name = f"{disease_signal[1]}{short_fill}__{geo_res}__{file_ts}"
     pg_hook.run_template(
         sql=f"""
             INSERT INTO {CONST.PIPELINE_ID}.{long_table_name} (
@@ -89,6 +81,7 @@ def _merge_geo_into_long_table(
             )
             SELECT '{api_signal}' as signal, '{geo_res}' as geo_type, geo_value, '{insert_fill_type}' as fill_method, time_value, val
             FROM {CONST.PIPELINE_ID}.{from_table_name};
+            TRUNCATE TABLE {CONST.PIPELINE_ID}.{from_table_name};
         """,
         params={},
         context=context,
@@ -130,6 +123,7 @@ def normalize_nndss_table(from_table_name, to_table_name, **context):  # pragma:
 def nndss_geomapping(
     normalized_table_name: str,
     long_table_name: str,
+    table_prefix: str,
     file_ts: str,
     crosswalk_table_name: str,
     **context,
@@ -137,6 +131,15 @@ def nndss_geomapping(
     """Perform all geomapping operations in a single task."""
     logger = structlog.get_logger("airflow.task")
     pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
+
+    # One staging table reused across the signal/geo loop (each iteration
+    # drop-creates it, then merges it into the long table). Per-signal names
+    # like {disease_signal}__{geo}__{file_ts} embed data-derived disease names
+    # of unbounded length, silently truncating at Postgres' 63-char identifier
+    # limit (colliding across runs and never matching cleanup). It carries
+    # table_prefix so runs of different prefixes sharing a file_ts can't
+    # clobber each other.
+    staging_table_name = f"{table_prefix}_geomap_staging_{file_ts}"
 
     # Get all unique disease signals from the data
     signals_query = pg_hook.get_records(f"""
@@ -169,8 +172,10 @@ def nndss_geomapping(
     # TODO: Not implemented (currently EXTRACT_ONLY_GEOS is empty).
     for disease_signal in disease_signals_name_map:
         for geo_res in CONST.EXTRACT_ONLY_GEOS:
-            _extract_present_geo(pg_hook, context, normalized_table_name, file_ts, geo_res, disease_signal)
-            _merge_geo_into_long_table(pg_hook, context, disease_signal, geo_res, "", long_table_name, file_ts)
+            _extract_present_geo(pg_hook, context, normalized_table_name, staging_table_name, geo_res, disease_signal)
+            _merge_geo_into_long_table(
+                pg_hook, context, staging_table_name, disease_signal, geo_res, "", long_table_name
+            )
             logger.debug(f"Completed extracting geos for disease: {disease_signal[1]}, geo_res: {geo_res}")
 
     # Phase 2: Geomap non-present geos (state, hhs)
@@ -187,8 +192,6 @@ def nndss_geomapping(
                 )
                 from_geo_col = "reporting_area"
 
-                to_table_name = f"{disease_signal[1]}_f{fill_type[0]}__{geo_res}__{file_ts}"
-
                 run_geomap(
                     pg_hook=pg_hook,
                     context=context,
@@ -196,7 +199,7 @@ def nndss_geomapping(
                     rate_like=False,  # NNDSS reports counts, not rates
                     missing_fill_ave=(fill_type == "ave"),
                     from_table_name=normalized_table_name,
-                    to_table_name=to_table_name,
+                    to_table_name=staging_table_name,
                     from_code=from_code,
                     to_code=geo_res,
                     data_col="cases",
@@ -207,7 +210,7 @@ def nndss_geomapping(
                 )
 
                 _merge_geo_into_long_table(
-                    pg_hook, context, disease_signal, geo_res, fill_type, long_table_name, file_ts
+                    pg_hook, context, staging_table_name, disease_signal, geo_res, fill_type, long_table_name
                 )
                 logger.debug(
                     f"Completed geomapping for disease: {disease_signal[1]}, geo_res: {geo_res}, fill_type: {fill_type}"

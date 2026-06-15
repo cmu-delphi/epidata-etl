@@ -55,12 +55,7 @@ def claims_asset():
         )
 
     dates = data_date_range()
-    files = get_relevant_file_dicts.override(
-        # Try for 4 hours with 5 minute intervals.
-        retries=240 // 5,
-        retry_delay=pendulum.duration(minutes=5),
-        retry_exponential_backoff=False,
-    )(dates)
+    files = get_relevant_file_dicts(dates)
 
     @task(
         outlets=[CONST.ASSET],

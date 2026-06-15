@@ -7,6 +7,7 @@ from airflow.sdk import Asset
 from dags.common.core.constants import ASSET_SUFFIX, RUNTIME_ENVIRONMENT
 
 POKE_INTERVAL_IN_MIN = 10
+TIMEOUT_IN_DAYS = 8
 SCHEDULE_OVERRIDE = os.getenv("VA_RESPIRATORY_ASSET_SCHEDULE", None)
 match RUNTIME_ENVIRONMENT:
     case "production" | "staging":

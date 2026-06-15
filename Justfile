@@ -9,6 +9,9 @@
 # of .dev.env is suggested in most cases.
 env_dir := ".env"
 env_file := ".dev.env"
+# Git-ignored file of private/secret Airflow Connections, in Airflow's native
+# connections-export format. Loaded by `load-airflow-connections`.
+conn_file := ".airflow_connections.local.yaml"
 
 #
 # Astronomer controls
@@ -19,6 +22,7 @@ env_file := ".dev.env"
 start-astro-all: start-registry touch-env
     astro dev start --env {{env_dir}}/{{env_file}}
     just load-minio-test-data
+    just load-airflow-connections
 
 # Start up Astronomer stack with local registry running and console logging.
 start-astro-all-debug: start-registry touch-env
@@ -43,26 +47,36 @@ respawn-astro-all: kill-astro-all
 
 # Drop and recreate the data Postgres database.
 clear-data-postgres:
-    data_postgres=$(docker ps --filter "name=data-postgres" --format "{{{{.ID}}"); \
-    docker exec $data_postgres psql -U postgres -d template1 \
+    docker exec "$(just _cid data-postgres)" psql -U postgres -d template1 \
         -c "DROP DATABASE IF EXISTS postgres WITH (FORCE);" \
         -c "CREATE DATABASE postgres;"
 
-# Exec a command in an Astro-managed container, located by Compose service
-# name. Astro-managed services (scheduler, api-server, dag-processor, etc.)
-# can't pin container_name without breaking Astro CLI's container discovery,
-# so reference them this way instead of by a hardcoded container name.
-# Note that you might need to double-quote when passing commands into
-# a command inside the container.
+# Exec a command in an Astro-managed container, located by Compose service name.
 # Usage: just dexec dag-processor airflow dags list
+# NOTE: args pass through just's text interpolation, so quoting-sensitive
+# payloads (e.g. JSON with spaces) get mangled — there's no array-preserving
+# expansion to fix this. For those, resolve the container with `just _cid
+# <service>` in a recipe and call `docker exec` directly (see
+# load-airflow-connections), where bash quoting is under your control.
 dexec service +cmd:
+    #!/usr/bin/env bash
+    cid=$(just _cid {{service}}) || exit 1
+    docker exec "$cid" {{cmd}}
+
+# Resolve an Astro-managed container id by Compose service name and print it.
+# Astro appends a hash to container names, so the stable handle is the service
+# label (also why these services can't pin container_name without breaking Astro
+# CLI's container discovery). Exits non-zero with a message if nothing matches,
+# so callers can do `cid=$(just _cid <service>)` under `set -e` for a clean
+# failure. The leading underscore keeps it out of `just --list`.
+_cid service:
     #!/usr/bin/env bash
     cid=$(docker ps -qf "label=com.docker.compose.service={{service}}" -f "name=delphi-etl")
     if [ -z "$cid" ]; then
-        echo "No running container for service '{{service}}'." >&2
+        echo "No running container for service '{{service}}' — is the Astro stack up?" >&2
         exit 1
     fi
-    docker exec "$cid" {{cmd}}
+    echo "$cid"
 
 # Rebuild Astronomer stack, also dropping and recreating the data Postgres database.
 respawn-astro-all-clear-postgres: respawn-astro-all
@@ -199,9 +213,64 @@ touch-env:
 reload-settings-yaml:
     astro dev object import
 
+# Load private/secret Airflow Connections into a running stack from a git-ignored
+# YAML file, no restart required. Uses Airflow's native bulk import inside the
+# dag-processor container — NOT `astro dev object import`, which silently ignores
+# a non-default --settings-file. The file is Airflow's connections-export format
+# (a map keyed by conn_id), so multi-line secrets like PEM keys go in YAML block
+# scalars (|) with zero escaping. --overwrite upserts, so re-run after edits.
+#
+# Seed/refresh the file from what's already loaded with `just dump-airflow-connections`.
+load-airflow-connections:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ ! -f {{conn_file}} ]; then
+        echo "{{conn_file}} not found — nothing to load."
+        echo "Create it (git-ignored) with 'just dump-airflow-connections'."
+        exit 0
+    fi
+
+    cid=$(just _cid dag-processor)
+
+    # Stream the file in as the exec user, rather than `docker cp` (which lands a
+    # root-owned file the non-root exec user then can't truncate or delete from
+    # sticky /tmp). mktemp gives a unique, exec-user-owned path; the .yaml suffix
+    # matters because `connections import` infers the format from the extension.
+    tmp=$(docker exec "$cid" mktemp --suffix=.yaml)
+    docker exec -i "$cid" sh -c "cat > $tmp" < {{conn_file}}
+    out=$(docker exec "$cid" airflow connections import --overwrite "$tmp" 2>&1)
+    docker exec "$cid" rm -f "$tmp"
+    # Surface just the per-connection result lines; drop the alembic/plugin noise.
+    echo "$out" | grep -E '^Imported connection' || echo "$out"
+
+# Dump all currently-defined Airflow Connections from the running stack into the
+# git-ignored secrets file — seed it after wiring connections up in the UI, or
+# refresh it whenever they change. Exports to a file inside the container because
+# `connections export -` interleaves CLI logs into stdout; we cat the clean file
+# back out. Writes via a temp file so a failed dump can't clobber a good one.
+dump-airflow-connections:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cid=$(just _cid dag-processor)
+
+    tmp=$(mktemp)
+    docker exec "$cid" sh -c 'f=$(mktemp --suffix=.yaml); airflow connections export "$f" >/dev/null 2>&1; cat "$f"; rm -f "$f"' > "$tmp"
+    mv "$tmp" {{conn_file}}
+    echo "Wrote $(grep -cE '^[^[:space:]]' {{conn_file}}) connections to {{conn_file}}"
+
 format:
     uv run ruff check --fix dags tests
     uv run ruff format dags tests
+
+# Show outdated packages, filtered to just the ones pinned in requirements.txt.
+# The trailing whitespace match (not \b) anchors to the end of the package
+# column, so e.g. `polars` won't drag in `polars-runtime-32`.
+outdated:
+    #!/usr/bin/env bash
+    uv pip list --outdated | grep -iE "^($(grep -oiE '^[a-z0-9][a-z0-9._-]*' requirements.txt | paste -sd'|'))[[:space:]]"
+    echo ""
+    echo "See https://www.astronomer.io/docs/runtime/runtime-release-notes/ for Astro Runtime updates."
+    echo "See https://airflow.apache.org/docs/apache-airflow/stable/release_notes.html for Airflow updates."
 
 # Queue up many DAG runs using Astro CLI and a file containing a list of dates.
 #
