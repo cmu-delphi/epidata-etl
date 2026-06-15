@@ -57,7 +57,7 @@ jobs:
     needs: [generate_release]
     uses: ./.github/workflows/sync-branches.yml
     with:
-      base: development
+      base: dev
       head: main
     secrets:
       GH_PAT: ${{ secrets.GH_PAT }}

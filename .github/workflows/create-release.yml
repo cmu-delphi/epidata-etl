@@ -14,6 +14,8 @@ jobs:
       contents: read
       issues: write
       pull-requests: write
+    outputs:
+      version: ${{ steps.get_next_version.outputs.version }}
     steps:
       - name: Set GitHub Token
         id: set_token
@@ -37,8 +39,8 @@ jobs:
 
       - name: Validate development is ahead of main
         run: |
-          git fetch origin main development
-          COMMIT_COUNT=$(git rev-list --count origin/main..origin/development)
+          git fetch origin main dev
+          COMMIT_COUNT=$(git rev-list --count origin/main..origin/dev)
           if [ "$COMMIT_COUNT" -eq 0 ]; then
             echo "Error: development has no commits ahead of main. Nothing to release."
             exit 1
@@ -69,11 +71,20 @@ jobs:
           echo "Created issue number: $ISSUE_NUMBER"
           echo "release_issue_number=$ISSUE_NUMBER" >> $GITHUB_OUTPUT
 
-  sync_dev_to_staging:
+  bump_version:
     needs: create_release
+    uses: ./.github/workflows/bump-version.yml
+    with:
+      version_name: ${{ needs.create_release.outputs.version }}
+      branch: dev
+    secrets:
+      GH_PAT: ${{ secrets.GH_PAT }}
+
+  sync_dev_to_main:
+    needs: bump_version
     uses: ./.github/workflows/sync-branches.yml
     with:
-      base: staging
-      head: development
+      base: main
+      head: dev
     secrets:
       GH_PAT: ${{ secrets.GH_PAT }}

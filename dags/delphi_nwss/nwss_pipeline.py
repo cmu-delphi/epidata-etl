@@ -54,10 +54,7 @@ def nwss():
             raise AirflowFailException(
                 f"{source_type} isn't one of the allowed prefixes: {list(CONST.DATASET_MAPPING.keys())}"
             )
-        overwrite_flag = asset_metadata.get("overwrite_flag", False) or CONST.RUNTIME_ENVIRONMENT in [
-            "local",
-            "development",
-        ]
+        overwrite_flag = asset_metadata.get("overwrite_flag", False) or CONST.RUNTIME_ENVIRONMENT == "local"
         source_date = asset_metadata.get("source_date", None)
         if source_date is None:
             raise ValueError(
@@ -153,10 +150,13 @@ def nwss():
                 SELECT DISTINCT raw.{col}
                 FROM {CONST.PIPELINE_ID}.{norm_table_name} norm
                 JOIN {CONST.PIPELINE_ID}.samples s ON s.id = norm.sample_index
-                JOIN {CONST.PIPELINE_ID}.{pull_table_name} raw ON raw.sample_id = s.sample_id
+                JOIN {CONST.PIPELINE_ID}.{pull_table_name} raw
+                  ON raw.sample_id = s.sample_id
+                 AND raw.record_id = norm.record_id
                 WHERE norm.{col} IS NULL
                   AND raw.{col} IS NOT NULL
                   AND raw.{col} != ''
+                  AND LOWER(TRIM(raw.{col})) NOT IN ('not tested')
             """)
             if rows:
                 type_failures[col] = sorted(row[0] for row in rows)

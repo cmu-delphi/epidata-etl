@@ -410,6 +410,7 @@ def _start_single_asset_run(dag_id: str):
         GLOBAL_CONST.FORCE_DOWNLOAD_NEW_PARAM_KEY: True,
         GLOBAL_CONST.QUEUE_THROTTLE_ASSETS_PARAM_KEY: True,
         GLOBAL_CONST.DROP_TEMP_TABLES_PARAM_KEY: True,
+        "userid": "ci_cd",  # Backfill DAGs require userid with no default.
     }
     return _start_single_run(dag_id, conf)
 

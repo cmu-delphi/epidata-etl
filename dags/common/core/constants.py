@@ -57,6 +57,16 @@ BACKFILL_DAG_RUN_PARAMS = {
             "Leave queue_throttle_assets=True unless the deployment includes legacy Acquisition running outside Airflow."
         ),
     ),
+    "userid": Param(
+        type="string",
+        minLength=1,
+        description="Backfill override: required, no default. Identifies the user who ran the backfill.",
+    ),
+    "skip_acquisition": Param(
+        True,
+        type="boolean",
+        description="Backfill default override: skip legacy acquisition operations.",
+    ),
     "start_date": Param(type="string", format="date"),
     "end_date": Param(type="string", format="date"),
 }

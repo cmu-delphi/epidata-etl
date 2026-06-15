@@ -3,7 +3,7 @@ name: Deploy development to epidata-etl-development
 # see a run of this for an example of the inter-job dependency graph.
 on:
   push:
-    branches: ["development"]
+    branches: ["dev"]
     paths:
       - 'dags/**/*.py'
       - 'dags/.airflowignore'

@@ -4,6 +4,7 @@ apache-airflow-providers-google==19.3.0
 apache-airflow-providers-postgres==6.5.1
 apache-airflow-providers-slack==9.6.1
 apache-airflow-providers-ssh==4.2.1
+apache-airflow-providers-sftp==5.3.4
 census==0.8.24
 epiweeks==2.4.0
 fastexcel==0.20.2 # Needed for Polars to read the NCI HSA .xls in the geomap crosswalk build
