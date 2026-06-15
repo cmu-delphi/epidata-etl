@@ -150,10 +150,13 @@ def nwss():
                 SELECT DISTINCT raw.{col}
                 FROM {CONST.PIPELINE_ID}.{norm_table_name} norm
                 JOIN {CONST.PIPELINE_ID}.samples s ON s.id = norm.sample_index
-                JOIN {CONST.PIPELINE_ID}.{pull_table_name} raw ON raw.sample_id = s.sample_id
+                JOIN {CONST.PIPELINE_ID}.{pull_table_name} raw
+                  ON raw.sample_id = s.sample_id
+                 AND raw.record_id = norm.record_id
                 WHERE norm.{col} IS NULL
                   AND raw.{col} IS NOT NULL
                   AND raw.{col} != ''
+                  AND LOWER(TRIM(raw.{col})) NOT IN ('not tested')
             """)
             if rows:
                 type_failures[col] = sorted(row[0] for row in rows)

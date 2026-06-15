@@ -164,7 +164,7 @@ GEOS = {
     "sewershed": "site",
     # "county": "county_fips",  # TODO add after we figure out how to deal with the geo aggregations
 }
-DATA_SOURCES = {"cdc_verily": "cdc", "state_territory": "state_terr", "wws": "wws", "cdc_biobot": "cdc"}
+DATA_SOURCES = {"CDC_Verily": "cdc", "State_Territory": "state_terr", "WastewaterSCAN": "wws", "CDC_Biobot": "cdc"}
 
 # Ignore these files during backfill. These can either be temporary or permanent
 # workarounds. Try to annotate a quick reason why files are ignored.
