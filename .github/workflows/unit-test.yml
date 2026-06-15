@@ -5,7 +5,7 @@ name: DAG Unit Test
 
 on:
   push:
-    branches: ["main", "development"]
+    branches: ["main", "dev"]
     paths:
       - "dags/**/*.py"
       - "includes/**"
