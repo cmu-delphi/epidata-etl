@@ -51,7 +51,7 @@ VERSIONING_SCHEMA = {
 # TODO: Implement aggregating to nation later.
 # GEOS = os.getenv("NNDSS_GEOS", "nation,state,hhs").split(",")
 # EXTRACT_ONLY_GEOS = ["nation"]
-GEOS = os.getenv("NNDSS_GEOS", "state,hhs").split(",")
+GEOS = os.getenv("NNDSS_GEOS", "state,hhs,census_region,census_division").split(",")
 EXTRACT_ONLY_GEOS = []
 
 # Column definitions: (socrata_name, postgres_type, final_name)

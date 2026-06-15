@@ -25,8 +25,7 @@ ASSET_NAME = f"{PIPELINE_ID}_{ASSET_SUFFIX}"
 ASSET = Asset(ASSET_NAME)
 
 LONG_TABLE_NAME = "long"
-# TODO: this is probably a testing subset
-GEOS = ["state", "hhs", "nation"]
+GEOS = ["state", "hhs", "census_region", "census_division", "nation"]
 EXTRACT_ONLY_GEOS = [
     "state",
     "nation",

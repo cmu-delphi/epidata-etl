@@ -7,13 +7,13 @@ on:
   push:
     branches: ["main", "staging", "development"]
     paths:
-      - 'dags/**/*.py'
-      - 'includes/**'
-      - 'packages.txt'
-      - 'requirements.txt'
-      - '!dags/test/**'
+      - "dags/**/*.py"
+      - "includes/**"
+      - "packages.txt"
+      - "requirements.txt"
+      - "!dags/test/**"
+  pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    branches: ["main", "staging", "development"]
 
 permissions:
   contents: read
@@ -58,7 +58,7 @@ jobs:
 
       - name: Lint
         run: |
-          uv run ruff format --diff
+          uv run ruff check dags
       - name: Generate versioning tests
         run: |
           uv run tools/generate_test_cases.py

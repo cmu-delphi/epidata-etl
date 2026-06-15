@@ -48,6 +48,22 @@ clear-data-postgres:
         -c "DROP DATABASE IF EXISTS postgres WITH (FORCE);" \
         -c "CREATE DATABASE postgres;"
 
+# Exec a command in an Astro-managed container, located by Compose service
+# name. Astro-managed services (scheduler, api-server, dag-processor, etc.)
+# can't pin container_name without breaking Astro CLI's container discovery,
+# so reference them this way instead of by a hardcoded container name.
+# Note that you might need to double-quote when passing commands into
+# a command inside the container.
+# Usage: just dexec dag-processor airflow dags list
+dexec service +cmd:
+    #!/usr/bin/env bash
+    cid=$(docker ps -qf "label=com.docker.compose.service={{service}}" -f "name=delphi-etl")
+    if [ -z "$cid" ]; then
+        echo "No running container for service '{{service}}'." >&2
+        exit 1
+    fi
+    docker exec "$cid" {{cmd}}
+
 # Rebuild Astronomer stack, also dropping and recreating the data Postgres database.
 respawn-astro-all-clear-postgres: respawn-astro-all
     just clear-data-postgres
@@ -109,6 +125,12 @@ load-minio-test-data:
     # e.g. tests/data/full/geomap/geomapper_crosswalk_20190101.parquet -> s3://localdev/geomap/geomapper_crosswalk_20190101.parquet
     aws s3 cp "tests/data/full" "s3://localdev/" --recursive --exclude "*" --include "*.csv.gz" --include "*.parquet"
 
+    # The geomap crosswalk build reads raw inputs (geocorr_YYYYMMDD.csv[.gz] and
+    # census_regions_divisions.csv) directly from S3, so sync those too. Gzipped
+    # geocorr exports are already covered by the *.csv.gz rule above; this picks
+    # up the plain-.csv inputs (census table and any uncompressed geocorr).
+    aws s3 cp "tests/data/full/geomap" "s3://localdev/geomap/" --recursive --exclude "*" --include "*.csv"
+
 
 # Clear existing bucket. Not always needed, but sometimes handy.
 clear-minio-test-data:
@@ -136,6 +158,9 @@ wsl-fix:
 # Run tests with host machine's pytest.
 pytest:
     pytest tests --cov=dags --cov-config=pyproject.toml --cov-report=term-missing
+# Run tests with host machine's pytest.
+uv-pytest:
+    uv run pytest tests --cov=dags --cov-config=pyproject.toml --cov-report=term-missing
 
 # Run pytest with Astronomer.
 astro-pytest:
@@ -159,7 +184,7 @@ touch-env:
     if [ ! -f {{env_dir}}/{{env_file}} ]; then
         mkdir {{env_dir}}
         touch {{env_dir}}/{{env_file}}
-        echo "AWS_ENDPOINT_URL=http://airflow-demo-minio-1:9000" >> {{env_dir}}/{{env_file}}
+        echo "AWS_ENDPOINT_URL=http://delphi-etl-minio-1:9000" >> {{env_dir}}/{{env_file}}
         echo "AWS_ACCESS_KEY_ID=localdev" >> {{env_dir}}/{{env_file}}
         echo "AWS_SECRET_ACCESS_KEY=localdev4321!" >> {{env_dir}}/{{env_file}}
         echo "AWS_S3_BUCKET=localdev" >> {{env_dir}}/{{env_file}}
@@ -173,6 +198,10 @@ touch-env:
 # Reload airflow_settings.yaml while Airflow is running.
 reload-settings-yaml:
     astro dev object import
+
+format:
+    uv run ruff check --fix dags tests
+    uv run ruff format dags tests
 
 # Queue up many DAG runs using Astro CLI and a file containing a list of dates.
 #
@@ -246,3 +275,58 @@ test-versioning-scenarios:
 load-nssp-full-minio:
     #!/usr/bin/env bash
     aws s3 cp "tools/nssp_raw_data/nssp_joined/" "s3://localdev/nssp" --recursive
+
+# Regression test revisions: end-to-end versioning regression check between two
+# commits. Builds a baseline from `base`, snapshots its versioning tables, then
+# rebuilds from `revision` and diffs against that snapshot. Surfaces regressions
+# that only show up after a full pipeline run.
+#
+# - revision: required, the candidate commit/revision to test against the
+#   baseline.
+# - dag_id: optional, restricts clean-run to pipelines matching this substring
+#   (passed through as the tool's --pipeline filter).
+# - respawn: opt-in, default off. Set to "true" to rebuild the Astro stack
+#   before each pass (slow, but guarantees a clean slate).
+# - base: baseline revision, defaults to `development`.
+#
+# Uses jj when a local .jj directory is present, otherwise falls back to plain
+# git checkout.
+#
+# Usage: just regression-test <revision> [dag_id] [respawn] [base]
+regression-test revision dag_id="" respawn="false" base="development":
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    checkout() {
+        if [ -d .jj ]; then
+            jj new "$1"
+        else
+            git checkout "$1"
+        fi
+    }
+
+    maybe_respawn() {
+        if [ "{{respawn}}" = "true" ]; then
+            just respawn-astro-all
+        fi
+    }
+
+    clean_run() {
+        if [ -n "{{dag_id}}" ]; then
+            uv run tools/trigger_local.py clean-run --include-geomap --pipeline "{{dag_id}}"
+        else
+            uv run tools/trigger_local.py clean-run --include-geomap
+        fi
+    }
+
+    # Baseline pass: run and snapshot the versioning tables.
+    checkout "{{base}}"
+    maybe_respawn
+    clean_run
+    uv run tools/trigger_local.py snapshot
+
+    # Candidate pass: run and diff against the baseline snapshot.
+    checkout "{{revision}}"
+    maybe_respawn
+    clean_run
+    uv run tools/trigger_local.py compare

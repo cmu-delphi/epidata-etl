@@ -1,5 +1,6 @@
 """NWSS wastewater pipeline."""
 
+import re
 from datetime import datetime
 from itertools import product
 from pathlib import Path
@@ -14,6 +15,7 @@ from dags.common.pipeline.operators.s3_postgres_operator import S3ToPostgresOper
 from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
 from dags.common.pipeline.utils.helper_functions import (
     get_asset_metadata,
+    make_create_schema_task,
     print_asset_metadata,
     resolve_config_bundle,
     run_sql,
@@ -65,19 +67,23 @@ def nwss():
         versioning_config = resolve_config_bundle(
             GLOBAL_CONST.VERSIONING_CONFIG, triggering_asset_events, CONST.ASSET, context
         )
+        file_ts = re.search(r"(\d{8}T\d{6})", asset_metadata["filename"]).group(1).lower()
         return {
             **{k: v for k, v in asset_metadata.items() if k not in versioning_config},
+            "file_ts": file_ts,
             "source_type": source_type,
-            "pull_table_name": f"{source_type}_{source_date}",
-            "norm_table_name": f"{source_type}_norm_{source_date}",
-            "long_table_name": f"{source_type}_long_{source_date}",
-            "aux_data_table_name": f"{source_type}_details_{source_date}",
+            "pull_table_name": f"{source_type}_{file_ts}",
+            "norm_table_name": f"{source_type}_norm_{file_ts}",
+            "long_table_name": f"{source_type}_long_{file_ts}",
+            "aux_data_table_name": f"{source_type}_details_{file_ts}",
             "overwrite_flag": overwrite_flag,
             "overwrite_mode": "drop-create" if overwrite_flag else "create",
             "versioning_config": versioning_config,
         }
 
     config = resolve_pipeline_config()
+
+    create_schemas = make_create_schema_task(CONST.PIPELINE_ID)
 
     pull_nwss_from_s3 = S3ToPostgresOperator(
         task_id=f"pull_{CONST.PIPELINE_ID}_from_s3",
@@ -110,18 +116,62 @@ def nwss():
     normalize_table = normalize_nwss_table(config["pull_table_name"], config["norm_table_name"])
 
     @task
-    def validate_pcr_targets(from_table_name):
+    def validate_normalized_data(pull_table_name, norm_table_name):
+        """Fail if the normalized data has known categories of data quality issues.
+
+        Checks:
+        - pcr_target values with no signal mapping
+        - INT/BOOLEAN values that pg_input_is_valid rejected and fell to NULL
+        """
         pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-        rows = pg_hook.get_records(
-            f"SELECT DISTINCT pcr_target FROM {CONST.PIPELINE_ID}.{from_table_name} WHERE pcr_target IS NOT NULL"
-        )
-        unknown = {row[0] for row in rows} - CONST.PCR_TARGET_SIGNAL_MAP.keys()
-        if unknown:
-            raise AirflowFailException(f"Unknown pcr_target values with no signal mapping: {sorted(unknown)}")
+        messages = []
+
+        # New pathogens added to the NWSS feed won't appear in our outputs until
+        # PCR_TARGET_SIGNAL_MAP in constants.py is updated.
+        present_pcr = {
+            row[0]
+            for row in pg_hook.get_records(
+                f"SELECT DISTINCT pcr_target FROM {CONST.PIPELINE_ID}.{norm_table_name} WHERE pcr_target IS NOT NULL"
+            )
+        }
+        unknown_pcr = present_pcr - CONST.PCR_TARGET_SIGNAL_MAP.keys()
+        if unknown_pcr:
+            messages.append(
+                f"Unknown pcr_target values with no signal mapping: {sorted(unknown_pcr)}. "
+                "Add them to PCR_TARGET_SIGNAL_MAP in constants.py."
+            )
+
+        # Check that no value was silently dropped to NULL during normalization.
+        # This flags lab entry errors (e.g. 'yes' in a numeric field) that the
+        # recovery logic in normalize_wastewater_table.sql doesn't yet handle.
+        # The join through samples is needed because the raw table only has the
+        # sample_id UUID, not the integer surrogate used in the norm table.
+        typed_cols = [col for col, dtype in CONST.ALL_NWSS_COLUMNS.items() if dtype.upper() in ("INT", "BOOLEAN")]
+        type_failures = {}
+        for col in typed_cols:
+            rows = pg_hook.get_records(f"""
+                SELECT DISTINCT raw.{col}
+                FROM {CONST.PIPELINE_ID}.{norm_table_name} norm
+                JOIN {CONST.PIPELINE_ID}.samples s ON s.id = norm.sample_index
+                JOIN {CONST.PIPELINE_ID}.{pull_table_name} raw ON raw.sample_id = s.sample_id
+                WHERE norm.{col} IS NULL
+                  AND raw.{col} IS NOT NULL
+                  AND raw.{col} != ''
+            """)
+            if rows:
+                type_failures[col] = sorted(row[0] for row in rows)
+        if type_failures:
+            messages.append(
+                f"INT/BOOLEAN values coerced to NULL during normalization: {type_failures}. "
+                "Add explicit handling in normalize_wastewater_table.sql."
+            )
+
+        if messages:
+            raise AirflowFailException(" | ".join(messages))
 
     @task(trigger_rule="all_done")
     def dont_mark_dag_as_failure_task():
-        """This makes sure that the DAG's passing or failing doesn't depend on whether or not `validate_pcr_targets` passes or fails"""
+        """Ensures the DAG fails without blocking process_tasks if any validation task fails."""
         pass
 
     @task_group()
@@ -198,7 +248,7 @@ def nwss():
         populate_details_task = populate_aux_data(from_table_name=from_table_name, to_table_name=aux_data_table_name)
         create_aux_data_table >> populate_details_task
 
-    pcr_target_check = validate_pcr_targets(from_table_name=config["norm_table_name"])
+    data_validation = validate_normalized_data(config["pull_table_name"], config["norm_table_name"])
     dont_mark_dag_as_failure = dont_mark_dag_as_failure_task()
 
     process_tasks = process_signal_tasks(
@@ -250,8 +300,8 @@ def nwss():
         config["aux_data_table_name"],
     )
 
-    config >> pull_nwss_from_s3 >> normalize_table >> [pcr_target_check, process_tasks]
-    pcr_target_check >> dont_mark_dag_as_failure
+    config >> create_schemas >> pull_nwss_from_s3 >> normalize_table >> [data_validation, process_tasks]
+    data_validation >> dont_mark_dag_as_failure
     process_tasks >> [signal_versioning_tasks["after"], aux_data_versioning_tasks["after"]]
     signal_versioning_tasks["after"] >> cleanup
     aux_data_versioning_tasks["after"] >> cleanup

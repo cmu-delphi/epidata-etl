@@ -8,7 +8,7 @@ from airflow.sdk import task
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nndss.utils.constants as CONST
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
-from dags.common.pipeline.utils.geomap import run_geomap
+from dags.common.pipeline.operators.geomap_operator import run_geomap
 
 
 def _get_table_columns(table_name: str, table_schema: str) -> list[str]:  # pragma: no cover
@@ -29,7 +29,7 @@ def _extract_present_geo(
     pg_hook: PostgresHookDelphi,
     context: dict,
     normalized_table_name: str,
-    source_date_str: str,
+    file_ts: str,
     geo_res: str,
     disease_signal: tuple[str, str],
 ) -> str:  # pragma: no cover
@@ -41,7 +41,7 @@ def _extract_present_geo(
     else:
         raise ValueError(f"Unexpected geo_res for extraction: {geo_res}")
 
-    table_name = f"{disease_signal[1]}__{geo_res}__{source_date_str}"
+    table_name = f"{disease_signal[1]}__{geo_res}__{file_ts}"
     pg_hook.run_template(
         sql=f"""
             DROP TABLE IF EXISTS {CONST.PIPELINE_ID}.{table_name};
@@ -66,7 +66,7 @@ def _merge_geo_into_long_table(
     geo_res: str,
     fill_type: str,
     long_table_name: str,
-    source_date_str: str,
+    file_ts: str,
 ) -> None:  # pragma: no cover
     """Merge a geomapped table into the long table."""
     if geo_res in CONST.EXTRACT_ONLY_GEOS:
@@ -81,7 +81,7 @@ def _merge_geo_into_long_table(
 
     # Signal name is disease_signal with optional fill suffix
     api_signal = f"{disease_signal[1]}_cases"
-    from_table_name = f"{disease_signal[1]}{short_fill}__{geo_res}__{source_date_str}"
+    from_table_name = f"{disease_signal[1]}{short_fill}__{geo_res}__{file_ts}"
     pg_hook.run_template(
         sql=f"""
             INSERT INTO {CONST.PIPELINE_ID}.{long_table_name} (
@@ -130,8 +130,8 @@ def normalize_nndss_table(from_table_name, to_table_name, **context):  # pragma:
 def nndss_geomapping(
     normalized_table_name: str,
     long_table_name: str,
-    source_date_str: str,
-    crosswalk_version_id: int,
+    file_ts: str,
+    crosswalk_table_name: str,
     **context,
 ):  # pragma: no cover
     """Perform all geomapping operations in a single task."""
@@ -169,8 +169,8 @@ def nndss_geomapping(
     # TODO: Not implemented (currently EXTRACT_ONLY_GEOS is empty).
     for disease_signal in disease_signals_name_map:
         for geo_res in CONST.EXTRACT_ONLY_GEOS:
-            _extract_present_geo(pg_hook, context, normalized_table_name, source_date_str, geo_res, disease_signal)
-            _merge_geo_into_long_table(pg_hook, context, disease_signal, geo_res, "", long_table_name, source_date_str)
+            _extract_present_geo(pg_hook, context, normalized_table_name, file_ts, geo_res, disease_signal)
+            _merge_geo_into_long_table(pg_hook, context, disease_signal, geo_res, "", long_table_name, file_ts)
             logger.debug(f"Completed extracting geos for disease: {disease_signal[1]}, geo_res: {geo_res}")
 
     # Phase 2: Geomap non-present geos (state, hhs)
@@ -187,7 +187,7 @@ def nndss_geomapping(
                 )
                 from_geo_col = "reporting_area"
 
-                to_table_name = f"{disease_signal[1]}_f{fill_type[0]}__{geo_res}__{source_date_str}"
+                to_table_name = f"{disease_signal[1]}_f{fill_type[0]}__{geo_res}__{file_ts}"
 
                 run_geomap(
                     pg_hook=pg_hook,
@@ -201,13 +201,13 @@ def nndss_geomapping(
                     to_code=geo_res,
                     data_col="cases",
                     group_by_cols=["time_value"],
-                    crosswalk_version_id=crosswalk_version_id,
+                    crosswalk_table_name=crosswalk_table_name,
                     filter_conditions=filter_conditions,
                     from_geo_col=from_geo_col,
                 )
 
                 _merge_geo_into_long_table(
-                    pg_hook, context, disease_signal, geo_res, fill_type, long_table_name, source_date_str
+                    pg_hook, context, disease_signal, geo_res, fill_type, long_table_name, file_ts
                 )
                 logger.debug(
                     f"Completed geomapping for disease: {disease_signal[1]}, geo_res: {geo_res}, fill_type: {fill_type}"

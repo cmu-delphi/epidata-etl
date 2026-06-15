@@ -1,5 +1,3 @@
-CREATE SCHEMA IF NOT EXISTS {{ params.source }};
-
 {% if params.overwrite | default(false) %}
 DROP TABLE IF EXISTS {{ params.source }}.{{ params.table_name }};
 {% endif %}

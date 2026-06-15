@@ -12,6 +12,7 @@ from airflow.timetables.events import EventsTimetable
 
 import dags.common.core.constants as GLOBAL_CONST
 from dags.common.pipeline.operators.s3_postgres_operator import S3ToPostgresOperator
+from dags.common.pipeline.utils.helper_functions import make_create_schema_task
 from dags.delphi_quartz_flu.utils.constants import ALL_SOURCE_COLUMNS
 
 DAG_ID = "quartz_flu"
@@ -92,7 +93,8 @@ def quartz_flu():
         mode="drop-create" if overwrite_flag else "create",
     )
 
-    create_source_table >> s3_key >> pull_data_from_file
+    create_schemas = make_create_schema_task(DAG_ID, versioning_schema=None)
+    create_schemas >> create_source_table >> s3_key >> pull_data_from_file
 
 
 quartz_flu()

@@ -22,9 +22,9 @@ SELECT pg_advisory_xact_lock(hashtext('delphi_versioning_initialize'));
 {% set audit = schema ~ '.' ~ params.version_table_name ~ '_audit' -%}
 {% set partitioned = params.partition_values | default([]) | length > 0 -%}
 
--- Two namespaces: one for global metadata tables and one for DAG-specific versioning tables.
-CREATE SCHEMA IF NOT EXISTS {{ params.pipeline_run_schema }};
-CREATE SCHEMA IF NOT EXISTS {{ schema }};
+-- Schemas (pipeline_run_schema and {dag}_versioned) are created upstream by the
+-- create_schemas task, which serializes all DAG schema DDL under a single advisory
+-- lock. They are guaranteed to exist by the time this runs.
 
 CREATE TABLE IF NOT EXISTS {{ params.pipeline_run_schema }}.pipeline_runs (
     pipeline_run_id SERIAL PRIMARY KEY,

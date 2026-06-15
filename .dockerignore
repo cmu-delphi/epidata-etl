@@ -4,6 +4,7 @@
 # Astronomer runtime needs these
 !Dockerfile
 !dags/
+dags/**/*.md
 !include/
 !plugins/
 !packages.txt

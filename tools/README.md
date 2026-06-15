@@ -70,28 +70,46 @@ To run locally, you need
 - every non-deprecated, non-under construction indicator DAG to be active,
 - the minio bucket needs to contain the raw data files for `2024-09-13`, or whatever date is set for that pipeline in `dags/common/utils/constants.py`.
 
-## Geo Crosswalk CLI
+## Geo Crosswalk
 
-This tool is used to manage the geo crosswalk data.
+Crosswalk parquets are now **built by the geomap manager DAG**, not a local
+script. The build logic lives in
+`dags/common/pipeline/utils/crosswalk_build.py`:
+
+- The legacy 2019/2020 crosswalks are assembled from online-only data; the DAG
+  builds `geomapper_crosswalk_2019/20200101.parquet` to S3 on demand if absent.
+- Newer crosswalks are built from a raw GeoCorr export. Drop a file named
+  `geocorr_YYYYMMDD.csv` (or `geocorr_YYYYMMDD.csv.gz`) under the `geomap/`
+  prefix in the bucket and the DAG converts it to
+  `geomapper_crosswalk_YYYYMMDD.parquet`. The export comes from
+  [this Google Drive folder](https://drive.google.com/drive/u/1/folders/10YYBqjKNc9P2KPfxydFVD5uDWpc2pCN9);
+  see the build module docstring for the GeoCorr variable selection. No manual
+  `iconv` cleanup of non-UTF8 county names is needed — the build reads lossily.
+
+The build also reads `geomap/census_regions_divisions.csv` from the bucket and
+fetches a few public GitHub/SEER tables over the network, caching a verbatim
+copy of each under `geomap/sources/` on first fetch (set the DAG's
+`refresh_source_cache` param to re-fetch when upstream changes).
+
+To sync the crosswalk inputs between the local dir and the buckets, use the
+`crosswalk-sync` command in `etl_utils.py`:
 
 ```sh
-uv run tools/geo_cli.py --help
+# upload (default): fan out to every non-local profile
+uv run tools/etl_utils.py crosswalk-sync --no-dry-run
+# or target specific profiles (repeat the flag)
+uv run tools/etl_utils.py crosswalk-sync --profile local --no-dry-run
+uv run tools/etl_utils.py crosswalk-sync --profile forecast_dev --profile forecast_prod --no-dry-run
+
+# download: pull the full geomap/ prefix into tests/data/full/geomap (default source: forecast_dev)
+uv run tools/etl_utils.py crosswalk-sync --download --no-dry-run
+uv run tools/etl_utils.py crosswalk-sync --download --profile forecast_prod --no-dry-run
 ```
 
-The crosswalks 20190101 and 20200101 can be generated purely with online data.
-The crosswalk 20251017 depends on geocorr data, expected to be in
-`tests/data/full/geomap/geocorr2022_2514705059_clean.csv` (get it from [this
-Google Drive
-folder](https://drive.google.com/drive/u/1/folders/10YYBqjKNc9P2KPfxydFVD5uDWpc2pCN9)).
-
-The script tools/geo_cli.py can generate these crosswalks with (uses uv, but you can use the tool your prefer, the cli requires polars and pendulum)
-
-```sh
-# Make the 2019 and 2020 crosswalks.
-uv run tools/geo_cli.py make-legacy-crosswalks
-# Make the 2025 crosswalk.
-uv run tools/geo_cli.py make-geocorr-crosswalk
-```
+Upload pushes only the inputs (never the parquet outputs the DAG writes) and
+backs up each bucket's `geomap/` prefix to a timestamped dir first. Download
+mirrors the *entire* prefix (inputs, parquets, `sources/`) into the local dir,
+creating it if needed.
 
 ## Generate Versioning Test Cases
 
@@ -128,52 +146,207 @@ uv run tools/visualize_versioning.py tests/data/full/versioning/split_right test
 open split_right.html
 ```
 
-## NSSP Raw Data Archive CLI
+## NHSN Raw Data Archive CLI
 
-This directory contains snapshots of data files obtained from the National
-Syndromic Surveillance Program (NSSP).
+This tool builds an NHSN raw data archive from two sources and reorganises them
+into a consistent layout for the ETL pipeline.
 
 ### Data Sources
 
-Two main sources: [Socrata CDC Data Repository](https://data.cdc.gov/Public-Health-Surveillance/NSSP-Emergency-Department-Visit-Trajectories-by-St/rdmq-nq56)
-(which we snapshotted every Friday and stored on our prod server) and the
-[Covid-19 Forecast Hub Github repo](https://github.com/CDCgov/covid19-forecast-hub/tree/main/auxiliary-data/nssp-raw-data).
+Two main sources:
+
+- **Prod-server backup** — flat files named `YYYYMMDD[_prelim].{csv.gz,parquet}` with 4 columns (`weekendingdate`, `jurisdiction`, `totalconfc19newadm`, `totalconfflunewadm`). To download the prod-server backup (assumes `delphiProdServer` is your ssh alias), run this from the `epidata-etl` folder:
+```sh
+mkdir -p tools/nhsn_raw_data/prod_archive
+rsync -avz -e 'ssh -c aes256-gcm@openssh.com -o Compression=no' \
+    delphiProdServer:/common/covidcast/source_backup/nhsn/ \
+    tools/nhsn_raw_data/prod_archive
+```
+
+- **Forecasting-team S3 bucket** — timestamped parquet snapshots named `nhsn_data_raw_YYYY-MM-DD_HH-MM-SS[_prelim].parquet` with a richer schema (the 4 prod columns plus additional fields). To download the S3 bucket data, run this from the `epidata-etl` folder::
+```sh
+env -u AWS_ENDPOINT_URL -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_SESSION_TOKEN \
+    aws --profile delphi-forecasting-team-data s3 cp \
+    "s3://forecasting-team-data/" "tools/nhsn_raw_data/bucket_data" \
+    --recursive --exclude "*" --include "nhsn_data_raw*"
+```
 
 ### File Structure
 
-Note that the `nssp_raw_data` directory is .gitignored (the archive is 1-3GB in
-size).
+Note that the `nhsn_raw_data` directory is .gitignored (the archive can be several GB).
 
 ```sh
-nssp_cli.py                                # A CLI tool that can fetch Github data, process it, and combine the two archives (also provides some analysis of the data)
-nssp_raw_data
-├── github_archive                         # Contains the raw downloaded csv and parquet files from the Github repo (can be downloaded with the CLI tool)
-├── github_archive_processed               # Contains the processed versions of the files from github_archive (can be generated with the CLI tool)
-├── joined_archive                         # A joined archive of both folders above (can be generated with the CLI tool)
-├── nssp_column_set_analysis.json          # Output of the analysis commandin the CLI tool. Shows how column sets in the data files have changed over time.
-├── nssp_row_counts.png                    # A plot of the row counts over time for the different data sources
-├── nssp_schema_analysis.json              # Output of the schema analysis command in the CLI tool. Shows how the schema of the data files have changed over time.
-├── prod_archive                           # Contains the raw downloaded csv files from our prod server (needs to be copied from there, see below)
+nhsn_cli.py
+nhsn_raw_data
+│   # inputs
+├── bucket_data/                   # Raw parquet snapshots from the forecasting-team S3 bucket
+├── prod_archive/                  # Raw backup files copied from the prod server
+│   # generated outputs
+├── organized_data/                # Unified output, structured as:
+│   └── YYYYMMDD/
+│       └── [main|prelim]_YYYYMMDDTHHMMSS.{parquet,csv.gz}
+└── manifest.csv                   # Maps each organized_data file to its source (prod/bucket)
 ```
+
+Prod files use `T000000` as a placeholder timestamp since they carry no time component.
+Bucket files preserve the original capture timestamp.
+
+### Commands
+
+| Command | Description |
+|---|---|
+| `format-prod-archive` | Convert prod-server backup files into `organized_data/` |
+| `format-archive` | Convert S3 bucket snapshots into `organized_data/` |
+| `dedup` | Deduplicate across sources; keeps the richest file at the earliest date |
+| `upload` | Back up remote and sync `organized_data/` to a target S3 bucket |
+| `geo-stability` | Report which jurisdiction keys are present across all versions |
+
+For full option details: `uv run tools/nhsn_cli.py <command> --help`
+
+#### Dedup behaviour
+
+Files from the two sources can overlap in date coverage but differ in schema.
+`dedup` compares files on their common columns and, when they match, keeps the file
+with more columns (bucket beats prod when they tie) and backdates it to the earlier observation date.
+Cross-source conflicts are reported separately in the summary.
+All commands default to `--dry-run`; pass `--no-dry-run` to apply changes.
+
+#### Upload behaviour
+
+`upload` takes a target (`development`, `production`, or `both`) and:
+
+1. Downloads the current remote `nhsn/` prefix to `tools/nhsn_raw_data/remote_backup_TIMESTAMP/` as a local safety copy.
+2. Aborts if the backup download fails — the remote is never touched.
+3. Syncs `organized_data/` to `s3://{bucket}/nhsn/` with `--delete`, so the remote is an overwrite.
+
+The command strips `AWS_ENDPOINT_URL`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_SESSION_TOKEN` from the subprocess environment so it targets the actual S3 bucket rather than a local MinIO instance.
+
+To restore from the backup: `env -u AWS_ENDPOINT_URL -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_SESSION_TOKEN aws s3 sync tools/nhsn_raw_data/remote_backup_TIMESTAMP/ s3://{bucket}/nhsn/`
+
 
 ### Usage
 
-For details on how to use the CLI tool, run:
+
+The recommended run order is:
 
 ```sh
-uv run tools/nssp_cli.py --help
+uv run tools/nhsn_cli.py format-prod-archive --no-dry-run
+uv run tools/nhsn_cli.py format-archive --no-dry-run
+uv run tools/nhsn_cli.py dedup --no-dry-run
+# Dry-run first to preview what will be uploaded
+uv run tools/nhsn_cli.py upload development
+uv run tools/nhsn_cli.py upload development --no-dry-run
+uv run tools/nhsn_cli.py upload production --no-dry-run
 ```
 
-If you need to download the prod data, first get access to the prod server and
-then (this assumes `delphi.prod` is your prod server ssh alias):
+The `upload` command downloads the existing remote `nhsn/` prefix to
+`tools/nhsn_raw_data/remote_backup_TIMESTAMP/` before syncing.
+To restore: `env -u AWS_ENDPOINT_URL -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_SESSION_TOKEN aws s3 sync tools/nhsn_raw_data/remote_backup_TIMESTAMP/ s3://bucket/nhsn/`
+
+## NSSP Raw Data Archive CLI
+
+This tool builds an NSSP raw data archive from three sources and reorganises them
+into a consistent layout for the ETL pipeline.
+
+### Data Sources
+
+Three main sources:
+
+- **Prod-server backup** — weekly `YYYYMMDD.csv.gz` snapshots scraped from the
+  [Socrata CDC Data Repository](https://data.cdc.gov/Public-Health-Surveillance/NSSP-Emergency-Department-Visit-Trajectories-by-St/rdmq-nq56)
+  and stored on our prod server. To download (assumes `delphi.prod` is your prod server ssh alias), run this from the `epidata-etl` folder::
+```sh
+mkdir -p tools/nssp_raw_data/prod_archive
+rsync -avz -e 'ssh -c aes256-gcm@openssh.com -o Compression=no' \
+    delphi.prod:/common/covidcast/source_backup/nssp/ \
+    tools/nssp_raw_data/prod_archive
+```
+
+- **CovidCast indicators backup** — an additional set of weekly `YYYYMMDD.csv.gz` snapshots
+  with the same schema as the prod backup, covering a partially overlapping date range. To download, run this from the `epidata-etl` folder:
+```sh
+mkdir -p tools/nssp_raw_data/covidcast_indicators_backup
+rsync -avz -e 'ssh -c aes256-gcm@openssh.com -o Compression=no' \
+    delphiProdServer:/common/covidcast/source_backup/nssp_covidcast_indicators \
+    tools/nssp_raw_data/covidcast_indicators_backup
+```
+
+- **GitHub archive** — timestamped CSV and Parquet snapshots from the
+  [Covid-19 Forecast Hub GitHub repo](https://github.com/CDCgov/covid19-forecast-hub/tree/main/auxiliary-data/nssp-raw-data),
+  fetched automatically by `fetch-github`. These have a richer schema than the prod/covidcast sources.
+
+### File Structure
+
+Note that the `nssp_raw_data` directory is .gitignored (the archive is 1-3GB in size).
 
 ```sh
-# Make sure the prod_archive directory exists
-mkdir -p tools/nssp_raw_data/prod_archive
-# Copy the files from prod server
-scp delphi.prod:/common/covidcast/source_backup/nssp/*.csv.gz tools/nssp_raw_data/prod_archive/
-# Remove the secondary files we don't use
-find tools/nssp_raw_data/prod_archive -name "*_secondary*" -type f -delete
+nssp_cli.py
+nssp_raw_data
+│   # inputs (must be populated manually or via CLI)
+├── prod_archive/                          # Weekly csv.gz snapshots from the prod server
+├── covidcast_indicators_backup/           # Weekly csv.gz snapshots from the CovidCast backup
+├── github_archive/                        # Raw CSV/Parquet snapshots fetched from GitHub
+│   # generated outputs
+├── organized_data/                           # Unified archive; all three sources written here directly
+│   └── YYYYMMDD/
+│       └── {socrata,github}_YYYYMMDDTHHMMSS.{csv.gz,parquet}
+├── manifest.csv                           # Maps each nssp_joined file to its source (prod/covidcast/github)
+├── nssp_column_set_analysis.json          # Output of analyze-nssp: column set changes over time
+├── nssp_row_counts.png                    # Output of analyze-nssp: row counts over time
+└── nssp_schema_analysis.json             # Output of analyze-nssp: schema changes over time
+```
+
+### Commands
+
+| Command | Description |
+|---|---|
+| `fetch-github` | Download all historical versions of NSSP files from the GitHub repo |
+| `process-prod` | Convert prod-server backup files directly into `organized_data/` |
+| `process-covidcast-indicators` | Convert CovidCast indicators backup files directly into `organized_data/` |
+| `process-github` | Convert GitHub archive files directly into `organized_data/` |
+| `dedup` | Remove duplicate files, keeping the earliest/richest version |
+| `do-all` | Run fetch-github and all three process commands |
+| `upload` | Back up remote and sync `organized_data/` to a target S3 bucket |
+| `analyze-nssp` | Analyse column/schema changes and plot row counts over time |
+| `geo-stability` | Report which geography keys are present across all versions |
+
+For full option details: `uv run tools/nssp_cli.py <command> --help`
+
+#### Dedup behaviour
+
+Files from overlapping date ranges will often have identical content.
+`dedup` hashes each file's uncompressed content and, within a set of duplicates,
+keeps the one from the earliest date directory. Cross-source conflicts are counted
+in the summary.
+All commands default to `--dry-run`; pass `--no-dry-run` to apply changes.
+
+#### Upload behaviour
+
+`upload` takes a target (`development`, `production`, or `both`) and:
+
+1. Downloads the current remote `nssp/` prefix to `tools/nssp_raw_data/remote_backup_TIMESTAMP/` as a local safety copy.
+2. Aborts if the backup download fails — the remote is never touched.
+3. Syncs `organized_data/` to `s3://{bucket}/nssp/` with `--delete`, so the remote is an overwrite.
+
+The command strips `AWS_ENDPOINT_URL`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_SESSION_TOKEN` from the subprocess environment so it targets the actual S3 bucket rather than a local MinIO instance.
+
+To restore from the backup: `env -u AWS_ENDPOINT_URL -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_SESSION_TOKEN aws s3 sync tools/nssp_raw_data/remote_backup_TIMESTAMP/ s3://{bucket}/nssp/`
+
+### Usage
+
+After downloading the data from prod and covidcast-indicators, the recommended run order is:
+
+```sh
+uv run tools/nssp_cli.py process-prod --no-dry-run
+uv run tools/nssp_cli.py process-covidcast-indicators --no-dry-run
+uv run tools/nssp_cli.py fetch-github
+uv run tools/nssp_cli.py process-github --no-dry-run
+uv run tools/nssp_cli.py dedup
+uv run tools/nssp_cli.py dedup --no-dry-run
+# Dry-run first to preview what will be uploaded
+uv run tools/nssp_cli.py upload development
+uv run tools/nssp_cli.py upload development --no-dry-run
+uv run tools/nssp_cli.py upload production --no-dry-run
 ```
 
 There is also the `update-forecasting-archive.sh` script that can be used to

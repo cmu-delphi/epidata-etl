@@ -25,7 +25,7 @@ def test_bigquery():
         from airflow.providers.google.cloud.hooks.bigquery import BigQueryHook
 
         bg_hook = BigQueryHook(gcp_conn_id="gcp_conn_default", use_legacy_sql=False)
-        query = f"""
+        query = """
         select
             max(date)
         from `bigquery-public-data.covid19_symptom_search.symptom_search_sub_region_1_daily`

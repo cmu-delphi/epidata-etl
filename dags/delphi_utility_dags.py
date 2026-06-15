@@ -17,7 +17,7 @@ from airflow.sdk import Param, dag, task
 
 import dags.common.core.constants as GLOBAL_CONST
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
-from dags.common.pipeline.task_groups.versioning import build_versioning_indices
+from dags.common.pipeline.task_groups.versioning import build_versioning_indices, grant_schema_permissions
 
 PIPELINE_IDS = [
     "claims_data",
@@ -93,9 +93,9 @@ drop_temp_tables()
     tags=[GLOBAL_CONST.TAG_UTILS],
     params={
         "pipeline_id": Param(
-            PIPELINE_IDS[0],
-            type="string",
-            enum=PIPELINE_IDS,
+            None,
+            type=["string", "null"],
+            enum=[None, *PIPELINE_IDS],
             description="Which pipeline's versioned schema + pipeline_runs entries to drop.",
         )
     },
@@ -104,6 +104,8 @@ def drop_versioning_tables():
     @task
     def drop(**context):
         pipeline_id = context["params"]["pipeline_id"]
+        if not pipeline_id:
+            raise ValueError("pipeline_id is required — select a pipeline before running.")
         pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
         schema = f"{pipeline_id}_versioned"
         print(f"Dropping schema {schema} and pipeline_runs entries for {pipeline_id}")
@@ -119,11 +121,38 @@ def drop_versioning_tables():
             print(f"Ensuring index {idx} on {tbl_schema}.{table}")
             pg_hook.run(f"CREATE INDEX IF NOT EXISTS {idx} ON {tbl_schema}.{table} (pipeline_run_id)")
 
-        pg_hook.run(
-            "DELETE FROM versioning.pipeline_runs WHERE dag_name = %s",
-            parameters=(pipeline_id,),
-        )
-        pg_hook.run(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
+        # Run the DROP on a single connection with a short lock_timeout so we
+        # fail fast instead of silently waiting behind a long-running backfill.
+        # On timeout, list sessions currently holding locks on the target schema
+        # so the operator can see who is blocking.
+        conn = pg_hook.get_conn()
+        conn.autocommit = True
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SET lock_timeout = '30s'")
+                try:
+                    cur.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
+                except Exception:
+                    cur.execute(
+                        """
+                        SELECT a.pid, a.state, now() - a.query_start AS duration, a.query
+                        FROM pg_locks l
+                        JOIN pg_stat_activity a ON a.pid = l.pid
+                        JOIN pg_class c ON c.oid = l.relation
+                        JOIN pg_namespace n ON n.oid = c.relnamespace
+                        WHERE n.nspname = %s AND a.pid != pg_backend_pid()
+                        """,
+                        (schema,),
+                    )
+                    for row in cur.fetchall():
+                        print(f"Blocker: pid={row[0]} state={row[1]} duration={row[2]}\n  {row[3]}")
+                    raise
+                cur.execute(
+                    "DELETE FROM versioning.pipeline_runs WHERE dag_name = %s",
+                    (pipeline_id,),
+                )
+        finally:
+            conn.close()
         print("Done.")
 
     drop()
@@ -199,31 +228,18 @@ refresh_metadata_tables()
         ),
     },
 )
-def grant_schema_permissions():
+def _grant_schema_permissions():
     @task
     def grant(**context):
         params = context["params"]
-        pipeline_id = params["pipeline_id"]
-        role = params["role"]
         pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-        schema = f"{pipeline_id}_versioned"
-
-        print(f"Granting SELECT on '{schema}' and 'versioning' to role '{role}'")
-        pg_hook.run(f"""
-        GRANT USAGE ON SCHEMA {schema} TO {role};
-        GRANT SELECT ON ALL TABLES IN SCHEMA {schema} TO {role};
-        ALTER DEFAULT PRIVILEGES IN SCHEMA {schema} GRANT SELECT ON TABLES TO {role};
-        -- Also grant permissions to versioning, in case the role needs to query pipeline_runs.
-        GRANT USAGE ON SCHEMA versioning TO {role};
-        GRANT SELECT ON ALL TABLES IN SCHEMA versioning TO {role};
-        ALTER DEFAULT PRIVILEGES IN SCHEMA versioning GRANT SELECT ON TABLES TO {role};
-        """)
+        grant_schema_permissions(pg_hook, dag_schema=params["pipeline_id"], role=params["role"])
         print("Done.")
 
     grant()
 
 
-grant_schema_permissions()
+_grant_schema_permissions()
 
 
 @dag(
@@ -328,7 +344,7 @@ clear_run_queue()
         ),
     },
 )
-def build_versioning_indices():
+def _build_versioning_indices():
     @task
     def rebuild(**context):
         params = context["params"]
@@ -345,4 +361,4 @@ def build_versioning_indices():
     rebuild()
 
 
-build_versioning_indices()
+_build_versioning_indices()

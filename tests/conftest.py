@@ -72,14 +72,12 @@ def mock_airflow_connections():
             mock_conn = Connection(
                 conn_id="aws_default",
                 conn_type="aws",
-                login="test_user",
-                password="test_pass",
                 host="localhost",
                 port=9000,
                 extra={
                     "region_name": "us-east-1",
-                    "aws_access_key_id": "test_access_key",
-                    "aws_secret_access_key": "test_secret_key",
+                    "aws_access_key_id": "localdev",
+                    "aws_secret_access_key": "localdev4321!",
                     "bucket_name": "test-bucket",
                     "endpoint_url": "http://localhost:9000",
                 }
@@ -296,18 +294,19 @@ def minio_client(mock_airflow_connections):
     See the tests in tests/common/test_data_loading.py e.g. `test_s3_to_postgres_csv`
     for examples of how to use this fixture.
     """
-    from airflow.models import Connection
-    conn = Connection.get_connection("aws_default")
+    from airflow.sdk.bases.hook import BaseHook
+
+    conn = BaseHook.get_connection("aws_default")
     try:
         # This should match our local dev Minio settings.
         client = boto3.client(
             "s3",
             endpoint_url=f"http://{conn.host}:{conn.port}",
-            aws_access_key_id=conn.login,
-            aws_secret_access_key=conn.password,
+            aws_access_key_id=conn.extra_dejson["aws_access_key_id"],
+            aws_secret_access_key=conn.extra_dejson["aws_secret_access_key"],
             region_name=conn.extra_dejson["region_name"],
         )
-        client.list_buckets() # Test the connection.
+        client.list_buckets()  # Test the connection.
         yield client
     except (ClientError, Exception) as e:
         pytest.skip(f"Could not connect to MinIO service: {e}")

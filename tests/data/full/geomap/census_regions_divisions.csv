@@ -1,0 +1,52 @@
+state,census_region_num,census_region_name,census_division_num,census_division_name
+ct,1,Northeast,1,New England
+me,1,Northeast,1,New England
+ma,1,Northeast,1,New England
+nh,1,Northeast,1,New England
+ri,1,Northeast,1,New England
+vt,1,Northeast,1,New England
+nj,1,Northeast,2,Mid-Atlantic
+ny,1,Northeast,2,Mid-Atlantic
+pa,1,Northeast,2,Mid-Atlantic
+il,2,Midwest,3,East North Central
+in,2,Midwest,3,East North Central
+mi,2,Midwest,3,East North Central
+oh,2,Midwest,3,East North Central
+wi,2,Midwest,3,East North Central
+ia,2,Midwest,4,West North Central
+ks,2,Midwest,4,West North Central
+mn,2,Midwest,4,West North Central
+mo,2,Midwest,4,West North Central
+ne,2,Midwest,4,West North Central
+nd,2,Midwest,4,West North Central
+sd,2,Midwest,4,West North Central
+de,3,South,5,South Atlantic
+dc,3,South,5,South Atlantic
+fl,3,South,5,South Atlantic
+ga,3,South,5,South Atlantic
+md,3,South,5,South Atlantic
+nc,3,South,5,South Atlantic
+sc,3,South,5,South Atlantic
+va,3,South,5,South Atlantic
+wv,3,South,5,South Atlantic
+al,3,South,6,East South Central
+ky,3,South,6,East South Central
+ms,3,South,6,East South Central
+tn,3,South,6,East South Central
+ar,3,South,7,West South Central
+la,3,South,7,West South Central
+ok,3,South,7,West South Central
+tx,3,South,7,West South Central
+az,4,West,8,Mountain
+co,4,West,8,Mountain
+id,4,West,8,Mountain
+mt,4,West,8,Mountain
+nv,4,West,8,Mountain
+nm,4,West,8,Mountain
+ut,4,West,8,Mountain
+wy,4,West,8,Mountain
+ak,4,West,9,Pacific
+ca,4,West,9,Pacific
+hi,4,West,9,Pacific
+or,4,West,9,Pacific
+wa,4,West,9,Pacific

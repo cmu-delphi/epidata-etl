@@ -16,38 +16,39 @@
 -- This setting lasts for the user session.
 SET work_mem = '16MB';
 
+-- Stopgap: the geo-to-geo join matches the source table against an aggregated
+-- subquery on correlated keys (group cols + geo), which Postgres estimates as
+-- rows=1 and plans as a nested loop that rescans the source thousands of times
+-- (minutes per run). Forcing hash/merge joins sidesteps the misestimate.
+-- TODO: remove once the windowed-denominator rewrite lands (drops the self-join).
+SET enable_nestloop = off;
+
 -- Drop the load table if it exists to prevent errors.
 DROP TABLE IF EXISTS {{ params.source }}.{{ params.to_table_name }};
 
 -- Create the load table.
 CREATE TABLE {{ params.source }}.{{ params.to_table_name }} AS
--- Crosswalk table rows are at the census tract level. Group these up to (likely
--- larger) regions in the intersection of from/to geocodes.
+-- Precomputed pairwise population intersections for the (from_code, to_code) pair.
 WITH crosswalk AS (
   SELECT
-      {{ params.from_code }},
-      {{ params.to_code }},
-      SUM(population) AS pop
+      from_val AS {{ params.from_code }},
+      to_val AS {{ params.to_code }},
+      pop
   FROM
-      {{ params.crosswalk_table_name }}
+      {{ params.crosswalk_table_name }}_pairs
   WHERE
-      version_id = {{ params.crosswalk_version }}
-  GROUP BY
-      {{ params.from_code }}, {{ params.to_code }}
+      from_type = '{{ params.from_code }}' AND to_type = '{{ params.to_code }}'
 ),
--- Get the total population in the target code so we can re-normalize later,
--- converting it to a float to get division correct. In this version, we include
--- non-reporting source geos in the total population.
+-- Precomputed total population per to_code geography. Includes non-reporting
+-- source geos in the denominator (zero-fill behaviour for rate-like data).
 target_code_pop AS (
   SELECT
-      {{ params.to_code }},
-      CAST(SUM(population) AS float) AS pop
+      geo_val AS {{ params.to_code }},
+      CAST(pop AS float) AS pop
   FROM
-      {{ params.crosswalk_table_name }}
+      {{ params.crosswalk_table_name }}_geo_pop
   WHERE
-      version_id = {{ params.crosswalk_version }}
-  GROUP BY
-      {{ params.to_code }}
+      geo_type = '{{ params.to_code }}'
 )
 -- This is the main query. Roughly, it does the following:
 -- 1. We combine the data table with the crosswalk table on the source geocode
@@ -91,12 +92,12 @@ GROUP BY
     {% endfor -%}
     crosswalk.{{ params.to_code }}
 HAVING
-    -- TODO: We probably need to get some custom per-geo-code filtering. This is
-    -- a temporary solution.
-    crosswalk.{{ params.to_code }} IS NOT NULL AND
-    crosswalk.{{ params.to_code }} != '' AND
-    crosswalk.{{ params.to_code }} != ' ' AND
-    crosswalk.{{ params.to_code }} != 'NA'
+    -- The crosswalk is one wide row per census tract with optional membership
+    -- in every target geography. A tract that isn't in any HRR shows up as a
+    -- NULL hrr on a row that may still be valid for hhs/msa/etc., so the
+    -- per-target NULL filter is intrinsic to the table shape, not a workaround.
+    -- Sentinel values ('', ' ', 'NA') are normalized to NULL at parquet load.
+    crosswalk.{{ params.to_code }} IS NOT NULL
 ORDER BY
   crosswalk.{{ params.to_code }},
   {% for group_col in params.group_by_cols -%}

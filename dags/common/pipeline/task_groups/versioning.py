@@ -35,6 +35,17 @@ def make_versioning_tasks(
 ):  # pragma: no cover
     """Create versioning tasks for a pipeline.
 
+    This function returns a dictionary with keys "before" and "after". The contents of this dictionary must be added
+    to the DAG in order, like:
+    ```
+    versioning_tasks = make_versioning_tasks(...)
+    ...
+    first task
+    >> next task
+    >> versioning_tasks.get("before")
+    >> versioning_tasks.get("after")
+    ```
+
     Parameters:
     - PG_CONN_ID: the Airflow connection ID for the Postgres database
     - DAG_ID: the DAG ID, used as the schema name for versioned tables
@@ -84,9 +95,9 @@ def make_versioning_tasks(
         before versioning begins, then dequeues on completion.
         """
         pg_hook = PostgresHookDelphi(postgres_conn_id=PG_CONN_ID)
+        # pipeline_run_schema is created upstream by the create_schemas task.
         pg_hook.run(
-            f"""CREATE SCHEMA IF NOT EXISTS {pipeline_run_schema};
-            CREATE TABLE IF NOT EXISTS {pipeline_run_schema}.run_queue (
+            f"""CREATE TABLE IF NOT EXISTS {pipeline_run_schema}.run_queue (
               dag_id TEXT NOT NULL,
               source TEXT NOT NULL,
               queue_key TEXT NOT NULL,
@@ -225,6 +236,10 @@ def make_versioning_tasks(
             primary_keys=list(primary_keys),
             pipeline_run_schema=pipeline_run_schema,
         )
+        # Re-grant SELECT — newly built tables/indexes don't inherit role
+        # privileges, so a fresh backfill leaves the API role unable to read
+        # until permissions are re-applied.
+        grant_schema_permissions(pg_hook, dag_schema=DAG_ID)
 
     _rebuild = finalize_versioning_with_indices_task(version_table_name, versioning_config)
 
@@ -268,7 +283,7 @@ def run_versioning_ingest(pg_hook, params, context, make_metadata_tables: bool =
         p = params | extra_params if extra_params else params
         return PostgresHookDelphi.render_sql(sql_file, p, context)
 
-    logger.info(f"Running versioning ingest with params", **params)
+    logger.info("Running versioning ingest with params", **params)
 
     profile_mode = os.environ.get("VERSIONING_PROFILE_MODE", "False").lower() == "true"
 
@@ -413,6 +428,31 @@ def build_versioning_indices(
     pg_hook.run(f"CREATE INDEX IF NOT EXISTS {version_table_name}_audit_pipeline_run_id ON {audit} (pipeline_run_id)")
 
     logger.info("Constraints and indexes rebuilt", table=table)
+
+
+def grant_schema_permissions(pg_hook, dag_schema: str, role: str = "cast_api_read"):
+    """Grant SELECT on a pipeline's versioned schema (and versioning) to `role`.
+
+    Shared between the in-pipeline finalize step (so a fresh backfill is
+    immediately readable by the API role) and the `grant_schema_permissions`
+    utility DAG (manual recovery / one-off role grants).
+    """
+    schema = f"{dag_schema}_versioned"
+    # Local dev environments often don't have the API role provisioned; skip
+    # rather than failing the finalize step.
+    if not pg_hook.get_first("SELECT 1 FROM pg_roles WHERE rolname = %s", parameters=(role,)):
+        logger.warning("Role does not exist, skipping grant", schema=schema, role=role)
+        return
+    logger.info("Granting SELECT", schema=schema, role=role)
+    pg_hook.run(f"""
+    GRANT USAGE ON SCHEMA {schema} TO {role};
+    GRANT SELECT ON ALL TABLES IN SCHEMA {schema} TO {role};
+    ALTER DEFAULT PRIVILEGES IN SCHEMA {schema} GRANT SELECT ON TABLES TO {role};
+    -- Also grant on versioning so the role can query pipeline_runs.
+    GRANT USAGE ON SCHEMA versioning TO {role};
+    GRANT SELECT ON ALL TABLES IN SCHEMA versioning TO {role};
+    ALTER DEFAULT PRIVILEGES IN SCHEMA versioning GRANT SELECT ON TABLES TO {role};
+    """)
 
 
 def _has_primary_key(pg_hook, schema: str, table_name: str) -> bool:

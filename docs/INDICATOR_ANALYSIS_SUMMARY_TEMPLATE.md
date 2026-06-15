@@ -5,6 +5,15 @@ After filling this out, place in folder with the relevant dag.
 It will act as a record of our decisions and be useful for future reference.
 -->
 
+### Short description of raw data
+
+<!--
+What is the format of the raw data?
+Where do we fetch it from?
+What observations do we get?
+etc
+-->
+
 ### Publishing restrictions
 
 <!--
@@ -19,13 +28,17 @@ And to whom -- publicly, or only limited to specific API key holders?
 <!--
 What columns are available (names, meaning, data types)?
 Which do we want to mirror, and back up but not mirror?
+What are the units of the raw data?
+Which units to we want to keep vs transform (e.g. percents to proportions)?
 -->
 
-### Units
+Columns provided by source:
 
-<!--
-What are we transforming the raw input columns into (counts, percentages, ratios, etc)?
--->
+| Column | Data Type | Meaning |
+| -------- | -------- | -------- |
+| name | format | meaning
+|  |  |
+
 
 ### Uncertainty
 
@@ -56,12 +69,16 @@ Do any need new geotypes supported in the geomapper?
 Should we do any smoothing?
 7dav and 3wav are standard choices.
 7dav should be used as the default unless there's a good reason otherwise.
+Weekly data normally doesn't need any smoothing.
 -->
 
 ### Order of processing
 
 <!--
 Transform, calculate ratio, geoaggregate, smooth in what order? Smoothing is generally done last.
+What is coverage like in different areas? If there are regions undersampled compared to population, then prefer to aggregate proportions.
+This has the effect of treating each regional value as fully representative of it's population.
+However, it's possible that sample size in a region is so tiny or known to be so biased that we don't trust it to be representative for that region.
 -->
 
 ### Indicator sets (default is 1 source-pathogen combo = 1 set)

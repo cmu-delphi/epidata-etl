@@ -1,6 +1,7 @@
 """module for commonly used functions"""
 
 from pathlib import Path
+from typing import Optional
 
 import pendulum
 import structlog
@@ -134,6 +135,90 @@ def resolve_config_bundle(bundle, triggering_asset_events, asset_obj, context): 
             value = context["params"].get(name, default)
         resolved[name] = value
     return resolved
+
+
+def resolve_ma_params(
+    source_date_format: str,
+    window_size: int,
+    source_reporting_cadence: str,
+    min_required_values: Optional[int] = None,
+    padding_value: Optional[int] = None,
+):
+    """
+    Build moving average parameter dict from time unit configuration.
+
+    Also handles cases where a source's date format and reporting cadence differ —
+    e.g. a source may use a daily date format (YYYYMMDD) but report weekly,
+    monthly, or quarterly data.
+
+    Args:
+        source_date_format: The date format of the source data (e.g. "day" for
+            YYYYMMDD, "week" for ISO week).
+        window_size: Numeric size of the lookback window. Converted to a
+            human-readable interval string (e.g. 7 -> "6 days").
+        source_reporting_cadence: The actual reporting cadence of the source — one of "day",
+            "week", "month", "quarter", or "year".
+        min_required_values: Minimum data points to compute MA. Defaults to 5
+            for daily cadence, 1 otherwise.
+        padding_value: Optional padding for missing data points.
+
+    Returns:
+        Dict with keys: lookback_interval, date_interval, min_required_values,
+        and optionally padding_value (all intervals as strings).
+    """
+    if source_date_format != "day":
+        raise NotImplementedError("Conversion from non-day format is not supported")
+
+    lookback_value = window_size - 1
+
+    UNIT_TO_DAYS = {
+        "day": 1,
+        "week": 7,
+        "month": 30,
+        "quarter": 91,
+        "year": 365,
+    }
+
+    if min_required_values is None:
+        if source_reporting_cadence == "day":
+            min_required_values = 5
+        else:
+            # tolerate 1 data point missing
+            min_required_values = lookback_value - 1
+
+    ma_params = {
+        "lookback_interval": f"{lookback_value * UNIT_TO_DAYS[source_date_format]} days",
+        "date_interval": f"{UNIT_TO_DAYS[source_date_format]} days",
+        "min_required_values": min_required_values,
+    }
+
+    if padding_value is not None:
+        ma_params["padding_value"] = f"{padding_value}"
+
+    if source_date_format == "day" and source_reporting_cadence != "day":
+        ma_params["date_interval"] = f"{UNIT_TO_DAYS[source_reporting_cadence]} days"
+        ma_params["lookback_interval"] = f"{lookback_value} {source_reporting_cadence}"
+
+    return ma_params
+
+
+def make_create_schema_task(
+    pipeline_id: str,
+    versioning_schema: str | None = "versioning",
+    postgres_conn_id: str = GLOBAL_CONST.PG_CONN_ID,
+):
+    """Return a task that ensures the pipeline's schemas exist before any DB work.
+
+    This is a factory (not itself a @task): it returns a configured run_sql task.
+    create_schemas.sql checks whether the schemas already exist first and only takes
+    pg_advisory_xact_lock when one is missing, so the common (already-created) case
+    skips the global lock entirely while concurrent DDL races are still avoided.
+    """
+    return run_sql.override(task_id="create_schemas")(
+        sql=Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/common/create_schemas.sql"),
+        params={"pipeline_id": pipeline_id, "versioning_schema": versioning_schema},
+        postgres_conn_id=postgres_conn_id,
+    )
 
 
 @task(trigger_rule="none_failed_min_one_success")

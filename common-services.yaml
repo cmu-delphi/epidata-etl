@@ -33,6 +33,12 @@ services:
   data-postgres:
     # Matches our Amazon RDS version.
     image: postgres:17.5
+    # Docker defaults /dev/shm to 64MB. Geomap queries run parallel aggregates
+    # whose workers allocate DSM segments in /dev/shm sized off work_mem (16MB
+    # each); a few concurrent workers overflow 64MB ("No space left on device"
+    # on a parallel worker). RDS doesn't have such caps, so only a local
+    # problem.
+    shm_size: '1gb'
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres

@@ -29,7 +29,7 @@ def load_from_socrata_to_s3(aws_conn_id: str, socrata_conn_id: str, dataset_id: 
     # Write to a temp file.
     with tempfile.NamedTemporaryFile(mode="wb", delete=True) as gzipped_tmpfile:
         # Stream writes chunk by chunk to keep memory usage low.
-        with gzip.open(gzipped_tmpfile.name, "wb") as gzfile:
+        with gzip.GzipFile(filename=f"{dataset_id}.csv", fileobj=gzipped_tmpfile, mode="wb", mtime=0) as gzfile:
             for chunk in r.iter_content(chunk_size=1024 * 1024):
                 gzfile.write(chunk)
 

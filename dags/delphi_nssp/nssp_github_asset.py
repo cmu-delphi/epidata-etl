@@ -5,7 +5,7 @@ from datetime import datetime
 
 import pendulum
 import structlog
-from airflow.exceptions import AirflowFailException
+from airflow.exceptions import AirflowFailException, AirflowSkipException
 from airflow.providers.slack.notifications.slack import SlackNotifier
 from airflow.sdk import Label, Metadata, dag, task
 from airflow.sdk.bases.sensor import PokeReturnValue
@@ -125,16 +125,16 @@ def nssp_github_asset():
     @task
     def notify_slack_task(text: str = "github pull successful", **context) -> None:  # noqa: ARG001
         logger = structlog.get_logger("airflow.task")
-        if CONST.RUNTIME_ENVIRONMENT == "production":
-            channel = "#nssp_external"
-        else:
+        if CONST.RUNTIME_ENVIRONMENT == "production" and CONST.SEND_SLACK:
+            channel = "#nssp-external"
+        elif CONST.RUNTIME_ENVIRONMENT in ("staging", "development") and CONST.TEST_SLACK:
             channel = "#test-airflow-noti"
-            if not CONST.TEST_SLACK:
-                logger.info("Skipping slack notification")
-                return
-        slack_notifier = SlackNotifier(slack_conn_id=CONST.NSSP_SLACK_CONN_ID, channel=channel, text=text)
-        logger.info("Sending slack notification for nssp github pull", channel=channel)
-        slack_notifier.notify({})
+            slack_notifier = SlackNotifier(slack_conn_id=CONST.NSSP_SLACK_CONN_ID, channel=channel, text=text)
+            logger.info("Sending slack notification for nssp github pull", channel=channel)
+            slack_notifier.notify({})
+        else:
+            logger.info("Skipping slack notification")
+            raise AirflowSkipException("Skipping slack notification")
 
     asset_metadata = add_asset_metadata()
     notify_slack = notify_slack_task()

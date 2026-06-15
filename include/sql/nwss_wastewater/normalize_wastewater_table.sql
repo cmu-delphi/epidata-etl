@@ -1,7 +1,34 @@
--- sample_id is a random UUID. Using it directly as a key causes B-tree page splits
--- on every insert, since new values land at random index positions rather than
--- appending to the end. We map each UUID to a bigserial surrogate (sample_index) so
--- downstream tables index on a monotonically increasing integer instead.
+-- =============================================================================
+-- normalize_wastewater_table.sql
+--
+-- Converts a raw NWSS ingestion table (all text columns) into a typed,
+-- normalized table ready for downstream processing.
+--
+-- Steps:
+--   1. Build/extend the samples lookup table (UUID → bigserial surrogate key)
+--   2. Patch legacy column names from early schema versions
+--   3. Create the normalized table with typed columns, replacing sample_id with
+--      the integer surrogate sample_index
+--
+-- Parameters (Jinja / Airflow):
+--   params.source          -- schema name (e.g. nwss_wastewater)
+--   params.from_table_name -- raw staging table to read from
+--   params.to_table_name   -- typed output table to create
+--   params.columns         -- dict of column_name → target SQL type
+--   params.signal_columns  -- set of column names to cast as DOUBLE PRECISION
+-- =============================================================================
+
+
+-- -----------------------------------------------------------------------------
+-- Step 1: samples surrogate-key table
+--
+-- Raw NWSS data identifies each measurement with a sample_id UUID. UUIDs are
+-- random, so inserting them directly into a B-tree index causes page splits on
+-- every insert (new values land at random positions rather than appending).
+-- We maintain a stable mapping from each UUID to a bigserial integer
+-- (sample_index) so that downstream tables can index on a monotonically
+-- increasing key instead.
+-- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS {{ params.source }}.samples (
     id        bigserial PRIMARY KEY,
     sample_id text NOT NULL UNIQUE
@@ -13,7 +40,16 @@ FROM {{ params.source }}.{{ params.from_table_name }}
 WHERE sample_id IS NOT NULL
 ON CONFLICT (sample_id) DO NOTHING;
 
--- There are a couple early files with different schemas. Rename them.
+
+-- -----------------------------------------------------------------------------
+-- Step 2: legacy column renames
+--
+-- A handful of early NWSS files were delivered with different column names
+-- before CDC standardised the schema. Rename them in-place so the rest of
+-- this script can assume a single consistent set of names.
+--   sewershed_id    → site
+--   wwtp_jurisdiction → state_territory
+-- -----------------------------------------------------------------------------
 DO $$
 BEGIN
     IF EXISTS (
@@ -38,15 +74,55 @@ BEGIN
 END $$;
 
 
+-- -----------------------------------------------------------------------------
+-- Step 3: typed output table
+--
+-- Iterates over params.columns and applies the appropriate cast for each type:
+--
+-- signal_columns  → DOUBLE PRECISION (measurement values; NULLs preserved)
+-- INT columns → integer, with two layers of defence against bad data:
+--    - SPLIT_PART(..., '.', 1) strips decimal points
+--    - pg_input_is_valid guards against non-numeric strings (e.g. 'y', 'yes',
+--        'change of primers') that labs occasionally enter in numeric fields by
+--        mistake.  We attempt to recover the correct value by looking at all
+--        other valid rows for the same site: if they all agree on a single
+--        value we use it; if they disagree the value is genuinely ambiguous and
+--        we fall back to NULL.
+--BOOLEAN columns → pg_input_is_valid guards against non-boolean strings;
+--                  invalid values become NULL.
+-- other non-TEXT  → direct CAST to their type (this is floats)
+-- TEXT            → passed through unchanged
+--
+-- the NULLs get flagged later for human review (the pipeline fails, but the
+-- tables are still created)
+-- -----------------------------------------------------------------------------
 DROP TABLE IF EXISTS {{ params.source }}.{{ params.to_table_name }};
 CREATE TABLE {{ params.source }}.{{ params.to_table_name }} AS
 SELECT
     {% for key in params.columns.keys() if key != 'sample_id' -%}
         {% if key in params.signal_columns -%}
-            CAST({{ key }} AS DOUBLE PRECISION),
+            CAST({{ key }} AS DOUBLE PRECISION),  -- measurement value; keep as float
         {% elif params.columns[key].upper() == 'INT' -%}
-            CASE WHEN pg_input_is_valid({{ key }}, 'NUMERIC') THEN SPLIT_PART({{ key }}, '.', 1)::INT ELSE NULL END AS {{ key }},
+            CASE
+                -- SPLIT_PART strips trailing ".0" that Excel adds when serialising integers
+                WHEN pg_input_is_valid({{ key }}, 'NUMERIC') THEN SPLIT_PART({{ key }}, '.', 1)::INT
+                -- Non-numeric strings (e.g. 'change of primers') are lab entry errors.
+                -- Recover from other rows at the same site: use the value only if all valid
+                -- rows agree; NULL if they differ (ambiguous) or none exist.
+                ELSE (
+                    SELECT CASE WHEN MIN(val) = MAX(val) THEN MIN(val) ELSE NULL END
+                    FROM (
+                        SELECT SPLIT_PART(t.{{ key }}, '.', 1)::INT AS val
+                        FROM {{ params.source }}.{{ params.from_table_name }} t
+                        WHERE t.site = raw.site
+                          AND pg_input_is_valid(t.{{ key }}, 'NUMERIC')
+                    ) valid_vals
+                )
+            END AS {{ key }},
         {% elif params.columns[key].upper() == 'BOOLEAN' -%}
+            -- pg_input_is_valid NULLs non-standard values
+            -- If new unrecognised values appear, add explicit WHEN clauses here
+            -- rather than silently losing the data.
             CASE WHEN pg_input_is_valid({{ key }}, 'BOOLEAN') THEN {{ key }}::BOOLEAN ELSE NULL END AS {{ key }},
         {% elif params.columns[key].upper() != 'TEXT' -%}
             CAST({{ key }} AS {{ params.columns[key] }}) AS {{ key }},
