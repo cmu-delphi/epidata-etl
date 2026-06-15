@@ -14,6 +14,8 @@ jobs:
       contents: read
       issues: write
       pull-requests: write
+    outputs:
+      version: ${{ steps.get_next_version.outputs.version }}
     steps:
       - name: Set GitHub Token
         id: set_token
@@ -69,11 +71,20 @@ jobs:
           echo "Created issue number: $ISSUE_NUMBER"
           echo "release_issue_number=$ISSUE_NUMBER" >> $GITHUB_OUTPUT
 
-  sync_dev_to_staging:
+  bump_version:
     needs: create_release
+    uses: ./.github/workflows/bump-version.yml
+    with:
+      version_name: ${{ needs.create_release.outputs.version }}
+      branch: development
+    secrets:
+      GH_PAT: ${{ secrets.GH_PAT }}
+
+  sync_dev_to_main:
+    needs: bump_version
     uses: ./.github/workflows/sync-branches.yml
     with:
-      base: staging
+      base: main
       head: development
     secrets:
       GH_PAT: ${{ secrets.GH_PAT }}

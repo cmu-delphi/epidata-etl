@@ -20,12 +20,11 @@ QUARTZ_STASH_S3_BUCKET = os.getenv("QUARTZ_STASH_S3_BUCKET", "localdev")
 RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT", "local")
 SCHEDULE_OVERRIDE = os.getenv("QUARTZ_COVID_ASSET_SCHEDULE", None)
 match RUNTIME_ENVIRONMENT:
-    case "production" | "staging":
-        # We generally want production and staging to run either continuously or
+    case "production" | "development":
+        # We generally want production and development to run either continuously or
         # at some regular schedule.
         SCHEDULE = SCHEDULE_OVERRIDE or None
-    case "development" | "local" | _:
-        # In development, we want to run only on manual runs, so we set the schedule to a single date.
+    case "local" | _:
         # In local, just modify this variable to get the desired schedule.
         SCHEDULE = SCHEDULE_OVERRIDE or EventsTimetable(
             event_dates=[pendulum.from_format("2024-09-13T12:00:00", "YYYY-MM-DDTHH:mm:ss")]
@@ -46,7 +45,7 @@ match RUNTIME_ENVIRONMENT:
     max_active_runs=1,
 )
 def quartz_covid():
-    overwrite_flag = RUNTIME_ENVIRONMENT in ["local", "development"]
+    overwrite_flag = RUNTIME_ENVIRONMENT == "local"
 
     create_source_table = SQLExecuteQueryOperator(
         task_id="create_source_table",

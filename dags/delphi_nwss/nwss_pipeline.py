@@ -54,10 +54,7 @@ def nwss():
             raise AirflowFailException(
                 f"{source_type} isn't one of the allowed prefixes: {list(CONST.DATASET_MAPPING.keys())}"
             )
-        overwrite_flag = asset_metadata.get("overwrite_flag", False) or CONST.RUNTIME_ENVIRONMENT in [
-            "local",
-            "development",
-        ]
+        overwrite_flag = asset_metadata.get("overwrite_flag", False) or CONST.RUNTIME_ENVIRONMENT == "local"
         source_date = asset_metadata.get("source_date", None)
         if source_date is None:
             raise ValueError(
