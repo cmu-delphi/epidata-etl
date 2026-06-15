@@ -7,6 +7,12 @@
 -- Expectations:
 -- * Source table already exists at dag_schema.source_table_name
 
+-- Same advisory lock as initialize.sql: CREATE OR REPLACE FUNCTION / CREATE
+-- TRIGGER take exclusive locks on shared versioned tables, so trigger setup
+-- must not interleave with other versioning DDL. The upstream pg_trigger
+-- existence check makes the common (already-created) case skip this entirely.
+SELECT pg_advisory_xact_lock(hashtext('delphi_versioning_initialize'));
+
 -- Record inserts into versioned table.
 CREATE OR REPLACE FUNCTION after_insert_function_{{ params.dag_schema }}_{{ params.version_table_name }}()
 RETURNS TRIGGER
@@ -44,7 +50,9 @@ BEGIN
     RETURN NULL;
 END;
 $$;
--- Set new trigger.
+-- Set new trigger. DROP first so a run that lost the advisory-lock race (the
+-- upstream pg_trigger check passed before the winner committed) stays idempotent.
+DROP TRIGGER IF EXISTS after_insert_{{ params.dag_schema }}_{{ params.version_table_name }} ON {{ params.dag_schema }}_versioned.{{ params.version_table_name }};
 CREATE TRIGGER after_insert_{{ params.dag_schema }}_{{ params.version_table_name }}
 AFTER INSERT
 ON {{ params.dag_schema }}_versioned.{{ params.version_table_name }}
@@ -91,6 +99,7 @@ BEGIN
 END;
 $$;
 -- Set new trigger.
+DROP TRIGGER IF EXISTS after_update_{{ params.dag_schema }}_{{ params.version_table_name }} ON {{ params.dag_schema }}_versioned.{{ params.version_table_name }};
 CREATE TRIGGER after_update_{{ params.dag_schema }}_{{ params.version_table_name }}
 AFTER UPDATE
 ON {{ params.dag_schema }}_versioned.{{ params.version_table_name }}
@@ -111,6 +120,7 @@ $$
     END;
 $$;
 -- Set new trigger.
+DROP TRIGGER IF EXISTS after_anything_{{ params.dag_schema }}_{{ params.version_table_name }} ON {{ params.dag_schema }}_versioned.{{ params.version_table_name }};
 CREATE TRIGGER after_anything_{{ params.dag_schema }}_{{ params.version_table_name }}
 AFTER INSERT OR UPDATE OR DELETE
 ON {{ params.dag_schema }}_versioned.{{ params.version_table_name }}

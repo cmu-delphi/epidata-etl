@@ -290,7 +290,14 @@ def nwss():
         pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
         tables_to_drop = [pull_table_name, norm_table_name, long_table_name, aux_data_table_name]
         for table_name in tables_to_drop:
-            pg_hook.run(f"DROP TABLE IF EXISTS {CONST.PIPELINE_ID}.{table_name} CASCADE")
+            pg_hook.run_locked(
+                check_sql=f"SELECT 1 WHERE to_regclass('{CONST.PIPELINE_ID}.{table_name}') IS NULL",
+                ddl_sql=f"""
+                    SELECT pg_advisory_xact_lock(hashtext('drop_table:{CONST.PIPELINE_ID}.{table_name}'));
+                    DROP TABLE IF EXISTS {CONST.PIPELINE_ID}.{table_name} CASCADE
+                """,
+                name=f"drop {CONST.PIPELINE_ID}.{table_name}",
+            )
 
     cleanup = drop_temp_tables_task(
         config["drop_temp_tables"],

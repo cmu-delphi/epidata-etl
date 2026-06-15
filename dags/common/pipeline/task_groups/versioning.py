@@ -394,6 +394,16 @@ def build_versioning_indices(
 
     logger.info("Rebuilding constraints and indexes", table=table)
 
+    def _create_index_locked(target_table: str, index_name: str, columns_sql: str):
+        pg_hook.run_locked(
+            check_sql=f"SELECT 1 FROM pg_indexes WHERE schemaname = '{schema}' AND indexname = '{index_name}'",
+            ddl_sql=f"""
+                SELECT pg_advisory_xact_lock(hashtext('constraint:{target_table}'));
+                CREATE INDEX IF NOT EXISTS {index_name} ON {target_table} ({columns_sql})
+            """,
+            name=f"index {index_name} on {target_table}",
+        )
+
     pg_hook.run_locked(
         check_sql=f"""
             SELECT 1 FROM information_schema.table_constraints
@@ -421,18 +431,14 @@ def build_versioning_indices(
         name=f"foreign key {main_fk} on {table}",
     )
 
-    pg_hook.run(f"CREATE INDEX IF NOT EXISTS {version_table_name}_pipeline_run_id ON {table} (pipeline_run_id)")
-    pg_hook.run(
-        f"CREATE INDEX IF NOT EXISTS {version_table_name}_prev_version_lookup ON {table} ("
-        + ", ".join(primary_keys)
-        + ", report_ts_nominal_start DESC)"
+    _create_index_locked(table, f"{version_table_name}_pipeline_run_id", "pipeline_run_id")
+    _create_index_locked(
+        table,
+        f"{version_table_name}_prev_version_lookup",
+        ", ".join(primary_keys) + ", report_ts_nominal_start DESC",
     )
-    pg_hook.run(
-        f"CREATE INDEX IF NOT EXISTS {version_table_name}_report_ts_nominal_start ON {table} (report_ts_nominal_start)"
-    )
-    pg_hook.run(
-        f"CREATE INDEX IF NOT EXISTS {version_table_name}_report_ts_nominal_end ON {table} (report_ts_nominal_end)"
-    )
+    _create_index_locked(table, f"{version_table_name}_report_ts_nominal_start", "report_ts_nominal_start")
+    _create_index_locked(table, f"{version_table_name}_report_ts_nominal_end", "report_ts_nominal_end")
 
     pg_hook.run_locked(
         check_sql=f"""
@@ -448,12 +454,12 @@ def build_versioning_indices(
         name=f"foreign key {audit_fk} on {audit}",
     )
 
-    pg_hook.run(
-        f"CREATE INDEX IF NOT EXISTS {version_table_name}_audit_indexed_keys ON {audit} ("
-        + ", ".join(list(primary_keys) + ["report_ts_nominal_start", "report_ts_actual", "pipeline_run_id", "command"])
-        + ")"
+    _create_index_locked(
+        audit,
+        f"{version_table_name}_audit_indexed_keys",
+        ", ".join(list(primary_keys) + ["report_ts_nominal_start", "report_ts_actual", "pipeline_run_id", "command"]),
     )
-    pg_hook.run(f"CREATE INDEX IF NOT EXISTS {version_table_name}_audit_pipeline_run_id ON {audit} (pipeline_run_id)")
+    _create_index_locked(audit, f"{version_table_name}_audit_pipeline_run_id", "pipeline_run_id")
 
     logger.info("Constraints and indexes rebuilt", table=table)
 
