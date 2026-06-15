@@ -65,6 +65,7 @@ pgdata/
 
 # Dmitry's files
 .vscode/*
+.zed/*
 uv.lock
 dags/test/test_dag.py
 nssp_raw_data/
@@ -89,3 +90,4 @@ nowcast/delphi-api-nowcast-notebooks/
 *.csv
 *.tar.gz
 tools/geomap_backups
+**/__marimo__

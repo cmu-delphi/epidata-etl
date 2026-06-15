@@ -59,10 +59,7 @@ def nndss():
         if table_prefix not in CONST.VALID_PREFIXES:
             raise AirflowFailException(f"{table_prefix} isn't one of the allowed prefixes: {CONST.VALID_PREFIXES}")
 
-        overwrite_flag = asset_metadata.get("overwrite_flag", False) or CONST.RUNTIME_ENVIRONMENT in [
-            "local",
-            "development",
-        ]
+        overwrite_flag = asset_metadata.get("overwrite_flag", False) or CONST.RUNTIME_ENVIRONMENT == "local"
         source_date = asset_metadata.get("source_date", None)
         if source_date is None:
             raise ValueError(

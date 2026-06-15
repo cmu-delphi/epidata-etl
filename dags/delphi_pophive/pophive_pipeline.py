@@ -45,10 +45,7 @@ def pophive():
         print_asset_metadata(triggering_asset_events, CONST.ASSET)
         asset_metadata = get_asset_metadata(triggering_asset_events, CONST.ASSET)
 
-        overwrite_flag = asset_metadata.get("overwrite_flag", False) or CONST.RUNTIME_ENVIRONMENT in [
-            "local",
-            "development",
-        ]
+        overwrite_flag = asset_metadata.get("overwrite_flag", False) or CONST.RUNTIME_ENVIRONMENT == "local"
         file_ts = re.search(r"(\d{8}T\d{6})", asset_metadata["filename"])
         if file_ts is None:
             raise ValueError(

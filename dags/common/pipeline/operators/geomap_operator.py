@@ -56,7 +56,7 @@ def run_geomap(
     filter_conditions: str = "TRUE",
     from_geo_col: str = "geo_value",
     to_geo_col: str = "geo_value",
-    data_col_to: str | list[str] = "val",
+    data_col_to: str | list[str] = "value",
     return_sql: bool = False,
 ) -> str | None:
     """Execute geomapping SQL to aggregate data from one geo level to another.
@@ -187,7 +187,7 @@ class GeomapOperator(BaseOperator):
         filter_conditions: str = "TRUE",
         from_geo_col: str = "geo_value",
         to_geo_col: str = "geo_value",
-        data_col_to: str | list[str] = "val",
+        data_col_to: str | list[str] = "value",
         **kwargs,
     ):
         super().__init__(**kwargs)

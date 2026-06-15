@@ -94,7 +94,7 @@ _Note:_ "Data from ... the District of Columbia, Puerto Rico, and the U.S. Virgi
 TODO Check coding for these -- we want to include them at the state level.
 
 TODO check that we can re-derive 3- and 5-week moving averages and have them match the provided values
-TODO checkthat 3-week total number of tests summed across states equal national values, and perform other reasonable sanity checks.
+TODO check that 3-week total number of tests summed across states equal national values, and perform other reasonable sanity checks.
 TODO do we really want 3-week moving average and 5-week moving average? sounds like they're centered averages, which is weird.
 
 #### How to report standard errors?

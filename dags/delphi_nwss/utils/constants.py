@@ -14,12 +14,11 @@ ASSET = Asset(ASSET_NAME)
 # Schedule override based on environment
 SCHEDULE_OVERRIDE = os.getenv("NWSS_ASSET_SCHEDULE", None)
 match RUNTIME_ENVIRONMENT:
-    case "production" | "staging":
-        # We generally want production and staging to run either continuously or
+    case "production" | "development":
+        # We generally want production and development to run either continuously or
         # at some regular schedule.
         SCHEDULE = SCHEDULE_OVERRIDE or "@continuous"
-    case "development" | "local" | _:
-        # In development, we want to run only on manual runs, so we set the schedule to a single date.
+    case "local" | _:
         # In local, just modify this variable to get the desired schedule.
         SCHEDULE = SCHEDULE_OVERRIDE or None
 
@@ -165,7 +164,7 @@ GEOS = {
     "sewershed": "site",
     # "county": "county_fips",  # TODO add after we figure out how to deal with the geo aggregations
 }
-DATA_SOURCES = {"cdc_verily": "cdc", "state_territory": "state_terr", "wws": "wws", "cdc_biobot": "cdc"}
+DATA_SOURCES = {"CDC_Verily": "cdc", "State_Territory": "state_terr", "WastewaterSCAN": "wws", "CDC_Biobot": "cdc"}
 
 # Ignore these files during backfill. These can either be temporary or permanent
 # workarounds. Try to annotate a quick reason why files are ignored.

@@ -24,7 +24,10 @@ def load_from_socrata_to_s3(aws_conn_id: str, socrata_conn_id: str, dataset_id: 
     r = hook.get_data(dataset_id)
 
     if r.status_code != 200:
-        raise AirflowFailException(f"Failed to download file from Socrata: {r.status_code}")
+        # 400 codes are client errors, and fail the dag
+        if 400 <= r.status_code < 500:
+            raise AirflowFailException(f"Failed to download file from Socrata: {r.status_code}")
+        raise Exception(f"Failed to download file from Socrata: {r.status_code}")
 
     # Write to a temp file.
     with tempfile.NamedTemporaryFile(mode="wb", delete=True) as gzipped_tmpfile:
@@ -84,7 +87,10 @@ def load_from_http_to_s3(
     response = http_hook.run(url, extra_options={"stream": True}, headers={"User-Agent": USER_AGENT})
 
     if response.status_code != 200:
-        raise AirflowFailException(f"Failed to download file from {url}: {response.status_code}")
+        # 400 codes are client errors, and fail the dag
+        if 400 <= response.status_code < 500:
+            raise AirflowFailException(f"Failed to download file from {url}: {response.status_code}")
+        raise Exception(f"Failed to download file from {url}: {response.status_code}")
 
     with tempfile.NamedTemporaryFile(mode="wb", delete=True) as tmpfile:
         for chunk in response.iter_content(chunk_size=8192):

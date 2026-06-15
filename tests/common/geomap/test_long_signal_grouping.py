@@ -112,15 +112,15 @@ def test_signal_as_group_by_matches_per_signal(
 
     # 3. Compare on the shared keys.
     key = ["signal", "geo_value", "time_value"]
-    combined_s = combined.select(key + ["val"]).sort(key)
-    per_signal_s = per_signal.select(key + ["val"]).sort(key)
+    combined_s = combined.select(key + ["value"]).sort(key)
+    per_signal_s = per_signal.select(key + ["value"]).sort(key)
 
     assert len(combined_s) > 0
     assert combined_s.select(key).equals(per_signal_s.select(key)), (
         f"key mismatch:\ncombined={combined_s.select(key)}\nper_signal={per_signal_s.select(key)}"
     )
     assert np.allclose(
-        combined_s["val"].to_numpy(), per_signal_s["val"].to_numpy(), rtol=1e-10
+        combined_s["value"].to_numpy(), per_signal_s["value"].to_numpy(), rtol=1e-10
     ), f"value mismatch:\ncombined={combined_s}\nper_signal={per_signal_s}"
 
     _cleanup(pg_hook_delphi)

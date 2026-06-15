@@ -64,9 +64,10 @@ def pipeline():
 
     @task(inlets=[asset])
     def get_overwrite_flag(triggering_asset_events):
-        return get_asset_metadata_value(
-            triggering_asset_events, asset, "is_backfill", default=False
-        ) or CONST.RUNTIME_ENVIRONMENT in ["local", "development"]
+        return (
+            get_asset_metadata_value(triggering_asset_events, asset, "is_backfill", default=False)
+            or CONST.RUNTIME_ENVIRONMENT == "local"
+        )
 
     @task
     def overwrite_helper(overwrite_flag):
@@ -74,7 +75,7 @@ def pipeline():
         return f"{'drop-create' if overwrite_flag else 'create'}"
 
     filename = get_filename()
-    delphi_ts = get_delphi_ts()  # Unused atm.
+    _delphi_ts = get_delphi_ts()  # Unused atm.
     source_date_str = get_source_date()
     load_table_prefix = get_table_prefix()
     overwrite_flag = get_overwrite_flag()

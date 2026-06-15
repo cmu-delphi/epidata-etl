@@ -9,8 +9,8 @@ from dags.common.core.constants import BASE_SQL_PATH, RUNTIME_ENVIRONMENT
 
 SCHEDULE_OVERRIDE = os.getenv("CLAIMS_ASSET_SCHEDULE", None)
 match RUNTIME_ENVIRONMENT:
-    case "production" | "staging":
-        # We generally want production and staging to run either continuously or
+    case "production" | "development":
+        # We generally want production and development to run either continuously or
         # at some regular schedule.
         # In the case of Claims, they have a very regular update cadence, which we know.
         # TODO: when we are no longer using acquisition, we can set this to a faster cadence of
@@ -20,8 +20,7 @@ match RUNTIME_ENVIRONMENT:
             "0 22 * * *",  # only in the evening
             timezone="UTC",
         )
-    case "development" | "local" | _:
-        # In development, we want to run only on manual runs, so we set the schedule to a single date.
+    case "local" | _:
         # In local, just modify this variable to get the desired schedule.
         SCHEDULE = SCHEDULE_OVERRIDE or None
 

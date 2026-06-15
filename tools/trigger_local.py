@@ -66,6 +66,7 @@ class Pipeline:
 
 
 COMMON_PARAMS = {
+    "userid": "trigger_local",  # Backfill DAGs require userid with no default.
     "drop_temp_tables": False,  # Don't drop these, they're useful for debugging.
     "skip_acquisition": True,  # Don't need legacy acquisition.
     "queue_throttle_assets": True,  # Throttle asset events.

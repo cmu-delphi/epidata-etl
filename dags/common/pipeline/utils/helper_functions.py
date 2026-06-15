@@ -236,4 +236,11 @@ def drop_temp_tables_by_pattern(pipeline_id: str, pg_conn_id: str, cleanup: bool
     print(f"Found {len(tables)} temp tables matching '{pattern}'.")
     print(f"Cleaning up {len(tables)} temp tables.")
     for table_name in tables:
-        pg_hook.run(f"DROP TABLE IF EXISTS {pipeline_id}.{table_name} CASCADE")
+        pg_hook.run_locked(
+            check_sql=f"SELECT 1 WHERE to_regclass('{pipeline_id}.{table_name}') IS NULL",
+            ddl_sql=f"""
+                SELECT pg_advisory_xact_lock(hashtext('drop_table:{pipeline_id}.{table_name}'));
+                DROP TABLE IF EXISTS {pipeline_id}.{table_name} CASCADE
+            """,
+            name=f"drop {pipeline_id}.{table_name}",
+        )
