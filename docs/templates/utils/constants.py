@@ -2,17 +2,19 @@
 
 import os
 
+from dags.common.core.constants import RUNTIME_ENVIRONMENT
+
 # How often the sensor polls for new data
 POKE_INTERVAL_IN_MIN = 10
 
 # Name this unique to your DAG, so we can target this setting in our Astro deploys
 SCHEDULE_OVERRIDE = os.getenv("ASSET_SCHEDULE", None)
 match RUNTIME_ENVIRONMENT:
-    case "production" | "staging":
-        # We generally want production and staging to run continuously
+    case "production" | "development":
+        # We generally want production and development to run continuously
         SCHEDULE = SCHEDULE_OVERRIDE or "@continuous"
-    case "development" | "local" | _:
-        # Development, we want to run only on manual runs, so we set the schedule to a single date
+    case "local" | _:
+        # In local, we want to run only on manual runs, so we set the schedule to a single date
         SCHEDULE = SCHEDULE_OVERRIDE or None
 
 

@@ -24,8 +24,7 @@ on:
         required: true
         type: choice
         options:
-          - 'development_to_staging'
-          - 'staging_to_main'
+          - 'development_to_main'
           - 'main_to_development'
 
 jobs:

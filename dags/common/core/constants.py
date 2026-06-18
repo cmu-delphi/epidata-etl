@@ -57,6 +57,16 @@ BACKFILL_DAG_RUN_PARAMS = {
             "Leave queue_throttle_assets=True unless the deployment includes legacy Acquisition running outside Airflow."
         ),
     ),
+    "userid": Param(
+        type="string",
+        minLength=1,
+        description="Backfill override: required, no default. Identifies the user who ran the backfill.",
+    ),
+    "skip_acquisition": Param(
+        True,
+        type="boolean",
+        description="Backfill default override: skip legacy acquisition operations.",
+    ),
     "start_date": Param(type="string", format="date"),
     "end_date": Param(type="string", format="date"),
 }
@@ -161,7 +171,7 @@ BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
 AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET", "localdev")
 PG_CONN_ID = "postgres_default"
 AWS_CONN_ID = "aws_default"
-SOCRATA_CONN_ID = "socrata_conn_id"
+SOCRATA_CONN_ID = "socrata_default"
 GCP_CONN_ID = "gcp_conn_default"
 CRONICLE_CONN_ID = "cronicle_default"
 ACQUISITION_CONN_ID = "acquisition_ssh_default"

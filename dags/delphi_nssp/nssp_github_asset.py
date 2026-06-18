@@ -66,7 +66,7 @@ def nssp_github_asset():
 
     @task.sensor(
         poke_interval=CONST.POKE_INTERVAL_IN_MIN * 60,
-        timeout=24 * 60 * 60,
+        timeout=CONST.TIMEOUT_IN_DAYS * 24 * 60 * 60,
         mode="reschedule",
         # Handle transient GitHub API failures with retries
         retries=4,
@@ -127,7 +127,7 @@ def nssp_github_asset():
         logger = structlog.get_logger("airflow.task")
         if CONST.RUNTIME_ENVIRONMENT == "production" and CONST.SEND_SLACK:
             channel = "#nssp-external"
-        elif CONST.RUNTIME_ENVIRONMENT in ("staging", "development") and CONST.TEST_SLACK:
+        elif CONST.RUNTIME_ENVIRONMENT == "development" and CONST.TEST_SLACK:
             channel = "#test-airflow-noti"
             slack_notifier = SlackNotifier(slack_conn_id=CONST.NSSP_SLACK_CONN_ID, channel=channel, text=text)
             logger.info("Sending slack notification for nssp github pull", channel=channel)

@@ -54,10 +54,7 @@ def nwss():
             raise AirflowFailException(
                 f"{source_type} isn't one of the allowed prefixes: {list(CONST.DATASET_MAPPING.keys())}"
             )
-        overwrite_flag = asset_metadata.get("overwrite_flag", False) or CONST.RUNTIME_ENVIRONMENT in [
-            "local",
-            "development",
-        ]
+        overwrite_flag = asset_metadata.get("overwrite_flag", False) or CONST.RUNTIME_ENVIRONMENT == "local"
         source_date = asset_metadata.get("source_date", None)
         if source_date is None:
             raise ValueError(
@@ -153,10 +150,13 @@ def nwss():
                 SELECT DISTINCT raw.{col}
                 FROM {CONST.PIPELINE_ID}.{norm_table_name} norm
                 JOIN {CONST.PIPELINE_ID}.samples s ON s.id = norm.sample_index
-                JOIN {CONST.PIPELINE_ID}.{pull_table_name} raw ON raw.sample_id = s.sample_id
+                JOIN {CONST.PIPELINE_ID}.{pull_table_name} raw
+                  ON raw.sample_id = s.sample_id
+                 AND raw.record_id = norm.record_id
                 WHERE norm.{col} IS NULL
                   AND raw.{col} IS NOT NULL
                   AND raw.{col} != ''
+                  AND LOWER(TRIM(raw.{col})) NOT IN ('not tested')
             """)
             if rows:
                 type_failures[col] = sorted(row[0] for row in rows)
@@ -290,7 +290,14 @@ def nwss():
         pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
         tables_to_drop = [pull_table_name, norm_table_name, long_table_name, aux_data_table_name]
         for table_name in tables_to_drop:
-            pg_hook.run(f"DROP TABLE IF EXISTS {CONST.PIPELINE_ID}.{table_name} CASCADE")
+            pg_hook.run_locked(
+                check_sql=f"SELECT 1 WHERE to_regclass('{CONST.PIPELINE_ID}.{table_name}') IS NULL",
+                ddl_sql=f"""
+                    SELECT pg_advisory_xact_lock(hashtext('drop_table:{CONST.PIPELINE_ID}.{table_name}'));
+                    DROP TABLE IF EXISTS {CONST.PIPELINE_ID}.{table_name} CASCADE
+                """,
+                name=f"drop {CONST.PIPELINE_ID}.{table_name}",
+            )
 
     cleanup = drop_temp_tables_task(
         config["drop_temp_tables"],

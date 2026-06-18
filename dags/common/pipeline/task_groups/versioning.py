@@ -96,15 +96,23 @@ def make_versioning_tasks(
         """
         pg_hook = PostgresHookDelphi(postgres_conn_id=PG_CONN_ID)
         # pipeline_run_schema is created upstream by the create_schemas task.
-        pg_hook.run(
-            f"""CREATE TABLE IF NOT EXISTS {pipeline_run_schema}.run_queue (
-              dag_id TEXT NOT NULL,
-              source TEXT NOT NULL,
-              queue_key TEXT NOT NULL,
-              report_ts_nominal TIMESTAMP NOT NULL,
-              created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-              PRIMARY KEY (dag_id, source, queue_key)
-            );"""
+        pg_hook.run_locked(
+            check_sql=f"""
+                SELECT 1 FROM information_schema.tables
+                WHERE table_schema = '{pipeline_run_schema}' AND table_name = 'run_queue'
+            """,
+            ddl_sql=f"""
+                SELECT pg_advisory_xact_lock(hashtext('create_table:{pipeline_run_schema}.run_queue'));
+                CREATE TABLE IF NOT EXISTS {pipeline_run_schema}.run_queue (
+                  dag_id TEXT NOT NULL,
+                  source TEXT NOT NULL,
+                  queue_key TEXT NOT NULL,
+                  report_ts_nominal TIMESTAMP NOT NULL,
+                  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                  PRIMARY KEY (dag_id, source, queue_key)
+                );
+            """,
+            name=f"create {pipeline_run_schema}.run_queue",
         )
         blocking = pg_hook.get_first(
             f"""SELECT 1 FROM {pipeline_run_schema}.run_queue
@@ -386,46 +394,72 @@ def build_versioning_indices(
 
     logger.info("Rebuilding constraints and indexes", table=table)
 
-    if _has_primary_key(pg_hook, schema, version_table_name):
-        logger.info("Primary key already exists, skipping", table=table)
-    else:
-        pg_hook.run(f"ALTER TABLE {table} ADD PRIMARY KEY ({pk_cols})")
-
-    if _has_constraint(pg_hook, schema, version_table_name, main_fk):
-        logger.info("Foreign key already exists, skipping", table=table, name=main_fk)
-    else:
-        pg_hook.run(
-            f"ALTER TABLE {table} ADD CONSTRAINT {main_fk} "
-            f"FOREIGN KEY (pipeline_run_id) REFERENCES {pipeline_run_schema}.pipeline_runs(pipeline_run_id)"
+    def _create_index_locked(target_table: str, index_name: str, columns_sql: str):
+        pg_hook.run_locked(
+            check_sql=f"SELECT 1 FROM pg_indexes WHERE schemaname = '{schema}' AND indexname = '{index_name}'",
+            ddl_sql=f"""
+                SELECT pg_advisory_xact_lock(hashtext('constraint:{target_table}'));
+                CREATE INDEX IF NOT EXISTS {index_name} ON {target_table} ({columns_sql})
+            """,
+            name=f"index {index_name} on {target_table}",
         )
 
-    pg_hook.run(f"CREATE INDEX IF NOT EXISTS {version_table_name}_pipeline_run_id ON {table} (pipeline_run_id)")
-    pg_hook.run(
-        f"CREATE INDEX IF NOT EXISTS {version_table_name}_prev_version_lookup ON {table} ("
-        + ", ".join(primary_keys)
-        + ", report_ts_nominal_start DESC)"
-    )
-    pg_hook.run(
-        f"CREATE INDEX IF NOT EXISTS {version_table_name}_report_ts_nominal_start ON {table} (report_ts_nominal_start)"
-    )
-    pg_hook.run(
-        f"CREATE INDEX IF NOT EXISTS {version_table_name}_report_ts_nominal_end ON {table} (report_ts_nominal_end)"
+    pg_hook.run_locked(
+        check_sql=f"""
+            SELECT 1 FROM information_schema.table_constraints
+            WHERE constraint_type = 'PRIMARY KEY'
+              AND table_schema = '{schema}' AND table_name = '{version_table_name}'
+        """,
+        ddl_sql=f"""
+            SELECT pg_advisory_xact_lock(hashtext('constraint:{table}'));
+            ALTER TABLE {table} ADD PRIMARY KEY ({pk_cols})
+        """,
+        name=f"primary key on {table}",
     )
 
-    if _has_constraint(pg_hook, schema, f"{version_table_name}_audit", audit_fk):
-        logger.info("Audit foreign key already exists, skipping", table=audit, name=audit_fk)
-    else:
-        pg_hook.run(
-            f"ALTER TABLE {audit} ADD CONSTRAINT {audit_fk} "
-            f"FOREIGN KEY (pipeline_run_id) REFERENCES {pipeline_run_schema}.pipeline_runs(pipeline_run_id)"
-        )
-
-    pg_hook.run(
-        f"CREATE INDEX IF NOT EXISTS {version_table_name}_audit_indexed_keys ON {audit} ("
-        + ", ".join(list(primary_keys) + ["report_ts_nominal_start", "report_ts_actual", "pipeline_run_id", "command"])
-        + ")"
+    pg_hook.run_locked(
+        check_sql=f"""
+            SELECT 1 FROM information_schema.table_constraints
+            WHERE table_schema = '{schema}' AND table_name = '{version_table_name}'
+              AND constraint_name = '{main_fk}'
+        """,
+        ddl_sql=f"""
+            SELECT pg_advisory_xact_lock(hashtext('constraint:{table}'));
+            ALTER TABLE {table} ADD CONSTRAINT {main_fk}
+            FOREIGN KEY (pipeline_run_id) REFERENCES {pipeline_run_schema}.pipeline_runs(pipeline_run_id)
+        """,
+        name=f"foreign key {main_fk} on {table}",
     )
-    pg_hook.run(f"CREATE INDEX IF NOT EXISTS {version_table_name}_audit_pipeline_run_id ON {audit} (pipeline_run_id)")
+
+    _create_index_locked(table, f"{version_table_name}_pipeline_run_id", "pipeline_run_id")
+    _create_index_locked(
+        table,
+        f"{version_table_name}_prev_version_lookup",
+        ", ".join(primary_keys) + ", report_ts_nominal_start DESC",
+    )
+    _create_index_locked(table, f"{version_table_name}_report_ts_nominal_start", "report_ts_nominal_start")
+    _create_index_locked(table, f"{version_table_name}_report_ts_nominal_end", "report_ts_nominal_end")
+
+    pg_hook.run_locked(
+        check_sql=f"""
+            SELECT 1 FROM information_schema.table_constraints
+            WHERE table_schema = '{schema}' AND table_name = '{version_table_name}_audit'
+              AND constraint_name = '{audit_fk}'
+        """,
+        ddl_sql=f"""
+            SELECT pg_advisory_xact_lock(hashtext('constraint:{audit}'));
+            ALTER TABLE {audit} ADD CONSTRAINT {audit_fk}
+            FOREIGN KEY (pipeline_run_id) REFERENCES {pipeline_run_schema}.pipeline_runs(pipeline_run_id)
+        """,
+        name=f"foreign key {audit_fk} on {audit}",
+    )
+
+    _create_index_locked(
+        audit,
+        f"{version_table_name}_audit_indexed_keys",
+        ", ".join(list(primary_keys) + ["report_ts_nominal_start", "report_ts_actual", "pipeline_run_id", "command"]),
+    )
+    _create_index_locked(audit, f"{version_table_name}_audit_pipeline_run_id", "pipeline_run_id")
 
     logger.info("Constraints and indexes rebuilt", table=table)
 
@@ -443,40 +477,39 @@ def grant_schema_permissions(pg_hook, dag_schema: str, role: str = "cast_api_rea
     if not pg_hook.get_first("SELECT 1 FROM pg_roles WHERE rolname = %s", parameters=(role,)):
         logger.warning("Role does not exist, skipping grant", schema=schema, role=role)
         return
-    logger.info("Granting SELECT", schema=schema, role=role)
-    pg_hook.run(f"""
-    GRANT USAGE ON SCHEMA {schema} TO {role};
-    GRANT SELECT ON ALL TABLES IN SCHEMA {schema} TO {role};
-    ALTER DEFAULT PRIVILEGES IN SCHEMA {schema} GRANT SELECT ON TABLES TO {role};
-    -- Also grant on versioning so the role can query pipeline_runs.
-    GRANT USAGE ON SCHEMA versioning TO {role};
-    GRANT SELECT ON ALL TABLES IN SCHEMA versioning TO {role};
-    ALTER DEFAULT PRIVILEGES IN SCHEMA versioning GRANT SELECT ON TABLES TO {role};
-    """)
 
-
-def _has_primary_key(pg_hook, schema: str, table_name: str) -> bool:
-    return (
-        pg_hook.get_first(
-            """
-        SELECT 1 FROM information_schema.table_constraints
-        WHERE constraint_type = 'PRIMARY KEY'
-          AND table_schema = %s AND table_name = %s
+    pg_hook.run_locked(
+        check_sql=f"""
+            SELECT 1
+            WHERE has_schema_privilege('{role}', '{schema}', 'USAGE')
+              AND NOT EXISTS (
+                  SELECT 1 FROM information_schema.tables
+                  WHERE table_schema = '{schema}'
+                    AND table_type = 'BASE TABLE'
+                    AND NOT has_table_privilege('{role}', table_schema || '.' || table_name, 'SELECT')
+              )
         """,
-            parameters=(schema, table_name),
-        )
-        is not None
+        ddl_sql=f"""
+            SELECT pg_advisory_xact_lock(hashtext('grant_schema:{schema}'));
+            GRANT USAGE ON SCHEMA {schema} TO {role};
+            GRANT SELECT ON ALL TABLES IN SCHEMA {schema} TO {role};
+            ALTER DEFAULT PRIVILEGES IN SCHEMA {schema} GRANT SELECT ON TABLES TO {role};
+        """,
+        name=f"grant SELECT on {schema} to {role}",
     )
 
-
-def _has_constraint(pg_hook, schema: str, table_name: str, constraint_name: str) -> bool:
-    return (
-        pg_hook.get_first(
-            """
-        SELECT 1 FROM information_schema.table_constraints
-        WHERE table_schema = %s AND table_name = %s AND constraint_name = %s
+    # The versioning schema is shared across all pipelines. Multiple pipelines
+    # finalizing concurrently all attempt this grant simultaneously, which causes
+    # deadlocks on pg_class as each holds row locks in a different order.
+    # check_sql skips the grant when already applied; the advisory lock in
+    # ddl_sql serialises the rare case where two pipelines both see it as needed.
+    pg_hook.run_locked(
+        check_sql=f"SELECT 1 WHERE has_schema_privilege('{role}', 'versioning', 'USAGE')",
+        ddl_sql=f"""
+            SELECT pg_advisory_xact_lock(hashtext('grant_schema:versioning'));
+            GRANT USAGE ON SCHEMA versioning TO {role};
+            GRANT SELECT ON ALL TABLES IN SCHEMA versioning TO {role};
+            ALTER DEFAULT PRIVILEGES IN SCHEMA versioning GRANT SELECT ON TABLES TO {role};
         """,
-            parameters=(schema, table_name, constraint_name),
-        )
-        is not None
+        name=f"grant SELECT on versioning to {role}",
     )

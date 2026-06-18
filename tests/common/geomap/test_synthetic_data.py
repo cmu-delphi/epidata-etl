@@ -159,7 +159,7 @@ def test_many_one_no_missing(
         result = get_table_data_query(pg_hook_delphi,
             "SELECT * FROM test_schema.no_fill", "polars"
         )
-        result = result.rename({"val": col})
+        result = result.rename({"value": col})
         assert_frame_equal(result, expected.select(["time_value", "some_geo_col", col]))
 
         run_geomap(
@@ -175,7 +175,7 @@ def test_many_one_no_missing(
         result = get_table_data_query(pg_hook_delphi,
             "SELECT * FROM test_schema.ave_fill", "polars"
         )
-        result = result.rename({"val": col})
+        result = result.rename({"value": col})
         assert_frame_equal(result, expected.select(["time_value", "some_geo_col", col]))
 
 
@@ -231,9 +231,9 @@ many_one_missing_zero_fill_count_like = pl.DataFrame(
         # note that this *is* alphabetical, even though the original was
         # *not*
         "some_geo_col": [   "al",    "ca",     "me",   "nd"],
-        "val":            [   None,   1 + 2,    4 + 5,      3],
-        "val_b":            [  6.0 + 7,   8 + 0,  0 + -12, None],
-        "val_c":            [13 + 14, 15+16,     0 + 19,     17]
+        "a":            [   None,   1 + 2,    4 + 5,      3],
+        "b":            [  6.0 + 7,   8 + 0,  0 + -12, None],
+        "c":            [13 + 14, 15+16,     0 + 19,     17]
     }
 )
 
@@ -243,20 +243,20 @@ many_one_missing_zero_fill_rate_like = pl.DataFrame(
         # note that this *is* alphabetical, even though the original was
         # *not*
         "some_geo_col": ["al", "ca", "me", "nd"],
-        "val": [
+        "a": [
             None,                          # al
             (1 * 20 + 2 * 21) / (20+21),   # ca
             # the next two are swapped because of the ordering
             (4 * 40 + 5 * 41) / (40+41),   # me
             (3 * 30) / (30)                # nd
         ],
-        "val_b": [
+        "b": [
             (6 * 10 + 7 * 11) / (10+11),   # al
             (8 * 20 + 0 * 21) / (20+21),   # ca
             (0 * 40 + -12 * 41) / (40+41), # me
             None                           # nd
         ],
-        "val_c": [
+        "c": [
             (13 * 10 + 14 * 11) / (10+11), # al
             (15 * 20 + 16 * 21) / (20+21), # ca
             ( 0 * 40 + 19 * 41) / (40+41), # me
@@ -273,20 +273,20 @@ many_one_missing_ave_fill_rate_like = pl.DataFrame(
         # note that this *is* alphabetical, even though the original was
         # *not*
         "some_geo_col": ["al", "ca", "me", "nd"],
-        "val": [
+        "a": [
             None,                          # al
             (1 * 20 + 2 * 21) / (20+21),   # ca
             # the next two are swapped because of the ordering
             (4 * 40 + 5 * 41) / (40+41),   # me
             (3 * 30) / (30)                # nd
         ],
-        "val_b": [
+        "b": [
             (6 * 10 + 7 * 11) / (10+11),   # al
             (8 * 20 + 0 * 21) / (20),   # ca
             (0 * 40 + -12 * 41) / (41), # me
             None                           # nd
         ],
-        "val_c": [
+        "c": [
             (13 * 10 + 14 * 11) / (10+11), # al
             (15 * 20 + 16 * 21) / (20+21), # ca
             ( 0 * 40 + 19 * 41) / (41), # me
@@ -310,20 +310,20 @@ many_one_missing_ave_fill_count_like = pl.DataFrame(
         # note that this *is* alphabetical, even though the original was
         # *not*
         "some_geo_col": ["al", "ca", "me", "nd"],
-        "val": [
+        "a": [
             None,                                     # al
             (1 * 20/20 + 2 *21/21) / (20+21) * (20+21),# ca
             # the next two are swapped because of the ordering
             (4 *40/40 + 5 *41/41) / (40+41) * (40+41),# me
             (3 * 30/30) / (30) * 30                   # nd
         ],
-        "val_b": [
+        "b": [
             (6 * 10/10 + 7 * 11/11) / (10+11) * (10+11), # al
             (8 * 20/20 + 0 * 21/21) / (20) * (20+21),    # ca
             (0 * 40/40 + -12 * 41/41) / (41) * (40+41),  # me
             None                                   # nd
         ],
-        "val_c": [
+        "c": [
             (13 * 10/10 + 14 * 11/11) / (10+11) * (10+11), # al
             (15 * 20/20 + 16 * 21/21) / (20+21) * (20+21), # ca
             ( 0 * 40/40 + 19 * 41/41) / (41) * (40+41),    # me
@@ -375,17 +375,17 @@ def test_many_one_missing_data(
         results.append(
             get_table_data_query(pg_hook_delphi,
                 f"SELECT * FROM test_schema.{col}_output", "polars"
-            )
+            ).rename({"value": col})
         )
     joined_single_results = (
         results[0]
-        .join(results[1], on=["time_value", "some_geo_col"], how="full", coalesce=True, suffix="_b")
-        .join(results[2], on=["time_value", "some_geo_col"], how="full", coalesce=True, suffix="_c")
-        .select("time_value", "some_geo_col", "val", "val_b", "val_c")
+        .join(results[1], on=["time_value", "some_geo_col"], how="full", coalesce=True)
+        .join(results[2], on=["time_value", "some_geo_col"], how="full", coalesce=True)
+        .select("time_value", "some_geo_col", "a", "b", "c")
     )
     assert_frame_equal(
         expected.with_columns(
-            val=pl.col("val").cast(pl.Float64), val_b=pl.col("val_b").cast(pl.Float64), val_c=pl.col("val_c").cast(pl.Float64)
+            a=pl.col("a").cast(pl.Float64), b=pl.col("b").cast(pl.Float64), c=pl.col("c").cast(pl.Float64)
         ),
         joined_single_results,
     )
@@ -467,19 +467,19 @@ many_many_missing_zero_fill_count_like = pl.DataFrame(
     {
         "time_value": date(2025, 1, 3),
         "some_geo_col": ["10", "20", "30", "40"],
-        "val":[
+        "a":[
             0 * 11/11 + 2*12/(12+22+32), # 10
             2*22/(12+22+32) + 3 * 23/(23+33), # 20
             2*32/(12+22+32) + 3*33/(23+33),# 30
             4 * 44/44, # 40
         ],
-        "val_b":[
+        "b":[
             1 * 11/11 + 0*12/(12+22+32), # 10
             0 *22/(12+22+32) + 3 * 23/(23+33), # 20
             0*32/(12+22+32) + 3*33/(23+33),# 30
             None,
         ],
-        "val_c":[
+        "c":[
             1 * 11/11 + 2*12/(12+22+32), # 10
             2 *22/(12+22+32) + 0 * 23/(23+33), # 20
             2*32/(12+22+32) + 0*33/(23+33),# 30
@@ -498,19 +498,19 @@ many_many_missing_ave_fill_count_like = pl.DataFrame(
     {
         "time_value": date(2025, 1, 3),
         "some_geo_col": ["10", "20", "30", "40"],
-        "val": [
+        "a": [
             (0/11 * 11 + 2/(12+22+32) * 12) / (12) * (11 + 12),        # 10
             (2/(12+22+32) * 22 + 3/(23+33) * 23) / (22+23) * (22+23),  # 20
             (2/(12+22+32) * 32 + 3/(23+33) * 33) / (32+33) * (32+33),  # 30
             4 * 44/44,                                                 # 40
         ],
-        "val_b":[
+        "b":[
             (1/11 * 11 + 0/(12+22+32) * 12) / (11) * (11+12),       # 10
             (0/(12+22+32) * 22 + 3/(23+33) * 23) / (23) * (22+23),  # 20
             (0/(12+22+32) * 32 + 3/(23+33) * 33) / (33) * (32+33),  # 30
             None,                                                   # 40
         ],
-        "val_c":[
+        "c":[
             (1/11 * 11 + 2/(12+22+32) * 12) / (11+12) * (11 + 12),     # 10
             (2/(12+22+32) * 22 + 0/(23+33) * 23) / (22) * (22+23),     # 20
             (2/(12+22+32) * 32 + 0/(23+33) * 33) / (32) * (32+33),     # 30
@@ -522,19 +522,19 @@ many_many_missing_ave_fill_rate_like = pl.DataFrame(
     {
         "time_value": date(2025, 1, 3),
         "some_geo_col": ["10", "20", "30", "40"],
-        "val":[
+        "a":[
             (0 * 11 + 2*12)/12,       # 10
             (2*22 + 3 * 23)/(22+23),  # 20
             (2*32 + 3*33)/(32+33),    # 30
             4 * 44/44,                # 40
         ],
-        "val_b":[
+        "b":[
             (1 * 11 + 0*12)/(11),  # 10
             (0*22 + 3 * 23)/(23),  # 20
             (0*32 + 3*33)/(33),    # 30
             None,                  # 40
         ],
-        "val_c":[
+        "c":[
             (1 * 11 + 2*12)/(11+12), # 10
             (2 *22 + 0 * 23) /(22), # 20
             (2*32 + 0*33)/(32),# 30
@@ -546,19 +546,19 @@ many_many_missing_zero_fill_rate_like = pl.DataFrame(
     {
         "time_value": date(2025, 1, 3),
         "some_geo_col": ["10", "20", "30", "40"],
-        "val":[
+        "a":[
             (0 * 11 + 2*12)/(11+12),  # 10
             (2*22 + 3 * 23)/(22+23),  # 20
             (2*32 + 3*33)/(32+33),    # 30
             4 * 44/44,                # 40
         ],
-        "val_b":[
+        "b":[
             (1 * 11 + 0*12)/(11+12),  # 10
             (0*22 + 3 * 23)/(22+23),  # 20
             (0*32 + 3*33)/(32+33),    # 30
             None,                     # 40
         ],
-        "val_c":[
+        "c":[
             (1*11 + 2*12)/(11+12),  # 10
             (2*22 + 0*23) /(22+23), # 20
             (2*32 + 0*33)/(32+33),  # 30
@@ -617,17 +617,17 @@ def test_many_many_missing_data(
         results.append(
             get_table_data_query(pg_hook_delphi,
                 f"SELECT * FROM test_schema.{col}_output", "polars"
-            )
+            ).rename({"value": col})
         )
     joined_single_results = (
         results[0]
-        .join(results[1], on=["time_value", "some_geo_col"], how="full", coalesce=True, suffix="_b")
-        .join(results[2], on=["time_value", "some_geo_col"], how="full", coalesce=True, suffix="_c")
-        .select("time_value", "some_geo_col", "val", "val_b", "val_c")
+        .join(results[1], on=["time_value", "some_geo_col"], how="full", coalesce=True)
+        .join(results[2], on=["time_value", "some_geo_col"], how="full", coalesce=True)
+        .select("time_value", "some_geo_col", "a", "b", "c")
     )
     assert_frame_equal(
         expected.with_columns(
-            val=pl.col("val").cast(pl.Float64), val_b=pl.col("val_b").cast(pl.Float64), val_c=pl.col("val_c").cast(pl.Float64)
+            a=pl.col("a").cast(pl.Float64), b=pl.col("b").cast(pl.Float64), c=pl.col("c").cast(pl.Float64)
         ),
         joined_single_results,
     )

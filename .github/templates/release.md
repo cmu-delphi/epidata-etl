@@ -5,13 +5,10 @@ This description will get changed as we find complexities along the way. All inf
 This release will contain:
 {{COMMITS}}
 
+## Pre-merge todos:
+- [ ] TODO
+## Post-merge todos:
+- [ ] TODO
+
 ## Sync PRs:
 {{SYNC_PRS}}
-## TODOs:
-
-## Stage 1 Dev -> Staging
-Staging checks:
-
-## Stage 2 Staging -> Prod
-
-Notes:

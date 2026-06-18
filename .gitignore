@@ -18,6 +18,8 @@ _wip*
 
 # Airflow configuration
 airflow.cfg
+# Private/secret connection definitions imported via `just load-airflow-connections`.
+.airflow_connections.local.yaml
 airflow_login.py
 dbinit.py
 initdb.py
@@ -63,6 +65,7 @@ pgdata/
 
 # Dmitry's files
 .vscode/*
+.zed/*
 uv.lock
 dags/test/test_dag.py
 nssp_raw_data/
@@ -84,3 +87,4 @@ cache/*
 *.parquet
 *.csv
 *.tar.gz
+**/__marimo__

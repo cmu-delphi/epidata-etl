@@ -12,17 +12,14 @@ ASSET_NAME = f"{PIPELINE_ID}_{ASSET_SUFFIX}"
 ASSET = Asset(ASSET_NAME)
 
 POKE_INTERVAL_IN_MIN = 10
+TIMEOUT_IN_DAYS = 30
 SCHEDULE_OVERRIDE = os.getenv("POPHIVE_ASSET_SCHEDULE", None)
 
 match RUNTIME_ENVIRONMENT:
-    case "production" | "staging":
-        # We generally want production and staging to run either continuously or
+    case "production" | "development":
+        # We generally want production and development to run either continuously or
         # at some regular schedule.
         SCHEDULE = SCHEDULE_OVERRIDE or "@continuous"
-        OWNER = "PopHIVE"
-    case "development":
-        # Development, we want to run only on manual runs, so we set the schedule to a single date
-        SCHEDULE = SCHEDULE_OVERRIDE or None
         OWNER = "PopHIVE"
     case "local" | _:
         # In local, just modify this variable to get the desired schedule.

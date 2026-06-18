@@ -59,10 +59,7 @@ def nndss():
         if table_prefix not in CONST.VALID_PREFIXES:
             raise AirflowFailException(f"{table_prefix} isn't one of the allowed prefixes: {CONST.VALID_PREFIXES}")
 
-        overwrite_flag = asset_metadata.get("overwrite_flag", False) or CONST.RUNTIME_ENVIRONMENT in [
-            "local",
-            "development",
-        ]
+        overwrite_flag = asset_metadata.get("overwrite_flag", False) or CONST.RUNTIME_ENVIRONMENT == "local"
         source_date = asset_metadata.get("source_date", None)
         if source_date is None:
             raise ValueError(
@@ -83,6 +80,10 @@ def nndss():
             "normalized_table_name": f"{table_prefix}_normalized_{file_ts}",
             "long_table_name": f"{table_prefix}_{CONST.LONG_TABLE_NAME}_{file_ts}",
             "acq_table_name": f"{table_prefix}_acq_table_{file_ts}",
+            # Cleanup must be scoped to this run's prefix: runs of different
+            # prefixes can share file_ts, so a bare file_ts pattern would drop
+            # the sibling run's tables mid-flight. `%` is a LIKE wildcard.
+            "temp_table_pattern": f"{table_prefix}%{file_ts}",
             "overwrite_flag": overwrite_flag,
             "overwrite_helper": "drop-create" if overwrite_flag else "create",
             "versioning_config": versioning_config,
@@ -119,6 +120,7 @@ def nndss():
     geomapping_task = nndss_geomapping(
         normalized_table_name=config["normalized_table_name"],
         long_table_name=config["long_table_name"],
+        table_prefix=config["table_prefix"],
         file_ts=config["file_ts"],
         crosswalk_table_name=crosswalk_table_name,
     )
@@ -137,7 +139,7 @@ def nndss():
     )
 
     cleanup = drop_temp_tables_by_pattern(
-        CONST.PIPELINE_ID, GLOBAL_CONST.PG_CONN_ID, config["drop_temp_tables"], config["file_ts"]
+        CONST.PIPELINE_ID, GLOBAL_CONST.PG_CONN_ID, config["drop_temp_tables"], config["temp_table_pattern"]
     )
 
     (

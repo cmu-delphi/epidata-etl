@@ -7,7 +7,8 @@
 -- Steps:
 --   1. Build/extend the samples lookup table (UUID → bigserial surrogate key)
 --   2. Patch legacy column names from early schema versions
---   3. Create the normalized table with typed columns, replacing sample_id with
+--   3. Validate source values (fail on unrecognised sources)
+--   4. Create the normalized table with typed columns, replacing sample_id with
 --      the integer surrogate sample_index
 --
 -- Parameters (Jinja / Airflow):
@@ -75,7 +76,33 @@ END $$;
 
 
 -- -----------------------------------------------------------------------------
--- Step 3: typed output table
+-- Step 3: validate source values
+--
+-- Fail loudly if any unrecognised source values appear so they get mapped
+-- explicitly rather than passing through with inconsistent casing.
+-- Add new values to both the CASE block below and this check.
+-- -----------------------------------------------------------------------------
+DO $$
+DECLARE
+    unknown_sources text;
+BEGIN
+    SELECT string_agg(DISTINCT source, ', ' ORDER BY source)
+    INTO unknown_sources
+    FROM {{ params.source }}.{{ params.from_table_name }}
+    WHERE source NOT IN (
+        'CDC_Biobot', 'CDC_Verily', 'State_Territory', 'WastewaterSCAN',
+        'cdc_biobot', 'cdc_verily', 'state_territory', 'wws'
+    );
+    IF unknown_sources IS NOT NULL THEN
+        RAISE EXCEPTION
+            'Unknown nwss source values: [%]. Add mappings to normalize_wastewater_table.sql.',
+            unknown_sources;
+    END IF;
+END $$;
+
+
+-- -----------------------------------------------------------------------------
+-- Step 4: typed output table
 --
 -- Iterates over params.columns and applies the appropriate cast for each type:
 --
@@ -123,9 +150,21 @@ SELECT
             -- pg_input_is_valid NULLs non-standard values
             -- If new unrecognised values appear, add explicit WHEN clauses here
             -- rather than silently losing the data.
-            CASE WHEN pg_input_is_valid({{ key }}, 'BOOLEAN') THEN {{ key }}::BOOLEAN ELSE NULL END AS {{ key }},
+            CASE
+                WHEN LOWER(TRIM({{ key }})) IN ('not tested') THEN NULL
+                WHEN pg_input_is_valid({{ key }}, 'BOOLEAN') THEN {{ key }}::BOOLEAN
+                ELSE NULL
+            END AS {{ key }},
         {% elif params.columns[key].upper() != 'TEXT' -%}
             CAST({{ key }} AS {{ params.columns[key] }}) AS {{ key }},
+        {% elif key == 'source' -%}
+            CASE {{ key }}
+                WHEN 'cdc_biobot' THEN 'CDC_Biobot'
+                WHEN 'cdc_verily' THEN 'CDC_Verily'
+                WHEN 'state_territory' THEN 'State_Territory'
+                WHEN 'wws' THEN 'WastewaterSCAN'
+                ELSE {{ key }}
+            END AS {{ key }},
         {% else -%}
             {{ key }},
         {% endif -%}
