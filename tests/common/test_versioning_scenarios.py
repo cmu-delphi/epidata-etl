@@ -41,7 +41,7 @@ SHARED_PARAMS = {
         "dag_schema": "test_schema_versioning",
         "version_table_name": "pytest_version_table_name",
         "column_types": {
-            "key": "VARCHAR(25)",
+            "key": "TEXT",
             "value": "INT",
         },
         "primary_keys": ["key"],

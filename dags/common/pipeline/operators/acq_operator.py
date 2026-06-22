@@ -152,10 +152,10 @@ class AcquisitionOperator(BaseOperator):
         create_epidata_table = f"""
             DROP TABLE IF EXISTS {self.load_table};
             CREATE TABLE {self.load_table} (
-                time_value VARCHAR NOT NULL,
-                geo_type VARCHAR NOT NULL,
-                geo_value VARCHAR NOT NULL,
-                signal VARCHAR NOT NULL,
+                time_value TEXT NOT NULL,
+                geo_type TEXT NOT NULL,
+                geo_value TEXT NOT NULL,
+                signal TEXT NOT NULL,
                 value FLOAT
             );
             CREATE INDEX ON {self.load_table} (geo_type, signal, time_value);
@@ -181,7 +181,7 @@ class AcquisitionOperator(BaseOperator):
             insert_table = f"""
                 INSERT INTO {self.load_table}
                 SELECT
-                    REPLACE(CAST(time_value AS VARCHAR), '-', '') as time_value,
+                    REPLACE(CAST(time_value AS TEXT), '-', '') as time_value,
                     '{geo_type}' as geo_type,
                     geo_value,
                     '{signal}' as signal,

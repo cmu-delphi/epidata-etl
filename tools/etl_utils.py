@@ -78,10 +78,10 @@ PRIMARY_KEYS = ["signal", "geo_type", "geo_value", "fill_method", "time_value"]
 ALL_COLUMNS = ["signal", "geo_type", "geo_value", "fill_method", "time_value", "value"]
 VALUE_COLUMNS = ["value"]
 COLUMN_TYPES = {
-    "signal": "VARCHAR(255)",
-    "geo_type": "VARCHAR(255)",
-    "geo_value": "VARCHAR(255)",
-    "fill_method": "VARCHAR(255)",
+    "signal": "TEXT",
+    "geo_type": "TEXT",
+    "geo_value": "TEXT",
+    "fill_method": "TEXT",
     "time_value": "DATE",
     "value": "DOUBLE PRECISION",
 }
@@ -235,7 +235,7 @@ def _build_join_preds(cursor, keys: list[str], source_alias: str, main_alias: st
     col_types = _get_column_pg_types(cursor, versioned_schema, versioned_table, keys)
     preds = []
     for k in keys:
-        pg_type = col_types.get(k, "varchar")
+        pg_type = col_types.get(k, "text")
         # ENUMs won't match varchar without an explicit cast on the source side.
         if pg_type not in ("varchar", "text", "date", "float8", "int4", "int8", "bool", "timestamp", "timestamptz"):
             preds.append(f"{main_alias}.{k} = {source_alias}.{k}::{pg_type}")

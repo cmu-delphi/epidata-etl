@@ -72,7 +72,7 @@ LONG_TABLE_PRIMARY_KEYS = {
     "signal": "TEXT",
     "geo_type": "TEXT",
     "geo_value": "TEXT",
-    "fill_method": "VARCHAR(255)",
+    "fill_method": "TEXT",
     "time_value": "TIMESTAMP",
 }
 LONG_TABLE_COLUMNS = {

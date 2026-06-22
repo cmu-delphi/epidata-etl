@@ -42,7 +42,7 @@ def long_dataset(pg_hook_delphi):
     pg_hook_delphi.write_polars_df_to_postgres(
         df,
         f"test_schema.long_ds__{DS}",
-        schema_types={"time_value": "date", "geo_value": "varchar(5)", "signal": "varchar(16)", "value": "float8"},
+        schema_types={"time_value": "date", "geo_value": "text", "signal": "text", "value": "float8"},
         mode="create",
     )
     # Per-signal tables, mimicking the old wide/per-signal flow.

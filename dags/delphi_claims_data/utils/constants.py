@@ -27,10 +27,10 @@ match RUNTIME_ENVIRONMENT:
 # the column types expected in storage
 SOURCE_COLTYPES = {
     "servicedate": "date",
-    "patcountyfips": "varchar(5)",
-    "pathrrname": "varchar(40)",
+    "patcountyfips": "text",
+    "pathrrname": "text",
     "pathrrid": "numeric",
-    "patagegroup": "varchar(15)",
+    "patagegroup": "text",
     "denominator": "numeric",
     "flu1": "numeric",
     "covid_like": "numeric",
@@ -91,10 +91,10 @@ VERSIONED_SIGNALS = [
 ]
 
 LONG_TABLE_COLUMN_TYPES = {
-    "signal": "VARCHAR(255)",
-    "geo_type": "VARCHAR(255)",
-    "geo_value": "VARCHAR(255)",
-    "fill_method": "VARCHAR(255)",
+    "signal": "TEXT",
+    "geo_type": "TEXT",
+    "geo_value": "TEXT",
+    "fill_method": "TEXT",
     "time_value": "DATE",
     "value": "DOUBLE PRECISION",
 }

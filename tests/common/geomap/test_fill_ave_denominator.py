@@ -67,7 +67,7 @@ def mini_crosswalk(pg_hook_delphi):
         },
         strict=False,
     )
-    crosswalk_schema = {"county": "varchar(8)", "state": "varchar(8)", "population": "int8"}
+    crosswalk_schema = {"county": "text", "state": "text", "population": "int8"}
     pg_hook_delphi.write_polars_df_to_postgres(
         crosswalk, "test_schema.mini_crosswalk", crosswalk_schema, mode="create"
     )
@@ -96,7 +96,7 @@ def mini_dataset(pg_hook_delphi):
         strict=False,
     )
     # fmt: on
-    df_schema = {"time_value": "date", "geo_value": "varchar(8)", "val": "float8"}
+    df_schema = {"time_value": "date", "geo_value": "text", "val": "float8"}
     pg_hook_delphi.write_polars_df_to_postgres(df, "test_schema.mini_dataset", df_schema, mode="create")
     yield df
     pg_hook_delphi.run("DROP TABLE IF EXISTS test_schema.mini_dataset")
@@ -119,7 +119,7 @@ def multi_crosswalk(pg_hook_delphi):
         },
         strict=False,
     )
-    crosswalk_schema = {"county": "varchar(8)", "state": "varchar(8)", "population": "int8"}
+    crosswalk_schema = {"county": "text", "state": "text", "population": "int8"}
     pg_hook_delphi.write_polars_df_to_postgres(
         crosswalk, "test_schema.multi_crosswalk", crosswalk_schema, mode="create"
     )
@@ -148,7 +148,7 @@ def multi_dataset(pg_hook_delphi):
         strict=False,
     )
     # fmt: on
-    df_schema = {"time_value": "date", "geo_value": "varchar(8)", "val": "float8"}
+    df_schema = {"time_value": "date", "geo_value": "text", "val": "float8"}
     pg_hook_delphi.write_polars_df_to_postgres(df, "test_schema.multi_dataset", df_schema, mode="create")
     yield df
     pg_hook_delphi.run("DROP TABLE IF EXISTS test_schema.multi_dataset")

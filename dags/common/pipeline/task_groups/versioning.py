@@ -130,6 +130,7 @@ def make_versioning_tasks(
     def versioning_setup_task(version_table_name, versioning_config, **context):
         pg_hook = PostgresHookDelphi(postgres_conn_id=PG_CONN_ID)
         versioned_schema = f"{DAG_ID}_versioned"
+        # information_schema.tables doesn't include matviews, so union pg_matviews.
         existing = {
             (row[0], row[1])
             for row in pg_hook.get_records(
@@ -138,6 +139,9 @@ def make_versioning_tasks(
                 WHERE (table_schema = '{pipeline_run_schema}' AND table_name = 'pipeline_runs')
                    OR (table_schema = '{versioned_schema}' AND table_name = '{version_table_name}')
                    OR (table_schema = '{versioned_schema}' AND table_name = '{version_table_name}_audit')
+                UNION ALL
+                SELECT schemaname, matviewname FROM pg_matviews
+                WHERE schemaname = '{versioned_schema}' AND matviewname = '{version_table_name}_latest'
                 """
             )
         }
@@ -145,6 +149,7 @@ def make_versioning_tasks(
             (pipeline_run_schema, "pipeline_runs"),
             (versioned_schema, version_table_name),
             (versioned_schema, f"{version_table_name}_audit"),
+            (versioned_schema, f"{version_table_name}_latest"),
         }
         if existing != needed:
             pg_hook.run_template(

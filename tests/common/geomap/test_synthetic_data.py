@@ -31,7 +31,7 @@ def county_state_crosswalk(pg_hook_delphi):
         },
         strict=False,
     )
-    crosswalk_schema = {"county": "varchar(4)", "state": "varchar(2)", "population": "int8"}
+    crosswalk_schema = {"county": "text", "state": "text", "population": "int8"}
     pg_hook_delphi.write_polars_df_to_postgres(
         crosswalk,
         "test_schema.county_state_crosswalk",
@@ -67,7 +67,7 @@ def many_to_one_dataset(pg_hook_delphi):
 
     df_schema = {
         "time_value": "date",
-        "geo_value": "varchar(4)",
+        "geo_value": "text",
         "a": "int8",
         "b": "float8",
     }
@@ -208,7 +208,7 @@ def many_to_one_nan_dataset(pg_hook_delphi):
         strict=False
     )
     # fmt: on
-    df_schema = {"time_value": "date", "geo_value": "varchar(4)", "a": "int8", "b": "float8", "c": "int8"}
+    df_schema = {"time_value": "date", "geo_value": "text", "a": "int8", "b": "float8", "c": "int8"}
     pg_hook_delphi.write_polars_df_to_postgres(
         df,
         "test_schema.many_to_one_nan_dataset",
@@ -410,7 +410,7 @@ def county_zip_crosswalk(pg_hook_delphi):
         },
         strict=False,
     )
-    crosswalk_schema = {"county": "varchar(4)", "zip": "varchar(2)", "population": "int8"}
+    crosswalk_schema = {"county": "text", "zip": "text", "population": "int8"}
     pg_hook_delphi.write_polars_df_to_postgres(
         crosswalk,
         "test_schema.county_zip_crosswalk",
@@ -439,7 +439,7 @@ def many_to_many_nan_dataset(pg_hook_delphi):
         strict=False
     )
     # fmt: on
-    df_schema = {"time_value": "date", "geo_value": "varchar(4)", "a": "int8", "b": "float8", "c": "int8"}
+    df_schema = {"time_value": "date", "geo_value": "text", "a": "int8", "b": "float8", "c": "int8"}
     pg_hook_delphi.write_polars_df_to_postgres(
         df,
         "test_schema.many_to_many_nan_dataset",
