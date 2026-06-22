@@ -99,11 +99,11 @@ To sync the crosswalk inputs between the local dir and the buckets, use the
 uv run tools/etl_utils.py crosswalk-sync --no-dry-run
 # or target specific profiles (repeat the flag)
 uv run tools/etl_utils.py crosswalk-sync --profile local --no-dry-run
-uv run tools/etl_utils.py crosswalk-sync --profile forecast_dev --profile forecast_prod --no-dry-run
+uv run tools/etl_utils.py crosswalk-sync --profile dev --profile prod --no-dry-run
 
-# download: pull the full geomap/ prefix into tests/data/full/geomap (default source: forecast_dev)
+# download: pull the full geomap/ prefix into tests/data/full/geomap (default source: dev bucket)
 uv run tools/etl_utils.py crosswalk-sync --download --no-dry-run
-uv run tools/etl_utils.py crosswalk-sync --download --profile forecast_prod --no-dry-run
+uv run tools/etl_utils.py crosswalk-sync --download --profile dev --no-dry-run
 ```
 
 Upload pushes only the inputs (never the parquet outputs the DAG writes) and
@@ -197,7 +197,6 @@ Bucket files preserve the original capture timestamp.
 |---|---|
 | `format-prod-archive` | Convert prod-server backup files into `organized_data/` |
 | `format-archive` | Convert S3 bucket snapshots into `organized_data/` |
-| `dedup` | Deduplicate across sources; keeps the richest file at the earliest date |
 | `upload` | Back up remote and sync `organized_data/` to a target S3 bucket |
 | `geo-stability` | Report which jurisdiction keys are present across all versions |
 
@@ -205,11 +204,14 @@ For full option details: `uv run tools/nhsn_cli.py <command> --help`
 
 #### Dedup behaviour
 
-Files from the two sources can overlap in date coverage but differ in schema.
-`dedup` compares files on their common columns and, when they match, keeps the file
-with more columns (bucket beats prod when they tie) and backdates it to the earlier observation date.
-Cross-source conflicts are reported separately in the summary.
-All commands default to `--dry-run`; pass `--no-dry-run` to apply changes.
+Dedup is shared across pipelines and now lives in `tools/etl_utils.py` as `dedup-archive`. Files from the two sources can overlap in date coverage
+but differ in schema; `dedup-archive` compares files on their common columns and, when
+they match, keeps the file with more columns (richest) at the earliest observation date.
+It defaults to `--dry-run`; pass `--no-dry-run` to apply changes.
+
+```sh
+uv run tools/etl_utils.py dedup-archive tools/nhsn_raw_data/organized_data --no-dry-run
+```
 
 #### Upload behaviour
 
@@ -232,7 +234,7 @@ The recommended run order is:
 ```sh
 uv run tools/nhsn_cli.py format-prod-archive --no-dry-run
 uv run tools/nhsn_cli.py format-archive --no-dry-run
-uv run tools/nhsn_cli.py dedup --no-dry-run
+uv run tools/etl_utils.py dedup-archive tools/nhsn_raw_data/organized_data --no-dry-run
 # Dry-run first to preview what will be uploaded
 uv run tools/nhsn_cli.py upload development
 uv run tools/nhsn_cli.py upload development --no-dry-run
@@ -304,7 +306,6 @@ nssp_raw_data
 | `process-prod` | Convert prod-server backup files directly into `organized_data/` |
 | `process-covidcast-indicators` | Convert CovidCast indicators backup files directly into `organized_data/` |
 | `process-github` | Convert GitHub archive files directly into `organized_data/` |
-| `dedup` | Remove duplicate files, keeping the earliest/richest version |
 | `do-all` | Run fetch-github and all three process commands |
 | `upload` | Back up remote and sync `organized_data/` to a target S3 bucket |
 | `analyze-nssp` | Analyse column/schema changes and plot row counts over time |
@@ -314,11 +315,10 @@ For full option details: `uv run tools/nssp_cli.py <command> --help`
 
 #### Dedup behaviour
 
-Files from overlapping date ranges will often have identical content.
-`dedup` hashes each file's uncompressed content and, within a set of duplicates,
-keeps the one from the earliest date directory. Cross-source conflicts are counted
-in the summary.
-All commands default to `--dry-run`; pass `--no-dry-run` to apply changes.
+Dedup is shared across pipelines and now lives in `tools/etl_utils.py` as `dedup-archive`. Files from overlapping date ranges often have identical
+content; `dedup-archive` hashes each file's data (numeric columns normalised so
+string- vs numeric-typed copies match) and, within a set of duplicates, keeps the
+richest copy at the earliest date. It defaults to `--dry-run`; pass `--no-dry-run` to apply.
 
 #### Upload behaviour
 
@@ -341,8 +341,8 @@ uv run tools/nssp_cli.py process-prod --no-dry-run
 uv run tools/nssp_cli.py process-covidcast-indicators --no-dry-run
 uv run tools/nssp_cli.py fetch-github
 uv run tools/nssp_cli.py process-github --no-dry-run
-uv run tools/nssp_cli.py dedup
-uv run tools/nssp_cli.py dedup --no-dry-run
+uv run tools/etl_utils.py dedup-archive tools/nssp_raw_data/organized_data
+uv run tools/etl_utils.py dedup-archive tools/nssp_raw_data/organized_data --no-dry-run
 # Dry-run first to preview what will be uploaded
 uv run tools/nssp_cli.py upload development
 uv run tools/nssp_cli.py upload development --no-dry-run

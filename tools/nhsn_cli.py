@@ -25,7 +25,8 @@
 
 **Deduplicate and upload:**
 
-    uv run tools/nhsn_cli.py dedup --no-dry-run
+    # dedup now lives in etl_utils (shared across pipelines):
+    uv run tools/etl_utils.py dedup-archive tools/nhsn_raw_data/organized_data --no-dry-run
     uv run tools/nhsn_cli.py upload local --no-dry-run
     uv run tools/nhsn_cli.py upload development --no-dry-run
     uv run tools/nhsn_cli.py upload production --no-dry-run
@@ -35,18 +36,15 @@
 import csv
 import datetime
 import glob
-import hashlib
 import multiprocessing
 import os
 import re
 import shutil
 import subprocess
-from collections import Counter, defaultdict
-from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import duckdb
-import polars as pl
 import typer
 
 app = typer.Typer()
@@ -264,260 +262,6 @@ def _append_manifest(output_path: Path, source: str) -> None:
         if write_header:
             writer.writerow(["path", "source", "date", "type"])
         writer.writerow([rel, source, date, kind])
-
-
-def _get_columns(f: Path) -> frozenset[str]:
-    if f.suffix == ".parquet":
-        return frozenset(pl.read_parquet(f, n_rows=0).columns)
-    return frozenset(pl.read_csv(f, n_rows=0, null_values=["NA"]).columns)
-
-
-def _compute_common_hash(f: Path, cols: list[str]) -> str:
-    """Hash the sorted content of cols in f, for cross-source duplicate detection."""
-    if f.suffix == ".parquet":
-        df = pl.read_parquet(f, columns=cols)
-    else:
-        df = pl.read_csv(f, columns=cols, null_values=["NA"])
-    df = df.select(cols).sort(cols)
-    sha = hashlib.sha256()
-    for row in df.iter_rows():
-        sha.update("|".join("" if v is None else str(v) for v in row).encode())
-        sha.update(b"\n")
-    return sha.hexdigest()
-
-
-def _extract_date_from_path(file_path: Path) -> str:
-    """Extract YYYYMMDD date from the parent directory name."""
-    return file_path.parent.name
-
-
-@app.command()
-def dedup(
-    data_dir: Path = Path(OUTPUT_DIR),
-    dry_run: bool = typer.Option(True, help="If True, only print what would be deleted without actually deleting."),
-):
-    """Remove duplicate files, keeping the richest version dated to the earliest observation.
-
-    Files from different sources may have different column counts for the same
-    underlying data. This command compares files only on their common columns;
-    if those match, the file with the most columns is kept and moved to the
-    earliest date directory. Within-source duplicates (identical column sets)
-    are handled the same way — earliest date wins.
-    """
-    if not data_dir.exists():
-        print(f"Error: Directory not found: {data_dir}")
-        raise typer.Exit(1)
-
-    # get the manifest entries
-    source_map = _load_source_map()
-
-    files = sorted([*data_dir.glob("**/*.csv.gz"), *data_dir.glob("**/*.parquet")])
-    if not files:
-        print(f"No .csv.gz or .parquet files found in {data_dir}")
-        return
-    print(f"Found {len(files)} files to analyze...")
-
-    # not all files saved all columns, so we need to get a list of the columns saved
-    col_sets, distinct_col_sets = _find_column_sets(files)
-    # two files are considered the same if they're the same under any subset of their shared columns
-    components = _find_duplicate_components(files, col_sets, distinct_col_sets)
-    # if they're the same use the earliest pull date and the most complete file
-    files_to_delete, files_to_move, cross_source_kept, cross_source_conflicts = _resolve_components(
-        components, col_sets, source_map, data_dir
-    )
-
-    unique_files = sum(1 for ff in components.values() if len(ff) == 1)
-    duplicate_sets = sum(1 for ff in components.values() if len(ff) > 1)
-    print(f"\n{'=' * 60}")
-    print("Summary:")
-    print(f"  Total files: {len(files)}")
-    print(f"  Unique files: {unique_files}")
-    print(f"  Duplicate sets: {duplicate_sets}")
-    print(f"  Files to delete: {len(files_to_delete)}")
-    print(f"  Files to move: {len(files_to_move)}")
-    print(f"  Cross-source conflicts: {sum(cross_source_kept.values())}")
-    for source, count in sorted(cross_source_kept.items()):
-        print(f"    Kept {source}: {count}")
-    if cross_source_conflicts:
-        print("\nCross-source conflict details:")
-        for keep, new_path, deletes in cross_source_conflicts:
-            keep_rel = str(keep.relative_to(data_dir))
-            keep_src = source_map.get(keep_rel, "unknown")
-            keep_str = f"{keep_rel} [{keep_src}]"
-            if new_path is not None:
-                keep_str += f" -> {new_path.relative_to(data_dir)}"
-            print(f"  Keep:   {keep_str}")
-            for df in deletes:
-                df_rel = str(df.relative_to(data_dir))
-                print(f"  Delete: {df_rel} [{source_map.get(df_rel, 'unknown')}]")
-
-    if not files_to_delete and not files_to_move:
-        print("\nNo duplicates found.")
-        return
-
-    if dry_run:
-        print("\n[DRY RUN] No files were modified. Run with --no-dry-run to apply.")
-    else:
-        _apply_changes(files_to_delete, files_to_move, data_dir)
-
-
-# --- dedup helpers ---
-
-
-def _load_source_map() -> dict[str, str]:
-    if not MANIFEST_PATH.exists():
-        print("Warning: manifest.csv not found; source annotations will be unavailable.")
-        return {}
-    with MANIFEST_PATH.open(newline="") as fh:
-        return {row["path"]: row["source"] for row in csv.DictReader(fh)}
-
-
-def _find_column_sets(files: list[Path]) -> tuple[dict[Path, frozenset[str]], list[frozenset[str]]]:
-    print("Reading column sets...")
-    with ProcessPoolExecutor(max_workers=os.cpu_count(), mp_context=multiprocessing.get_context("spawn")) as pool:
-        col_sets = dict(zip(files, pool.map(_get_columns, files)))
-    distinct = list({frozenset(c) for c in col_sets.values()})
-    print(f"Found {len(distinct)} distinct column set(s): {sorted(len(c) for c in distinct)} columns each")
-    return col_sets, distinct
-
-
-def _hash_task(task: tuple[Path, tuple[str, ...]]) -> tuple[Path, tuple[str, ...], str]:
-    f, si_key = task
-    return f, si_key, _compute_common_hash(f, list(si_key))
-
-
-def _find_duplicate_components(
-    files: list[Path],
-    col_sets: dict[Path, frozenset[str]],
-    distinct_col_sets: list[frozenset[str]],
-) -> dict[Path, list[Path]]:
-    """Return connected components of files that are duplicates of each other.
-
-    For each distinct column set Si, every file whose columns are a superset of
-    Si is hashed on Si. Files that share a hash under any Si are unioned together,
-    so cross-schema duplicates (matched on the smaller schema) and same-schema
-    duplicates (matched on the full schema) both end up in the same component.
-    """
-    hash_tasks: list[tuple[Path, tuple[str, ...]]] = [
-        (f, tuple(sorted(si))) for si in distinct_col_sets for f in files if si <= col_sets[f]
-    ]
-    print(f"Computing {len(hash_tasks)} hashes in parallel...")
-
-    hashes_done = 0
-    results: list[tuple[Path, tuple[str, ...], str]] = []
-    with ProcessPoolExecutor(max_workers=os.cpu_count(), mp_context=multiprocessing.get_context("spawn")) as pool:
-        futures = [pool.submit(_hash_task, t) for t in hash_tasks]
-        for future in as_completed(futures):
-            results.append(future.result())
-            hashes_done += 1
-            if hashes_done % 100 == 0 or hashes_done == len(hash_tasks):
-                print(f"  [{hashes_done}/{len(hash_tasks)}] hashes done...")
-
-    parent: dict[Path, Path] = {f: f for f in files}
-
-    def _find(f: Path) -> Path:
-        while parent[f] != f:
-            parent[f] = parent[parent[f]]
-            f = parent[f]
-        return f
-
-    si_hash_groups: dict[tuple[tuple[str, ...], str], list[Path]] = defaultdict(list)
-    for f, si_key, h in results:
-        si_hash_groups[(si_key, h)].append(f)
-
-    for file_list in si_hash_groups.values():
-        if len(file_list) > 1:
-            for f in file_list[1:]:
-                ra, rb = _find(file_list[0]), _find(f)
-                if ra != rb:
-                    parent[rb] = ra
-
-    components: dict[Path, list[Path]] = defaultdict(list)
-    for f in files:
-        components[_find(f)].append(f)
-    return dict(components)
-
-
-CrossSourceConflict = tuple[Path, Path | None, list[Path]]  # (keep, new_path_if_move, deletes)
-
-
-def _resolve_components(
-    components: dict[Path, list[Path]],
-    col_sets: dict[Path, frozenset[str]],
-    source_map: dict[str, str],
-    data_dir: Path,
-) -> tuple[list[Path], list[tuple[Path, Path]], Counter[str], list[CrossSourceConflict]]:
-    """Determine which files to delete and move, and count cross-source conflicts."""
-
-    def _fmt(f: Path) -> str:
-        rel = str(f.relative_to(data_dir))
-        return f"{rel} [{source_map.get(rel, 'unknown')}]"
-
-    files_to_delete: list[Path] = []
-    files_to_move: list[tuple[Path, Path]] = []
-    cross_source_kept: Counter[str] = Counter()
-    cross_source_conflicts: list[CrossSourceConflict] = []
-
-    for component_files in components.values():
-        if len(component_files) <= 1:
-            continue
-
-        earliest_dir = min(component_files, key=lambda f: _extract_date_from_path(f)).parent
-        max_cols = max(len(col_sets[f]) for f in component_files)
-        keep_file = min(
-            (f for f in component_files if len(col_sets[f]) == max_cols),
-            key=lambda f: _extract_date_from_path(f),
-        )
-        delete_files = [f for f in component_files if f != keep_file]
-
-        is_cross_source = len({len(col_sets[f]) for f in component_files}) > 1
-
-        new_keep_path = earliest_dir / keep_file.name
-        needs_move = keep_file.parent != earliest_dir
-
-        if is_cross_source:
-            cross_source_kept[source_map.get(str(keep_file.relative_to(data_dir)), "unknown")] += 1
-            cross_source_conflicts.append((keep_file, new_keep_path if needs_move else None, delete_files))
-
-        label = "Cross-source conflict" if is_cross_source else "Duplicate set"
-        print(f"\n{label} ({len(component_files)} files):")
-        if needs_move:
-            print(f"  Keep:   {_fmt(keep_file)} -> {new_keep_path.relative_to(data_dir)}")
-            files_to_move.append((keep_file, new_keep_path))
-        else:
-            print(f"  Keep:   {_fmt(keep_file)}")
-        for df in delete_files:
-            print(f"  Delete: {_fmt(df)}")
-            files_to_delete.append(df)
-
-    return files_to_delete, files_to_move, cross_source_kept, cross_source_conflicts
-
-
-def _apply_changes(
-    files_to_delete: list[Path],
-    files_to_move: list[tuple[Path, Path]],
-    data_dir: Path,
-) -> None:
-    print(f"\nDeleting {len(files_to_delete)} duplicate files...")
-    for file_path in files_to_delete:
-        file_path.unlink()
-        print(f"  Deleted: {file_path.relative_to(data_dir)}")
-
-    if files_to_move:
-        print(f"\nMoving {len(files_to_move)} files to earlier date directories...")
-        for src, dst in files_to_move:
-            if dst.exists():
-                print(f"  Warning: destination {dst.relative_to(data_dir)} already exists, skipping")
-                continue
-            src.rename(dst)
-            print(f"  Moved: {src.relative_to(data_dir)} -> {dst.relative_to(data_dir)}")
-
-    for dir_path in sorted(data_dir.glob("**/"), reverse=True):
-        if dir_path.is_dir() and not any(dir_path.iterdir()):
-            dir_path.rmdir()
-            print(f"  Removed empty directory: {dir_path.relative_to(data_dir)}")
-
-    print("\nDeduplication complete!")
 
 
 @app.command()

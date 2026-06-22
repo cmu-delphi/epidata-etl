@@ -34,13 +34,17 @@ import contextlib
 import datetime
 import gzip
 import hashlib
+import multiprocessing
 import os
 import re
 import subprocess
 import sys
 import textwrap
 import time
+from collections import Counter, defaultdict
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from enum import Enum
+from functools import partial
 from pathlib import Path
 from typing import Optional
 
@@ -1534,7 +1538,60 @@ def _differs(local_path: Path, remote_obj: Optional[dict]) -> bool:
     return _local_md5(local_path) != etag
 
 
-def _sync_up(src: Path, patterns: list[str], profile: Profile, prefix: str, *, delete: bool, dry_run: bool) -> None:
+# Per-file upload-sync actions. add/update both transfer; splitting them lets the
+# --by-dir view flag *changed* files (surprising in a raw archive) apart from new ones.
+SYNC_ACTIONS = ("add", "update", "skip", "delete")
+
+
+def _plan_sync_up(
+    files: list[Path], base: Path, prefix: str, remote: dict[str, dict], *, delete: bool
+) -> list[tuple[str, str, Optional[Path]]]:
+    """Reconcile local FILES against REMOTE into a [(key, action, local_path)] plan.
+
+    action is one of add (new key), update (key exists, content differs), skip
+    (identical), delete (remote key with no local counterpart; only when delete).
+    """
+    plan: list[tuple[str, str, Optional[Path]]] = []
+    wanted: set[str] = set()
+    for f in sorted(files):
+        key = prefix + f.relative_to(base).as_posix()
+        wanted.add(key)
+        obj = remote.get(key)
+        if obj is None:
+            plan.append((key, "add", f))
+        elif _differs(f, obj):
+            plan.append((key, "update", f))
+        else:
+            plan.append((key, "skip", f))
+    if delete:
+        for key in sorted(set(remote) - wanted):
+            plan.append((key, "delete", None))
+    return plan
+
+
+def _render_sync_plan(plan: list[tuple[str, str, Optional[Path]]], *, by_dir: bool) -> None:
+    """Print the plan: streaming (transfers first, deletes last) or grouped by directory."""
+    if not by_dir:
+        for key, action, _ in plan:
+            verb = "upload" if action in ("add", "update") else action
+            print(f"  {verb:6} {key}")
+        return
+    groups: dict[str, list[tuple[str, str]]] = defaultdict(list)
+    for key, action, _ in plan:
+        directory, _, name = key.rpartition("/")
+        groups[directory].append((name, action))
+    for directory in sorted(groups):
+        rows = sorted(groups[directory])
+        counts = Counter(a for _, a in rows)
+        summary = " ".join(f"{a}={counts[a]}" for a in SYNC_ACTIONS if counts[a])
+        print(f"\n{directory}/  ({summary})")
+        for name, action in rows:
+            print(f"  {action:7} {name}")
+
+
+def _sync_up(
+    src: Path, patterns: list[str], profile: Profile, prefix: str, *, delete: bool, dry_run: bool, by_dir: bool = False
+) -> None:
     """Sync a local file/dir up to PROFILE's bucket under PREFIX."""
     if src.is_file():
         files, base = [src], src.parent
@@ -1548,21 +1605,19 @@ def _sync_up(src: Path, patterns: list[str], profile: Profile, prefix: str, *, d
     prefix = _norm_prefix(prefix)
     with _aws_session(profile) as (_s, client, bucket):
         remote = _remote_objects(client, bucket, prefix)
-        wanted: set[str] = set()
-        for f in files:
-            key = prefix + f.relative_to(base).as_posix()
-            wanted.add(key)
-            if _differs(f, remote.get(key)):
-                print(f"  upload {key}")
-                if not dry_run:
-                    client.upload_file(str(f), bucket, key)
-            else:
-                print(f"  skip   {key}")
-        if delete:
-            for key in sorted(set(remote) - wanted):
-                print(f"  delete {key}")
-                if not dry_run:
-                    client.delete_object(Bucket=bucket, Key=key)
+        plan = _plan_sync_up(files, base, prefix, remote, delete=delete)
+        _render_sync_plan(plan, by_dir=by_dir)
+        counts = Counter(a for _, a, _ in plan)
+        print("\n  " + "  ".join(f"{a}={counts[a]}" for a in SYNC_ACTIONS))
+        if dry_run:
+            return
+        for key, action, local in plan:
+            if action in ("add", "update"):
+                print(f"  -> upload {key}")
+                client.upload_file(str(local), bucket, key)
+            elif action == "delete":
+                print(f"  -> delete {key}")
+                client.delete_object(Bucket=bucket, Key=key)
 
 
 def _sync_down(profile: Profile, prefix: str, dest: Path, *, delete: bool, dry_run: bool) -> None:
@@ -1573,7 +1628,7 @@ def _sync_down(profile: Profile, prefix: str, dest: Path, *, delete: bool, dry_r
         wanted: set[Path] = set()
         for key, obj in sorted(remote.items()):
             rel = key[len(prefix) :]
-            if not rel:  # the prefix placeholder object itself
+            if not rel or key.endswith("/"):  # the prefix placeholder, or a zero-byte dir marker
                 continue
             target = dest / rel
             wanted.add(target)
@@ -1604,7 +1659,7 @@ def _sync_across(src: Profile, src_prefix: str, dst: Profile, dst_prefix: str, *
             wanted: set[str] = set()
             for key, obj in sorted(src_objs.items()):
                 rel = key[len(src_prefix) :]
-                if not rel:
+                if not rel or key.endswith("/"):  # the prefix placeholder, or a zero-byte dir marker
                     continue
                 dst_key = dst_prefix + rel
                 wanted.add(dst_key)
@@ -1629,9 +1684,16 @@ def s3_sync(
     source: str = typer.Argument(..., help="Local path or '<profile>:<prefix>' (e.g. forecast_prod:geomap/)."),
     dest: str = typer.Argument(..., help="Local path or '<profile>:<prefix>'."),
     pattern: list[str] = typer.Option(
-        ["*"], "--pattern", help="Glob(s) applied when SOURCE is a local dir; repeat the flag. Supports **."
+        ["**/*"],
+        "--pattern",
+        help="Glob(s) applied when SOURCE is a local dir; repeat the flag. Recursive by default ('**/*').",
     ),
     delete: bool = typer.Option(False, help="Delete destination entries with no source counterpart (rsync --delete)."),
+    by_dir: bool = typer.Option(
+        False,
+        "--by-dir",
+        help="Group the plan by directory, tagging each file add/update/skip/delete (local->bucket uploads only).",
+    ),
     dry_run: bool = typer.Option(True, help="Plan only. Pass --no-dry-run to apply."),
 ):
     """Sync files between a local directory and/or profile buckets.
@@ -1639,7 +1701,9 @@ def s3_sync(
     Each of SOURCE and DEST is either a local path or '<profile>:<prefix>'.
     Supersedes the old mirror_key (bucket->bucket) by also handling local<->bucket.
     Transfers only changed objects (size + md5/ETag); --delete prunes extras.
-    Defaults to a dry run; pass --no-dry-run to apply.
+    --by-dir regroups an upload plan per directory so you can see, per snapshot
+    date, exactly what is added/updated/skipped/deleted. Defaults to a dry run;
+    pass --no-dry-run to apply.
     """
     src_profile, src_loc = _parse_s3_location(source)
     dst_profile, dst_loc = _parse_s3_location(dest)
@@ -1648,8 +1712,10 @@ def s3_sync(
     if src_profile is None and dst_profile is None:
         typer.echo("At least one of SOURCE/DEST must be a '<profile>:<prefix>' S3 location.", err=True)
         raise typer.Exit(1)
+    if by_dir and src_profile is not None:
+        typer.echo("--by-dir applies to local->bucket uploads only; ignoring for this direction.", err=True)
     if src_profile is None:
-        _sync_up(Path(src_loc), pattern, dst_profile, dst_loc, delete=delete, dry_run=dry_run)
+        _sync_up(Path(src_loc), pattern, dst_profile, dst_loc, delete=delete, dry_run=dry_run, by_dir=by_dir)
     elif dst_profile is None:
         _sync_down(src_profile, src_loc, Path(dst_loc), delete=delete, dry_run=dry_run)
     else:
@@ -2051,6 +2117,409 @@ def check_time_windows(
             f"  rebuild={entry.get('rebuild_constraints', False)}"
             f"  make_metadata={entry.get('backfill_make_metadata_tables', False)}"
         )
+
+
+# ---------------------------------------------------------------------------
+# Raw-archive dedup — the canonical version of the logic that was copy-pasted
+# into nssp_cli.py and nhsn_cli.py. Two files are duplicates if their data is
+# identical over a shared column subset; numeric-looking columns are coerced to
+# a canonical float first so that string- vs numeric-typed copies of the same
+# snapshot (e.g. socrata parquet vs prod csv) compare equal. The richest (most
+# columns) file, dated to the earliest observation, is kept.
+#
+# The merged nssp/nhsn behaviour is controlled by flags: superset matching
+# (nhsn) generalises nssp's identical-schema-only matching; numeric
+# normalisation (nssp) was absent from nhsn but is safe (guarded by a
+# null-count check); move-to-earliest (nhsn) is opt-in.
+# ---------------------------------------------------------------------------
+DEDUP_GLOBS = ("**/*.csv", "**/*.csv.gz", "**/*.parquet")
+# ID-like columns kept as text: coercing them to float would silently drop
+# leading zeros (fips '06075') and could collapse distinct ids into one.
+DEDUP_STRING_COLUMNS = frozenset({"fips", "county", "hsa", "hsa_nci_id"})
+# Per-source columns dropped before comparing: build/run metadata that varies
+# between otherwise-identical snapshots (nssp 'buildnumber') and would block dedup.
+# '*' applies to every source. Overridable via --ignore-col 'source:column'.
+DEDUP_IGNORE_COLUMNS: dict[str, frozenset[str]] = {"nssp": frozenset({"buildnumber"})}
+
+
+def _dedup_get_columns(f: Path, ignore: frozenset[str] = frozenset()) -> frozenset[str]:
+    import polars as pl
+
+    if f.suffix == ".parquet":
+        cols = pl.read_parquet(f, n_rows=0).columns
+    else:
+        cols = pl.read_csv(f, n_rows=0, null_values=["NA"], infer_schema_length=0).columns
+    return frozenset(cols) - ignore
+
+
+def _dedup_compute_hash(f: Path, cols: list[str], normalize_numeric: bool, string_columns: frozenset[str]) -> str:
+    import polars as pl
+
+    if f.suffix == ".parquet":
+        df = pl.read_parquet(f, columns=cols)
+    else:
+        # Read everything as text (infer_schema_length=0): per-column type
+        # inference is both unreliable across snapshots (an int-looking column
+        # gaining a "2.0" later in the file errors out) and unnecessary, since
+        # normalize_numeric re-derives a canonical float below.
+        df = pl.read_csv(f, columns=cols, null_values=["NA"], infer_schema_length=0)
+    if normalize_numeric:
+        casts = {}
+        for col in df.columns:
+            if col in string_columns:
+                continue
+            # Never float-normalize a temporal column: a parquet Date/Datetime
+            # casts cleanly to an epoch number (e.g. 19581.0), diverging from the
+            # same date read as an ISO string from a csv sibling, which str()s to
+            # "2023-08-12" either way if left untouched. Skipping keeps the two
+            # representations equal so csv/parquet sister files dedup.
+            if df[col].dtype.is_temporal():
+                continue
+            # Only adopt the float cast if it loses nothing (no value that was
+            # non-null becomes null) — this skips genuine text columns.
+            try:
+                cast_col = df[col].cast(pl.Float64, strict=False)
+            except Exception:
+                continue
+            if cast_col.null_count() == df[col].null_count():
+                casts[col] = cast_col
+        if casts:
+            df = df.with_columns(**casts)
+    df = df.select(cols).sort(cols)
+    sha = hashlib.sha256()
+    for row in df.iter_rows():
+        sha.update("|".join("" if v is None else str(v) for v in row).encode())
+        sha.update(b"\n")
+    return sha.hexdigest()
+
+
+def _dedup_hash_task(task: tuple[Path, tuple[str, ...], bool, frozenset[str]]) -> tuple[Path, tuple[str, ...], str]:
+    f, si_key, normalize_numeric, string_columns = task
+    return f, si_key, _dedup_compute_hash(f, list(si_key), normalize_numeric, string_columns)
+
+
+def _dedup_find_components(
+    files: list[Path],
+    col_sets: dict[Path, frozenset[str]],
+    *,
+    superset: bool,
+    normalize_numeric: bool,
+    string_columns: frozenset[str],
+) -> dict[Path, list[Path]]:
+    """Group files into connected components of mutual duplicates (union-find).
+
+    With superset matching, every file whose columns are a superset of some
+    distinct column set Si is hashed on Si; files sharing a hash under any Si are
+    unioned, so cross-schema dups (matched on the smaller schema) join the same
+    component. Without it, files are matched only on their own full column set.
+    """
+    if superset:
+        distinct = list({col_sets[f] for f in files})
+        tasks = [
+            (f, tuple(sorted(si)), normalize_numeric, string_columns)
+            for si in distinct
+            for f in files
+            if si <= col_sets[f]
+        ]
+    else:
+        tasks = [(f, tuple(sorted(col_sets[f])), normalize_numeric, string_columns) for f in files]
+
+    print(f"Computing {len(tasks)} hashes in parallel...")
+    results: list[tuple[Path, tuple[str, ...], str]] = []
+    done = 0
+    with ProcessPoolExecutor(max_workers=os.cpu_count(), mp_context=multiprocessing.get_context("spawn")) as pool:
+        for fut in as_completed([pool.submit(_dedup_hash_task, t) for t in tasks]):
+            results.append(fut.result())
+            done += 1
+            if done % 100 == 0 or done == len(tasks):
+                print(f"  [{done}/{len(tasks)}] hashes done...")
+
+    parent: dict[Path, Path] = {f: f for f in files}
+
+    def _find(x: Path) -> Path:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    groups: dict[tuple[tuple[str, ...], str], list[Path]] = defaultdict(list)
+    for f, si_key, h in results:
+        groups[(si_key, h)].append(f)
+    for file_list in groups.values():
+        for f in file_list[1:]:
+            ra, rb = _find(file_list[0]), _find(f)
+            if ra != rb:
+                parent[rb] = ra
+
+    components: dict[Path, list[Path]] = defaultdict(list)
+    for f in files:
+        components[_find(f)].append(f)
+    return dict(components)
+
+
+def _dedup_plan(
+    components: dict[Path, list[Path]],
+    col_sets: dict[Path, frozenset[str]],
+    data_dir: Path,
+    *,
+    move_to_earliest: bool,
+) -> tuple[list[Path], list[tuple[Path, Path]], Counter]:
+    """Pick keep/delete/move for each duplicate component (richest, earliest date)."""
+
+    def _source(f: Path) -> str:
+        return f.relative_to(data_dir).parts[0]
+
+    def _fmt(f: Path) -> str:
+        return f"{f.relative_to(data_dir)} [{_source(f)}]"
+
+    def _date(f: Path) -> str:
+        return f.parent.name
+
+    to_delete: list[Path] = []
+    to_move: list[tuple[Path, Path]] = []
+    cross_source_kept: Counter = Counter()
+
+    for comp in components.values():
+        if len(comp) <= 1:
+            continue
+        max_cols = max(len(col_sets[f]) for f in comp)
+        keep = min((f for f in comp if len(col_sets[f]) == max_cols), key=_date)
+        deletes = [f for f in comp if f != keep]
+        is_cross = len({_source(f) for f in comp}) > 1
+        if is_cross:
+            cross_source_kept[_source(keep)] += 1
+
+        earliest_dir = min(comp, key=_date).parent
+        needs_move = move_to_earliest and keep.parent != earliest_dir
+
+        print(f"\n{'Cross-source dup' if is_cross else 'Duplicate set'} ({len(comp)} files):")
+        if needs_move:
+            new_keep = earliest_dir / keep.name
+            print(f"  Keep:   {_fmt(keep)} -> {new_keep.relative_to(data_dir)}")
+            to_move.append((keep, new_keep))
+        else:
+            print(f"  Keep:   {_fmt(keep)}")
+        for d in deletes:
+            print(f"  Delete: {_fmt(d)}")
+            to_delete.append(d)
+
+    return to_delete, to_move, cross_source_kept
+
+
+def _dedup_apply(to_delete: list[Path], to_move: list[tuple[Path, Path]], data_dir: Path) -> None:
+    print(f"\nDeleting {len(to_delete)} duplicate files...")
+    for p in to_delete:
+        p.unlink()
+        print(f"  Deleted: {p.relative_to(data_dir)}")
+    if to_move:
+        print(f"\nMoving {len(to_move)} files to earlier date directories...")
+        for src, dst in to_move:
+            if dst.exists():
+                print(f"  Warning: destination {dst.relative_to(data_dir)} exists, skipping")
+                continue
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            src.rename(dst)
+            print(f"  Moved: {src.relative_to(data_dir)} -> {dst.relative_to(data_dir)}")
+    for d in sorted(data_dir.glob("**/"), reverse=True):
+        if d.is_dir() and not any(d.iterdir()):
+            d.rmdir()
+            print(f"  Removed empty directory: {d.relative_to(data_dir)}")
+
+
+@app.command()
+def dedup_archive(
+    data_dir: Path = typer.Argument(..., help="Root of the archive (e.g. _local/bucket_merge)."),
+    per_source: bool = typer.Option(
+        True, help="Dedup each top-level subdir independently so unrelated schemas never interact."
+    ),
+    superset: bool = typer.Option(True, help="Match on shared column subsets (union-find), not just identical schemas."),
+    normalize_numeric: bool = typer.Option(True, help="Coerce numeric-looking columns to float before hashing."),
+    string_col: list[str] = typer.Option(
+        sorted(DEDUP_STRING_COLUMNS), "--string-col", help="Column(s) kept as text (never numeric-normalized)."
+    ),
+    ignore_col: list[str] = typer.Option(
+        sorted(f"{src}:{col}" for src, cols in DEDUP_IGNORE_COLUMNS.items() for col in cols),
+        "--ignore-col",
+        help="Columns dropped before comparing, as 'source:column' (or bare 'column' for all sources); repeatable.",
+    ),
+    move_to_earliest: bool = typer.Option(False, help="Move each kept file into the earliest-dated dir of its set."),
+    dry_run: bool = typer.Option(True, help="Plan only. Pass --no-dry-run to apply."),
+):
+    """Remove duplicate raw-archive files, keeping the richest copy at the earliest date.
+
+    The unified replacement for the per-DAG `dedup` commands in nssp_cli.py /
+    nhsn_cli.py. Globs *.csv, *.csv.gz and *.parquet recursively. With
+    --per-source (default) each top-level directory under DATA_DIR (e.g. nssp,
+    nhsn, nwss) is deduped on its own; pass --no-per-source for one global pass.
+    Defaults to a dry run; pass --no-dry-run to apply.
+    """
+    if not data_dir.exists():
+        typer.echo(f"Directory not found: {data_dir}", err=True)
+        raise typer.Exit(1)
+    string_columns = frozenset(string_col)
+
+    # Build {source -> ignored columns}; bare 'column' (no source) lands under '*'.
+    ignore_map: dict[str, set[str]] = defaultdict(set)
+    for entry in ignore_col:
+        src, sep, col = entry.partition(":")
+        ignore_map[src if sep else "*"].add(col if sep else src)
+
+    if per_source:
+        groups = {
+            sub.name: sorted(f for g in DEDUP_GLOBS for f in sub.glob(g))
+            for sub in sorted(p for p in data_dir.iterdir() if p.is_dir())
+        }
+        groups = {k: v for k, v in groups.items() if v}
+    else:
+        groups = {"<all>": sorted(f for g in DEDUP_GLOBS for f in data_dir.glob(g))}
+
+    total_files = sum(len(v) for v in groups.values())
+    if not total_files:
+        print(f"No .csv/.csv.gz/.parquet files found under {data_dir}")
+        return
+    print(f"Found {total_files} files across {len(groups)} group(s).")
+
+    all_delete: list[Path] = []
+    all_move: list[tuple[Path, Path]] = []
+    cross_total: Counter = Counter()
+    for name, files in groups.items():
+        ignored = frozenset(ignore_map.get(name, set()) | ignore_map.get("*", set()))
+        print(f"\n{'#' * 60}\n# {name}: {len(files)} files\n{'#' * 60}")
+        if ignored:
+            print(f"Ignoring columns: {sorted(ignored)}")
+        print("Reading column sets...")
+        with ProcessPoolExecutor(max_workers=os.cpu_count(), mp_context=multiprocessing.get_context("spawn")) as pool:
+            col_sets = dict(zip(files, pool.map(partial(_dedup_get_columns, ignore=ignored), files)))
+        distinct = sorted({len(c) for c in col_sets.values()})
+        print(f"Distinct column counts: {distinct}")
+        components = _dedup_find_components(
+            files, col_sets, superset=superset, normalize_numeric=normalize_numeric, string_columns=string_columns
+        )
+        to_delete, to_move, cross = _dedup_plan(components, col_sets, data_dir, move_to_earliest=move_to_earliest)
+        dup_sets = sum(1 for c in components.values() if len(c) > 1)
+        print(f"  {name}: {dup_sets} duplicate set(s), {len(to_delete)} to delete, {len(to_move)} to move")
+        all_delete += to_delete
+        all_move += to_move
+        cross_total += cross
+
+    print(f"\n{'=' * 60}\nSummary:")
+    print(f"  Total files:     {total_files}")
+    print(f"  Files to delete: {len(all_delete)}")
+    print(f"  Files to move:   {len(all_move)}")
+    print(f"  Cross-source dup sets: {sum(cross_total.values())}")
+    for source, count in sorted(cross_total.items()):
+        print(f"    Kept {source}: {count}")
+
+    if not all_delete and not all_move:
+        print("\nNo duplicates found.")
+        return
+    if dry_run:
+        print("\n[DRY RUN] No files were modified. Run with --no-dry-run to apply.")
+    else:
+        _dedup_apply(all_delete, all_move, data_dir)
+
+
+# ---------------------------------------------------------------------------
+# Merge archives — the step after dedup-archive. The merge tree is laid out
+# as <source>/<bucket>/<date>/file so per-source dedup can span both buckets;
+# this drops the <bucket> level to produce the merged <source>/<date>/file
+# layout ready to upload to the single target bucket.
+# ---------------------------------------------------------------------------
+def _merge_target(data_dir: Path, f: Path) -> Path:
+    """Strip the second path component (the bucket) from F's location under DATA_DIR."""
+    parts = f.relative_to(data_dir).parts
+    return data_dir.joinpath(parts[0], *parts[2:])
+
+
+def _merge_plan(
+    data_dir: Path,
+) -> tuple[list[tuple[Path, Path]], list[Path], list[tuple[Path, list[Path]]]]:
+    """Plan the bucket-level collapse.
+
+    Returns (moves, redundant, conflicts):
+      - moves:     (src, dst) renames into the flattened layout.
+      - redundant: extra files that collapse onto a target with byte-identical
+                   content — safe to delete (dedup should already have caught
+                   these, but two buckets can still hold identical copies).
+      - conflicts: (target, srcs) where >1 file collapses onto one target with
+                   differing content — left untouched for manual resolution.
+    """
+    files = sorted(f for f in data_dir.rglob("*") if f.is_file())
+    by_target: dict[Path, list[Path]] = defaultdict(list)
+    for f in files:
+        if len(f.relative_to(data_dir).parts) < 3:
+            raise ValueError(f"Path too shallow for <source>/<bucket>/<date>/...: {f.relative_to(data_dir)}")
+        by_target[_merge_target(data_dir, f)].append(f)
+
+    moves: list[tuple[Path, Path]] = []
+    redundant: list[Path] = []
+    conflicts: list[tuple[Path, list[Path]]] = []
+    for target, srcs in sorted(by_target.items()):
+        if len(srcs) == 1:
+            moves.append((srcs[0], target))
+            continue
+        if len({_local_md5(s) for s in srcs}) == 1:
+            moves.append((srcs[0], target))
+            redundant += srcs[1:]
+        else:
+            conflicts.append((target, srcs))
+    return moves, redundant, conflicts
+
+
+@app.command()
+def merge_archives(
+    data_dir: Path = typer.Argument(..., help="Root of the deduped merge tree (e.g. _local/bucket_merge)."),
+    dry_run: bool = typer.Option(True, help="Plan only. Pass --no-dry-run to apply."),
+):
+    """Collapse the per-bucket level: <source>/<bucket>/<date>/file -> <source>/<date>/file.
+
+    Run after dedup-archive --no-dry-run. Each file's second path component (the
+    bucket it came from) is dropped. When two survivors collapse onto the same
+    target: byte-identical copies keep one and delete the rest; differing content
+    is a real conflict, reported and left untouched for manual resolution.
+    Defaults to a dry run; pass --no-dry-run to apply.
+    """
+    if not data_dir.exists():
+        typer.echo(f"Directory not found: {data_dir}", err=True)
+        raise typer.Exit(1)
+
+    moves, redundant, conflicts = _merge_plan(data_dir)
+    if not moves and not redundant:
+        print(f"Nothing to flatten under {data_dir}.")
+        return
+
+    for src, dst in moves:
+        print(f"  move   {src.relative_to(data_dir)} -> {dst.relative_to(data_dir)}")
+    for r in redundant:
+        print(f"  delete {r.relative_to(data_dir)} (identical copy)")
+    for target, srcs in conflicts:
+        print(f"\n  CONFLICT {target.relative_to(data_dir)} — {len(srcs)} differing sources, left in place:")
+        for s in srcs:
+            print(f"    {s.relative_to(data_dir)}")
+
+    print(f"\n{'=' * 60}\nSummary:")
+    print(f"  Moves:     {len(moves)}")
+    print(f"  Redundant: {len(redundant)}")
+    print(f"  Conflicts: {len(conflicts)}")
+
+    if dry_run:
+        print("\n[DRY RUN] No files were modified. Run with --no-dry-run to apply.")
+        return
+
+    for src, dst in moves:
+        if dst.exists():
+            print(f"  Warning: destination {dst.relative_to(data_dir)} exists, skipping {src.relative_to(data_dir)}")
+            continue
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        src.rename(dst)
+    for r in redundant:
+        r.unlink()
+    for d in sorted(data_dir.glob("**/"), reverse=True):
+        if d.is_dir() and d != data_dir and not any(d.iterdir()):
+            d.rmdir()
+    print(f"\nDone. Moved {len(moves)}, deleted {len(redundant)} redundant.")
+    if conflicts:
+        print(f"{len(conflicts)} conflict(s) left in place — resolve manually.")
 
 
 if __name__ == "__main__":
