@@ -41,9 +41,10 @@ PIPELINE_IDS = [
     tags=[GLOBAL_CONST.TAG_UTILS],
     params={
         "pipeline_id": Param(
-            PIPELINE_IDS[0],
-            type="string",
-            enum=PIPELINE_IDS,
+            None,
+            type=["string", "null"],
+            enum=[None, *PIPELINE_IDS],
+            minLength=1,
             description="Which pipeline schema to clear temp tables from.",
         ),
         "date_filter": Param(
@@ -105,7 +106,13 @@ drop_temp_tables()
             type=["string", "null"],
             enum=[None, *PIPELINE_IDS],
             description="Which pipeline's versioned schema + pipeline_runs entries to drop.",
-        )
+        ),
+        "i_understand_this_is_destructive": Param(
+            False,
+            type="boolean",
+            title="I have double checked that this is what I want to do, I understand that this is a very destructive action",
+            description="Red button cover: must be checked to proceed. Running this DROPs the entire versioned schema for the selected pipeline — all versioned data is irrecoverably destroyed.",
+        ),
     },
 )
 def drop_versioning_tables():
@@ -114,6 +121,10 @@ def drop_versioning_tables():
         pipeline_id = context["params"]["pipeline_id"]
         if not pipeline_id:
             raise ValueError("pipeline_id is required — select a pipeline before running.")
+        if not context["params"]["i_understand_this_is_destructive"]:
+            raise ValueError(
+                "Refusing to run: check 'I have double checked ...' to confirm this destructive action."
+            )
         pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
         schema = f"{pipeline_id}_versioned"
         print(f"Recreating schema {schema}")
@@ -217,9 +228,9 @@ cleanup_pipeline_runs()
     tags=[GLOBAL_CONST.TAG_UTILS],
     params={
         "dag_schema": Param(
-            PIPELINE_IDS[0],
-            type="string",
-            enum=PIPELINE_IDS,
+            None,
+            type=["string", "null"],
+            enum=[None, *PIPELINE_IDS],
             description="The pipeline schema prefix (e.g. 'nhsn' → nhsn_versioned).",
         ),
         "version_table_name": Param(
@@ -264,9 +275,9 @@ refresh_metadata_tables()
     tags=[GLOBAL_CONST.TAG_UTILS],
     params={
         "pipeline_id": Param(
-            PIPELINE_IDS[0],
-            type="string",
-            enum=PIPELINE_IDS,
+            None,
+            type=["string", "null"],
+            enum=[None, *PIPELINE_IDS],
             description="Which pipeline's versioned schema to grant permissions on.",
         ),
         "role": Param(
@@ -303,8 +314,9 @@ _grant_schema_permissions()
             description="If True, DROP the run_queue table entirely. If False (default), DELETE rows.",
         ),
         "dag_id": Param(
-            "",
-            enum=["", *PIPELINE_IDS],
+            None,
+            type=["string", "null"],
+            enum=[None, *PIPELINE_IDS],
             description="If set, only delete rows matching this dag_id. Ignored when drop=True.",
         ),
         "queue_key": Param(
@@ -377,9 +389,9 @@ clear_run_queue()
     tags=[GLOBAL_CONST.TAG_UTILS],
     params={
         "dag_schema": Param(
-            PIPELINE_IDS[0],
-            type="string",
-            enum=PIPELINE_IDS,
+            None,
+            type=["string", "null"],
+            enum=[None, *PIPELINE_IDS],
             description="The pipeline schema prefix (e.g. 'nhsn' → nhsn_versioned).",
         ),
         "version_table_name": Param(
