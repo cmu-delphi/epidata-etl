@@ -180,7 +180,7 @@ def pophive_geomapping_tasks(
                 signal, geo_type, geo_value, age_group, fill_method, time_value, value
             )
             SELECT '{signal}' as signal, '{geo_type}' as geo_type, geo_value, age_group,
-                   '{fill_method}' as fill_method, time_value, val
+                   '{fill_method}' as fill_method, time_value, value
             FROM {CONST.PIPELINE_ID}.{from_table}
             -- This filters out critical NULLs in early versions of the data.
             WHERE age_group IS NOT NULL AND time_value IS NOT NULL;
@@ -192,7 +192,7 @@ def pophive_geomapping_tasks(
         pg_hook.run(f"""
             DROP TABLE IF EXISTS {CONST.PIPELINE_ID}.{staging_table_name};
             CREATE TABLE {CONST.PIPELINE_ID}.{staging_table_name} AS
-            SELECT time_value, 'us' as geo_value, age_group, {signal} as val
+            SELECT time_value, 'us' as geo_value, age_group, {signal} as value
             FROM {CONST.PIPELINE_ID}.{table_name_normalized} data_table
             WHERE data_table.{signal} IS NOT NULL AND data_table.geography = '00';
         """)
