@@ -114,7 +114,7 @@ def extract_present(
         sql=f"""
             DROP TABLE IF EXISTS {CONST.PIPELINE_ID}.{table_name};
             CREATE TABLE {CONST.PIPELINE_ID}.{table_name} AS
-            SELECT time_value, {geo_value_col} as geo_value, MIN({signal}) as val
+            SELECT time_value, {geo_value_col} as geo_value, MIN({signal}) as value
             FROM {CONST.PIPELINE_ID}.{load_table_prefix}_normalized_{file_ts} data_table
             WHERE {filter_conditions}
             GROUP BY time_value, geo_value
@@ -134,7 +134,7 @@ def merge_nhsn_into_long_table(from_table_name, signal, geo_res, load_table_pref
             INSERT INTO {CONST.PIPELINE_ID}.{load_table_prefix}_{CONST.LONG_TABLE_NAME}_{file_ts} (
                 signal, geo_type, geo_value, fill_method, time_value, value
             )
-            SELECT '{signal}' as signal, '{geo_res}' as geo_type, geo_value, '{insert_fill_type}' as fill_method, time_value, val
+            SELECT '{signal}' as signal, '{geo_res}' as geo_type, geo_value, '{insert_fill_type}' as fill_method, time_value, value
             FROM {CONST.PIPELINE_ID}.{from_table_name};
             TRUNCATE TABLE {CONST.PIPELINE_ID}.{from_table_name};
         """,
