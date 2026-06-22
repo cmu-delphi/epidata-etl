@@ -59,9 +59,8 @@ mkdir -p tests/data/full/ && tar xzf epidata-mini-s3.tar.gz -C tests/data/full/
 
 ## Deploy Development
 
-Primarily intended to be run in a github workflow, specifically `.github/workflows/deploy-development.yml`.
-It triggers a backfill for each pipeline whose code has changed since the last commit and checks to make sure that the entire pipeline (so both the asset generators and consumers if they use assets) finish successfully.
-To run locally, use `just local-development-cicd`, though for more options see `uv run tools/deploy_development.py --help`.
+A local pipeline integration testing tool. It triggers a backfill for each pipeline whose code has changed since the last commit and checks to make sure that the entire pipeline (so both the asset generators and consumers if they use assets) finish successfully.
+Run it with `uv run tools/deploy_development.py local-run --verbose --all`, or see `uv run tools/deploy_development.py --help` for more options.
 
 Requirements:
 To run locally, you need
