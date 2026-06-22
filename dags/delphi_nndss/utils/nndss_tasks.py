@@ -45,7 +45,7 @@ def _extract_present_geo(
         sql=f"""
             DROP TABLE IF EXISTS {CONST.PIPELINE_ID}.{table_name};
             CREATE TABLE {CONST.PIPELINE_ID}.{table_name} AS
-            SELECT time_value, {geo_value_col} as geo_value, cases as val
+            SELECT time_value, {geo_value_col} as geo_value, cases as value
             FROM {CONST.PIPELINE_ID}.{normalized_table_name} data_table
             WHERE {filter_conditions}
                 AND signal = '{disease_signal[0]}'
@@ -79,7 +79,7 @@ def _merge_geo_into_long_table(
             INSERT INTO {CONST.PIPELINE_ID}.{long_table_name} (
                 signal, geo_type, geo_value, fill_method, time_value, value
             )
-            SELECT '{api_signal}' as signal, '{geo_res}' as geo_type, geo_value, '{insert_fill_type}' as fill_method, time_value, val
+            SELECT '{api_signal}' as signal, '{geo_res}' as geo_type, geo_value, '{insert_fill_type}' as fill_method, time_value, value
             FROM {CONST.PIPELINE_ID}.{from_table_name};
             TRUNCATE TABLE {CONST.PIPELINE_ID}.{from_table_name};
         """,
