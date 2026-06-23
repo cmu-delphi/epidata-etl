@@ -1,6 +1,6 @@
 ---
 title: Geomap Sanity Check
-marimo-version: 0.23.10
+marimo-version: 0.23.9
 width: medium
 header: |-
   # /// script
@@ -12,6 +12,7 @@ header: |-
   # ]
   # ///
 ---
+
 # Geomapping sanity checks
 
 Running record of correctness/formatting checks against the live geomap
@@ -40,6 +41,7 @@ This section confirms two things against a rebuilt crosswalk:
    sentinel leaking through unconverted.
 
 ```python {.marimo}
+import marimo as mo
 import polars as pl
 import psycopg2
 
@@ -116,7 +118,3 @@ SELECT
 ```
 
 **Expectation:** zero rows above -- any row would mean a synthetic msa code is shared across states.
-
-```python {.marimo}
-import marimo as mo
-```
