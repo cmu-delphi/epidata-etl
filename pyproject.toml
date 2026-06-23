@@ -64,6 +64,13 @@ exclude_lines = [
 [tool.coverage.run]
 source = ["dags"]
 
+[tool.marimo.runtime]
+# marimo defaults to auto-loading ".env" since this repo has a pyproject.toml,
+# but ".env" here is a directory (see .env/.dev.env), not a file, which makes
+# marimo's dotenv loader crash with IsADirectoryError. Disabled until/unless
+# notebooks need real secrets loaded this way.
+dotenv = []
+
 omit = [
     "__init__.py",
     "constants.py",

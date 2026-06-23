@@ -253,6 +253,24 @@ format:
     uv run ruff check --fix dags tests
     uv run ruff format dags tests
 
+#
+# Notebooks
+#
+# Marimo notebooks live in notebooks/. Each one is a standalone .py or .md file
+# with inline PEP 723 deps -- no project dependency needed.  Render a marimo
+# notebook to a static HTML file, alongside the source by default. Usage:
+# just render-notebook notebooks/foo.py [out.html]
+render-notebook notebook output="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    notebook="{{notebook}}"
+    out="{{output}}"
+    if [ -z "$out" ]; then
+        out="${notebook%.*}.html"
+    fi
+    uvx marimo export html --sandbox "$notebook" -o "$out" -f
+    echo "Rendered to $out"
+
 # Show outdated packages, filtered to just the ones pinned in requirements.txt.
 # The trailing whitespace match (not \b) anchors to the end of the package
 # column, so e.g. `polars` won't drag in `polars-runtime-32`.
