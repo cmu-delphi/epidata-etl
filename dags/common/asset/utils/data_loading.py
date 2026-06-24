@@ -57,7 +57,7 @@ def load_from_bigquery_to_s3(aws_conn_id: str, gcp_conn_id: str, bigquery_sql: s
     row_iterator = client.query(bigquery_sql).result()
 
     if row_iterator.total_rows == 0:
-        raise AirflowFailException("Skipping task because query returned no rows")
+        raise AirflowFailException("BigQuery returned zero rows. Assuming this is unexpected, failing loudly.")
 
     load_dict_iterator_to_s3_csv_gz(
         aws_conn_id=aws_conn_id,

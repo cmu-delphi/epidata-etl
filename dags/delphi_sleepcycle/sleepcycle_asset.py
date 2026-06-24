@@ -77,10 +77,8 @@ def sleep_cycle_asset():
 
         bq_hook = BigQueryHook(gcp_conn_id=GLOBAL_CONST.GCP_CONN_ID, use_legacy_sql=False)
         dataset = bq_hook.get_dataset(dataset_id="cmu_delphi", project_id="sleeplabels")
-        # TEMPORARY OVERRIDE: We pull data from delphi_cmu_county_daily, but its
-        # `modified` timestamp is currently stale upstream and never advances, so the
-        # sensor would never fire. Poll county_daily's `modified` as a proxy for
-        # freshness until the upstream timestamp on delphi_cmu_county_daily is fixed.
+        # As of 2026-06-01, we pull from county_daily exclusively. We use to
+        # pull from delphi_cmu_county_daily, but that's no longer the case.
         freshness_table = "county_daily"
         table_ref = dataset.table(freshness_table)
         client = bq_hook.get_client()
@@ -90,6 +88,14 @@ def sleep_cycle_asset():
         logger.info("Dataset last modified timestamp: ", last_modified=last_modified, tz="UTC")
         logger.info("Current time timestamp: ", now=now, tz="UTC")
         if last_modified > latest_s3_file.delphi_ts:
+            # Sometimes, perhaps when the table is being updated, a pull can
+            # raise AirflowFailException("Skipping task because query returned
+            # no rows") and hard-fail the run. Confirm the pull table is
+            # non-empty first; if not, reschedule and wait.
+            pull_table = "sleeplabels.cmu_delphi.county_daily"
+            if client.query(f"SELECT 1 FROM `{pull_table}` LIMIT 1").result().total_rows == 0:
+                logger.info("Freshness advanced but pull table has no rows yet; rescheduling.")
+                return PokeReturnValue(is_done=False)
             result = make_asset_result(CONST.PIPELINE_ID, CONST.PIPELINE_ID)
             context["ti"].xcom_push(key="filename", value=result["filename"])
             return PokeReturnValue(is_done=True)
