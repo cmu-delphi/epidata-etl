@@ -12,7 +12,6 @@ header: |-
   # ]
   # ///
 ---
-
 # Geomapping sanity checks
 
 Running record of correctness/formatting checks against the live geomap
