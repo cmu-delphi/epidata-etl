@@ -1422,10 +1422,23 @@ def read_s3_file(
 
     _, bucket = PROFILE_AWS[profile]
     uri = key if key.startswith("s3://") else f"s3://{bucket}/{key}"
-    storage_options: dict[str, str] = {}
-    if profile == Profile.local:
-        storage_options["endpoint_url"] = LOCAL_MINIO_ENDPOINT
+
+    lower = uri.lower()
+    if lower.endswith(".parquet"):
+        reader = pl.read_parquet
+    elif lower.endswith(".csv") or lower.endswith(".csv.gz"):
+        # Eager read_csv falls back to fsspec for cloud URIs; scan_csv reads
+        # cloud storage natively via object_store, matching read_parquet.
+        reader = lambda src, **kw: pl.scan_csv(src, **kw).collect()  # noqa: E731
     else:
+        typer.echo(f"Unsupported extension for {uri}", err=True)
+        raise typer.Exit(1)
+
+    if profile == Profile.local:
+        df = reader(uri, storage_options={"endpoint_url": LOCAL_MINIO_ENDPOINT})
+    else:
+        # The read must happen inside _aws_session: it clears AWS_ENDPOINT_URL
+        # (local minio) from the env, which object_store would otherwise pick up.
         with _aws_session(profile) as (session, _client, _bucket):
             creds = session.get_credentials().get_frozen_credentials()
             storage_options = {
@@ -1435,17 +1448,7 @@ def read_s3_file(
             }
             if creds.token:
                 storage_options["aws_session_token"] = creds.token
-
-    lower = uri.lower()
-    if lower.endswith(".parquet"):
-        reader = pl.read_parquet
-    elif lower.endswith(".csv") or lower.endswith(".csv.gz"):
-        reader = pl.read_csv
-    else:
-        typer.echo(f"Unsupported extension for {uri}", err=True)
-        raise typer.Exit(1)
-
-    df = reader(uri, storage_options=storage_options)
+            df = reader(uri, storage_options=storage_options)
     print(df.schema if schema else df)
 
 
