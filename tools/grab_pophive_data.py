@@ -217,7 +217,7 @@ def standardize_csv_columns(dest_parent_path, csv_file):
     date_str = date_match.group(1).split("T")[0]
     dest_path = dest_parent_path / date_str
     dest_path.mkdir(exist_ok=True, parents=True)
-    df.to_csv(dest_path / f"{filename}.csv.gz", index=False, compression="gzip")
+    df.to_csv(dest_path / f"{filename}.csv.gz", index=False, compression={"method": "gzip", "mtime": 0})
 
 
 def build_archive_csv(signal: str, age_group: str = "Total"):
@@ -259,7 +259,7 @@ def build_archive_csv(signal: str, age_group: str = "Total"):
     )
 
     out_path = PROCESSED_OUTPUT_DIR / f"{signal}_epi_archive.csv.gz"
-    archive_df.to_csv(out_path, index=False, compression="gzip")
+    archive_df.to_csv(out_path, index=False, compression={"method": "gzip", "mtime": 0})
     print(f"  ✓ Archive: {out_path.name} ({len(archive_df):,} rows, {archive_df['version'].nunique()} versions)")
 
 

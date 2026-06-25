@@ -2,19 +2,61 @@
 
 from __future__ import annotations
 
+import contextlib
 import csv
 import gzip
-from typing import Any, Iterator, Literal
+import io
+from typing import Any, Iterable, Iterator, Literal
 
 from airflow.exceptions import AirflowFailException
 
 from dags.common.core.constants import USER_AGENT
 
 
-def load_from_socrata_to_s3(aws_conn_id: str, socrata_conn_id: str, dataset_id: str, s3_bucket: str, s3_key: str):
-    """Memory-efficient loader from Socrata to S3 using streaming and gzip."""
+@contextlib.contextmanager
+def _deterministic_gzip_writer(path: str, text: bool = False):
+    """Open `path` for gzip writing with a reproducible header.
+
+    gzip embeds a timestamp and the source filename in its header, so a random
+    temp path makes the compressed bytes — and their hash — differ on every run.
+    Pinning mtime=0 and an empty filename keeps S3 object hashes stable so
+    freshness/dedup checks can compare them.
+
+    `gzip.GzipFile` is the only stdlib gzip API that exposes both the `mtime` and
+    `filename` header fields, so we have to use it rather than `gzip.open`. But it
+    derives the on-disk path from that same `filename` field, which would put the
+    temp path back into the header. So we open the file ourselves as `raw` and
+    hand GzipFile that `fileobj`, leaving `filename` free to pin to "".
+    """
+    with open(path, "wb") as raw, gzip.GzipFile(filename="", fileobj=raw, mode="wb", mtime=0) as gz:
+        if text:
+            with io.TextIOWrapper(gz, encoding="utf-8", newline="") as wrapped:
+                yield wrapped
+        else:
+            yield gz
+
+
+@contextlib.contextmanager
+def _stream_to_gzip_tempfile(chunks: Iterable[bytes], gzip_content: bool = True):
+    """Stream byte chunks into a temp file (gzipped by default) and yield its path.
+
+    For pull-based sources (e.g. `response.iter_content()`) that hand us chunks to
+    write. The temp file is deleted on context exit, so callers must consume the
+    path — typically upload it — inside the `with` block. Compression goes through
+    `_deterministic_gzip_writer` for reproducible output.
+    """
     import tempfile
 
+    with tempfile.NamedTemporaryFile(suffix=".gz" if gzip_content else "") as tmp:
+        sink = _deterministic_gzip_writer(tmp.name) if gzip_content else open(tmp.name, "wb")
+        with sink as f:
+            for chunk in chunks:
+                f.write(chunk)
+        yield tmp.name
+
+
+def load_from_socrata_to_s3(aws_conn_id: str, socrata_conn_id: str, dataset_id: str, s3_bucket: str, s3_key: str):
+    """Memory-efficient loader from Socrata to S3 using streaming and gzip."""
     from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 
     from dags.common.asset.hooks.socrata_hook import SocrataHook
@@ -29,23 +71,9 @@ def load_from_socrata_to_s3(aws_conn_id: str, socrata_conn_id: str, dataset_id: 
             raise AirflowFailException(f"Failed to download file from Socrata: {r.status_code}")
         raise Exception(f"Failed to download file from Socrata: {r.status_code}")
 
-    # Write to a temp file.
-    with tempfile.NamedTemporaryFile(mode="wb", delete=True) as gzipped_tmpfile:
-        # Stream writes chunk by chunk to keep memory usage low.
-        with gzip.GzipFile(filename=f"{dataset_id}.csv", fileobj=gzipped_tmpfile, mode="wb", mtime=0) as gzfile:
-            for chunk in r.iter_content(chunk_size=1024 * 1024):
-                gzfile.write(chunk)
-
-        gzipped_tmpfile.flush()
-
-        # Now upload the file to S3.
+    with _stream_to_gzip_tempfile(r.iter_content(chunk_size=1024 * 1024)) as upload_path:
         s3_hook = S3Hook(aws_conn_id=aws_conn_id)
-        s3_hook.load_file(
-            filename=gzipped_tmpfile.name,
-            key=s3_key,
-            bucket_name=s3_bucket,
-            replace=True,
-        )
+        s3_hook.load_file(filename=upload_path, key=s3_key, bucket_name=s3_bucket, replace=True)
 
 
 def load_from_bigquery_to_s3(aws_conn_id: str, gcp_conn_id: str, bigquery_sql: str, s3_bucket: str, s3_key: str):
@@ -76,9 +104,6 @@ def load_from_http_to_s3(
     gzip_content: bool = False,
 ):
     """Stream a file from HTTP to S3, optionally gzipping it."""
-    import shutil
-    import tempfile
-
     from airflow.providers.amazon.aws.hooks.s3 import S3Hook
     from airflow.providers.http.hooks.http import HttpHook
 
@@ -92,18 +117,7 @@ def load_from_http_to_s3(
             raise AirflowFailException(f"Failed to download file from {url}: {response.status_code}")
         raise Exception(f"Failed to download file from {url}: {response.status_code}")
 
-    with tempfile.NamedTemporaryFile(mode="wb", delete=True) as tmpfile:
-        for chunk in response.iter_content(chunk_size=8192):
-            tmpfile.write(chunk)
-        tmpfile.flush()
-
-        if gzip_content:
-            upload_path = f"{tmpfile.name}.gz"
-            with open(tmpfile.name, "rb") as f_in, gzip.open(upload_path, "wb") as f_out:
-                shutil.copyfileobj(f_in, f_out)
-        else:
-            upload_path = tmpfile.name
-
+    with _stream_to_gzip_tempfile(response.iter_content(chunk_size=8192), gzip_content=gzip_content) as upload_path:
         s3_hook = S3Hook(aws_conn_id=aws_conn_id)
         s3_hook.load_file(filename=upload_path, key=s3_key, bucket_name=s3_bucket, replace=True)
 
@@ -159,7 +173,6 @@ def load_from_sftp_to_s3(
     gzip_content: bool = False,
 ):
     """Stream a file from SFTP to S3, optionally gzipping it."""
-    import shutil
     import tempfile
 
     from airflow.providers.amazon.aws.hooks.s3 import S3Hook
@@ -169,18 +182,15 @@ def load_from_sftp_to_s3(
     paramiko_client = ssh_hook.get_conn()
     sftp_client = paramiko_client.open_sftp()
     sftp_client.chdir(remote_rootdir)
-    with tempfile.NamedTemporaryFile(delete=True) as tmpfile:
-        sftp_client.get(remote_filename, tmpfile.name)
-
+    with tempfile.NamedTemporaryFile(suffix=".gz" if gzip_content else "") as tmpfile:
         if gzip_content:
-            upload_path = f"{tmpfile.name}.gz"
-            with open(tmpfile.name, "rb") as f_in, gzip.open(upload_path, "wb") as f_out:
-                shutil.copyfileobj(f_in, f_out)
+            with _deterministic_gzip_writer(tmpfile.name) as f_out:
+                sftp_client.getfo(remote_filename, f_out)
         else:
-            upload_path = tmpfile.name
+            sftp_client.get(remote_filename, tmpfile.name)
 
         s3_hook = S3Hook(aws_conn_id=aws_conn_id)
-        s3_hook.load_file(filename=upload_path, key=s3_key, bucket_name=s3_bucket, replace=True)
+        s3_hook.load_file(filename=tmpfile.name, key=s3_key, bucket_name=s3_bucket, replace=True)
 
 
 def load_list_iterator_to_s3_csv_gz(
@@ -217,7 +227,7 @@ def load_list_iterator_to_s3_csv_gz(
     data = data if isinstance(data, Iterator) else iter(data)
 
     with tempfile.NamedTemporaryFile(suffix=".csv.gz") as tmp:
-        with gzip.open(tmp.name, "wt", encoding="utf-8", newline="") as f:
+        with _deterministic_gzip_writer(tmp.name, text=True) as f:
             writer = csv.writer(f)
             for row in data:
                 writer.writerow(row)
@@ -263,9 +273,9 @@ def load_dict_iterator_to_s3_csv_gz(
     data = data if isinstance(data, Iterator) else iter(data)
 
     with tempfile.NamedTemporaryFile(suffix=".csv.gz") as tmp:
-        with gzip.open(tmp.name, "wt", encoding="utf-8", newline="") as f:
+        with _deterministic_gzip_writer(tmp.name, text=True) as f:
             # Look at the first row to get the header.
-            first_row = next(data)
+            first_row: dict = next(data)
             header = list(first_row.keys())
             # Write header, first row, and the rest.
             writer = csv.DictWriter(f, fieldnames=header)

@@ -368,7 +368,7 @@ def process_github(dry_run: bool = True):
             df.write_parquet(new_file)
         else:
             pl.read_csv(file, null_values=["NA"], schema_overrides=SCHEMA_OVERRIDES).to_pandas().to_csv(
-                new_file, index=False, compression="gzip"
+                new_file, index=False, compression={"method": "gzip", "mtime": 0}
             )
         _append_manifest(new_file, "github")
 
