@@ -105,7 +105,6 @@ def nwss():
                 "from_table_name": from_table_name,
                 "columns": CONST.ALL_NWSS_COLUMNS,
                 "signal_columns": CONST.SIGNAL_COLUMNS,
-                "runtime_environment": CONST.RUNTIME_ENVIRONMENT,
             },
             context=context,
         )
