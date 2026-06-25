@@ -19,16 +19,12 @@ DAG_ID = "quartz_covid"
 QUARTZ_STASH_S3_BUCKET = os.getenv("QUARTZ_STASH_S3_BUCKET", "localdev")
 RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT", "local")
 SCHEDULE_OVERRIDE = os.getenv("QUARTZ_COVID_ASSET_SCHEDULE", None)
-match RUNTIME_ENVIRONMENT:
-    case "production" | "development":
-        # We generally want production and development to run either continuously or
-        # at some regular schedule.
-        SCHEDULE = SCHEDULE_OVERRIDE or None
-    case "local" | _:
-        # In local, just modify this variable to get the desired schedule.
-        SCHEDULE = SCHEDULE_OVERRIDE or EventsTimetable(
-            event_dates=[pendulum.from_format("2024-09-13T12:00:00", "YYYY-MM-DDTHH:mm:ss")]
-        )
+# Under construction: no automatic schedule outside local; local runs on a single fixed date.
+SCHEDULE = SCHEDULE_OVERRIDE or (
+    EventsTimetable(event_dates=[pendulum.from_format("2024-09-13T12:00:00", "YYYY-MM-DDTHH:mm:ss")])
+    if RUNTIME_ENVIRONMENT == "local"
+    else None
+)
 
 
 @dag(

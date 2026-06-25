@@ -9,13 +9,8 @@ POKE_INTERVAL_IN_MIN = 10
 
 # Name this unique to your DAG, so we can target this setting in our Astro deploys
 SCHEDULE_OVERRIDE = os.getenv("ASSET_SCHEDULE", None)
-match RUNTIME_ENVIRONMENT:
-    case "production" | "development":
-        # We generally want production and development to run continuously
-        SCHEDULE = SCHEDULE_OVERRIDE or "@continuous"
-    case "local" | _:
-        # In local, we want to run only on manual runs, so we set the schedule to a single date
-        SCHEDULE = SCHEDULE_OVERRIDE or None
+# Continuous everywhere except local, where it's manual (set SCHEDULE_OVERRIDE to change).
+SCHEDULE = SCHEDULE_OVERRIDE or (None if RUNTIME_ENVIRONMENT == "local" else "@continuous")
 
 
 # Required constants, commonly used in most dags
