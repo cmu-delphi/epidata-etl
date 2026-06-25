@@ -58,10 +58,10 @@ NSSP_SLACK_CONN_ID = "nssp_slack_conn_id"
 LEGACY_ACQ_TIME_TYPE = "week"
 LONG_TABLE_PRIMARY_KEYS = ["signal", "geo_type", "geo_value", "fill_method", "time_value"]
 LONG_TABLE_COLUMN_TYPES = {
-    "signal": "VARCHAR(255)",
-    "geo_type": "VARCHAR(255)",
-    "geo_value": "VARCHAR(255)",
-    "fill_method": "VARCHAR(255)",
+    "signal": "TEXT",
+    "geo_type": "TEXT",
+    "geo_value": "TEXT",
+    "fill_method": "TEXT",
     "time_value": "DATE",
     "value": "DOUBLE PRECISION",
 }

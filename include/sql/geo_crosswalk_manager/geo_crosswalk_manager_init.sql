@@ -22,12 +22,12 @@ $$;
 -- Downstream DAGs pin a version_id and look up the table name from here.
 CREATE TABLE IF NOT EXISTS {{ params.schema_name }}.crosswalk_versions (
     version_id integer PRIMARY KEY, -- e.g. 20230102
-    table_name VARCHAR(255) NOT NULL UNIQUE, -- e.g. "crosswalk_20230102"
+    table_name TEXT NOT NULL UNIQUE, -- e.g. "crosswalk_20230102"
     -- {column_name: pg_type} captured at load time from the parquet header.
     -- Lets downstream tooling introspect the schema of a given version
     -- without round-tripping through information_schema.
     schema JSONB NOT NULL,
-    source_file VARCHAR(255),
-    source_file_etag VARCHAR(255),
+    source_file TEXT,
+    source_file_etag TEXT,
     created_timestamp TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );

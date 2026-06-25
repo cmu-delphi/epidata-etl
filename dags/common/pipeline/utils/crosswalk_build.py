@@ -209,12 +209,23 @@ def build_geocorr_crosswalk(
     hhs_codes = hhs_codes_df if hhs_codes_df is not None else fetch_hhs_codes()
     nci_hsa = nci_hsa_df if nci_hsa_df is not None else fetch_nci_hsa()
 
+    # GeoCorr's "not in a CBSA" sentinel (msa='99999') becomes a synthetic
+    # per-state code (90000 + state FIPS) instead of NULL, so it survives
+    # msa-keyed aggregation. See the wiki's Geomapping-Documentation for why.
+    synthetic_msa = pl.format("{}", pl.lit(90000) + pl.col("state_num").cast(pl.Int64))
+    synthetic_msa_name = pl.lit("Non-metro, ") + pl.col("state")
+
     df = pl.read_csv(geocorr_csv, schema_overrides=_SCHEMA_OVERRIDES, encoding="utf8-lossy")
     df = (
         df.rename(_GEOCORR_RENAMES, strict=False)
         .filter(pl.col("population").is_not_null())
-        # Keep only metro CBSAs while we use the msa column for metro areas.
-        .filter(pl.col("cbsatype20").eq(pl.lit("Metro")))
+        .with_columns(
+            pl.when(pl.col("msa") == "99999").then(synthetic_msa).otherwise(pl.col("msa")).alias("msa"),
+            pl.when(pl.col("msa_name") == "[not in a CBSA]")
+            .then(synthetic_msa_name)
+            .otherwise(pl.col("msa_name"))
+            .alias("msa_name"),
+        )
         .join(state_codes, left_on="state_num", right_on="state_code")
         .join(hhs_codes, left_on="state_num", right_on="state_code")
         .with_columns(nation=pl.lit("us"), state=pl.col("state").str.to_lowercase())

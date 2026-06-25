@@ -73,7 +73,7 @@ CREATE TABLE IF NOT EXISTS {{ table }} (
     pipeline_run_id INT NOT NULL,
     report_ts_actual TIMESTAMP,
     is_deleted BOOLEAN NOT NULL DEFAULT FALSE,
-    comments VARCHAR(2000)
+    comments TEXT
 {% if not params.init_versioning_with_indices | default(True) -%}
 ){% if partitioned %} PARTITION BY LIST (signal){% endif %};
 -- Backfill mode: no PK/FK constraints. Built by finalize_versioning_with_indices_task when
@@ -137,7 +137,7 @@ CREATE TABLE IF NOT EXISTS {{ audit }} (
     pipeline_run_id INT NOT NULL,
     command CHAR(1) NOT NULL,
     is_deleted BOOLEAN NOT NULL DEFAULT FALSE,
-    comments VARCHAR(2000)
+    comments TEXT
 {% if not params.init_versioning_with_indices | default(True) -%}
 );
 -- Backfill mode: audit table without constraints/indexes.

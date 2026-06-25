@@ -36,7 +36,7 @@ PARAMS = {
         "pipeline_run_schema": "test_versioning",
         "dag_schema": "test_schema",
         "column_types": {
-            "key": "VARCHAR(25)",
+            "key": "TEXT",
             "value": "INT",
         },
         "primary_keys": ["key"],

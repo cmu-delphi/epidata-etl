@@ -94,7 +94,6 @@ def pipeline():
                 "time_value": "DATE",
                 "value": "DOUBLE PRECISION",
             },
-            "runtime_environment": CONST.RUNTIME_ENVIRONMENT,
             "primary_keys": CONST.LONG_TABLE_PRIMARY_KEYS,
             "overwrite": overwrite_flag,
         },

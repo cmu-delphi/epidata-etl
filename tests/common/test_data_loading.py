@@ -331,7 +331,7 @@ def test_load_from_bigquery_to_s3_empty_result(mock_get_client):
         )
         assert False, "Expected AirflowFailException"
     except AirflowFailException as e:
-        assert "no rows" in str(e).lower()
+        assert "zero rows" in str(e).lower()
 
 
 @mock.patch("dags.common.asset.hooks.socrata_hook.SocrataHook.get_data")

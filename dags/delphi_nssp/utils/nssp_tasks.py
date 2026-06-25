@@ -82,7 +82,7 @@ def _build_merge_sql(
     # a later iteration reusing the staging table.
     return (
         f"INSERT INTO {long_table} (signal, geo_type, geo_value, fill_method, time_value, {value_col})\n"
-        f"SELECT signal, '{geo_res}' as geo_type, geo_value, '{fill_method}' as fill_method, time_value, val\n"
+        f"SELECT signal, '{geo_res}' as geo_type, geo_value, '{fill_method}' as fill_method, time_value, {value_col}\n"
         f"FROM {CONST.PIPELINE_ID}.{geomapped_table};\n"
         f"TRUNCATE TABLE {CONST.PIPELINE_ID}.{geomapped_table};"
     )
