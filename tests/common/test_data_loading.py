@@ -117,24 +117,27 @@ def test_load_from_socrata_to_s3(mock_get_data, mock_load_file):
     assert content == test_csv_data.decode("utf-8")
 
 
+@mock.patch("google.cloud.bigquery_storage.BigQueryReadClient")
 @mock.patch("airflow.providers.amazon.aws.hooks.s3.S3Hook.load_file")
+@mock.patch("airflow.providers.google.cloud.hooks.bigquery.BigQueryHook.get_credentials")
 @mock.patch("airflow.providers.google.cloud.hooks.bigquery.BigQueryHook.get_client")
-def test_load_from_bigquery_to_s3(mock_get_client, mock_load_file):
+def test_load_from_bigquery_to_s3(mock_get_client, mock_get_credentials, mock_load_file, mock_read_client):
     """Test loading data from BigQuery to S3 as CSV.
 
-    Verifies that rows are streamed to CSV correctly.
+    Verifies that Arrow record batches are streamed to gzipped CSV correctly.
     """
-    # Mock BigQuery row iterator with dict-like Row objects
-    mock_rows = [
-        {"col1": "value1", "col2": 123, "col3": None},
-        {"col1": "value2", "col2": 456, "col3": "value3"},
-    ]
-    mock_row_iterator = mock.MagicMock()
-    mock_row_iterator.total_rows = 2
-    mock_row_iterator.__iter__ = mock.Mock(return_value=iter(mock_rows))
+    import pyarrow as pa
+
+    # Results stream back as Arrow record batches via the Storage Read API.
+    batch = pa.RecordBatch.from_pydict(
+        {"col1": ["value1", "value2"], "col2": [123, 456], "col3": [None, "value3"]}
+    )
+    mock_result = mock.MagicMock()
+    mock_result.total_rows = 2
+    mock_result.to_arrow_iterable.return_value = iter([batch])
 
     mock_query_job = mock.MagicMock()
-    mock_query_job.result.return_value = mock_row_iterator
+    mock_query_job.result.return_value = mock_result
 
     mock_client = mock.MagicMock()
     mock_client.query.return_value = mock_query_job

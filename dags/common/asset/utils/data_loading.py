@@ -77,22 +77,50 @@ def load_from_socrata_to_s3(aws_conn_id: str, socrata_conn_id: str, dataset_id: 
 
 
 def load_from_bigquery_to_s3(aws_conn_id: str, gcp_conn_id: str, bigquery_sql: str, s3_bucket: str, s3_key: str):
-    """Memory-efficient loader from BigQuery to S3 using streaming and gzip."""
+    """Dump a BigQuery query result to a gzipped CSV in S3.
+
+    Results stream back as Arrow record batches via the BigQuery Storage Read
+    API (far faster than the default REST row pagination) and are written
+    straight into a gzip-compressed CSV without buffering the whole result set
+    in memory. No parsing or casting happens here — pyarrow writes each column
+    with its native CSV formatting; type normalization is left to downstream
+    loaders.
+    """
+    import os
+    import tempfile
+
+    import pyarrow as pa
+    import pyarrow.csv as pacsv
+    import structlog
+    from airflow.providers.amazon.aws.hooks.s3 import S3Hook
     from airflow.providers.google.cloud.hooks.bigquery import BigQueryHook
+    from google.cloud import bigquery_storage
 
-    bg_hook = BigQueryHook(gcp_conn_id=gcp_conn_id, use_legacy_sql=False)
-    client = bg_hook.get_client()
-    row_iterator = client.query(bigquery_sql).result()
+    logger = structlog.get_logger("data_loading")
+    bq_hook = BigQueryHook(gcp_conn_id=gcp_conn_id, use_legacy_sql=False)
 
-    if row_iterator.total_rows == 0:
+    result = bq_hook.get_client().query(bigquery_sql).result()
+    logger.info("BigQuery finished processing. Downloading results...")
+    if result.total_rows == 0:
         raise AirflowFailException("BigQuery returned zero rows. Assuming this is unexpected, failing loudly.")
 
-    load_dict_iterator_to_s3_csv_gz(
-        aws_conn_id=aws_conn_id,
-        data=(dict(row) for row in row_iterator),
-        key=s3_key,
-        bucket=s3_bucket,
-    )
+    read_client = bigquery_storage.BigQueryReadClient(credentials=bq_hook.get_credentials())
+
+    with tempfile.NamedTemporaryFile(suffix=".csv.gz") as tmp:
+        # CompressedOutputStream gzips the CSV as pyarrow writes it — one step, no buffering.
+        with pa.CompressedOutputStream(tmp.name, "gzip") as out:
+            writer = None
+            for batch in result.to_arrow_iterable(bqstorage_client=read_client):
+                if writer is None:  # first batch defines the schema/header
+                    writer = pacsv.CSVWriter(out, batch.schema)
+                writer.write_batch(batch)
+            if writer is not None:
+                writer.close()
+
+        S3Hook(aws_conn_id=aws_conn_id).load_file(filename=tmp.name, key=s3_key, bucket_name=s3_bucket, replace=True)
+        logger.info(
+            "loaded bigquery result to s3", key=s3_key, rows=result.total_rows, gz_bytes=os.path.getsize(tmp.name)
+        )
 
 
 def load_from_http_to_s3(
