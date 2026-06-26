@@ -1,50 +1,28 @@
 "Manage the datalake assets for va respiratory."
 
-import re
-from typing import Optional
+import gzip
+import hashlib
 
 import pendulum
 import structlog
-from airflow.exceptions import AirflowFailException
-from airflow.sdk import Label, Metadata, Param, dag, task
+from airflow.providers.http.hooks.http import HttpHook
+from airflow.sdk import Label, Metadata, dag, task
 from airflow.sdk.bases.sensor import PokeReturnValue
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_va_respiratory.utils.constants as CONST
-from dags.common.asset.operators.http_to_s3_operator import HttpToS3Operator
-from dags.common.asset.utils.helper_functions import S3FileMetadata, ensure_dag_params, get_s3_latest_file_metadata
-from dags.delphi_va_respiratory.utils.helper_functions import scrape_csv_filename
-
-
-def make_asset_result(data_type, source_date: Optional[str] = None):
-    now = pendulum.now()
-    source_file_date_format = "YYYY-MM-DD"
-    s3_prefix_date_format = "YYYYMMDD"
-    if not source_date:
-        source_file_date_str = now.format(source_file_date_format)
-        s3_prefix_date_str = now.format(s3_prefix_date_format)
-    else:
-        source_file_date_str = pendulum.parse(source_date).format(source_file_date_format)
-        s3_prefix_date_str = pendulum.parse(source_date).format(s3_prefix_date_format)
-
-    timestamp_str = now.format(GLOBAL_CONST.TIMESTAMP_FORMAT)
-    s3_filename = f"{CONST.PIPELINE_ID}/{s3_prefix_date_str}/{data_type}_{timestamp_str}.csv"
-    source_filename = f"{source_file_date_str}_{CONST.RAW_FILE_TYPE_MAPPING[data_type]}.csv"
-    return {"s3_filename": s3_filename, "source_filename": source_filename}
-
-
-DAG_PARAMS = (
-    GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS
-    | GLOBAL_CONST.DAG_CONTROL_PARAMS
-    | {
-        "manual_dataset_id": Param(
-            "cases",
-            type="string",
-            enum=list(CONST.RAW_FILE_TYPE_MAPPING.keys()),
-            description="Which dataset to download from? Only one will be triggered. For manual runs only.",
-        )
-    }
+from dags.common.asset.utils.helper_functions import (
+    S3FileMetadata,
+    apply_backfill_order_flags,
+    check_if_s3_file_matches_hash,
+    ensure_dag_params,
+    get_s3_all_files_metadata,
+    get_s3_latest_file_metadata,
+    throttle_asset_event,
 )
+from dags.delphi_va_respiratory.utils.helper_functions import get_va_content_hash, scrape_csv_filename
+
+DAG_PARAMS = GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS | GLOBAL_CONST.DAG_CONTROL_PARAMS
 
 
 @dag(
@@ -64,28 +42,12 @@ def va_respiratory_asset():
 
     @task.branch
     def branch_on_run_type(**context):
-        if re.search("manual", context["run_id"]):
-            data_type = context["params"].get("manual_dataset_id")
-            latest_file = get_s3_latest_file_metadata(
-                GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID, data_type
-            )
-            if context["params"].get("force_download_new") or not latest_file:
-                log = logger.bind(task="branch_on_run_type")
-                raw_file_suffix = CONST.RAW_FILE_TYPE_MAPPING.get(data_type)
-                matches = scrape_csv_filename(raw_file_suffix, log)
-                result = make_asset_result(data_type)
-                context["ti"].xcom_push(key="s3_filename", value=result["s3_filename"])
-                context["ti"].xcom_push(key="source_filename", value=matches[0])
-                return f"pull_{CONST.PIPELINE_ID}_from_website"
-            else:
-                context["ti"].xcom_push(key="s3_filename", value=latest_file.filename)
-                return "add_asset_metadata"
-
-        elif re.search("scheduled", context["run_id"]):
+        if "manual" in context["run_id"]:
+            return "download_changed_files"
+        elif "scheduled" in context["run_id"]:
             return "check_if_updated"
-
-        elif re.search("backfill", context["run_id"]):
-            raise AirflowFailException("Backfill should be run with va_respiratory_backfill_assets")
+        else:
+            return "download_changed_files"
 
     @task.sensor(
         poke_interval=CONST.POKE_INTERVAL_IN_MIN * 60,
@@ -93,83 +55,152 @@ def va_respiratory_asset():
         mode="reschedule",
     )
     def check_if_updated(**context):
+        """Returns done only when the most recent VA file for any data type has changed."""
         log = logger.bind(task="check_if_updated")
-        log.info("Starting update check across all dataset types")
+        log.info("Starting update check. Looking at most recent file per dataset type")
 
         for metadata, raw_file_suffix in CONST.RAW_FILE_TYPE_MAPPING.items():
-            log.info("Checking dataset", metadata=metadata, raw_file_suffix=raw_file_suffix)
-
-            latest_s3_file = get_s3_latest_file_metadata(
-                GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID, metadata_prefix=metadata
-            )
-
-            if not latest_s3_file:
-                log.info(
-                    "No S3 files found in archive — assuming API has new data",
-                    metadata=metadata,
-                )
-                result = make_asset_result(metadata)
-                context["ti"].xcom_push(key="s3_filename", value=result["s3_filename"])
-                context["ti"].xcom_push(key="source_filename", value=result["source_filename"])
-                return PokeReturnValue(is_done=True)
+            log.info("Checking most recent date for dataset", metadata=metadata)
 
             matches = scrape_csv_filename(raw_file_suffix, log)
+            # scrape_csv_filename returns filenames sorted newest-first; take the first
+            latest_filename = matches[0]
+            file_date_str, _ = latest_filename.split("_", 1)
 
-            for filename in matches:
-                file_date_str, file_suffix = filename.split("_")
-                file_date = pendulum.parse(file_date_str)
-                log.info(
-                    "Comparing file dates",
-                    website_file_date=str(file_date),
-                    latest_s3_ts=str(latest_s3_file.delphi_ts),
-                    metadata=metadata,
-                )
-                if file_date > latest_s3_file.delphi_ts:
-                    log.info(
-                        "Website file is newer than S3 — update available",
-                        metadata=metadata,
-                        website_file_date=str(file_date),
-                    )
-                    result = make_asset_result(metadata)
-                    context["ti"].xcom_push(key="s3_filename", value=result["s3_filename"])
-                    context["ti"].xcom_push(key="source_filename", value=result["source_filename"])
-                    return PokeReturnValue(is_done=True)
+            latest_s3 = get_s3_latest_file_metadata(
+                GLOBAL_CONST.AWS_CONN_ID,
+                GLOBAL_CONST.AWS_S3_BUCKET,
+                CONST.PIPELINE_ID,
+                date_to_check=file_date_str.replace("-", ""),
+                metadata_prefix=metadata,
+            )
 
-            log.info("No update found for dataset — will retry later", metadata=metadata)
+            if not latest_s3:
+                log.info("No S3 file for most recent date (downloading)", metadata=metadata, date=file_date_str)
+                return PokeReturnValue(is_done=True)
 
-        log.info("No updates found across all datasets — sensor will reschedule")
+            current_hash = get_va_content_hash(latest_filename, log)
+            if current_hash is None:
+                log.warning("Could not hash most recent VA file (skipping)", metadata=metadata)
+                continue
+
+            if not check_if_s3_file_matches_hash(
+                GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET, latest_s3.filename, current_hash
+            ):
+                log.info("Most recent VA file has changed (downloading)", metadata=metadata, date=file_date_str)
+                return PokeReturnValue(is_done=True)
+
+            log.info("No change in most recent file", metadata=metadata, date=file_date_str)
+
+        log.info("No updates found (rescheduling)", datasets=list(CONST.RAW_FILE_TYPE_MAPPING.keys()))
         return PokeReturnValue(is_done=False)
+
+    @task(
+        trigger_rule="none_failed_min_one_success",
+    )
+    def download_changed_files(**context) -> list[dict]:
+        """Download all files that changed in the last CONST.LOOKBACK_DAYS days across all data types."""
+        log = logger.bind(task="download_changed_files")
+        from airflow.providers.amazon.aws.hooks.s3 import S3Hook
+
+        s3_hook = S3Hook(aws_conn_id=GLOBAL_CONST.AWS_CONN_ID)
+        today = pendulum.today("UTC")
+        cutoff = today.subtract(days=CONST.LOOKBACK_DAYS)
+        changed_files: list[dict] = []
+
+        for metadata, raw_file_suffix in CONST.RAW_FILE_TYPE_MAPPING.items():
+            log.info("Scanning last days for changes", lookback_days=CONST.LOOKBACK_DAYS, metadata=metadata)
+
+            # Collect the latest S3 file per source_date for quick lookup
+            s3_all = get_s3_all_files_metadata(
+                GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID, metadata_prefix=metadata
+            )
+            latest_by_date: dict[str, S3FileMetadata] = {}
+            for f in s3_all:
+                date_dt = pendulum.from_format(f.source_date, "YYYYMMDD")
+                if date_dt < cutoff:
+                    continue
+                if f.source_date not in latest_by_date or f.delphi_ts > latest_by_date[f.source_date].delphi_ts:
+                    latest_by_date[f.source_date] = f
+
+            # Walk each day in the lookback window
+            current = cutoff
+            while current <= today:
+                source_date_key = current.format("YYYYMMDD")
+                ref_date_str = current.format("YYYY-MM-DD")
+                va_filename = f"{ref_date_str}_{raw_file_suffix}.csv"
+
+                # Download from VA website
+                try:
+                    response = HttpHook(http_conn_id=CONST.HTTP_CONN_ID).run(
+                        f"/DataFileDownloads?container=seasonal-review&filePath={va_filename}",
+                        headers={"User-Agent": GLOBAL_CONST.USER_AGENT},
+                    )
+                except Exception:
+                    current = current.add(days=1)
+                    continue
+
+                content_type = response.headers.get("Content-Type", "")
+                if "csv" not in content_type and "octet-stream" not in content_type:
+                    current = current.add(days=1)
+                    continue
+
+                gzipped_data = bytearray(gzip.compress(response.content, mtime=0))
+                gzipped_data[9] = 255
+                current_hash = hashlib.md5(gzipped_data).hexdigest()
+
+                # Skip if S3 already has this exact content
+                existing = latest_by_date.get(source_date_key)
+                if existing and check_if_s3_file_matches_hash(
+                    GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET, existing.filename, current_hash
+                ):
+                    log.info("Content unchanged — skipping", metadata=metadata, date=ref_date_str)
+                    current = current.add(days=1)
+                    continue
+
+                # Upload to S3
+                timestamp_str = pendulum.now("UTC").format(GLOBAL_CONST.TIMESTAMP_FORMAT)
+                s3_key = f"{CONST.PIPELINE_ID}/{source_date_key}/{metadata}_{timestamp_str}.csv.gz"
+                s3_hook.load_bytes(gzipped_data, key=s3_key, bucket_name=GLOBAL_CONST.AWS_S3_BUCKET, replace=False)
+                log.info("Uploaded changed file to S3", s3_key=s3_key)
+                changed_files.append(S3FileMetadata.from_s3_filename(s3_key).__dict__)
+
+                current = current.add(days=1)
+
+        return changed_files
 
     @task(
         outlets=[CONST.ASSET],
         trigger_rule="none_failed_min_one_success",
     )
-    def add_asset_metadata(**context):
-        filename = context["ti"].xcom_pull(task_ids="branch_on_run_type", key="s3_filename") or context["ti"].xcom_pull(
-            task_ids="check_if_updated", key="s3_filename"
-        )
-        file_dict = S3FileMetadata.from_s3_filename(filename).__dict__
-        merged_file = ensure_dag_params(file_dict, DAG_PARAMS, context)
-        yield Metadata(asset=CONST.ASSET, extra=merged_file)
+    def emit_asset_events(files: list[dict], **context):
+        valid_files = [f for f in files if f]
+        if not valid_files:
+            return
+
+        valid_files.sort(key=lambda f: f["source_date"])
+        apply_backfill_order_flags(valid_files, context)
+
+        for file_dict in valid_files:
+            file_dict["init_versioning_with_indices"] = False
+            file_dict["overwrite_flag"] = True
+            merged_file = ensure_dag_params(file_dict, DAG_PARAMS, context)
+            throttle_asset_event(
+                context,
+                dag_id=CONST.PIPELINE_ID,
+                sources=["main"],
+                queue_key=merged_file["filename"],
+                report_ts_nominal=pendulum.from_format(merged_file["source_date"], "YYYYMMDD"),
+            )
+            yield Metadata(asset=CONST.ASSET, extra=merged_file)
 
     branch = branch_on_run_type()
     sensor = check_if_updated()
+    files = download_changed_files()
 
-    pull_va_respiratory_from_website = HttpToS3Operator(
-        task_id=f"pull_{CONST.PIPELINE_ID}_from_website",
-        aws_conn_id=GLOBAL_CONST.AWS_CONN_ID,
-        http_conn_id=CONST.HTTP_CONN_ID,
-        endpoint="/DataFileDownloads?container=seasonal-review&filePath={{ ti.xcom_pull(task_ids='branch_on_run_type', key='source_filename') or ti.xcom_pull(task_ids='check_if_updated', key='source_filename') }}",
-        s3_bucket=GLOBAL_CONST.AWS_S3_BUCKET,
-        s3_key="{{ ti.xcom_pull(task_ids='branch_on_run_type', key='s3_filename') or ti.xcom_pull(task_ids='check_if_updated', key='s3_filename') }}",
-        trigger_rule="none_failed_min_one_success",
-    )
-
-    asset_metadata = add_asset_metadata()
-
-    branch >> Label("scheduled") >> sensor >> pull_va_respiratory_from_website >> asset_metadata
-    branch >> Label("download") >> pull_va_respiratory_from_website >> asset_metadata
-    branch >> Label("use cached") >> asset_metadata
+    branch >> Label("scheduled") >> sensor >> files
+    branch >> Label("manual") >> files
+    files >> emit_asset_events(files)
 
 
 va_respiratory_asset()

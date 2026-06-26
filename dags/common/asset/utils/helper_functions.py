@@ -186,6 +186,28 @@ def get_socrata_content_hash(dataset_id: str) -> str:  # pragma: no cover
     return md5.hexdigest()
 
 
+def get_http_content_hash(
+    http_conn_id: str,
+    endpoint: str,
+    headers: dict | None = None,
+    gzip_content: bool = True,
+) -> str:
+    """Download content from HTTP endpoint and return the MD5 hash (optionally gzipped).
+
+    Uses mtime=0 and normalizes the OS byte (index 9) to 255 in the gzip header
+    """
+    request_headers = {"User-Agent": GLOBAL_CONST.USER_AGENT}
+    if headers:
+        request_headers.update(headers)
+    response = HttpHook(http_conn_id=http_conn_id, method="GET").run(endpoint, headers=request_headers)
+    if gzip_content:
+        content = bytearray(gzip.compress(response.content, mtime=0))
+        content[9] = 255  # Normalize OS byte to 255 for platform-independent hashes
+    else:
+        content = response.content
+    return hashlib.md5(content).hexdigest()
+
+
 def get_s3_etag(aws_conn_id: str, s3_bucket: str, s3_key: str) -> str:  # pragma: no cover
     """Return the ETag (MD5 hex) of an S3 object, with surrounding quotes stripped."""
     from airflow.providers.amazon.aws.hooks.s3 import S3Hook
@@ -193,6 +215,39 @@ def get_s3_etag(aws_conn_id: str, s3_bucket: str, s3_key: str) -> str:  # pragma
     s3_hook = S3Hook(aws_conn_id=aws_conn_id)
     head = s3_hook.get_conn().head_object(Bucket=s3_bucket, Key=s3_key)
     return head["ETag"].strip('"')
+
+
+def check_if_s3_file_matches_hash(
+    aws_conn_id: str,
+    s3_bucket: str,
+    s3_key: str,
+    current_hash: str,
+) -> bool:
+    """Check if the S3 file content hash matches the current hash.
+
+    First checks the S3 ETag. If it matches, returns True.
+    If it doesn't match, downloads the file and computes its MD5 hash (issue #846).
+    """
+    from airflow.providers.amazon.aws.hooks.s3 import S3Hook
+
+    try:
+        if get_s3_etag(aws_conn_id, s3_bucket, s3_key) == current_hash:
+            return True
+    except Exception as e:
+        logger.warning("Failed to get S3 ETag", s3_key=s3_key, error=str(e))
+
+    try:
+        s3_object = S3Hook(aws_conn_id=aws_conn_id).get_key(s3_key, s3_bucket)
+        if not s3_object:
+            logger.warning("S3 object not found for hash comparison", s3_key=s3_key)
+            return False
+        actual_hash = hashlib.md5(s3_object.get()["Body"].read()).hexdigest()
+        if actual_hash != current_hash:
+            logger.warning("S3 content hash mismatch", s3_key=s3_key, actual=actual_hash, expected=current_hash)
+        return actual_hash == current_hash
+    except Exception as e:
+        logger.error("Failed to download and check S3 file hash", s3_key=s3_key, error=str(e))
+        return False
 
 
 def check_if_socrata_updated(
@@ -220,9 +275,7 @@ def check_if_socrata_updated(
     logger.info("Metadata indicates update; verifying content hash", dataset_id=dataset_id)
     # NOTE: if this is overly slow or expensive, we can instead do this check in SocrataToS3Operator
     current_hash = get_socrata_content_hash(dataset_id)
-    previous_etag = get_s3_etag(aws_conn_id, s3_bucket, latest_s3_file.filename)
-    logger.info("Content hash comparison", current=current_hash, previous=previous_etag)
-    if current_hash == previous_etag:
+    if check_if_s3_file_matches_hash(aws_conn_id, s3_bucket, latest_s3_file.filename, current_hash):
         logger.info(
             "Content unchanged despite metadata update; Socrata propagation lag detected", dataset_id=dataset_id
         )
