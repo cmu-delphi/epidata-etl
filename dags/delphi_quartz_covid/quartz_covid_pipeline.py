@@ -41,8 +41,6 @@ SCHEDULE = SCHEDULE_OVERRIDE or (
     max_active_runs=1,
 )
 def quartz_covid():
-    overwrite_flag = RUNTIME_ENVIRONMENT == "local"
-
     create_source_table = SQLExecuteQueryOperator(
         task_id="create_source_table",
         conn_id="postgres_default",
@@ -51,7 +49,7 @@ def quartz_covid():
             "table_name": "pull_data",
             "columns": ALL_SOURCE_COLUMNS,
             "source": DAG_ID,
-            "overwrite": overwrite_flag,
+            "overwrite": True,
         },
     )
 
@@ -86,7 +84,7 @@ def quartz_covid():
         s3_key=s3_key,
         postgres_table_name=f"{DAG_ID}.pull_data_{'{{ ds_nodash }}'}",
         schema_types=ALL_SOURCE_COLUMNS,
-        mode="drop-create" if overwrite_flag else "create",
+        mode="drop-create",
     )
 
     create_schemas = make_create_schema_task(DAG_ID, versioning_schema=None)

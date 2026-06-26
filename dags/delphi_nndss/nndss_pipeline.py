@@ -59,7 +59,6 @@ def nndss():
         if table_prefix not in CONST.VALID_PREFIXES:
             raise AirflowFailException(f"{table_prefix} isn't one of the allowed prefixes: {CONST.VALID_PREFIXES}")
 
-        overwrite_flag = asset_metadata.get("overwrite_flag", False) or CONST.RUNTIME_ENVIRONMENT == "local"
         source_date = asset_metadata.get("source_date", None)
         if source_date is None:
             raise ValueError(
@@ -84,8 +83,6 @@ def nndss():
             # prefixes can share file_ts, so a bare file_ts pattern would drop
             # the sibling run's tables mid-flight. `%` is a LIKE wildcard.
             "temp_table_pattern": f"{table_prefix}%{file_ts}",
-            "overwrite_flag": overwrite_flag,
-            "overwrite_helper": "drop-create" if overwrite_flag else "create",
             "versioning_config": versioning_config,
         }
 
@@ -99,7 +96,7 @@ def nndss():
             "table_name": config["long_table_name"],
             "columns": CONST.LONG_TABLE_COLUMN_TYPES,
             "primary_keys": CONST.LONG_TABLE_PRIMARY_KEYS,
-            "overwrite": config["overwrite_flag"],
+            "overwrite": True,
         },
     )
 
@@ -111,7 +108,7 @@ def nndss():
         s3_key=config["filename"],
         postgres_table_name=f"{CONST.PIPELINE_ID}.{config['load_table_name']}",
         schema_types=None,
-        mode=config["overwrite_helper"],
+        mode="drop-create",
         trigger_rule="none_failed_min_one_success",
     )
 

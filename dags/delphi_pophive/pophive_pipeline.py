@@ -45,7 +45,6 @@ def pophive():
         print_asset_metadata(triggering_asset_events, CONST.ASSET)
         asset_metadata = get_asset_metadata(triggering_asset_events, CONST.ASSET)
 
-        overwrite_flag = asset_metadata.get("overwrite_flag", False) or CONST.RUNTIME_ENVIRONMENT == "local"
         file_ts = re.search(r"(\d{8}T\d{6})", asset_metadata["filename"])
         if file_ts is None:
             raise ValueError(
@@ -62,8 +61,6 @@ def pophive():
             "load_table_name": f"{CONST.SOURCE_TABLE_PREFIX}_{file_ts}",
             "normalized_table_name": f"pull_data_normalized_{file_ts}",
             "long_table_name": f"{CONST.LONG_TABLE_PREFIX}_{file_ts}",
-            "overwrite_flag": overwrite_flag,
-            "overwrite_mode": "drop-create" if overwrite_flag else "create",
             "versioning_config": versioning_config,
         }
 
@@ -79,7 +76,7 @@ def pophive():
             "table_name": config["long_table_name"],
             "columns": CONST.LONG_TABLE_COLUMN_TYPES,
             "primary_keys": CONST.LONG_TABLE_PRIMARY_KEYS,
-            "overwrite": config["overwrite_flag"],
+            "overwrite": True,
         },
     )
 
@@ -90,7 +87,7 @@ def pophive():
         s3_bucket=GLOBAL_CONST.AWS_S3_BUCKET,
         s3_key=config["filename"],
         postgres_table_name=f"{CONST.PIPELINE_ID}.{config['load_table_name']}",
-        mode=config["overwrite_mode"],
+        mode="drop-create",
         schema_types=CONST.COMMON_SOURCE_COLUMNS,
         trigger_rule="none_failed_min_one_success",
     )

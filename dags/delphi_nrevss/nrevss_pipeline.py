@@ -59,16 +59,12 @@ def nrevss():
         # so multiple files sharing a source_date don't collide on table names.
         file_ts = re.search(r"(\d{8}T\d{6})", filename).group(1).lower()
 
-        overwrite_flag = asset_metadata.get("overwrite_flag", False) or CONST.RUNTIME_ENVIRONMENT == "local"
-
         versioning_config = resolve_config_bundle(
             GLOBAL_CONST.VERSIONING_CONFIG, triggering_asset_events, CONST.ASSET, context
         )
         return {
             **{k: v for k, v in asset_metadata.items() if k not in versioning_config},
             "file_ts": file_ts,
-            "overwrite_flag": overwrite_flag,
-            "overwrite_mode": "drop-create" if overwrite_flag else "create",
             "pull_table_name": f"{CONST.PIPELINE_ID}_{file_ts}",
             "norm_table_name": f"{CONST.PIPELINE_ID}_norm_{file_ts}",
             "long_table_name": f"{CONST.PIPELINE_ID}_long_{file_ts}",
@@ -86,7 +82,7 @@ def nrevss():
             "source": CONST.PIPELINE_ID,
             "table_name": config["long_table_name"],
             "columns": CONST.LONG_TABLE_COLUMNS,
-            "overwrite": config["overwrite_flag"],
+            "overwrite": True,
             "primary_keys": CONST.LONG_TABLE_PRIMARY_KEYS,
         },
     )
@@ -97,7 +93,7 @@ def nrevss():
         s3_key=config["filename"],
         postgres_table_name=f"{CONST.PIPELINE_ID}.{config['pull_table_name']}",
         schema_types=None,
-        mode=config["overwrite_mode"],
+        mode="drop-create",
         postgres_conn_id=GLOBAL_CONST.PG_CONN_ID,
         aws_conn_id=GLOBAL_CONST.AWS_CONN_ID,
         trigger_rule="none_failed_min_one_success",
