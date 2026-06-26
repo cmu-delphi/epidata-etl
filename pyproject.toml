@@ -53,7 +53,7 @@ python = "./.venv"
 line-length = 120
 force-exclude = true
 src = ["dags"]
-extend-exclude = ["tests"]
+extend-exclude = ["tests", "dags/**/docs/*"]
 
 [tool.coverage.report]
 exclude_lines = [

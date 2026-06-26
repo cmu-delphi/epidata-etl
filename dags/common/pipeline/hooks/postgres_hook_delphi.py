@@ -286,7 +286,14 @@ class PostgresHookDelphi(PostgresHook):
 
         jinja_template = Template(sql)
         context_plus = context.copy()
-        rendered_params = {key: context["ti"].task.render_template(value, context) for key, value in params.items()}
+        # Under render_template_as_native_obj=True, Jinja's native_concat
+        # renders an empty-string template to None (it concatenates zero
+        # chunks). "" is a legitimate param value (e.g. signal_suffix), so
+        # restore it rather than letting None leak into the SQL.
+        rendered_params = {
+            key: "" if value == "" else context["ti"].task.render_template(value, context)
+            for key, value in params.items()
+        }
         context_plus["params"] = rendered_params
         return render_template(
             jinja_template,
