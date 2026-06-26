@@ -195,6 +195,7 @@ touch-env:
         echo "AWS_S3_BUCKET=localdev" >> {{env_dir}}/{{env_file}}
         echo "QUARTZ_STASH_S3_BUCKET=localdev" >> {{env_dir}}/{{env_file}}
         echo "RUNTIME_ENVIRONMENT=local" >> {{env_dir}}/{{env_file}}
+        echo "SKIP_ACQUISITION=true" >> {{env_dir}}/{{env_file}}
         echo "{{env_dir}}/{{env_file}} created."
     else
         echo "{{env_dir}}/{{env_file}} already exists."
