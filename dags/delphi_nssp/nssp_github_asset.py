@@ -125,16 +125,12 @@ def nssp_github_asset():
     @task
     def notify_slack_task(text: str = "github pull successful", **context) -> None:  # noqa: ARG001
         logger = structlog.get_logger("airflow.task")
-        if CONST.RUNTIME_ENVIRONMENT == "production" and CONST.SEND_SLACK:
-            channel = "#nssp-external"
-        elif CONST.RUNTIME_ENVIRONMENT == "development" and CONST.TEST_SLACK:
-            channel = "#test-airflow-noti"
-            slack_notifier = SlackNotifier(slack_conn_id=CONST.NSSP_SLACK_CONN_ID, channel=channel, text=text)
-            logger.info("Sending slack notification for nssp github pull", channel=channel)
-            slack_notifier.notify({})
-        else:
-            logger.info("Skipping slack notification")
-            raise AirflowSkipException("Skipping slack notification")
+        if not CONST.SLACK_CHANNEL:
+            logger.info("NSSP_SLACK_CHANNEL not set, skipping slack notification")
+            raise AirflowSkipException("NSSP_SLACK_CHANNEL not set; skipping slack notification")
+        slack_notifier = SlackNotifier(slack_conn_id=CONST.NSSP_SLACK_CONN_ID, channel=CONST.SLACK_CHANNEL, text=text)
+        logger.info("Sending slack notification for nssp github pull", channel=CONST.SLACK_CHANNEL)
+        slack_notifier.notify({})
 
     asset_metadata = add_asset_metadata()
     notify_slack = notify_slack_task()
