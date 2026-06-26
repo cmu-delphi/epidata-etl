@@ -9,12 +9,8 @@ from dags.common.core.constants import ASSET_SUFFIX, RUNTIME_ENVIRONMENT
 POKE_INTERVAL_IN_MIN = 10
 TIMEOUT_IN_DAYS = 8
 SCHEDULE_OVERRIDE = os.getenv("VA_RESPIRATORY_ASSET_SCHEDULE", None)
-match RUNTIME_ENVIRONMENT:
-    case "production" | "development":
-        SCHEDULE = SCHEDULE_OVERRIDE or "@continuous"
-
-    case "local" | _:
-        SCHEDULE = SCHEDULE_OVERRIDE or None
+# Continuous everywhere except local, where it's manual (set SCHEDULE_OVERRIDE to change).
+SCHEDULE = SCHEDULE_OVERRIDE or (None if RUNTIME_ENVIRONMENT == "local" else "@continuous")
 
 
 PIPELINE_ID = "va_respiratory"
@@ -27,3 +23,4 @@ url = "https://www.accesstocare.va.gov/Healthcare/%C3%85SeasonalDiseaseReview"
 
 HTTP_CONN_ID = "va_respiratory_default"
 RAW_FILE_TYPE_MAPPING = {"cases": "SeasonalReviewCases", "vaccines": "SeasonalReviewVaccines"}
+LOOKBACK_DAYS = 60

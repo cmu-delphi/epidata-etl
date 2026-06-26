@@ -26,7 +26,7 @@ import os
 import re
 import shutil
 import subprocess
-from collections import Counter, defaultdict
+from collections import Counter
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
@@ -227,24 +227,6 @@ def _compute_common_hash(f: Path, cols: list[str]) -> str:
     return sha.hexdigest()
 
 
-def _hash_task(task: tuple[Path, list[str]]) -> tuple[Path, str]:
-    f, cols = task
-    return f, _compute_common_hash(f, cols)
-
-
-def _extract_date_from_path(file_path: Path) -> str:
-    """Extract YYYYMMDD date from the parent directory name."""
-    return file_path.parent.name
-
-
-def _load_source_map() -> dict[str, str]:
-    if not MANIFEST_PATH.exists():
-        print("Warning: manifest.csv not found; source annotations will be unavailable.")
-        return {}
-    with MANIFEST_PATH.open(newline="") as fh:
-        return {row["path"]: row["source"] for row in csv.DictReader(fh)}
-
-
 def _append_manifest(output_path: Path, source: str) -> None:
     rel = output_path.relative_to(ORGANIZED_DATA_DIR)
     date = output_path.parent.name
@@ -386,7 +368,7 @@ def process_github(dry_run: bool = True):
             df.write_parquet(new_file)
         else:
             pl.read_csv(file, null_values=["NA"], schema_overrides=SCHEMA_OVERRIDES).to_pandas().to_csv(
-                new_file, index=False, compression="gzip"
+                new_file, index=False, compression={"method": "gzip", "mtime": 0}
             )
         _append_manifest(new_file, "github")
 
@@ -398,114 +380,6 @@ def do_all():
     process_github(dry_run=False)
     process_prod(dry_run=False)
     process_covidcast_indicators(dry_run=False)
-
-
-@app.command()
-def dedup(
-    data_dir: Path = ORGANIZED_DATA_DIR,
-    dry_run: bool = typer.Option(True, help="If True, only print what would be deleted without actually deleting."),
-):
-    """Remove duplicate files, keeping only the earliest version.
-
-    Compares files on their full column set; identical files keep the earliest-dated copy.
-    """
-    if not data_dir.exists():
-        print(f"Error: Directory not found: {data_dir}")
-        raise typer.Exit(1)
-
-    source_map = _load_source_map()
-    files = sorted([*data_dir.glob("**/*.csv.gz"), *data_dir.glob("**/*.parquet")])
-    if not files:
-        print(f"No .csv.gz or .parquet files found in {data_dir}")
-        return
-    print(f"Found {len(files)} files to analyze...")
-
-    print("Reading column sets...")
-    with ProcessPoolExecutor(max_workers=os.cpu_count(), mp_context=multiprocessing.get_context("spawn")) as pool:
-        col_sets = dict(zip(files, pool.map(_get_columns, files)))
-
-    tasks = [(f, sorted(col_sets[f])) for f in files]
-    print(f"Computing {len(tasks)} hashes in parallel...")
-    hash_to_files: dict[str, list[Path]] = defaultdict(list)
-    hashes_done = 0
-    with ProcessPoolExecutor(max_workers=os.cpu_count(), mp_context=multiprocessing.get_context("spawn")) as pool:
-        futures = [pool.submit(_hash_task, t) for t in tasks]
-        for future in as_completed(futures):
-            f, h = future.result()
-            hash_to_files[h].append(f)
-            hashes_done += 1
-            if hashes_done % 50 == 0 or hashes_done == len(tasks):
-                print(f"  [{hashes_done}/{len(tasks)}] hashes done...")
-
-    def _fmt(f: Path) -> str:
-        rel = str(f.relative_to(data_dir))
-        return f"{rel} [{source_map.get(rel, 'unknown')}]"
-
-    files_to_delete: list[Path] = []
-    cross_source_kept: Counter[str] = Counter()
-    duplicate_sets = 0
-
-    for h, file_list in hash_to_files.items():
-        if len(file_list) <= 1:
-            continue
-        sorted_files = sorted(file_list, key=lambda f: (_extract_date_from_path(f), 0 if f.suffix == ".parquet" else 1))
-        keep_file = sorted_files[0]
-        delete_files = sorted_files[1:]
-        sources = {source_map.get(str(f.relative_to(data_dir)), "unknown") for f in file_list}
-        if len(sources) > 1:
-            cross_source_kept[source_map.get(str(keep_file.relative_to(data_dir)), "unknown")] += 1
-        duplicate_sets += 1
-        print(f"\nDuplicate set (hash: {h[:12]}...):")
-        print(f"  Keep:   {_fmt(keep_file)}")
-        for f in delete_files:
-            print(f"  Delete: {_fmt(f)}")
-        files_to_delete.extend(delete_files)
-
-    print(f"\n{'=' * 60}")
-    print(f"Summary:")
-    print(f"  Total files: {len(files)}")
-    print(f"  Unique files: {len(hash_to_files)}")
-    print(f"  Duplicate sets: {duplicate_sets}")
-    print(f"  Files to delete: {len(files_to_delete)}")
-    print(f"  Cross-source duplicates: {sum(cross_source_kept.values())}")
-    for source, count in sorted(cross_source_kept.items()):
-        print(f"    Kept {source}: {count}")
-
-    if not files_to_delete:
-        print("\nNo duplicates found.")
-        return
-
-    if dry_run:
-        print("\n[DRY RUN] No files were modified. Run with --no-dry-run to apply.")
-    else:
-        _apply_changes(files_to_delete, [], data_dir)
-
-
-def _apply_changes(
-    files_to_delete: list[Path],
-    files_to_move: list[tuple[Path, Path]],
-    data_dir: Path,
-) -> None:
-    print(f"\nDeleting {len(files_to_delete)} duplicate files...")
-    for file_path in files_to_delete:
-        file_path.unlink()
-        print(f"  Deleted: {file_path.relative_to(data_dir)}")
-
-    if files_to_move:
-        print(f"\nMoving {len(files_to_move)} files to earlier date directories...")
-        for src, dst in files_to_move:
-            if dst.exists():
-                print(f"  Warning: destination {dst.relative_to(data_dir)} already exists, skipping")
-                continue
-            src.rename(dst)
-            print(f"  Moved: {src.relative_to(data_dir)} -> {dst.relative_to(data_dir)}")
-
-    for dir_path in sorted(data_dir.glob("**/"), reverse=True):
-        if dir_path.is_dir() and not any(dir_path.iterdir()):
-            dir_path.rmdir()
-            print(f"  Removed empty directory: {dir_path.relative_to(data_dir)}")
-
-    print("\nDeduplication complete!")
 
 
 @app.command()

@@ -20,9 +20,9 @@ from dags.common.pipeline.utils.crosswalk_build import (
 )
 from dags.common.pipeline.utils.crosswalk_schema import CROSSWALK_PARQUET_SCHEMA
 
-# A two-row GeoCorr export: one metro Maricopa county row (kept) and one micro
-# row (dropped by the Metro filter). Columns mirror the GeoCorr selection used
-# by the build.
+# A two-row GeoCorr export: one metro Maricopa county row and one micro row.
+# Both are kept -- Metro and Micro are both valid Core Based Statistical
+# Areas. Columns mirror the GeoCorr selection used by the build.
 GEOCORR_CSV = (
     "state,stab,county,zcta,cbsa20,cbsatype20,hsa19,hrr19,afact,"
     "CountyName,CBSAName20,ZIPName,HSAName,HRRName,pop20\n"
@@ -30,6 +30,12 @@ GEOCORR_CSV = (
     "Maricopa AZ,Phoenix,Phoenix ZIP,Phoenix HSA,Phoenix HRR,1000\n"
     "04,AZ,04012,85300,12345,Micro,779,780,1.0,"
     "La Paz AZ,Parker,Parker ZIP,Parker HSA,Parker HRR,500\n"
+)
+
+# A row outside any CBSA, using GeoCorr's own sentinels for that case.
+GEOCORR_CSV_RURAL_ROW = (
+    "04,AZ,04021,85501,99999, ,781,782,1.0,"
+    "Gila AZ,[not in a CBSA],Globe ZIP,Globe HSA,Globe HRR,200\n"
 )
 
 CENSUS_CSV = (
@@ -81,8 +87,8 @@ def test_non_utf8_geocorr_bytes_are_read_lossily():
         hhs_codes_df=HHS_CODES_DF,
         nci_hsa_df=NCI_HSA_DF,
     )
-    assert df.height == 1
-    assert df["county"].to_list() == ["04013"]
+    assert df.height == 2
+    assert set(df["county"].to_list()) == {"04013", "04012"}
 
 
 def test_fetch_helpers_accept_injected_csv_source():
@@ -105,11 +111,30 @@ def test_legacy_source_urls_cover_all_tables():
     assert all(u.startswith("https://") and "/2020/" in u for u in urls.values())
 
 
-def test_micro_cbsa_rows_are_dropped():
+def test_metro_and_micro_cbsa_rows_are_kept():
     df = _build()
-    # Only the Metro Maricopa row survives the cbsatype20 filter.
-    assert df.height == 1
-    assert df["county"].to_list() == ["04013"]
+    # Both Metro and Micro rows survive -- neither is filtered out.
+    assert df.height == 2
+    assert set(df["county"].to_list()) == {"04013", "04012"}
+
+
+def test_non_cbsa_sentinel_gets_synthetic_per_state_msa():
+    # A county outside any CBSA carries GeoCorr's own sentinel (msa='99999',
+    # msa_name='[not in a CBSA]') rather than a blank. Rather than NULL (which
+    # would drop it from any msa-keyed aggregation), it gets a synthetic
+    # per-state non-metro code so a county -> msa -> state rollup still
+    # recovers it under the right state.
+    geocorr = GEOCORR_CSV + GEOCORR_CSV_RURAL_ROW
+    df = build_geocorr_crosswalk(
+        geocorr_csv=geocorr.encode(),
+        census_csv=CENSUS_CSV.encode(),
+        state_codes_df=STATE_CODES_DF,
+        hhs_codes_df=HHS_CODES_DF,
+        nci_hsa_df=NCI_HSA_DF,
+    )
+    row = df.filter(pl.col("county") == "04021").row(0, named=True)
+    assert row["msa"] == "90004"  # 90000 + state FIPS 04
+    assert row["msa_name"] == "Non-metro, AZ"
 
 
 def test_joined_and_derived_columns():

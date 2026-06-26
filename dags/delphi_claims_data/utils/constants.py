@@ -8,29 +8,22 @@ from airflow.timetables.trigger import CronTriggerTimetable
 from dags.common.core.constants import BASE_SQL_PATH, RUNTIME_ENVIRONMENT
 
 SCHEDULE_OVERRIDE = os.getenv("CLAIMS_ASSET_SCHEDULE", None)
-match RUNTIME_ENVIRONMENT:
-    case "production" | "development":
-        # We generally want production and development to run either continuously or
-        # at some regular schedule.
-        # In the case of Claims, they have a very regular update cadence, which we know.
-        # TODO: when we are no longer using acquisition, we can set this to a faster cadence of
-        # mornings at 8 and evening at 20; but for now, a latency of 12 hours on this atm is not a problem
-        # CronTriggerTimetable("0 8,20 * * *", timezone="UTC")
-        SCHEDULE = SCHEDULE_OVERRIDE or CronTriggerTimetable(
-            "0 22 * * *",  # only in the evening
-            timezone="UTC",
-        )
-    case "local" | _:
-        # In local, just modify this variable to get the desired schedule.
-        SCHEDULE = SCHEDULE_OVERRIDE or None
+# Claims has a regular update cadence, so we use a daily cron rather than @continuous.
+# Local is manual (set SCHEDULE_OVERRIDE to change).
+# TODO: when we are no longer using acquisition, we can set this to a faster cadence of
+# mornings at 8 and evening at 20; but for now, a latency of 12 hours on this atm is not a problem
+# CronTriggerTimetable("0 8,20 * * *", timezone="UTC")
+SCHEDULE = SCHEDULE_OVERRIDE or (
+    None if RUNTIME_ENVIRONMENT == "local" else CronTriggerTimetable("0 22 * * *", timezone="UTC")
+)
 
 # the column types expected in storage
 SOURCE_COLTYPES = {
     "servicedate": "date",
-    "patcountyfips": "varchar(5)",
-    "pathrrname": "varchar(40)",
+    "patcountyfips": "text",
+    "pathrrname": "text",
     "pathrrid": "numeric",
-    "patagegroup": "varchar(15)",
+    "patagegroup": "text",
     "denominator": "numeric",
     "flu1": "numeric",
     "covid_like": "numeric",
@@ -91,10 +84,10 @@ VERSIONED_SIGNALS = [
 ]
 
 LONG_TABLE_COLUMN_TYPES = {
-    "signal": "VARCHAR(255)",
-    "geo_type": "VARCHAR(255)",
-    "geo_value": "VARCHAR(255)",
-    "fill_method": "VARCHAR(255)",
+    "signal": "TEXT",
+    "geo_type": "TEXT",
+    "geo_value": "TEXT",
+    "fill_method": "TEXT",
     "time_value": "DATE",
     "value": "DOUBLE PRECISION",
 }

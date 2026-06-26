@@ -12,14 +12,8 @@ ASSET = Asset(ASSET_NAME)
 
 # Schedule override based on environment
 SCHEDULE_OVERRIDE = os.getenv("NSSP_SOCRATA_ASSET_SCHEDULE", None)
-match RUNTIME_ENVIRONMENT:
-    case "production" | "development":
-        # We generally want production and development to run either continuously or
-        # at some regular schedule.
-        SCHEDULE = SCHEDULE_OVERRIDE or "@continuous"
-    case "local" | _:
-        # In local, just modify this variable to get the desired schedule.
-        SCHEDULE = SCHEDULE_OVERRIDE or None
+# Continuous everywhere except local, where it's manual (set SCHEDULE_OVERRIDE to change).
+SCHEDULE = SCHEDULE_OVERRIDE or (None if RUNTIME_ENVIRONMENT == "local" else "@continuous")
 
 # How often the sensor polls for new data
 POKE_INTERVAL_IN_MIN = 10
@@ -32,8 +26,8 @@ PATH = "auxiliary-data/nssp-raw-data"
 
 LONG_TABLE_NAME = "long"
 
-TEST_SLACK = os.getenv("NSSP_TEST_SLACK", False)
-SEND_SLACK = os.getenv("NSSP_SEND_SLACK", False)
+# Slack notifications are skipped unless NSSP_SLACK_CHANNEL is set to a channel.
+SLACK_CHANNEL = os.getenv("NSSP_SLACK_CHANNEL")
 
 SOCRATA_PREFIX = "socrata"
 DATASET_MAPPING = {SOCRATA_PREFIX: "rdmq-nq56"}
@@ -57,10 +51,10 @@ NSSP_SLACK_CONN_ID = "nssp_slack_conn_id"
 LEGACY_ACQ_TIME_TYPE = "week"
 LONG_TABLE_PRIMARY_KEYS = ["signal", "geo_type", "geo_value", "fill_method", "time_value"]
 LONG_TABLE_COLUMN_TYPES = {
-    "signal": "VARCHAR(255)",
-    "geo_type": "VARCHAR(255)",
-    "geo_value": "VARCHAR(255)",
-    "fill_method": "VARCHAR(255)",
+    "signal": "TEXT",
+    "geo_type": "TEXT",
+    "geo_value": "TEXT",
+    "fill_method": "TEXT",
     "time_value": "DATE",
     "value": "DOUBLE PRECISION",
 }

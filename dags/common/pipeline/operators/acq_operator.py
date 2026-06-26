@@ -19,8 +19,6 @@ from scp import SCPClient
 DEBUG = True
 nonce_len = 7
 
-RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT", "local")
-
 
 class AcquisitionOperator(BaseOperator):
     """
@@ -94,9 +92,13 @@ class AcquisitionOperator(BaseOperator):
         #     "{time_value:YYYYMMDD}_{geo_type}_{signal}.csv" )
         # filenames for weekly data should look like: "weekly_{time_value:YYYYWW}_{geo_type}_{signal}.csv"
         # TODO: should we put these in some specific scratch directory location, or is the local CWD ok?
-        if self.skip_flag or os.getenv("SKIP_ACQUISITION_TASK", "false").lower() == "true":
-            # TODO: consider using this instead of or in addition to the above: RUNTIME_ENVIRONMENT=="forecasting"
-            raise AirflowSkipException("Skipping task due to SKIP_ACQUISITION_TASK==True.")
+        # SKIP_ACQUISITION and SKIP_ACQUISITION_TASK are aliases: either one skips the whole task.
+        skip_acquisition = (
+            os.getenv("SKIP_ACQUISITION", "false").lower() == "true"
+            or os.getenv("SKIP_ACQUISITION_TASK", "false").lower() == "true"
+        )
+        if self.skip_flag or skip_acquisition:
+            raise AirflowSkipException("Skipping task: skip_flag or SKIP_ACQUISITION/SKIP_ACQUISITION_TASK set.")
 
         # get run parameters:
         context = kwargs["context"]
@@ -134,14 +136,8 @@ class AcquisitionOperator(BaseOperator):
                 self.logger.info("transaction rollback complete")
         pg_conn.close()
 
-        if RUNTIME_ENVIRONMENT == "local":
-            self.logger.warning(
-                "local runtime environment detected, skipping file transfer and acquisition job trigger."
-            )
-        else:
-            dest_dir = self._send_csv_files(base_dir)
-
-            self._trigger_cronicle_job(dest_dir)
+        dest_dir = self._send_csv_files(base_dir)
+        self._trigger_cronicle_job(dest_dir)
 
         self.logger.info("Acquisition Task complete")
 
@@ -152,10 +148,10 @@ class AcquisitionOperator(BaseOperator):
         create_epidata_table = f"""
             DROP TABLE IF EXISTS {self.load_table};
             CREATE TABLE {self.load_table} (
-                time_value VARCHAR NOT NULL,
-                geo_type VARCHAR NOT NULL,
-                geo_value VARCHAR NOT NULL,
-                signal VARCHAR NOT NULL,
+                time_value TEXT NOT NULL,
+                geo_type TEXT NOT NULL,
+                geo_value TEXT NOT NULL,
+                signal TEXT NOT NULL,
                 value FLOAT
             );
             CREATE INDEX ON {self.load_table} (geo_type, signal, time_value);
@@ -181,7 +177,7 @@ class AcquisitionOperator(BaseOperator):
             insert_table = f"""
                 INSERT INTO {self.load_table}
                 SELECT
-                    REPLACE(CAST(time_value AS VARCHAR), '-', '') as time_value,
+                    REPLACE(CAST(time_value AS TEXT), '-', '') as time_value,
                     '{geo_type}' as geo_type,
                     geo_value,
                     '{signal}' as signal,

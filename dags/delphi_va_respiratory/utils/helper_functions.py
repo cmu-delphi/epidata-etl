@@ -6,6 +6,7 @@ from typing import List
 from airflow.exceptions import AirflowFailException
 from airflow.providers.http.hooks.http import HttpHook
 
+from dags.common.asset.utils.helper_functions import get_http_content_hash
 from dags.common.core.constants import USER_AGENT
 from dags.delphi_va_respiratory.utils.constants import HTTP_CONN_ID
 
@@ -37,3 +38,18 @@ def scrape_csv_filename(raw_file_suffix, log) -> List[str]:
 
     log.info("Found filename matches on VA website", matches=matches)
     return matches
+
+
+def get_va_content_hash(filename: str, log) -> str | None:
+    """Return MD5 of the gzipped VA CSV (with mtime=0), or None if the file no longer exists on the website."""
+    endpoint = f"/DataFileDownloads?container=seasonal-review&filePath={filename}"
+    try:
+        head = HttpHook(method="HEAD", http_conn_id=HTTP_CONN_ID).run(endpoint, headers={"User-Agent": USER_AGENT})
+        content_type = head.headers.get("Content-Type", "")
+        if "csv" not in content_type and "octet-stream" not in content_type:
+            log.info("VA file not found or not a CSV — skipping", filename=filename)
+            return None
+        return get_http_content_hash(HTTP_CONN_ID, endpoint)
+    except Exception as exc:
+        log.warning("Failed to hash VA file", filename=filename, error=str(exc))
+        return None

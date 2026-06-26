@@ -10,14 +10,8 @@ POKE_INTERVAL_IN_MIN = 10
 TIMEOUT_IN_DAYS = 8
 # Schedule override based on environment
 SCHEDULE_OVERRIDE = os.getenv("NREVSS_SOCRATA_ASSET_SCHEDULE", None)
-match RUNTIME_ENVIRONMENT:
-    case "production" | "development":
-        # We generally want production and development to run either continuously or
-        # at some regular schedule.
-        SCHEDULE = SCHEDULE_OVERRIDE or "@continuous"
-    case "local" | _:
-        # In local, just modify this variable to get the desired schedule.
-        SCHEDULE = SCHEDULE_OVERRIDE or None
+# Continuous everywhere except local, where it's manual (set SCHEDULE_OVERRIDE to change).
+SCHEDULE = SCHEDULE_OVERRIDE or (None if RUNTIME_ENVIRONMENT == "local" else "@continuous")
 
 PIPELINE_ID = "nrevss"
 ASSET_NAME = f"{PIPELINE_ID}_{ASSET_SUFFIX}"
@@ -72,7 +66,7 @@ LONG_TABLE_PRIMARY_KEYS = {
     "signal": "TEXT",
     "geo_type": "TEXT",
     "geo_value": "TEXT",
-    "fill_method": "VARCHAR(255)",
+    "fill_method": "TEXT",
     "time_value": "TIMESTAMP",
 }
 LONG_TABLE_COLUMNS = {

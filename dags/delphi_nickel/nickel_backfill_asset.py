@@ -83,7 +83,6 @@ def nickel_backfill_dag():
     @task(outlets=[CONST.ASSET], map_index_template="{{ file_dict.filename }}", trigger_rule="all_done")
     def create_asset_events(file_dict, **context):
         file_dict["init_versioning_with_indices"] = False
-        file_dict["overwrite_flag"] = True
         merged_file = ensure_dag_params(file_dict, DAG_PARAMS, context)
         throttle_asset_event(
             context,

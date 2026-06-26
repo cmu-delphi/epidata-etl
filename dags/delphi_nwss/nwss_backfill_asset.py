@@ -117,12 +117,13 @@ def nwss_backfill_dag():
     )
     def create_asset_events(file_dict, **context):
         file_dict["init_versioning_with_indices"] = False
-        file_dict["overwrite_flag"] = True
         merged_file = ensure_dag_params(file_dict, DAG_PARAMS, context)
         throttle_asset_event(
             context,
             dag_id=CONST.PIPELINE_ID,
-            sources=["main"],  # Only one queue for NWSS, since all sources go to the same versioning table.
+            # One queue per versioned table; must match the version_table_name
+            # of every versioning group in nwss_pipeline.
+            sources=["main", "aux_data"],
             queue_key=merged_file["filename"],
             report_ts_nominal=pendulum.from_format(merged_file["source_date"], "YYYYMMDD"),
         )

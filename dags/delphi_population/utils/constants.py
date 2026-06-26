@@ -12,8 +12,8 @@ KEY_COLUMNS = ("geo_type", "geo_value", "year")
 MISSING = [("population", "zip", 2010), ("population", "zip", 2009)]
 
 POPULATION_COLUMNS = {
-    "geo_type": "varchar(10)",
-    "geo_value": "varchar(10)",
+    "geo_type": "text",
+    "geo_value": "text",
     "year": "int4",
     "population": "float",
 }

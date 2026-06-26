@@ -180,15 +180,6 @@ uv-pytest:
 astro-pytest:
     astro dev pytest --env .env/.dev.env
 
-# Run development CI/CD tests
-local-development-cicd:
-    #!/usr/bin/env bash
-    if [ ! command -v uv ]; then
-        uv run tools/deploy_development.py local-run --verbose --all
-    else
-        python tools/deploy_development.py local-run --verbose --all
-    fi
-
 #
 # Environment variables
 #
@@ -204,6 +195,7 @@ touch-env:
         echo "AWS_S3_BUCKET=localdev" >> {{env_dir}}/{{env_file}}
         echo "QUARTZ_STASH_S3_BUCKET=localdev" >> {{env_dir}}/{{env_file}}
         echo "RUNTIME_ENVIRONMENT=local" >> {{env_dir}}/{{env_file}}
+        echo "SKIP_ACQUISITION=true" >> {{env_dir}}/{{env_file}}
         echo "{{env_dir}}/{{env_file}} created."
     else
         echo "{{env_dir}}/{{env_file}} already exists."
@@ -261,6 +253,24 @@ dump-airflow-connections:
 format:
     uv run ruff check --fix dags tests
     uv run ruff format dags tests
+
+#
+# Notebooks
+#
+# Marimo notebooks live in notebooks/. Each one is a standalone .py or .md file
+# with inline PEP 723 deps -- no project dependency needed.  Render a marimo
+# notebook to a static HTML file, alongside the source by default. Usage:
+# just render-notebook notebooks/foo.py [out.html]
+render-notebook notebook output="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    notebook="{{notebook}}"
+    out="{{output}}"
+    if [ -z "$out" ]; then
+        out="${notebook%.*}.html"
+    fi
+    uvx marimo export html --sandbox "$notebook" -o "$out" -f
+    echo "Rendered to $out"
 
 # Show outdated packages, filtered to just the ones pinned in requirements.txt.
 # The trailing whitespace match (not \b) anchors to the end of the package

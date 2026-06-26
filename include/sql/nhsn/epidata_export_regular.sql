@@ -6,7 +6,7 @@ SELECT
     '{{ signal_name }}' as signal,
     '{{ geo_type }}' as geo_type,
     geo_id as geo_value,
-    REPLACE(LEFT(CAST(time_value AS VARCHAR), 10), '-' , '') as time_value,
+    REPLACE(LEFT(CAST(time_value AS TEXT), 10), '-' , '') as time_value,
     val as value,
     NULL as sample_size,
     NULL as se

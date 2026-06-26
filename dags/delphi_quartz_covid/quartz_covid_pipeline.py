@@ -19,16 +19,12 @@ DAG_ID = "quartz_covid"
 QUARTZ_STASH_S3_BUCKET = os.getenv("QUARTZ_STASH_S3_BUCKET", "localdev")
 RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT", "local")
 SCHEDULE_OVERRIDE = os.getenv("QUARTZ_COVID_ASSET_SCHEDULE", None)
-match RUNTIME_ENVIRONMENT:
-    case "production" | "development":
-        # We generally want production and development to run either continuously or
-        # at some regular schedule.
-        SCHEDULE = SCHEDULE_OVERRIDE or None
-    case "local" | _:
-        # In local, just modify this variable to get the desired schedule.
-        SCHEDULE = SCHEDULE_OVERRIDE or EventsTimetable(
-            event_dates=[pendulum.from_format("2024-09-13T12:00:00", "YYYY-MM-DDTHH:mm:ss")]
-        )
+# Under construction: no automatic schedule outside local; local runs on a single fixed date.
+SCHEDULE = SCHEDULE_OVERRIDE or (
+    EventsTimetable(event_dates=[pendulum.from_format("2024-09-13T12:00:00", "YYYY-MM-DDTHH:mm:ss")])
+    if RUNTIME_ENVIRONMENT == "local"
+    else None
+)
 
 
 @dag(
@@ -45,8 +41,6 @@ match RUNTIME_ENVIRONMENT:
     max_active_runs=1,
 )
 def quartz_covid():
-    overwrite_flag = RUNTIME_ENVIRONMENT == "local"
-
     create_source_table = SQLExecuteQueryOperator(
         task_id="create_source_table",
         conn_id="postgres_default",
@@ -55,7 +49,7 @@ def quartz_covid():
             "table_name": "pull_data",
             "columns": ALL_SOURCE_COLUMNS,
             "source": DAG_ID,
-            "overwrite": overwrite_flag,
+            "overwrite": True,
         },
     )
 
@@ -90,7 +84,7 @@ def quartz_covid():
         s3_key=s3_key,
         postgres_table_name=f"{DAG_ID}.pull_data_{'{{ ds_nodash }}'}",
         schema_types=ALL_SOURCE_COLUMNS,
-        mode="drop-create" if overwrite_flag else "create",
+        mode="drop-create",
     )
 
     create_schemas = make_create_schema_task(DAG_ID, versioning_schema=None)

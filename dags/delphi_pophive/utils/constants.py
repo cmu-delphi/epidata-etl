@@ -15,18 +15,11 @@ POKE_INTERVAL_IN_MIN = 10
 TIMEOUT_IN_DAYS = 30
 SCHEDULE_OVERRIDE = os.getenv("POPHIVE_ASSET_SCHEDULE", None)
 
-match RUNTIME_ENVIRONMENT:
-    case "production" | "development":
-        # We generally want production and development to run either continuously or
-        # at some regular schedule.
-        SCHEDULE = SCHEDULE_OVERRIDE or "@continuous"
-        OWNER = "PopHIVE"
-    case "local" | _:
-        # In local, just modify this variable to get the desired schedule.
-        SCHEDULE = SCHEDULE_OVERRIDE or None
-
-        # In local, we want to change the github repo
-        OWNER = "cmu-delphi"
+_IS_LOCAL = RUNTIME_ENVIRONMENT == "local"
+# Continuous everywhere except local, where it's manual (set SCHEDULE_OVERRIDE to change).
+SCHEDULE = SCHEDULE_OVERRIDE or (None if _IS_LOCAL else "@continuous")
+# In local, point at the public github repo.
+OWNER = "cmu-delphi" if _IS_LOCAL else "PopHIVE"
 
 # legacy acquisition params
 # If "day", then the second report in a day will be treated as a patch. If
@@ -93,11 +86,11 @@ COMMON_SOURCE_COLUMNS = {
 }
 
 LONG_TABLE_COLUMN_TYPES = {
-    "signal": "VARCHAR(255)",
-    "geo_type": "VARCHAR(255)",
-    "geo_value": "VARCHAR(255)",
-    "age_group": "VARCHAR(255)",
-    "fill_method": "VARCHAR(255)",
+    "signal": "TEXT",
+    "geo_type": "TEXT",
+    "geo_value": "TEXT",
+    "age_group": "TEXT",
+    "fill_method": "TEXT",
     "time_value": "DATE",
     "value": "DOUBLE PRECISION",
 }
@@ -118,11 +111,9 @@ IGNORED_FILES = {
     # CONTEXT:  COPY pull_data_20250811, line 52834, column time: "2023"
     # InvalidDatetimeFormat: invalid input syntax for type date: "2023"
     # CONTEXT:  COPY pull_data_20250811, line 52834, column time: "2023"
+    # Stays ignored: fails at S3->Postgres load on a malformed date, which the
+    # normalization dedup does not address.
     "pophive/20250811/pophive_cosmos_20250811T191622.csv.gz",
-    # These are having duplicate value problems. Probably worth doing a deduplication pass in normalization.
-    "pophive/20260312/pophive_cosmos_20260312T144604.csv.gz",
-    "pophive/20260312/pophive_cosmos_20260312T033359.csv.gz",
-    "pophive/20260319/pophive_cosmos_20260319T013815.csv.gz",
-    "pophive/20260323/pophive_cosmos_20260323T025950.csv.gz",
-    "pophive/20260323/pophive_cosmos_20260323T024943.csv.gz",
+    # Duplicate-value files (20260312/20260319/20260323) are no longer ignored:
+    # normalize_pophive_table.sql now dedups on the normalized key (keep-last).
 }
