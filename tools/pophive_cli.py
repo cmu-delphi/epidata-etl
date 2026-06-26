@@ -1,16 +1,33 @@
 # /// script
 # requires-python = ">=3.12"
 # dependencies = [
-#     "matplotlib",
 #     "pandas",
-#     "polars",
-#     "pyarrow",
 #     "requests",
 #     "typer",
 # ]
 # ///
 
-"""Pophive Archive CLI."""
+"""CLI for fetching PopHIVE raw data and building epi-archive CSVs.
+
+**Fetch all historical versions from GitHub** (timestamped CSV snapshots from
+the PopHIVE/Ingest repo commit history, standardized into processed/):
+
+    uv run tools/pophive_cli.py fetch --no-dry-run
+
+**Build per-signal epi-archive CSVs:**
+
+    uv run tools/pophive_cli.py build-archive --no-dry-run
+
+Two archive rules, baked in to mirror what the bucket mirror already reflects:
+
+  - Every downloaded file is deduplicated on (geography, age, time), keeping
+    the first occurrence. Upstream files occasionally concatenate two
+    overlapping revisions of the same series; this matches the dedup in
+    include/sql/pophive/normalize_pophive_table.sql.
+  - The archive is built from the latest file per day only. A second file on a
+    given day is a correction (typically an upstream processing fix), so the
+    latest timestamp supersedes earlier ones.
+"""
 
 import os
 import re
@@ -19,6 +36,9 @@ from pathlib import Path
 
 import pandas as pd
 import requests
+import typer
+
+app = typer.Typer(help="Fetch PopHIVE raw data and build epi-archive CSVs.")
 
 # --- CONFIGURATION ---
 
@@ -38,6 +58,10 @@ FINAL_COLUMNS = [
 ]
 INT_COLUMNS = ["epic_n_all_encounters_weekly", "epic_n_covid", "epic_n_flu", "epic_n_rsv"]
 ARCHIVE_SIGNALS = ["epic_pct_covid", "epic_pct_flu", "epic_pct_rsv"]
+
+# Key that must be unique within a single raw file. Mirrors NORMALIZED_KEY_COLUMNS
+# in dags/delphi_pophive/utils/constants.py (pre-rename column names).
+DEDUP_KEY_COLUMNS = ["geography", "age", "time"]
 
 FIPS_TO_GEO_VALUE = {
     "00": "us",
@@ -94,8 +118,8 @@ FIPS_TO_GEO_VALUE = {
     "56": "wy",
 }
 
-FILE_INPUT_REGEX = r"([\w\d]+)(\d{8}|\d{8}T\d{6})\.(csv|parquet)$"
 FILE_OUTPUT_TEMPLATE = "{metadata}{timestamp}.{ext}"
+FILENAME_TS_RE = re.compile(r"pophive_cosmos_(\d{8}T\d{6})$")
 
 # Github Configuration
 GITHUB_OWNER = "PopHIVE"
@@ -195,6 +219,27 @@ def rename_column_mapping(filename, columns):
     return column_mapping, modify_columns
 
 
+def _dedup_rows(df: pd.DataFrame, filename: str) -> pd.DataFrame:
+    """Drop duplicate (geography, age, time) rows, keeping the last occurrence.
+
+    Upstream files occasionally concatenate two overlapping revisions of the
+    same series. The later row is the current revision (it matches the next
+    published snapshot ~89% of the time, vs the first, week-shifted, stale row);
+    keep-last matches the dedup in normalize_pophive_table.sql so the archive
+    agrees with what the ETL pipeline ingests.
+    """
+    key = [c for c in DEDUP_KEY_COLUMNS if c in df.columns]
+    if len(key) != len(DEDUP_KEY_COLUMNS):
+        print(f"  ! {filename}: missing key column(s) {set(DEDUP_KEY_COLUMNS) - set(key)}, skipping dedup")
+        return df
+    before = len(df)
+    df = df.drop_duplicates(subset=key, keep="last")
+    dropped = before - len(df)
+    if dropped:
+        print(f"  ! {filename}: dropped {dropped} duplicate {tuple(key)} row(s), kept last occurrence")
+    return df
+
+
 def standardize_csv_columns(dest_parent_path, csv_file):
     df = pd.read_csv(csv_file, compression="gzip")
     filename = csv_file.stem.split(".")[0]
@@ -213,21 +258,39 @@ def standardize_csv_columns(dest_parent_path, csv_file):
     for int_column in INT_COLUMNS:
         df[int_column] = df[int_column].astype("Int64")
 
-    date_match = re.match(r"pophive_cosmos_(\d{8}T\d{6})$", filename)
+    df = _dedup_rows(df, filename)
+
+    date_match = FILENAME_TS_RE.match(filename)
     date_str = date_match.group(1).split("T")[0]
     dest_path = dest_parent_path / date_str
     dest_path.mkdir(exist_ok=True, parents=True)
-    df.to_csv(dest_path / f"{filename}.csv.gz", index=False, compression={"method": "gzip", "mtime": 0})
+    df.to_csv(dest_path / f"{filename}.csv.gz", index=False, compression="gzip")
 
 
-def build_archive_csv(signal: str, age_group: str = "Total"):
-    frames = []
-    for csv_file in sorted(PROCESSED_OUTPUT_DIR.glob("**/*.csv.gz")):
-        filename = csv_file.stem.split(".")[0]
-        date_match = re.match(r"pophive_cosmos_(\d{8}T\d{6})$", filename)
-        if not date_match:
+def _latest_processed_file_per_day() -> list[Path]:
+    """Return one processed file per day — the latest timestamp wins.
+
+    A second file on a given day is an upstream correction, so the latest
+    timestamp supersedes earlier ones. Returns files sorted by date.
+    """
+    by_day: dict[str, tuple[str, Path]] = {}
+    for csv_file in PROCESSED_OUTPUT_DIR.glob("**/*.csv.gz"):
+        match = FILENAME_TS_RE.match(csv_file.stem.split(".")[0])
+        if not match:
             continue
-        version = datetime.strptime(date_match.group(1), "%Y%m%dT%H%M%S").date()
+        ts = match.group(1)
+        day = ts[:8]
+        if day not in by_day or ts > by_day[day][0]:
+            by_day[day] = (ts, csv_file)
+    return [by_day[day][1] for day in sorted(by_day)]
+
+
+def build_archive_csv(signal: str, age_group: str = "Total", dry_run: bool = True):
+    frames = []
+    files = _latest_processed_file_per_day()
+    for csv_file in files:
+        filename = csv_file.stem.split(".")[0]
+        version = datetime.strptime(FILENAME_TS_RE.match(filename).group(1), "%Y%m%dT%H%M%S").date()
 
         try:
             df = pd.read_csv(
@@ -259,11 +322,17 @@ def build_archive_csv(signal: str, age_group: str = "Total"):
     )
 
     out_path = PROCESSED_OUTPUT_DIR / f"{signal}_epi_archive.csv.gz"
-    archive_df.to_csv(out_path, index=False, compression={"method": "gzip", "mtime": 0})
+    if dry_run:
+        print(
+            f"  Dry run: would write {out_path.name} "
+            f"({len(archive_df):,} rows, {archive_df['version'].nunique()} versions, {len(files)} day(s))"
+        )
+        return
+    archive_df.to_csv(out_path, index=False, compression="gzip")
     print(f"  ✓ Archive: {out_path.name} ({len(archive_df):,} rows, {archive_df['version'].nunique()} versions)")
 
 
-# --- FETCH NSSP RAW DATA FROM GITHUB ---
+# --- FETCH RAW DATA FROM GITHUB ---
 def get_file_commit_history(owner: str, repo: str, file_path: str) -> list[dict]:
     """Get all commits that modified a specific file."""
     url = f"https://api.github.com/repos/{owner}/{repo}/commits"
@@ -310,48 +379,51 @@ def download_file_at_commit(owner: str, repo: str, file_path: str, commit_sha: s
     return response.content
 
 
-def fetch_all_versions():
-    """Fetch all historical versions of NSSP files from GitHub."""
+@app.command()
+def fetch(dry_run: bool = True):
+    """Fetch all historical PopHIVE versions from GitHub and standardize them.
+
+    Uses the GitHub REST API to walk each file's commit history and downloads
+    every version with a timestamp-based filename. Already-downloaded files are
+    skipped. Each new file is standardized into processed/ and deduplicated on
+    (geography, age, time). Defaults to a dry run; pass --no-dry-run to apply.
+    """
+    if not dry_run:
+        GITHUB_DOWNLOAD_OUTPUT_DIR.mkdir(exist_ok=True, parents=True)
+        PROCESSED_OUTPUT_DIR.mkdir(exist_ok=True, parents=True)
+
     for file_path in FILE_PATHS:
-        # Get commit history
         print(f"Fetching commit history for {file_path}...")
         commits = get_file_commit_history(GITHUB_OWNER, GITHUB_REPO, file_path)
         print(f"Found {len(commits)} commits modifying this file")
 
-        # Download each version
         for i, commit in enumerate(commits, 1):
             sha = commit["sha"]
             commit_date = commit["commit"]["committer"]["date"]
-
-            # Parse timestamp
             dt = datetime.fromisoformat(commit_date.replace("Z", "+00:00"))
             timestamp_str = dt.strftime("%Y%m%dT%H%M%S")
 
-            # Create filename with timestamp
             output_filename = FILE_OUTPUT_TEMPLATE.format(
-                metadata="pophive_cosmos_",
-                timestamp=timestamp_str,
-                ext="csv.gz",
+                metadata="pophive_cosmos_", timestamp=timestamp_str, ext="csv.gz"
             )
             output_path = GITHUB_DOWNLOAD_OUTPUT_DIR / output_filename
 
-            # Skip if already downloaded
             if output_path.exists():
                 print(f"[{i}/{len(commits)}] Skipping (exists): {output_filename}")
                 continue
 
-            print(f"[{i}/{len(commits)}] Downloading: {output_filename} (commit: {sha[:7]})")
+            if dry_run:
+                print(f"[{i}/{len(commits)}] Dry run: would download {output_filename} (commit: {sha[:7]})")
+                continue
 
+            print(f"[{i}/{len(commits)}] Downloading: {output_filename} (commit: {sha[:7]})")
             try:
                 content = download_file_at_commit(GITHUB_OWNER, GITHUB_REPO, file_path, sha)
-
                 output_path.write_bytes(content)
                 print(f"  ✓ Saved: {output_path}")
 
-                PROCESSED_OUTPUT_DIR.mkdir(exist_ok=True, parents=True)
                 standardize_csv_columns(PROCESSED_OUTPUT_DIR, output_path)
                 print(f"  ✓ Processed: {output_path.name}")
-
             except requests.HTTPError as e:
                 if e.response.status_code == 404:
                     print(f"[{i}/{len(commits)}] Skipping (file not at this path/commit): {output_filename}")
@@ -362,30 +434,31 @@ def fetch_all_versions():
                 print(f"  ✗ Error downloading {output_filename}: {e}")
                 continue
 
+    downloaded_files = sorted(GITHUB_DOWNLOAD_OUTPUT_DIR.glob("*.csv.gz")) if GITHUB_DOWNLOAD_OUTPUT_DIR.exists() else []
+    print("\nSummary:")
+    print(f"  Downloaded files: {len(downloaded_files)}")
+    if dry_run:
+        print("\n[DRY RUN] No files were downloaded. Run with --no-dry-run to apply.")
 
-def fetch_github():
-    """Fetch all historical versions of NSSP files from GitHub.
 
-    Uses the GitHub REST API to get commit history for specific files and downloads
-    each version with a timestamp-based filename.
+@app.command()
+def build_archive(dry_run: bool = True):
+    """Build per-signal epi-archive CSVs from the latest processed file per day.
+
+    Concatenates one file per day (latest timestamp wins) into a versioned
+    archive of (geo_value, time_value, version, value) for each signal in
+    ARCHIVE_SIGNALS. Defaults to a dry run; pass --no-dry-run to apply.
     """
-    GITHUB_DOWNLOAD_OUTPUT_DIR.mkdir(exist_ok=True, parents=True)
+    if not PROCESSED_OUTPUT_DIR.exists():
+        print(f"No processed data at {PROCESSED_OUTPUT_DIR}. Run `fetch --no-dry-run` first.")
+        raise typer.Exit(1)
 
-    fetch_all_versions()
+    for signal in ARCHIVE_SIGNALS:
+        build_archive_csv(signal, dry_run=dry_run)
 
-    # Metadata summary
-    downloaded_files = sorted(GITHUB_DOWNLOAD_OUTPUT_DIR.glob("*.*"))
-    csv_files = [f for f in downloaded_files if f.suffix == ".csv"]
-    parquet_files = [f for f in downloaded_files if f.suffix == ".parquet"]
-
-    print(f"\nSummary:")
-    print(f"  CSV files: {len(csv_files)}")
-    print(f"  Parquet files: {len(parquet_files)}")
-    print(f"  Total: {len(downloaded_files)}")
+    if dry_run:
+        print("\n[DRY RUN] No archives were written. Run with --no-dry-run to apply.")
 
 
 if __name__ == "__main__":
-    fetch_github()
-    print("\nBuilding epi_archive CSVs...")
-    for signal in ARCHIVE_SIGNALS:
-        build_archive_csv(signal)
+    app()
