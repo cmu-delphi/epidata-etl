@@ -184,6 +184,9 @@ def get_relevant_file_dicts(date_range: tuple[pendulum.DateTime, pendulum.DateTi
     file_dicts = _scan_ftp_files(start_date, end_date, source_filter)
 
     if file_dicts:
-        apply_backfill_order_flags(file_dicts, context, source_key="source", date_key="date")
+        finalize_indices = context["params"].get("finalize_indices", True)
+        apply_backfill_order_flags(
+            file_dicts, context, source_key="source", date_key="date", finalize_indices=finalize_indices
+        )
 
     return file_dicts

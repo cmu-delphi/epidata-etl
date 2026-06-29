@@ -86,7 +86,14 @@ VERSIONING_DAG_RUN_PARAMS = {
     "add_versioning_debug_comments": Param(
         default=False,
         type="boolean",
-        description="Useful for debugging insertion operations. For each operation that happens on the table, this adds a brief comment on what operations have occured.",
+        description="You probably only need to touch this if you're running claims. Useful for debugging insertion operations. For each operation that happens on the table, this adds a brief comment on what operations have occured.",
+    ),
+    "finalize_indices": Param(
+        default=True,
+        type="boolean",
+        description="Whether to rebuild PK/FK/indexes after the final asset event of this run. Set to False when "
+        "this run is one part of a larger, segmented backfill, to avoid rebuilding indices after every part; "
+        "rebuild manually (build_versioning_indices utility DAG) once the whole backfill is done.",
     ),
 }
 
