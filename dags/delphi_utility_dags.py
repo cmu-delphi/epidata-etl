@@ -37,6 +37,8 @@ PIPELINE_IDS = [
     "va_respiratory",
 ]
 
+VERSION_TABLE_NAMES = ["main", "aux_data", "inpatient_adm", "outpatient_ov"]
+
 
 @dag(
     dag_id="drop_temp_tables",
@@ -239,7 +241,7 @@ cleanup_pipeline_runs()
         "version_table_name": Param(
             "main",
             type="string",
-            description="Name of the versioned table (typically 'main').",
+            description=f"Name of the versioned table (typically 'main'). Common values: {VERSION_TABLE_NAMES}.",
         ),
         "primary_keys": Param(
             ["signal", "geo_type", "geo_value", "fill_method", "time_value"],
@@ -400,7 +402,7 @@ clear_run_queue()
         "version_table_name": Param(
             "main",
             type="string",
-            description="Name of the versioned table (typically 'main').",
+            description=f"Name of the versioned table (typically 'main'). Common values: {VERSION_TABLE_NAMES}.",
         ),
         "primary_keys": Param(
             ["signal", "geo_type", "geo_value", "fill_method", "time_value"],
@@ -450,7 +452,7 @@ _build_versioning_indices()
         "version_table_name": Param(
             "main",
             type="string",
-            description="Name of the versioned table (typically 'main').",
+            description=f"Name of the versioned table (typically 'main'). Common values: {VERSION_TABLE_NAMES}.",
         ),
     },
 )
