@@ -61,7 +61,6 @@ def nssp():
         else:
             acq_source = f"nssp_{table_prefix}"
 
-        overwrite_flag = asset_metadata.get("overwrite_flag", False) or CONST.RUNTIME_ENVIRONMENT == "local"
         source_date = asset_metadata.get("source_date", None)
         if source_date is None:
             raise ValueError(
@@ -84,8 +83,6 @@ def nssp():
             # sibling run's tables mid-flight. `%` is a LIKE wildcard.
             "temp_table_pattern": f"{table_prefix}%{file_ts}",
             "acq_source_name": acq_source,
-            "overwrite_flag": overwrite_flag,
-            "overwrite_mode": "drop-create" if overwrite_flag else "create",
             "versioning_config": versioning_config,
         }
 
@@ -99,7 +96,7 @@ def nssp():
             "table_name": config["long_table_name"],
             "columns": CONST.LONG_TABLE_COLUMN_TYPES,
             "primary_keys": CONST.LONG_TABLE_PRIMARY_KEYS,
-            "overwrite": config["overwrite_flag"],
+            "overwrite": True,
         },
     )
 
@@ -111,7 +108,7 @@ def nssp():
         s3_key=config["filename"],
         postgres_table_name=f"{CONST.PIPELINE_ID}.{config['load_table_name']}",
         schema_types=None,
-        mode=config["overwrite_mode"],
+        mode="drop-create",
         trigger_rule="none_failed_min_one_success",
     )
 

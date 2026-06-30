@@ -76,11 +76,8 @@ def sleep_cycle_asset():
             return PokeReturnValue(is_done=True)
 
         bq_hook = BigQueryHook(gcp_conn_id=GLOBAL_CONST.GCP_CONN_ID, use_legacy_sql=False)
-        dataset = bq_hook.get_dataset(dataset_id="cmu_delphi", project_id="sleeplabels")
-        # As of 2026-06-01, we pull from county_daily exclusively. We use to
-        # pull from delphi_cmu_county_daily, but that's no longer the case.
-        freshness_table = "county_daily"
-        table_ref = dataset.table(freshness_table)
+        dataset = bq_hook.get_dataset(dataset_id=CONST.BIGQUERY_DATASET, project_id=CONST.BIGQUERY_PROJECT)
+        table_ref = dataset.table(CONST.FRESHNESS_TABLE)
         client = bq_hook.get_client()
         table = client.get_table(table_ref)
 
@@ -107,6 +104,11 @@ def sleep_cycle_asset():
         aws_conn_id=GLOBAL_CONST.AWS_CONN_ID,
         gcp_conn_id=GLOBAL_CONST.GCP_CONN_ID,
         bigquery_sql="pull_from_bigquery.sql",
+        params={
+            "table": f"{CONST.BIGQUERY_PROJECT}.{CONST.BIGQUERY_DATASET}.{CONST.DATA_TABLE}",
+            "date_col": CONST.DATE_COLUMN_NAME,
+            "lookback_months": CONST.BIGQUERY_LOOKBACK_MONTHS,
+        },
         s3_bucket=GLOBAL_CONST.AWS_S3_BUCKET,
         s3_key="{{ ti.xcom_pull(task_ids='branch_on_run_type', key='filename') or ti.xcom_pull(task_ids='check_for_updates', key='filename') }}",
         trigger_rule="none_failed_min_one_success",

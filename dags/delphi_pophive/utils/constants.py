@@ -111,11 +111,9 @@ IGNORED_FILES = {
     # CONTEXT:  COPY pull_data_20250811, line 52834, column time: "2023"
     # InvalidDatetimeFormat: invalid input syntax for type date: "2023"
     # CONTEXT:  COPY pull_data_20250811, line 52834, column time: "2023"
+    # Stays ignored: fails at S3->Postgres load on a malformed date, which the
+    # normalization dedup does not address.
     "pophive/20250811/pophive_cosmos_20250811T191622.csv.gz",
-    # These are having duplicate value problems. Probably worth doing a deduplication pass in normalization.
-    "pophive/20260312/pophive_cosmos_20260312T144604.csv.gz",
-    "pophive/20260312/pophive_cosmos_20260312T033359.csv.gz",
-    "pophive/20260319/pophive_cosmos_20260319T013815.csv.gz",
-    "pophive/20260323/pophive_cosmos_20260323T025950.csv.gz",
-    "pophive/20260323/pophive_cosmos_20260323T024943.csv.gz",
+    # Duplicate-value files (20260312/20260319/20260323) are no longer ignored:
+    # normalize_pophive_table.sql now dedups on the normalized key (keep-last).
 }

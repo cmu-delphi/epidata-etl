@@ -23,3 +23,4 @@ url = "https://www.accesstocare.va.gov/Healthcare/%C3%85SeasonalDiseaseReview"
 
 HTTP_CONN_ID = "va_respiratory_default"
 RAW_FILE_TYPE_MAPPING = {"cases": "SeasonalReviewCases", "vaccines": "SeasonalReviewVaccines"}
+LOOKBACK_DAYS = 60

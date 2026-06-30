@@ -45,10 +45,6 @@ def nickel():
         print_asset_metadata(triggering_asset_events, CONST.ASSET)
         asset_metadata = get_asset_metadata(triggering_asset_events, CONST.ASSET)
 
-        overwrite_flag = asset_metadata.get("overwrite_flag", False) or GLOBAL_CONST.RUNTIME_ENVIRONMENT in [
-            "local",
-            "development",
-        ]
         source_date = asset_metadata.get("source_date", None)
         if source_date is None:
             raise ValueError(
@@ -66,8 +62,6 @@ def nickel():
             "sum_7d_table_name": f"summed_pull_data_normalized_{source_date}",
             "split_geovalues_table_name": f"summed_pull_data_normalized_{source_date}_split_geovalue",
             "long_table_name": f"{CONST.PIPELINE_ID}_long_{source_date}",
-            "overwrite_flag": overwrite_flag,
-            "overwrite_mode": "drop-create" if overwrite_flag else "create",
             "versioning_config": versioning_config,
         }
 
@@ -81,7 +75,7 @@ def nickel():
             "table_name": config["long_table_name"],
             "columns": CONST.LONG_TABLE_COLUMN_TYPES,
             "primary_keys": CONST.LONG_TABLE_PRIMARY_KEYS,
-            "overwrite": config["overwrite_flag"],
+            "overwrite": True,
         },
     )
 
@@ -92,7 +86,7 @@ def nickel():
         s3_bucket=GLOBAL_CONST.AWS_S3_BUCKET,
         s3_key=config["filename"],
         postgres_table_name=f"{CONST.PIPELINE_ID}.{config['load_table_name']}",
-        mode=config["overwrite_mode"],
+        mode="drop-create",
         schema_types=CONST.SOURCE_COLUMNS,
         trigger_rule="none_failed_min_one_success",
     )

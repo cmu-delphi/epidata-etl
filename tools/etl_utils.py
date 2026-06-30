@@ -359,6 +359,24 @@ def load(
 
 
 @app.command()
+def dump_table(
+    table: str = typer.Argument(..., help="Schema-qualified table, e.g. sleepcycle.sleepcycle_long_<file_ts>"),
+    output: Optional[Path] = typer.Option(None, "--output", "-o", help="Output path (default: <schema>_<table>.parquet)"),
+    query: Optional[str] = typer.Option(None, help="Override the SELECT (default: SELECT * FROM <table>)"),
+    profile: Profile = PROFILE_OPTION,
+):
+    """Dump a table to a Parquet file for notebook inspection (e.g. marimo)."""
+    import polars as pl
+
+    out = output or Path(f"{table.replace('.', '_')}.parquet")
+    sql = query or f"SELECT * FROM {table}"
+    with contextlib.closing(_get_conn(profile)) as conn:
+        df = pl.read_database(sql, connection=conn)
+    df.write_parquet(out)
+    typer.echo(f"Wrote {df.height} rows x {df.width} cols to {out} ({out.stat().st_size / 1024 / 1024:.1f} MB)")
+
+
+@app.command()
 def info(
     profile: Profile = PROFILE_OPTION,
 ):

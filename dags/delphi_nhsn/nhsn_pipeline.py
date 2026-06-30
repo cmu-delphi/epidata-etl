@@ -60,7 +60,6 @@ def nhsn():
         else:
             acq_source = f"nhsn_{table_prefix}"
 
-        overwrite_flag = asset_metadata.get("overwrite_flag", False) or CONST.RUNTIME_ENVIRONMENT == "local"
         source_date = asset_metadata.get("source_date", None)
         if source_date is None:
             raise ValueError(
@@ -84,8 +83,6 @@ def nhsn():
             "temp_table_pattern": f"{table_prefix}%{file_ts}",
             "version_table_name": table_prefix,
             "acq_source_name": acq_source,
-            "overwrite_flag": overwrite_flag,
-            "overwrite_mode": "drop-create" if overwrite_flag else "create",
             "versioning_config": versioning_config,
         }
 
@@ -99,7 +96,7 @@ def nhsn():
             "source": CONST.PIPELINE_ID,
             "table_name": config["long_table_name"],
             "columns": CONST.LONG_TABLE_COLUMN_TYPES,
-            "overwrite": config["overwrite_flag"],
+            "overwrite": True,
             "primary_keys": CONST.LONG_TABLE_PRIMARY_KEYS,
         },
         postgres_conn_id=GLOBAL_CONST.PG_CONN_ID,
@@ -113,7 +110,7 @@ def nhsn():
         s3_key=config["filename"],
         postgres_table_name=f"{CONST.PIPELINE_ID}.{config['load_table_name']}",
         schema_types=None,
-        mode=config["overwrite_mode"],
+        mode="drop-create",
         trigger_rule="none_failed_min_one_success",
     )
 
