@@ -31,12 +31,12 @@ TIMETYPE = "day"
 
 RAW_LOCATION_COLUMNS = {
     "state": "text",
-    "county": "text",
     "zip": "text",
 }
 KEY_COLUMNS = {
     **RAW_LOCATION_COLUMNS,
     "encountertype": "text",
+    "age_group": "text",
     "time_value": "date",
 }
 REFERENCE_COL = "total_encounters"
@@ -89,16 +89,16 @@ LONG_TABLE_COLUMN_TYPES = {
     "denom": "DOUBLE PRECISION",
 }
 
-LONG_TABLE_PRIMARY_KEYS = ["signal", "geo_type", "geo_value", "fill_method", "time_value"]
+LONG_TABLE_PRIMARY_KEYS = ["signal", "geo_type", "geo_value", "age_group", "fill_method", "time_value"]
 
 VERSIONING_SCHEMA = {
     "column_types": LONG_TABLE_COLUMN_TYPES,
     "primary_keys": LONG_TABLE_PRIMARY_KEYS,
     "value_columns": ["value", "denom"],
-    "metadata_keys": ["signal", "fill_method", "geo_type", "geo_value"],
+    "metadata_keys": ["signal", "fill_method", "age_group", "geo_type", "geo_value"],
     # Partition is disabled for now.
     "partition_values": None,
 }
 
-GEOS = ["state", "msa", "county", "hrr"]
-CROSSWALK_VERSION = 20251017
+GEOS = ["state", "zip", "msa", "hrr", "nation"]
+CROSSWALK_VERSION = 20200101

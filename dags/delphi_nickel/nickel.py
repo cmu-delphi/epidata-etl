@@ -14,6 +14,7 @@ from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
 from dags.common.pipeline.utils.helper_functions import (
     drop_temp_tables_by_pattern,
     get_asset_metadata,
+    make_create_schema_task,
     print_asset_metadata,
     resolve_config_bundle,
     run_sql,
@@ -58,7 +59,7 @@ def nickel():
             **{k: v for k, v in asset_metadata.items() if k not in versioning_config},
             "load_table_name": f"pull_data_{source_date}",
             "normalized_table_name": f"pull_data_normalized_{source_date}",
-            "perc_pos_std_table_name_": f"derived_perc_pos_and_std_{source_date}",
+            "perc_pos_std_table_name": f"derived_perc_pos_and_std_{source_date}",
             "sum_7d_table_name": f"summed_pull_data_normalized_{source_date}",
             "split_geovalues_table_name": f"summed_pull_data_normalized_{source_date}_split_geovalue",
             "long_table_name": f"{CONST.PIPELINE_ID}_long_{source_date}",
@@ -66,6 +67,8 @@ def nickel():
         }
 
     config = resolve_pipeline_config()
+
+    create_schemas = make_create_schema_task(CONST.PIPELINE_ID)
 
     create_long_table = run_sql.override(task_id="create_long_table")(
         conn_id=GLOBAL_CONST.PG_CONN_ID,
@@ -101,8 +104,11 @@ def nickel():
                 "from_table_name": load_table_name,
                 "to_table_name": normalized_table_name,
                 "now": f"{config['source_date']}",
-                # Remove rows where all key columns are missing
-                "geo_cols": list(CONST.RAW_LOCATION_COLUMNS.keys()),
+                # Remove rows where all key columns are missing.
+                # age_group is included so it gets smushed into geo_value alongside
+                # state/zip — the 7-day sum SQL only partitions by geo_value, so
+                # age_group must be embedded there to preserve per-age-group series.
+                "geo_cols": list(CONST.RAW_LOCATION_COLUMNS.keys()) + ["age_group"],
                 # Drop unused encountertypes
                 "encountertypes_to_keep": tuple(CONST.ENCOUNTERTYPES_MAP.keys()),
                 # Group raw encountertypes into inpatient/outpatient groups.
@@ -134,7 +140,8 @@ def nickel():
 
     sum_7d = calculate_7d_sums(config["normalized_table_name"], config["sum_7d_table_name"])
 
-    # Convert concatted `geo_value` column back into 3 separate geo columns
+    # Convert concatted `geo_value` column back into 3 separate geo columns.
+    # geo_cols must match the order used in normalize_nickel_table's smush step.
     @task
     def unsmush_geovalue_task(from_table, to_table, **context):
         hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
@@ -144,7 +151,7 @@ def nickel():
                 "source": CONST.PIPELINE_ID,
                 "from_table_name": from_table,
                 "to_table_name": to_table,
-                "geo_cols": list(CONST.RAW_LOCATION_COLUMNS.keys()),
+                "geo_cols": list(CONST.RAW_LOCATION_COLUMNS.keys()) + ["age_group"],
             },
             context=context,
         )
@@ -193,6 +200,7 @@ def nickel():
 
     (
         config
+        >> create_schemas
         >> create_long_table
         >> pull_nickel_from_s3
         >> normalize_nickel
@@ -223,6 +231,9 @@ def nickel():
     calc_percent_positive >> versioning_tasks["before"]
     calc_percent_positive >> acquisition_task
     acquisition_task >> cleanup
+    # Cleanup must wait for versioning_ingest to complete before dropping the
+    # source long table (nickel_long_*), which versioning_ingest reads from.
+    versioning_tasks["after"] >> cleanup  # type: ignore[operator]
 
 
 nickel()
