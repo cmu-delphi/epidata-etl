@@ -67,6 +67,23 @@ SCHEMA_MAP = [
     ("numinptbedsocc", "DOUBLE PRECISION", "inpatient_beds_occupied_pct_ew"),
 ]
 
+# see delphi-api-nowcasters/R/model_* for available models and params
+NOWCAST_CONFIGS = [
+    {
+        "model": "delphirf",
+        "signal": "confirmed_admissions_covid_ew",
+        "params": {
+            "ref_lag": 182,
+            "lp_solver": "glpk",
+            "training_days": 189,
+            "lag_pad": 1,
+            "smoothed_target": False,
+            "lambda": 0.1,
+            "gamma": 0.1,
+        },
+    },
+]
+
 # Ignore these files during backfill. These can either be temporary or permanent
 # workarounds. Try to annotate a quick reason why files are ignored.
 IGNORED_FILES = set()

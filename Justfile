@@ -21,8 +21,16 @@ conn_file := ".airflow_connections.local.yaml"
 
 start-astro-all: start-registry touch-env
     astro dev start --env {{env_dir}}/{{env_file}}
+    docker network connect delphi-etl-network registry 2>/dev/null || true
     just load-minio-test-data
     just load-airflow-connections
+
+# Build the nowcast R image and push it to the local registry, so the DinD
+# sidecar (which has its own empty image store) can pull it. Re-run after
+# any change to nowcast/.
+build-nowcast-image:
+    docker build -t localhost:5002/nowcast_r:latest nowcast/
+    docker push localhost:5002/nowcast_r:latest
 
 # Start up Astronomer stack with local registry running and console logging.
 start-astro-all-debug: start-registry touch-env

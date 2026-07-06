@@ -3,6 +3,8 @@
 Docker image for R-based nowcasting, currently using [epinowcast](https://package.epinowcast.org/).
 Used by the `nhsn_nowcast` Airflow DAG.
 
+## Models used
+- DelphiRF: see [their paper](https://journals.plos.org/ploscompbiol/article?id=10.1371/journal.pcbi.1013709) for discussion
 ## Contents
 
 See `install_packages.R` for a list of the packages installed beyond tidyverse.
@@ -32,9 +34,20 @@ docker run --rm -it -v "$(pwd):/app" -w /app rocker/tidyverse:4.5.3 Rscript inst
 
 This writes a fresh `renv.lock`. Commit it, then rebuild the image.
 
-## Runtime environment variables
+## Runtime interface
 
-The container expects the following environment variables at runtime:
+The container's entrypoint is `run_nowcast.R`, invoked with CLI flags (see
+`_build_nowcast_command()` in `dags/delphi_nhsn/nhsn_nowcast.py`):
+
+```
+Rscript /app/run_nowcast.R --model <model> --signal <signal> --report-date <date> --pipeline <pipeline> [model-specific args...]
+```
+
+Run `Rscript run_nowcast.R --help` for the full flag list, including model-specific options for
+`epinowcast` (`--chains`, `--iter-warmup`, `--iter-sampling`) and `delphirf` (`--ref-lag`,
+`--training-days`, `--lp-solver`).
+
+The DB connection is read from the environment, not CLI flags:
 
 | Variable | Description |
 |---|---|
@@ -43,14 +56,26 @@ The container expects the following environment variables at runtime:
 | `PGDATABASE` | Database name |
 | `PGUSER` | Database user |
 | `PGPASSWORD` | Database password |
-| `REPORT_DATE` | Nowcast as-of date (YYYY-MM-DD) |
-| `SIGNAL` | Signal name to nowcast (e.g. `confirmed_admissions_covid_ew`) |
-| `NOWCAST_SCHEMA` | Output schema (e.g. `nhsn_nowcast`) |
-| `NOWCAST_TABLE` | Output table (e.g. `epinowcast`) |
+
+`NOWCAST_FAST_MODE=1` overrides chain/iteration counts to minimal values, for smoke-testing.
 
 ## Local dev notes
 
-The Airflow DAG (`nhsn_nowcast.py`) spawns this container via the Docker SDK.
-The container must be on the same Docker network as `data-postgres`.
-Set `NOWCAST_DOCKER_NETWORK` in your `.env` to match the network Astro creates
-(find it with `docker network ls` after `astro dev start`).
+The Airflow scheduler spawns this container via the Docker SDK, talking to a dedicated
+Docker-in-Docker sidecar (`nowcast-docker` in `common-services.yaml`) over
+`DOCKER_HOST=tcp://nowcast-docker:2375` rather than the host's own Docker socket — this keeps the
+setup portable across team members running rootful or rootless Docker. The sidecar has its own
+empty image store, so images must be pushed to the local registry rather than relying on the
+host's image cache:
+
+```bash
+just build-nowcast-image
+```
+
+See `docs/NOWCAST_GUIDE.md` for the full pipeline architecture (DAG flow, model artifact
+registry, prediction table layout).
+
+
+## TODOs
+- [ ] viable testing framework (probably a separate DAG that makes sure results are populated for a given setup, kicks off any missing ones, waits, and then runs eval. Should be able to integrate the eval into that first dag)
+- [ ] Add model caching in some way; otoh, for nhsn it took literally 20s to run for 52 states. On county data (~3300 geos) that's ~21 minutes. Might be worth it for claims.

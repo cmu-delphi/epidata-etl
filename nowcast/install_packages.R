@@ -10,7 +10,7 @@ install.packages("renv", repos = "https://cloud.r-project.org")
 Sys.setenv(RENV_CONFIG_CACHE_ENABLED = "FALSE")
 options(
   renv.config.install.staged = FALSE,
-  renv.config.cache.enabled  = FALSE,
+  renv.config.cache.enabled = FALSE,
   repos = c(
     epinowcast = "https://epinowcast.r-universe.dev",
     stan = "https://stan-dev.r-universe.dev",
@@ -19,6 +19,7 @@ options(
 )
 
 lib <- "/usr/local/lib/R/site-library"
+lib <- "."
 
 pkgs <- c("epinowcast", "cmdstanr", "RPostgres", "Rglpk", "optparse")
 renv::install(pkgs, library = lib)
