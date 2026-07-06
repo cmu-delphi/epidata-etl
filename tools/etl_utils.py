@@ -15,18 +15,16 @@
 """Versioning write + read benchmark CLI.
 
 Reads all credentials from the environment (load them via direnv/.envrc).
-Profiles are selectable with --profile on any DB-connected command; the PG
-profiles use `{PREFIX}_HOST/USER/PASSWORD/PORT` env vars. S3 commands also use
---profile via PROFILE_S3_BUCKETS / PROFILE_AWS.
 
-  local          -> LOCAL_*
-  forecast_dev   -> FORECAST_DEV_*
-  forecast_prod  -> FORECAST_PROD_*
-  legacy_dev     -> LEGACY_DEV_*      (S3 only; no PG creds wired up)
-  legacy_staging -> LEGACY_STAGING_*  (S3 only)
-  legacy_prod    -> LEGACY_PROD_*     (S3 only)
+A single profile selects both the Postgres target and the S3 bucket/AWS creds
+for a command (any given command uses one or the other):
 
-Each profile requires HOST, USER, PASSWORD, DATABASE; PORT is optional (default 5432).
+  profile   PG env prefix   AWS profile              S3 bucket
+    local   LOCAL_*         (minio, via AWS_* env)   localdev
+    dev     DEV_*           delphi-etl-development   delphi-source-stash-test
+    prod    PROD_*          delphi-etl-production    delphi-data-ops-s3-production
+
+Each PG profile requires HOST, USER, PASSWORD, DATABASE; PORT is optional (default 5432).
 Default profile is local.
 """
 
@@ -98,28 +96,23 @@ SQL_DIR = Path(__file__).parents[1] / "include" / "sql" / "common" / "versioning
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+# Unified profile: selects PG creds (PROFILE_PREFIXES) and S3 config (PROFILE_AWS).
 class Profile(str, Enum):
     local = "local"
-    forecast_dev = "forecast_dev"
-    forecast_prod = "forecast_prod"
-    legacy_dev = "legacy_dev"
-    legacy_staging = "legacy_staging"
-    legacy_prod = "legacy_prod"
+    dev = "dev"
+    prod = "prod"
 
 
 PROFILE_PREFIXES: dict[Profile, str] = {
     Profile.local: "LOCAL",
-    Profile.forecast_dev: "FORECAST_DEV",
-    Profile.forecast_prod: "FORECAST_PROD",
-    Profile.legacy_dev: "LEGACY_DEV",
-    Profile.legacy_staging: "LEGACY_STAGING",
-    Profile.legacy_prod: "LEGACY_PROD",
+    Profile.dev: "DEV",
+    Profile.prod: "PROD",
 }
 
 PROFILE_OPTION = typer.Option(
     Profile.local,
     "--profile",
-    help="Profile (local | forecast_dev | forecast_prod | legacy_dev | legacy_staging | legacy_prod).",
+    help="Profile (local | dev | prod).",
 )
 
 
@@ -1324,16 +1317,13 @@ DAG_PROCESSOR_SERVICE = "dag-processor"
 AIRFLOW_META_DSN = dict(host="localhost", port=5432, user="postgres", password="postgres", dbname="postgres")
 
 
-# Profile -> (aws credentials profile name, S3 bucket) for list_delphi_buckets.
-# aws_profile=None means "use default IAM creds" (after clearing AWS_* env vars).
-# Mappings for legacy_* come from the original scratch.sh list-delphi-buckets loop.
+# Profile -> (aws credentials profile name, S3 bucket).
+# aws_profile=None means "use default IAM creds" (after clearing AWS_* env vars);
+# local goes to minio (see _aws_session).
 PROFILE_AWS: dict[Profile, tuple[str | None, str]] = {
     Profile.local: (None, "localdev"),
-    Profile.forecast_dev: (None, "delphi-forecasting-s3-development"),
-    Profile.forecast_prod: (None, "delphi-forecasting-s3-production"),
-    Profile.legacy_dev: ("delphi-etl-development", "delphi-source-stash-test"),
-    Profile.legacy_staging: ("delphi-etl-staging", "delphi-data-ops-s3-staging"),
-    Profile.legacy_prod: ("delphi-etl-production", "delphi-data-ops-s3-production"),
+    Profile.dev: ("delphi-etl-development", "delphi-source-stash-test"),
+    Profile.prod: ("delphi-etl-production", "delphi-data-ops-s3-production"),
 }
 
 # AWS_* env vars that .envrc / direnv tend to inject; we clear them for dev/prod so boto3
@@ -1390,7 +1380,7 @@ def list_delphi_buckets(
     prefix: str = typer.Argument("", help="Key prefix to list under the bucket."),
     profile: Profile = PROFILE_OPTION,
 ):
-    """List objects in the delphi forecasting S3 bucket for the chosen profile.
+    """List objects in the delphi S3 bucket for the chosen profile.
 
     See PROFILE_AWS for the profile -> (aws credentials profile, bucket) map.
     Non-local profiles clear AWS_* env vars so boto3 reads ~/.aws/credentials.
@@ -1507,7 +1497,7 @@ def s3_list_keys(
 
 # ---------------------------------------------------------------------------
 # S3 sync — a small rsync-like primitive over the profile system. Endpoints are
-# either a local path or "<profile>:<prefix>" (e.g. forecast_prod:geomap/).
+# either a local path or "<profile>:<prefix>" (e.g. prod:geomap/).
 # ---------------------------------------------------------------------------
 def _parse_s3_location(loc: str) -> tuple[Optional[Profile], str]:
     """Parse a sync endpoint: '<profile>:<prefix>' -> (Profile, prefix); else (None, local_path)."""
@@ -1702,7 +1692,7 @@ def _sync_across(src: Profile, src_prefix: str, dst: Profile, dst_prefix: str, *
 
 @app.command()
 def s3_sync(
-    source: str = typer.Argument(..., help="Local path or '<profile>:<prefix>' (e.g. forecast_prod:geomap/)."),
+    source: str = typer.Argument(..., help="Local path or '<profile>:<prefix>' (e.g. prod:geomap/)."),
     dest: str = typer.Argument(..., help="Local path or '<profile>:<prefix>'."),
     pattern: list[str] = typer.Option(
         ["**/*"],
@@ -1752,7 +1742,7 @@ CROSSWALK_PATTERNS = ["geocorr_*.csv", "geocorr_*.csv.gz", "census_regions_divis
 CROSSWALK_BACKUP_DIR = Path(__file__).parent / "geomap_backups"
 
 
-CROSSWALK_DOWNLOAD_PROFILE = Profile.forecast_dev
+CROSSWALK_DOWNLOAD_PROFILE = Profile.dev
 
 
 @app.command()
@@ -1787,7 +1777,7 @@ def crosswalk_sync(
     geomap_backups/ first.
 
     Download (--download): pull the *entire* prefix (inputs, parquets, sources/)
-    from a single profile (default forecast_dev) down into DIRECTORY, creating
+    from a single profile (default dev) down into DIRECTORY, creating
     it if needed. The --pattern filter applies to uploads only.
 
     Both directions use the shared, diff-based s3_sync core. Defaults to a dry
