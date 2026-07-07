@@ -5,6 +5,7 @@ import os
 from airflow.sdk import Asset
 
 from dags.common.core import constants as GLOBAL_CONST
+from dags.common.pipeline.utils.dp_noise import DPNoiseParams
 
 # How often the sensor polls for new data
 POKE_INTERVAL_IN_MIN = 10
@@ -102,3 +103,32 @@ VERSIONING_SCHEMA = {
 
 GEOS = ["state", "zip", "msa", "hrr", "nation"]
 CROSSWALK_VERSION = 20200101
+
+# --- differential privacy -------------------------------------------------
+# Key columns that uniquely identify a row within a signal partition of the
+# long table. geo_values are distinct across geo_types for nickel (state
+# abbreviations, zip codes, MSA codes, HRR codes, "US" don't overlap), so
+# geo_type is not required in the canonical key.
+DP_KEY_COLS = ["geo_value", "time_value", "age_group"]
+
+# Per-signal DP params. Only signals listed here get noised; others (e.g.
+# denominator signals) pass through untouched. The canonical key is
+# `geo_value|time_value|age_group|signal` (CANON_VERSION v1).
+#
+# privacy_level="event": each row is an encounter event (not a person-day),
+# so count sensitivity Δ=1 per event.
+# days_in_window=7: counts are 7-day rolling sums, so each event can appear
+# in up to 7 windows.
+# epsilon_ref=1.0: starting reference epsilon; revisit before release.
+DP_NOISE_MEASURES: dict[str, DPNoiseParams] = {
+    signal: {
+        "epsilon_ref": 1.0,
+        "privacy_level": "event",
+        "days_in_window": 7,
+        "n_geos": 1,
+    }
+    for signal in SIGNAL_ENCOUNTERTYPE_COLUMNS
+    if signal not in SIGNAL_ENCOUNTERTYPE_COLUMNS.values()
+}
+
+DP_SECRET_KEY_ENV = "NICKEL_DP_SECRET_KEY"

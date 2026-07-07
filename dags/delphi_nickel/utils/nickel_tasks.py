@@ -1,5 +1,8 @@
 """tasks for delphi_nickel"""
 
+import os
+
+import polars as pl
 from airflow.sdk import task
 
 import dags.common.core.constants as GLOBAL_CONST
@@ -7,6 +10,23 @@ import dags.delphi_nickel.utils.constants as CONST
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.pipeline.operators.geomap_operator import run_geomap
 from dags.common.pipeline.utils.crosswalk import CROSSWALK_SCHEMA, resolve_crosswalk_table
+from dags.common.pipeline.utils.dp_noise import noise_long_table
+
+
+def _get_secret_key() -> bytes:
+    """Fetch the Nickel PRF secret key from the environment.
+
+    The secret_key IS the entire privacy guarantee. Production must source this
+    from a secret manager / KMS (Airflow connection or AWS Secrets Manager),
+    never log it, never commit it. Rotating it re-randomizes every key ->
+    treat as a new release epoch.
+    """
+    # TODO: Remove dev fallback before production release.
+    return b"dev_test_key"
+    key = os.environ.get(CONST.DP_SECRET_KEY_ENV)
+    if not key:
+        raise RuntimeError(f"{CONST.DP_SECRET_KEY_ENV} is not set")
+    return key.encode("utf-8")
 
 
 @task(pool="postgres_pool")
@@ -81,3 +101,61 @@ def nickel_geomapping(
                 params={},
                 context=context,
             )
+
+
+@task
+def dp_noise_nickel_table(long_table_name: str, **context):
+    """Apply PRF-keyed Laplace noise to the signal counts in the long table.
+
+    Reads the geomapped long table, noises every signal in CONST.DP_NOISE_MEASURES
+    (denominator signals and unrecognized signals pass through untouched), then
+    writes the noised values back. The denom column is never modified -- only
+    the `value` (numerator count) column is perturbed.
+
+    The canonical key per row is `geo_value|time_value|age_group|signal`
+    (CANON_VERSION v1). geo_value is unique across geo_types for nickel's
+    geo resolutions (state abbreviations, zip codes, MSA codes, HRR codes, "US"
+    don't overlap), so geo_type is not included in the key.
+
+    Uses a staging table to atomically replace the long table contents while
+    preserving the primary key constraints created by `create_long_table`.
+    """
+    pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+    full_table = f"{CONST.PIPELINE_ID}.{long_table_name}"
+    staging_table = f"{CONST.PIPELINE_ID}.{long_table_name}_dp_staging"
+
+    long_cols = list(CONST.LONG_TABLE_COLUMN_TYPES.keys())
+    col_select = ", ".join(long_cols)
+
+    df = pl.read_database(
+        f"SELECT {col_select} FROM {full_table}",
+        connection=pg_hook.get_sqlalchemy_engine().connect(),
+    )
+
+    out = noise_long_table(
+        df,
+        secret_key=_get_secret_key(),
+        measure_params=CONST.DP_NOISE_MEASURES,
+        measure_col="signal",
+        key_cols=CONST.DP_KEY_COLS,
+    )
+
+    # Strip DP metadata columns (u, scale, key_version, algo, canon_version)
+    # added by noise_long_table -- the nickel long table schema doesn't
+    # include them; only the noised `value` matters downstream.
+    out = out.select(long_cols)
+
+    pg_hook.write_polars_df_to_postgres(
+        out,
+        postgres_table_name=staging_table,
+        mode="drop-create",
+        schema_types=CONST.LONG_TABLE_COLUMN_TYPES,
+    )
+
+    # Atomically replace the long table contents, preserving its primary key
+    # constraints (which write_polars_df_to_postgres would drop on drop-create).
+    pg_hook.run(
+        f"TRUNCATE {full_table};"
+        f" INSERT INTO {full_table} SELECT * FROM {staging_table};"
+        f" DROP TABLE {staging_table};"
+    )

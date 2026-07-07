@@ -5,7 +5,7 @@ import os
 from airflow.sdk import Asset
 
 from dags.common.core.constants import ASSET_SUFFIX
-from dags.delphi_sleepcycle.utils.dp_noise import DPNoiseParams
+from dags.common.pipeline.utils.dp_noise import DPNoiseParams
 
 # If True, will pull from API.
 POKE_INTERVAL_IN_MIN = 10

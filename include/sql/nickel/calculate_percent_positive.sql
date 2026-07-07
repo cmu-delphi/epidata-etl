@@ -7,6 +7,7 @@ WITH tbl_w_rand_cols as (
     signal,
     geo_type,
     geo_value,
+    age_group,
     fill_method,
     time_value,
     -- To mask market share information, we will report standard error instead of sample size.
@@ -28,6 +29,7 @@ SELECT
     signal,
     geo_type,
     geo_value,
+    age_group,
     fill_method,
     time_value,
     raw_pct * 100.0 * perc_rand_factor as value,

@@ -38,10 +38,10 @@ DELETE FROM {{ params.source }}.{{ params.to_table_name }} WHERE
     time_value > '{{ params.now }}'::DATE
     OR time_value < '2010-01-01'::DATE;
 
--- 6. Jonesboro, Arkansas, is responsible for all NULL state values. Fill in.
+-- 6. Fill in missing age_group values.
 UPDATE {{ params.source }}.{{ params.to_table_name }}
-    SET state = 'AR'
-    WHERE state IS NULL and county = 'CRAIGHEAD' and zip = '72405';
+    SET age_group = 'All'
+    WHERE age_group IS NULL;
 
 -- 7. Replace encountertype column to have better naming
 {% for old_val, new_val in params.encountertype_map -%}

@@ -19,7 +19,7 @@ from dags.common.pipeline.utils.helper_functions import (
     resolve_config_bundle,
     run_sql,
 )
-from dags.delphi_nickel.utils.nickel_tasks import nickel_geomapping
+from dags.delphi_nickel.utils.nickel_tasks import dp_noise_nickel_table, nickel_geomapping
 
 
 @dag(
@@ -184,6 +184,10 @@ def nickel():
         crosswalk_version_id=CONST.CROSSWALK_VERSION,
     )
 
+    dp_noise_task = dp_noise_nickel_table(
+        long_table_name=config["long_table_name"],
+    )
+
     # TODO: Consider dropping AcquisitionOperator - pretty sure we don't want to
     # keep supporting legacy API for new signals.
     # the final step that loads data into the API; all signal processing tasks should ultimately chain to this:
@@ -207,6 +211,7 @@ def nickel():
         >> sum_7d
         >> unsmush_geovalue
         >> geomapping_task
+        >> dp_noise_task
         >> calc_percent_positive
     )
 

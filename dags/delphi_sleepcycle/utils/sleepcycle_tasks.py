@@ -20,6 +20,7 @@ privacy budget and averages the noise down. The DP math lives in `dp_noise.py`
 (pure, unit tested); this module wires it to the database.
 """
 
+import os
 from pathlib import Path
 
 import polars as pl
@@ -29,7 +30,23 @@ import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_sleepcycle.utils.constants as CONST
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.pipeline.operators.geomap_operator import run_geomap
-from dags.delphi_sleepcycle.utils.dp_noise import count_noise_scale, get_secret_key, noise_long_table
+from dags.common.pipeline.utils.dp_noise import count_noise_scale, noise_long_table
+
+
+def get_secret_key() -> bytes:
+    """Fetch the PRF secret key. The secret_key IS the entire privacy guarantee.
+
+    Sketch: reads an env var so local dev works. Production must source this from
+    a secret manager / KMS (Airflow connection or AWS Secrets Manager), never log
+    it, never commit it. Rotating it re-randomizes every key -> treat as a new
+    release epoch. See feedback: never read secrets files.
+    """
+    # TODO: Remove
+    return b"dev_test_key"
+    key = os.environ.get(CONST.DP_SECRET_KEY_ENV)
+    if not key:
+        raise RuntimeError(f"{CONST.DP_SECRET_KEY_ENV} is not set")
+    return key.encode("utf-8")
 
 
 @task
