@@ -127,10 +127,12 @@ def dp_noise_nickel_table(long_table_name: str, **context):
     long_cols = list(CONST.LONG_TABLE_COLUMN_TYPES.keys())
     col_select = ", ".join(long_cols)
 
-    df = pl.read_database(
-        f"SELECT {col_select} FROM {full_table}",
-        connection=pg_hook.get_sqlalchemy_engine().connect(),
-    )
+    # Use a context manager so the connection (and its AccessShareLock on
+    # full_table) is released before the TRUNCATE below. Without this, the
+    # open SQLAlchemy transaction holds AccessShareLock indefinitely, and the
+    # subsequent TRUNCATE (which needs AccessExclusiveLock) blocks forever.
+    with pg_hook.get_sqlalchemy_engine().connect() as conn:
+        df = pl.read_database(f"SELECT {col_select} FROM {full_table}", connection=conn)
 
     out = noise_long_table(
         df,

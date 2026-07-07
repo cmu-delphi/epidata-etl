@@ -37,5 +37,8 @@ SELECT
     -- https://cmu-delphi.github.io/delphi-epidata/api/covidcast-signals/fb-survey.html#adjusting-other-percentage-estimators
     -- To prevent observations and standard errors from being zero, we add a pseudo-observation of 1/2 with weight 1/n.
     -- This psuedo-observation can be thought of as equivalent to using a Bayesian estimate of the proportion, with a Jeffreys prior.
-    SQRT(raw_pct * (1 - raw_pct) / ({{ params.reference_col }} + 1)) * 100.0 * stderr_rand_factor as se
+    -- GREATEST(..., 0) guards against DP noise pushing raw_pct outside [0, 1],
+    -- which makes raw_pct*(1-raw_pct) negative and SQRT would error. Out-of-bounds
+    -- estimates get se=0 (the estimate itself is invalid anyway).
+    SQRT(GREATEST(raw_pct * (1 - raw_pct), 0) / ({{ params.reference_col }} + 1)) * 100.0 * stderr_rand_factor as se
 FROM tbl_w_rand_cols;
