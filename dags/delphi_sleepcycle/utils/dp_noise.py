@@ -44,8 +44,6 @@ def get_secret_key() -> bytes:
     it, never commit it. Rotating it re-randomizes every key -> treat as a new
     release epoch. See feedback: never read secrets files.
     """
-    # TODO: Remove
-    return b"dev_test_key"
     key = os.environ.get("SLEEPCYCLE_DP_SECRET_KEY")
     if not key:
         raise RuntimeError("SLEEPCYCLE_DP_SECRET_KEY is not set")
@@ -96,6 +94,7 @@ class DPNoiseParams(TypedDict):
     n_geos: NotRequired[int]
 
 
+# TODO: Remove this?
 def count_noise_scale(
     *,
     epsilon_ref: float,
@@ -121,6 +120,7 @@ def count_noise_scale(
     return count_sensitivity / epsilon
 
 
+# TODO: See if this is just in sklearn?
 def laplace_quantile(u: np.ndarray, b: "np.ndarray | float") -> np.ndarray:
     """Inverse Laplace CDF (loc 0, scale `b`), vectorized.
 
