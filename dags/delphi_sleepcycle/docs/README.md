@@ -203,16 +203,16 @@ modifying the shared `map_count_like.sql` / smoothing SQL; revisit if a measure
 ever needs a denominator a sibling doesn't share. Constants:
 `DENOMINATOR_MEASURE`, `MEASURE_DENOMINATORS` in `utils/constants.py`.
 
-> Privacy-unit vs smoothing window: `days_in_window` in `DP_NOISE_MEASURES` is the
-> **privacy unit** (person-day at 1), and is unrelated to the 7-day **smoothing**
-> window, which is post-processing and spends no budget. Don't conflate them.
+> Privacy-unit vs smoothing window: the DP unit is the **person-day** (count
+> sensitivity Δ=1), and is unrelated to the 7-day **smoothing** window, which is
+> post-processing and spends no budget. Don't conflate them.
 
 ### Differential Privacy
 
-See differential privacy design notes in [`DIFFERENTIAL_PRIVACY.md`](DIFFERENTIAL_PRIVACY.md). The
-current plan is to implement the DP step in SQL using Postgres pgcrypto's
-`gen_random_bytes` for noise generation, with a Python back-out implementation
-for testing and validation.
+See differential privacy design notes in [`DIFFERENTIAL_PRIVACY.md`](DIFFERENTIAL_PRIVACY.md).
+The DP step is implemented in Python (`dags/common/pipeline/utils/dp_noise.py`). A pgcrypto SQL twin
+(with bit-parity tests) was prototyped and removed; search the commit log for
+"sql twin" to recover it.
 
 ### Notebooks
 

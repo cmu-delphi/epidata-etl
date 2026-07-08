@@ -259,11 +259,10 @@ def _(mo):
 
 @app.cell
 def _():
-    # The production noise source now lives in the pipeline package
-    # (dags/delphi_sleepcycle/utils/dp_noise.py) with a pgcrypto SQL twin and
-    # golden-vector parity tests. Import it here instead of re-defining, so this
-    # notebook and the pipeline can never drift. dp_noise only needs
-    # numpy/polars (both in this notebook's deps), no Airflow.
+    # The production noise source now lives in the common pipeline utils
+    # (dags/common/pipeline/utils/dp_noise.py). Import it here instead of
+    # re-defining, so this notebook and the pipeline can never drift. dp_noise
+    # only needs numpy/polars (both in this notebook's deps), no Airflow.
     import sys
     from pathlib import Path
 
@@ -295,7 +294,7 @@ def _(noise_counts_prf, pl):
             "value": [34.0, 1.5, 2500.0],
         }
     )
-    _kw = dict(secret_key=_KEY, measure="pct_cough_2_plus", epsilon_ref=4)
+    _kw = dict(secret_key=_KEY, measure="pct_cough_2_plus", epsilon=4)
     r1 = noise_counts_prf(_base, **_kw)
 
     # Invariant 1 (schema drift): inserting a new geo leaves existing u / noise

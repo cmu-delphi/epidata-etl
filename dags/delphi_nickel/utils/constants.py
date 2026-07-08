@@ -5,7 +5,6 @@ import os
 from airflow.sdk import Asset
 
 from dags.common.core import constants as GLOBAL_CONST
-from dags.common.pipeline.utils.dp_noise import DPNoiseParams
 
 # How often the sensor polls for new data
 POKE_INTERVAL_IN_MIN = 10
@@ -111,22 +110,16 @@ CROSSWALK_VERSION = 20200101
 # geo_type is not required in the canonical key.
 DP_KEY_COLS = ["geo_value", "time_value", "age_group"]
 
-# Per-signal DP params. Only signals listed here get noised; others (e.g.
-# denominator signals) pass through untouched. The canonical key is
-# `geo_value|time_value|age_group|signal` (CANON_VERSION v1).
+# Per-signal epsilon. Only signals listed here get noised; others (e.g.
+# denominator signals) pass through untouched.
 #
-# privacy_level="event": each row is an encounter event (not a person-day),
-# so count sensitivity Δ=1 per event.
-# days_in_window=7: counts are 7-day rolling sums, so each event can appear
-# in up to 7 windows.
-# epsilon_ref=1.0: starting reference epsilon; revisit before release.
-DP_NOISE_MEASURES: dict[str, DPNoiseParams] = {
-    signal: {
-        "epsilon_ref": 1.0,
-        "privacy_level": "event",
-        "days_in_window": 7,
-        "n_geos": 1,
-    }
+# Each row is an encounter event (not a person-day), so count sensitivity Δ=1
+# per event; counts are 7-day rolling sums, so a single event can land in up
+# to 7 overlapping released windows. epsilon=1/7 folds that composition in
+# directly (equivalent to a reference epsilon of 1.0 split across the 7
+# windows) -- revisit before release.
+DP_NOISE_MEASURES: dict[str, float] = {
+    signal: 1.0 / 7
     for signal in SIGNAL_ENCOUNTERTYPE_COLUMNS
     if signal not in SIGNAL_ENCOUNTERTYPE_COLUMNS.values()
 }

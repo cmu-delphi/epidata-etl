@@ -5,7 +5,6 @@ import os
 from airflow.sdk import Asset
 
 from dags.common.core.constants import ASSET_SUFFIX
-from dags.common.pipeline.utils.dp_noise import DPNoiseParams
 
 # If True, will pull from API.
 POKE_INTERVAL_IN_MIN = 10
@@ -92,8 +91,7 @@ MEASURE_DENOMINATORS = {"pct_cough_2_plus": DENOMINATOR_MEASURE}
 # is post-processing on already-noised counts -- no extra privacy budget. Applied
 # to numerator AND denominator counts alike; the ratio of the smoothed counts is
 # the denominator-weighted pooled rate. SMOOTHED_SUFFIX is appended to the signal
-# name. (days_in_window in DP_NOISE_MEASURES is the *privacy unit*, person-day,
-# and is unrelated to this smoothing window.)
+# name.
 SMOOTHING_WINDOW_DAYS = 7
 SMOOTHING_MIN_REQUIRED = 4  # need >=4 of 7 days present to report a smoothed value
 SMOOTHED_SUFFIX = "_7dav"
@@ -134,24 +132,25 @@ VERSIONING_SCHEMA = {
 }
 
 # --- differential privacy -------------------------------------------------
-# Per-measure DP params; only measures listed here get noised, others pass
-# through. A safe epsilon ref is ~1; the prototype used 4 for a 1-day county
-# release. See dp_noise.py / DP.md.
+# Measure slug -> epsilon; only measures listed here get noised, others pass
+# through. A safe epsilon is ~1; the prototype used 4 for a 1-day county
+# release. See dp_noise.py / docs/DIFFERENTIAL_PRIVACY.md.
 #
 # pct_cough_2_plus is a genuine count proportion (# users with >=2 coughs /
 # user_count). normalize backs out that numerator count (PERCENTAGE_MEASURES
 # scaling + *user_count), and dp_noise adds Laplace noise to the count directly
-# (count sensitivity Δ=1 per event, days_in_window per person).
+# (count sensitivity Δ=1: one person contributes at most one user-day per daily
+# county count).
 # avg_cough is intentionally NOT noised here: it is an unbounded average (max
 # ~338), so its numerator is a *sum* whose sensitivity is the per-user range, not
 # 1 -- its DP model must be revisited before it can be released.
-DP_NOISE_MEASURES: dict[str, DPNoiseParams] = {
-    "pct_cough_2_plus": {
-        "epsilon_ref": 1.0,
-        "privacy_level": "person",
-        "days_in_window": 1,
-        "n_geos": 1,
-    },
+#
+# Changing an epsilon here after a release REQUIRES bumping RELEASE_NUM in
+# dp_noise.py (a new release epoch): otherwise the old and new noised releases
+# reuse the same draw `u` at two different scales, and an attacker can combine
+# them to recover the exact underlying count.
+DP_NOISE_MEASURES: dict[str, float] = {
+    "pct_cough_2_plus": 1.0,
 }
 DP_SECRET_KEY_ENV = "SLEEPCYCLE_DP_SECRET_KEY"
 

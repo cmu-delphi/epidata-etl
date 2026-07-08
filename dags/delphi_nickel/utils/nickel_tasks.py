@@ -1,7 +1,5 @@
 """tasks for delphi_nickel"""
 
-import os
-
 import polars as pl
 from airflow.sdk import task
 
@@ -10,23 +8,7 @@ import dags.delphi_nickel.utils.constants as CONST
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.pipeline.operators.geomap_operator import run_geomap
 from dags.common.pipeline.utils.crosswalk import CROSSWALK_SCHEMA, resolve_crosswalk_table
-from dags.common.pipeline.utils.dp_noise import noise_long_table
-
-
-def _get_secret_key() -> bytes:
-    """Fetch the Nickel PRF secret key from the environment.
-
-    The secret_key IS the entire privacy guarantee. Production must source this
-    from a secret manager / KMS (Airflow connection or AWS Secrets Manager),
-    never log it, never commit it. Rotating it re-randomizes every key ->
-    treat as a new release epoch.
-    """
-    # TODO: Remove dev fallback before production release.
-    return b"dev_test_key"
-    key = os.environ.get(CONST.DP_SECRET_KEY_ENV)
-    if not key:
-        raise RuntimeError(f"{CONST.DP_SECRET_KEY_ENV} is not set")
-    return key.encode("utf-8")
+from dags.common.pipeline.utils.dp_noise import get_secret_key, noise_long_table
 
 
 @task(pool="postgres_pool")
@@ -112,7 +94,8 @@ def dp_noise_nickel_table(long_table_name: str, **context):
     writes the noised values back. The denom column is never modified -- only
     the `value` (numerator count) column is perturbed.
 
-    The canonical key per row is `geo_value|time_value|age_group|signal`
+    The canonical key per row joins DP_KEY_COLS (ascending by column name --
+    see `canonical_key`) plus signal: `age_group|geo_value|time_value|signal`
     (CANON_VERSION v1). geo_value is unique across geo_types for nickel's
     geo resolutions (state abbreviations, zip codes, MSA codes, HRR codes, "US"
     don't overlap), so geo_type is not included in the key.
@@ -136,8 +119,8 @@ def dp_noise_nickel_table(long_table_name: str, **context):
 
     out = noise_long_table(
         df,
-        secret_key=_get_secret_key(),
-        measure_params=CONST.DP_NOISE_MEASURES,
+        secret_key=get_secret_key(CONST.DP_SECRET_KEY_ENV),
+        measure_epsilons=CONST.DP_NOISE_MEASURES,
         measure_col="signal",
         key_cols=CONST.DP_KEY_COLS,
     )
