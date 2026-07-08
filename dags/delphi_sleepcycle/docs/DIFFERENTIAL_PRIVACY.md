@@ -88,8 +88,11 @@ laplace_quantile(u, b) = -b * sign(u-0.5) * ln(1 - 2|u-0.5|)
 - `noise_long_table(df, *, measure_epsilons, ...)` — applies the above per measure
   over a long table; measures absent from `measure_epsilons` pass through untouched
   (this is how the `user_count` denominator measure rides through unperturbed).
-- `get_secret_key()` — reads `SLEEPCYCLE_DP_SECRET_KEY`; production must source it
-  from a secret manager (the env var is a local-dev sketch).
+- `get_secret_key(env_var)` — reads and validates the PRF secret key from the
+  named env var (sleepcycle passes `SLEEPCYCLE_DP_SECRET_KEY`, nickel passes
+  `NICKEL_DP_SECRET_KEY`; centralized here since the fetch/validate logic is
+  identical, only the env var name differs per pipeline). Production must
+  source it from a secret manager (the env var is a local-dev sketch).
 
 `short_simulations.py` imports `prf_uniform`/`laplace_quantile`/
 `noise_counts_prf` from the util, so notebook and pipeline can't drift; its

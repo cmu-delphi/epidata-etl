@@ -184,12 +184,28 @@ def test_noise_long_table_raises_when_no_configured_measure_present():
         )
 
 
-def test_get_secret_key_rejects_short_key(monkeypatch):
-    monkeypatch.setenv("SLEEPCYCLE_DP_SECRET_KEY", "too-short")
+def test_get_secret_key_rejects_missing_env_var(monkeypatch):
+    monkeypatch.delenv("SOME_PIPELINE_DP_SECRET_KEY", raising=False)
     with pytest.raises(RuntimeError):
-        get_secret_key()
+        get_secret_key("SOME_PIPELINE_DP_SECRET_KEY")
+
+
+def test_get_secret_key_rejects_short_key(monkeypatch):
+    monkeypatch.setenv("SOME_PIPELINE_DP_SECRET_KEY", "too-short")
+    with pytest.raises(RuntimeError):
+        get_secret_key("SOME_PIPELINE_DP_SECRET_KEY")
 
 
 def test_get_secret_key_accepts_long_key(monkeypatch):
-    monkeypatch.setenv("SLEEPCYCLE_DP_SECRET_KEY", "a" * 32)
-    assert get_secret_key() == b"a" * 32
+    monkeypatch.setenv("SOME_PIPELINE_DP_SECRET_KEY", "a" * 32)
+    assert get_secret_key("SOME_PIPELINE_DP_SECRET_KEY") == b"a" * 32
+
+
+def test_get_secret_key_reads_the_named_env_var_only(monkeypatch):
+    """Centralizing get_secret_key means two pipelines can pass two different
+    env var names and get two independent keys -- one pipeline's env var must
+    not leak into another's."""
+    monkeypatch.setenv("PIPELINE_A_KEY", "a" * 32)
+    monkeypatch.setenv("PIPELINE_B_KEY", "b" * 32)
+    assert get_secret_key("PIPELINE_A_KEY") == b"a" * 32
+    assert get_secret_key("PIPELINE_B_KEY") == b"b" * 32

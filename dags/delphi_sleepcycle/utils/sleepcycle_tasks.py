@@ -84,7 +84,7 @@ def dp_noise_sleepcycle_table(file_ts, load_table_prefix, **context) -> str:
 
     out = noise_long_table(
         df,
-        secret_key=get_secret_key(),
+        secret_key=get_secret_key(CONST.DP_SECRET_KEY_ENV),
         measure_epsilons=CONST.DP_NOISE_MEASURES,
     )
 
