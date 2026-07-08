@@ -70,12 +70,16 @@ laplace_quantile(u, b) = -b * sign(u-0.5) * ln(1 - 2|u-0.5|)
 
 `dags/common/pipeline/utils/dp_noise.py`:
 
-- `canonical_key(geo, time, measure, release)` — builds `"geo|time|measure|release"`, **asserting**
-  no field contains the `|` separator (injectivity guard).
+- `canonical_key(fields, measure, release)` — builds `"field1|...|fieldN|measure|release"`,
+  where `fields` is a `{column_name: value}` mapping joined **ascending by column
+  name** (not caller order — a future caller can't accidentally reorder columns
+  and shift an existing key's string); `measure`/`release` are pinned after the
+  sorted fields since they aren't per-row identity columns. **Asserts** no field
+  contains the `|` separator (injectivity guard).
 - `prf_uniform(secret_key, keys)` — HMAC-SHA256 → uniform `[0,1)`. The only
   non-vectorized step (one hash per key, not per draw).
 - `laplace_quantile(u, b)` — vectorized inverse Laplace CDF.
-- `noise_counts_prf(df, *, secret_key, measure, value_col="value", ...)` —
+- `noise_counts_prf(df, *, secret_key, measure, key_cols=("geo_value", "time_value"), value_col="value", ...)` —
   vectorized; `value_col` already holds the numerator **count**, and this
   **overwrites it** with the noised count (no divide, no clip) and adds `u`,
   `scale` (the count spread `Δ/ε`), and the `key_version`/`algo`/`canon_version`/

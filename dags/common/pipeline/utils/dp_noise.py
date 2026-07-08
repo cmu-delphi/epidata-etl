@@ -6,10 +6,10 @@ actually want to pin down with tests. First consumer is delphi_sleepcycle;
 see `dags/delphi_sleepcycle/docs/DIFFERENTIAL_PRIVACY.md` for the design rationale.
 
 The one invariant that matters: noise is keyed on *content*
-(`geo|time|measure|release`), never on row position. Same key -> same quantile `u`
-forever, so revisions reuse the draw (spending the budget once) and a new
-geo/time/measure hashes to its own independent draw without disturbing existing
-keys (canonical under schema drift).
+(`field1|...|fieldN|measure|release`, identity fields ascending by column name),
+never on row position. Same key -> same quantile `u` forever, so revisions reuse
+the draw (spending the budget once) and a new identity/measure hashes to its own
+independent draw without disturbing existing keys (canonical under schema drift).
 
 The design maps 1:1 onto `pgcrypto.hmac(...)` if this step ever needs to run
 in SQL; a bit-parity-tested prototype existed and was removed -- search the
@@ -19,7 +19,7 @@ commit log for "sql twin".
 import hashlib
 import hmac
 import os
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 import numpy as np
 import polars as pl
@@ -61,19 +61,30 @@ def get_secret_key() -> bytes:
     return key.encode("utf-8")
 
 
-def canonical_key(geo: str, time: str, measure: str, release: str = str(RELEASE_NUM)) -> str:
-    """Build the injective canonical key string for one (geo, time, measure, release).
+def canonical_key(fields: Mapping[str, str], measure: str, release: str = str(RELEASE_NUM)) -> str:
+    """Build the injective canonical key string for one (identity fields, measure, release).
 
-    Format `geo|time|measure|release` is frozen as `CANON_VERSION`. Format drift here
-    (separator, date format, FIPS padding) silently re-randomizes every `u` and
-    reopens the averaging attack with no error, so callers must pass already
-    canonicalized fields (zero-padded FIPS, ISO date) and we assert no field
-    smuggles in the separator.
+    `fields` maps an identity column name (e.g. "geo_value", "time_value") to its
+    row value. They're joined ascending by column name -- not by the order the
+    caller happened to supply -- so a caller can never accidentally reorder
+    columns (or add one) and silently shift an existing key's string. `measure`
+    and `release` are pinned after the sorted fields rather than folded into the
+    same sort: they aren't per-row identity columns (measure is a whole-call
+    constant, release is a version epoch), and pinning them means today's
+    (geo, time) callers produce the exact same string as before this generalized
+    to an arbitrary field list -- no `CANON_VERSION` bump for the existing case.
+
+    Format `field1|...|fieldN|measure|release` is frozen as `CANON_VERSION`. Format
+    drift here (separator, date format, FIPS padding, added/removed field)
+    silently re-randomizes every `u` and reopens the averaging attack with no
+    error, so callers must pass already canonicalized fields (zero-padded FIPS,
+    ISO date) and we assert no field smuggles in the separator.
     """
-    for field in (geo, time, measure, release):
+    ordered_values = [v for _, v in sorted(fields.items())]
+    for field in (*ordered_values, measure, release):
         if _KEY_SEPARATOR in field:
             raise ValueError(f"field {field!r} contains the reserved separator {_KEY_SEPARATOR!r}")
-    return _KEY_SEPARATOR.join((geo, time, measure, release))
+    return _KEY_SEPARATOR.join((*ordered_values, measure, release))
 
 
 def prf_uniform(secret_key: bytes, keys: list[str]) -> np.ndarray:
@@ -83,7 +94,7 @@ def prf_uniform(secret_key: bytes, keys: list[str]) -> np.ndarray:
     The only randomness source: identical keys yield identical draws, distinct
     keys are independent, and the result never depends on row order or which
     other keys are present. The per-key hash is the one non-vectorized step (once
-    per (geo, time, measure), not per draw) and is the direct analogue of
+    per (identity fields, measure), not per draw) and is the direct analogue of
     `pgcrypto.hmac()`.
     """
     out = np.empty(len(keys), dtype=np.uint64)
@@ -127,8 +138,7 @@ def noise_counts_prf(
     *,
     secret_key: bytes,
     measure: str,
-    geo_col: str = "geo_value",
-    time_col: str = "time_value",
+    key_cols: Sequence[str] = ("geo_value", "time_value"),
     value_col: str = "value",
     epsilon: float = 1.0,
 ) -> pl.DataFrame:
@@ -145,24 +155,24 @@ def noise_counts_prf(
     the effective spread on the eventual proportion, `1/(ε·n_effective)`, only
     re-emerges when we finally divide.
 
-    One row per (geo, time) for a single `measure`. Adds `u` (the reusable
-    quantile), `scale` (the spread on the count, `b = Δ/ε`), the metadata stamp
-    columns, and overwrites `value_col` with the noised count. No clipping here:
-    a noised count may be negative, and clamping it would bias the sums it feeds;
-    non-negativity / [0,100] truncation is the job of the final post-process.
+    One row per unique `key_cols` combination for a single `measure`. Adds `u`
+    (the reusable quantile), `scale` (the spread on the count, `b = Δ/ε`), the
+    metadata stamp columns, and overwrites `value_col` with the noised count. No
+    clipping here: a noised count may be negative, and clamping it would bias the
+    sums it feeds; non-negativity / [0,100] truncation is the job of the final
+    post-process.
+
+    `key_cols` defaults to `(geo_value, time_value)` but any set of identity
+    columns works (see `canonical_key` for why their order here doesn't matter --
+    they're joined ascending by column name regardless of `key_cols`' order).
 
     Caveat for non-count measures (e.g. avg_cough is an average): its numerator is
     a *sum*, not a count, whose sensitivity is the per-user value range, not 1, so
     the Δ=1 reasoning here does not hold. Only noise measures whose numerator is a
     genuine count (e.g. pct_cough_2_plus). Wired up generically; flagged on purpose.
     """
-    keys = [
-        canonical_key(g, t, measure)
-        for g, t in zip(
-            df[geo_col].cast(pl.Utf8).to_list(),
-            df[time_col].cast(pl.Utf8).to_list(),
-        )
-    ]
+    col_values = [df[c].cast(pl.Utf8).to_list() for c in key_cols]
+    keys = [canonical_key(dict(zip(key_cols, row)), measure) for row in zip(*col_values)]
     u = prf_uniform(secret_key, keys)
 
     count = df[value_col].to_numpy()

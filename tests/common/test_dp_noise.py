@@ -80,6 +80,25 @@ def test_revision_reuses_quantile_same_noise():
     assert np.allclose(noise1, noise2, rtol=0, atol=1e-9)
 
 
+def test_noise_counts_prf_supports_arbitrary_key_cols():
+    """key_cols generalizes beyond (geo, time) to any set of identity columns,
+    and the draw must not depend on the order key_cols is passed in -- only on
+    the column names themselves (sorted ascending inside canonical_key)."""
+    df = pl.DataFrame(
+        {
+            "geo_value": ["06001", "06001"],
+            "time_value": ["2025-07-01", "2025-07-01"],
+            "age_group": ["18-34", "35-64"],
+            "value": [34.0, 12.0],
+        }
+    )
+    r1 = noise_counts_prf(df, **_KW, key_cols=("geo_value", "time_value", "age_group"))
+    r2 = noise_counts_prf(df, **_KW, key_cols=("age_group", "time_value", "geo_value"))
+    assert (r1["u"] == r2["u"]).all()
+    # distinct age_group -> independent draws, same as any other identity field
+    assert r1["u"][0] != r1["u"][1]
+
+
 def test_different_measure_gives_independent_noise():
     """measure is in the canonical key, so two measures get independent u."""
     a = noise_counts_prf(_base(), **{**_KW, "measure": "avg_cough"})
@@ -90,17 +109,27 @@ def test_different_measure_gives_independent_noise():
 def test_different_release_gives_independent_noise():
     """release is in the canonical key, so bumping it (a new release epoch, e.g.
     after an epsilon change) re-randomizes u -- the whole point of RELEASE_NUM."""
-    k1 = canonical_key("06001", "2025-07-01", "pct_cough_2_plus", release="1")
-    k2 = canonical_key("06001", "2025-07-01", "pct_cough_2_plus", release="2")
+    fields = {"geo_value": "06001", "time_value": "2025-07-01"}
+    k1 = canonical_key(fields, "pct_cough_2_plus", release="1")
+    k2 = canonical_key(fields, "pct_cough_2_plus", release="2")
     u = prf_uniform(_KEY, [k1, k2])
     assert u[0] != u[1]
 
 
+def test_canonical_key_order_independent():
+    """Fields are joined ascending by column name, not by the order the caller
+    passes them in -- a future caller can't accidentally reorder columns and
+    silently shift an existing key's string."""
+    k1 = canonical_key({"geo_value": "06001", "time_value": "2025-07-01"}, "pct_cough_2_plus")
+    k2 = canonical_key({"time_value": "2025-07-01", "geo_value": "06001"}, "pct_cough_2_plus")
+    assert k1 == k2
+
+
 def test_canonical_key_rejects_separator():
     with pytest.raises(ValueError):
-        canonical_key("06|01", "2025-07-01", "avg_cough")
+        canonical_key({"geo_value": "06|01", "time_value": "2025-07-01"}, "avg_cough")
     with pytest.raises(ValueError):
-        canonical_key("06001", "2025-07-01", "avg_cough", release="1|2")
+        canonical_key({"geo_value": "06001", "time_value": "2025-07-01"}, "avg_cough", release="1|2")
 
 
 def test_noise_long_table_only_noises_configured_measures():
