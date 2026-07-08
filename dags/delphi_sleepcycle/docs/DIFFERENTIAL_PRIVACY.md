@@ -38,7 +38,7 @@ Derive each key's randomness from a keyed pseudo-random function (a PRF), then
 map a fixed quantile through the inverse Laplace CDF at the *current* scale:
 
 ```
-u(geo, time, measure) = HMAC-SHA256(secret_key, "geo|time|measure")  -> uint64 -> [0, 1)
+u(geo, time, measure, release) = HMAC-SHA256(secret_key, "geo|time|measure|release")  -> uint64 -> [0, 1)
 b                     = Δ / epsilon                       # Laplace scale on the count
 noised_count          = count + laplace_quantile(u, b)    # inverse CDF at fixed u
 
@@ -46,9 +46,10 @@ laplace_quantile(u, b) = -b * sign(u-0.5) * ln(1 - 2|u-0.5|)
 ```
 
 - `u` is the single randomness source per key — drawn once, reused forever.
-- `b = Δ/ε` is the noise scale on the **count**. A count has L1 sensitivity Δ per
-  contributing unit (Δ=1 per event; Δ=`days_in_window` per person), **independent
-  of the denominator `n`** — that independence is exactly why we noise the count.
+- `b = Δ/ε` is the noise scale on the **count**, with Δ=1: a daily count has L1
+  sensitivity 1 (one person contributes at most one user-day per (geo, day)),
+  **independent of the denominator `n`** — that independence is exactly why we
+  noise the count.
 - The noised value **stays a count**: we do *not* divide or clip here. Dividing
   back to a percent (`100 * num / denom`) and clipping to `[0,100]` — which also
   enforces non-negativity — is the single non-linear **final** post-process step,
@@ -70,7 +71,7 @@ laplace_quantile(u, b) = -b * sign(u-0.5) * ln(1 - 2|u-0.5|)
 
 `dags/delphi_sleepcycle/utils/dp_noise.py`:
 
-- `canonical_key(geo, time, measure)` — builds `"geo|time|measure"`, **asserting**
+- `canonical_key(geo, time, measure, release)` — builds `"geo|time|measure|release"`, **asserting**
   no field contains the `|` separator (injectivity guard).
 - `prf_uniform(secret_key, keys)` — HMAC-SHA256 → uniform `[0,1)`. The only
   non-vectorized step (one hash per key, not per draw).
@@ -78,11 +79,11 @@ laplace_quantile(u, b) = -b * sign(u-0.5) * ln(1 - 2|u-0.5|)
 - `noise_counts_prf(df, *, secret_key, measure, value_col="value", ...)` —
   vectorized; `value_col` already holds the numerator **count**, and this
   **overwrites it** with the noised count (no divide, no clip) and adds `u`,
-  `scale` (the count spread `Δ/ε`), and the `key_version`/`algo`/`canon_version`
-  stamp columns. A noised count may be negative; non-negativity / `[0,100]`
+  `scale` (the count spread `Δ/ε`), and the `key_version`/`algo`/`canon_version`/
+  `release_num` stamp columns. A noised count may be negative; non-negativity / `[0,100]`
   truncation is the job of the final post-process, not this function.
-- `noise_long_table(df, *, measure_params, ...)` — applies the above per measure
-  over a long table; measures absent from `measure_params` pass through untouched
+- `noise_long_table(df, *, measure_epsilons, ...)` — applies the above per measure
+  over a long table; measures absent from `measure_epsilons` pass through untouched
   (this is how the `user_count` denominator measure rides through unperturbed).
 - `get_secret_key()` — reads `SLEEPCYCLE_DP_SECRET_KEY`; production must source it
   from a secret manager (the env var is a local-dev sketch).
@@ -173,10 +174,20 @@ Expect to add keys/streams over time; handle it with versioning, not a redesign.
   formatting and zero-padded FIPS as drift points.
 5. **`secret_key` is the entire privacy guarantee.** Secret manager / KMS, never
   logged, never committed. See feedback: never read secrets files.
-6. **Budget allocation across geos/measures**: the `n_geos` divisor in `epsilon
-  = epsilon_ref / (days_in_window * n_geos)` is the budget split if we *also*
-  release directly-noised aggregates at a coarser geo. County→state aggregation
-  of already-noised values is post-processing (no extra budget).
+6. **Budget allocation across geos/measures**: if we ever *also* release
+  directly-noised aggregates at a coarser geo, or protect a person across a
+  multi-day window, ε must be split across those releases (the code once carried
+  `days_in_window`/`n_geos` divisors for this; removed as unused — reintroduce
+  deliberately if the release shape changes). County→state aggregation of
+  already-noised values is post-processing (no extra budget).
+7. **`RELEASE_NUM` is the release-epoch counter**, folded into the canonical key
+  (`geo|time|measure|release`). It exists because changing a measure's epsilon
+  is a real event that must not reuse `u`: the two releases `v1 = k + b1*g(u)`
+  and `v2 = k + b2*g(u)` are two linear equations in the two unknowns `k` and
+  `g(u)`, so an attacker who sees both solves for the exact true count. Bumping
+  `RELEASE_NUM` re-randomizes every `u` at once, so any epsilon change requires
+  a bump — this is the default, deliberate knob for re-releasing (key rotation
+  is the heavier alternative, useful when the secret itself is suspect).
 - Schema: long-format from day one: Key on `(geo, time, measure)` from the
   start. A new source column → pivot long → new `measure` value → **new rows,
   never a new key column**; existing `u` are untouched. A `measure` slug is

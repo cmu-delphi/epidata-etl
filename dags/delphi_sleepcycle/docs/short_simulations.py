@@ -295,7 +295,7 @@ def _(noise_counts_prf, pl):
             "value": [34.0, 1.5, 2500.0],
         }
     )
-    _kw = dict(secret_key=_KEY, measure="pct_cough_2_plus", epsilon_ref=4)
+    _kw = dict(secret_key=_KEY, measure="pct_cough_2_plus", epsilon=4)
     r1 = noise_counts_prf(_base, **_kw)
 
     # Invariant 1 (schema drift): inserting a new geo leaves existing u / noise

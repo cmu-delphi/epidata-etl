@@ -1,6 +1,6 @@
 """Tests for the sleepcycle DP noise core.
 
-These pin the two invariants from DP.md that make PRF-keyed noise safe to
+These pin the two invariants from dags/delphi_sleepcycle/docs/DIFFERENTIAL_PRIVACY.md that make PRF-keyed noise safe to
 release (schema-drift stability, revision reuse), plus the canonical-key
 injectivity guard. The pipeline runs in count space, so `value` is a numerator
 count and the noise is added to it directly. Pure functions -- no Airflow, no
@@ -13,12 +13,15 @@ import pytest
 
 from dags.delphi_sleepcycle.utils.dp_noise import (
     canonical_key,
+    count_noise_scale,
+    get_secret_key,
     noise_counts_prf,
     noise_long_table,
+    prf_uniform,
 )
 
 _KEY = b"demo-not-a-real-secret"
-_KW = dict(secret_key=_KEY, measure="pct_cough_2_plus", epsilon_ref=4.0)
+_KW = dict(secret_key=_KEY, measure="pct_cough_2_plus", epsilon=4.0)
 
 
 def _base() -> pl.DataFrame:
@@ -70,7 +73,11 @@ def test_revision_reuses_quantile_same_noise():
     assert (r1["scale"] == r2["scale"]).all()  # b_count = Δ/ε, data-independent
     noise1 = (r1["value"] - base["value"]).to_numpy()
     noise2 = (r2["value"] - revised["value"]).to_numpy()
-    assert np.array_equal(noise1, noise2)
+    # Reconstructing the noise term via subtraction from two different base
+    # magnitudes (1.5 vs 6.5) isn't guaranteed bit-identical -- float addition
+    # isn't perfectly invertible -- even though the *same* noise value was added
+    # in both cases (already pinned above via identical u/scale). 1-ULP tolerance.
+    assert np.allclose(noise1, noise2, rtol=0, atol=1e-9)
 
 
 def test_different_measure_gives_independent_noise():
@@ -80,13 +87,24 @@ def test_different_measure_gives_independent_noise():
     assert not (a["u"] == b["u"]).any()
 
 
+def test_different_release_gives_independent_noise():
+    """release is in the canonical key, so bumping it (a new release epoch, e.g.
+    after an epsilon change) re-randomizes u -- the whole point of RELEASE_NUM."""
+    k1 = canonical_key("06001", "2025-07-01", "pct_cough_2_plus", release="1")
+    k2 = canonical_key("06001", "2025-07-01", "pct_cough_2_plus", release="2")
+    u = prf_uniform(_KEY, [k1, k2])
+    assert u[0] != u[1]
+
+
 def test_canonical_key_rejects_separator():
     with pytest.raises(ValueError):
         canonical_key("06|01", "2025-07-01", "avg_cough")
+    with pytest.raises(ValueError):
+        canonical_key("06001", "2025-07-01", "avg_cough", release="1|2")
 
 
 def test_noise_long_table_only_noises_configured_measures():
-    """Measures absent from measure_params pass through unchanged -- this is how
+    """Measures absent from measure_epsilons pass through unchanged -- this is how
     the denominator measure rides through the DP step unperturbed."""
     df = pl.DataFrame(
         {
@@ -99,9 +117,50 @@ def test_noise_long_table_only_noises_configured_measures():
     out = noise_long_table(
         df,
         secret_key=_KEY,
-        measure_params={"pct_cough_2_plus": {"epsilon_ref": 4.0}},
+        measure_epsilons={"pct_cough_2_plus": 4.0},
     )
     by_measure = {m: v for m, v in zip(out["measure"], out["value"])}
     # numerator was noised (moved off 34.0); the denominator passed through.
     assert by_measure["pct_cough_2_plus"] != 34.0
     assert by_measure["user_count"] == 1700.0
+
+
+@pytest.mark.parametrize("epsilon", [0.0, -1.0])
+def test_count_noise_scale_rejects_non_positive_epsilon(epsilon):
+    with pytest.raises(ValueError):
+        count_noise_scale(epsilon)
+
+
+@pytest.mark.parametrize("epsilon", [0.0, -1.0])
+def test_noise_counts_prf_rejects_non_positive_epsilon(epsilon):
+    with pytest.raises(ValueError):
+        noise_counts_prf(_base(), **{**_KW, "epsilon": epsilon})
+
+
+def test_noise_long_table_raises_when_no_configured_measure_present():
+    """Silent no-op noise would ship an un-noised release; refuse instead."""
+    df = pl.DataFrame(
+        {
+            "geo_value": ["06001"],
+            "time_value": ["2025-07-01"],
+            "measure": ["user_count"],
+            "value": [1700.0],
+        }
+    )
+    with pytest.raises(ValueError):
+        noise_long_table(
+            df,
+            secret_key=_KEY,
+            measure_epsilons={"pct_cough_2_plus": 4.0},
+        )
+
+
+def test_get_secret_key_rejects_short_key(monkeypatch):
+    monkeypatch.setenv("SLEEPCYCLE_DP_SECRET_KEY", "too-short")
+    with pytest.raises(RuntimeError):
+        get_secret_key()
+
+
+def test_get_secret_key_accepts_long_key(monkeypatch):
+    monkeypatch.setenv("SLEEPCYCLE_DP_SECRET_KEY", "a" * 32)
+    assert get_secret_key() == b"a" * 32

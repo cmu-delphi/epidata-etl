@@ -13,7 +13,7 @@
 -- The stderr is Nat's Wald-with-noise formula (see docs/short_simulations.Rmd):
 -- the first term is the sampling variance of the (noised, clipped) proportion;
 -- the second is the variance of the Laplace noise expressed on the proportion
--- scale -- `b` (params.measure_noise_scales, = Δ/ε from count_noise_scale) is
+-- scale -- `b` (params.measure_noise_scales, = 1/ε as in dp_noise.py) is
 -- the count-space spread, so b/n is the proportion-space spread and 2*(b/n)^2
 -- its variance. b = 0 for un-noised measures, leaving the plain Wald stderr.
 --

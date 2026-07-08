@@ -70,9 +70,9 @@ def _run_sql(cur, **kwargs) -> dict[str, dict]:
 @pytest.mark.parametrize(
     "kwargs",
     [
-        dict(measure="pct_cough_2_plus", epsilon_ref=4.0),
-        dict(measure="avg_cough", epsilon_ref=1.0, privacy_level="event"),
-        dict(measure="pct_cough_2_plus", epsilon_ref=2.0, days_in_window=7, n_geos=50),
+        dict(measure="pct_cough_2_plus", epsilon=4.0),
+        dict(measure="avg_cough", epsilon=1.0),
+        dict(measure="pct_cough_2_plus", epsilon=0.25),
     ],
 )
 def test_python_sql_parity(pg_cursor, kwargs):
@@ -88,17 +88,18 @@ def test_python_sql_parity(pg_cursor, kwargs):
         assert r["u"] == s["u"], f"u mismatch {r['geo_value']}"
         assert r["scale"] == s["scale"], f"scale mismatch {r['geo_value']}"
         assert r["value"] == s["value"], f"value mismatch {r['geo_value']}"
-        assert (r["key_version"], r["algo"], r["canon_version"]) == (
+        assert (r["key_version"], r["algo"], r["canon_version"], r["release_num"]) == (
             s["key_version"],
             s["algo"],
             s["canon_version"],
+            s["release_num"],
         )
 
 
 def test_revision_reuses_quantile_in_sql(pg_cursor):
     """Same key, revised count: SQL must reuse u and keep the data-independent
-    scale (b_count = Δ/ε), matching Python."""
-    kwargs = dict(measure="pct_cough_2_plus", epsilon_ref=4.0)
+    scale (b_count = 1/ε), matching Python."""
+    kwargs = dict(measure="pct_cough_2_plus", epsilon=4.0)
     df = _sample()
 
     _load(pg_cursor, df)

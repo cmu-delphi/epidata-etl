@@ -2,10 +2,10 @@
 
 Pure, dependency-light (polars + numpy + stdlib hashlib/hmac) so it is unit
 testable without Airflow or postgres -- this is the part of the pipeline we
-actually want to pin down with tests. See `DP.md` for the design rationale.
+actually want to pin down with tests. See `docs/DIFFERENTIAL_PRIVACY.md` for the design rationale.
 
 The one invariant that matters: noise is keyed on *content*
-(`geo|time|measure`), never on row position. Same key -> same quantile `u`
+(`geo|time|measure|release`), never on row position. Same key -> same quantile `u`
 forever, so revisions reuse the draw (spending the budget once) and a new
 geo/time/measure hashes to its own independent draw without disturbing existing
 keys (canonical under schema drift).
@@ -19,17 +19,22 @@ import hashlib
 import hmac
 import os
 from collections.abc import Mapping
-from typing import NotRequired, TypedDict
 
 import numpy as np
 import polars as pl
 
 # Bump these when the corresponding thing changes; every output row is stamped
 # with them so old rows stay reproducible after a rotation/algorithm/format
-# change (see DP.md "Per-row metadata"). They are part of the released contract.
+# change (see docs/DIFFERENTIAL_PRIVACY.md "Per-row metadata"). They are part of the released contract.
 KEY_VERSION = "v1"
 ALGO = "hmac-sha256"
 CANON_VERSION = "v1"
+# Release epoch. Part of the canonical key, so bumping it re-randomizes every
+# `u` -- a fresh privacy budget for everything. Bump this to re-release; in
+# particular, changing a measure's epsilon REQUIRES a bump: reusing `u` at two
+# scales lets an attacker solve the two releases for the exact count.
+# (Alternative epochs -- key rotation -- also work; this is the default knob.)
+RELEASE_NUM = 1
 
 # Charset guard: the canonical key joins fields with '|', which is only
 # injective if no field can contain '|'. We assert and assume this.
@@ -43,26 +48,31 @@ def get_secret_key() -> bytes:
     a secret manager / KMS (Airflow connection or AWS Secrets Manager), never log
     it, never commit it. Rotating it re-randomizes every key -> treat as a new
     release epoch. See feedback: never read secrets files.
+
+    Guards a minimum length: the PRF guarantee is the key's entropy, and a short
+    key (e.g. a fat-fingered env var) would silently be guessable.
     """
     key = os.environ.get("SLEEPCYCLE_DP_SECRET_KEY")
     if not key:
         raise RuntimeError("SLEEPCYCLE_DP_SECRET_KEY is not set")
+    if len(key) < 32:
+        raise RuntimeError("SLEEPCYCLE_DP_SECRET_KEY must be at least 32 characters")
     return key.encode("utf-8")
 
 
-def canonical_key(geo: str, time: str, measure: str) -> str:
-    """Build the injective canonical key string for one (geo, time, measure).
+def canonical_key(geo: str, time: str, measure: str, release: str = str(RELEASE_NUM)) -> str:
+    """Build the injective canonical key string for one (geo, time, measure, release).
 
-    Format `geo|time|measure` is frozen as `CANON_VERSION`. Format drift here
+    Format `geo|time|measure|release` is frozen as `CANON_VERSION`. Format drift here
     (separator, date format, FIPS padding) silently re-randomizes every `u` and
     reopens the averaging attack with no error, so callers must pass already
     canonicalized fields (zero-padded FIPS, ISO date) and we assert no field
     smuggles in the separator.
     """
-    for field in (geo, time, measure):
+    for field in (geo, time, measure, release):
         if _KEY_SEPARATOR in field:
             raise ValueError(f"field {field!r} contains the reserved separator {_KEY_SEPARATOR!r}")
-    return _KEY_SEPARATOR.join((geo, time, measure))
+    return _KEY_SEPARATOR.join((geo, time, measure, release))
 
 
 def prf_uniform(secret_key: bytes, keys: list[str]) -> np.ndarray:
@@ -84,40 +94,19 @@ def prf_uniform(secret_key: bytes, keys: list[str]) -> np.ndarray:
     return out / np.float64(2**64)
 
 
-class DPNoiseParams(TypedDict):
-    """Per-measure DP params; mirrors the keyword args of `count_noise_scale`
-    (omitted keys fall back to its defaults)."""
-
-    epsilon_ref: float
-    privacy_level: NotRequired[str]
-    days_in_window: NotRequired[int]
-    n_geos: NotRequired[int]
-
-
-# TODO: Remove this?
-def count_noise_scale(
-    *,
-    epsilon_ref: float,
-    days_in_window: int = 1,
-    privacy_level: str = "person",
-    n_geos: int = 1,
-) -> float:
-    """Laplace spread on the count, `b = Δ/ε`, for one measure's DP params.
+def count_noise_scale(epsilon: float) -> float:
+    """Laplace spread on the count, `b = Δ/ε` with Δ=1 (one person contributes at
+    most one user-day per daily (geo, day) count).
 
     Single source of truth for the scale: `noise_counts_prf` uses it to draw the
-    noise, and the post-process stderr uses it for the noise-variance term
-    (`2 b^2 / n^2` on the proportion) -- the two must never drift apart.
+    noise, and the post-process stderr (sleepcycle_tasks.py) uses it for its
+    noise-variance term -- routing both through this function keeps them
+    consistent. The SQL twin (dp_noise_sql.py) inlines the same 1/ε and must be
+    kept in sync by the parity tests.
     """
-    epsilon = epsilon_ref / (days_in_window * n_geos)
-    # Sensitivity of the count (numerator): one event changes it by 1; one person
-    # by at most `days_in_window` days.
-    if privacy_level == "person":
-        count_sensitivity = float(days_in_window)
-    elif privacy_level == "event":
-        count_sensitivity = 1.0
-    else:
-        raise ValueError(f"unknown privacy_level: {privacy_level!r}")
-    return count_sensitivity / epsilon
+    if epsilon <= 0:
+        raise ValueError(f"epsilon must be > 0, got {epsilon!r}")
+    return 1.0 / epsilon
 
 
 # TODO: See if this is just in sklearn?
@@ -141,10 +130,7 @@ def noise_counts_prf(
     geo_col: str = "geo_value",
     time_col: str = "time_value",
     value_col: str = "value",
-    days_in_window: int = 1,
-    privacy_level: str = "person",
-    epsilon_ref: float = 1.0,
-    n_geos: int = 1,
+    epsilon: float = 1.0,
 ) -> pl.DataFrame:
     """PRF-keyed Laplace noise on one measure's county-level *counts*.
 
@@ -152,12 +138,12 @@ def noise_counts_prf(
     count `k` (normalize backed it out as proportion*n), so here we simply add
     Laplace noise to the count and leave it a count -- the divide back to a
     proportion/percent happens once, at the very end, after geo-aggregation and
-    smoothing. A count has L1 sensitivity Δ per contributing unit (one event
-    flips it by 1; one person by at most `days_in_window` over the window), so
-    the Laplace spread is `b = Δ / ε`, independent of the denominator `n`. Keeping
-    the noised value a count is what lets the downstream sums (geo-agg, smoothing)
-    stay exact and linear; the effective spread on the eventual proportion,
-    `Δ/(ε·n_effective)`, only re-emerges when we finally divide.
+    smoothing. A daily count has L1 sensitivity Δ=1 (one person contributes at
+    most one user-day per (geo, day)), so the Laplace spread is `b = 1/ε`,
+    independent of the denominator `n`. Keeping the noised value a count is
+    what lets the downstream sums (geo-agg, smoothing) stay exact and linear;
+    the effective spread on the eventual proportion, `1/(ε·n_effective)`, only
+    re-emerges when we finally divide.
 
     One row per (geo, time) for a single `measure`. Adds `u` (the reusable
     quantile), `scale` (the spread on the count, `b = Δ/ε`), the metadata stamp
@@ -167,7 +153,7 @@ def noise_counts_prf(
 
     Caveat for non-count measures (e.g. avg_cough is an average): its numerator is
     a *sum*, not a count, whose sensitivity is the per-user value range, not 1, so
-    the Δ reasoning here does not hold. Only noise measures whose numerator is a
+    the Δ=1 reasoning here does not hold. Only noise measures whose numerator is a
     genuine count (e.g. pct_cough_2_plus). Wired up generically; flagged on purpose.
     """
     keys = [
@@ -180,12 +166,8 @@ def noise_counts_prf(
     u = prf_uniform(secret_key, keys)
 
     count = df[value_col].to_numpy()
-    b_count = count_noise_scale(
-        epsilon_ref=epsilon_ref,
-        days_in_window=days_in_window,
-        privacy_level=privacy_level,
-        n_geos=n_geos,
-    )
+    # See count_noise_scale for the sensitivity reasoning behind b = Δ/ε.
+    b_count = count_noise_scale(epsilon)
 
     count_with_noise = count + laplace_quantile(u, b_count)
 
@@ -195,6 +177,7 @@ def noise_counts_prf(
         key_version=pl.lit(KEY_VERSION),
         algo=pl.lit(ALGO),
         canon_version=pl.lit(CANON_VERSION),
+        release_num=pl.lit(str(RELEASE_NUM)),
         **{value_col: pl.Series(count_with_noise)},
     )
 
@@ -203,15 +186,14 @@ def noise_long_table(
     df: pl.DataFrame,
     *,
     secret_key: bytes,
-    measure_params: Mapping[str, DPNoiseParams],
+    measure_epsilons: Mapping[str, float],
     measure_col: str = "measure",
     **shared_kwargs,
 ) -> pl.DataFrame:
     """Apply `noise_counts_prf` per measure over a long count table.
 
     `df` is long: one row per (geo, time, measure), value in count space.
-    `measure_params` maps a measure slug -> per-measure overrides (epsilon_ref,
-    privacy_level, days_in_window, ...). Measures absent from `measure_params`
+    `measure_epsilons` maps a measure slug -> its epsilon. Measures absent
     pass through untouched (no noise, no budget spent) -- this is how the
     denominator measure (user_count) rides through unperturbed. Rows are
     partitioned by measure, noised independently (the measure is in the canonical
@@ -220,20 +202,28 @@ def noise_long_table(
     noised = []
     passthrough = []
     for (m,), part in df.group_by([measure_col], maintain_order=True):
-        if m in measure_params:
+        if m in measure_epsilons:
             noised.append(
                 noise_counts_prf(
                     part,
                     secret_key=secret_key,
                     measure=m,
-                    **{**shared_kwargs, **measure_params[m]},
+                    epsilon=measure_epsilons[m],
+                    **shared_kwargs,
                 )
             )
         else:
             passthrough.append(part)
 
     if not noised:
-        return df
+        # None of the configured measures matched -> the release would go out
+        # completely un-noised with no error. That's the exact failure mode
+        # this function exists to prevent, so refuse instead of passing through.
+        present = df[measure_col].unique().to_list()
+        raise ValueError(
+            f"none of the configured measures {sorted(measure_epsilons)} were found in the "
+            f"table; measures present: {sorted(present)}"
+        )
     out = pl.concat(noised, how="vertical")
     if passthrough:
         # Align columns: passthrough rows lack the noise metadata; fill with null.
