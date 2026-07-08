@@ -3,10 +3,9 @@
 
 Status: **implemented** for sleepcycle. The pseudo-random function (PRF) core
 lives in `dags/delphi_sleepcycle/utils/dp_noise.py` (pure numpy/polars/stdlib,
-no Airflow), with a pgcrypto SQL twin in `dp_noise_sql.py` and bit-for-bit
-parity tests in `tests/delphi_sleepcycle/`. `short_simulations.py` (marimo) is
-the simulation/visualization notebook and imports the same core rather than
-re-defining it.
+no Airflow), with invariant tests in `tests/delphi_sleepcycle/`.
+`short_simulations.py` (marimo) is the simulation/visualization notebook and
+imports the same core rather than re-defining it.
 
 ## Problem
 
@@ -88,7 +87,6 @@ laplace_quantile(u, b) = -b * sign(u-0.5) * ln(1 - 2|u-0.5|)
 - `get_secret_key()` — reads `SLEEPCYCLE_DP_SECRET_KEY`; production must source it
   from a secret manager (the env var is a local-dev sketch).
 
-`dp_noise_sql.py` is the pgcrypto twin (see "SQL twin" below).
 `short_simulations.py` imports `prf_uniform`/`laplace_quantile`/
 `noise_counts_prf` from the util, so notebook and pipeline can't drift; its
 `generate_data_over_props_vectorized` (position-seeded RNG, `draws=1000`) is a
@@ -118,38 +116,9 @@ it averages the noise down (utility win). The `*_noised_*` table is a
 materialization, not a source of truth; a lost table rebuilds bit-identically
 from `(normalized rows, secret_key)`.
 
-The Python task and the SQL twin are interchangeable; the SQL path would let the
-whole step run in-database (no postgres→polars→postgres round trip) but is **not
-yet wired into the DAG**.
-
-## SQL twin (pgcrypto)
-
-`dp_noise_sql.py::noise_counts_prf_sql(from_table, *, measure, secret_key,
-...)` returns a parameterized `(sql, params)` pair (secret_key stays a bind
-param, never inlined). `test_dp_noise_sql_parity.py` asserts the numpy and SQL
-results are **bit-for-bit equal** against a live Postgres (data-postgres at
-`127.0.0.1:5433` has pgcrypto; the test runs `CREATE EXTENSION IF NOT EXISTS
-pgcrypto` and skips if no DB).
-
-Three contract points keep them byte-identical:
-
-1. **Canonical key bytes.** `hmac(convert_to(geo||'|'||time||'|'||measure,
-   'UTF8'), secret_key, 'sha256')` — feed the key string as UTF-8 **bytea** with a
-   **bytea** secret (not text). `::text` on a date column yields `YYYY-MM-DD`,
-   matching polars `Date`→`Utf8`.
-2. **The uint64→[0,1) fold.** Sum the top 8 HMAC bytes as an **exact numeric
-   integer**, cast `::double precision` (rounds to 53 bits exactly like numpy's
-   `uint64`→`float64`), **then** divide by `2^64` (exact, a power of two). Casting
-   *after* the division, or dividing in `numeric`, breaks the bit-match.
-3. **The quantile.** `ln(1 - 2*abs(u-0.5))` equals numpy `log1p(-2|u-0.5|)`; clip
-   `u` to `[1e-12, 1-1e-12]`; mirror the Python op order for `scale`.
-
-pgcrypto is a **contrib extension**, present in the data-postgres image and
-supported on RDS/Aurora (trusted since PG13, no parameter-group change / reboot —
-the same `CREATE EXTENSION` runs from local Docker to RDS). It is **not yet
-provisioned by a migration**: `include/sql/migrations/` does not exist. Add the
-`CREATE EXTENSION IF NOT EXISTS pgcrypto;` there before wiring the SQL path into
-the DAG.
+A pgcrypto SQL twin of the DP step (parity-tested against the numpy
+implementation) was prototyped and removed; search the commit log for
+"sql twin" to recover it.
 
 ## Q&A / decisions
 
@@ -169,8 +138,7 @@ Expect to add keys/streams over time; handle it with versioning, not a redesign.
   Format drift (separator, date format, FIPS padding) silently re-randomizes
   every `u` and reopens the averaging attack with no error. Defenses, all in
   place: version the spec (`canon_version`); injective key string (the `|`
-  charset assert in `canonical_key`); golden vectors against both
-  implementations (`test_dp_noise_sql_parity.py`). Watch `time_value::text`
+  charset assert in `canonical_key`). Watch `time_value` string
   formatting and zero-padded FIPS as drift points.
 5. **`secret_key` is the entire privacy guarantee.** Secret manager / KMS, never
   logged, never committed. See feedback: never read secrets files.

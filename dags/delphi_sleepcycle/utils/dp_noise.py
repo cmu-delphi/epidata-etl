@@ -10,9 +10,9 @@ forever, so revisions reuse the draw (spending the budget once) and a new
 geo/time/measure hashes to its own independent draw without disturbing existing
 keys (canonical under schema drift).
 
-If/when this moves into Jinja-SQL it maps 1:1 onto `pgcrypto.hmac(...)`; the
-canonical key string and the uint64->[0,1) fold are the golden-vector contract
-between the two implementations.
+The design maps 1:1 onto `pgcrypto.hmac(...)` if this step ever needs to run
+in SQL; a bit-parity-tested prototype existed and was removed -- search the
+commit log for "sql twin".
 """
 
 import hashlib
@@ -101,8 +101,7 @@ def count_noise_scale(epsilon: float) -> float:
     Single source of truth for the scale: `noise_counts_prf` uses it to draw the
     noise, and the post-process stderr (sleepcycle_tasks.py) uses it for its
     noise-variance term -- routing both through this function keeps them
-    consistent. The SQL twin (dp_noise_sql.py) inlines the same 1/ε and must be
-    kept in sync by the parity tests.
+    consistent.
     """
     if epsilon <= 0:
         raise ValueError(f"epsilon must be > 0, got {epsilon!r}")

@@ -209,10 +209,10 @@ ever needs a denominator a sibling doesn't share. Constants:
 
 ### Differential Privacy
 
-See differential privacy design notes in [`DIFFERENTIAL_PRIVACY.md`](DIFFERENTIAL_PRIVACY.md). The
-current plan is to implement the DP step in SQL using Postgres pgcrypto's
-`gen_random_bytes` for noise generation, with a Python back-out implementation
-for testing and validation.
+See differential privacy design notes in [`DIFFERENTIAL_PRIVACY.md`](DIFFERENTIAL_PRIVACY.md).
+The DP step is implemented in Python (`utils/dp_noise.py`). A pgcrypto SQL twin
+(with bit-parity tests) was prototyped and removed; search the commit log for
+"sql twin" to recover it.
 
 ### Notebooks
 
