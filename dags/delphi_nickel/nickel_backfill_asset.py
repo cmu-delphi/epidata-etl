@@ -56,8 +56,8 @@ def nickel_backfill_dag():
         if context["params"]["load_all_files"]:
             all_files = get_s3_all_files_metadata(
                 pipeline_id=CONST.PIPELINE_ID,
-                aws_conn_id=CONST.AWS_CONN_ID,
-                bucket_name=CONST.AWS_S3_BUCKET,
+                aws_conn_id=GLOBAL_CONST.AWS_CONN_ID,
+                bucket_name=GLOBAL_CONST.AWS_S3_BUCKET,
                 date_to_check=target_date,
             )
             # do nothing if there aren't files for this day
@@ -68,8 +68,8 @@ def nickel_backfill_dag():
         else:
             latest_file = get_s3_latest_file_metadata(
                 pipeline_id=CONST.PIPELINE_ID,
-                aws_conn_id=CONST.AWS_CONN_ID,
-                bucket_name=CONST.AWS_S3_BUCKET,
+                aws_conn_id=GLOBAL_CONST.AWS_CONN_ID,
+                bucket_name=GLOBAL_CONST.AWS_S3_BUCKET,
                 date_to_check=target_date,
             )
             if not latest_file:

@@ -31,12 +31,12 @@ TIMETYPE = "day"
 
 RAW_LOCATION_COLUMNS = {
     "state": "text",
-    "county": "text",
     "zip": "text",
 }
 KEY_COLUMNS = {
     **RAW_LOCATION_COLUMNS,
     "encountertype": "text",
+    "age_group": "text",
     "time_value": "date",
 }
 REFERENCE_COL = "total_encounters"
@@ -89,16 +89,39 @@ LONG_TABLE_COLUMN_TYPES = {
     "denom": "DOUBLE PRECISION",
 }
 
-LONG_TABLE_PRIMARY_KEYS = ["signal", "geo_type", "geo_value", "fill_method", "time_value"]
+LONG_TABLE_PRIMARY_KEYS = ["signal", "geo_type", "geo_value", "age_group", "fill_method", "time_value"]
 
 VERSIONING_SCHEMA = {
     "column_types": LONG_TABLE_COLUMN_TYPES,
     "primary_keys": LONG_TABLE_PRIMARY_KEYS,
     "value_columns": ["value", "denom"],
-    "metadata_keys": ["signal", "fill_method", "geo_type", "geo_value"],
+    "metadata_keys": ["signal", "fill_method", "age_group", "geo_type", "geo_value"],
     # Partition is disabled for now.
     "partition_values": None,
 }
 
-GEOS = ["state", "msa", "county", "hrr"]
-CROSSWALK_VERSION = 20251017
+GEOS = ["state", "zip", "msa", "hrr", "nation"]
+CROSSWALK_VERSION = 20200101
+
+# --- differential privacy -------------------------------------------------
+# Key columns that uniquely identify a row within a signal partition of the
+# long table. geo_values are distinct across geo_types for nickel (state
+# abbreviations, zip codes, MSA codes, HRR codes, "US" don't overlap), so
+# geo_type is not required in the canonical key.
+DP_KEY_COLS = ["geo_value", "time_value", "age_group"]
+
+# Per-signal epsilon. Only signals listed here get noised; others (e.g.
+# denominator signals) pass through untouched.
+#
+# Each row is an encounter event (not a person-day), so count sensitivity Δ=1
+# per event; counts are 7-day rolling sums, so a single event can land in up
+# to 7 overlapping released windows. epsilon=1/7 folds that composition in
+# directly (equivalent to a reference epsilon of 1.0 split across the 7
+# windows) -- revisit before release.
+DP_NOISE_MEASURES: dict[str, float] = {
+    signal: 1.0 / 7
+    for signal in SIGNAL_ENCOUNTERTYPE_COLUMNS
+    if signal not in SIGNAL_ENCOUNTERTYPE_COLUMNS.values()
+}
+
+DP_SECRET_KEY_ENV = "NICKEL_DP_SECRET_KEY"

@@ -6,7 +6,7 @@ This pipeline runs in *count* space and differs in shape from the other indicato
     normalize    raw county CSV -> long table of additive COUNTS (numerator
                  counts + a user_count denominator measure)
     DP noise     PRF-keyed Laplace noise on the county numerator COUNTS
-                 (denominator passes through); see dp_noise.py and DP.md
+                 (denominator passes through); see dp_noise.py and docs/DIFFERENTIAL_PRIVACY.md
     geomap       county -> state by SUMMING counts over the crosswalk (count-like;
                  SUM(num)/SUM(denom) is the user_count-weighted state rate)
     smooth       7-day windowed mean of the counts (in addition to the raw counts)
@@ -29,7 +29,7 @@ import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_sleepcycle.utils.constants as CONST
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.pipeline.operators.geomap_operator import run_geomap
-from dags.delphi_sleepcycle.utils.dp_noise import count_noise_scale, get_secret_key, noise_long_table
+from dags.common.pipeline.utils.dp_noise import count_noise_scale, get_secret_key, noise_long_table
 
 
 @task
@@ -84,8 +84,8 @@ def dp_noise_sleepcycle_table(file_ts, load_table_prefix, **context) -> str:
 
     out = noise_long_table(
         df,
-        secret_key=get_secret_key(),
-        measure_params=CONST.DP_NOISE_MEASURES,
+        secret_key=get_secret_key(CONST.DP_SECRET_KEY_ENV),
+        measure_epsilons=CONST.DP_NOISE_MEASURES,
     )
 
     pg_hook.write_polars_df_to_postgres(
@@ -188,7 +188,7 @@ def postprocess_sleepcycle_to_long(file_ts, load_table_prefix, **context):
     """
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     measure_noise_scales = {
-        num: (count_noise_scale(**CONST.DP_NOISE_MEASURES[num]) if num in CONST.DP_NOISE_MEASURES else 0.0)
+        num: (count_noise_scale(CONST.DP_NOISE_MEASURES[num]) if num in CONST.DP_NOISE_MEASURES else 0.0)
         for num in CONST.MEASURE_DENOMINATORS
     }
     long_table = f"{load_table_prefix}_{CONST.LONG_TABLE_NAME}_{file_ts}"
