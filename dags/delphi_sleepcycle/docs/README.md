@@ -210,7 +210,7 @@ ever needs a denominator a sibling doesn't share. Constants:
 ### Differential Privacy
 
 See differential privacy design notes in [`DIFFERENTIAL_PRIVACY.md`](DIFFERENTIAL_PRIVACY.md).
-The DP step is implemented in Python (`utils/dp_noise.py`). A pgcrypto SQL twin
+The DP step is implemented in Python (`dags/common/pipeline/utils/dp_noise.py`). A pgcrypto SQL twin
 (with bit-parity tests) was prototyped and removed; search the commit log for
 "sql twin" to recover it.
 

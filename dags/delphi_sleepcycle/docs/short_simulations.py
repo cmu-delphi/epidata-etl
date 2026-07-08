@@ -259,8 +259,8 @@ def _(mo):
 
 @app.cell
 def _():
-    # The production noise source now lives in the pipeline package
-    # (dags/delphi_sleepcycle/utils/dp_noise.py). Import it here instead of
+    # The production noise source now lives in the common pipeline utils
+    # (dags/common/pipeline/utils/dp_noise.py). Import it here instead of
     # re-defining, so this notebook and the pipeline can never drift. dp_noise
     # only needs numpy/polars (both in this notebook's deps), no Airflow.
     import sys
@@ -270,7 +270,7 @@ def _():
     if str(_repo_root) not in sys.path:
         sys.path.insert(0, str(_repo_root))
 
-    from dags.delphi_sleepcycle.utils.dp_noise import (
+    from dags.common.pipeline.utils.dp_noise import (
         laplace_quantile,
         noise_counts_prf,
         prf_uniform,

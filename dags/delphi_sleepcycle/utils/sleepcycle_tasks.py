@@ -29,7 +29,7 @@ import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_sleepcycle.utils.constants as CONST
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.pipeline.operators.geomap_operator import run_geomap
-from dags.delphi_sleepcycle.utils.dp_noise import count_noise_scale, get_secret_key, noise_long_table
+from dags.common.pipeline.utils.dp_noise import count_noise_scale, get_secret_key, noise_long_table
 
 
 @task

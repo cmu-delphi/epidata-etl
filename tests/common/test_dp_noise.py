@@ -1,4 +1,4 @@
-"""Tests for the sleepcycle DP noise core.
+"""Tests for the PRF-keyed DP noise core.
 
 These pin the two invariants from dags/delphi_sleepcycle/docs/DIFFERENTIAL_PRIVACY.md that make PRF-keyed noise safe to
 release (schema-drift stability, revision reuse), plus the canonical-key
@@ -11,7 +11,7 @@ import numpy as np
 import polars as pl
 import pytest
 
-from dags.delphi_sleepcycle.utils.dp_noise import (
+from dags.common.pipeline.utils.dp_noise import (
     canonical_key,
     count_noise_scale,
     get_secret_key,

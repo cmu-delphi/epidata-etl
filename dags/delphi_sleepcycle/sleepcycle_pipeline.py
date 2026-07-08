@@ -9,7 +9,7 @@ sleepcycle_asset.py from BigQuery) and runs:
 
 Modeled on delphi_nssp. The one step
 that is unique to sleepcycle is the differential-privacy noise applied to
-county-level measures before geomapping -- see utils/dp_noise.py and docs/DIFFERENTIAL_PRIVACY.md.
+county-level measures before geomapping -- see common/pipeline/utils/dp_noise.py and docs/DIFFERENTIAL_PRIVACY.md.
 """
 
 import re

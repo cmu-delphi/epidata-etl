@@ -2,8 +2,8 @@
 # Differential privacy for proportion data — design notes
 
 Status: **implemented** for sleepcycle. The pseudo-random function (PRF) core
-lives in `dags/delphi_sleepcycle/utils/dp_noise.py` (pure numpy/polars/stdlib,
-no Airflow), with invariant tests in `tests/delphi_sleepcycle/`.
+lives in `dags/common/pipeline/utils/dp_noise.py` (pure numpy/polars/stdlib,
+no Airflow), with invariant tests in `tests/common/test_dp_noise.py`.
 `short_simulations.py` (marimo) is the simulation/visualization notebook and
 imports the same core rather than re-defining it.
 
@@ -68,7 +68,7 @@ laplace_quantile(u, b) = -b * sign(u-0.5) * ln(1 - 2|u-0.5|)
 
 ## Implementation
 
-`dags/delphi_sleepcycle/utils/dp_noise.py`:
+`dags/common/pipeline/utils/dp_noise.py`:
 
 - `canonical_key(geo, time, measure, release)` — builds `"geo|time|measure|release"`, **asserting**
   no field contains the `|` separator (injectivity guard).
@@ -93,7 +93,7 @@ laplace_quantile(u, b) = -b * sign(u-0.5) * ln(1 - 2|u-0.5|)
 spread-visualization artifact only — production needs **one** content-keyed draw
 per `(geo, time, measure)`.
 
-Invariants are tested in `tests/delphi_sleepcycle/test_dp_noise.py`
+Invariants are tested in `tests/common/test_dp_noise.py`
 (determinism, schema-drift stability, revision reuse, measure independence,
 separator rejection) and demoed in the notebook's "invariant demo" cell.
 

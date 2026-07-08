@@ -1,8 +1,9 @@
-"""PRF-keyed Laplace noise for sleepcycle proportions.
+"""PRF-keyed Laplace noise for count-space measures.
 
 Pure, dependency-light (polars + numpy + stdlib hashlib/hmac) so it is unit
 testable without Airflow or postgres -- this is the part of the pipeline we
-actually want to pin down with tests. See `docs/DIFFERENTIAL_PRIVACY.md` for the design rationale.
+actually want to pin down with tests. First consumer is delphi_sleepcycle;
+see `dags/delphi_sleepcycle/docs/DIFFERENTIAL_PRIVACY.md` for the design rationale.
 
 The one invariant that matters: noise is keyed on *content*
 (`geo|time|measure|release`), never on row position. Same key -> same quantile `u`
