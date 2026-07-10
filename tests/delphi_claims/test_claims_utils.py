@@ -30,6 +30,13 @@ from dags.delphi_claims_data.utils.claims_utils import ClaimsFTPMetadata, parse_
             pendulum.datetime(2020, 11, 25, 14, 51, tz="UTC"),
             "outpatient_ov__2020_11_25t14_51",
         ),
+        (
+            "EDI_AGG_INPATIENT_060620260000CDT.csv.gz",
+            "inpatient_adm",
+            None,
+            pendulum.datetime(2026, 6, 6, 0, 0, tz="America/Chicago"),
+            "inpatient_adm__2026_06_06t05_00",
+        ),
     ],
 )
 def test_parse_claims_ftp_filename_success(
