@@ -114,14 +114,9 @@ DP_KEY_COLS = ["geo_value", "time_value", "age_group"]
 # denominator signals) pass through untouched.
 #
 # Each row is an encounter event (not a person-day), so count sensitivity Δ=1
-# per event; counts are 7-day rolling sums, so a single event can land in up
-# to 7 overlapping released windows. epsilon=1/7 folds that composition in
-# directly (equivalent to a reference epsilon of 1.0 split across the 7
-# windows) -- revisit before release.
+# per event.
 DP_NOISE_MEASURES: dict[str, float] = {
-    signal: 1.0 / 7
-    for signal in SIGNAL_ENCOUNTERTYPE_COLUMNS
-    if signal not in SIGNAL_ENCOUNTERTYPE_COLUMNS.values()
+    signal: 1.0 for signal in SIGNAL_ENCOUNTERTYPE_COLUMNS if signal not in SIGNAL_ENCOUNTERTYPE_COLUMNS.values()
 }
 
 DP_SECRET_KEY_ENV = "NICKEL_DP_SECRET_KEY"
