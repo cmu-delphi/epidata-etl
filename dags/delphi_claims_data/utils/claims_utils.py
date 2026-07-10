@@ -56,7 +56,7 @@ def parse_claims_ftp_filename(file_obj) -> ClaimsFTPMetadata | None:
     # 2nd group: possible chunk # (at most 3 digits)
     # 3rd group: date (8 digits, 4 digits, and a timezone)
     # also, there are csv.gz.filepart files, which we ignore (thus the final $)
-    parsed = re.search(r"([^1-9]*)_(\d{0,3})_{0,1}(\d{8}_\d{4}[^.]*).csv.gz$", filename)
+    parsed = re.search(r"([^1-9]*)_(\d{0,3})_{0,1}(\d{8}_?\d{4}[^.]*).csv.gz$", filename)
     if parsed is None:
         raise ValueError(f"file {filename} is a csv.gz, but doesn't contain a date")
     source, chunk, file_date = parsed.groups()
@@ -68,12 +68,14 @@ def parse_claims_ftp_filename(file_obj) -> ClaimsFTPMetadata | None:
     # 1. chunked, with time in MMDDYYYY format
     # 2. unchunked, with time in MMDDYYYY format
     # 3. unchunked, with time in YYYYMMDD
+    # styles 1-3 may omit the underscore separator between date and time
+    has_separator = "_" in file_date[:-3]
     possible_year = int(file_date[:4])
     # MMDD as a year is always before 1231
     if possible_year > 1240:
-        date_format = "YYYYMMDD_HHmm"
+        date_format = "YYYYMMDD_HHmm" if has_separator else "YYYYMMDDHHmm"
     else:
-        date_format = "MMDDYYYY_HHmm"
+        date_format = "MMDDYYYY_HHmm" if has_separator else "MMDDYYYYHHmm"
     file_date = pendulum.from_format(file_date[:-3], date_format, tz=time_zone)
 
     # shorten the source if it's one of the two we expect, otherwise keep it
