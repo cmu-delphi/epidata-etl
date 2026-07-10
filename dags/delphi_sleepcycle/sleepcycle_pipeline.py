@@ -1,4 +1,3 @@
-
 """indicator pipeline for sleepcycle.
 
 Consumes the sleepcycle datalake asset (county-grain CSV in S3, produced by

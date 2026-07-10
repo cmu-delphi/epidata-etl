@@ -22,7 +22,9 @@
 -- larger) and a smoothed numerator averages over the window (variance / window);
 -- accepted for now -- revisit if the by-eye noise review needs exact stderrs.
 --
--- The from_table already holds every geo (county + state), so this inserts both.
+-- The from_table holds every geo CONST.GEOS computes, including
+-- CONST.CENSORED_GEOS (kept upstream for internal QA); this is the
+-- publication boundary, so params.censored_geos is filtered out here.
 -- params.signal_suffix distinguishes the raw signal ('') from the smoothed one
 -- ('_7dav'). Rows with a NULL/<=0 denominator or a NULL numerator (e.g. a
 -- smoothed value below the min-days threshold) are dropped, not emitted as NULL.
@@ -37,6 +39,7 @@ SELECT
     'source' AS fill_method,
     time_value,
     100.0 * prop AS value,
+    -- TODO: Change this to Wilson.
     100.0 * SQRT(
         prop * (1.0 - prop) / (denom_count + 1.0)
         + 2.0 * POWER({{ params.measure_noise_scales[num] }}::double precision / denom_count, 2)
@@ -57,6 +60,7 @@ FROM (
       AND d.measure = '{{ denom }}'
       AND n.value IS NOT NULL
       AND d.value > 0
+      AND n.geo_type NOT IN {{ params.censored_geos }}
 ) calc
 {{ "UNION ALL" if not loop.last else "" }}
 {% endfor %}

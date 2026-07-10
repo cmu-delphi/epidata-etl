@@ -7,14 +7,17 @@ This pipeline runs in *count* space and differs in shape from the other indicato
                  counts + a user_count denominator measure)
     DP noise     PRF-keyed Laplace noise on the county numerator COUNTS
                  (denominator passes through); see dp_noise.py and docs/DIFFERENTIAL_PRIVACY.md
-    geomap       county -> state by SUMMING counts over the crosswalk (count-like;
-                 SUM(num)/SUM(denom) is the user_count-weighted state rate)
+    geomap       county -> every geo in CONST.GEOS by SUMMING counts over the
+                 crosswalk (count-like; SUM(num)/SUM(denom) is the
+                 user_count-weighted rate at that geo)
     smooth       7-day windowed mean of the counts (in addition to the raw counts)
-    post-process divide numerator/denominator back to a percent and clip [0,100]
+    post-process divide numerator/denominator back to a percent, clip [0,100],
+                 and drop CONST.CENSORED_GEOS (small enough to be individually
+                 identifying) before the long/versioning table
 
 Counts are additive, so geo-agg and smoothing are exact linear sums that commute;
 the DP noise lands on the numerator (the thing with L1 sensitivity); and the one
-non-linear step (clip) happens last where it can't bias an aggregate. County->state
+non-linear step (clip) happens last where it can't bias an aggregate. County->X
 aggregation of already-noised counts is post-processing -- it spends no extra
 privacy budget and averages the noise down. The DP math lives in `dp_noise.py`
 (pure, unit tested); this module wires it to the database.
@@ -93,60 +96,80 @@ def dp_noise_sleepcycle_table(file_ts, load_table_prefix, **context) -> str:
         postgres_table_name=f"{CONST.PIPELINE_ID}.{noised_table}",
         mode="drop-create",
         # TODO: Is this the right place to enforce this?
-        schema_types={"time_value": "date", "geo_value": "varchar", "measure": "varchar", "value": "float", "u": "float", "scale": "float"},
+        schema_types={
+            "time_value": "date",
+            "geo_value": "varchar",
+            "measure": "varchar",
+            "value": "float",
+            "u": "float",
+            "scale": "float",
+        },
     )
     return noised_table
 
 
 @task(pool="postgres_pool")
 def sleepcycle_geomapping(file_ts, load_table_prefix, crosswalk_table_name, **context) -> str:
-    """Build the all-geo COUNT table: county (extract) + state (count-like SUM).
+    """Build the all-geo COUNT table: county (extract) + crosswalk-summed geos.
 
     Reads the long noised count table. county is present (geo_value is already
-    FIPS), so it is a straight extract. state is a count-like crosswalk SUM of the
-    county counts -- both the numerator and the denominator measures are summed,
-    and since the population weight is 1 for nested county->state, SUM(num) /
-    SUM(denom) downstream is exactly the user_count-weighted state rate. Every
+    FIPS), so it is a straight extract. Every other geo in CONST.GEOS is a
+    count-like crosswalk SUM of the county counts, mapped directly from county
+    (the crosswalk carries county as a from_type for all of them) -- both the
+    numerator and the denominator measures are summed, and since the population
+    weight is 1 for nested county->X, SUM(num) / SUM(denom) downstream is
+    exactly the user_count-weighted X-level rate.
+
+    Every geo in CONST.GEOS is computed here, including CENSORED_GEOS -- they're
+    kept for internal QA but withheld from publication in
+    postprocess_sleepcycle_to_long (see postprocess_to_percent.sql). Every
     statement runs in one transaction so the all-geo count table is atomic.
+
+    Mirrors NHSN/NSSP: one staging table is reused across the geo loop (each
+    iteration's run_geomap drop-creates it, the following statement merges it
+    into the all-geo table and truncates it), rather than leaving one
+    physical table per geo behind.
     """
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     noised = f"{CONST.PIPELINE_ID}.{load_table_prefix}_noised_{file_ts}"
     counts_table = f"{load_table_prefix}_counts_{file_ts}"
     counts = f"{CONST.PIPELINE_ID}.{counts_table}"
+    staging_table_name = f"{load_table_prefix}_geomap_staging_{file_ts}"
 
     statements = [
-        # TODO: Remove this, since we don't want to release county. Just doing it for debugging.
         f"DROP TABLE IF EXISTS {counts};",
         # County is the source grain -- straight extract into the all-geo table.
-        f"CREATE TABLE {counts} AS "
-        f"SELECT time_value, 'county' AS geo_type, geo_value, measure, value FROM {noised};",
+        f"CREATE TABLE {counts} AS SELECT time_value, 'county' AS geo_type, geo_value, measure, value FROM {noised};",
     ]
 
-    # State: count-like crosswalk SUM (rate_like=False -> map_count_like.sql).
-    state_intermediate = f"state_counts__{file_ts}"
-    statements.append(
-        run_geomap(
-            pg_hook=pg_hook,
-            context=context,
-            source=CONST.PIPELINE_ID,
-            rate_like=False,
-            missing_fill_ave=False,
-            from_table_name=f"{load_table_prefix}_noised_{file_ts}",
-            to_table_name=state_intermediate,
-            from_code="county",
-            to_code="state",
-            data_col="value",
-            group_by_cols=["time_value", "measure"],
-            crosswalk_table_name=crosswalk_table_name,
-            from_geo_col="geo_value",
-            return_sql=True,
+    # Every other geo: count-like crosswalk SUM (rate_like=False -> map_count_like.sql).
+    for geo in CONST.GEOS:
+        if geo in CONST.EXTRACT_ONLY_GEOS:
+            continue
+        statements.append(
+            run_geomap(
+                pg_hook=pg_hook,
+                context=context,
+                source=CONST.PIPELINE_ID,
+                rate_like=False,
+                missing_fill_ave=False,
+                from_table_name=f"{load_table_prefix}_noised_{file_ts}",
+                to_table_name=staging_table_name,
+                from_code="county",
+                to_code=geo,
+                data_col="value",
+                group_by_cols=["time_value", "measure"],
+                crosswalk_table_name=crosswalk_table_name,
+                from_geo_col="geo_value",
+                return_sql=True,
+            )
         )
-    )
-    statements.append(
-        f"INSERT INTO {counts} (time_value, geo_type, geo_value, measure, value)\n"
-        f"SELECT time_value, 'state', geo_value, measure, value\n"
-        f"FROM {CONST.PIPELINE_ID}.{state_intermediate};"
-    )
+        statements.append(
+            f"INSERT INTO {counts} (time_value, geo_type, geo_value, measure, value)\n"
+            f"SELECT time_value, '{geo}', geo_value, measure, value\n"
+            f"FROM {CONST.PIPELINE_ID}.{staging_table_name};\n"
+            f"TRUNCATE TABLE {CONST.PIPELINE_ID}.{staging_table_name};"
+        )
 
     pg_hook.run("\n".join(statements))
     return counts_table
@@ -162,13 +185,17 @@ def smooth_sleepcycle_counts(file_ts, load_table_prefix, **context) -> str:
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     smoothed_table = f"{load_table_prefix}_counts_smoothed_{file_ts}"
     pg_hook.run_template(
-        sql=Path("include/sql/sleepcycle/smooth_counts.sql"),
+        sql=Path("include/sql/common/smooth_long_table.sql"),
         params={
             "source": CONST.PIPELINE_ID,
             "from_table_name": f"{load_table_prefix}_counts_{file_ts}",
             "to_table_name": smoothed_table,
+            "partition_cols": ["geo_type", "geo_value", "measure"],
+            "value_col": "value",
+            "agg": "avg",
             "window_days": CONST.SMOOTHING_WINDOW_DAYS,
             "min_required": CONST.SMOOTHING_MIN_REQUIRED,
+            "index_cols": ["measure", "geo_type", "geo_value", "time_value"],
         },
         context=context,
     )
@@ -185,6 +212,11 @@ def postprocess_sleepcycle_to_long(file_ts, load_table_prefix, **context):
     Also emits the Wald stderr with the DP noise variance folded in; the noise
     scale per measure comes from the same `count_noise_scale` the DP step uses
     (0 for un-noised measures -> plain Wald).
+
+    This is also the publication boundary: CONST.CENSORED_GEOS (county, msa,
+    hrr -- small enough to be individually identifying) are computed upstream
+    for internal QA but excluded here, so only CONST.UNCENSORED_GEOS reach the
+    long/versioning table.
     """
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     measure_noise_scales = {
@@ -206,6 +238,7 @@ def postprocess_sleepcycle_to_long(file_ts, load_table_prefix, **context):
                 "signal_suffix": signal_suffix,
                 "measure_denominators": CONST.MEASURE_DENOMINATORS,
                 "measure_noise_scales": measure_noise_scales,
+                "censored_geos": tuple(CONST.CENSORED_GEOS),
             },
             context=context,
         )

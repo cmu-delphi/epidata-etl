@@ -1,0 +1,300 @@
+"""Real-postgres tests for the unified long-table smoother.
+
+Exercises the guarantees of include/sql/common/smooth_long_table.sql on tiny
+hand-computable datasets: per-series bounded scaffold (no left NULL padding,
+no right padding past a lagging series' own last real day), tolerant interior
+(min_required), NULL/NaN treated identically as missing, withholding a series
+that never reaches a full window, and the null_fill modes ('null'/'zero'/
+'avg') for how a missing day within a window contributes to the aggregate.
+Values are the day-of-month so every expected window average is checkable by
+hand.
+"""
+
+from datetime import date
+
+import math
+
+import polars as pl
+import pytest
+
+from tests.conftest import CONSTS, get_table_data, run_sql_file
+
+SQL = CONSTS.SQL_ROOT / "common" / "smooth_long_table.sql"
+SRC = f"test_schema.smooth_src__{CONSTS.DEFAULT_DS_NODASH}"
+OUT = f"test_schema.smooth_out__{CONSTS.DEFAULT_DS_NODASH}"
+
+# window_days=7, min_required=4 -- the sleepcycle configuration.
+PARAMS = {
+    "params": {
+        "source": "test_schema",
+        "from_table_name": f"smooth_src__{CONSTS.DEFAULT_DS_NODASH}",
+        "to_table_name": f"smooth_out__{CONSTS.DEFAULT_DS_NODASH}",
+        "partition_cols": ["geo_type", "geo_value", "measure"],
+        "value_col": "value",
+        "agg": "avg",
+        "window_days": 7,
+        "min_required": 4,
+    }
+}
+
+
+def _write_src(pg_hook, rows: list[tuple[str, date, float]]):
+    """rows: (geo_value, time_value, value) for geo_type=county, measure=m."""
+    df = pl.DataFrame(
+        {
+            "time_value": [r[1] for r in rows],
+            "geo_type": ["county"] * len(rows),
+            "geo_value": [r[0] for r in rows],
+            "measure": ["m"] * len(rows),
+            "value": [r[2] for r in rows],
+        },
+        strict=False,
+    )
+    pg_hook.write_polars_df_to_postgres(
+        df,
+        SRC,
+        schema_types={
+            "time_value": "date",
+            "geo_type": "varchar",
+            "geo_value": "varchar",
+            "measure": "varchar",
+            "value": "float8",
+        },
+        mode="drop-create",
+    )
+
+
+@pytest.fixture(autouse=True)
+def _cleanup(pg_hook_delphi):
+    pg_hook_delphi.log_sql = False
+    yield
+    pg_hook_delphi.run(f"DROP TABLE IF EXISTS {SRC}; DROP TABLE IF EXISTS {OUT};")
+
+
+def _out_map(pg_hook, geo="A") -> dict[date, float | None]:
+    df = get_table_data(pg_hook, OUT, "polars").filter(pl.col("geo_value") == geo).sort("time_value")
+    return dict(zip(df["time_value"].to_list(), df["value"].to_list()))
+
+
+def test_trims_leading_partial_windows(pg_hook_delphi):
+    """Dense d1-d10: the first possible fully-in-range window starts at d7 (d1+6).
+
+    d1-d6 are never emitted at all (not even as NULL) since no window ending
+    there can be entirely inside the series' own real range.
+    """
+    d = [date(2025, 1, n) for n in range(1, 11)]
+    rows = [("A", d[n], float(n + 1)) for n in range(10)]  # Jan1..Jan10 = value 1..10
+    _write_src(pg_hook_delphi, rows)
+
+    run_sql_file(pg_hook_delphi, SQL, PARAMS)
+    out = _out_map(pg_hook_delphi)
+
+    assert sorted(out.keys()) == [date(2025, 1, n) for n in range(7, 11)]
+    assert out[date(2025, 1, 7)] == pytest.approx(4.0)  # mean(1..7)
+    assert out[date(2025, 1, 8)] == pytest.approx(5.0)  # mean(2..8)
+    assert out[date(2025, 1, 9)] == pytest.approx(6.0)  # mean(3..9)
+    assert out[date(2025, 1, 10)] == pytest.approx(7.0)  # mean(4..10)
+
+
+def test_lagging_series_ends_at_its_own_last_real_day(pg_hook_delphi):
+    """Series A reports through d20; series B lags and stops at d10.
+
+    B's scaffold is bounded by its own (min, max), not A's, so B never gets
+    padded with trailing NULLs out to d20.
+    """
+    dA = [date(2025, 1, n) for n in range(1, 21)]
+    dB = [date(2025, 1, n) for n in range(1, 11)]
+    rows = [("A", dA[n], float(n + 1)) for n in range(20)]
+    rows += [("B", dB[n], float(n + 1)) for n in range(10)]
+    _write_src(pg_hook_delphi, rows)
+
+    run_sql_file(pg_hook_delphi, SQL, PARAMS)
+
+    a = _out_map(pg_hook_delphi, "A")
+    b = _out_map(pg_hook_delphi, "B")
+
+    assert sorted(a.keys()) == [date(2025, 1, n) for n in range(7, 21)]
+    assert sorted(b.keys()) == [date(2025, 1, n) for n in range(7, 11)]
+    assert b[date(2025, 1, 10)] == pytest.approx(7.0)  # mean(4..10), same as A's d10
+
+
+def test_bridges_interior_gap(pg_hook_delphi):
+    """Dense d1-d14 with an interior hole at d10 (inside the emitted range).
+
+    d10's window (d4-d10) has only 6 present days (d10 itself missing) --
+    still >= min_required(4), so it reports the mean of the present days
+    rather than going NULL.
+    """
+    d = [date(2025, 1, n) for n in range(1, 15)]
+    rows = [("A", d[n], float(n + 1)) for n in range(14) if n != 9]  # drop Jan10
+    _write_src(pg_hook_delphi, rows)
+
+    run_sql_file(pg_hook_delphi, SQL, PARAMS)
+    out = _out_map(pg_hook_delphi)
+
+    assert sorted(out.keys()) == [date(2025, 1, n) for n in range(7, 15)]
+    # mean of present days Jan4..Jan9 (Jan10 missing): (4+5+6+7+8+9)/6
+    assert out[date(2025, 1, 10)] == pytest.approx(6.5)
+    assert out[date(2025, 1, 14)] is not None
+
+def test_reports_long_series_never_achieves_full_window(pg_hook_delphi):
+    """Dense d1-d14 with interior holes at d5 and d10.
+
+    Interior gaps are bridged and the full series reported (when
+    `min_required` is met) even  when the raw series has NO full windows (no
+    windows of N contiguous non-NULL non-NA values).
+    """
+    d = [date(2025, 1, n) for n in range(1, 15)]
+    rows = [("A", d[n], float(n + 1)) for n in range(14) if n != 9 and n != 4]  # drop Jan5 and Jan10
+    _write_src(pg_hook_delphi, rows)
+
+    run_sql_file(pg_hook_delphi, SQL, PARAMS)
+    out = _out_map(pg_hook_delphi)
+
+    assert sorted(out.keys()) == [date(2025, 1, n) for n in range(7, 15)]
+    # mean of present days Jan4..Jan9 (Jan5 and Jan10 missing): (4+6+7+8+9)/5
+    assert out[date(2025, 1, 10)] == pytest.approx(6.8)
+    assert out[date(2025, 1, 14)] is not None
+
+
+def test_no_full_window_cutoff_on_right_edge(pg_hook_delphi):
+    """Dense d1-d10, then a gap (d11,d12), then a lone late day d13.
+
+    There is no "last fully-present window" cutoff anymore: the series' own
+    last real day (d13) is the right edge, and each day out to d13 reports as
+    long as min_required is met -- even though none of d11-d13's windows are
+    ever fully populated.
+    """
+    d = [date(2025, 1, n) for n in range(1, 14)]  # d[0]=Jan1 .. d[12]=Jan13
+    rows = [("A", d[n], float(n + 1)) for n in range(10)]  # Jan1..Jan10 = value 1..10
+    rows.append(("A", d[12], 13.0))  # lone late day Jan13
+    _write_src(pg_hook_delphi, rows)
+
+    run_sql_file(pg_hook_delphi, SQL, PARAMS)
+    out = _out_map(pg_hook_delphi)
+
+    assert sorted(out.keys()) == [date(2025, 1, n) for n in range(7, 14)]
+    assert out[date(2025, 1, 7)] == pytest.approx(4.0)  # mean(1..7)
+    assert out[date(2025, 1, 10)] == pytest.approx(7.0)  # mean(4..10)
+    # Jan11: window Jan5-11, present Jan5..Jan10 (6 days)
+    assert out[date(2025, 1, 11)] == pytest.approx(7.5)
+    # Jan12: window Jan6-12, present Jan6..Jan10 (5 days)
+    assert out[date(2025, 1, 12)] == pytest.approx(8.0)
+    # Jan13: window Jan7-13, present Jan7..Jan10 and Jan13 (5 days)
+    assert out[date(2025, 1, 13)] == pytest.approx(9.4)
+
+
+def test_rerun_is_idempotent(pg_hook_delphi):
+    """Running the macro twice against the same to_table must not error --
+    regression test for a whitespace bug where DROP TABLE got swallowed into
+    the preceding SQL comment and silently never ran, so a second CREATE TABLE
+    against an already-existing table would fail.
+    """
+    d = [date(2025, 1, n) for n in range(1, 11)]
+    rows = [("A", d[n], float(n + 1)) for n in range(10)]
+    _write_src(pg_hook_delphi, rows)
+
+    run_sql_file(pg_hook_delphi, SQL, PARAMS)
+    run_sql_file(pg_hook_delphi, SQL, PARAMS)
+    out = _out_map(pg_hook_delphi)
+
+    assert sorted(out.keys()) == [date(2025, 1, n) for n in range(7, 11)]
+
+
+def test_withholds_series_that_never_reaches_a_full_window(pg_hook_delphi):
+    """A series with fewer than window_days of real data ever has no valid
+    output day (its own range is never wide enough for one full window), so
+    it is withheld entirely rather than emitting a churny partial series.
+    """
+    d = [date(2025, 1, n) for n in range(1, 4)]
+    rows = [("B", d[n], 100.0) for n in range(3)]  # B: only Jan1..Jan3
+    _write_src(pg_hook_delphi, rows)
+
+    run_sql_file(pg_hook_delphi, SQL, PARAMS)
+
+    b = _out_map(pg_hook_delphi, "B")
+    assert b == {}
+
+
+def test_treats_nan_like_null(pg_hook_delphi):
+    """A NaN value is missing data, exactly like NULL: excluded from the
+    per-series (min, max) real-range calc, not counted as present, and does
+    not poison the window average.
+    """
+    d = [date(2025, 1, n) for n in range(1, 12)]
+    rows = [("A", d[n], float(n + 1)) for n in range(10)]  # Jan1..Jan10 = value 1..10
+    rows[9] = ("A", d[9], math.nan)  # Jan10 reported as NaN, not a real value
+    _write_src(pg_hook_delphi, rows)
+
+    run_sql_file(pg_hook_delphi, SQL, PARAMS)
+    out = _out_map(pg_hook_delphi)
+
+    # max_time is Jan9 (last non-NaN day), not Jan10 -- no trailing NaN-derived row.
+    assert sorted(out.keys()) == [date(2025, 1, n) for n in range(7, 10)]
+    assert out[date(2025, 1, 7)] == pytest.approx(4.0)  # mean(1..7)
+    # Jan9's window (Jan3-9) excludes the NaN at Jan10 entirely (it's outside anyway)
+    # and averages the 7 present real days.
+    assert out[date(2025, 1, 9)] == pytest.approx(6.0)  # mean(3..9)
+
+
+# Dense Jan1-Jan10 with an interior hole at Jan9. Jan10's window (Jan4-Jan10)
+# has present days {4,5,6,7,8,10} (Jan9 missing) -- present_count=6, sum=40.
+_FILL_MODE_ROWS = [("A", date(2025, 1, n + 1), float(n + 1)) for n in range(10) if n != 8]
+
+
+def test_null_fill_default_divides_by_present_count(pg_hook_delphi):
+    """Default ('null') fill: missing days contribute nothing, AVG divides by
+    present_count (6), not window_days (7).
+    """
+    _write_src(pg_hook_delphi, _FILL_MODE_ROWS)
+    run_sql_file(pg_hook_delphi, SQL, PARAMS)
+    out = _out_map(pg_hook_delphi)
+    assert out[date(2025, 1, 10)] == pytest.approx(40 / 6)
+
+
+def test_null_fill_zero_changes_avg_divisor_to_window_days(pg_hook_delphi):
+    """'zero' fill: the missing day counts as 0, so AVG divides by the fixed
+    window_days (7) instead of present_count (6).
+    """
+    _write_src(pg_hook_delphi, _FILL_MODE_ROWS)
+    params = {"params": {**PARAMS["params"], "null_fill": "zero"}}
+    run_sql_file(pg_hook_delphi, SQL, params)
+    out = _out_map(pg_hook_delphi)
+    assert out[date(2025, 1, 10)] == pytest.approx(40 / 7)
+
+
+def test_null_fill_zero_is_noop_for_sum(pg_hook_delphi):
+    """'zero' fill leaves SUM unchanged -- adding zeros doesn't change a total."""
+    _write_src(pg_hook_delphi, _FILL_MODE_ROWS)
+    null_params = {"params": {**PARAMS["params"], "agg": "sum"}}
+    zero_params = {"params": {**PARAMS["params"], "agg": "sum", "null_fill": "zero"}}
+    run_sql_file(pg_hook_delphi, SQL, null_params)
+    null_out = _out_map(pg_hook_delphi)
+    run_sql_file(pg_hook_delphi, SQL, zero_params)
+    zero_out = _out_map(pg_hook_delphi)
+    assert null_out[date(2025, 1, 10)] == pytest.approx(40.0)
+    assert zero_out[date(2025, 1, 10)] == pytest.approx(40.0)
+
+
+def test_null_fill_avg_is_noop_for_avg_agg(pg_hook_delphi):
+    """'avg' fill (impute missing days at the window's present-day mean) is
+    mathematically identical to 'null' fill when agg=avg -- filling with the
+    mean and then averaging over window_days algebraically collapses back to
+    sum_present / present_count.
+    """
+    _write_src(pg_hook_delphi, _FILL_MODE_ROWS)
+    params = {"params": {**PARAMS["params"], "null_fill": "avg"}}
+    run_sql_file(pg_hook_delphi, SQL, params)
+    out = _out_map(pg_hook_delphi)
+    assert out[date(2025, 1, 10)] == pytest.approx(40 / 6)
+
+
+def test_null_fill_avg_extrapolates_a_full_window_sum(pg_hook_delphi):
+    """'avg' fill with agg=sum extrapolates a full-window total from a partial
+    one: present_avg * window_days, distinct from both 'null' and 'zero'.
+    """
+    _write_src(pg_hook_delphi, _FILL_MODE_ROWS)
+    params = {"params": {**PARAMS["params"], "agg": "sum", "null_fill": "avg"}}
+    run_sql_file(pg_hook_delphi, SQL, params)
+    out = _out_map(pg_hook_delphi)
+    assert out[date(2025, 1, 10)] == pytest.approx((40 / 6) * 7)

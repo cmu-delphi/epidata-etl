@@ -97,14 +97,22 @@ SMOOTHING_MIN_REQUIRED = 4  # need >=4 of 7 days present to report a smoothed va
 SMOOTHED_SUFFIX = "_7dav"
 
 # --- geo resolution -------------------------------------------------------
-# County is present in the source (county_geoid). State is aggregated via the
-# crosswalk join on county_geoid. In count space this is a plain SUM of the
-# county numerator and denominator counts (the population crosswalk weight is 1
-# for nested county->state), and SUM(num)/SUM(denom) IS the user_count-weighted
-# state rate. county->state aggregation of already-noised counts is
-# post-processing (no extra budget) and averages the noise down. Add hhs/census_*
-# later the way NSSP does.
-GEOS = ["county", "state"]
+# County is present in the source (county_geoid); every other geo is a direct
+# county-> crosswalk join (the crosswalk carries county as a from_type for all
+# of them, so there's no need to hop through state first). In count space this
+# is a plain SUM of the county numerator and denominator counts (the
+# population crosswalk weight is 1 for nested county->X), and
+# SUM(num)/SUM(denom) IS the X-level user_count-weighted rate. County->X
+# aggregation of already-noised counts is post-processing (no extra budget)
+# and averages the noise down.
+#
+# county, msa, and hrr are small enough to be individually identifying, so
+# they're computed here (for internal QA / future use) but withheld from
+# publication -- see CENSORED_GEOS and its use in postprocess_to_percent.sql.
+# The remaining geos are released relying on DP noise alone.
+CENSORED_GEOS = ["county", "msa", "hrr"]
+UNCENSORED_GEOS = ["state", "hhs", "census_region", "census_division", "nation"]
+GEOS = CENSORED_GEOS + UNCENSORED_GEOS
 EXTRACT_ONLY_GEOS = ["county"]
 
 # --- long table (post geomap) --------------------------------------------
