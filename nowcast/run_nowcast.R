@@ -21,6 +21,14 @@ option_list <- list(
     type = "character", default = "0.05,0.10,0.20,0.50,0.80,0.90,0.95",
     help = "Comma-separated quantile probabilities"
   ),
+  make_option("--skip-existing",
+    action = "store_true", default = FALSE,
+    help = "Exit successfully without fitting when predictions for this configuration and report date already exist"
+  ),
+  make_option("--geo-type",
+    type = "character", default = "state",
+    help = "Geo type to filter on (e.g. state, nation); must match geo_type column in versioned data"
+  ),
   make_option("--params",
     type = "character", default = "{}",
     help = paste(
@@ -54,6 +62,8 @@ if (length(model_params) == 0) model_params <- list()
 
 if (is.null(model)) stop("--model is required (epinowcast or delphirf)")
 
+geo_types <- strsplit(opts$`geo-type`, ",")[[1]]
+
 model_fn <- switch(model,
   epinowcast = run_epinowcast,
   delphirf   = run_delphirf,
@@ -73,7 +83,16 @@ model_args <- utils::modifyList(list(probs = probs), model_params)
 con <- pg_connect()
 on.exit(DBI::dbDisconnect(con))
 
+if (opts$`skip-existing` && prediction_exists(con, pipeline, model, signal, model_args, report_date)) {
+  cat(sprintf(
+    "Predictions already exist [model=%s signal=%s report_date=%s]; skipping\n",
+    model, signal, format(report_date)
+  ))
+  quit(save = "no", status = 0)
+}
+
 raw_data <- import_versioned_signal(con, signal, report_date, start_date)
+raw_data <- raw_data[raw_data$geo_type %in% geo_types, ]
 
 artifact <- register_artifact(
   con, pipeline, model, signal, model_args, raw_data,
@@ -85,6 +104,18 @@ results <- do.call(model_fn, c(
   list(data = raw_data, report_date = report_date, start_date = start_date, signal = signal),
   model_args
 ))
+if (nrow(results) == 0) {
+  message(sprintf(
+    paste(
+      "No predictions produced for any geo [model=%s signal=%s report_date=%s];",
+      "skipping. The report date likely predates sufficient training history",
+      "(versioned data starts %s; delphirf needs reference dates that are",
+      "final, i.e. observed at least ref_lag days, within the training window)."
+    ),
+    model, signal, format(report_date), format(min(raw_data$report_ts_nominal_start))
+  ))
+  quit(save = "no", status = 0)
+}
 results$run_id <- artifact$run_id
 
 for (od in as.character(unique(results$origin_date))) {
@@ -103,7 +134,7 @@ DBI::dbWriteTable(
 
 cat(sprintf(
   "Wrote %d rows for %d geos covering origin_dates [%s] [model=%s signal=%s artifact=%s]\n",
-  nrow(results), length(unique(results$location)),
+  nrow(results), length(unique(results$geo_value)),
   paste(sort(unique(as.character(results$origin_date))), collapse = ", "),
   model, signal, artifact$artifact_id
 ))

@@ -72,6 +72,7 @@ NOWCAST_CONFIGS = [
     {
         "model": "delphirf",
         "signal": "confirmed_admissions_covid_ew",
+        "geo_type": ["census_division", "census_region", "hhs", "nation", "state"],
         "params": {
             "ref_lag": 182,
             "lp_solver": "glpk",

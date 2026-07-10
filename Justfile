@@ -20,6 +20,7 @@ conn_file := ".airflow_connections.local.yaml"
 
 
 start-astro-all: start-registry touch-env
+    just build-nowcast-image
     astro dev start --env {{env_dir}}/{{env_file}}
     docker network connect delphi-etl-network registry 2>/dev/null || true
     just load-minio-test-data
@@ -52,6 +53,10 @@ kill-astro-all: kill-registry
 respawn-astro-all: kill-astro-all
     docker volume prune -f
     just start-astro-all
+
+# Restart, just rebuilding the container-- useful for dependency updates
+restart-astro-all:
+    astro dev restart --env .env/.dev.env
 
 # Drop and recreate the data Postgres database.
 clear-data-postgres:
@@ -135,6 +140,12 @@ load-minio-test-data:
         echo "AWS_ENDPOINT_URL is not set. Please set it to Minio's endpoint URL before running this."
         exit 1
     fi
+
+    # Wait for MinIO to accept the localdev credentials before uploading.
+    echo "Waiting for MinIO to be ready..."
+    until aws s3 ls s3://localdev/ &>/dev/null; do
+        sleep 2
+    done
 
     # Quartz-specific
     current_timestamp=$(date +"%Y_%m_%d_%H_%M")
@@ -265,20 +276,25 @@ format:
 #
 # Notebooks
 #
-# Marimo notebooks live in notebooks/. Each one is a standalone .py or .md file
-# with inline PEP 723 deps -- no project dependency needed.  Render a marimo
-# notebook to a static HTML file, alongside the source by default. Usage:
-# just render-notebook notebooks/foo.py [out.html]
+# Marimo notebook sources live in include/. Output HTML goes to notebooks/ (gitignored).
+# Render a marimo notebook to HTML. Output defaults to notebooks/<basename>.html.
+# Usage: just render-notebook include/nowcasting/evaluation_notebook.md [out.html]
 render-notebook notebook output="":
     #!/usr/bin/env bash
     set -euo pipefail
     notebook="{{notebook}}"
     out="{{output}}"
     if [ -z "$out" ]; then
-        out="${notebook%.*}.html"
+        out="notebooks/$(basename "${notebook%.*}").html"
     fi
+    mkdir -p "$(dirname "$out")"
     uvx marimo export html --sandbox "$notebook" -o "$out" -f
     echo "Rendered to $out"
+
+# Serve locally-generated evaluation notebooks over HTTP.
+# Open http://localhost:8765 in a browser after running.
+serve-local port="8765":
+    uv run python -m http.server {{port}} --directory notebooks
 
 # Show outdated packages, filtered to just the ones pinned in requirements.txt.
 # The trailing whitespace match (not \b) anchors to the end of the package

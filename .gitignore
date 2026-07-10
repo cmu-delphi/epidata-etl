@@ -91,3 +91,4 @@ nowcast/delphi-api-nowcast-notebooks/
 *.tar.gz
 tools/geomap_backups
 **/__marimo__
+notebooks/

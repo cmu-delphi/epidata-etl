@@ -1,7 +1,9 @@
 #!/bin/sh
 
 # Wait for MinIO server to start.
-sleep 10
+until mc alias set minio http://minio:9000 root password4321! >/dev/null 2>&1; do
+    sleep 1
+done
 
 # Configure the MinIO client.
 mc alias set minio http://minio:9000 root password4321!

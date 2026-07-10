@@ -4,8 +4,10 @@ from airflow.sdk import DAG  # noqa: F401 — required for Airflow DAG file disc
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nhsn.utils.constants as CONST
-from dags.common.pipeline.nowcast_dag import make_nowcast_dag
+from dags.common.pipeline.nowcast.dag import make_nowcast_dag
+from dags.common.pipeline.nowcast.evaluation_dag import make_nowcast_evaluation_dag
 from dags.common.pipeline.versioned_asset_backfill_dag import make_versioned_asset_backfill_dag
+from dags.delphi_nhsn.utils.nowcast_eval_configs import EVAL_CONFIGS
 
 _DATE_QUERY = """
     SELECT DISTINCT report_ts_nominal_start
@@ -18,12 +20,20 @@ nhsn_nowcast = make_nowcast_dag(
     CONST.PIPELINE_ID,
     CONST.VERSIONED_ASSET,
     CONST.NOWCAST_CONFIGS,
-    extra_tags=[GLOBAL_CONST.TAG_REAL_INDICATOR],
+    extra_tags=[GLOBAL_CONST.TAG_NOWCAST],
 )
 
 nhsn_nowcast_backfill = make_versioned_asset_backfill_dag(
     CONST.PIPELINE_ID,
     CONST.VERSIONED_ASSET,
     _DATE_QUERY,
-    extra_tags=[GLOBAL_CONST.TAG_REAL_INDICATOR],
+    extra_tags=[GLOBAL_CONST.TAG_NOWCAST, GLOBAL_CONST.TAG_BACKFILL],
+)
+
+nhsn_nowcast_evaluation = make_nowcast_evaluation_dag(
+    CONST.PIPELINE_ID,
+    EVAL_CONFIGS,
+    _DATE_QUERY,
+    notebook_path="include/nowcasting/evaluation_notebook.md",
+    extra_tags=[GLOBAL_CONST.TAG_NOWCAST],
 )
