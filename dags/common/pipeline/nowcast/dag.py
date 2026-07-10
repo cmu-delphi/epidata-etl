@@ -12,6 +12,10 @@ def make_nowcast_dag(
     pipeline_id: str,
     versioned_asset: Asset,
     nowcast_configs: list[dict],
+    versioned_schema: str,
+    versioned_table: str,
+    preferred_dow: str,
+    temporal_resolution: str,
     extra_tags: list[str] | None = None,
 ) -> DAG:
     """Return a ``{pipeline_id}_nowcast`` DAG object.
@@ -60,7 +64,15 @@ def make_nowcast_dag(
         def run_nowcast(nowcast_config: dict, report_ts_nominal: str):
             from dags.common.pipeline.utils.nowcast_container import run_nowcast_container
 
-            run_nowcast_container(pipeline_id, nowcast_config, report_ts_nominal)
+            run_nowcast_container(
+                pipeline_id,
+                nowcast_config,
+                report_ts_nominal,
+                versioned_schema=versioned_schema,
+                versioned_table=versioned_table,
+                preferred_dow=preferred_dow,
+                temporal_resolution=temporal_resolution,
+            )
 
         config = resolve_config()
         registry_ready = init_nowcast_registry()

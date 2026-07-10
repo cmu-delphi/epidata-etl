@@ -18,6 +18,10 @@ def make_nowcast_evaluation_dag(
     eval_configs: list[dict],
     date_query: str,
     notebook_path: str,
+    versioned_schema: str,
+    versioned_table: str,
+    preferred_dow: str,
+    temporal_resolution: str,
     extra_tags: list[str] | None = None,
     versioning_notes: str | None = None,
     cross_model_notes: str | None = None,
@@ -61,14 +65,17 @@ def make_nowcast_evaluation_dag(
 
         @task
         def get_report_dates(**context) -> list[str]:
+            from datetime import date as _date
+
             from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 
+            dow_int = {"Sun": 0, "Mon": 1, "Tue": 2, "Wed": 3, "Thu": 4, "Fri": 5, "Sat": 6}[preferred_dow]
             hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
             rows = hook.get_records(
                 date_query,
                 parameters=(context["params"]["start_date"], context["params"]["end_date"]),
             )
-            return [str(row[0]) for row in rows]
+            return [str(row[0]) for row in rows if int(_date.fromisoformat(str(row[0])[:10]).strftime("%w")) == dow_int]
 
         @task
         def build_run_grid(report_dates: list[str]) -> list[dict]:
@@ -138,6 +145,10 @@ def make_nowcast_evaluation_dag(
                 run_spec["nowcast_config"],
                 run_spec["report_ts_nominal"],
                 extra_args=["--skip-existing"],
+                versioned_schema=versioned_schema,
+                versioned_table=versioned_table,
+                preferred_dow=preferred_dow,
+                temporal_resolution=temporal_resolution,
             )
 
         @task(trigger_rule="none_failed_min_one_success")

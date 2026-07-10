@@ -38,6 +38,26 @@ option_list <- list(
       "\n    epinowcast: nowcast/delphi-api-nowcasters/R/model_epinowcast.R",
       "\n    delphirf:   nowcast/delphi-api-nowcasters/R/model_delphirf.R"
     )
+  ),
+  make_option("--versioned-schema",
+    type = "character", default = "nhsn_versioned",
+    help = "Schema containing the versioned signal table. Default 'nhsn_versioned'."
+  ),
+  make_option("--versioned-table",
+    type = "character", default = "main",
+    help = "Versioned signal table name. Default 'main'."
+  ),
+  make_option("--preferred-dow",
+    type = "integer", default = 3L,
+    help = paste(
+      "Day of week (0=Sun ... 6=Sat) to prefer when resolving duplicate",
+      "(reference_date, report_date, geo) cells in the reporting triangle.",
+      "Default 3 (Wednesday), matching the NHSN preliminary release cadence."
+    )
+  ),
+  make_option("--temporal-resol",
+    type = "character", default = "weekly",
+    help = "Temporal resolution for DelphiRF: 'weekly' or 'daily'. Default 'weekly'."
   )
 )
 
@@ -78,7 +98,10 @@ start_date <- if (model == "delphirf") {
   report_date - opts$`lookback-weeks` * 7L
 }
 
-model_args <- utils::modifyList(list(probs = probs), model_params)
+model_args <- utils::modifyList(
+  list(probs = probs, preferred_dow = opts$`preferred-dow`, temporal_resol = opts$`temporal-resol`),
+  model_params
+)
 
 con <- pg_connect()
 on.exit(DBI::dbDisconnect(con))
@@ -91,7 +114,11 @@ if (opts$`skip-existing` && prediction_exists(con, pipeline, model, signal, mode
   quit(save = "no", status = 0)
 }
 
-raw_data <- import_versioned_signal(con, signal, report_date, start_date)
+raw_data <- import_versioned_signal(
+  con, signal, report_date, start_date,
+  versioned_schema = opts$`versioned-schema`,
+  versioned_table  = opts$`versioned-table`
+)
 raw_data <- raw_data[raw_data$geo_type %in% geo_types, ]
 
 artifact <- register_artifact(

@@ -8,42 +8,59 @@ import dags.common.core.constants as GLOBAL_CONST
 NOWCAST_IMAGE = os.getenv("NOWCAST_R_IMAGE", "registry:5000/nowcast_r:latest")
 NOWCAST_K8S_NAMESPACE = os.getenv("NOWCAST_K8S_NAMESPACE") or None
 
+_DOW_TO_INT = {"Sun": 0, "Mon": 1, "Tue": 2, "Wed": 3, "Thu": 4, "Fri": 5, "Sat": 6}
+
 
 def run_nowcast_container(
     pipeline_id: str,
     nowcast_config: dict,
     report_ts_nominal: str,
+    versioned_schema: str,
+    versioned_table: str,
+    preferred_dow: str,
+    temporal_resolution: str,
     extra_args: list[str] | None = None,
 ) -> None:
     """Run one nowcast config for one report date via the nowcast R image.
 
     *nowcast_config* must have ``model``, ``signal``, and ``params`` keys, as in
-    ``NOWCAST_CONFIGS``.  *extra_args* are appended to the ``run_nowcast.R``
-    invocation (e.g. ``["--skip-existing"]``).  Raises ``RuntimeError`` when the
-    container exits non-zero.
+    ``NOWCAST_CONFIGS``.  *versioned_schema* and *versioned_table* are passed to
+    ``run_nowcast.R`` as the schema and table for versioned signal data.
+    *preferred_dow* (``"Sun"``…``"Sat"``) sets the preferred day of week for
+    resolving duplicate reporting-triangle cells.  *temporal_resolution* is ``"weekly"`` or
+    ``"daily"``.  *extra_args* are appended to the ``run_nowcast.R`` invocation
+    (e.g. ``["--skip-existing"]``).  Raises ``RuntimeError`` when the container
+    exits non-zero.
     """
     from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 
     hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     conn = hook.get_connection(GLOBAL_CONST.PG_CONN_ID)
-    command = [
-        "Rscript",
-        "/app/run_nowcast.R",
-        "--model",
-        nowcast_config["model"],
-        "--signal",
-        nowcast_config["signal"],
-        "--geo-type",
-        ",".join(nowcast_config["geo_type"])
-        if isinstance(nowcast_config.get("geo_type"), list)
-        else nowcast_config.get("geo_type", "state"),
-        "--report-date",
-        report_ts_nominal,
-        "--pipeline",
-        pipeline_id,
-        "--params",
-        json.dumps(nowcast_config["params"]),
-    ] + (extra_args or [])
+    command = (
+        [
+            "Rscript",
+            "/app/run_nowcast.R",
+            "--model",
+            nowcast_config["model"],
+            "--signal",
+            nowcast_config["signal"],
+            "--geo-type",
+            ",".join(nowcast_config["geo_type"])
+            if isinstance(nowcast_config.get("geo_type"), list)
+            else nowcast_config.get("geo_type", "state"),
+            "--report-date",
+            report_ts_nominal,
+            "--pipeline",
+            pipeline_id,
+            "--params",
+            json.dumps(nowcast_config["params"]),
+        ]
+        + ["--versioned-schema", versioned_schema]
+        + ["--versioned-table", versioned_table]
+        + ["--preferred-dow", str(_DOW_TO_INT[preferred_dow])]
+        + ["--temporal-resol", temporal_resolution]
+        + (extra_args or [])
+    )
     pg_env = {
         "PGHOST": conn.host,
         "PGPORT": str(conn.port or 5432),
