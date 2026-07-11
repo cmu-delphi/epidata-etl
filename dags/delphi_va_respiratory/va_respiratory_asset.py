@@ -17,7 +17,6 @@ from dags.common.asset.utils.helper_functions import (
     check_if_s3_file_matches_hash,
     ensure_dag_params,
     get_s3_all_files_metadata,
-    get_s3_latest_file_metadata,
     throttle_asset_event,
 )
 from dags.delphi_va_respiratory.utils.helper_functions import get_va_content_hash, scrape_csv_filename
@@ -55,7 +54,13 @@ def va_respiratory_asset():
         mode="reschedule",
     )
     def check_if_updated(**context):
-        """Returns done only when the most recent VA file for any data type has changed."""
+        """Returns done only when the most recent VA file for any data type has changed.
+
+        Checks a single reference date per dataset type (VA's latest scraped filename), and
+        compares its hash against the last N_DEDUP_FILES versions already stored in S3 for that
+        date — not just the single latest one — so that upstream sources which alternate/revert
+        between a small number of content variants don't look "changed" on every poll.
+        """
         log = logger.bind(task="check_if_updated")
         log.info("Starting update check. Looking at most recent file per dataset type")
 
@@ -67,30 +72,31 @@ def va_respiratory_asset():
             latest_filename = matches[0]
             file_date_str, _ = latest_filename.split("_", 1)
 
-            latest_s3 = get_s3_latest_file_metadata(
+            # Get the last N files for the same reference day
+            recent = get_s3_all_files_metadata(
                 GLOBAL_CONST.AWS_CONN_ID,
                 GLOBAL_CONST.AWS_S3_BUCKET,
                 CONST.PIPELINE_ID,
                 date_to_check=file_date_str.replace("-", ""),
                 metadata_prefix=metadata,
-            )
-
-            if not latest_s3:
-                log.info("No S3 file for most recent date (downloading)", metadata=metadata, date=file_date_str)
-                return PokeReturnValue(is_done=True)
+            )[-CONST.N_DEDUP_FILES :]
 
             current_hash = get_va_content_hash(latest_filename, log)
             if current_hash is None:
                 log.warning("Could not hash most recent VA file (skipping)", metadata=metadata)
                 continue
 
-            if not check_if_s3_file_matches_hash(
-                GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET, latest_s3.filename, current_hash
+            # Compare against the last files
+            if not any(
+                check_if_s3_file_matches_hash(
+                    GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET, f.filename, current_hash
+                )
+                for f in recent
             ):
-                log.info("Most recent VA file has changed (downloading)", metadata=metadata, date=file_date_str)
+                log.info("VA file not among last files (downloading)", metadata=metadata, date=file_date_str)
                 return PokeReturnValue(is_done=True)
 
-            log.info("No change in most recent file", metadata=metadata, date=file_date_str)
+            log.info("VA file already among last files", metadata=metadata, date=file_date_str)
 
         log.info("No updates found (rescheduling)", datasets=list(CONST.RAW_FILE_TYPE_MAPPING.keys()))
         return PokeReturnValue(is_done=False)
@@ -99,7 +105,14 @@ def va_respiratory_asset():
         trigger_rule="none_failed_min_one_success",
     )
     def download_changed_files(**context) -> list[dict]:
-        """Download all files that changed in the last CONST.LOOKBACK_DAYS days across all data types."""
+        """Download all files that changed in the last CONST.LOOKBACK_DAYS days across all data types.
+
+        VA republishes/revises each reference date's file over time rather than only adding new
+        dates, so this re-downloads the live VA file for every date in the lookback window (not
+        just S3 upload history) and compares each against the last N_DEDUP_FILES versions already
+        stored in S3 for that date, per dataset type. Only genuinely new content gets uploaded (as
+        a new S3 key) and returned for downstream asset events.
+        """
         log = logger.bind(task="download_changed_files")
         from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 
@@ -111,17 +124,18 @@ def va_respiratory_asset():
         for metadata, raw_file_suffix in CONST.RAW_FILE_TYPE_MAPPING.items():
             log.info("Scanning last days for changes", lookback_days=CONST.LOOKBACK_DAYS, metadata=metadata)
 
-            # Collect the latest S3 file per source_date for quick lookup
+            # Collect the latest S3 files per source_date for quick lookup
             s3_all = get_s3_all_files_metadata(
                 GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID, metadata_prefix=metadata
             )
-            latest_by_date: dict[str, S3FileMetadata] = {}
+            recent_by_date: dict[str, list[S3FileMetadata]] = {}
             for f in s3_all:
-                date_dt = pendulum.from_format(f.source_date, "YYYYMMDD")
-                if date_dt < cutoff:
+                if pendulum.from_format(f.source_date, "YYYYMMDD") < cutoff:
                     continue
-                if f.source_date not in latest_by_date or f.delphi_ts > latest_by_date[f.source_date].delphi_ts:
-                    latest_by_date[f.source_date] = f
+                recent_by_date.setdefault(f.source_date, []).append(f)
+            # s3_all is sorted ascending by delphi_ts, so the tail is the most recent N.
+            for date_key in recent_by_date:
+                recent_by_date[date_key] = recent_by_date[date_key][-CONST.N_DEDUP_FILES :]
 
             # Walk each day in the lookback window
             current = cutoff
@@ -149,12 +163,14 @@ def va_respiratory_asset():
                 gzipped_data[9] = 255
                 current_hash = hashlib.md5(gzipped_data).hexdigest()
 
-                # Skip if S3 already has this exact content
-                existing = latest_by_date.get(source_date_key)
-                if existing and check_if_s3_file_matches_hash(
-                    GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET, existing.filename, current_hash
+                # Skip if the content is already present in the last files of the same reference day.
+                if any(
+                    check_if_s3_file_matches_hash(
+                        GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET, f.filename, current_hash
+                    )
+                    for f in recent_by_date.get(source_date_key, [])
                 ):
-                    log.info("Content unchanged — skipping", metadata=metadata, date=ref_date_str)
+                    log.info("Content already among last files (skipping)", metadata=metadata, date=ref_date_str)
                     current = current.add(days=1)
                     continue
 
