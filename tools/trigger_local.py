@@ -80,17 +80,22 @@ PIPELINES: list[Pipeline] = [
     Pipeline(
         "claims_data",
         [
-            # Triggers 2 Asset events (files on 2025-05-02)
+            # Triggers 2 Asset events: the single inpatient_adm + outpatient_ov
+            # delivery on 2025-05-07 (a single-delivery day -- most days get 2
+            # deliveries per source, ~02:5x and ~14:5x CDT; verified via
+            # `uv run tools/etl_utils.py sftp-list-date 2025-05-07`).
             DagRun(
                 dag_id="claims_data_backfill_asset",
-                params=COMMON_PARAMS
-                | {"source_filter": "outpatient_ov", "start_date": "2025-05-02", "end_date": "2025-05-03"},
+                params=COMMON_PARAMS | {"source_filter": "both", "start_date": "2025-05-07", "end_date": "2025-05-08"},
             ),
-            # Triggers 2 Asset events (files on 2025-05-03)
+            # Triggers 2 Asset events: the single inpatient_adm + outpatient_ov
+            # delivery on 2025-05-11 (also single-delivery; the 24h window this
+            # logical_date implies -- [2025-05-11T02:00Z, 2025-05-12T02:00Z] --
+            # cleanly excludes the neighboring days' extra deliveries).
             DagRun(
                 dag_id="claims_data_asset",
-                params=COMMON_PARAMS | {"source_filter": "outpatient_ov"},
-                logical_date="2025-05-04T00:00:00Z",
+                params=COMMON_PARAMS | {"source_filter": "both"},
+                logical_date="2025-05-12T00:00:00Z",
             ),
         ],
     ),
@@ -145,7 +150,20 @@ PIPELINES: list[Pipeline] = [
             DagRun(dag_id="pophive_asset_ingestion", params=COMMON_PARAMS),
         ],
     ),
-    Pipeline("nrevss"),
+    Pipeline(
+        "nrevss",
+        [
+            # Triggers 1 Asset event from your latest socrata snapshot in the lake
+            DagRun(dag_id="nrevss_asset_ingestion", params=COMMON_PARAMS),
+        ],
+    ),
+    Pipeline(
+        "nickel",
+        [
+            # Triggers 1 Asset event from your latest snapshot in the lake
+            DagRun(dag_id="nickel_asset_ingestion", params=COMMON_PARAMS),
+        ],
+    ),
     Pipeline("sleepcycle"),
     Pipeline("va_respiratory"),
 ]
@@ -199,6 +217,8 @@ VERSIONED_TABLES: list[VersionedTable] = [
     VersionedTable("nssp_versioned.main"),
     VersionedTable("pophive_versioned.main", extra_keys=["age_group"]),
     VersionedTable("nwss_versioned.main", extra_keys=["nwss_source", "pcr_target", "sample_index"]),
+    VersionedTable("nrevss_versioned.main"),
+    VersionedTable("nickel_versioned.main", extra_keys=["age_group"]),
 ]
 
 # ─────────────────────────────────────────────────────────────────────────────

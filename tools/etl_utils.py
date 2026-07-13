@@ -1119,7 +1119,7 @@ def sftp_list(
     from collections import defaultdict
 
     import pendulum
-    from dags.delphi_claims.utils.claims_utils import parse_claims_ftp_filename
+    from dags.delphi_claims_data.utils.claims_utils import parse_claims_ftp_filename
 
     if source_filter and source_filter not in ("inpatient", "outpatient"):
         typer.echo(f"--source must be 'inpatient' or 'outpatient', got '{source_filter}'")
@@ -1189,7 +1189,7 @@ def sftp_download(filename: str = typer.Argument(help="Filename to download from
 def sftp_list_date(date_str: str = typer.Argument(help="Date to list files for (YYYY-MM-DD)")):
     """List Vendor SFTP files for a specific date."""
     import pendulum
-    from dags.delphi_claims.utils.claims_utils import parse_claims_ftp_filename
+    from dags.delphi_claims_data.utils.claims_utils import parse_claims_ftp_filename
 
     target_date = pendulum.from_format(date_str, "YYYY-MM-DD")
     client = _sftp_connect()
@@ -2100,13 +2100,13 @@ def check_time_windows(
     from unittest.mock import MagicMock, patch
 
     import pendulum
-    from dags.delphi_claims.utils.claims_tasks import get_relevant_file_dicts
+    from dags.delphi_claims_data.utils.claims_tasks import get_relevant_file_dicts
 
     paramiko_client = _sftp_connect()
     mock_hook = MagicMock()
     mock_hook.get_conn.return_value = paramiko_client
 
-    with patch("dags.delphi_claims.utils.claims_tasks.SSHHook", return_value=mock_hook):
+    with patch("dags.delphi_claims_data.utils.claims_tasks.SSHHook", return_value=mock_hook):
         result = get_relevant_file_dicts.function(
             date_range=(
                 pendulum.from_format(start_date, "YYYY-MM-DD"),
