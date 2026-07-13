@@ -116,16 +116,16 @@ def test_get_s3_all_files_date(mock_list_keys, mock_context, date_to_check, list
         assert all_files == expected_list
 
 
-def _make_gzip_bytes(content: bytes, dataset_id: str) -> bytes:
+def _make_gzip_bytes(content: bytes) -> bytes:
     buf = io.BytesIO()
-    with gzip.GzipFile(filename=f"{dataset_id}.csv", fileobj=buf, mode="wb", mtime=0) as gz:
+    with gzip.GzipFile(filename="", fileobj=buf, mode="wb", mtime=0) as gz:
         gz.write(content)
     return buf.getvalue()
 
 
 def _compute_expected_hash(content: bytes, dataset_id: str = "fake-dataset-id") -> str:
     """Compute the MD5 of content compressed with mtime=0, matching get_socrata_content_hash."""
-    return hashlib.md5(_make_gzip_bytes(content, dataset_id)).hexdigest()
+    return hashlib.md5(_make_gzip_bytes(content)).hexdigest()
 
 
 @mock.patch("dags.common.asset.utils.helper_functions.SocrataHook")
@@ -209,7 +209,7 @@ INTEG_CSV_CONTENT_NEW = b"col1,col2\nval1,val2\nval3,val4\nnew_val1,new_val2\n"
 
 
 def test_get_s3_etag_integration(minio_client):
-    gzip_bytes = _make_gzip_bytes(INTEG_CSV_CONTENT, INTEG_DATASET_ID)
+    gzip_bytes = _make_gzip_bytes(INTEG_CSV_CONTENT)
     create_minio_bucket(minio_client, INTEG_BUCKET)
     add_minio_files(minio_client, INTEG_BUCKET, {INTEG_S3_KEY: gzip_bytes})
 
@@ -244,7 +244,7 @@ def test_load_from_socrata_etag_matches_content_hash_integration(mock_get_data, 
 def test_check_if_socrata_updated_content_integration(
     mock_get_data, mock_latest, mock_api_ts, socrata_content, expected, minio_client
 ):
-    gzip_bytes = _make_gzip_bytes(INTEG_CSV_CONTENT, INTEG_DATASET_ID)
+    gzip_bytes = _make_gzip_bytes(INTEG_CSV_CONTENT)
     create_minio_bucket(minio_client, INTEG_BUCKET)
     add_minio_files(minio_client, INTEG_BUCKET, {INTEG_S3_FILE.filename: gzip_bytes})
 
