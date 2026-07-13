@@ -199,7 +199,6 @@ def va_respiratory_asset():
 
         for file_dict in valid_files:
             file_dict["init_versioning_with_indices"] = False
-            file_dict["overwrite_flag"] = True
             merged_file = ensure_dag_params(file_dict, DAG_PARAMS, context)
             throttle_asset_event(
                 context,

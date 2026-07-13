@@ -69,10 +69,6 @@ def sleepcycle():
         # the table prefix is just the pipeline id.
         table_prefix = CONST.PIPELINE_ID
 
-        overwrite_flag = asset_metadata.get("overwrite_flag", False) or CONST.RUNTIME_ENVIRONMENT in [
-            "local",
-            "development",
-        ]
         source_date = asset_metadata.get("source_date", None)
         if source_date is None:
             raise AirflowFailException("Expected 'source_date' in asset metadata. Check upstream asset events.")
@@ -89,8 +85,6 @@ def sleepcycle():
             "normalized_table_name": f"{table_prefix}_normalized_{file_ts}",
             "long_table_name": f"{table_prefix}_{CONST.LONG_TABLE_NAME}_{file_ts}",
             "acq_source_name": CONST.PIPELINE_ID,
-            "overwrite_flag": overwrite_flag,
-            "overwrite_mode": "drop-create" if overwrite_flag else "create",
             "versioning_config": versioning_config,
         }
 
@@ -104,7 +98,7 @@ def sleepcycle():
             "table_name": config["long_table_name"],
             "columns": CONST.LONG_TABLE_COLUMN_TYPES,
             "primary_keys": CONST.LONG_TABLE_PRIMARY_KEYS,
-            "overwrite": config["overwrite_flag"],
+            "overwrite": True,
         },
     )
 
@@ -116,7 +110,7 @@ def sleepcycle():
         s3_key=config["filename"],
         postgres_table_name=f"{CONST.PIPELINE_ID}.{config['load_table_name']}",
         schema_types=None,
-        mode=config["overwrite_mode"],
+        mode="drop-create",
         trigger_rule="none_failed_min_one_success",
     )
 
