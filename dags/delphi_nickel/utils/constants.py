@@ -114,7 +114,7 @@ VERSIONING_SCHEMA = {
     "partition_values": None,
 }
 
-GEOS = ["state", "zip", "msa", "hrr", "nation"]
+GEOS = ["state", "county", "msa", "hrr", "nation"]
 CROSSWALK_VERSION = 20200101
 
 # --- differential privacy -------------------------------------------------

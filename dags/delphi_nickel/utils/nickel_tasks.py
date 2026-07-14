@@ -12,31 +12,32 @@ from dags.common.pipeline.utils.dp_noise import get_secret_key, noise_long_table
 
 
 @task(pool="postgres_pool")
-def nickel_geomapping_zip(
+def nickel_geomapping_county(
     from_table_name: str,
     long_table_name: str,
+    source_date_str: str,
+    crosswalk_version_id: int,
     **context,
 ):
-    """Pivot nickel's wide per-encountertype columns into zip-level long rows.
+    """Crosswalk-aggregate nickel's wide per-encountertype columns from zip to county.
 
-    zip is already the source grain of `from_table_name`, so this is a plain
-    pivot with no crosswalk lookup -- a zip->zip crosswalk lookup would always
-    return zero rows, since `build_crosswalk_aggregates`
-    (dags/delphi_geomap/crosswalk_loading.py) explicitly skips from_type ==
-    to_type when building `{crosswalk}_pairs` (a geo has no population-weighted
-    intersection with itself). `from_table_name` is unique on (state, zip,
-    age_group, time_value), not (zip, age_group, time_value) -- the same zip
-    can appear under more than one `state` value -- so this SUMs across
-    collapsed state rows (also zero-filling NULLs, i.e. no report for that
-    signal/zip/time) rather than assuming per-zip uniqueness; this mirrors the
-    zero-fill crosswalk SUM aggregation `nickel_geomapping_other_geos` uses
-    for the other geos. Loops over SIGNAL_ENCOUNTERTYPE_COLUMNS and inserts
-    into the long table at zip granularity -- the source grain DP noise is
-    applied to (`dp_noise_nickel_table`) before
-    `nickel_geomapping_other_geos` aggregates it to every other geo
-    resolution.
+    county is the DP noise anchor: `dp_noise_nickel_table` runs on the
+    county-level rows this produces (~3,143 counties, vs ~10,600 zips -- less
+    accumulated noise variance for rare/low-volume signals) before
+    `nickel_geomapping_other_geos` aggregates the noised county rows up to
+    every other published geo. Loops over SIGNAL_ENCOUNTERTYPE_COLUMNS,
+    geomapping numerator and denominator together (count-like, zero-fill,
+    real crosswalk lookup since zip and county are distinct geo types), then
+    inserts results into the long table at county granularity.
     """
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+    crosswalk_table_name = resolve_crosswalk_table(pg_hook, CROSSWALK_SCHEMA, crosswalk_version_id)
+
+    ## TODO: Due to poor coverage of this source, it seems misleading to use the fill_ave method.
+    ## Only using `fill_zero` also lets us map over two columns (signal and denominator) at the same time.
+    ## Incorporating `fill_ave` would require us to do a post-geomap self-join to connect numerators and denominators in a convenient way.
+    fill_type = "zero"
+    short_fill = f"_f{fill_type[0]}"
 
     for signal, denom_col in CONST.SIGNAL_ENCOUNTERTYPE_COLUMNS.items():
         # Denominator columns are already aggregated as part of their paired
@@ -44,18 +45,43 @@ def nickel_geomapping_zip(
         if signal == denom_col:
             continue
 
+        to_table_name = f"{signal}{short_fill}__county__{source_date_str}"
+
+        run_geomap(
+            pg_hook=pg_hook,
+            context=context,
+            source=CONST.PIPELINE_ID,
+            rate_like=False,
+            missing_fill_ave=False,
+            from_table_name=from_table_name,
+            to_table_name=to_table_name,
+            from_code="zip",
+            to_code="county",
+            data_col=[signal, denom_col],
+            data_col_to=["value", "denom"],
+            group_by_cols=["time_value", "age_group"],
+            crosswalk_table_name=crosswalk_table_name,
+            # TODO workaround for geomapper bug where we're required to
+            # provide a filter condition.
+            filter_conditions="TRUE",
+            from_geo_col="zip",
+        )
+
         pg_hook.run_template(
             sql=f"""
                 INSERT INTO {CONST.PIPELINE_ID}.{long_table_name} (
                     signal, geo_type, geo_value, age_group, fill_method, time_value, value, denom
                 )
                 SELECT
-                    '{signal}', 'zip', zip, age_group, 'zero', time_value,
-                    SUM(COALESCE(NULLIF(CAST({signal} AS float8), 'NaN'), 0)),
-                    SUM(COALESCE(NULLIF(CAST({denom_col} AS float8), 'NaN'), 0))
-                FROM {CONST.PIPELINE_ID}.{from_table_name}
-                WHERE zip IS NOT NULL
-                GROUP BY zip, age_group, time_value;
+                    '{signal}', 'county', geo_value, age_group, '{fill_type}', time_value,
+                    -- map_count_like.sql's SUM(...) returns NULL (not 0) when every
+                    -- contributing zip is NULL for this signal -- common at county
+                    -- granularity, where a county may have only a handful of zips.
+                    -- Other pipelines rely on that NULL (e.g. to gate completeness
+                    -- windows), so it can't be fixed in the shared template; nickel's
+                    -- own fill_type="zero" contract is enforced here instead.
+                    COALESCE(value, 0), COALESCE(denom, 0)
+                FROM {CONST.PIPELINE_ID}.{to_table_name};
             """,
             params={},
             context=context,
@@ -69,13 +95,13 @@ def nickel_geomapping_other_geos(
     crosswalk_version_id: int,
     **context,
 ):
-    """Crosswalk-sum the (noised) zip-level long rows into every other geo.
+    """Crosswalk-sum the (noised) county-level long rows into every other geo.
 
-    Reads the zip rows that `nickel_geomapping_zip` wrote and
+    Reads the county rows that `nickel_geomapping_county` wrote and
     `dp_noise_nickel_table` noised in place, and SUMs them (count-like) into
     state/msa/hrr/nation. Already long-format, so one run_geomap call per
     target geo covers every signal at once (grouped by signal, age_group,
-    time_value) rather than looping per signal as the zip pivot does.
+    time_value) rather than looping per signal as the county geomap does.
     Aggregating already-noised counts is post-processing -- it spends no extra
     privacy budget and averages the noise down.
     """
@@ -83,7 +109,7 @@ def nickel_geomapping_other_geos(
     crosswalk_table_name = resolve_crosswalk_table(pg_hook, CROSSWALK_SCHEMA, crosswalk_version_id)
 
     for geo_res in CONST.GEOS:
-        if geo_res == "zip":
+        if geo_res == "county":
             continue
 
         to_table_name = f"nickel_geoagg_fz__{geo_res}__{source_date_str}"
@@ -96,16 +122,16 @@ def nickel_geomapping_other_geos(
             missing_fill_ave=False,
             from_table_name=long_table_name,
             to_table_name=to_table_name,
-            from_code="zip",
+            from_code="county",
             to_code=geo_res,
             data_col=["value", "denom"],
             data_col_to=["value", "denom"],
             group_by_cols=["time_value", "age_group", "signal"],
             crosswalk_table_name=crosswalk_table_name,
-            # long_table_name holds only noised zip rows at this point, but
+            # long_table_name holds only noised county rows at this point, but
             # scope explicitly in case this task is ever retried after a
             # partial run has already inserted other geos into it.
-            filter_conditions="data_table.geo_type = 'zip'",
+            filter_conditions="data_table.geo_type = 'county'",
             from_geo_col="geo_value",
         )
 
@@ -124,11 +150,11 @@ def nickel_geomapping_other_geos(
 
 @task
 def dp_noise_nickel_table(long_table_name: str, **context):
-    """Apply PRF-keyed Laplace noise to the zip-level signal counts in the long table.
+    """Apply PRF-keyed Laplace noise to the county-level signal counts in the long table.
 
-    Runs between `nickel_geomapping_zip` and `nickel_geomapping_other_geos`,
-    so the long table holds only zip rows at this point -- noise is drawn once
-    per zip (the source grain), and aggregation to every other geo resolution
+    Runs between `nickel_geomapping_county` and `nickel_geomapping_other_geos`,
+    so the long table holds only county rows at this point -- noise is drawn once
+    per county (the noise anchor), and aggregation to every other geo resolution
     afterward is noise-free post-processing that averages the noise down.
     Noises every signal in CONST.DP_NOISE_MEASURES (denominator signals and
     unrecognized signals pass through untouched), then writes the noised values
@@ -138,8 +164,10 @@ def dp_noise_nickel_table(long_table_name: str, **context):
     The canonical key per row joins DP_KEY_COLS (ascending by column name --
     see `canonical_key`) plus signal: `age_group|geo_value|time_value|signal`
     (CANON_VERSION v1). geo_value is unique across geo_types for nickel's
-    geo resolutions (state abbreviations, zip codes, MSA codes, HRR codes, "US"
-    don't overlap), so geo_type is not included in the key.
+    geo resolutions (state abbreviations, county FIPS codes, MSA codes, HRR
+    codes, "US" don't overlap), so geo_type is not included in the key --
+    moot at noise time regardless, since only county rows exist in the table
+    when this runs.
 
     Uses a staging table to atomically replace the long table contents while
     preserving the primary key constraints created by `create_long_table`.
