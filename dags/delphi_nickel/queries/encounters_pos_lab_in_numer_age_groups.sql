@@ -243,16 +243,14 @@ filtered_enc as (
         enc.encountertype,
         enc.nickel_patient_id,
         enc.encounterid,
-        COALESCE(addr.state, pnt.state) as state,
-        COALESCE(addr.zip, pnt.zipcode) as zip
+        addr.state,
+        addr.zip
     from rwd_production.emr_lion.encounter enc
     -- Join on NPI info to get location of care. Treat primary_npi as main
     -- source of location info, but if unavailable, try all of the other NPI
     -- columns.
     join rwd_production.claims.dim_npi_hcp_address addr
         on COALESCE(enc.primary_npi, enc.attending_npi, enc.admitting_npi, enc.performing_npi) = addr.npi
-    LEFT JOIN rwd_production.emr_lion.patient pnt
-        ON enc.nickel_patient_id = pnt.nickel_patient_id
     )
    	union
    	(select
@@ -270,22 +268,21 @@ filtered_enc as (
         -- Note: add encountertype to the where clause at the bottom if adding here as well
         case
         	when enc.encountertype in ('IP') then 'delphi_IP'
-        	when enc.encountertype in ('ED', 'TH', 'AV') then 'delphi_OP'
+        	when enc.encountertype in ('TH', 'AV') then 'delphi_OP'
+        	when enc.encountertype in ('ED', 'OS') then 'delphi_ED'
         end as encountertype,
         enc.nickel_patient_id,
         enc.encounterid,
-        COALESCE(addr.state, pnt.state) as state,
-        COALESCE(addr.zip, pnt.zipcode) as zip
+        addr.state,
+        addr.zip
     from rwd_production.emr_lion.encounter enc
     -- Join on NPI info to get location of care. Treat primary_npi as main
     -- source of location info, but if unavailable, try all of the other NPI
     -- columns.
     join rwd_production.claims.dim_npi_hcp_address addr
         on COALESCE(enc.primary_npi, enc.attending_npi, enc.admitting_npi, enc.performing_npi) = addr.npi
-    LEFT JOIN rwd_production.emr_lion.patient pnt
-        ON enc.nickel_patient_id = pnt.nickel_patient_id
     where
-    	enc.encountertype in ('IP', 'ED', 'TH', 'AV')
+    	enc.encountertype in ('IP', 'TH', 'AV', 'ED', 'OS')
     )
 ),
 patient_dx as (
@@ -315,8 +312,9 @@ patient_dx as (
             when dxcode like '%U07.1%' or dxcode like '%J12.82%' then 1
             else 0
         end as covid,
-        -- 0-4, 5-17, 18-49, 50-64, 65+
+        -- 0-0, 0-4, 5-17, 18-49, 50-64, 65+
         case
+	        when DATEDIFF(year, pnt.birthdate, getdate()) < 1 then '0-0'
         	when DATEDIFF(year, pnt.birthdate, getdate()) < 5 then '0-4'
         	when DATEDIFF(year, pnt.birthdate, getdate()) < 18 then '5-17'
         	when DATEDIFF(year, pnt.birthdate, getdate()) < 50 then '18-49'
@@ -404,23 +402,10 @@ select
     sum(case
 	    	when uri > 0 then 1
             when cough > 0 and fever > 0 then 1
-            when flu1 > 0 or flu_lab_pos > 0 then 1
             else 0
         end) as flu3,
     sum(case when rsv > 0 or rsv_lab_pos > 0 then 1 else 0 end) as rsv,
-    sum(case
-	    	when uri > 0 then 1
-            when cough > 0 and fever > 0 then 1
-            when rsv > 0 or rsv_lab_pos > 0 then 1
-            else 0
-        end) as rsv3,
-    sum(case when covid > 0 or covid_lab_pos > 0 then 1 else 0 end) as covid,
-    sum(case
-	    	when uri > 0 then 1
-            when cough > 0 and fever > 0 then 1
-            when covid > 0 or covid_lab_pos > 0 then 1
-            else 0
-        end) as covid3
+    sum(case when covid > 0 or covid_lab_pos > 0 then 1 else 0 end) as covid
 from
     patient_symptoms_by_day
 ----------------------------------------------------------------------------------
