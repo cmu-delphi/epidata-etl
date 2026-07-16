@@ -312,10 +312,10 @@ patient_dx as (
             when dxcode like '%U07.1%' or dxcode like '%J12.82%' then 1
             else 0
         end as covid,
-        -- 0-0, 0-4, 5-17, 18-49, 50-64, 65+
+        -- <1, 1-4, 5-17, 18-49, 50-64, 65+
         case
-	        when DATEDIFF(year, pnt.birthdate, getdate()) < 1 then '0-0'
-        	when DATEDIFF(year, pnt.birthdate, getdate()) < 5 then '0-4'
+	        when DATEDIFF(year, pnt.birthdate, getdate()) < 1 then '<1'
+        	when DATEDIFF(year, pnt.birthdate, getdate()) < 5 then '1-4'
         	when DATEDIFF(year, pnt.birthdate, getdate()) < 18 then '5-17'
         	when DATEDIFF(year, pnt.birthdate, getdate()) < 50 then '18-49'
         	when DATEDIFF(year, pnt.birthdate, getdate()) < 65 then '50-64'
