@@ -268,7 +268,7 @@ filtered_enc as (
         -- Note: add encountertype to the where clause at the bottom if adding here as well
         case
         	when enc.encountertype in ('IP') then 'delphi_IP'
-        	when enc.encountertype in ('TH', 'AV') then 'delphi_OP'
+        	when enc.encountertype in ('TH', 'AV', 'OA') then 'delphi_OP'
         	when enc.encountertype in ('ED', 'OS') then 'delphi_ED'
         end as encountertype,
         enc.nickel_patient_id,
@@ -282,7 +282,7 @@ filtered_enc as (
     join rwd_production.claims.dim_npi_hcp_address addr
         on COALESCE(enc.primary_npi, enc.attending_npi, enc.admitting_npi, enc.performing_npi) = addr.npi
     where
-    	enc.encountertype in ('IP', 'TH', 'AV', 'ED', 'OS')
+    	enc.encountertype in ('IP', 'TH', 'AV', 'OA', 'ED', 'OS')
     )
 ),
 patient_dx as (
@@ -410,7 +410,7 @@ select
 	    	when uri > 0 then 1
             when cough > 0 and fever > 0 then 1
             else 0
-        end) as flu3,
+        end) as resp_synd,
     sum(case when rsv > 0 or rsv_lab_pos > 0 then 1 else 0 end) as rsv,
     sum(case when covid > 0 or covid_lab_pos > 0 then 1 else 0 end) as covid,
     sum(case when diarrhea > 0 then 1 else 0 end) as diarrhea
@@ -421,7 +421,7 @@ from
 ----- DO NOT USE THIS WHERE CLAUSE IN PRODUCTION UNLESS RONI WANTS LESS DATA -----
 ----------------------------------------------------------------------------------
 where
-    reference_date between DATEADD(day, -180, getdate()) and getdate()
+    reference_date between DATEADD(day, -60, getdate()) and DATEADD(day, -30, getdate())
 group by
     state,
     zip,
