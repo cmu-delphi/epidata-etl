@@ -249,8 +249,6 @@ filtered_enc as (
     -- Join on NPI info to get location of care. Treat primary_npi as main
     -- source of location info, but if unavailable, try all of the other NPI
     -- columns.
-    join rwd_production.claims.dim_npi_hcp_address addr
-        on COALESCE(enc.primary_npi, enc.attending_npi, enc.admitting_npi, enc.performing_npi) = addr.npi
     LEFT JOIN rwd_production.emr_lion.patient pnt
         ON enc.nickel_patient_id = pnt.nickel_patient_id
     )
@@ -281,8 +279,6 @@ filtered_enc as (
     -- Join on NPI info to get location of care. Treat primary_npi as main
     -- source of location info, but if unavailable, try all of the other NPI
     -- columns.
-    join rwd_production.claims.dim_npi_hcp_address addr
-        on COALESCE(enc.primary_npi, enc.attending_npi, enc.admitting_npi, enc.performing_npi) = addr.npi
     LEFT JOIN rwd_production.emr_lion.patient pnt
         ON enc.nickel_patient_id = pnt.nickel_patient_id
     where
@@ -316,9 +312,15 @@ patient_dx as (
             when dxcode like '%U07.1%' or dxcode like '%J12.82%' then 1
             else 0
         end as covid,
-        -- 0-0, 0-4, 5-17, 18-49, 50-64, 65+
         case
-	        when DATEDIFF(year, pnt.birthdate, getdate()) < 1 then '0-0'
+        	when dxcode like '%A00%' or dxcode like '%A01%' or dxcode like '%A02%' 
+        		or dxcode like '%A03%' or dxcode like '%A04%' or dxcode like '%A05%' 
+        		or dxcode like '%A06%' or dxcode like '%A07%' or dxcode like '%A08%'
+        		or dxcode like '%A09%' or dxcode like '%R19.7%' then 1
+        end as diarrhea,
+        -- <0, 0-4, 5-17, 18-49, 50-64, 65+
+        case
+	        when DATEDIFF(year, pnt.birthdate, getdate()) < 1 then '<0'
         	when DATEDIFF(year, pnt.birthdate, getdate()) < 5 then '0-4'
         	when DATEDIFF(year, pnt.birthdate, getdate()) < 18 then '5-17'
         	when DATEDIFF(year, pnt.birthdate, getdate()) < 50 then '18-49'
@@ -379,7 +381,8 @@ patient_symptoms_by_day as (
         case when sum(covid) > 0 then 1 else 0 end as covid,
         case when sum(covid_lab_pos) > 0 then 1 else 0 end as covid_lab_pos,
         case when sum(flu_lab_pos) > 0 then 1 else 0 end as flu_lab_pos,
-        case when sum(rsv_lab_pos) > 0 then 1 else 0 end as rsv_lab_pos
+        case when sum(rsv_lab_pos) > 0 then 1 else 0 end as rsv_lab_pos,
+        case when sum(diarrhea) > 0 then 1 else 0 end as diarrhea
     from patient_dx
     group by
         -- We only care about nickel_patient_id + reference_date +
@@ -409,7 +412,8 @@ select
             else 0
         end) as resp_synd,
     sum(case when rsv > 0 or rsv_lab_pos > 0 then 1 else 0 end) as rsv,
-    sum(case when covid > 0 or covid_lab_pos > 0 then 1 else 0 end) as covid
+    sum(case when covid > 0 or covid_lab_pos > 0 then 1 else 0 end) as covid,
+    sum(case when diarrhea > 0 then 1 else 0 end) as diarrhea
 from
     patient_symptoms_by_day
 ----------------------------------------------------------------------------------
