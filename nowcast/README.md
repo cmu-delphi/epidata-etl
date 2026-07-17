@@ -15,7 +15,15 @@ See `install_packages.R` for a list of the packages installed beyond tidyverse.
 
 ## Building
 
-To build,  From this directory, just call:
+The R model package (`delphi-api-nowcasters/`) is a **git submodule** pointing at
+[`cmu-delphi/delphi-api-nowcasters`](https://github.com/cmu-delphi/delphi-api-nowcasters).
+The Dockerfile `COPY`s it in, so initialize it first (from the repo root), or the build fails on an empty directory:
+
+```bash
+git submodule update --init nowcast/delphi-api-nowcasters
+```
+
+To build, from this directory call:
 
 ```bash
 docker build -t nowcast_r:latest .
@@ -37,7 +45,7 @@ This writes a fresh `renv.lock`. Commit it, then rebuild the image.
 ## Runtime interface
 
 The container's entrypoint is `run_nowcast.R`, invoked with CLI flags (see
-`_build_nowcast_command()` in `dags/delphi_nhsn/nhsn_nowcast.py`):
+`run_nowcast_container()` in `dags/common/pipeline/utils/nowcast_container.py`):
 
 ```
 Rscript /app/run_nowcast.R --model <model> --signal <signal> --report-date <date> --pipeline <pipeline> [model-specific args...]

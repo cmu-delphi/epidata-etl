@@ -83,7 +83,6 @@ tools/rendered_sql/
 
 # Data caches
 cache/*
-nowcast/delphi-api-nowcasters/
 nowcast/delphi-api-nowcast-notebooks/
 *.csv.gz
 *.parquet

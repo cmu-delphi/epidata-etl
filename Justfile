@@ -27,9 +27,15 @@ start-astro-all: start-registry touch-env
     just load-airflow-connections
 
 # Build the nowcast R image and push it to the local registry, so the DinD
-# sidecar (which has its own empty image store) can pull it. Re-run after
-# any change to nowcast/.
+# sidecar (which has its own empty image store) can pull it. Re-run after any change to nowcast/.
+# Build the nowcast R image; skipped with a message if the delphi-api-nowcasters submodule isn't initialized.
 build-nowcast-image:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ ! -f nowcast/delphi-api-nowcasters/DESCRIPTION ]; then
+        echo "Skipping nowcast image build: the delphi-api-nowcasters submodule is not initialized."
+        exit 0
+    fi
     docker build -t localhost:5002/nowcast_r:latest nowcast/
     docker push localhost:5002/nowcast_r:latest
 

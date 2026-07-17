@@ -7,10 +7,39 @@ from pathlib import Path
 from airflow.sdk import DAG, Param, task
 
 import dags.common.core.constants as GLOBAL_CONST
+from dags.common.pipeline.utils.nowcast_container import DOW_TO_INT
 
 # Mirrors the --probs default in nowcast/run_nowcast.R, which merges them into
 # the params that determine an artifact ID; needed to match registry rows.
 DEFAULT_PROBS = [0.05, 0.10, 0.20, 0.50, 0.80, 0.90, 0.95]
+
+# Airflow caps dynamic task mapping at max_map_length (default 1024). A wide
+# backfill (many signals x report dates) can exceed that, so the run grid is
+# batched into at most this many mapped tasks; each task runs its batch's
+# containers serially. Grids at or under this size get one (config, date) pair
+# per task, preserving full fan-out.
+MAX_RUN_NOWCAST_TASKS = 1024
+
+
+def _resolve_artifact_id(hook, config: dict, base_params: dict) -> str | None:
+    """Return the registry artifact ID for *config*, or None if unregistered.
+
+    Matched by exact jsonb equality on the model params merged with *base_params*
+    — the probs/preferred_dow/temporal_resol that run_nowcast.R folds into
+    model_args before hashing the artifact ID.
+    """
+    registry_params = json.dumps({**config["params"], **base_params})
+    row = hook.get_first(
+        "SELECT artifact_id FROM nowcast_registry.model_artifacts"
+        " WHERE nowcaster = %s AND signal = %s AND params = %s::jsonb LIMIT 1",
+        parameters=(config["model"], config["signal"], registry_params),
+    )
+    return row[0] if row else None
+
+
+def _annotate_artifact_ids(hook, configs: list[dict], base_params: dict) -> list[dict]:
+    """Return each config in *configs* with its registry ``artifact_id`` attached."""
+    return [{**config, "artifact_id": _resolve_artifact_id(hook, config, base_params)} for config in configs]
 
 
 def make_nowcast_evaluation_dag(
@@ -18,10 +47,8 @@ def make_nowcast_evaluation_dag(
     eval_configs: list[dict],
     date_query: str,
     notebook_path: str,
-    versioned_schema: str,
     versioned_table: str,
     preferred_dow: str,
-    temporal_resolution: str,
     extra_tags: list[str] | None = None,
     versioning_notes: str | None = None,
     cross_model_notes: str | None = None,
@@ -33,9 +60,10 @@ def make_nowcast_evaluation_dag(
     config in *eval_configs* for every report date returned by *date_query*
     (same contract as the backfill DAG's query), skipping (config, date) pairs
     whose predictions already exist.  Once all runs finish it scores predictions
-    against truth from ``{pipeline_id}_versioned.main`` (latest-version values,
-    Wednesday-snapped target dates), then renders the marimo notebook at
-    *notebook_path* to HTML and uploads it to S3.
+    against truth from ``{pipeline_id}_versioned.{versioned_table}``
+    (latest-version values, target dates snapped to the *preferred_dow* anchor),
+    then renders the
+    marimo notebook at *notebook_path* to HTML and uploads it to S3.
 
     A null (as-of snapshot) nowcast is also scored; ``rel_wis`` in model
     score tables is the model WIS divided by the null WIS.
@@ -47,8 +75,26 @@ def make_nowcast_evaluation_dag(
     nowcasts_schema = f"{pipeline_id}_nowcasts"
     versioned_schema = f"{pipeline_id}_versioned"
     eval_signals = list({cfg["signal"] for cfg in eval_configs})
+    # Weekly anchor day of week (0=Sun..6=Sat). Truth, the null nowcast, and the
+    # as-of snapshot all snap target dates back to it, matching the anchor the
+    # models stamp their predictions with (see run_delphirf's preferred_dow).
+    dow_int = DOW_TO_INT[preferred_dow]
 
-    _truth_query = Path("include/sql/nowcasting/truth_query.sql").read_text().format(versioned_schema=versioned_schema)
+    # Non-model-param args run_nowcast.R folds into model_args before hashing the
+    # artifact ID. temporal_resol lives in each config's params, so it is not here.
+    # Registry lookups must merge these into the model params or they resolve the
+    # wrong artifact.
+    # TODO: not an ideal relationship, should fix
+    registry_base_params = {
+        "probs": DEFAULT_PROBS,
+        "preferred_dow": dow_int,
+    }
+
+    _truth_query = (
+        Path("include/sql/nowcasting/truth_query.sql")
+        .read_text()
+        .format(versioned_schema=versioned_schema, versioned_table=versioned_table, dow=dow_int)
+    )
 
     with DAG(
         dag_id=f"{pipeline_id}_nowcast_evaluation",
@@ -69,7 +115,6 @@ def make_nowcast_evaluation_dag(
 
             from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 
-            dow_int = {"Sun": 0, "Mon": 1, "Tue": 2, "Wed": 3, "Thu": 4, "Fri": 5, "Sat": 6}[preferred_dow]
             hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
             rows = hook.get_records(
                 date_query,
@@ -79,40 +124,32 @@ def make_nowcast_evaluation_dag(
 
         @task
         def build_run_grid(report_dates: list[str]) -> list[dict]:
-            """Cross eval_configs with report_dates, dropping pairs already nowcast.
+            """Cross eval_configs with report_dates, dropping pairs already attempted.
 
-            A config's artifact ID is resolved by structural jsonb match against
-            the registry rather than by recomputing the R-side hash; jsonb
-            equality ignores key order and numeric formatting.
+            Dedup is against the registry (train_data_end), not the prediction
+            table: register_artifact records every report date before the model
+            runs, so dates that produce zero predictions (too early for enough
+            training history, or too recent for finalized reference values) are
+            recorded and skipped rather than re-attempted every run.
             """
-            import json
-
             from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 
             hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
             grid = []
             for nowcast_config in eval_configs:
-                registry_params = json.dumps({**nowcast_config["params"], "probs": DEFAULT_PROBS})
-                artifact_ids = hook.get_records(
-                    """
-                    SELECT DISTINCT artifact_id FROM nowcast_registry.model_artifacts
-                    WHERE nowcaster = %s AND signal = %s AND params = %s::jsonb
-                    """,
-                    parameters=(nowcast_config["model"], nowcast_config["signal"], registry_params),
-                )
+                artifact_id = _resolve_artifact_id(hook, nowcast_config, registry_base_params)
                 existing_dates: set[str] = set()
-                if artifact_ids:
-                    table = f"{nowcast_config['model']}_{artifact_ids[0][0]}"
-                    if hook.get_first("SELECT to_regclass(%s)", parameters=(f"{nowcasts_schema}.{table}",))[0]:
-                        existing = hook.get_records(
-                            f"SELECT DISTINCT origin_date::text FROM {nowcasts_schema}.{table} WHERE target = %s",
-                            parameters=(nowcast_config["signal"],),
-                        )
-                        existing_dates = {row[0] for row in existing}
+                if artifact_id:
+                    existing = hook.get_records(
+                        "SELECT DISTINCT train_data_end::text"
+                        " FROM nowcast_registry.model_artifacts WHERE artifact_id = %s",
+                        parameters=(artifact_id,),
+                    )
+                    existing_dates = {row[0] for row in existing}
                 missing = [report_date for report_date in report_dates if report_date[:10] not in existing_dates]
                 print(
                     f"{nowcast_config['model']}__{nowcast_config['signal']}: "
-                    f"{len(report_dates) - len(missing)} of {len(report_dates)} report dates already nowcast"
+                    f"{len(report_dates) - len(missing)} of {len(report_dates)} report dates already attempted"
                 )
                 grid.extend({"nowcast_config": nowcast_config, "report_ts_nominal": rd} for rd in missing)
             return grid
@@ -129,53 +166,80 @@ def make_nowcast_evaluation_dag(
             )
             hook.run(f"CREATE SCHEMA IF NOT EXISTS {nowcasts_schema}")
 
+        @task
+        def batch_run_grid(grid: list[dict]) -> list[list[dict]]:
+            """Chunk the flat run grid into at most ``MAX_RUN_NOWCAST_TASKS`` batches.
+
+            Keeps the fan-out of ``run_nowcast`` under Airflow's map-length ceiling.
+            When the grid fits, every batch holds a single (config, date) pair.
+            """
+            import math
+
+            if not grid:
+                return []
+            n_batches = min(len(grid), MAX_RUN_NOWCAST_TASKS)
+            batch_size = math.ceil(len(grid) / n_batches)
+            return [grid[start : start + batch_size] for start in range(0, len(grid), batch_size)]
+
         @task(
-            max_active_tis_per_dag=4,
+            pool="nowcast_containers",
             map_index_template=(
-                "{{ run_spec['nowcast_config']['model'] }}"
-                "__{{ run_spec['nowcast_config']['signal'] }}"
-                "__{{ run_spec['report_ts_nominal'] }}"
+                "{{ run_specs[0]['nowcast_config']['model'] }}"
+                "__{{ run_specs[0]['nowcast_config']['signal'] }}"
+                "__{{ run_specs[0]['report_ts_nominal'] }}"
+                "{% if run_specs|length > 1 %}..{{ run_specs[-1]['report_ts_nominal'] }}"
+                " ({{ run_specs|length }}){% endif %}"
             ),
         )
-        def run_nowcast(run_spec: dict):
+        def run_nowcast(run_specs: list[dict]):
             from dags.common.pipeline.utils.nowcast_container import run_nowcast_container
 
-            run_nowcast_container(
-                pipeline_id,
-                run_spec["nowcast_config"],
-                run_spec["report_ts_nominal"],
-                extra_args=["--skip-existing"],
-                versioned_schema=versioned_schema,
-                versioned_table=versioned_table,
-                preferred_dow=preferred_dow,
-                temporal_resolution=temporal_resolution,
-            )
+            for run_spec in run_specs:
+                run_nowcast_container(
+                    pipeline_id,
+                    run_spec["nowcast_config"],
+                    run_spec["report_ts_nominal"],
+                    extra_args=["--skip-existing"],
+                    versioned_schema=versioned_schema,
+                    versioned_table=versioned_table,
+                    preferred_dow=preferred_dow,
+                )
 
         @task(trigger_rule="none_failed_min_one_success")
-        def score_nowcasts(**context):
+        def score(**context):
+            """Score model predictions and the null nowcast, then compute rel_wis.
+
+            All three run in one transaction sharing a single ``truth_tmp``: model
+            WIS/AE into each ``<artifact>_scores`` table, the null (as-of snapshot)
+            WIS into ``null_scores``, then ``rel_wis = model_wis / null_wis`` back
+            into the score tables just written.
+            """
             from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 
             hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
             start_date = context["params"]["start_date"]
             end_date = context["params"]["end_date"]
+            date_params = {"start_date": start_date, "end_date": end_date}
+
+            score_table_ddl = Path("include/sql/nowcasting/score_table_ddl.sql").read_text()
+            compute_scores = Path("include/sql/nowcasting/compute_scores.sql").read_text()
+            null_score_ddl = Path("include/sql/nowcasting/null_score_ddl.sql").read_text()
+            score_null_template = Path("include/sql/nowcasting/score_null_nowcast.sql").read_text()
+            null_nowcast_query = Path("include/sql/nowcasting/null_nowcast_query.sql").read_text()
+
+            artifacts = [
+                (cfg["model"], cfg["artifact_id"])
+                for cfg in _annotate_artifact_ids(hook, eval_configs, registry_base_params)
+                if cfg["artifact_id"]
+            ]
 
             conn = hook.get_conn()
             try:
                 with conn.cursor() as cur:
                     cur.execute(f"CREATE TEMP TABLE truth_tmp AS {_truth_query}")
 
-                    artifacts = []
-                    for cfg in eval_configs:
-                        registry_params = json.dumps({**cfg["params"], "probs": DEFAULT_PROBS})
-                        cur.execute(
-                            "SELECT artifact_id FROM nowcast_registry.model_artifacts"
-                            " WHERE nowcaster = %s AND signal = %s AND params = %s::jsonb LIMIT 1",
-                            (cfg["model"], cfg["signal"], registry_params),
-                        )
-                        row = cur.fetchone()
-                        if row:
-                            artifacts.append((cfg["model"], row[0]))
-
+                    # Model scores, collecting the tables we write for the rel_wis pass.
+                    scored_tables = []
                     for nowcaster, artifact_id in artifacts:
                         table = f"{nowcaster}_{artifact_id}"
                         cur.execute("SELECT to_regclass(%s)", (f"{nowcasts_schema}.{table}",))
@@ -183,39 +247,19 @@ def make_nowcast_evaluation_dag(
                             continue
                         score_table = f"{table}_scores"
                         print(f"Scoring {nowcasts_schema}.{table} into {score_table}")
+                        cur.execute(score_table_ddl.format(schema=nowcasts_schema, score_table=score_table))
                         cur.execute(
-                            Path("include/sql/nowcasting/score_table_ddl.sql")
-                            .read_text()
-                            .format(schema=nowcasts_schema, score_table=score_table)
-                        )
-                        cur.execute(
-                            Path("include/sql/nowcasting/compute_scores.sql")
-                            .read_text()
-                            .format(
+                            compute_scores.format(
                                 schema=nowcasts_schema,
                                 table=table,
                                 score_table=score_table,
                                 truth_table="truth_tmp",
                             ),
-                            {"start_date": start_date, "end_date": end_date},
+                            date_params,
                         )
-                conn.commit()
-            finally:
-                conn.close()
+                        scored_tables.append(score_table)
 
-        @task(trigger_rule="none_failed_min_one_success")
-        def score_null_nowcast(**context):
-            from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
-
-            hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-            ddl = Path("include/sql/nowcasting/null_score_ddl.sql").read_text()
-            score_template = Path("include/sql/nowcasting/score_null_nowcast.sql").read_text()
-            start_date = context["params"]["start_date"]
-            end_date = context["params"]["end_date"]
-
-            conn = hook.get_conn()
-            try:
-                with conn.cursor() as cur:
+                    # Null nowcast scores.
                     cur.execute("SELECT to_regclass(%s)", (f"{nowcasts_schema}.null_scores",))
                     already_scored_filter = (
                         f" AND report_ts_nominal_start NOT IN ("
@@ -226,67 +270,44 @@ def make_nowcast_evaluation_dag(
                     )
                     date_source = (
                         f"SELECT DISTINCT report_ts_nominal_start"
-                        f" FROM {versioned_schema}.metadata_main_all_versions"
+                        f" FROM {versioned_schema}.metadata_{versioned_table}_all_versions"
                         f" WHERE report_ts_nominal_start BETWEEN %(start_date)s AND %(end_date)s"
                         f"{already_scored_filter}"
                     )
-
-                    cur.execute(f"CREATE TEMP TABLE truth_tmp AS {_truth_query}")
-                    cur.execute(ddl.format(schema=nowcasts_schema))
+                    cur.execute(null_score_ddl.format(schema=nowcasts_schema))
                     cur.execute(
-                        score_template.format(
+                        score_null_template.format(
                             schema=nowcasts_schema,
                             truth_table="truth_tmp",
-                            null_nowcast_query=Path("include/sql/nowcasting/null_nowcast_query.sql")
-                            .read_text()
-                            .format(versioned_schema=versioned_schema, date_source=date_source),
+                            null_nowcast_query=null_nowcast_query.format(
+                                versioned_schema=versioned_schema,
+                                versioned_table=versioned_table,
+                                dow=dow_int,
+                                date_source=date_source,
+                            ),
                         ),
-                        {"start_date": start_date, "end_date": end_date},
+                        date_params,
                     )
+
+                    # rel_wis = model WIS / null WIS, into the score tables just written.
+                    for score_table in scored_tables:
+                        cur.execute(
+                            f"""
+                            UPDATE {nowcasts_schema}.{score_table} ss
+                            SET rel_wis   = ss.wis / ns.null_wis,
+                                scored_at = now()
+                            FROM {nowcasts_schema}.null_scores ns
+                            WHERE ss.target          = ns.target
+                              AND ss.origin_date     = ns.origin_date
+                              AND ss.target_end_date = ns.target_end_date
+                              AND ss.geo_type        = ns.geo_type
+                              AND ss.geo_value       = ns.geo_value
+                              AND ns.null_wis > 0
+                            """
+                        )
                 conn.commit()
             finally:
                 conn.close()
-
-        @task(trigger_rule="none_failed_min_one_success")
-        def compute_rel_wis(**context):
-            from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
-
-            hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-            if hook.get_first("SELECT to_regclass(%s)", parameters=(f"{nowcasts_schema}.null_scores",))[0] is None:
-                print(f"{nowcasts_schema}.null_scores does not exist; skipping rel_wis update")
-                return
-
-            artifacts = []
-            for cfg in eval_configs:
-                registry_params = json.dumps({**cfg["params"], "probs": DEFAULT_PROBS})
-                row = hook.get_first(
-                    "SELECT artifact_id FROM nowcast_registry.model_artifacts"
-                    " WHERE nowcaster = %s AND signal = %s AND params = %s::jsonb LIMIT 1",
-                    parameters=(cfg["model"], cfg["signal"], registry_params),
-                )
-                if row and row[0]:
-                    artifacts.append((cfg["model"], row[0]))
-            for nowcaster, artifact_id in artifacts:
-                score_table = f"{nowcaster}_{artifact_id}_scores"
-                if (
-                    hook.get_first("SELECT to_regclass(%s)", parameters=(f"{nowcasts_schema}.{score_table}",))[0]
-                    is None
-                ):
-                    continue
-                hook.run(
-                    f"""
-                    UPDATE {nowcasts_schema}.{score_table} ss
-                    SET rel_wis   = ss.wis / ns.null_wis,
-                        scored_at = now()
-                    FROM {nowcasts_schema}.null_scores ns
-                    WHERE ss.target          = ns.target
-                      AND ss.origin_date     = ns.origin_date
-                      AND ss.target_end_date = ns.target_end_date
-                      AND ss.geo_type        = ns.geo_type
-                      AND ss.geo_value       = ns.geo_value
-                      AND ns.null_wis > 0
-                    """
-                )
 
         @task
         def render_evaluation_notebook(**context):
@@ -325,21 +346,9 @@ def make_nowcast_evaluation_dag(
 
             hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
 
-            annotated_configs = []
-            for cfg in eval_configs:
-                registry_params = json.dumps({**cfg["params"], "probs": DEFAULT_PROBS})
-                row = hook.get_first(
-                    """
-                    SELECT artifact_id FROM nowcast_registry.model_artifacts
-                    WHERE nowcaster = %s AND signal = %s AND params = %s::jsonb
-                    LIMIT 1
-                    """,
-                    parameters=(cfg["model"], cfg["signal"], registry_params),
-                )
-                annotated_configs.append({**cfg, "artifact_id": row[0] if row else None})
-
+            annotated_configs = _annotate_artifact_ids(hook, eval_configs, registry_base_params)
             artifacts = [
-                (cfg["model"], cfg["artifact_id"]) for cfg in annotated_configs if cfg.get("artifact_id") is not None
+                (cfg["model"], cfg["artifact_id"]) for cfg in annotated_configs if cfg["artifact_id"] is not None
             ]
             frames = []
             for nowcaster, artifact_id in artifacts:
@@ -414,7 +423,7 @@ def make_nowcast_evaluation_dag(
                          THEN (MAX(value) - MIN(value)) / MAX(value)
                          ELSE 0.0 END AS rel_spread,
                     (MAX(report_ts_nominal_start)::date - time_value::date) / 7 AS weeks_to_final
-                FROM {versioned_schema}.main -- TODO this should be a param too
+                FROM {versioned_schema}.{versioned_table}
                 WHERE is_deleted = FALSE
                   AND signal = ANY(%(signals)s)
                   AND time_value BETWEEN %(start_date)s AND %(end_date)s
@@ -498,10 +507,10 @@ def make_nowcast_evaluation_dag(
                                 AND t.geo_value       = p.geo_value
                             LEFT JOIN LATERAL (
                                 SELECT MAX(v.value) AS as_of_value
-                                FROM {versioned_schema}.main v
+                                FROM {versioned_schema}.{versioned_table} v
                                 WHERE v.signal     = p.target
                                   AND (v.time_value::date
-                                       - mod(EXTRACT(DOW FROM v.time_value::date)::int + 4, 7)
+                                       - mod(EXTRACT(DOW FROM v.time_value::date)::int - {dow_int} + 7, 7)
                                       ) = p.target_end_date
                                   AND v.geo_type   = p.geo_type
                                   AND v.geo_value  = p.geo_value
@@ -555,6 +564,17 @@ def make_nowcast_evaluation_dag(
                 predictions_path = Path(tmp_dir) / "predictions.parquet"
                 predictions.write_parquet(predictions_path)
                 html_path = Path(tmp_dir) / "nowcast_evaluation.html"
+                notebook_env = {
+                    **os.environ,
+                    "NOWCAST_SCORES_PARQUET": str(scores_path),
+                    "NOWCAST_VERSIONING_PARQUET": str(versioning_path),
+                    "NOWCAST_PREDICTIONS_PARQUET": str(predictions_path),
+                    "NOWCAST_PIPELINE_ID": pipeline_id,
+                    "NOWCAST_EVAL_CONFIGS": json.dumps(annotated_configs),
+                    **({"NOWCAST_VERSIONING_NOTES": versioning_notes} if versioning_notes else {}),
+                    **({"NOWCAST_CROSS_MODEL_NOTES": cross_model_notes} if cross_model_notes else {}),
+                    **({"NOWCAST_PER_MODEL_NOTES": per_model_notes} if per_model_notes else {}),
+                }
                 result = subprocess.run(
                     [
                         "python",
@@ -569,31 +589,11 @@ def make_nowcast_evaluation_dag(
                     ],
                     capture_output=True,
                     text=True,
-                    env={
-                        **os.environ,
-                        "NOWCAST_SCORES_PARQUET": str(scores_path),
-                        "NOWCAST_VERSIONING_PARQUET": str(versioning_path),
-                        "NOWCAST_PREDICTIONS_PARQUET": str(predictions_path),
-                        "NOWCAST_PIPELINE_ID": pipeline_id,
-                        "NOWCAST_EVAL_CONFIGS": json.dumps(annotated_configs),
-                        **({"NOWCAST_VERSIONING_NOTES": versioning_notes} if versioning_notes else {}),
-                        **({"NOWCAST_CROSS_MODEL_NOTES": cross_model_notes} if cross_model_notes else {}),
-                        **({"NOWCAST_PER_MODEL_NOTES": per_model_notes} if per_model_notes else {}),
-                    },
+                    env=notebook_env,
                 )
                 if result.returncode != 0:
                     print(result.stdout)
                     print(result.stderr)
-                    notebook_env = {
-                        **os.environ,
-                        "NOWCAST_SCORES_PARQUET": str(scores_path),
-                        "NOWCAST_VERSIONING_PARQUET": str(versioning_path),
-                        "NOWCAST_PREDICTIONS_PARQUET": str(predictions_path),
-                        "NOWCAST_PIPELINE_ID": pipeline_id,
-                        **({"NOWCAST_VERSIONING_NOTES": versioning_notes} if versioning_notes else {}),
-                        **({"NOWCAST_CROSS_MODEL_NOTES": cross_model_notes} if cross_model_notes else {}),
-                        **({"NOWCAST_PER_MODEL_NOTES": per_model_notes} if per_model_notes else {}),
-                    }
                     script_path = Path(tmp_dir) / "notebook_debug.py"
                     subprocess.run(
                         ["python", "-m", "marimo", "export", "script", notebook_path, "-o", str(script_path)],
@@ -626,19 +626,14 @@ def make_nowcast_evaluation_dag(
 
         @task
         def score_gate(grid: list[dict], **context) -> None:
-            from airflow.exceptions import AirflowSkipException
-
-            if not grid and not context["params"]["force_score"]:
-                raise AirflowSkipException("Empty run grid and force_score=False")
+            # ensures the score section always runs
+            return
 
         grid = build_run_grid(get_report_dates())
         init_nowcast_registry() >> grid
         gate = score_gate(grid)
-        runs = run_nowcast.expand(run_spec=grid)
-        null_scored = score_null_nowcast()
-        model_scored = score_nowcasts()
-        gate >> [model_scored, null_scored]
-        runs >> [model_scored, null_scored]
-        [model_scored, null_scored] >> compute_rel_wis() >> render_evaluation_notebook()
+        runs = run_nowcast.expand(run_specs=batch_run_grid(grid))
+        scored = score()
+        [gate, runs] >> scored >> render_evaluation_notebook()
 
     return dag_obj

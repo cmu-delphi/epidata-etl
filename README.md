@@ -32,6 +32,9 @@ You will need at a minimum: Docker (or equivalent), Just, and direnv (see
 ```sh
 # Install tool dependencies (Docker, Just, direnv. See below.)
 
+# if you're working on nowcasting
+git submodule update --init --recursive
+
 # Initialize the development environment (creates .env/.dev.env which is necessary)
 just touch-env
 

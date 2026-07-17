@@ -74,6 +74,7 @@ NOWCAST_CONFIGS = [
         "signal": "confirmed_admissions_covid_ew",
         "geo_type": ["census_division", "census_region", "hhs", "nation", "state"],
         "params": {
+            "temporal_resol": "weekly",
             "ref_lag": 182,
             "lp_solver": "glpk",
             "training_days": 189,

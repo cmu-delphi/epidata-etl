@@ -3,133 +3,132 @@
 Kept separate from NOWCAST_CONFIGS in constants.py so candidate models can be
 added and iterated on without touching the production nowcast DAG.  See
 nowcast/delphi-api-nowcasters/R/model_* for available models and params.
+
+``params`` must match the registry rows written by run_nowcast.R by value; jsonb
+equality ignores key order and numeric formatting, so only the set of key/value
+pairs matters.
 """
 
+# Scaffolding shared by every candidate; not part of the tuned parameter set.
+_BASE = {
+    "model": "delphirf",
+    "signal": "confirmed_admissions_covid_ew",
+    "geo_type": ["census_division", "census_region", "hhs", "nation", "state"],
+}
+
 EVAL_CONFIGS = [
+    # --- Weekly candidates ---------------------------------------------------
     {
-        "model": "delphirf",
-        "signal": "confirmed_admissions_covid_ew",
-        "geo_type": ["census_division", "census_region", "hhs", "nation", "state"],
+        **_BASE,
         "params": {
+            "temporal_resol": "weekly",
             "ref_lag": 182,
-            "lp_solver": "glpk",
             "training_days": 189,
-            "lag_pad": 1,
-            "smoothed_target": False,
             "lambda": 0.1,
-            "gamma": 0.1,
-        },
-    },
-    {
-        "model": "delphirf",
-        "signal": "confirmed_admissions_covid_ew",
-        "geo_type": ["census_division", "census_region", "hhs", "nation", "state"],
-        "params": {
-            "ref_lag": 182,
-            "lp_solver": "glpk",
-            "training_days": 189,
-            "lag_pad": 1,
-            "smoothed_target": False,
-            "lambda": 1,
-            "gamma": 0.1,
-        },
-    },
-    {
-        "model": "delphirf",
-        "signal": "confirmed_admissions_covid_ew",
-        "geo_type": ["census_division", "census_region", "hhs", "nation", "state"],
-        "params": {
-            "ref_lag": 91,
-            "lp_solver": "glpk",
-            "training_days": 91,
-            "lag_pad": 1,
-            "smoothed_target": True,
-            "lambda": 0.1,
-            "gamma": 0.1,
-        },
-    },
-    {
-        "model": "delphirf",
-        "signal": "confirmed_admissions_covid_ew",
-        "geo_type": ["census_division", "census_region", "hhs", "nation", "state"],
-        "params": {
-            "ref_lag": 91,
-            "lp_solver": "glpk",
-            "training_days": 91,
-            "lag_pad": 1,
-            "smoothed_target": True,
-            "lambda": 0.5,
-            "gamma": 0.1,
-        },
-    },
-    {
-        "model": "delphirf",
-        "signal": "confirmed_admissions_covid_ew",
-        "geo_type": ["census_division", "census_region", "hhs", "nation", "state"],
-        "params": {
-            "ref_lag": 91,
-            "lp_solver": "glpk",
-            "training_days": 91,
-            "lag_pad": 1,
-            "smoothed_target": True,
-            "lambda": 0.01,
-            "gamma": 0.1,
-        },
-    },
-    {
-        "model": "delphirf",
-        "signal": "confirmed_admissions_covid_ew",
-        "geo_type": ["census_division", "census_region", "hhs", "nation", "state"],
-        "params": {
-            "ref_lag": 63,
-            "lp_solver": "glpk",
-            "training_days": 365,
-            "lag_pad": 1,
-            "smoothed_target": True,
-            "lambda": 0.5,
-            "gamma": 0.1,
-        },
-    },
-    {
-        "model": "delphirf",
-        "signal": "confirmed_admissions_covid_ew",
-        "geo_type": ["census_division", "census_region", "hhs", "nation", "state"],
-        "params": {
-            "ref_lag": 63,
-            "lp_solver": "glpk",
-            "training_days": 365,
-            "lag_pad": 1,
-            "smoothed_target": False,
-            "lambda": 0.5,
-            "gamma": 0.1,
-        },
-    },
-    {
-        "model": "delphirf",
-        "signal": "confirmed_admissions_covid_ew",
-        "geo_type": ["census_division", "census_region", "hhs", "nation", "state"],
-        "params": {
-            "ref_lag": 63,
-            "lp_solver": "glpk",
-            "training_days": 365,
             "lag_pad": 0,
-            "smoothed_target": False,
-            "lambda": 0.5,
+            "smoothed_target": True,
             "gamma": 0.1,
+            "lp_solver": "glpk",
         },
     },
+    # halve the ref_lag
     {
-        "model": "delphirf",
-        "signal": "confirmed_admissions_covid_ew",
-        "geo_type": ["census_division", "census_region", "hhs", "nation", "state"],
+        **_BASE,
         "params": {
+            "temporal_resol": "weekly",
+            "ref_lag": 91,
+            "training_days": 189,
+            "lambda": 0.1,
+            "lag_pad": 0,
+            "smoothed_target": True,
+            "gamma": 0.1,
+            "lp_solver": "glpk",
+        },
+    },
+    # 1/3 the ref_lag
+    {
+        **_BASE,
+        "params": {
+            "temporal_resol": "weekly",
+            "ref_lag": 63,
+            "training_days": 189,
+            "lambda": 0.1,
+            "lag_pad": 0,
+            "smoothed_target": True,
+            "gamma": 0.1,
+            "lp_solver": "glpk",
+        },
+    },
+    # increase lambda
+    {
+        **_BASE,
+        "params": {
+            "temporal_resol": "weekly",
+            "ref_lag": 63,
+            "training_days": 189,
+            "lambda": 0.5,
+            "lag_pad": 0,
+            "smoothed_target": True,
+            "gamma": 0.1,
+            "lp_solver": "glpk",
+        },
+    },
+    # frankly shockingly small ref_lag
+    {
+        **_BASE,
+        "params": {
+            "temporal_resol": "weekly",
             "ref_lag": 28,
-            "lp_solver": "glpk",
-            "training_days": 365,
+            "training_days": 189,
+            "lambda": 0.1,
             "lag_pad": 0,
-            "smoothed_target": False,
-            "lambda": 0.5,
+            "smoothed_target": True,
             "gamma": 0.1,
+            "lp_solver": "glpk",
+        },
+    },
+    # daily
+    {
+        **_BASE,
+        "params": {
+            "temporal_resol": "daily",
+            "ref_lag": 182,
+            "training_days": 189,
+            "smoothed": True,
+            "lambda": 0.1,
+            "lag_pad": 0,
+            "smoothed_target": True,
+            "gamma": 0.1,
+            "lp_solver": "glpk",
+        },
+    },
+    {
+        **_BASE,
+        "params": {
+            "temporal_resol": "daily",
+            "ref_lag": 60,
+            "training_days": 189,
+            "smoothed": True,
+            "lambda": 0.1,
+            "lag_pad": 0,
+            "smoothed_target": True,
+            "gamma": 0.1,
+            "lp_solver": "glpk",
+        },
+    },
+    # daily, super short ref_lag
+    {
+        **_BASE,
+        "params": {
+            "temporal_resol": "daily",
+            "ref_lag": 28,
+            "training_days": 189,
+            "smoothed": True,
+            "lambda": 0.1,
+            "lag_pad": 0,
+            "smoothed_target": True,
+            "gamma": 0.1,
+            "lp_solver": "glpk",
         },
     },
 ]

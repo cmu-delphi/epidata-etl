@@ -54,10 +54,6 @@ option_list <- list(
       "(reference_date, report_date, geo) cells in the reporting triangle.",
       "Default 3 (Wednesday), matching the NHSN preliminary release cadence."
     )
-  ),
-  make_option("--temporal-resol",
-    type = "character", default = "weekly",
-    help = "Temporal resolution for DelphiRF: 'weekly' or 'daily'. Default 'weekly'."
   )
 )
 
@@ -99,7 +95,7 @@ start_date <- if (model == "delphirf") {
 }
 
 model_args <- utils::modifyList(
-  list(probs = probs, preferred_dow = opts$`preferred-dow`, temporal_resol = opts$`temporal-resol`),
+  list(probs = probs, preferred_dow = opts$`preferred-dow`),
   model_params
 )
 
@@ -117,14 +113,14 @@ if (opts$`skip-existing` && prediction_exists(con, pipeline, model, signal, mode
 raw_data <- import_versioned_signal(
   con, signal, report_date, start_date,
   versioned_schema = opts$`versioned-schema`,
-  versioned_table  = opts$`versioned-table`
+  versioned_table = opts$`versioned-table`
 )
 raw_data <- raw_data[raw_data$geo_type %in% geo_types, ]
 
 artifact <- register_artifact(
   con, pipeline, model, signal, model_args, raw_data,
   train_data_start = start_date,
-  train_data_end   = report_date
+  train_data_end = report_date
 )
 
 results <- do.call(model_fn, c(

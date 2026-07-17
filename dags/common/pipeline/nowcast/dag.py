@@ -12,10 +12,8 @@ def make_nowcast_dag(
     pipeline_id: str,
     versioned_asset: Asset,
     nowcast_configs: list[dict],
-    versioned_schema: str,
     versioned_table: str,
     preferred_dow: str,
-    temporal_resolution: str,
     extra_tags: list[str] | None = None,
 ) -> DAG:
     """Return a ``{pipeline_id}_nowcast`` DAG object.
@@ -27,6 +25,7 @@ def make_nowcast_dag(
     scanner can discover it.
     """
     tags = [GLOBAL_CONST.TAG_ASSET_CONSUMER, pipeline_id] + (extra_tags or [])
+    versioned_schema = f"{pipeline_id}_versioned"
 
     with DAG(
         dag_id=f"{pipeline_id}_nowcast",
@@ -60,7 +59,10 @@ def make_nowcast_dag(
             )
             hook.run(f"CREATE SCHEMA IF NOT EXISTS {pipeline_id}_nowcasts")
 
-        @task(map_index_template="{{ nowcast_config['model'] }}__{{ nowcast_config['signal'] }}")
+        @task(
+            pool="nowcast_containers",
+            map_index_template="{{ nowcast_config['model'] }}__{{ nowcast_config['signal'] }}",
+        )
         def run_nowcast(nowcast_config: dict, report_ts_nominal: str):
             from dags.common.pipeline.utils.nowcast_container import run_nowcast_container
 
@@ -71,7 +73,6 @@ def make_nowcast_dag(
                 versioned_schema=versioned_schema,
                 versioned_table=versioned_table,
                 preferred_dow=preferred_dow,
-                temporal_resolution=temporal_resolution,
             )
 
         config = resolve_config()

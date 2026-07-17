@@ -17,3 +17,7 @@ CREATE TABLE IF NOT EXISTS nowcast_registry.model_artifacts (
     params           JSONB        NOT NULL,
     UNIQUE (artifact_id, data_hash)
 );
+
+-- Serves the config -> artifact_id lookup (nowcaster + signal + exact params);
+CREATE INDEX IF NOT EXISTS model_artifacts_config_idx
+    ON nowcast_registry.model_artifacts (nowcaster, signal, params);

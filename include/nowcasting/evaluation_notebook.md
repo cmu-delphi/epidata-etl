@@ -134,8 +134,10 @@ summary = (
     scores.group_by("model", "target", "geo_type")
     .agg(
         pl.col("rel_wis").mean().round(3).alias("mean_rel_wis"),
+        pl.col("rel_wis").std().round(3).alias("std_rel_wis"),
         pl.col("wis").mean().round(3).alias("mean_wis"),
         pl.col("ae_median").mean().round(3).alias("mean_ae_median"),
+        pl.col("l1_calibration").mean().round(3).alias("mean_l1_calibration"),
         pl.len().alias("n_scored"),
     )
     .sort("target", "geo_type", "mean_rel_wis")
@@ -159,63 +161,109 @@ mo.vstack([
 ```
 
 ```{.marimo hide_code="true"}
-by_lag = (
-    scores.filter(pl.col("horizon").is_not_null())
-    .group_by("model", "target", "horizon")
-    .agg(pl.col("rel_wis").mean().alias("mean_rel_wis"))
-    .with_columns(lag=(-pl.col("horizon")))
-    .sort("lag")
-)
-_null_rule = (
-    alt.Chart({"values": [{"y": 1}]})
-    .mark_rule(strokeDash=[4, 4], color="gray")
-    .encode(y="y:Q")
-)
-_lag_line_spec = (
-    alt.Chart()
-    .mark_line(point=True)
-    .encode(
-        x=alt.X("lag:Q", title="Lag (weeks)"),
-        y=alt.Y("mean_rel_wis:Q", title="Mean relative WIS"),
-        color=alt.Color("model:N"),
-    )
-)
-(
-    alt.layer(_lag_line_spec, _null_rule, data=by_lag)
-    .facet(facet=alt.Facet("target:N"), columns=2)
-    .properties(title="Relative WIS by lag")
-    if len(targets) > 1
-    else alt.layer(alt.Chart(by_lag).mark_line(point=True).encode(
-            x=alt.X("lag:Q", title="Lag (weeks)"),
-            y=alt.Y("mean_rel_wis:Q", title="Mean relative WIS"),
-            color=alt.Color("model:N"),
-        ), _null_rule,
-    ).properties(title="Relative WIS by lag", width=600, height=250)
-)
-```
+# (metric, ylabel, log_scale, baseline_y, color_scale)
+_CROSS_METRICS = [
+    ("rel_wis",        "Rel WIS",        False, 1.0,  alt.Scale(scheme="redblue", domainMid=1, reverse=True)),
+    ("wis",            "WIS",            True,  None, alt.Scale(scheme="viridis", reverse=True)),
+    ("ae_median",      "AE (median)",    True,  None, alt.Scale(scheme="viridis", reverse=True)),
+    ("l1_calibration", "L1 calibration", False, 0.0,  alt.Scale(scheme="viridis", reverse=True)),
+]
 
-```{.marimo hide_code="true"}
-by_geo = (
-    scores.filter(pl.col("geo_type") == "state")
-    .group_by("model", "geo_value")
-    .agg(pl.col("rel_wis").mean().alias("mean_rel_wis"))
-    .sort("geo_value")
-)
-(
-    alt.Chart(by_geo)
-    .mark_rect()
-    .encode(
-        x=alt.X("geo_value:N", title="State"),
-        y=alt.Y("model:N", title=None),
-        color=alt.Color(
-            "mean_rel_wis:Q",
-            title="Mean rel WIS",
-            scale=alt.Scale(scheme="redblue", domainMid=1, reverse=True),
-        ),
-        tooltip=["geo_value", "model", alt.Tooltip("mean_rel_wis:Q", format=".3f")],
+
+def _cross_lag_chart(metric, ylabel, log_scale, baseline_y):
+    agg_exprs = [pl.col(metric).mean().alias("mean_val")]
+    if not log_scale:
+        agg_exprs.append(pl.col(metric).std().alias("std_val"))
+    data = (
+        scores
+        .filter(pl.col("horizon").is_not_null(), pl.col(metric).is_not_null())
+        .group_by("model", "target", "horizon")
+        .agg(*agg_exprs)
+        .with_columns(lag=-pl.col("horizon"))
+        .sort("lag")
     )
-    .properties(title="Mean relative WIS by state", width=700, height=max(100, 60 * len(models)))
-)
+    if not log_scale:
+        data = data.with_columns(
+            y_lo=(pl.col("mean_val") - pl.col("std_val")),
+            y_hi=(pl.col("mean_val") + pl.col("std_val")),
+        )
+    y_enc = alt.Y("mean_val:Q", title=ylabel, scale=alt.Scale(type="log") if log_scale else alt.Undefined)
+    x_enc = alt.X("lag:Q", title="Lag (weeks)")
+    _rule = (
+        alt.Chart({"values": [{"y": baseline_y}]})
+        .mark_rule(strokeDash=[4, 4], color="gray")
+        .encode(y="y:Q")
+        if baseline_y is not None else None
+    )
+    if len(targets) > 1:
+        line = alt.Chart().mark_line(point=True).encode(x=x_enc, y=y_enc, color=alt.Color("model:N"))
+        layers = [line]
+        if not log_scale:
+            layers = [
+                alt.Chart().mark_area(opacity=0.15).encode(
+                    x=alt.X("lag:Q"), y=alt.Y("y_lo:Q"), y2=alt.Y2("y_hi:Q"), color=alt.Color("model:N"),
+                )
+            ] + layers
+        if _rule:
+            layers.append(_rule)
+        return (
+            alt.layer(*layers, data=data)
+            .facet(facet=alt.Facet("target:N"), columns=2)
+            .properties(title=f"{ylabel} by lag")
+        )
+    else:
+        line = alt.Chart(data).mark_line(point=True).encode(x=x_enc, y=y_enc, color=alt.Color("model:N"))
+        layers = [line]
+        if not log_scale:
+            layers = [
+                alt.Chart(data).mark_area(opacity=0.15).encode(
+                    x=alt.X("lag:Q"), y=alt.Y("y_lo:Q"), y2=alt.Y2("y_hi:Q"), color=alt.Color("model:N"),
+                )
+            ] + layers
+        if _rule:
+            layers.append(_rule)
+        return alt.layer(*layers).properties(title=f"{ylabel} by lag", width=500, height=220)
+
+
+def _cross_geo_heatmap(metric, ylabel, color_scale):
+    data = (
+        scores
+        .filter(pl.col("geo_type") == "state", pl.col(metric).is_not_null())
+        .group_by("model", "geo_value")
+        .agg(
+            pl.col(metric).mean().alias("mean_val"),
+            pl.col(metric).std().alias("std_val"),
+        )
+        .sort("geo_value")
+    )
+    return (
+        alt.Chart(data)
+        .mark_rect()
+        .encode(
+            x=alt.X("geo_value:N", title="State"),
+            y=alt.Y("model:N", title=None),
+            color=alt.Color("mean_val:Q", title=f"Mean {ylabel}", scale=color_scale),
+            tooltip=[
+                "geo_value",
+                "model",
+                alt.Tooltip("mean_val:Q", format=".3f", title=f"Mean {ylabel}"),
+                alt.Tooltip("std_val:Q", format=".3f", title=f"SD {ylabel}"),
+            ],
+        )
+        .properties(title=f"Mean {ylabel} by state", width=700, height=max(100, 60 * len(models)))
+    )
+
+
+mo.vstack([
+    mo.vstack([
+        mo.md(f"#### {ylabel}"),
+        mo.hstack([
+            mo.as_html(_cross_lag_chart(metric, ylabel, log_scale, baseline_y)),
+            mo.as_html(_cross_geo_heatmap(metric, ylabel, color_scale)),
+        ]),
+    ])
+    for metric, ylabel, log_scale, baseline_y, color_scale in _CROSS_METRICS
+])
 ```
 
 ```{.marimo hide_code="true"}
@@ -353,67 +401,132 @@ def _fan_chart(preds: pl.DataFrame, truth_series: pl.DataFrame, title: str) -> m
     return mo.as_html(chart)
 
 
+# (metric, ylabel, log_scale, baseline_y)
+_MODEL_METRICS = [
+    ("rel_wis",        "Rel WIS",        False, 1.0),
+    ("wis",            "WIS",            True,  None),
+    ("ae_median",      "AE (median)",    True,  None),
+    ("l1_calibration", "L1 calibration", False, 0.0),
+]
+
+
+def _model_lag_chart(df, model_name, metric, ylabel, log_scale, baseline_y):
+    agg_exprs = [pl.col(metric).mean().alias("mean_val")]
+    if not log_scale:
+        agg_exprs.append(pl.col(metric).std().alias("std_val"))
+    data = (
+        df.filter(pl.col("horizon").is_not_null(), pl.col(metric).is_not_null())
+        .group_by("target", "horizon")
+        .agg(*agg_exprs)
+        .with_columns(lag=-pl.col("horizon"))
+        .sort("lag")
+    )
+    if not log_scale:
+        data = data.with_columns(
+            y_lo=(pl.col("mean_val") - pl.col("std_val")),
+            y_hi=(pl.col("mean_val") + pl.col("std_val")),
+        )
+    y_enc = alt.Y("mean_val:Q", title=f"Mean {ylabel}", scale=alt.Scale(type="log") if log_scale else alt.Undefined)
+    _color = alt.Color("target:N") if len(targets) > 1 else alt.Undefined
+    _rule = (
+        alt.Chart({"values": [{"y": baseline_y}]})
+        .mark_rule(strokeDash=[4, 4], color="gray")
+        .encode(y="y:Q")
+        if baseline_y is not None else None
+    )
+    line = alt.Chart(data).mark_line(point=True).encode(
+        x=alt.X("lag:Q", title="Lag (weeks)"), y=y_enc, color=_color,
+    )
+    layers = [line]
+    if not log_scale:
+        layers = [
+            alt.Chart(data).mark_area(opacity=0.15).encode(
+                x=alt.X("lag:Q"), y=alt.Y("y_lo:Q"), y2=alt.Y2("y_hi:Q"), color=_color,
+            )
+        ] + layers
+    if _rule:
+        layers.append(_rule)
+    return alt.layer(*layers).properties(title=f"{model_name} — {ylabel} by lag (±1 SD)" if not log_scale else f"{model_name} — {ylabel} by lag", width=400, height=220)
+
+
+def _model_over_time_chart(df, model_name, metric, ylabel, log_scale):
+    agg_exprs = [pl.col(metric).mean().alias("mean_val")]
+    if not log_scale:
+        agg_exprs.append(pl.col(metric).std().alias("std_val"))
+    data = (
+        df.filter(pl.col(metric).is_not_null())
+        .group_by("origin_date", "target")
+        .agg(*agg_exprs)
+        .sort("origin_date")
+    )
+    if not log_scale:
+        data = data.with_columns(
+            y_lo=(pl.col("mean_val") - pl.col("std_val")),
+            y_hi=(pl.col("mean_val") + pl.col("std_val")),
+        )
+    y_enc = alt.Y("mean_val:Q", title=f"Mean {ylabel}", scale=alt.Scale(type="log") if log_scale else alt.Undefined)
+    _color = alt.Color("target:N") if len(targets) > 1 else alt.Undefined
+    line = alt.Chart(data).mark_line(point=True).encode(
+        x=alt.X("origin_date:T", title="Origin date"), y=y_enc, color=_color,
+    )
+    layers = [line]
+    if not log_scale:
+        layers = [
+            alt.Chart(data).mark_area(opacity=0.15).encode(
+                x=alt.X("origin_date:T"), y=alt.Y("y_lo:Q"), y2=alt.Y2("y_hi:Q"), color=_color,
+            )
+        ] + layers
+    return alt.layer(*layers).properties(title=f"{model_name} — {ylabel} over time" + (" (±1 SD)" if not log_scale else ""), width=500, height=200)
+
+
+def _model_geo_bar(df, model_name, metric, ylabel):
+    data = (
+        df.filter(pl.col("geo_type") == "state", pl.col(metric).is_not_null())
+        .group_by("geo_value")
+        .agg(
+            pl.col(metric).mean().alias("mean_val"),
+            pl.col(metric).std().alias("std_val"),
+        )
+        .sort("mean_val")
+    )
+    if metric == "rel_wis":
+        color_enc = alt.condition(
+            alt.datum["mean_val"] < 1,
+            alt.value("steelblue"),
+            alt.value("salmon"),
+        )
+    else:
+        color_enc = alt.value("steelblue")
+    return (
+        alt.Chart(data)
+        .mark_bar()
+        .encode(
+            x=alt.X("mean_val:Q", title=f"Mean {ylabel}"),
+            y=alt.Y("geo_value:N", sort="x", title=None),
+            color=color_enc,
+            tooltip=[
+                "geo_value",
+                alt.Tooltip("mean_val:Q", format=".3f", title=f"Mean {ylabel}"),
+                alt.Tooltip("std_val:Q", format=".3f", title=f"SD {ylabel}"),
+            ],
+        )
+        .properties(title=f"{model_name} — {ylabel} by state", width=300, height=600)
+    )
+
+
 def _model_section(model_name: str) -> mo.Html:
     df = scores.filter(pl.col("model") == model_name)
 
-    model_by_lag = (
-        df.filter(pl.col("horizon").is_not_null())
-        .group_by("target", "horizon")
-        .agg(pl.col("rel_wis").mean().alias("mean_rel_wis"))
-        .with_columns(lag=(-pl.col("horizon")))
-        .sort("lag")
-    )
-    _rule = (
-        alt.Chart({"values": [{"y": 1}]})
-        .mark_rule(strokeDash=[4, 4], color="gray")
-        .encode(y="y:Q")
-    )
-    lag_plot = alt.layer(
-        alt.Chart(model_by_lag)
-        .mark_line(point=True)
-        .encode(
-            x=alt.X("lag:Q", title="Lag (weeks)"),
-            y=alt.Y("mean_rel_wis:Q", title="Mean rel WIS"),
-            color=alt.Color("target:N") if len(targets) > 1 else alt.Undefined,
-        ),
-        _rule,
-    ).properties(title=f"{model_name} — rel WIS by lag", width=400, height=220)
-
-    by_state = (
-        df.filter(pl.col("geo_type") == "state")
-        .group_by("geo_value")
-        .agg(pl.col("rel_wis").mean().alias("mean_rel_wis"))
-        .sort("mean_rel_wis")
-    )
-    geo_bar = (
-        alt.Chart(by_state)
-        .mark_bar()
-        .encode(
-            x=alt.X("mean_rel_wis:Q", title="Mean rel WIS"),
-            y=alt.Y("geo_value:N", sort="x", title=None),
-            color=alt.condition(
-                alt.datum["mean_rel_wis"] < 1,
-                alt.value("steelblue"),
-                alt.value("salmon"),
-            ),
-        )
-        .properties(title=f"{model_name} — rel WIS by state", width=300, height=600)
-    )
-
-    over_time = (
-        alt.Chart(
-            df.group_by("origin_date", "target")
-            .agg(pl.col("rel_wis").mean().alias("mean_rel_wis"))
-            .sort("origin_date")
-        )
-        .mark_line(point=True)
-        .encode(
-            x=alt.X("origin_date:T", title="Origin date"),
-            y=alt.Y("mean_rel_wis:Q", title="Mean rel WIS"),
-            color=alt.Color("target:N") if len(targets) > 1 else alt.Undefined,
-        )
-        .properties(title=f"{model_name} — rel WIS over time", width=500, height=200)
-    )
+    metric_blocks = []
+    for metric, ylabel, log_scale, baseline_y in _MODEL_METRICS:
+        over_time = _model_over_time_chart(df, model_name, metric, ylabel, log_scale)
+        lag_plot = _model_lag_chart(df, model_name, metric, ylabel, log_scale, baseline_y)
+        geo_bar = _model_geo_bar(df, model_name, metric, ylabel)
+        metric_blocks.append(mo.vstack([
+            mo.md(f"**{ylabel}**"),
+            mo.hstack([mo.as_html(over_time), mo.as_html(lag_plot)]),
+            mo.as_html(geo_bar),
+        ]))
 
     fan_elements = []
     if not predictions.is_empty():
@@ -452,8 +565,7 @@ def _model_section(model_name: str) -> mo.Html:
 
     return mo.vstack([
         mo.md(f"### {model_name}"),
-        mo.vstack([mo.as_html(over_time), mo.as_html(lag_plot)]),
-        mo.as_html(geo_bar),
+        *metric_blocks,
         *fan_elements,
     ])
 

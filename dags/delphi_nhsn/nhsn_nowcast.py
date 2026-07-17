@@ -20,10 +20,8 @@ nhsn_nowcast = make_nowcast_dag(
     CONST.PIPELINE_ID,
     CONST.VERSIONED_ASSET,
     CONST.NOWCAST_CONFIGS,
-    versioned_schema="nhsn_versioned",
     versioned_table="main",
     preferred_dow="Wed",
-    temporal_resolution="weekly",
     extra_tags=[GLOBAL_CONST.TAG_NOWCAST],
 )
 
@@ -39,9 +37,7 @@ nhsn_nowcast_evaluation = make_nowcast_evaluation_dag(
     EVAL_CONFIGS,
     _DATE_QUERY,
     notebook_path="include/nowcasting/evaluation_notebook.md",
-    versioned_schema="nhsn_versioned",
     versioned_table="main",
     preferred_dow="Wed",
-    temporal_resolution="weekly",
     extra_tags=[GLOBAL_CONST.TAG_NOWCAST],
 )

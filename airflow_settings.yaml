@@ -113,3 +113,6 @@ airflow:
     - pool_name: postgres_pool
       pool_slot: 20
       pool_description: Pool to prevent overwhelming Postgres with heavy tasks
+    - pool_name: nowcast_containers
+      pool_slot: 4
+      pool_description: Caps concurrent nowcast model containers across all nowcaster DAGs
