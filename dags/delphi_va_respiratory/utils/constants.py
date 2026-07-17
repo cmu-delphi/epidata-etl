@@ -24,3 +24,6 @@ url = "https://www.accesstocare.va.gov/Healthcare/%C3%85SeasonalDiseaseReview"
 HTTP_CONN_ID = "va_respiratory_default"
 RAW_FILE_TYPE_MAPPING = {"cases": "SeasonalReviewCases", "vaccines": "SeasonalReviewVaccines"}
 LOOKBACK_DAYS = 60
+
+# Dedup window: compare a candidate against the last N files of the SAME reference day
+N_DEDUP_FILES = 4

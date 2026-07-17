@@ -486,6 +486,46 @@ def build_versioning_indices(
     logger.info("Constraints and indexes rebuilt", table=table)
 
 
+def drop_versioning_indices(pg_hook, dag_schema: str, version_table_name: str):
+    """Drop PK, FKs, and indexes on a versioned table and its audit table.
+
+    Inverse of build_versioning_indices. Useful when running a backfill in
+    multiple parts: drop the indices once between segments so subsequent
+    segments aren't slowed by index maintenance on insert, then rebuild once
+    via build_versioning_indices after the whole backfill completes.
+
+    Takes the same advisory locks as build_versioning_indices, so this can't
+    race a concurrent finalize_versioning_with_indices_task rebuilding the
+    same indices.
+    """
+    schema = f"{dag_schema}_versioned"
+    table = f"{schema}.{version_table_name}"
+    audit = f"{schema}.{version_table_name}_audit"
+    main_fk = f"{version_table_name}_pipeline_runs"
+    audit_fk = f"{dag_schema}_audit_pipeline_runs"
+
+    logger.info("Dropping constraints and indexes", table=table)
+
+    pg_hook.run(f"""
+        SELECT pg_advisory_xact_lock(hashtext('constraint:{table}'));
+        ALTER TABLE {table} DROP CONSTRAINT IF EXISTS {version_table_name}_pkey;
+        ALTER TABLE {table} DROP CONSTRAINT IF EXISTS {main_fk};
+        DROP INDEX IF EXISTS {schema}.{version_table_name}_pipeline_run_id;
+        DROP INDEX IF EXISTS {schema}.{version_table_name}_prev_version_lookup;
+        DROP INDEX IF EXISTS {schema}.{version_table_name}_report_ts_nominal_start;
+        DROP INDEX IF EXISTS {schema}.{version_table_name}_report_ts_nominal_end;
+    """)
+
+    pg_hook.run(f"""
+        SELECT pg_advisory_xact_lock(hashtext('constraint:{audit}'));
+        ALTER TABLE {audit} DROP CONSTRAINT IF EXISTS {audit_fk};
+        DROP INDEX IF EXISTS {schema}.{version_table_name}_audit_indexed_keys;
+        DROP INDEX IF EXISTS {schema}.{version_table_name}_audit_pipeline_run_id;
+    """)
+
+    logger.info("Constraints and indexes dropped", table=table)
+
+
 def grant_schema_permissions(pg_hook, dag_schema: str, role: str = "cast_api_read"):
     """Grant SELECT on a pipeline's versioned schema (and versioning) to `role`.
 

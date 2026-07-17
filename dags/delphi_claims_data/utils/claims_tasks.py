@@ -76,7 +76,7 @@ def calc_seven_day_sum(source_timestamp_key, **context):
 
 
 @task
-def create_long_table(source_timestamp_key, overwrite, **context):
+def create_long_table(source_timestamp_key, **context):
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     table_name = "long_" + source_timestamp_key
     pg_hook.run_template(
@@ -92,7 +92,7 @@ def create_long_table(source_timestamp_key, overwrite, **context):
                 "time_value": "DATE",
                 "value": "DOUBLE PRECISION",
             },
-            "overwrite": overwrite,
+            "overwrite": True,
         },
         context=context,
     )
@@ -184,6 +184,9 @@ def get_relevant_file_dicts(date_range: tuple[pendulum.DateTime, pendulum.DateTi
     file_dicts = _scan_ftp_files(start_date, end_date, source_filter)
 
     if file_dicts:
-        apply_backfill_order_flags(file_dicts, context, source_key="source", date_key="date")
+        finalize_indices = context["params"].get("finalize_indices", True)
+        apply_backfill_order_flags(
+            file_dicts, context, source_key="source", date_key="date", finalize_indices=finalize_indices
+        )
 
     return file_dicts

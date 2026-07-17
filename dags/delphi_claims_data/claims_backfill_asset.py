@@ -67,7 +67,6 @@ def backfill_dag():
     )
     def create_asset_events(file_dict, **context):
         file_dict["init_versioning_with_indices"] = False
-        file_dict["overwrite_flag"] = True
         # report_date is report_ts_nominal and it should match the date in the
         # filename.
         file_dict["report_date"] = file_dict["date"]

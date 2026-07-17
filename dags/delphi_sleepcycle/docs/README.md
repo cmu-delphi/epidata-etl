@@ -1,122 +1,19 @@
 # Sleepcycle
 
-## Nat's TODO
-
-Nat's original task list in Slack.
-
-- [x] We're only processing pct_cough_2_plus field. Want to report noised percent + noised standard error, daily and 7-day avg
-  - [x] Apply differential privacy to positive counts (numerator) at county level only.
-  - [x] Laplacian noise with location = 0, scale = delta/epsilon, epsilon = 4, delta = 1
-    - Verified 2026-06-09: `DP_NOISE_MEASURES["pct_cough_2_plus"]["epsilon_ref"] = 4.0`
-      overrides the `epsilon_ref=1.0` function defaults in `dp_noise.py` /
-      `dp_noise_sql.py` (which are only fallbacks). With `days_in_window=1`,
-      `n_geos=1`, person-level: ε=4, Δ=1, scale `b = 1/4`.
-  - [x] Important: let noised values be outside [0, n]
-    - Verified 2026-06-09: no clipping at the county/DP step (only the quantile
-      `u` is clipped away from 0/1 to keep tails finite). Noised counts stay
-      unclipped — even negative — through geomap and smoothing; the [0,100]
-      clip happens once, in `postprocess_to_percent.sql`.
-- [x] Then aggregate noised county data to higher geo levels
-  - [x] For aggregation, sum counts (don't average percentages)
-  - [x] Then re-calculate percentages
-  - [x] Then threshold resulting values to [0, 100]
-  - [x] Then calculate standard errors
-    - Done in `postprocess_to_percent.sql` via Nat's Wald-with-noise formula:
-      `stderr = 100 * sqrt(prop*(1-prop)/(n+1) + 2*(b/n)^2)` where `b = Δ/ε` is
-      the count-space noise scale (shared with the DP step via
-      `count_noise_scale`) and `n` is the aggregated denominator. Known
-      approximation: treats the aggregated numerator as ONE Laplace draw — a
-      state sums ~K county draws (true noise variance ×K) and `_7dav` averages
-      the window (variance /window). Revisit if the by-eye review needs exact
-      stderrs. NOTE: the shared `acq_operator` exports `NULL AS se`, so stderr
-      currently reaches the long/versioning tables but not acquisition CSVs.
-- [x] Initially report all locations, regardless of sample size
-  - [ ] After we have the pipeline working locally, we are planning to plot all/most locations and judge by eye which have too much noise to report publicly
-    - Inspection pathway: `uv run tools/etl_utils.py dump-table
-      sleepcycle.sleepcycle_long_<file_ts> -o /tmp/sleepcycle_long.parquet`
-      dumps any table to Parquet for a marimo notebook (`--query` to subset;
-      `--profile` for non-local DBs).
-- [x] We need to draw new noise quantiles per location-reference date, and reuse noise quantiles for every version (report date) of a given location-reference date
-  - Each time we re-apply noise to a new version, need to recalculate the noise value to use based on the noise quantile and the updated sample size. (Changes in sample size should be minimal, and revisions aren't expected to happen past ~1 week.)
-  - How to reuse noise? Regenerate from hash (e.g. use hash(location name + reference date) as seed and always take first noise) vs store noise quantiles. Stored seems less risky, but a little more difficult/more resources. Hashes are sensitive to format changes, etc
-  - Leaning somewhat towards storing noise, but not strongly if it causes implementation complexity
-  - On the other hand, hashes also have some extra complexity because we need to enforce formats, perhaps alert if revisions change values too much, etc.
-  - [x] Resolution: using hashed noise.
-- There are two additional ways of implementing adding noise:
-  - back out numerators from provided percentages, add count-like noise (O(1)) to numerator, sum numerators, recalculate percentages, and store count-like noise directly (should be constant WRT sample size)
-  - add fraction-like noise (O(1/n)) to provided percentages, back out numerators, sum numerators, recalculate percentages, and store noise quantiles (need to recalculate noise values for new ns)
-  - I think the only reason to prefer #2 is for future generalization (e.g. if we have percentages with no sample sizes?). The math should work out the same
-  - [x] Resolution: going with the first one, since it keeps the geomapping simple.
-- [x] Issue: The asset hasn't been updating (not sure if Amaris fixed it). There are two tables, county_daily and delphi_cmu_county_daily. We were told to use delphi_cmu_county_daily, but its last_modified timestamp isn't updating. Workaround for now is perhaps to use the last_modified timestamp from county_daily but pull data from delphi_cmu_county_daily.
-  - [x] Nat to ask Sleepcycle folks, but format almost the same between the two tables so shouldn't be hard to switch over if needed
-  - [x] Resolution: we're now using `county_daily` for both timestamps and the data.
-
 ## TODO
 
 Dmitry's TODOs to track partial implementation.
 
 - [x] We need to add 7day smoothing signals as well. This is in addition to the
-  regular non-smoothed signals. There is an existing SQL template in
-  `calculate_moving_avg.sql`. We chose to to implement a separate `smooth_counts.sql`
-  because it
-- We need to get clear about thresholding vs censoring vs outlier management:
-  - We are no longer dealing with continuous, unbounded random variables, so we
-    no longer need to worry about outliers. Let's add a placeholder in case a
-    future use needs it.
-  - We definitely need to make sure the output, after noising, is non-negative.
-  - Percentage indicators need to be truncated to a range: [0, 100] or [0,1].
-    This needs to be done as a final step after geo-aggregation and 7-day
-    smoothing.
-  - We need to threshold on coarser geos once we've created them (and also
-    noised county values, of course).
-  - Censoring (NULL-ing out values where sample size is too small) is a separate
-    question. Let's not implement it yet, but it would be nice to leave a
-    placeholder where it can be added later.
-
-- [x] The BigQuery pull command should be updated to have a WHERE clause to a
-  timerange of data (last 6 months, provisionally), to reduce data volume. This
-  depends on our understanding of the revision patterns.
-  - Done. `pull_from_bigquery.sql` now filters `WHERE date >=
-    DATE_SUB(CURRENT_DATE(), INTERVAL {{ lookback_months }} MONTH)`, driven by
-    `CONST.BIGQUERY_LOOKBACK_MONTHS = 6` (param, not hard-coded). Source is
-    **partitioned on `date` (DAY)**, so this prunes partitions — 6 months ≈ 450k
-    of 3M rows (~85% cut).
-  - Still provisional: the right lookback depends on how far back revisions
-    reach. Open question flagged in constants.
-
-- [x] **Switch the active/DP measure from `avg_cough` to `pct_cough_2_plus`.**
-  - `ACTIVE_MEASURES` and `DP_NOISE_MEASURES` now use `pct_cough_2_plus`;
-    `avg_cough` is explicitly left out of DP (unbounded average, max ~338, 10.7k
-    nulls — its count back-out is a *sum*, sensitivity ≠ 1).
-  - **Units fix (correctness/privacy):** `pct_cough_2_plus` is stored as a
-    **[0,100] percentage** in source. `normalize` now scales it to [0,1] (`value
-    / 100`, driven by `CONST.PERCENTAGE_MEASURES`) *before* the DP step —
-    feeding a percentage straight in would make the backed-out count 100× too
-    large and under-noise the release by 100×.
-  - Correction to the note below: `pct_cough_2_plus` **does** exist in
-    `county_daily` (my first `get_table().schema` read missed it;
-    `INFORMATION_SCHEMA` confirms it). Both `county_daily` and the historical
-    `delphi_cmu_county_daily` carry it.
-  - Still open: `total_coughs` / `total_session_hours` are raw numerators in
-    source — could noise a real count directly for a cough-rate signal, but
-    that's a separate measure-design question (sensitivity = max coughs/person,
-    not 1).
+  regular non-smoothed signals. Smoothing uses the unified
+  `include/sql/common/smooth_long_table.sql` macro (long-shaped: one row per
+  time_value x partition_cols). It gap-fills to contiguous dates, bridges small
+  interior gaps via `min_required`, and truncates each series at the latest
+  fully-present 7-day window so the right edge doesn't churn as recent days
+  backfill. (Superseded the earlier bespoke `smooth_counts.sql`, which had a
+  dynamic right-boundary window that shifted version-to-version.)
 
 - [ ] Aggregation to levels other than state?
-
-- [x] Noise Performance: A sample data drop contains about 3 million data
-  points. TODO: measure how long this takes in the current implementations: pure
-  Python, vectorized Python, SQL. Choose whichever is readable + fast enough.
-  - Resolution: vectorized Python is already very fast, not a big concern.
-  - TODO: Switch to SQL, to make Astro workers do less work?
-
-- [ ] **Provision pgcrypto via a migration** before moving the DP step into SQL.
-  Add a migration file with `CREATE EXTENSION IF NOT EXISTS pgcrypto;` to
-  `include/sql/migrations/` (does not exist yet). The extension is a standard
-  Postgres contrib, present in the data-postgres image and supported on
-  RDS/Aurora (trusted since PG13, no parameter-group change / reboot — the same
-  `CREATE EXTENSION` runs from local Docker to RDS). How do we handle localdev
-  when it restarts?
 
 ## Notes
 
@@ -171,7 +68,7 @@ DP noise      PRF-keyed Laplace noise on the county numerator COUNTS
               (denominator passes through; see DIFFERENTIAL_PRIVACY.md)
 geomap        county -> state by SUMMING counts over the crosswalk
               (run_geomap rate_like=False -> map_count_like.sql)
-smooth        7-day windowed mean of the counts (smooth_counts.sql)
+smooth        7-day windowed mean of the counts (common/smooth_long_table.sql)
 post-process  clip(100 * numerator / denominator, 0, 100)
               (postprocess_to_percent.sql), emits raw + _7dav signals
 versioning    standard append-only versioning of the percent long table
@@ -203,16 +100,76 @@ modifying the shared `map_count_like.sql` / smoothing SQL; revisit if a measure
 ever needs a denominator a sibling doesn't share. Constants:
 `DENOMINATOR_MEASURE`, `MEASURE_DENOMINATORS` in `utils/constants.py`.
 
-> Privacy-unit vs smoothing window: `days_in_window` in `DP_NOISE_MEASURES` is the
-> **privacy unit** (person-day at 1), and is unrelated to the 7-day **smoothing**
-> window, which is post-processing and spends no budget. Don't conflate them.
+> Privacy-unit vs smoothing window: the DP unit is the **person-day** (count
+> sensitivity Δ=1), and is unrelated to the 7-day **smoothing** window, which is
+> post-processing and spends no budget. Don't conflate them.
+
+### Moving-average / smoothing SQL macros
+
+Three trailing-window macros live in `include/sql/common/`. They all compute the
+same idea — a trailing time-window aggregate per series over a date range — but
+differ in table shape, aggregate, and correctness. **`smooth_long_table.sql` is
+the intended standard going forward**; the other two predate it and are still
+wired into other pipelines.
+
+| macro | agg | table shape | gap-fill | right edge | used by |
+|---|---|---|---|---|---|
+| `smooth_long_table.sql` | AVG or SUM | **long**: `time_value` × `partition_cols`, one `value_col` | per-series date range, bounded by each series' own (min, max) real day | ends at the series' own last real day; `min_required` alone governs how much of the trailing window may be missing (no full-window cutoff) | sleepcycle |
+| `calculate_moving_avg.sql` | AVG | **wide**: single `signal_col` (+ `extra_partition_cols`) | `geo_value` × dates only | none | nrevss |
+| `calculate_parallel_seven_day_sum.sql` | SUM | **wide**: multiple `signal_cols` | `geo_value` × dates | none (first 6 days dropped on the *left*) | claims, nickel |
+
+**How they differ.** The wide macros carry each signal as its own column and
+identify a series by `geo_value` (plus, for `calculate_moving_avg`, optional
+`extra_partition_cols`). `smooth_long_table` carries signals as *rows* (a
+`measure`/signal value in the long table) and takes an arbitrary
+`partition_cols` list, so one call smooths every series regardless of how many
+signal/geo dimensions there are. It is also the only one that gap-fills per
+series (not globally) and bounds both edges to that series' own real data
+range, so a series that starts late or lags behind never gets padded with
+days it has no data for.
+
+**Known issues.**
+
+- `calculate_moving_avg.sql`:
+  1. **Won't render without `extra_partition_cols`** — the bare-column SELECT
+     line emits a stray `,` and Postgres rejects it. It only runs in the
+     partitioned mode.
+  2. **Broken gap-fill in that mode.** The scaffold cross-joins only `geo_value`
+     and the left join keys on `(geo_value, time_value)`, *not* the partition
+     cols. A fully-absent `(geo, date)` comes back with NULL partition cols and
+     orphans into a junk partition; multiple partition values at one
+     `(geo, date)` fan out. So recent gaps surface as NULL/garbage rather than
+     smoothed values.
+  3. No right-edge handling.
+- `calculate_parallel_seven_day_sum.sql`:
+  1. Series key is `geo_value` only — no room for an extra series dimension
+     (e.g. measure/pathogen) beyond the multiple value columns.
+  2. Special `min_allowed_week_size == 0` path back-fills NULL value columns
+     with 0 (a source-specific convention for "missing means true zero").
+  3. **Right-edge churn.** Correct gap-fill + `min_allowed_week_size` + no
+     truncation means recent partial windows are emitted and then *revised*
+     version-to-version as lagged days arrive (nothing upstream changed — only
+     the window filled in). This is the concrete example of the churn
+     `smooth_long_table`'s truncation is designed to prevent.
+- `smooth_long_table.sql`:
+  1. A series whose real range never reaches a full window (max_time -
+     min_time < window_days - 1) has no valid output day and is withheld
+     entirely.
+  2. The `min_allowed_week_size == 0` zero-fill convention is available via
+     `null_fill='zero'` (missing days count as 0 rather than being excluded);
+     wire it up when migrating claims/nickel.
+
+**Migration status.** nrevss, claims, and nickel still use the wide macros.
+The plan is to melt them to the long shape and move them onto
+`smooth_long_table.sql` in follow-ups; the wide macros can be retired once the
+last caller is gone.
 
 ### Differential Privacy
 
-See differential privacy design notes in [`DIFFERENTIAL_PRIVACY.md`](DIFFERENTIAL_PRIVACY.md). The
-current plan is to implement the DP step in SQL using Postgres pgcrypto's
-`gen_random_bytes` for noise generation, with a Python back-out implementation
-for testing and validation.
+See differential privacy design notes in [`DIFFERENTIAL_PRIVACY.md`](DIFFERENTIAL_PRIVACY.md).
+The DP step is implemented in Python (`dags/common/pipeline/utils/dp_noise.py`). A pgcrypto SQL twin
+(with bit-parity tests) was prototyped and removed; search the commit log for
+"sql twin" to recover it.
 
 ### Notebooks
 

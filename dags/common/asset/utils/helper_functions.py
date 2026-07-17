@@ -171,13 +171,14 @@ def check_if_github_updated(
 def get_socrata_content_hash(dataset_id: str) -> str:  # pragma: no cover
     """Download a Socrata dataset and return the MD5 of its gzip-compressed content.
 
-    Uses mtime=0 for deterministic gzip output, matching how load_from_socrata_to_s3 stores files.
+    Uses mtime=0 and an empty gzip filename for deterministic output, matching how
+    load_from_socrata_to_s3 stores files (see _deterministic_gzip_writer).
     """
     hook = SocrataHook()
     response = hook.get_data(dataset_id)
     md5 = hashlib.md5()
     with tempfile.NamedTemporaryFile(delete=True) as tmp:
-        with gzip.GzipFile(filename=f"{dataset_id}.csv", fileobj=tmp, mode="wb", mtime=0) as gzfile:
+        with gzip.GzipFile(filename="", fileobj=tmp, mode="wb", mtime=0) as gzfile:
             for chunk in response.iter_content(chunk_size=1024 * 1024):
                 gzfile.write(chunk)
         tmp.seek(0)
@@ -298,12 +299,17 @@ def apply_backfill_order_flags(
     context: dict,
     source_key: str | None = None,
     date_key: str | None = None,
+    finalize_indices: bool = True,
 ) -> None:
     """Set position-dependent control flags for a backfill asset sequence.
 
     Per source group (or globally if source_key is None):
-    - Sets build_metadata_tables=True and finalize_versioning_with_indices=True on the
-      last entry (False for all others).
+    - Sets build_metadata_tables=True on the last entry (False for all others).
+    - Sets finalize_versioning_with_indices=True on the last entry (False for all
+      others), unless finalize_indices is False, in which case it's False on every
+      entry. Set finalize_indices=False when running a backfill in multiple parts,
+      so indices aren't rebuilt after every part; pass True on the final part to
+      rebuild them once, or rebuild manually afterward.
     - Sets time_window_days per entry: -1 for the first entry of each calendar
       month when monthly_snapshots=True (or always -1 for the group's first entry),
       otherwise the time_window_days DAG param value. Requires date_key to be set.
@@ -313,6 +319,9 @@ def apply_backfill_order_flags(
         context: Airflow task context.
         source_key: Dict key to group entries by sub-source (e.g. "source" for
             claims, "metadata" for NWSS). None treats all entries as one group.
+        finalize_indices: Whether the last entry of each group should rebuild
+            PK/FK/indexes. Set False when this run is one part of a larger,
+            segmented backfill.
     """
     if not result:
         return
@@ -334,7 +343,7 @@ def apply_backfill_order_flags(
         if date_key is not None:
             _apply_time_window(group, date_key, context)
         group[-1]["build_metadata_tables"] = True
-        group[-1]["finalize_versioning_with_indices"] = True
+        group[-1]["finalize_versioning_with_indices"] = finalize_indices
 
 
 def ensure_dag_params(metadata: dict, dag_params, context) -> dict:

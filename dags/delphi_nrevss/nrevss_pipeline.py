@@ -133,6 +133,7 @@ def nrevss():
         )
         join_results = run_sql.override(task_id="join_results")(
             f"""
+                drop table if exists {CONST.PIPELINE_ID}.{config["processed_table_name"]};
                 create table {CONST.PIPELINE_ID}.{config["processed_table_name"]} as
                 select source.*, _3wma.{smoothed_col} from {CONST.PIPELINE_ID}.{config["norm_table_name"]} source
                 left join {CONST.PIPELINE_ID}.{config["wma_table_name"]} _3wma
