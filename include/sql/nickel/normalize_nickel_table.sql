@@ -7,8 +7,18 @@ SELECT * FROM {{ params.source }}.{{ params.from_table_name }}
 -- TODO test code
 WHERE reference_date > '2025-10-01'::DATE;
 
--- 1. Zero-pad the zip codes. When zip comes from the `patient` table, they have been censored to only have the first 3 digits. Otherwise, zips seem to be formatted correctly.
-UPDATE {{ params.source }}.{{ params.to_table_name }} SET zip = RPAD(zip, 5, '0');
+-- 1. Zero-pad the zip codes. When zip comes from the `patient` table, they have been
+-- censored to only have the first 3 digits -- right-pad those to a representative
+-- ZIP3-area code. Separately, a genuine 5-digit zip starting with '0' (New England,
+-- mid-Atlantic, PR/VI) loses that leading zero upstream, where it round-trips through
+-- an int64 parquet column -- those land here as a 4-character string and need
+-- left-padding to restore the true zip. Length alone distinguishes the two cases:
+-- patient-table censoring only ever produces 3 characters, never 4.
+UPDATE {{ params.source }}.{{ params.to_table_name }}
+SET zip = CASE
+    WHEN LENGTH(zip) = 4 THEN LPAD(zip, 5, '0')
+    ELSE RPAD(zip, 5, '0')
+END;
 
 -- 2. Rename the columns to the names in the signals_map (names we're already
 --    committed to using downstream).
