@@ -13,7 +13,7 @@
 -- l1_calibration is the mean absolute deviation of empirical coverage from
 -- the nominal quantile level.
 INSERT INTO {schema}.{score_table}
-    (target, origin_date, target_end_date, horizon, geo_type, geo_value, wis, ae_median, l1_calibration)
+    (target, origin_date, target_end_date, horizon, geo_type, geo_value, wis, ae_median, l1_calibration, log_wis)
 WITH quantiles AS (
     SELECT origin_date,
            target_end_date,
@@ -38,7 +38,11 @@ SELECT qq.target,
                     ELSE (1 - qq.quantile_level) * (qq.value - tt.true_value)
                END) AS wis,
        MAX(ABS(tt.true_value - qq.value)) FILTER (WHERE qq.quantile_level = 0.5) AS ae_median,
-       AVG(ABS(qq.quantile_level - CASE WHEN tt.true_value <= qq.value THEN 1.0 ELSE 0.0 END)) AS l1_calibration
+       AVG(ABS(qq.quantile_level - CASE WHEN tt.true_value <= qq.value THEN 1.0 ELSE 0.0 END)) AS l1_calibration,
+       AVG(2 * CASE WHEN ln(tt.true_value + 1) >= ln(qq.value + 1)
+                    THEN qq.quantile_level * (ln(tt.true_value + 1) - ln(qq.value + 1))
+                    ELSE (1 - qq.quantile_level) * (ln(qq.value + 1) - ln(tt.true_value + 1))
+               END) AS log_wis
 FROM quantiles qq
 JOIN {truth_table} tt
   ON tt.target         = qq.target
@@ -50,5 +54,6 @@ ON CONFLICT (target, origin_date, target_end_date, geo_type, geo_value)
 DO UPDATE SET wis            = EXCLUDED.wis,
               ae_median      = EXCLUDED.ae_median,
               l1_calibration = EXCLUDED.l1_calibration,
+              log_wis        = EXCLUDED.log_wis,
               horizon        = EXCLUDED.horizon,
               scored_at      = now();

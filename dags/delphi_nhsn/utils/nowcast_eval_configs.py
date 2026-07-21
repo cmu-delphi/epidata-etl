@@ -31,62 +31,6 @@ EVAL_CONFIGS = [
             "lp_solver": "glpk",
         },
     },
-    # halve the ref_lag
-    {
-        **_BASE,
-        "params": {
-            "temporal_resol": "weekly",
-            "ref_lag": 91,
-            "training_days": 189,
-            "lambda": 0.1,
-            "lag_pad": 0,
-            "smoothed_target": True,
-            "gamma": 0.1,
-            "lp_solver": "glpk",
-        },
-    },
-    # 1/3 the ref_lag
-    {
-        **_BASE,
-        "params": {
-            "temporal_resol": "weekly",
-            "ref_lag": 63,
-            "training_days": 189,
-            "lambda": 0.1,
-            "lag_pad": 0,
-            "smoothed_target": True,
-            "gamma": 0.1,
-            "lp_solver": "glpk",
-        },
-    },
-    # increase lambda
-    {
-        **_BASE,
-        "params": {
-            "temporal_resol": "weekly",
-            "ref_lag": 63,
-            "training_days": 189,
-            "lambda": 0.5,
-            "lag_pad": 0,
-            "smoothed_target": True,
-            "gamma": 0.1,
-            "lp_solver": "glpk",
-        },
-    },
-    # frankly shockingly small ref_lag
-    {
-        **_BASE,
-        "params": {
-            "temporal_resol": "weekly",
-            "ref_lag": 28,
-            "training_days": 189,
-            "lambda": 0.1,
-            "lag_pad": 0,
-            "smoothed_target": True,
-            "gamma": 0.1,
-            "lp_solver": "glpk",
-        },
-    },
     # daily
     {
         **_BASE,
@@ -132,3 +76,119 @@ EVAL_CONFIGS = [
         },
     },
 ]
+# EVAL_CONFIGS = [
+#     # --- Weekly candidates ---------------------------------------------------
+#     {
+#         **_BASE,
+#         "params": {
+#             "temporal_resol": "weekly",
+#             "ref_lag": 182,
+#             "training_days": 189,
+#             "lambda": 0.1,
+#             "lag_pad": 0,
+#             "smoothed_target": True,
+#             "gamma": 0.1,
+#             "lp_solver": "glpk",
+#         },
+#     },
+#     # halve the ref_lag
+#     {
+#         **_BASE,
+#         "params": {
+#             "temporal_resol": "weekly",
+#             "ref_lag": 91,
+#             "training_days": 189,
+#             "lambda": 0.1,
+#             "lag_pad": 0,
+#             "smoothed_target": True,
+#             "gamma": 0.1,
+#             "lp_solver": "glpk",
+#         },
+#     },
+#     # 1/3 the ref_lag
+#     {
+#         **_BASE,
+#         "params": {
+#             "temporal_resol": "weekly",
+#             "ref_lag": 63,
+#             "training_days": 189,
+#             "lambda": 0.1,
+#             "lag_pad": 0,
+#             "smoothed_target": True,
+#             "gamma": 0.1,
+#             "lp_solver": "glpk",
+#         },
+#     },
+#     # increase lambda
+#     {
+#         **_BASE,
+#         "params": {
+#             "temporal_resol": "weekly",
+#             "ref_lag": 63,
+#             "training_days": 189,
+#             "lambda": 0.5,
+#             "lag_pad": 0,
+#             "smoothed_target": True,
+#             "gamma": 0.1,
+#             "lp_solver": "glpk",
+#         },
+#     },
+#     # frankly shockingly small ref_lag
+#     {
+#         **_BASE,
+#         "params": {
+#             "temporal_resol": "weekly",
+#             "ref_lag": 28,
+#             "training_days": 189,
+#             "lambda": 0.1,
+#             "lag_pad": 0,
+#             "smoothed_target": True,
+#             "gamma": 0.1,
+#             "lp_solver": "glpk",
+#         },
+#     },
+#     # daily
+#     {
+#         **_BASE,
+#         "params": {
+#             "temporal_resol": "daily",
+#             "ref_lag": 182,
+#             "training_days": 189,
+#             "smoothed": True,
+#             "lambda": 0.1,
+#             "lag_pad": 0,
+#             "smoothed_target": True,
+#             "gamma": 0.1,
+#             "lp_solver": "glpk",
+#         },
+#     },
+#     {
+#         **_BASE,
+#         "params": {
+#             "temporal_resol": "daily",
+#             "ref_lag": 60,
+#             "training_days": 189,
+#             "smoothed": True,
+#             "lambda": 0.1,
+#             "lag_pad": 0,
+#             "smoothed_target": True,
+#             "gamma": 0.1,
+#             "lp_solver": "glpk",
+#         },
+#     },
+#     # daily, super short ref_lag
+#     {
+#         **_BASE,
+#         "params": {
+#             "temporal_resol": "daily",
+#             "ref_lag": 28,
+#             "training_days": 189,
+#             "smoothed": True,
+#             "lambda": 0.1,
+#             "lag_pad": 0,
+#             "smoothed_target": True,
+#             "gamma": 0.1,
+#             "lp_solver": "glpk",
+#         },
+#     },
+# ]

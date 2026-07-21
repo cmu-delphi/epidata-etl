@@ -41,3 +41,14 @@ nhsn_nowcast_evaluation = make_nowcast_evaluation_dag(
     preferred_dow="Wed",
     extra_tags=[GLOBAL_CONST.TAG_NOWCAST],
 )
+
+nhsn_nowcast_evaluation = make_nowcast_evaluation_dag(
+    CONST.PIPELINE_ID,
+    EVAL_CONFIGS,
+    _DATE_QUERY,
+    notebook_path="include/nowcasting/evaluation_notebook.md",
+    versioned_table="main",
+    preferred_dow="Sat",
+    extra_tags=[GLOBAL_CONST.TAG_NOWCAST],
+    eval_dag_name="nhsn_nowcast_evaluation_sat",
+)

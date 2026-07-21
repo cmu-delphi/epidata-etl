@@ -9,6 +9,11 @@ CREATE TABLE IF NOT EXISTS {schema}.{score_table} (
     ae_median       DOUBLE PRECISION,
     l1_calibration  DOUBLE PRECISION,
     rel_wis         DOUBLE PRECISION,
+    log_wis         DOUBLE PRECISION,
+    rel_log_wis     DOUBLE PRECISION,
     scored_at       TIMESTAMPTZ      NOT NULL DEFAULT now(),
     PRIMARY KEY (target, origin_date, target_end_date, geo_type, geo_value)
 );
+ALTER TABLE IF EXISTS {schema}.{score_table}
+    ADD COLUMN IF NOT EXISTS log_wis     DOUBLE PRECISION,
+    ADD COLUMN IF NOT EXISTS rel_log_wis DOUBLE PRECISION;

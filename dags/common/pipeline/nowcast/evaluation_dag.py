@@ -9,6 +9,7 @@ from airflow.sdk import DAG, Param, task
 import dags.common.core.constants as GLOBAL_CONST
 from dags.common.pipeline.utils.nowcast_container import DOW_TO_INT
 
+
 # Mirrors the --probs default in nowcast/run_nowcast.R, which merges them into
 # the params that determine an artifact ID; needed to match registry rows.
 DEFAULT_PROBS = [0.05, 0.10, 0.20, 0.50, 0.80, 0.90, 0.95]
@@ -53,6 +54,7 @@ def make_nowcast_evaluation_dag(
     versioning_notes: str | None = None,
     cross_model_notes: str | None = None,
     per_model_notes: str | None = None,
+    eval_dag_name: str | None = None,
 ) -> DAG:
     """Return a ``{pipeline_id}_nowcast_evaluation`` DAG object.
 
@@ -96,8 +98,11 @@ def make_nowcast_evaluation_dag(
         .format(versioned_schema=versioned_schema, versioned_table=versioned_table, dow=dow_int)
     )
 
+    if eval_dag_name is None:
+        eval_dag_name = f"{pipeline_id}_nowcast_evaluation"
+
     with DAG(
-        dag_id=f"{pipeline_id}_nowcast_evaluation",
+        dag_id=eval_dag_name,
         schedule=None,
         start_date=datetime(2020, 2, 1),
         catchup=False,
@@ -111,8 +116,6 @@ def make_nowcast_evaluation_dag(
 
         @task
         def get_report_dates(**context) -> list[str]:
-            from datetime import date as _date
-
             from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 
             hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
@@ -120,7 +123,7 @@ def make_nowcast_evaluation_dag(
                 date_query,
                 parameters=(context["params"]["start_date"], context["params"]["end_date"]),
             )
-            return [str(row[0]) for row in rows if int(_date.fromisoformat(str(row[0])[:10]).strftime("%w")) == dow_int]
+            return [str(row[0]) for row in rows]
 
         @task
         def build_run_grid(report_dates: list[str]) -> list[dict]:
@@ -207,13 +210,7 @@ def make_nowcast_evaluation_dag(
 
         @task(trigger_rule="none_failed_min_one_success")
         def score(**context):
-            """Score model predictions and the null nowcast, then compute rel_wis.
-
-            All three run in one transaction sharing a single ``truth_tmp``: model
-            WIS/AE into each ``<artifact>_scores`` table, the null (as-of snapshot)
-            WIS into ``null_scores``, then ``rel_wis = model_wis / null_wis`` back
-            into the score tables just written.
-            """
+            """Score model predictions and the null nowcast, then compute rel_wis."""
             from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 
             hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
@@ -233,81 +230,87 @@ def make_nowcast_evaluation_dag(
                 if cfg["artifact_id"]
             ]
 
-            conn = hook.get_conn()
-            try:
-                with conn.cursor() as cur:
-                    cur.execute(f"CREATE TEMP TABLE truth_tmp AS {_truth_query}")
+            truth_tmp = f"{nowcasts_schema}.truth_tmp"
+            hook.run([f"DROP TABLE IF EXISTS {truth_tmp}", f"CREATE TABLE {truth_tmp} AS {_truth_query}"])
 
-                    # Model scores, collecting the tables we write for the rel_wis pass.
-                    scored_tables = []
-                    for nowcaster, artifact_id in artifacts:
-                        table = f"{nowcaster}_{artifact_id}"
-                        cur.execute("SELECT to_regclass(%s)", (f"{nowcasts_schema}.{table}",))
-                        if cur.fetchone()[0] is None:
-                            continue
-                        score_table = f"{table}_scores"
-                        print(f"Scoring {nowcasts_schema}.{table} into {score_table}")
-                        cur.execute(score_table_ddl.format(schema=nowcasts_schema, score_table=score_table))
-                        cur.execute(
-                            compute_scores.format(
-                                schema=nowcasts_schema,
-                                table=table,
-                                score_table=score_table,
-                                truth_table="truth_tmp",
-                            ),
-                            date_params,
-                        )
-                        scored_tables.append(score_table)
+            # Model scores, collecting the tables we write for the rel_wis pass.
+            scored_tables = []
+            for nowcaster, artifact_id in artifacts:
+                table = f"{nowcaster}_{artifact_id}"
+                if hook.get_first("SELECT to_regclass(%s)", parameters=(f"{nowcasts_schema}.{table}",))[0] is None:
+                    continue
+                score_table = f"{table}_scores"
+                hook.logger.info("Scoring table", source=f"{nowcasts_schema}.{table}", dest=score_table)
+                sql = score_table_ddl.format(schema=nowcasts_schema, score_table=score_table)
+                hook.logger.info("Rendered SQL", sql=sql)
+                hook.run(sql)
+                sql = compute_scores.format(
+                    schema=nowcasts_schema,
+                    table=table,
+                    score_table=score_table,
+                    truth_table=truth_tmp,
+                )
+                hook.logger.info("Rendered SQL", sql=sql)
+                hook.run(sql, parameters=date_params)
+                scored_tables.append(score_table)
 
-                    # Null nowcast scores.
-                    cur.execute("SELECT to_regclass(%s)", (f"{nowcasts_schema}.null_scores",))
-                    already_scored_filter = (
-                        f" AND report_ts_nominal_start NOT IN ("
-                        f"SELECT DISTINCT origin_date FROM {nowcasts_schema}.null_scores"
-                        f" WHERE origin_date BETWEEN %(start_date)s AND %(end_date)s)"
-                        if cur.fetchone()[0] is not None
-                        else ""
-                    )
-                    date_source = (
-                        f"SELECT DISTINCT report_ts_nominal_start"
-                        f" FROM {versioned_schema}.metadata_{versioned_table}_all_versions"
-                        f" WHERE report_ts_nominal_start BETWEEN %(start_date)s AND %(end_date)s"
-                        f"{already_scored_filter}"
-                    )
-                    cur.execute(null_score_ddl.format(schema=nowcasts_schema))
-                    cur.execute(
-                        score_null_template.format(
-                            schema=nowcasts_schema,
-                            truth_table="truth_tmp",
-                            null_nowcast_query=null_nowcast_query.format(
-                                versioned_schema=versioned_schema,
-                                versioned_table=versioned_table,
-                                dow=dow_int,
-                                date_source=date_source,
-                            ),
-                        ),
-                        date_params,
-                    )
+            # Null nowcast scores.
+            date_source = (
+                f"SELECT DISTINCT report_ts_nominal_start"
+                f" FROM {versioned_schema}.metadata_{versioned_table}_all_versions"
+                f" WHERE report_ts_nominal_start BETWEEN %(start_date)s AND %(end_date)s"
+            )
+            sql = null_score_ddl.format(schema=nowcasts_schema)
+            hook.logger.info("Rendered SQL", sql=sql)
+            hook.run(sql)
+            horizon_bounds = []
+            for nowcaster, artifact_id in artifacts:
+                table = f"{nowcaster}_{artifact_id}"
+                if hook.get_first("SELECT to_regclass(%s)", parameters=(f"{nowcasts_schema}.{table}",))[0] is None:
+                    continue
+                row = hook.get_first(
+                    f"SELECT MIN(horizon), MAX(horizon) FROM {nowcasts_schema}.{table}"
+                    f" WHERE origin_date BETWEEN %(start_date)s AND %(end_date)s",
+                    parameters=date_params,
+                )
+                if row and row[0] is not None:
+                    horizon_bounds.extend([row[0], row[1]])
+            min_horizon = min(horizon_bounds) if horizon_bounds else -12
+            max_horizon = max(max(horizon_bounds), 0) if horizon_bounds else 0
 
-                    # rel_wis = model WIS / null WIS, into the score tables just written.
-                    for score_table in scored_tables:
-                        cur.execute(
-                            f"""
-                            UPDATE {nowcasts_schema}.{score_table} ss
-                            SET rel_wis   = ss.wis / ns.null_wis,
-                                scored_at = now()
-                            FROM {nowcasts_schema}.null_scores ns
-                            WHERE ss.target          = ns.target
-                              AND ss.origin_date     = ns.origin_date
-                              AND ss.target_end_date = ns.target_end_date
-                              AND ss.geo_type        = ns.geo_type
-                              AND ss.geo_value       = ns.geo_value
-                              AND ns.null_wis > 0
-                            """
-                        )
-                conn.commit()
-            finally:
-                conn.close()
+            sql = score_null_template.format(
+                schema=nowcasts_schema,
+                truth_table=truth_tmp,
+                null_nowcast_query=null_nowcast_query.format(
+                    versioned_schema=versioned_schema,
+                    versioned_table=versioned_table,
+                    dow=dow_int,
+                    date_source=date_source,
+                    min_horizon=min_horizon,
+                    max_horizon=max_horizon,
+                ),
+            )
+            hook.logger.info("Rendered SQL", sql=sql)
+            hook.run(sql, parameters=date_params)
+
+            # rel_wis / rel_log_wis = model WIS / null WIS, into the score tables just written.
+            for score_table in scored_tables:
+                sql = f"""
+                    UPDATE {nowcasts_schema}.{score_table} ss
+                    SET rel_wis     = ss.wis / ns.null_wis,
+                        rel_log_wis = ss.log_wis / ns.null_log_wis,
+                        scored_at   = now()
+                    FROM {nowcasts_schema}.null_scores ns
+                    WHERE ss.target          = ns.target
+                      AND ss.origin_date     = ns.origin_date
+                      AND ss.target_end_date = ns.target_end_date
+                      AND ss.geo_type        = ns.geo_type
+                      AND ss.geo_value       = ns.geo_value
+                      AND ns.null_wis > 0
+                      AND ns.null_log_wis > 0
+                    """
+                hook.logger.info("Rendered SQL", sql=sql)
+                hook.run(sql)
 
         @task
         def render_evaluation_notebook(**context):
@@ -334,6 +337,8 @@ def make_nowcast_evaluation_dag(
                 "ae_median": pl.Float64,
                 "l1_calibration": pl.Float64,
                 "rel_wis": pl.Float64,
+                "log_wis": pl.Float64,
+                "rel_log_wis": pl.Float64,
             }
             versioning_schema = {
                 "geo_type": pl.String,
@@ -361,7 +366,8 @@ def make_nowcast_evaluation_dag(
                 rows = hook.get_records(
                     f"""
                     SELECT target, origin_date, target_end_date, horizon,
-                           geo_type, geo_value, wis, ae_median, l1_calibration, rel_wis
+                           geo_type, geo_value, wis, ae_median, l1_calibration, rel_wis,
+                           log_wis, rel_log_wis
                     FROM {nowcasts_schema}.{score_table}
                     WHERE origin_date BETWEEN %s AND %s
                     """,
@@ -379,58 +385,79 @@ def make_nowcast_evaluation_dag(
             )
 
             if hook.get_first("SELECT to_regclass(%s)", parameters=(f"{nowcasts_schema}.null_scores",))[0] is not None:
+                null_horizon_bounds = (
+                    hook.get_first(
+                        "SELECT MIN(lo), MAX(hi) FROM ("
+                        + " UNION ALL ".join(
+                            f"SELECT MIN(horizon) AS lo, MAX(horizon) AS hi"
+                            f" FROM {nowcasts_schema}.{nowcaster}_{artifact_id}_scores"
+                            f" WHERE origin_date BETWEEN %s AND %s"
+                            for nowcaster, artifact_id in artifacts
+                        )
+                        + ") _bounds",
+                        parameters=[val for _ in artifacts for val in (start_date, end_date)],
+                    )
+                    if artifacts
+                    else (None, None)
+                )
+                null_horizon_min = (
+                    null_horizon_bounds[0] if null_horizon_bounds and null_horizon_bounds[0] is not None else -12
+                )
+                null_horizon_max = (
+                    max(null_horizon_bounds[1], 0) if null_horizon_bounds and null_horizon_bounds[1] is not None else 0
+                )
                 null_rows = hook.get_records(
                     f"""
-                    SELECT target, origin_date, target_end_date, geo_type, geo_value, null_wis
+                    SELECT target, origin_date, target_end_date,
+                           COALESCE(horizon, (target_end_date - origin_date) / 7) AS horizon,
+                           geo_type, geo_value, null_wis, null_log_wis
                     FROM {nowcasts_schema}.null_scores
                     WHERE origin_date BETWEEN %s AND %s
                       AND target = ANY(%s)
+                      AND COALESCE(horizon, (target_end_date - origin_date) / 7) BETWEEN %s AND %s
                     """,
-                    parameters=(start_date, end_date, eval_signals),
+                    parameters=(start_date, end_date, eval_signals, null_horizon_min, null_horizon_max),
                 )
                 null_schema = {
                     "target": pl.String,
                     "origin_date": pl.Date,
                     "target_end_date": pl.Date,
+                    "horizon": pl.Int32,
                     "geo_type": pl.String,
                     "geo_value": pl.String,
                     "null_wis": pl.Float64,
+                    "null_log_wis": pl.Float64,
                 }
                 null_df = (
                     pl.DataFrame(null_rows, schema=null_schema, orient="row")
                     .with_columns(
                         nowcaster=pl.lit("null"),
                         artifact_id=pl.lit("null"),
-                        horizon=pl.lit(None, dtype=pl.Int32),
                         wis=pl.col("null_wis"),
                         ae_median=pl.col("null_wis"),
                         l1_calibration=pl.lit(None, dtype=pl.Float64),
                         rel_wis=pl.lit(1.0),
+                        log_wis=pl.col("null_log_wis"),
+                        rel_log_wis=pl.lit(1.0),
                     )
-                    .drop("null_wis")
+                    .drop("null_wis", "null_log_wis")
                     .select(scores.columns)
                 )
                 scores = pl.concat([scores, null_df])
 
-            versioning_rows = hook.get_records(
-                f"""
-                SELECT
-                    geo_type,
-                    geo_value,
-                    time_value::date AS reference_date,
-                    COUNT(DISTINCT report_ts_nominal_start) AS n_revisions,
-                    CASE WHEN MAX(value) > 0
-                         THEN (MAX(value) - MIN(value)) / MAX(value)
-                         ELSE 0.0 END AS rel_spread,
-                    (MAX(report_ts_nominal_start)::date - time_value::date) / 7 AS weeks_to_final
-                FROM {versioned_schema}.{versioned_table}
-                WHERE is_deleted = FALSE
-                  AND signal = ANY(%(signals)s)
-                  AND time_value BETWEEN %(start_date)s AND %(end_date)s
-                GROUP BY geo_type, geo_value, time_value::date
-                """,
-                parameters={"start_date": start_date, "end_date": end_date, "signals": eval_signals},
+            versioning_sql = PostgresHookDelphi.render_sql(
+                Path("include/sql/nowcasting/versioning_summary.sql"),
+                {
+                    "versioned_schema": versioned_schema,
+                    "versioned_table": versioned_table,
+                    "signals": eval_signals,
+                    "start_date": start_date,
+                    "end_date": end_date,
+                },
+                context,
             )
+            hook.logger.info("Rendered SQL", sql=versioning_sql)
+            versioning_rows = hook.get_records(versioning_sql)
             versioning = pl.DataFrame(versioning_rows, schema=versioning_schema, orient="row")
 
             pred_row_schema = {
@@ -446,102 +473,101 @@ def make_nowcast_evaluation_dag(
                 "as_of_value": pl.Float64,
                 "rel_wis": pl.Float64,
             }
-            pred_frames = []
-            pred_conn = hook.get_conn()
-            try:
-                with pred_conn.cursor() as cur:
-                    cur.execute(f"CREATE TEMP TABLE truth_fc AS {_truth_query}")
-                    cur.execute(
-                        "CREATE TEMP TABLE fan_pairs_tmp"
-                        " (nowcaster TEXT, artifact_id TEXT, origin_date DATE, geo_value TEXT)"
+            truth_fc = f"{nowcasts_schema}.truth_fc"
+            fan_pairs_tmp = f"{nowcasts_schema}.fan_pairs_tmp"
+            hook.run(
+                [
+                    f"DROP TABLE IF EXISTS {truth_fc}",
+                    f"CREATE TABLE {truth_fc} AS {_truth_query}",
+                    f"DROP TABLE IF EXISTS {fan_pairs_tmp}",
+                    f"CREATE TABLE {fan_pairs_tmp} (nowcaster TEXT, artifact_id TEXT, origin_date DATE, geo_value TEXT)",
+                ]
+            )
+
+            for nowcaster, artifact_id in artifacts:
+                score_table = f"{nowcaster}_{artifact_id}_scores"
+                if (
+                    hook.get_first("SELECT to_regclass(%s)", parameters=(f"{nowcasts_schema}.{score_table}",))[0]
+                    is None
+                ):
+                    continue
+                sql = f"""
+                    INSERT INTO {fan_pairs_tmp}
+                    WITH ranked AS (
+                        SELECT origin_date, geo_value,
+                               ROW_NUMBER() OVER (ORDER BY AVG(rel_wis) ASC)  AS rn_best,
+                               ROW_NUMBER() OVER (ORDER BY AVG(rel_wis) DESC) AS rn_worst
+                        FROM {nowcasts_schema}.{score_table}
+                        WHERE origin_date BETWEEN %s AND %s
+                          AND rel_wis IS NOT NULL
+                          AND wis > 0
+                        GROUP BY origin_date, geo_value
                     )
-                    for nowcaster, artifact_id in artifacts:
-                        score_table = f"{nowcaster}_{artifact_id}_scores"
-                        cur.execute("SELECT to_regclass(%s)", (f"{nowcasts_schema}.{score_table}",))
-                        if cur.fetchone()[0] is None:
-                            continue
-                        cur.execute(
-                            f"""
-                            INSERT INTO fan_pairs_tmp
-                            WITH ranked AS (
-                                SELECT origin_date, geo_value,
-                                       ROW_NUMBER() OVER (ORDER BY AVG(rel_wis) ASC)  AS rn_best,
-                                       ROW_NUMBER() OVER (ORDER BY AVG(rel_wis) DESC) AS rn_worst
-                                FROM {nowcasts_schema}.{score_table}
-                                WHERE origin_date BETWEEN %s AND %s
-                                  AND rel_wis IS NOT NULL
-                                  AND wis > 0
-                                GROUP BY origin_date, geo_value
-                            )
-                            SELECT %s, %s, origin_date, geo_value
-                            FROM ranked
-                            WHERE rn_best <= 5 OR rn_worst <= 5
-                            """,
-                            (start_date, end_date, nowcaster, artifact_id),
+                    SELECT %s, %s, origin_date, geo_value
+                    FROM ranked
+                    WHERE rn_best <= 5 OR rn_worst <= 5
+                    """
+                hook.logger.info("Rendered SQL", sql=sql)
+                hook.run(sql, parameters=(start_date, end_date, nowcaster, artifact_id))
+
+            pred_frames = []
+            for nowcaster, artifact_id in artifacts:
+                pred_table = f"{nowcaster}_{artifact_id}"
+                score_table = f"{nowcaster}_{artifact_id}_scores"
+                if hook.get_first("SELECT to_regclass(%s)", parameters=(f"{nowcasts_schema}.{pred_table}",))[0] is None:
+                    continue
+                sql = f"""
+                    SELECT p.target, p.origin_date, p.target_end_date, p.horizon,
+                           p.geo_type, p.geo_value,
+                           p.output_type_id::double precision AS quantile_level,
+                           p.value,
+                           t.true_value,
+                           aov.as_of_value,
+                           s.rel_wis
+                    FROM {nowcasts_schema}.{pred_table} p
+                    JOIN {fan_pairs_tmp} fp
+                        ON fp.nowcaster    = %s
+                        AND fp.artifact_id = %s
+                        AND fp.origin_date = p.origin_date
+                        AND fp.geo_value   = p.geo_value
+                    LEFT JOIN {truth_fc} t
+                        ON t.target           = p.target
+                        AND t.target_end_date = p.target_end_date
+                        AND t.geo_type        = p.geo_type
+                        AND t.geo_value       = p.geo_value
+                    LEFT JOIN LATERAL (
+                        SELECT MAX(v.value) AS as_of_value
+                        FROM {versioned_schema}.{versioned_table} v
+                        WHERE v.signal     = p.target
+                          AND (v.time_value::date
+                               - mod(EXTRACT(DOW FROM v.time_value::date)::int - {dow_int} + 7, 7)
+                              ) = p.target_end_date
+                          AND v.geo_type   = p.geo_type
+                          AND v.geo_value  = p.geo_value
+                          AND v.is_deleted = FALSE
+                          AND v.report_ts_nominal_start <= p.origin_date
+                          AND (v.report_ts_nominal_end IS NULL
+                               OR v.report_ts_nominal_end > p.origin_date)
+                    ) aov ON TRUE
+                    LEFT JOIN {nowcasts_schema}.{score_table} s
+                        ON s.target           = p.target
+                        AND s.origin_date     = p.origin_date
+                        AND s.target_end_date = p.target_end_date
+                        AND s.geo_type        = p.geo_type
+                        AND s.geo_value       = p.geo_value
+                    WHERE p.output_type = 'quantile'
+                      AND p.origin_date BETWEEN %s AND %s
+                    """
+                hook.logger.info("Rendered SQL", sql=sql)
+                rows = hook.get_records(sql, parameters=(nowcaster, artifact_id, start_date, end_date))
+                if rows:
+                    pred_frames.append(
+                        pl.DataFrame(rows, schema=pred_row_schema, orient="row").with_columns(
+                            nowcaster=pl.lit(nowcaster),
+                            artifact_id=pl.lit(artifact_id),
+                            model=pl.lit(f"{nowcaster}/{artifact_id[:8]}"),
                         )
-                    for nowcaster, artifact_id in artifacts:
-                        pred_table = f"{nowcaster}_{artifact_id}"
-                        score_table = f"{nowcaster}_{artifact_id}_scores"
-                        cur.execute("SELECT to_regclass(%s)", (f"{nowcasts_schema}.{pred_table}",))
-                        if cur.fetchone()[0] is None:
-                            continue
-                        cur.execute(
-                            f"""
-                            SELECT p.target, p.origin_date, p.target_end_date, p.horizon,
-                                   p.geo_type, p.geo_value,
-                                   p.output_type_id::double precision AS quantile_level,
-                                   p.value,
-                                   t.true_value,
-                                   aov.as_of_value,
-                                   s.rel_wis
-                            FROM {nowcasts_schema}.{pred_table} p
-                            JOIN fan_pairs_tmp fp
-                                ON fp.nowcaster    = %s
-                                AND fp.artifact_id = %s
-                                AND fp.origin_date = p.origin_date
-                                AND fp.geo_value   = p.geo_value
-                            LEFT JOIN truth_fc t
-                                ON t.target           = p.target
-                                AND t.target_end_date = p.target_end_date
-                                AND t.geo_type        = p.geo_type
-                                AND t.geo_value       = p.geo_value
-                            LEFT JOIN LATERAL (
-                                SELECT MAX(v.value) AS as_of_value
-                                FROM {versioned_schema}.{versioned_table} v
-                                WHERE v.signal     = p.target
-                                  AND (v.time_value::date
-                                       - mod(EXTRACT(DOW FROM v.time_value::date)::int - {dow_int} + 7, 7)
-                                      ) = p.target_end_date
-                                  AND v.geo_type   = p.geo_type
-                                  AND v.geo_value  = p.geo_value
-                                  AND v.is_deleted = FALSE
-                                  AND v.report_ts_nominal_start <= p.origin_date
-                                  AND (v.report_ts_nominal_end IS NULL
-                                       OR v.report_ts_nominal_end > p.origin_date)
-                            ) aov ON TRUE
-                            LEFT JOIN {nowcasts_schema}.{score_table} s
-                                ON s.target           = p.target
-                                AND s.origin_date     = p.origin_date
-                                AND s.target_end_date = p.target_end_date
-                                AND s.geo_type        = p.geo_type
-                                AND s.geo_value       = p.geo_value
-                            WHERE p.output_type = 'quantile'
-                              AND p.origin_date BETWEEN %s AND %s
-                            """,
-                            (nowcaster, artifact_id, start_date, end_date),
-                        )
-                        rows = cur.fetchall()
-                        if rows:
-                            pred_frames.append(
-                                pl.DataFrame(rows, schema=pred_row_schema, orient="row").with_columns(
-                                    nowcaster=pl.lit(nowcaster),
-                                    artifact_id=pl.lit(artifact_id),
-                                    model=pl.lit(f"{nowcaster}/{artifact_id[:8]}"),
-                                )
-                            )
-                pred_conn.commit()
-            finally:
-                pred_conn.close()
+                    )
 
             predictions = (
                 pl.concat(pred_frames)
@@ -604,7 +630,7 @@ def make_nowcast_evaluation_dag(
                         subprocess.run(["python", str(script_path)], env=notebook_env, check=False)
                     raise RuntimeError(f"marimo export failed (exit {result.returncode})")
 
-                s3_key = f"nowcast_evaluation/{pipeline_id}/{start_date}_{end_date}.html"
+                s3_key = f"nowcast_evaluation/{pipeline_id}/{start_date}_{end_date}_{preferred_dow}.html"
                 s3_hook = S3Hook(aws_conn_id=GLOBAL_CONST.AWS_CONN_ID)
                 s3_hook.load_file(
                     str(html_path),
@@ -620,7 +646,7 @@ def make_nowcast_evaluation_dag(
                     airflow_home = Path(os.environ.get("AIRFLOW_HOME", "/usr/local/airflow"))
                     local_out = airflow_home / "notebooks" / pipeline_id
                     local_out.mkdir(parents=True, exist_ok=True)
-                    local_file = local_out / f"{start_date}_{end_date}.html"
+                    local_file = local_out / f"{start_date}_{end_date}_{preferred_dow}.html"
                     shutil.copy(html_path, local_file)
                     print(f"Saved local copy to {local_file}")
 
