@@ -92,22 +92,36 @@ LONG_TABLE_COLUMN_TYPES = {
 
 LONG_TABLE_PRIMARY_KEYS = ["signal", "geo_type", "geo_value", "age_group", "fill_method", "time_value"]
 
+# calc_percent_positive_task's output schema (percent positive `value` + `se`),
+# not the raw-count long table -- this is what gets versioned, since it's the
+# thing actually published.
+PERC_POS_TABLE_COLUMN_TYPES = {
+    "signal": "TEXT",
+    "geo_type": "TEXT",
+    "geo_value": "TEXT",
+    "age_group": "TEXT",
+    "fill_method": "TEXT",
+    "time_value": "DATE",
+    "value": "DOUBLE PRECISION",
+    "se": "DOUBLE PRECISION",
+}
+
 VERSIONING_SCHEMA = {
-    "column_types": LONG_TABLE_COLUMN_TYPES,
+    "column_types": PERC_POS_TABLE_COLUMN_TYPES,
     "primary_keys": LONG_TABLE_PRIMARY_KEYS,
-    "value_columns": ["value", "denom"],
+    "value_columns": ["value", "se"],
     "metadata_keys": ["signal", "fill_method", "age_group", "geo_type", "geo_value"],
     # Partition is disabled for now.
     "partition_values": None,
 }
 
-GEOS = ["state", "zip", "msa", "hrr", "nation"]
+GEOS = ["state", "county", "msa", "hrr", "census_region", "census_division", "nation"]
 CROSSWALK_VERSION = 20200101
 
 # --- differential privacy -------------------------------------------------
 # Key columns that uniquely identify a row within a signal partition of the
 # long table. geo_values are distinct across geo_types for nickel (state
-# abbreviations, zip codes, MSA codes, HRR codes, "US" don't overlap), so
+# abbreviations, county codes, MSA codes, HRR codes, "US" don't overlap), so
 # geo_type is not required in the canonical key.
 DP_KEY_COLS = ["geo_value", "time_value", "age_group"]
 
