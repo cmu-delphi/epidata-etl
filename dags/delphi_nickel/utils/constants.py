@@ -86,7 +86,7 @@ LONG_TABLE_COLUMN_TYPES = {
     # nickel retains the geomapped denominator alongside the numerator so
     # that calc_percent_positive can compute percent positivity in a single
     # pass without a self-join.
-    "denom": "TEXT",
+    "denom": "DOUBLE PRECISION",
 }
 
 LONG_TABLE_PRIMARY_KEYS = ["signal", "geo_type", "geo_value", "age_group", "fill_method", "time_value"]

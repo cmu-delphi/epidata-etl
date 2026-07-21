@@ -37,15 +37,18 @@ def nickel_geomapping_county(
     ## Only using `fill_zero` also lets us map over two columns (signal and denominator) at the same time.
     ## Incorporating `fill_ave` would require us to do a post-geomap self-join to connect numerators and denominators in a convenient way.
     fill_type = "zero"
-    short_fill = f"_f{fill_type[0]}"
+
+    # Shared staging table for every signal in the loop below (run_geomap
+    # drops and recreates it each iteration) -- keeps the table name short
+    # instead of embedding the signal name, which can push past identifier
+    # length limits for nickel's longer signal names.
+    to_table_name = f"nickel_geo_staging_{source_date_str}"
 
     for signal, denom_col in CONST.SIGNAL_ENCOUNTERTYPE_COLUMNS.items():
         # Denominator columns are already aggregated as part of their paired
         # primary column; skip self-mappings.
         if signal == denom_col:
             continue
-
-        to_table_name = f"{signal}{short_fill}__county__{source_date_str}"
 
         run_geomap(
             pg_hook=pg_hook,
@@ -86,6 +89,10 @@ def nickel_geomapping_county(
             params={},
             context=context,
         )
+
+        # Clear the shared staging table now that its rows are in the long
+        # table, since it's reused (not recreated) across signals.
+        pg_hook.run(f"TRUNCATE {CONST.PIPELINE_ID}.{to_table_name};")
 
 
 @task(pool="postgres_pool")
