@@ -120,7 +120,7 @@ CROSSWALK_VERSION = 20200101
 # --- differential privacy -------------------------------------------------
 # Key columns that uniquely identify a row within a signal partition of the
 # long table. geo_values are distinct across geo_types for nickel (state
-# abbreviations, zip codes, MSA codes, HRR codes, "US" don't overlap), so
+# abbreviations, county codes, MSA codes, HRR codes, "US" don't overlap), so
 # geo_type is not required in the canonical key.
 DP_KEY_COLS = ["geo_value", "time_value", "age_group"]
 
