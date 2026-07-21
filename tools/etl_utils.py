@@ -1887,6 +1887,9 @@ def execute_on_postgres(
     try:
         with conn.cursor() as cur:
             cur.execute(sql)
+            # Surface WARNINGs (e.g. non-owner VACUUM/ANALYZE silently skips the table).
+            for notice in conn.notices:
+                typer.echo(notice.rstrip(), err=True)
             if cur.description is None:
                 print(f"{cur.rowcount} row(s) affected.")
                 return
