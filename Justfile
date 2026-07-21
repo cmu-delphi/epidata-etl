@@ -221,6 +221,8 @@ touch-env:
         echo "QUARTZ_STASH_S3_BUCKET=localdev" >> {{env_dir}}/{{env_file}}
         echo "RUNTIME_ENVIRONMENT=local" >> {{env_dir}}/{{env_file}}
         echo "SKIP_ACQUISITION=true" >> {{env_dir}}/{{env_file}}
+        echo "SLEEPCYCLE_DP_SECRET_KEY=local-dev-only-not-a-real-secret-key" >> {{env_dir}}/{{env_file}}
+        echo "NICKEL_DP_SECRET_KEY=local-dev-only-not-a-real-secret-key" >> {{env_dir}}/{{env_file}}
         echo "{{env_dir}}/{{env_file}} created."
     else
         echo "{{env_dir}}/{{env_file}} already exists."

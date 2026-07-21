@@ -19,7 +19,11 @@ from dags.common.pipeline.utils.helper_functions import (
     resolve_config_bundle,
     run_sql,
 )
-from dags.delphi_nickel.utils.nickel_tasks import dp_noise_nickel_table, nickel_geomapping
+from dags.delphi_nickel.utils.nickel_tasks import (
+    dp_noise_nickel_table,
+    nickel_geomapping_county,
+    nickel_geomapping_other_geos,
+)
 
 
 @dag(
@@ -177,7 +181,7 @@ def nickel():
 
     calc_percent_positive = calc_percent_positive_task(config["long_table_name"], config["perc_pos_std_table_name"])
 
-    geomapping_task = nickel_geomapping(
+    geomapping_county_task = nickel_geomapping_county(
         from_table_name=config["split_geovalues_table_name"],
         long_table_name=config["long_table_name"],
         source_date_str=config["source_date"],
@@ -186,6 +190,12 @@ def nickel():
 
     dp_noise_task = dp_noise_nickel_table(
         long_table_name=config["long_table_name"],
+    )
+
+    geomapping_other_geos_task = nickel_geomapping_other_geos(
+        long_table_name=config["long_table_name"],
+        source_date_str=config["source_date"],
+        crosswalk_version_id=CONST.CROSSWALK_VERSION,
     )
 
     # TODO: Consider dropping AcquisitionOperator - pretty sure we don't want to
@@ -210,20 +220,21 @@ def nickel():
         >> normalize_nickel
         >> sum_7d
         >> unsmush_geovalue
-        >> geomapping_task
+        >> geomapping_county_task
         >> dp_noise_task
+        >> geomapping_other_geos_task
         >> calc_percent_positive
     )
 
     # Versioning MVP.
-    # 1. Create long table of all the data: signal, week_end, geo_value, fill_method, value. (done above)
+    # 1. Compute percent positive + se from the long table. (done above)
     # 2. Setup versioning tables and triggers.
-    # 3. Load everything from the single table into the versioned table.
+    # 3. Load everything from the percent-positive table into the versioned table.
     versioning_tasks = make_versioning_tasks(
         GLOBAL_CONST.PG_CONN_ID,
         CONST.PIPELINE_ID,
         schema=CONST.VERSIONING_SCHEMA,
-        source_table_name=config["long_table_name"],
+        source_table_name=config["perc_pos_std_table_name"],
         report_ts_nominal=config["source_date"],
         raw_file_name=config["filename"],
         versioning_config=config["versioning_config"],
@@ -237,7 +248,7 @@ def nickel():
     calc_percent_positive >> acquisition_task
     acquisition_task >> cleanup
     # Cleanup must wait for versioning_ingest to complete before dropping the
-    # source long table (nickel_long_*), which versioning_ingest reads from.
+    # source table (derived_perc_pos_and_std_*), which versioning_ingest reads from.
     versioning_tasks["after"] >> cleanup  # type: ignore[operator]
 
 
