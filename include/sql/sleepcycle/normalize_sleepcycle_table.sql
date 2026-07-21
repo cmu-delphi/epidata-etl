@@ -25,6 +25,13 @@ SELECT
 FROM {{ params.source }}.{{ params.from_table_name }}
 CROSS JOIN LATERAL (VALUES
     -- Numerator counts: proportion (pct/100 for percentage measures) * user_count.
+    -- DP SENSITIVITY CAVEAT: backing out the count this way assumes the source pct
+    -- is full float precision, so k recovers the TRUE integer count and Δ=1 holds.
+    -- If the provider ever ROUNDS the pct (e.g. to 2 decimals), the recovered stat
+    -- moves on a grid of n*unit/100 and one person can jump it by that step, so
+    -- effective sensitivity exceeds 1 and the stated epsilon no longer holds.
+    -- Cheap sanity check: backed-out counts should land ~on integers; if they start
+    -- landing on a coarser grid, the source began rounding -- revisit DP params.
     {% for measure in params.measures -%}
     ('{{ measure }}', ({{ measure }}::double precision{% if measure in params.percentage_measures %} / 100.0{% endif %}) * {{ params.sample_size_column }}::double precision),
     {% endfor -%}

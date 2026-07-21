@@ -54,8 +54,18 @@
 --      collapses back to sum_present / present_count), so it's implemented as
 --      the same expression. For SUM this extrapolates a full-window total
 --      from a partial one: present_avg * window_days.
+--
+-- OPTIONAL `noise_var_col` (default none): a per-row count-space variance carried
+-- alongside value_col (e.g. propagated DP Laplace noise variance). It is smoothed
+-- as the variance of a MEAN over the present days, NOT the plain window agg:
+--   smoothed_noise_var = SUM(noise_var over present days) / present_count^2
+-- (variance of avg(X_i) = sum(var_i)/m^2 for independent draws). It gates on the
+-- same present_count / min_required as value_col, so it is only emitted where a
+-- smoothed value is emitted. Independent of `agg`/`null_fill` (those govern the
+-- value; the noise variance always propagates as var-of-a-mean over present days).
 
 {%- set value_col = params.value_col | default('value') -%}
+{%- set noise_var_col = params.noise_var_col | default(none) -%}
 {%- set agg = (params.agg | default('avg')) | upper -%}
 {%- set null_fill = (params.null_fill | default('null')) | lower -%}
 {%- set pcols = params.partition_cols -%}
@@ -103,6 +113,9 @@ filled AS (
         sc.time_value{% for c in pcols %},
         sc.{{ c }}{% endfor %},
         CASE WHEN t.{{ value_col }} = 'NaN' THEN NULL ELSE t.{{ value_col }} END AS {{ value_col }}
+        {%- if noise_var_col %},
+        t.{{ noise_var_col }} AS {{ noise_var_col }}
+        {%- endif %}
     FROM scaffold sc
     LEFT JOIN {{ from_table }} t
         ON t.time_value = sc.time_value
@@ -120,6 +133,11 @@ smoothed AS (
         -- Count ignores NULLs
         COUNT({{ value_col }}) OVER w AS present_count,
         {{ agg_expr }} AS agg_value
+        {%- if noise_var_col %},
+        -- Numerator of the var-of-a-mean: SUM over present days (SUM ignores NULLs,
+        -- so gap-filled days contribute nothing); divided by present_count^2 below.
+        SUM({{ noise_var_col }}) OVER w AS agg_noise_var
+        {%- endif %}
     FROM filled
     WINDOW w AS (
         PARTITION BY {{ pcols | join(', ') }}
@@ -134,6 +152,15 @@ SELECT
         WHEN s.present_count >= {{ min_required }} THEN s.agg_value
         ELSE NULL
     END AS {{ value_col }}
+    {%- if noise_var_col %},
+    -- Variance of the mean over the m present days: sum(var_i)/m^2. Gated on the
+    -- same present_count/min_required as the value it accompanies.
+    CASE
+        WHEN s.present_count >= {{ min_required }}
+            THEN s.agg_noise_var / POWER(s.present_count, 2)
+        ELSE NULL
+    END AS {{ noise_var_col }}
+    {%- endif %}
 FROM smoothed s
 JOIN bounds b USING ({{ pcols | join(', ') }})
 -- Drop first N-1 dates because they are always computed on artificially

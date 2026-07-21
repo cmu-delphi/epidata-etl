@@ -1,20 +1,5 @@
 # Sleepcycle
 
-## TODO
-
-Dmitry's TODOs to track partial implementation.
-
-- [x] We need to add 7day smoothing signals as well. This is in addition to the
-  regular non-smoothed signals. Smoothing uses the unified
-  `include/sql/common/smooth_long_table.sql` macro (long-shaped: one row per
-  time_value x partition_cols). It gap-fills to contiguous dates, bridges small
-  interior gaps via `min_required`, and truncates each series at the latest
-  fully-present 7-day window so the right edge doesn't churn as recent days
-  backfill. (Superseded the earlier bespoke `smooth_counts.sql`, which had a
-  dynamic right-boundary window that shifted version-to-version.)
-
-- [ ] Aggregation to levels other than state?
-
 ## Notes
 
 ### BigQuery source schema: `sleeplabels.cmu_delphi.county_daily`

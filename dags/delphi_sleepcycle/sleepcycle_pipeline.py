@@ -20,7 +20,6 @@ from airflow.sdk import dag, task
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_sleepcycle.utils.constants as CONST
-from dags.common.pipeline.operators.acq_operator import AcquisitionOperator
 from dags.common.pipeline.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
 from dags.common.pipeline.utils.crosswalk import resolve_crosswalk_table_task
@@ -34,7 +33,6 @@ from dags.common.pipeline.utils.helper_functions import (
 )
 from dags.delphi_sleepcycle.utils.sleepcycle_tasks import (
     dp_noise_sleepcycle_table,
-    make_acq_table,
     normalize_sleepcycle_table,
     postprocess_sleepcycle_to_long,
     sleepcycle_geomapping,
@@ -84,7 +82,6 @@ def sleepcycle():
             "load_table_name": f"{table_prefix}_{file_ts}",
             "normalized_table_name": f"{table_prefix}_normalized_{file_ts}",
             "long_table_name": f"{table_prefix}_{CONST.LONG_TABLE_NAME}_{file_ts}",
-            "acq_source_name": CONST.PIPELINE_ID,
             "versioning_config": versioning_config,
         }
 
@@ -125,18 +122,6 @@ def sleepcycle():
     smoothing = smooth_sleepcycle_counts(config["file_ts"], config["table_prefix"])
     postprocess = postprocess_sleepcycle_to_long(config["file_ts"], config["table_prefix"])
 
-    acq_table = make_acq_table(config["table_prefix"], config["file_ts"])
-    acquisition_task = AcquisitionOperator(
-        postgres_conn_id=GLOBAL_CONST.PG_CONN_ID,
-        ssh_conn_id=GLOBAL_CONST.ACQUISITION_CONN_ID,
-        cronicle_conn_id=GLOBAL_CONST.CRONICLE_CONN_ID,
-        time_type="day",
-        issue_date=config["source_date"],
-        source=config["acq_source_name"],
-        load_table=acq_table,
-        skip_flag=config["skip_acquisition"],
-    )
-
     versioning_tasks = make_versioning_tasks(
         GLOBAL_CONST.PG_CONN_ID,
         CONST.PIPELINE_ID,
@@ -162,11 +147,9 @@ def sleepcycle():
         >> geomapping
         >> smoothing
         >> postprocess
-        >> [versioning_tasks["before"], acq_table]
+        >> versioning_tasks["before"]
     )
-    acq_table >> acquisition_task
     versioning_tasks["after"] >> _cleanup
-    acquisition_task >> _cleanup
 
 
 sleepcycle()
