@@ -45,9 +45,8 @@ VALUE_COLUMNS = {
     "flu1": "float4",
     "flu3": "float4",
     "rsv": "float4",
-    "rsv3": "float4",
     "covid": "float4",
-    "covid3": "float4",
+    "diarrhea": "float4",
 }
 PROCESSED_DATA_COLUMNS = {**KEY_COLUMNS, **VALUE_COLUMNS}
 
