@@ -111,7 +111,7 @@ def nickel():
                 "geo_cols": list(CONST.RAW_LOCATION_COLUMNS.keys()) + ["age_group"],
                 # Drop unused encountertypes
                 "encountertypes_to_keep": tuple(CONST.ENCOUNTERTYPES_MAP.keys()),
-                # Group raw encountertypes into inpatient/outpatient groups.
+                # Group raw encountertypes into inpatient/outpatient/ed groups.
                 "encountertype_map": list(CONST.ENCOUNTERTYPES_MAP.items()),
                 "encountertype_groups": list(set(CONST.ENCOUNTERTYPES_MAP.values())),
                 "signal_columns": list(CONST.VALUE_COLUMNS.keys()),

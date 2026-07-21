@@ -55,17 +55,19 @@ SOURCE_COLUMNS = {
     ("reference_date" if key == "time_value" else key): value for key, value in PROCESSED_DATA_COLUMNS.items()
 }
 
-# Not interested in
-#   "OA" (Other Ambulatory Visit)
-#   "IS" (Non-Acute Institutional Stay)
-#   "OS" (Observational Stay)
-#   "IC" (Institutional Professional Consult)
-#   "OT" (Other)
+# The raw two-letter encountertype codes are kept as-is in the extract for
+# archival purposes only ("TH", "ED", "AV", "IP", "OA", "IS", "OS", "IC",
+# "OT"). What we report on is the grouped encountertype the source query
+# already builds (see the `encountertype` CASE in
+# dags/delphi_nickel/queries/encounters_pos_lab_in_numer_age_groups_*.sql):
+# delphi_IP, delphi_OP (TH, AV, OA), delphi_ED (ED, OS). Not interested in
+# "IS" (Non-Acute Institutional Stay), "IC" (Institutional Professional
+# Consult), or "OT" (Other) — the source query never groups these into a
+# delphi_* bucket, so they're dropped at normalization.
 ENCOUNTERTYPES_MAP = {
-    "TH": "outpatient",  # Telehealth
-    "ED": "outpatient",  # Emergency department
-    "AV": "outpatient",  # Ambulatory Visit
-    "IP": "inpatient",  # Inpatient Hospital Stay
+    "delphi_IP": "ip",
+    "delphi_OP": "op",
+    "delphi_ED": "ed",
 }
 
 SIGNAL_ENCOUNTERTYPE_COLUMNS = {
