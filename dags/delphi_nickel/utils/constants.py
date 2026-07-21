@@ -95,11 +95,11 @@ LONG_TABLE_PRIMARY_KEYS = ["signal", "geo_type", "geo_value", "age_group", "fill
 # not the raw-count long table -- this is what gets versioned, since it's the
 # thing actually published.
 PERC_POS_TABLE_COLUMN_TYPES = {
-    "signal": "VARCHAR(255)",
-    "geo_type": "VARCHAR(255)",
-    "geo_value": "VARCHAR(255)",
-    "age_group": "VARCHAR(255)",
-    "fill_method": "VARCHAR(255)",
+    "signal": "TEXT",
+    "geo_type": "TEXT",
+    "geo_value": "TEXT",
+    "age_group": "TEXT",
+    "fill_method": "TEXT",
     "time_value": "DATE",
     "value": "DOUBLE PRECISION",
     "se": "DOUBLE PRECISION",
