@@ -302,8 +302,8 @@ patient_dx as (
         end as fever,
         case
             when dxcode like '%J00%' or dxcode like '%J01.9%' or dxcode like '%J02.8%'
-                or dxcode like '%J02.9%' or dxcode like '%J05.1%' or dxcode like '%J20.9%' then 1
-                or dxcode like '%RO5.1%'
+                or dxcode like '%J02.9%' or dxcode like '%J05.1%' or dxcode like '%J20.9%'
+                or dxcode like '%R05.1%' then 1
             else 0
         end as cough,
         case
