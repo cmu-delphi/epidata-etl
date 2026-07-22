@@ -229,7 +229,7 @@ def smooth_sleepcycle_counts(file_ts, load_table_prefix, **context) -> str:
             "partition_cols": ["geo_type", "geo_value", "measure"],
             "value_col": "value",
             "agg": "avg",
-            "window_days": CONST.SMOOTHING_WINDOW_DAYS,
+            "window_periods": CONST.SMOOTHING_WINDOW_DAYS,
             "min_required": CONST.SMOOTHING_MIN_REQUIRED,
             "index_cols": ["measure", "geo_type", "geo_value", "time_value"],
             # Propagate the noise variance as var-of-a-mean: sum(noise_var)/m^2.

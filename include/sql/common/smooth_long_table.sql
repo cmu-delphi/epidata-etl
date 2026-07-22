@@ -9,6 +9,13 @@
 -- calculate_moving_avg.sql / calculate_parallel_seven_day_sum.sql; migrate those
 -- pipelines onto this by melting to long.
 --
+-- `window_periods` counts periods, not calendar days -- `period_days`
+-- (default 1) is the calendar-day spacing between periods, so a weekly source
+-- sets period_days=7 and window_periods=3 for a trailing 3-week window. The
+-- scaffold steps by period_days, and the window/trim math below scales by it
+-- (window_span_days = (window_periods - 1) * period_days), collapsing back to
+-- today's daily-only behavior when period_days=1.
+--
 -- Three things it guarantees, in order:
 --
 --   1. PER-SERIES BOUNDED RANGE. `bounds` finds each series' own first and
@@ -23,17 +30,17 @@
 --      (COUNT ignores gap-filled and NaN-normalized NULLs); this bridges
 --      small interior holes instead of blanking them.
 --
---   3. TRIMMED EDGES, NO SEPARATE CUTOFF. The output only starts at `min_time
---       + (window_days - 1)`, the earliest day whose N-day window could
---       possibly be fully inside the series' real range. We never emit the
---       leading partial-window agg values (NULL or non-NULL) that rule 2
---       would otherwise produce. The output ends at `max_time`, the series'
---       own last real day, so a lagging series doesn't trail off into NULLs
---       padded past its actual data. There is no additional "last
---       fully-present window" cutoff on the right: min_required alone governs
---       how much of the trailing window may be missing, even at the last
---       emitted day. The agg values for recent reference dates can change as raw
---       data backfills.
+--   3. TRIMMED EDGES, NO SEPARATE CUTOFF. The output only starts at
+--      `min_time + window_span_days` -- the earliest day whose N-period window
+--      could possibly be fully inside the series' real range -- so we never
+--      emit the leading partial-window NULLs rule 2 would otherwise produce.
+--      The output ends at `max_time`, the series' own last real day, so a
+--      lagging series doesn't trail off into NULLs padded past its actual
+--      data. There is no additional "last fully-present window" cutoff on the
+--      right: min_required alone governs how much of the trailing window may
+--      be missing, even at the last emitted day. That day can still churn as
+--      later days backfill (unlike the old full-window cutoff), which is the
+--      accepted tradeoff for not withholding a lagging series' recent data.
 --
 -- NULL and NaN are treated identically as "missing" throughout: NaN in
 -- value_col is normalized to NULL before it reaches COUNT/agg, and the
@@ -44,23 +51,24 @@
 -- already float/numeric.
 --
 -- A series whose real range never reaches a full window (max_time - min_time
--- < window_days - 1) has no valid output day and is withheld entirely.
+-- < window_span_days) has no valid output day and is withheld entirely -- a
+-- window average is never even partially inside its data there.
 --
 -- `null_fill` controls what a missing day within a window contributes to
 -- agg_value (it never affects present_count or the min_required gate above --
 -- that's always based on real data, regardless of fill mode):
 --
 --   'null' (default) -- missing days contribute nothing; SUM/AVG ignore them
---      (AVG divides by present_count, not window_days).
+--      (AVG divides by present_count, not window_periods).
 --   'zero' -- missing days count as a literal 0. For SUM this is identical to
 --      'null' (adding zeros doesn't change a sum). For AVG this changes the
---      divisor from present_count to a fixed window_days.
+--      divisor from present_count to a fixed window_periods.
 --   'avg' -- missing days are filled with the window's own present-day
 --      average. For AVG this is mathematically identical to 'null' (filling
---      with the mean and then averaging over window_days algebraically
+--      with the mean and then averaging over window_periods algebraically
 --      collapses back to sum_present / present_count), so it's implemented as
 --      the same expression. For SUM this extrapolates a full-window total
---      from a partial one: present_avg * window_days.
+--      from a partial one: present_avg * window_periods.
 --
 -- OPTIONAL `noise_var_col` (default none): a per-row count-space variance carried
 -- alongside value_col (e.g. propagated DP Laplace noise variance). It is smoothed
@@ -76,15 +84,17 @@
 {%- set agg = (params.agg | default('avg')) | upper -%}
 {%- set null_fill = (params.null_fill | default('null')) | lower -%}
 {%- set pcols = params.partition_cols -%}
-{%- set window_days = (params.window_days | default(7)) -%}
-{%- set min_required = (params.min_required | default(window_days)) -%}
+{%- set window_periods = (params.window_periods | default(7)) -%}
+{%- set min_required = (params.min_required | default(window_periods)) -%}
+{%- set period_days = (params.period_days | default(1)) -%}
+{%- set window_span_days = (window_periods - 1) * period_days -%}
 {%- set from_table = params.source ~ '.' ~ params.from_table_name -%}
 {%- set to_table = params.source ~ '.' ~ params.to_table_name -%}
 
 {%- if null_fill == 'zero' -%}
 {%- set agg_expr = agg ~ "(COALESCE(" ~ value_col ~ ", 0.0)) OVER w" -%}
 {%- elif null_fill == 'avg' and agg == 'SUM' -%}
-{%- set agg_expr = "AVG(" ~ value_col ~ ") OVER w * " ~ window_days -%}
+{%- set agg_expr = "AVG(" ~ value_col ~ ") OVER w * " ~ window_periods -%}
 {%- else -%}
 {%- set agg_expr = agg ~ "(" ~ value_col ~ ") OVER w" -%}
 {%- endif %}
@@ -109,7 +119,7 @@ scaffold AS (
         gs::date AS time_value{% for c in pcols %},
         b.{{ c }}{% endfor %}
     FROM bounds b
-    CROSS JOIN LATERAL generate_series(b.min_time, b.max_time, '1 day') AS gs
+    CROSS JOIN LATERAL generate_series(b.min_time, b.max_time, '{{ period_days }} days') AS gs
 ),
 -- Join the complete set of dates onto the source table. Since the windowed
 -- aggregation calculation only reports values for dates that are already included
@@ -130,7 +140,7 @@ filled AS (
         AND t.{{ c }} = sc.{{ c }}
         {%- endfor %}
 ),
--- Calculate the N-day windowed aggregation per series, requiring at least
+-- Calculate the N-period windowed aggregation per series, requiring at least
 -- `min_required` days be available in the window to report the aggregated
 -- value.
 smoothed AS (
@@ -149,7 +159,7 @@ smoothed AS (
     WINDOW w AS (
         PARTITION BY {{ pcols | join(', ') }}
         ORDER BY time_value
-        RANGE BETWEEN INTERVAL '{{ window_days - 1 }} days' PRECEDING AND CURRENT ROW
+        RANGE BETWEEN INTERVAL '{{ window_span_days }} days' PRECEDING AND CURRENT ROW
     )
 )
 SELECT
@@ -172,7 +182,7 @@ FROM smoothed s
 JOIN bounds b USING ({{ pcols | join(', ') }})
 -- Drop first N-1 dates because they are always computed on artificially
 -- less-than-full windows.
-WHERE s.time_value >= b.min_time + {{ window_days - 1 }}
+WHERE s.time_value >= b.min_time + {{ window_span_days }}
 ;
 
 {% if params.index_cols is defined and params.index_cols -%}

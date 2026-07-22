@@ -146,7 +146,7 @@ def nickel():
                     "partition_cols": partition_cols,
                     "value_col": signal_col,
                     "agg": "sum",
-                    "window_days": 7,
+                    "window_periods": 7,
                     "min_required": 5,
                 },
                 context=context,

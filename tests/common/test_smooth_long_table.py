@@ -10,7 +10,7 @@ Values are the day-of-month so every expected window average is checkable by
 hand.
 """
 
-from datetime import date
+from datetime import date, timedelta
 
 import math
 
@@ -23,7 +23,7 @@ SQL = CONSTS.SQL_ROOT / "common" / "smooth_long_table.sql"
 SRC = f"test_schema.smooth_src__{CONSTS.DEFAULT_DS_NODASH}"
 OUT = f"test_schema.smooth_out__{CONSTS.DEFAULT_DS_NODASH}"
 
-# window_days=7, min_required=4 -- the sleepcycle configuration.
+# window_periods=7, min_required=4 -- the sleepcycle configuration.
 PARAMS = {
     "params": {
         "source": "test_schema",
@@ -32,7 +32,7 @@ PARAMS = {
         "partition_cols": ["geo_type", "geo_value", "measure"],
         "value_col": "value",
         "agg": "avg",
-        "window_days": 7,
+        "window_periods": 7,
         "min_required": 4,
     }
 }
@@ -202,7 +202,7 @@ def test_rerun_is_idempotent(pg_hook_delphi):
 
 
 def test_withholds_series_that_never_reaches_a_full_window(pg_hook_delphi):
-    """A series with fewer than window_days of real data ever has no valid
+    """A series with fewer than window_periods of real data ever has no valid
     output day (its own range is never wide enough for one full window), so
     it is withheld entirely rather than emitting a churny partial series.
     """
@@ -339,7 +339,7 @@ _FILL_MODE_ROWS = [("A", date(2025, 1, n + 1), float(n + 1)) for n in range(10) 
 
 def test_null_fill_default_divides_by_present_count(pg_hook_delphi):
     """Default ('null') fill: missing days contribute nothing, AVG divides by
-    present_count (6), not window_days (7).
+    present_count (6), not window_periods (7).
     """
     _write_src(pg_hook_delphi, _FILL_MODE_ROWS)
     run_sql_file(pg_hook_delphi, SQL, PARAMS)
@@ -347,9 +347,9 @@ def test_null_fill_default_divides_by_present_count(pg_hook_delphi):
     assert out[date(2025, 1, 10)] == pytest.approx(40 / 6)
 
 
-def test_null_fill_zero_changes_avg_divisor_to_window_days(pg_hook_delphi):
+def test_null_fill_zero_changes_avg_divisor_to_window_periods(pg_hook_delphi):
     """'zero' fill: the missing day counts as 0, so AVG divides by the fixed
-    window_days (7) instead of present_count (6).
+    window_periods (7) instead of present_count (6).
     """
     _write_src(pg_hook_delphi, _FILL_MODE_ROWS)
     params = {"params": {**PARAMS["params"], "null_fill": "zero"}}
@@ -374,7 +374,7 @@ def test_null_fill_zero_is_noop_for_sum(pg_hook_delphi):
 def test_null_fill_avg_is_noop_for_avg_agg(pg_hook_delphi):
     """'avg' fill (impute missing days at the window's present-day mean) is
     mathematically identical to 'null' fill when agg=avg -- filling with the
-    mean and then averaging over window_days algebraically collapses back to
+    mean and then averaging over window_periods algebraically collapses back to
     sum_present / present_count.
     """
     _write_src(pg_hook_delphi, _FILL_MODE_ROWS)
@@ -384,9 +384,30 @@ def test_null_fill_avg_is_noop_for_avg_agg(pg_hook_delphi):
     assert out[date(2025, 1, 10)] == pytest.approx(40 / 6)
 
 
+def test_period_days_smooths_weekly_cadence(pg_hook_delphi):
+    """period_days=7 grids the scaffold weekly instead of daily, so a
+    window_periods=3 window spans 3 weekly periods (14 days), not 3 days --
+    mirrors nrevss's weekly reporting cadence.
+    """
+    weekly_dates = [date(2025, 1, 5) + timedelta(weeks=n) for n in range(6)]
+    rows = [("A", weekly_dates[n], float(n + 1)) for n in range(6)]
+    _write_src(pg_hook_delphi, rows)
+
+    params = {"params": {**PARAMS["params"], "period_days": 7, "window_periods": 3, "min_required": 1}}
+    run_sql_file(pg_hook_delphi, SQL, params)
+    out = _out_map(pg_hook_delphi)
+
+    # Only the weekly dates appear -- no daily filler rows leak into the output.
+    assert sorted(out.keys()) == weekly_dates[2:]
+    assert out[weekly_dates[2]] == pytest.approx(2.0)  # mean(1,2,3)
+    assert out[weekly_dates[3]] == pytest.approx(3.0)  # mean(2,3,4)
+    assert out[weekly_dates[4]] == pytest.approx(4.0)  # mean(3,4,5)
+    assert out[weekly_dates[5]] == pytest.approx(5.0)  # mean(4,5,6)
+
+
 def test_null_fill_avg_extrapolates_a_full_window_sum(pg_hook_delphi):
     """'avg' fill with agg=sum extrapolates a full-window total from a partial
-    one: present_avg * window_days, distinct from both 'null' and 'zero'.
+    one: present_avg * window_periods, distinct from both 'null' and 'zero'.
     """
     _write_src(pg_hook_delphi, _FILL_MODE_ROWS)
     params = {"params": {**PARAMS["params"], "agg": "sum", "null_fill": "avg"}}
@@ -448,8 +469,8 @@ def test_noise_var_smoothed_as_variance_of_mean_full_window(pg_hook_delphi):
 
 
 def test_noise_var_uses_present_days_when_window_has_missing_days(pg_hook_delphi):
-    """When a window has fewer than window_days present (m < 7), the divisor is
-    m^2 (present days), not window_days^2 -- consistent with the value's mean over
+    """When a window has fewer than window_periods present (m < 7), the divisor is
+    m^2 (present days), not window_periods^2 -- consistent with the value's mean over
     present days. Dense d1-d10 with an interior hole at d9: d10's window (d4-d10)
     has present days {4,5,6,7,8,10} = 6, so sum=12 -> 12/6^2."""
     rows = [("A", date(2025, 1, n), float(n), 2.0) for n in range(1, 11) if n != 9]
