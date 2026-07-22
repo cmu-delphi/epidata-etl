@@ -297,15 +297,18 @@ patient_dx as (
             else 0
         end as uri,
         case
-            when dxcode like '%R50.9%' or dxcode like '%R50.81%' then 1
+            when dxcode like '%R50.9%' then 1
             else 0
         end as fever,
         case
-            when dxcode like '%J00%' or dxcode like '%J02.8%' or dxcode like '%J02.9%' or dxcode like '%J05.1%' or dxcode like '%J05.8%' or dxcode like '%J05.9%' then 1
+            when dxcode like '%J00%' or dxcode like '%J01.9%' or dxcode like '%J02.8%'
+                or dxcode like '%J02.9%' or dxcode like '%J05.1%' or dxcode like '%J20.9%' then 1
+                or dxcode like '%RO5.1%'
             else 0
         end as cough,
         case
-            when dxcode like '%B97.4%' or dxcode like '%J12.1%' or dxcode like '%J20.5%' or dxcode like '%J21.0%' then 1
+            when dxcode like '%B97.4%' or dxcode like '%J12.1%' or dxcode like '%J20.5%' 
+                or dxcode like '%J21.0%' then 1
             else 0
         end as rsv,
         case
@@ -318,7 +321,7 @@ patient_dx as (
         		or dxcode like '%A06%' or dxcode like '%A07%' or dxcode like '%A08%'
         		or dxcode like '%A09%' or dxcode like '%R19.7%' then 1
         end as diarrhea,
-        -- 0-0, 0-4, 5-17, 18-49, 50-64, 65+
+        -- <0, 0-4, 5-17, 18-49, 50-64, 65+
         case
 	        when DATEDIFF(year, pnt.birthdate, getdate()) < 1 then '<0'
         	when DATEDIFF(year, pnt.birthdate, getdate()) < 5 then '0-4'
