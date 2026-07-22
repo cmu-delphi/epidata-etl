@@ -56,6 +56,11 @@ def run_nowcast_container(
         + ["--versioned-schema", versioned_schema]
         + ["--versioned-table", versioned_table]
         + ["--preferred-dow", str(DOW_TO_INT[preferred_dow])]
+        + (
+            ["--exogenous-signals", ",".join(nowcast_config["exogenous_signals"])]
+            if nowcast_config.get("exogenous_signals")
+            else []
+        )
         + (extra_args or [])
     )
     pg_env = {

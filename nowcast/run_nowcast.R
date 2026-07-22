@@ -54,6 +54,14 @@ option_list <- list(
       "(reference_date, report_date, geo) cells in the reporting triangle.",
       "Default 3 (Wednesday), matching the NHSN preliminary release cadence."
     )
+  ),
+  make_option("--exogenous-signals",
+    type = "character", default = NULL,
+    help = paste(
+      "Comma-separated signal names to include as exogenous covariates.",
+      "Each signal is fetched from the same versioned schema/table as the",
+      "primary signal and passed to the model as an auxiliary reporting triangle."
+    )
   )
 )
 
@@ -99,6 +107,12 @@ model_args <- utils::modifyList(
   model_params
 )
 
+exogenous_signal_names <- if (!is.null(opts$`exogenous-signals`)) {
+  strsplit(opts$`exogenous-signals`, ",")[[1]]
+} else {
+  NULL
+}
+
 con <- pg_connect()
 on.exit(DBI::dbDisconnect(con))
 
@@ -117,6 +131,22 @@ raw_data <- import_versioned_signal(
 )
 raw_data <- raw_data[raw_data$geo_type %in% geo_types, ]
 
+aux_triangles <- if (!is.null(exogenous_signal_names)) {
+  stats::setNames(
+    lapply(exogenous_signal_names, function(sig) {
+      aux_raw <- import_versioned_signal(
+        con, sig, report_date, start_date,
+        versioned_schema = opts$`versioned-schema`,
+        versioned_table = opts$`versioned-table`
+      )
+      aux_raw[aux_raw$geo_type %in% geo_types, ]
+    }),
+    exogenous_signal_names
+  )
+} else {
+  NULL
+}
+
 artifact <- register_artifact(
   con, pipeline, model, signal, model_args, raw_data,
   train_data_start = start_date,
@@ -124,7 +154,8 @@ artifact <- register_artifact(
 )
 
 results <- do.call(model_fn, c(
-  list(data = raw_data, report_date = report_date, start_date = start_date, signal = signal),
+  list(data = raw_data, report_date = report_date, start_date = start_date,
+       signal = signal, aux_triangles = aux_triangles),
   model_args
 ))
 if (nrow(results) == 0) {
