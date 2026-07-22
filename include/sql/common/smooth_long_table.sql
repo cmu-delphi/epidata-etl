@@ -1,8 +1,11 @@
 -- Unified trailing-window smoother for LONG-shaped tables.
 --
 -- Input contract: one row per (time_value, <partition_cols>) with a numeric
--- `value_col`. `partition_cols` are the series-identifying columns (e.g.
--- geo_type, geo_value, measure). Supersedes the wide-shaped
+-- `value_col`. `time_value` may be `date` or `timestamp` -- bounds cast it to
+-- `date` (`date + integer` is valid in Postgres, `timestamp + integer` is
+-- not, which the trim step below relies on). `partition_cols` are the
+-- series-identifying columns (e.g. geo_type, geo_value, measure). Supersedes
+-- the wide-shaped
 -- calculate_moving_avg.sql / calculate_parallel_seven_day_sum.sql; migrate those
 -- pipelines onto this by melting to long.
 --
@@ -34,7 +37,11 @@
 --
 -- NULL and NaN are treated identically as "missing" throughout: NaN in
 -- value_col is normalized to NULL before it reaches COUNT/agg, and the
--- per-series bounds only consider real (non-NULL, non-NaN) rows.
+-- per-series bounds only consider real (non-NULL, non-NaN) rows. The NaN
+-- checks cast to double precision first -- comparing an integer column
+-- directly to the string 'NaN' is a Postgres type error (NaN only exists in
+-- the float/numeric domain), and the cast is a no-op for value_cols that are
+-- already float/numeric.
 --
 -- A series whose real range never reaches a full window (max_time - min_time
 -- < window_days - 1) has no valid output day and is withheld entirely.
@@ -90,11 +97,11 @@ CREATE TABLE {{ to_table }} AS
 WITH bounds AS (
     SELECT
         {{ pcols | join(', ') }},
-        MIN(time_value) AS min_time,
-        MAX(time_value) AS max_time
+        MIN(time_value)::date AS min_time,
+        MAX(time_value)::date AS max_time
     FROM {{ from_table }}
     WHERE {{ value_col }} IS NOT NULL
-      AND {{ value_col }} != 'NaN'
+      AND {{ value_col }}::double precision != 'NaN'
     GROUP BY {{ pcols | join(', ') }}
 ),
 scaffold AS (
@@ -112,7 +119,7 @@ filled AS (
     SELECT
         sc.time_value{% for c in pcols %},
         sc.{{ c }}{% endfor %},
-        CASE WHEN t.{{ value_col }} = 'NaN' THEN NULL ELSE t.{{ value_col }} END AS {{ value_col }}
+        CASE WHEN t.{{ value_col }}::double precision = 'NaN' THEN NULL ELSE t.{{ value_col }} END AS {{ value_col }}
         {%- if noise_var_col %},
         t.{{ noise_var_col }} AS {{ noise_var_col }}
         {%- endif %}
