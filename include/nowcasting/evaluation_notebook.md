@@ -17,6 +17,7 @@ import polars as pl
 PIPELINE_ID = os.getenv("NOWCAST_PIPELINE_ID", "nhsn")
 VERSIONING_PATH = os.getenv("NOWCAST_VERSIONING_PARQUET")
 EVAL_CONFIGS = json.loads(os.getenv("NOWCAST_EVAL_CONFIGS", "[]"))
+GENERATED_AT = os.getenv("NOWCAST_GENERATED_AT", "")
 
 _raw_scores = pl.read_parquet(os.getenv("NOWCAST_SCORES_PARQUET", "_local/nhsn_nowcast_scores.parquet"))
 _backfill = {c: pl.lit(None, dtype=pl.Float64) for c in ("log_wis", "rel_log_wis") if c not in _raw_scores.columns}
@@ -28,7 +29,6 @@ scores = (
         .otherwise(pl.col("nowcaster") + "/" + pl.col("artifact_id").str.slice(0, 8)),
         **_backfill,
     )
-    .filter(pl.col("rel_wis").is_not_null())
 )
 targets = scores["target"].unique().sort().to_list()
 models = scores.filter(pl.col("nowcaster") != "null")["model"].unique().sort().to_list()
@@ -60,6 +60,8 @@ Origin dates **{scores["origin_date"].min()}** – **{scores["origin_date"].max(
 {len(models)} model configuration(s), {scores["geo_value"].n_unique()} geo value(s).
 
 {_COMMENTARY.get(PIPELINE_ID, "")}
+
+*Generated on {GENERATED_AT}*
 """)
 ```
 
@@ -135,19 +137,13 @@ mo.vstack([_versioning_out, mo.callout(mo.md(VERSIONING_NOTES), kind="info")] if
 ## Cross-model comparison
 
 ```{.marimo hide_code="true"}
-summary = (
-    scores.group_by("model", "target", "geo_type")
+_fit_dates = (
+    scores.filter(pl.col("nowcaster") != "null")
+    .group_by("artifact_id")
     .agg(
-        pl.col("rel_wis").mean().round(3).alias("mean_rel_wis"),
-        pl.col("rel_wis").std().round(3).alias("std_rel_wis"),
-        pl.col("wis").mean().round(3).alias("mean_wis"),
-        pl.col("ae_median").mean().round(3).alias("mean_ae_median"),
-        pl.col("l1_calibration").mean().round(3).alias("mean_l1_calibration"),
-        pl.col("rel_log_wis").mean().round(3).alias("mean_rel_log_wis"),
-        pl.col("log_wis").mean().round(3).alias("mean_log_wis"),
-        pl.len().alias("n_scored"),
+        pl.col("origin_date").min().alias("fit_start"),
+        pl.col("origin_date").max().alias("fit_end"),
     )
-    .sort("target", "geo_type", "mean_rel_wis")
 )
 
 _config_rows = [
@@ -155,19 +151,54 @@ _config_rows = [
     for cfg in EVAL_CONFIGS
     if cfg.get("model") != "null"
 ]
-_configs_df = pl.DataFrame(_config_rows) if _config_rows else None
 
-with pl.Config(tbl_rows=len(summary)):
-    _summary_html = summary._repr_html_()
+_configs_df = None
+if _config_rows:
+    _base = pl.DataFrame(_config_rows)
+    _configs_df = (
+        _base.join(_fit_dates, on="artifact_id", how="left")
+        if "artifact_id" in _base.columns
+        else _base
+    )
+
+
+def _sticky_table_html(df: pl.DataFrame) -> mo.Html:
+    _th = "padding:4px 8px;border:1px solid #ccc;white-space:nowrap;background:#f5f5f5;"
+    _td = "padding:4px 8px;border:1px solid #ccc;white-space:nowrap;"
+    header = "".join(f'<th style="{_th}">{c}</th>' for c in df.columns)
+    rows = "".join(
+        "<tr>" + "".join(f'<td style="{_td}">{v}</td>' for v in row) + "</tr>"
+        for row in df.rows()
+    )
+    return mo.Html(
+        '<div style="position:sticky;top:0;z-index:100;background:white;'
+        'box-shadow:0 2px 6px rgba(0,0,0,0.12);padding:6px 8px;margin-bottom:8px;">'
+        '<details open><summary style="font-weight:bold;cursor:pointer;">Model configurations</summary>'
+        '<div style="max-height:220px;overflow-y:auto;margin-top:4px;">'
+        '<table style="border-collapse:collapse;font-size:12px;width:max-content;">'
+        f"<thead><tr>{header}</tr></thead><tbody>{rows}</tbody>"
+        "</table></div></details></div>"
+    )
+
 
 mo.vstack([
-    mo.md("### Overall summary"),
-    mo.Html(_summary_html),
-    *([mo.md("### Model configurations"), mo.Html(_configs_df._repr_html_())] if _configs_df is not None else []),
+    *([_sticky_table_html(_configs_df)] if _configs_df is not None else []),
 ])
 ```
 
 ```{.marimo hide_code="true"}
+_model_config_lookup = pl.DataFrame(
+    [
+        {
+            "model": f"{cfg['model']}/{cfg['artifact_id'][:8]}",
+            "config": ", ".join(f"{k}={v}" for k, v in cfg.get("params", {}).items()),
+        }
+        for cfg in EVAL_CONFIGS
+        if cfg.get("model") != "null" and cfg.get("artifact_id")
+    ],
+    schema={"model": pl.String, "config": pl.String},
+)
+
 # (metric, ylabel, log_scale, baseline_y, color_scale)
 _CROSS_METRICS = [
     ("rel_wis",        "Rel WIS",        True,  1.0,  alt.Scale(scheme="redblue", domainMid=1, reverse=True)),
@@ -191,9 +222,16 @@ def _cross_lag_chart(metric, ylabel, log_scale, baseline_y, stat="mean"):
         .agg(agg_fn.alias("val"))
         .with_columns(lag=-pl.col("horizon"))
         .sort("lag")
+        .join(_model_config_lookup, on="model", how="left")
     )
     y_enc = alt.Y("val:Q", title=ylabel, scale=alt.Scale(type="log") if log_scale else alt.Undefined)
     x_enc = alt.X("lag:Q", title="Lag (weeks)")
+    _tooltip = [
+        alt.Tooltip("model:N", title="Model"),
+        alt.Tooltip("lag:Q", title="Lag"),
+        alt.Tooltip("val:Q", format=".3f", title=ylabel),
+        alt.Tooltip("config:N", title="Config"),
+    ]
     _rule = (
         alt.Chart({"values": [{"y": baseline_y}]})
         .mark_rule(strokeDash=[4, 4], color="gray")
@@ -202,7 +240,7 @@ def _cross_lag_chart(metric, ylabel, log_scale, baseline_y, stat="mean"):
     )
     title = f"{ylabel} by lag ({stat})"
     if len(targets) > 1:
-        line = alt.Chart().mark_line(point=True).encode(x=x_enc, y=y_enc, color=alt.Color("model:N"))
+        line = alt.Chart().mark_line(point=True).encode(x=x_enc, y=y_enc, color=alt.Color("model:N"), tooltip=_tooltip)
         layers = [line] + ([_rule] if _rule else [])
         return (
             alt.layer(*layers, data=data)
@@ -210,7 +248,7 @@ def _cross_lag_chart(metric, ylabel, log_scale, baseline_y, stat="mean"):
             .properties(title=title)
         )
     else:
-        line = alt.Chart(data).mark_line(point=True).encode(x=x_enc, y=y_enc, color=alt.Color("model:N"))
+        line = alt.Chart(data).mark_line(point=True).encode(x=x_enc, y=y_enc, color=alt.Color("model:N"), tooltip=_tooltip)
         layers = [line] + ([_rule] if _rule else [])
         return alt.layer(*layers).properties(title=title, width=500, height=220)
 
@@ -225,6 +263,7 @@ def _cross_geo_heatmap(metric, ylabel, color_scale):
             pl.col(metric).std().alias("std_val"),
         )
         .sort("geo_value")
+        .join(_model_config_lookup, on="model", how="left")
     )
     return (
         alt.Chart(data)
@@ -238,6 +277,7 @@ def _cross_geo_heatmap(metric, ylabel, color_scale):
                 "model",
                 alt.Tooltip("mean_val:Q", format=".3f", title=f"Mean {ylabel}"),
                 alt.Tooltip("std_val:Q", format=".3f", title=f"SD {ylabel}"),
+                alt.Tooltip("config:N", title="Config"),
             ],
         )
         .properties(title=f"Mean {ylabel} by state", width=700, height=max(100, 60 * len(models)))
@@ -246,7 +286,7 @@ def _cross_geo_heatmap(metric, ylabel, color_scale):
 
 mo.vstack([
     mo.vstack([
-        mo.md(f"#### {ylabel}"),
+        mo.md(f"## {ylabel}"),
         mo.hstack([
             mo.vstack([
                 mo.as_html(_cross_lag_chart(metric, ylabel, log_scale, baseline_y, stat="mean")),
@@ -266,6 +306,70 @@ mo.callout(mo.md(CROSS_MODEL_NOTES), kind="info") if CROSS_MODEL_NOTES else None
 ## Per-model detail
 
 ```{.marimo hide_code="true"}
+_model_config_lookup = pl.DataFrame(
+    [
+        {
+            "model": f"{cfg['model']}/{cfg['artifact_id'][:8]}",
+            "config": ", ".join(f"{k}={v}" for k, v in cfg.get("params", {}).items()),
+        }
+        for cfg in EVAL_CONFIGS
+        if cfg.get("model") != "null" and cfg.get("artifact_id")
+    ],
+    schema={"model": pl.String, "config": pl.String},
+)
+
+# (metric, ylabel, log_scale, baseline_y)
+_PER_MODEL_METRICS = [
+    ("rel_wis",   "Rel WIS", True,  1.0),
+    ("wis",       "WIS",     True,  None),
+    ("ae_median", "AE",      True,  None),
+]
+
+
+def _joint_over_time_chart(metric, ylabel, log_scale, baseline_y):
+    data = (
+        scores
+        .filter(pl.col("nowcaster") != "null", pl.col(metric).is_not_null())
+        .group_by("model", "origin_date", "target")
+        .agg(pl.col(metric).mean().alias("mean_val"))
+        .sort("origin_date")
+        .join(_model_config_lookup, on="model", how="left")
+    )
+    y_enc = alt.Y("mean_val:Q", title=f"Mean {ylabel}", scale=alt.Scale(type="log") if log_scale else alt.Undefined)
+    _tooltip = [
+        alt.Tooltip("model:N", title="Model"),
+        alt.Tooltip("origin_date:T", title="Origin date"),
+        alt.Tooltip("mean_val:Q", format=".3f", title=ylabel),
+        alt.Tooltip("config:N", title="Config"),
+    ]
+    _rule = (
+        alt.Chart({"values": [{"y": baseline_y}]})
+        .mark_rule(strokeDash=[4, 4], color="gray")
+        .encode(y="y:Q")
+        if baseline_y is not None else None
+    )
+    if len(targets) > 1:
+        line = (
+            alt.Chart()
+            .mark_line(point=True)
+            .encode(x=alt.X("origin_date:T", title="Origin date"), y=y_enc, color=alt.Color("model:N"), tooltip=_tooltip)
+        )
+        layers = [line] + ([_rule] if _rule else [])
+        return (
+            alt.layer(*layers, data=data)
+            .facet(facet=alt.Facet("target:N"), columns=2)
+            .properties(title=f"{ylabel} over time")
+        )
+    else:
+        line = (
+            alt.Chart(data)
+            .mark_line(point=True)
+            .encode(x=alt.X("origin_date:T", title="Origin date"), y=y_enc, color=alt.Color("model:N"), tooltip=_tooltip)
+        )
+        layers = [line] + ([_rule] if _rule else [])
+        return alt.layer(*layers).properties(title=f"{ylabel} over time", width=700, height=250)
+
+
 def _fan_chart(preds: pl.DataFrame, truth_series: pl.DataFrame, title: str) -> mo.Html:
     if preds.is_empty():
         return mo.callout(mo.md("No prediction data available."), kind="warn")
@@ -394,178 +498,46 @@ def _fan_chart(preds: pl.DataFrame, truth_series: pl.DataFrame, title: str) -> m
     return mo.as_html(chart)
 
 
-# (metric, ylabel, log_scale, baseline_y)
-_MODEL_METRICS = [
-    ("rel_wis",        "Rel WIS",        True,  1.0),
-    ("wis",            "WIS",            True,  None),
-    ("ae_median",      "AE (median)",    True,  None),
-    ("l1_calibration", "L1 calibration", False, 0.0),
-    ("rel_log_wis",    "Rel log-WIS",    True,  1.0),
-    ("log_wis",        "Log-WIS",        True,  None),
-]
-
-
-def _model_lag_chart(df, model_name, metric, ylabel, log_scale, baseline_y):
-    agg_exprs = [pl.col(metric).mean().alias("mean_val")]
-    if not log_scale:
-        agg_exprs.append(pl.col(metric).std().alias("std_val"))
-    data = (
-        df.filter(pl.col("horizon").is_not_null(), pl.col(metric).is_not_null())
-        .group_by("target", "horizon")
-        .agg(*agg_exprs)
-        .with_columns(lag=-pl.col("horizon"))
-        .sort("lag")
+def _model_fan_section(model_name: str):
+    model_preds = predictions.filter(pl.col("model") == model_name)
+    if model_preds.is_empty():
+        return None
+    truth_series = (
+        model_preds
+        .filter(pl.col("true_value").is_not_null())
+        .select(["target", "geo_value", "geo_type", "target_end_date", "true_value"])
+        .unique()
+        .sort("target_end_date")
     )
-    if not log_scale:
-        data = data.with_columns(
-            y_lo=(pl.col("mean_val") - pl.col("std_val")),
-            y_hi=(pl.col("mean_val") + pl.col("std_val")),
-        )
-    y_enc = alt.Y("mean_val:Q", title=f"Mean {ylabel}", scale=alt.Scale(type="log") if log_scale else alt.Undefined)
-    _color = alt.Color("target:N") if len(targets) > 1 else alt.Undefined
-    _rule = (
-        alt.Chart({"values": [{"y": baseline_y}]})
-        .mark_rule(strokeDash=[4, 4], color="gray")
-        .encode(y="y:Q")
-        if baseline_y is not None else None
+    rwis_rank = (
+        model_preds
+        .filter(pl.col("rel_wis").is_not_null())
+        .group_by(["origin_date", "geo_value"])
+        .agg(pl.col("rel_wis").mean().alias("mean_rwis"))
+        .sort("mean_rwis")
     )
-    line = alt.Chart(data).mark_line(point=True).encode(
-        x=alt.X("lag:Q", title="Lag (weeks)"), y=y_enc, color=_color,
-    )
-    layers = [line]
-    if not log_scale:
-        layers = [
-            alt.Chart(data).mark_area(opacity=0.15).encode(
-                x=alt.X("lag:Q"), y=alt.Y("y_lo:Q"), y2=alt.Y2("y_hi:Q"), color=_color,
-            )
-        ] + layers
-    if _rule:
-        layers.append(_rule)
-    return alt.layer(*layers).properties(title=f"{model_name} — {ylabel} by lag (±1 SD)" if not log_scale else f"{model_name} — {ylabel} by lag", width=400, height=220)
-
-
-def _model_over_time_chart(df, model_name, metric, ylabel, log_scale):
-    agg_exprs = [pl.col(metric).mean().alias("mean_val")]
-    if not log_scale:
-        agg_exprs.append(pl.col(metric).std().alias("std_val"))
-    data = (
-        df.filter(pl.col(metric).is_not_null())
-        .group_by("origin_date", "target")
-        .agg(*agg_exprs)
-        .sort("origin_date")
-    )
-    if not log_scale:
-        data = data.with_columns(
-            y_lo=(pl.col("mean_val") - pl.col("std_val")),
-            y_hi=(pl.col("mean_val") + pl.col("std_val")),
-        )
-    y_enc = alt.Y("mean_val:Q", title=f"Mean {ylabel}", scale=alt.Scale(type="log") if log_scale else alt.Undefined)
-    _color = alt.Color("target:N") if len(targets) > 1 else alt.Undefined
-    line = alt.Chart(data).mark_line(point=True).encode(
-        x=alt.X("origin_date:T", title="Origin date"), y=y_enc, color=_color,
-    )
-    layers = [line]
-    if not log_scale:
-        layers = [
-            alt.Chart(data).mark_area(opacity=0.15).encode(
-                x=alt.X("origin_date:T"), y=alt.Y("y_lo:Q"), y2=alt.Y2("y_hi:Q"), color=_color,
-            )
-        ] + layers
-    return alt.layer(*layers).properties(title=f"{model_name} — {ylabel} over time" + (" (±1 SD)" if not log_scale else ""), width=500, height=200)
-
-
-def _model_geo_bar(df, model_name, metric, ylabel):
-    data = (
-        df.filter(pl.col("geo_type") == "state", pl.col(metric).is_not_null())
-        .group_by("geo_value")
-        .agg(
-            pl.col(metric).mean().alias("mean_val"),
-            pl.col(metric).std().alias("std_val"),
-        )
-        .sort("mean_val")
-    )
-    if metric == "rel_wis":
-        color_enc = alt.condition(
-            alt.datum["mean_val"] < 1,
-            alt.value("steelblue"),
-            alt.value("salmon"),
-        )
-    else:
-        color_enc = alt.value("steelblue")
-    return (
-        alt.Chart(data)
-        .mark_bar()
-        .encode(
-            x=alt.X("mean_val:Q", title=f"Mean {ylabel}"),
-            y=alt.Y("geo_value:N", sort="x", title=None),
-            color=color_enc,
-            tooltip=[
-                "geo_value",
-                alt.Tooltip("mean_val:Q", format=".3f", title=f"Mean {ylabel}"),
-                alt.Tooltip("std_val:Q", format=".3f", title=f"SD {ylabel}"),
-            ],
-        )
-        .properties(title=f"{model_name} — {ylabel} by state", width=300, height=600)
-    )
-
-
-def _model_section(model_name: str) -> mo.Html:
-    df = scores.filter(pl.col("model") == model_name)
-
-    metric_blocks = []
-    for metric, ylabel, log_scale, baseline_y in _MODEL_METRICS:
-        over_time = _model_over_time_chart(df, model_name, metric, ylabel, log_scale)
-        lag_plot = _model_lag_chart(df, model_name, metric, ylabel, log_scale, baseline_y)
-        geo_bar = _model_geo_bar(df, model_name, metric, ylabel)
-        metric_blocks.append(mo.vstack([
-            mo.md(f"**{ylabel}**"),
-            mo.hstack([mo.as_html(over_time), mo.as_html(lag_plot)]),
-            mo.as_html(geo_bar),
-        ]))
-
-    fan_elements = []
-    if not predictions.is_empty():
-        model_preds = predictions.filter(pl.col("model") == model_name)
-        if not model_preds.is_empty():
-            truth_series = (
-                model_preds
-                .filter(pl.col("true_value").is_not_null())
-                .select(["target", "geo_value", "geo_type", "target_end_date", "true_value"])
-                .unique()
-                .sort("target_end_date")
-            )
-            rwis_rank = (
-                model_preds
-                .filter(pl.col("rel_wis").is_not_null())
-                .group_by(["origin_date", "geo_value"])
-                .agg(pl.col("rel_wis").mean().alias("mean_rwis"))
-                .sort("mean_rwis")
-            )
-            best_pairs = rwis_rank.head(5).select(["origin_date", "geo_value"])
-            worst_pairs = rwis_rank.tail(5).select(["origin_date", "geo_value"])
-            fan_elements = [
-                mo.md("**Top 5 nowcasts by rel_WIS** (model beat null the most)"),
-                _fan_chart(
-                    model_preds.join(best_pairs, on=["origin_date", "geo_value"]),
-                    truth_series,
-                    f"{model_name} — top 5 by rel_WIS",
-                ),
-                mo.md("**Bottom 5 nowcasts by rel_WIS** (model underperformed null the most)"),
-                _fan_chart(
-                    model_preds.join(worst_pairs, on=["origin_date", "geo_value"]),
-                    truth_series,
-                    f"{model_name} — bottom 5 by rel_WIS",
-                ),
-            ]
-
+    best_pairs = rwis_rank.head(5).select(["origin_date", "geo_value"])
+    worst_pairs = rwis_rank.tail(5).select(["origin_date", "geo_value"])
     return mo.vstack([
-        mo.md(f"### {model_name}"),
-        *metric_blocks,
-        *fan_elements,
+        mo.md(f"## {model_name}"),
+        mo.md("**Top 5 nowcasts by rel_WIS** (model beat null the most)"),
+        _fan_chart(model_preds.join(best_pairs, on=["origin_date", "geo_value"]), truth_series, f"{model_name} — top 5 by rel_WIS"),
+        mo.md("**Bottom 5 nowcasts by rel_WIS** (model underperformed null the most)"),
+        _fan_chart(model_preds.join(worst_pairs, on=["origin_date", "geo_value"]), truth_series, f"{model_name} — bottom 5 by rel_WIS"),
     ])
 
 
-mo.vstack([_model_section(m) for m in models])
+_joint_blocks = [
+    mo.vstack([
+        mo.md(f"## {ylabel}"),
+        mo.as_html(_joint_over_time_chart(metric, ylabel, log_scale, baseline_y)),
+    ])
+    for metric, ylabel, log_scale, baseline_y in _PER_MODEL_METRICS
+]
+
+_fan_sections = [s for s in (_model_fan_section(m) for m in models) if s is not None] if not predictions.is_empty() else []
+
+mo.vstack([*_joint_blocks, *_fan_sections])
 ```
 
 ```{.marimo hide_code="true"}

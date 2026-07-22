@@ -590,6 +590,8 @@ def make_nowcast_evaluation_dag(
                 predictions_path = Path(tmp_dir) / "predictions.parquet"
                 predictions.write_parquet(predictions_path)
                 html_path = Path(tmp_dir) / "nowcast_evaluation.html"
+                from datetime import timezone
+
                 notebook_env = {
                     **os.environ,
                     "NOWCAST_SCORES_PARQUET": str(scores_path),
@@ -597,6 +599,7 @@ def make_nowcast_evaluation_dag(
                     "NOWCAST_PREDICTIONS_PARQUET": str(predictions_path),
                     "NOWCAST_PIPELINE_ID": pipeline_id,
                     "NOWCAST_EVAL_CONFIGS": json.dumps(annotated_configs),
+                    "NOWCAST_GENERATED_AT": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
                     **({"NOWCAST_VERSIONING_NOTES": versioning_notes} if versioning_notes else {}),
                     **({"NOWCAST_CROSS_MODEL_NOTES": cross_model_notes} if cross_model_notes else {}),
                     **({"NOWCAST_PER_MODEL_NOTES": per_model_notes} if per_model_notes else {}),
@@ -630,7 +633,10 @@ def make_nowcast_evaluation_dag(
                         subprocess.run(["python", str(script_path)], env=notebook_env, check=False)
                     raise RuntimeError(f"marimo export failed (exit {result.returncode})")
 
-                s3_key = f"nowcast_evaluation/{pipeline_id}/{start_date}_{end_date}_{preferred_dow}.html"
+                _signal_prefix = "_".join(sorted(eval_signals))
+                s3_key = (
+                    f"nowcast_evaluation/{pipeline_id}/{_signal_prefix}_{start_date}_{end_date}_{preferred_dow}.html"
+                )
                 s3_hook = S3Hook(aws_conn_id=GLOBAL_CONST.AWS_CONN_ID)
                 s3_hook.load_file(
                     str(html_path),
@@ -646,7 +652,7 @@ def make_nowcast_evaluation_dag(
                     airflow_home = Path(os.environ.get("AIRFLOW_HOME", "/usr/local/airflow"))
                     local_out = airflow_home / "notebooks" / pipeline_id
                     local_out.mkdir(parents=True, exist_ok=True)
-                    local_file = local_out / f"{start_date}_{end_date}_{preferred_dow}.html"
+                    local_file = local_out / f"{_signal_prefix}_{start_date}_{end_date}_{preferred_dow}.html"
                     shutil.copy(html_path, local_file)
                     print(f"Saved local copy to {local_file}")
 

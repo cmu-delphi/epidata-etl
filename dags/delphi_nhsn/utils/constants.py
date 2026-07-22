@@ -68,22 +68,28 @@ SCHEMA_MAP = [
 ]
 
 # see delphi-api-nowcasters/R/model_* for available models and params
-NOWCAST_CONFIGS = [
-    {
-        "model": "delphirf",
-        "signal": "confirmed_admissions_covid_ew",
-        "geo_type": ["census_division", "census_region", "hhs", "nation", "state"],
-        "params": {
-            "temporal_resol": "weekly",
-            "ref_lag": 182,
-            "lp_solver": "glpk",
-            "training_days": 189,
-            "lag_pad": 1,
-            "smoothed_target": False,
-            "lambda": 0.1,
-            "gamma": 0.1,
-        },
+_NOWCAST_BASE = {
+    "model": "delphirf",
+    "geo_type": ["census_division", "census_region", "hhs", "nation", "state"],
+    "params": {
+        "temporal_resol": "weekly",
+        "ref_lag": 182,
+        "lp_solver": "glpk",
+        "training_days": 189,
+        "lag_pad": 1,
+        "smoothed_target": False,
+        "lambda": 0.1,
+        "gamma": 0.1,
     },
+}
+
+NOWCAST_CONFIGS = [
+    {**_NOWCAST_BASE, "signal": signal}
+    for signal in [
+        "confirmed_admissions_covid_ew",
+        "confirmed_admissions_flu_ew",
+        "confirmed_admissions_rsv_ew",
+    ]
 ]
 
 # Ignore these files during backfill. These can either be temporary or permanent
