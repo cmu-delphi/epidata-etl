@@ -43,7 +43,7 @@ REFERENCE_COL = "total_encounters"
 VALUE_COLUMNS = {
     REFERENCE_COL: "float4",
     "flu1": "float4",
-    "flu3": "float4",
+    "resp_synd": "float4",
     "rsv": "float4",
     "covid": "float4",
     "diarrhea": "float4",

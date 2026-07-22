@@ -192,9 +192,9 @@ def nickel():
         crosswalk_version_id=CONST.CROSSWALK_VERSION,
     )
 
-    dp_noise_task = dp_noise_nickel_table(
-        long_table_name=config["long_table_name"],
-    )
+    # dp_noise_task = dp_noise_nickel_table(
+    #     long_table_name=config["long_table_name"],
+    # )
 
     geomapping_other_geos_task = nickel_geomapping_other_geos(
         long_table_name=config["long_table_name"],
@@ -224,7 +224,7 @@ def nickel():
         >> normalize_nickel
         >> sum_7d
         >> geomapping_county_task
-        >> dp_noise_task
+        # >> dp_noise_task
         >> geomapping_other_geos_task
         >> calc_percent_positive
     )
