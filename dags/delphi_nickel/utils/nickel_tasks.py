@@ -8,7 +8,7 @@ import dags.delphi_nickel.utils.constants as CONST
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.pipeline.operators.geomap_operator import run_geomap
 from dags.common.pipeline.utils.crosswalk import CROSSWALK_SCHEMA, resolve_crosswalk_table
-from dags.common.pipeline.utils.dp_noise import get_secret_key, noise_long_table
+from dags.common.pipeline.utils.dp_noise import derive_source_secret, noise_long_table
 
 
 @task(pool="postgres_pool")
@@ -168,13 +168,13 @@ def dp_noise_nickel_table(long_table_name: str, **context):
     back. The denom column is never modified -- only the `value` (numerator
     count) column is perturbed.
 
-    The canonical key per row joins DP_KEY_COLS (ascending by column name --
-    see `canonical_key`) plus signal: `age_group|geo_value|time_value|signal`
-    (CANON_VERSION v1). geo_value is unique across geo_types for nickel's
-    geo resolutions (state abbreviations, county FIPS codes, MSA codes, HRR
-    codes, "US" don't overlap), so geo_type is not included in the key --
-    moot at noise time regardless, since only county rows exist in the table
-    when this runs.
+    The canonical key per row joins DP_KEY_COLS (ascending by
+    column name -- see `canonical_key`) plus signal and epsilon:
+    `age_group|geo_value|time_value|signal|epsilon`. geo_value is unique across
+    geo_types for nickel's geo resolutions (state abbreviations, county FIPS
+    codes, MSA codes, HRR codes, "US" don't overlap), so geo_type is not included
+    in the key -- moot at noise time regardless, since only county rows exist in
+    the table when this runs.
 
     Uses a staging table to atomically replace the long table contents while
     preserving the primary key constraints created by `create_long_table`.
@@ -195,13 +195,16 @@ def dp_noise_nickel_table(long_table_name: str, **context):
 
     out = noise_long_table(
         df,
-        secret_key=get_secret_key(CONST.DP_SECRET_KEY_ENV),
+        secret_key=derive_source_secret(CONST.DP_SOURCE_KEY),
         measure_epsilons=CONST.DP_NOISE_MEASURES,
+        # Denominator signals are the only measures allowed through un-noised;
+        # any other signal present hard-fails in noise_long_table.
+        passthrough_measures=set(CONST.SIGNAL_ENCOUNTERTYPE_COLUMNS.values()),
         measure_col="signal",
         key_cols=CONST.DP_KEY_COLS,
     )
 
-    # Strip DP metadata columns (u, scale, key_version, algo, canon_version)
+    # Strip DP metadata columns (u, scale, key_version, algo)
     # added by noise_long_table -- the nickel long table schema doesn't
     # include them; only the noised `value` matters downstream.
     out = out.select(long_cols)
@@ -216,7 +219,5 @@ def dp_noise_nickel_table(long_table_name: str, **context):
     # Atomically replace the long table contents, preserving its primary key
     # constraints (which write_polars_df_to_postgres would drop on drop-create).
     pg_hook.run(
-        f"TRUNCATE {full_table};"
-        f" INSERT INTO {full_table} SELECT * FROM {staging_table};"
-        f" DROP TABLE {staging_table};"
+        f"TRUNCATE {full_table}; INSERT INTO {full_table} SELECT * FROM {staging_table}; DROP TABLE {staging_table};"
     )

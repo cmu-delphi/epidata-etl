@@ -92,14 +92,12 @@ def clear_everything(pg_hook, params: dict):
     pg_hook.run(f"""DROP SCHEMA IF EXISTS {dag_schema}_versioned CASCADE;""")
     pg_hook.run(f"""DROP SCHEMA IF EXISTS {pipeline_run_schema} CASCADE;""")
     trigger_list = [
-        f"after_anything_{dag_schema}",
         f"after_insert_{dag_schema}",
         f"after_update_{dag_schema}",
     ]
     for trigger in trigger_list:
         pg_hook.run(f"""DROP TRIGGER IF EXISTS {trigger} ON {dag_schema}_versioned.main;""")
     function_list = [
-        f"after_anything_function_{dag_schema}",
         f"after_insert_function_{dag_schema}",
         f"after_update_function_{dag_schema}",
     ]

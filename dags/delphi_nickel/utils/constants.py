@@ -134,4 +134,9 @@ DP_NOISE_MEASURES: dict[str, float] = {
     signal: 1.0 for signal in SIGNAL_ENCOUNTERTYPE_COLUMNS if signal not in SIGNAL_ENCOUNTERTYPE_COLUMNS.values()
 }
 
-DP_SECRET_KEY_ENV = "NICKEL_DP_SECRET_KEY"
+# Non-secret, per-source label. The effective PRF secret is
+# HMAC(DP_MASTER_SECRET_KEY, DP_SOURCE_KEY) -- structural domain separation from
+# every other source. Bump the trailing counter ("nickel-1" -> "-2") to
+# deliberately re-release this source: it re-randomizes every `u` for nickel
+# only (a release epoch), leaving the master and other sources untouched.
+DP_SOURCE_KEY = "nickel-1"
