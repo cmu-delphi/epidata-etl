@@ -1,10 +1,12 @@
 """module used to hold constants used by nickel."""
 
 import os
+from fractions import Fraction
 
 from airflow.sdk import Asset
 
 from dags.common.core import constants as GLOBAL_CONST
+from dags.common.pipeline.utils.dp_noise import DpConfig
 
 # How often the sensor polls for new data
 POKE_INTERVAL_IN_MIN = 10
@@ -88,6 +90,14 @@ LONG_TABLE_COLUMN_TYPES = {
     # that calc_percent_positive can compute percent positivity in a single
     # pass without a self-join.
     "denom": "DOUBLE PRECISION",
+    # Count-space DP Laplace variance of the noised numerator. noise_long_table
+    # emits it as a `<signal>_noise_var` measure row; dp_noise_nickel_table
+    # folds it onto its numerator's wide row (row-aligned like denom), then
+    # geo-aggregation and the 7-day sum carry it as a plain data column/measure
+    # -- both SUM it, and variances of independent draws add, so it stays exact.
+    # calc_percent_positive folds it into the Wilson CI. Lives only on this
+    # intermediate table, not the versioned percent-positive table.
+    "noise_var": "DOUBLE PRECISION",
 }
 
 # calc_percent_positive_task's output schema (percent positive `value` plus
@@ -126,24 +136,42 @@ CROSSWALK_VERSION = 20200101
 REFERENCE_DATE_CUTOFF = "2025-01-01"
 
 # --- differential privacy -------------------------------------------------
+# Mirrors the sleepcycle reference wiring (dags/delphi_sleepcycle/utils/
+# constants.py); theory and invariants live in docs/DIFFERENTIAL_PRIVACY.md.
+#
 # Key columns that uniquely identify a row within a signal partition of the
-# long table. geo_values are distinct across geo_types for nickel (state
-# abbreviations, county codes, MSA codes, HRR codes, "US" don't overlap), so
-# geo_type is not required in the canonical key.
+# long table. geo_type is not needed: geo_values don't overlap across
+# nickel's geo_types (state abbreviations, FIPS, MSA, HRR codes, "US").
 DP_KEY_COLS = ["geo_value", "time_value", "age_group"]
 
-# Per-signal epsilon. Only signals listed here get noised; others (e.g.
-# denominator signals) pass through untouched.
-#
-# Each row is an encounter event (not a person-day), so count sensitivity Δ=1
-# per event.
-DP_NOISE_MEASURES: dict[str, float] = {
-    signal: 1.0 for signal in SIGNAL_ENCOUNTERTYPE_COLUMNS if signal not in SIGNAL_ENCOUNTERTYPE_COLUMNS.values()
-}
+# Numerator signals to noise: every SIGNAL_ENCOUNTERTYPE_COLUMNS key that is not
+# itself a denominator (the denominators are the self-mapped total_encounters_*
+# entries). Denominator signals pass through un-noised (see passthrough_measures
+# in dp_noise_nickel_table).
+NOISED_SIGNALS = [
+    signal for signal in SIGNAL_ENCOUNTERTYPE_COLUMNS if signal not in SIGNAL_ENCOUNTERTYPE_COLUMNS.values()
+]
 
-# Non-secret, per-source label. The effective PRF secret is
-# HMAC(DP_MASTER_SECRET_KEY, DP_SOURCE_KEY) -- structural domain separation from
-# every other source. Bump the trailing counter ("nickel-1" -> "-2") to
-# deliberately re-release this source: it re-randomizes every `u` for nickel
-# only (a release epoch), leaving the master and other sources untouched.
-DP_SOURCE_KEY = "nickel-1"
+# Time-varying DP config, keyed by source_time: the DP task resolves the config
+# in effect at a snapshot's source_time, so old snapshots reproduce their
+# original noise. measure_epsilons lists the signals to noise (Fraction so the
+# canonical-key epsilon token is exact); key_epoch is the re-release counter
+# composed with DP_SOURCE_KEY_BASE into the PRF source key. For re-noise
+# contingencies (forward-only vs all-history), epsilon composition across
+# signals, and Δ=1, see docs/DIFFERENTIAL_PRIVACY.md.
+DP_CONFIGS = [
+    DpConfig(
+        valid_from="2000-01-01",
+        measure_epsilons={signal: Fraction(1) for signal in NOISED_SIGNALS},
+        key_epoch=1,
+    ),
+]
+
+# Non-secret, per-source base label; the PRF source key is
+# f"{DP_SOURCE_KEY_BASE}-{config.key_epoch}" (domain separation from other
+# sources -- see docs/DIFFERENTIAL_PRIVACY.md).
+DP_SOURCE_KEY_BASE = "nickel"
+
+# Signals deliberately published WITHOUT DP noise (explicit allowlist, so an
+# omission from DP_CONFIGS still hard-fails in noise_long_table). Empty today.
+UNNOISED_MEASURES: set = set()
