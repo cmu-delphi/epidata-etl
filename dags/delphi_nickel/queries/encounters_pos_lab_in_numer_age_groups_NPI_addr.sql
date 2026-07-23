@@ -228,6 +228,117 @@ labresults_by_patient as (
         and oc.nickel_patient_id = fc.nickel_patient_id
     -- TODO: Performance nit. Could filter out bad data here
 ),
+-- ============================================================================
+-- Diagnosis code (ICD-10) reference lists -- every dxcode this query looks
+-- for lives here, so the full set is visible in one place, same idea as the
+-- *_loincs lists above.
+--
+-- `*_dxcode_prefixes` are 3-character ICD-10 categories matched by prefix
+-- (catches every subcode under that category, e.g. 'J10' also matches
+-- J10.1, J10.81, etc). `*_dxcodes` are exact leaf codes matched precisely.
+-- ============================================================================
+flu1_dxcode_prefixes AS (
+    SELECT 'J09' AS dxcode_prefix UNION ALL
+    SELECT 'J10' UNION ALL
+    SELECT 'J11'
+),
+uri_dxcodes AS (
+    SELECT 'J06.9' AS dxcode
+),
+fever_dxcodes AS (
+    SELECT 'R50.9' AS dxcode UNION ALL
+    SELECT 'R50.81'
+),
+cough_dxcodes AS (
+    SELECT 'J00' AS dxcode UNION ALL
+    SELECT 'J01.9' UNION ALL
+    SELECT 'J02.8' UNION ALL
+    SELECT 'J02.9' UNION ALL
+    SELECT 'J05.1' UNION ALL
+    SELECT 'J20.9' UNION ALL
+    SELECT 'R05' UNION ALL
+    SELECT 'R05.1'
+),
+rsv_dxcodes AS (
+    SELECT 'B97.4' AS dxcode UNION ALL
+    SELECT 'J12.1' UNION ALL
+    SELECT 'J20.5' UNION ALL
+    SELECT 'J21.0'
+),
+covid_dxcodes AS (
+    SELECT 'U07.1' AS dxcode UNION ALL
+    SELECT 'J12.82'
+),
+diarrhea_dxcode_prefixes AS (
+    SELECT 'A00' AS dxcode_prefix UNION ALL
+    SELECT 'A01' UNION ALL
+    SELECT 'A02' UNION ALL
+    SELECT 'A03' UNION ALL
+    SELECT 'A04' UNION ALL
+    SELECT 'A05' UNION ALL
+    SELECT 'A06' UNION ALL
+    SELECT 'A07' UNION ALL
+    SELECT 'A08' UNION ALL
+    SELECT 'A09'
+),
+diarrhea_dxcodes AS (
+    SELECT 'R19.7' AS dxcode
+),
+-- Diagnosis rows can carry multiple comma-delimited ICD-10 codes (e.g.
+-- 'R05, R08'). Redshift has no native split-to-rows function, so we cross
+-- join a small numbers CTE and peel off one code per join via SPLIT_PART,
+-- then keep only as many rows as that dxcode list actually has -- this is
+-- a bounded fan-out against a tiny (20-row) table, not an unbounded
+-- cartesian product. Raise past 20 if a dxcode list ever has more codes.
+numbers AS (
+    SELECT 1 AS n UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL
+    SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL
+    SELECT 9 UNION ALL SELECT 10 UNION ALL SELECT 11 UNION ALL SELECT 12 UNION ALL
+    SELECT 13 UNION ALL SELECT 14 UNION ALL SELECT 15 UNION ALL SELECT 16 UNION ALL
+    SELECT 17 UNION ALL SELECT 18 UNION ALL SELECT 19 UNION ALL SELECT 20
+),
+dx_exploded AS (
+    SELECT
+        dx.nickel_patient_id,
+        dx.encounterid,
+        dx.dxdate,
+        trim(split_part(dx.dxcode, ',', num.n)) AS dxcode
+    FROM rwd_production.emr_lion.diagnosis dx
+    CROSS JOIN numbers num
+    WHERE dx.dxcode IS NOT NULL
+        AND num.n <= regexp_count(dx.dxcode, ',') + 1
+        AND trim(split_part(dx.dxcode, ',', num.n)) <> ''
+),
+-- Redshift rejects EXISTS-style correlated subqueries in a SELECT-list CASE
+-- or nested inside a JOIN's ON clause ("This type of correlated subquery
+-- pattern is not supported yet"). So classify each exploded code into its
+-- symptom categories here, once, via plain (non-correlated) LEFT JOINs --
+-- each lookup list's codes/prefixes are mutually exclusive as prefixes of
+-- a given code, so every join below matches at most one row, and this
+-- can't fan out multiple rows per dxcode.
+dx_classified AS (
+    SELECT
+        e.nickel_patient_id,
+        e.encounterid,
+        e.dxdate,
+        e.dxcode,
+        case when flu1p.dxcode_prefix is not null then 1 else 0 end as is_flu1,
+        case when uric.dxcode is not null then 1 else 0 end as is_uri,
+        case when feverc.dxcode is not null then 1 else 0 end as is_fever,
+        case when coughc.dxcode is not null then 1 else 0 end as is_cough,
+        case when rsvc.dxcode is not null then 1 else 0 end as is_rsv,
+        case when covidc.dxcode is not null then 1 else 0 end as is_covid,
+        case when diap.dxcode_prefix is not null or diac.dxcode is not null then 1 else 0 end as is_diarrhea
+    FROM dx_exploded e
+    LEFT JOIN flu1_dxcode_prefixes flu1p ON e.dxcode LIKE flu1p.dxcode_prefix || '%'
+    LEFT JOIN uri_dxcodes uric ON e.dxcode = uric.dxcode
+    LEFT JOIN fever_dxcodes feverc ON e.dxcode = feverc.dxcode
+    LEFT JOIN cough_dxcodes coughc ON e.dxcode = coughc.dxcode
+    LEFT JOIN rsv_dxcodes rsvc ON e.dxcode = rsvc.dxcode
+    LEFT JOIN covid_dxcodes covidc ON e.dxcode = covidc.dxcode
+    LEFT JOIN diarrhea_dxcode_prefixes diap ON e.dxcode LIKE diap.dxcode_prefix || '%'
+    LEFT JOIN diarrhea_dxcodes diac ON e.dxcode = diac.dxcode
+),
 filtered_enc as (
     (select
         -- Fill reference_date as best we can
@@ -288,39 +399,13 @@ filtered_enc as (
 patient_dx as (
     select
         filtered_enc.*,
-        case
-            when dxcode like '%J09%' or dxcode like '%J10%' or dxcode like '%J11%' then 1
-            else 0
-        end as flu1,
-        case
-            when dxcode like '%J06.9%' then 1
-            else 0
-        end as uri,
-        case
-            when dxcode like '%R50.9%' then 1
-            else 0
-        end as fever,
-        case
-            when dxcode like '%J00%' or dxcode like '%J01.9%' or dxcode like '%J02.8%'
-                or dxcode like '%J02.9%' or dxcode like '%J05.1%' or dxcode like '%J20.9%'
-                or dxcode like '%R05.1%' then 1
-            else 0
-        end as cough,
-        case
-            when dxcode like '%B97.4%' or dxcode like '%J12.1%' or dxcode like '%J20.5%' 
-                or dxcode like '%J21.0%' then 1
-            else 0
-        end as rsv,
-        case
-            when dxcode like '%U07.1%' or dxcode like '%J12.82%' then 1
-            else 0
-        end as covid,
-        case
-        	when dxcode like '%A00%' or dxcode like '%A01%' or dxcode like '%A02%'
-        		or dxcode like '%A03%' or dxcode like '%A04%' or dxcode like '%A05%'
-        		or dxcode like '%A06%' or dxcode like '%A07%' or dxcode like '%A08%'
-        		or dxcode like '%A09%' or dxcode like '%R19.7%' then 1
-        end as diarrhea,
+        dx.is_flu1 as flu1,
+        dx.is_uri as uri,
+        dx.is_fever as fever,
+        dx.is_cough as cough,
+        dx.is_rsv as rsv,
+        dx.is_covid as covid,
+        dx.is_diarrhea as diarrhea,
         -- <0, 0-4, 5-17, 18-49, 50-64, 65+
         case
 	        when DATEDIFF(year, pnt.birthdate, getdate()) < 1 then '<1'
@@ -343,26 +428,21 @@ patient_dx as (
     -- Diarrhea dxcodes are the exception: they're only matched to the same
     -- encounter (via encounterid), not via the 28 day window, since we want
     -- diarrhea diagnoses tied specifically to the encounter they occurred in.
+    -- dx_classified already drops NULL dxcode rows (see dx_exploded's WHERE
+    -- clause above) and precomputes is_diarrhea, so this join has no
+    -- correlated subqueries -- see the note on dx_classified for why that
+    -- matters on Redshift.
     left join
-        -- Ignore diagnoses with NULL dxcode.
-        -- We don't know if those belong in the numerator or denominator.
-        -- This removes ~1% of diagnose
-        (select * from rwd_production.emr_lion.diagnosis where dxcode is not NULL) as dx
+        dx_classified as dx
         on filtered_enc.nickel_patient_id = dx.nickel_patient_id
             and (
                 (
-                    not (dx.dxcode like '%A00%' or dx.dxcode like '%A01%' or dx.dxcode like '%A02%'
-                        or dx.dxcode like '%A03%' or dx.dxcode like '%A04%' or dx.dxcode like '%A05%'
-                        or dx.dxcode like '%A06%' or dx.dxcode like '%A07%' or dx.dxcode like '%A08%'
-                        or dx.dxcode like '%A09%' or dx.dxcode like '%R19.7%')
+                    dx.is_diarrhea = 0
                     and dx.dxdate between DATEADD(day, -14, filtered_enc.reference_date) and DATEADD(day, 14, filtered_enc.reference_date)
                 )
                 or
                 (
-                    (dx.dxcode like '%A00%' or dx.dxcode like '%A01%' or dx.dxcode like '%A02%'
-                        or dx.dxcode like '%A03%' or dx.dxcode like '%A04%' or dx.dxcode like '%A05%'
-                        or dx.dxcode like '%A06%' or dx.dxcode like '%A07%' or dx.dxcode like '%A08%'
-                        or dx.dxcode like '%A09%' or dx.dxcode like '%R19.7%')
+                    dx.is_diarrhea = 1
                     and dx.encounterid = filtered_enc.encounterid
                 )
             )
@@ -383,7 +463,14 @@ patient_dx as (
         filtered_enc.state,
         filtered_enc.zip,
         pnt.birthdate,
-        dx.dxcode
+        dx.dxcode,
+        dx.is_flu1,
+        dx.is_uri,
+        dx.is_fever,
+        dx.is_cough,
+        dx.is_rsv,
+        dx.is_covid,
+        dx.is_diarrhea
 ),
 patient_symptoms_by_day as (
     select
