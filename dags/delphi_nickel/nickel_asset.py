@@ -34,7 +34,7 @@ DAG_PARAMS = GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS | GLOBAL_CONST.DAG_CONTROL_P
     max_active_runs=1,
 )
 def nickel_asset():
-    @task(trigger_rule="none_failed_min_one_success")
+    @task(trigger_rule="none_failed_min_one_success", multiple_outputs=True)
     def generate_source_full_path(source_type="encountertype_pathogens", **context):
         source_date_param = context["params"].get("source_date")
         date_str = (
