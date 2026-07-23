@@ -4,9 +4,10 @@ import re
 from datetime import datetime
 
 import pendulum
+import structlog
 from airflow.exceptions import AirflowFailException
-from airflow.providers.sftp.sensors.sftp import SFTPSensor
-from airflow.sdk import Label, Metadata, Param, dag, task
+from airflow.providers.sftp.hooks.sftp import SFTPHook
+from airflow.sdk import Label, Metadata, Param, PokeReturnValue, dag, task
 
 import dags.delphi_nickel.utils.constants as CONST
 from dags.common.asset.operators.sftp_to_s3_operator import SFTPToS3Operator
@@ -42,7 +43,10 @@ def nickel_asset():
             else pendulum.parse(source_date_param).format("YYYYMMDD")
         )
         file_name = f"{date_str}_{source_type}_000.parquet"  # "data.parquet" is a small sample I made
-        return f"{CONST.SRC_PATH_PREFIX}/{source_type}/{date_str}/{file_name}"
+        return {
+            "source_path": f"{CONST.SRC_PATH_PREFIX}/{source_type}/{date_str}/{file_name}",
+            "date_str": date_str,
+        }
 
     @task.branch
     def branch_on_run_type(**context):
@@ -62,17 +66,39 @@ def nickel_asset():
         elif re.search("backfill", context["run_id"]):
             raise AirflowFailException("Backfill should be run with nickel_backfill_assets")
 
-    source_path = generate_source_full_path()
+    source_info = generate_source_full_path()
+    source_path = source_info["source_path"]
+    date_str = source_info["date_str"]
 
-    check_for_updates = SFTPSensor(
-        task_id="check_for_updates",
-        path=source_path,
+    @task.sensor(
         poke_interval=CONST.POKE_INTERVAL_IN_MIN * 60,
         timeout=24 * 60 * 60,
         mode="reschedule",
-        sftp_conn_id=CONST.SSH_CONN_ID,
         trigger_rule="all_done_min_one_success",
     )
+    def check_for_updates(source_path, date_str, **context):
+        logger = structlog.get_logger("airflow.task")
+
+        # Don't re-pull if we've already ingested a file for this source_date
+        # (or a later one) -- otherwise a @continuous schedule re-pulls the
+        # same day's vendor file on every run cycle, since it stays present at
+        # the same date-based SFTP path all day.
+        latest_s3_file = get_s3_latest_file_metadata(
+            GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID
+        )
+        if latest_s3_file and latest_s3_file.source_date >= date_str:
+            logger.info(
+                "Already ingested data for this source date; waiting for a newer one.",
+                source_date=date_str,
+                latest_s3_source_date=latest_s3_file.source_date,
+            )
+            return PokeReturnValue(is_done=False)
+
+        hook = SFTPHook(CONST.SSH_CONN_ID)
+        if not hook.isfile(source_path):
+            return PokeReturnValue(is_done=False)
+
+        return PokeReturnValue(is_done=True)
 
     @task(trigger_rule="none_failed_min_one_success")
     def generate_new_raw_filename(**context):
@@ -116,11 +142,12 @@ def nickel_asset():
         yield Metadata(asset=CONST.ASSET, extra=merged_file)
 
     run_type = branch_on_run_type()
+    is_source_updated = check_for_updates(source_path, date_str)
     asset_metadata = add_asset_metadata(new_raw_filename)
-    source_path >> run_type
+    source_info >> run_type
 
     # Scheduled run, try to pull from API and load to S3.
-    run_type >> Label("scheduled") >> check_for_updates >> new_raw_filename >> pull_nickel_from_api >> asset_metadata
+    run_type >> Label("scheduled") >> is_source_updated >> new_raw_filename >> pull_nickel_from_api >> asset_metadata
     # Manual run, pull from API and upload to S3.
     run_type >> Label("manual, pull from api") >> new_raw_filename >> pull_nickel_from_api >> asset_metadata
     # Manual run, but data is already in S3.
