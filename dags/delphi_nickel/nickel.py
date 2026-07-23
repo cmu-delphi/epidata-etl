@@ -20,7 +20,7 @@ from dags.common.pipeline.utils.helper_functions import (
     run_sql,
 )
 from dags.delphi_nickel.utils.nickel_tasks import (
-    dp_noise_nickel_table,
+    # dp_noise_nickel_table,
     nickel_geomapping_county,
     nickel_geomapping_other_geos,
 )
