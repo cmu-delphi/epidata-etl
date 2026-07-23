@@ -237,6 +237,101 @@ def test_treats_nan_like_null(pg_hook_delphi):
     assert out[date(2025, 1, 9)] == pytest.approx(6.0)  # mean(3..9)
 
 
+def test_integer_value_col_does_not_error_on_nan_check(pg_hook_delphi):
+    """Regression test: an INTEGER value_col (e.g. nrevss's Detections column)
+    must not hit Postgres's "invalid input syntax for type integer: NaN" --
+    NaN only exists in the float/numeric domain, so the NaN-check casts to
+    double precision first rather than comparing the raw column to 'NaN'.
+    """
+    int_src = f"test_schema.smooth_int_src__{CONSTS.DEFAULT_DS_NODASH}"
+    int_out = f"test_schema.smooth_int_out__{CONSTS.DEFAULT_DS_NODASH}"
+    d = [date(2025, 1, n) for n in range(1, 11)]
+    df = pl.DataFrame(
+        {
+            "time_value": d,
+            "geo_type": ["county"] * 10,
+            "geo_value": ["A"] * 10,
+            "measure": ["m"] * 10,
+            "value": [n + 1 for n in range(10)],
+        },
+        strict=False,
+    )
+    pg_hook_delphi.write_polars_df_to_postgres(
+        df,
+        int_src,
+        schema_types={
+            "time_value": "date",
+            "geo_type": "varchar",
+            "geo_value": "varchar",
+            "measure": "varchar",
+            "value": "integer",
+        },
+        mode="drop-create",
+    )
+    try:
+        params = {
+            "params": {
+                **PARAMS["params"],
+                "from_table_name": f"smooth_int_src__{CONSTS.DEFAULT_DS_NODASH}",
+                "to_table_name": f"smooth_int_out__{CONSTS.DEFAULT_DS_NODASH}",
+            }
+        }
+        run_sql_file(pg_hook_delphi, SQL, params)
+        out = get_table_data(pg_hook_delphi, int_out, "polars").sort("time_value")
+        assert out["time_value"].to_list() == [date(2025, 1, n) for n in range(7, 11)]
+        assert out["value"].to_list() == [pytest.approx(4.0 + n) for n in range(4)]
+    finally:
+        pg_hook_delphi.run(f"DROP TABLE IF EXISTS {int_src}; DROP TABLE IF EXISTS {int_out};")
+
+
+def test_timestamp_time_value_does_not_error_on_trim(pg_hook_delphi):
+    """Regression test: a TIMESTAMP time_value column (e.g. nrevss's
+    Mmwrweek_end) must not hit Postgres's "operator does not exist: timestamp
+    without time zone + integer" -- bounds casts min_time/max_time to date so
+    the trim arithmetic (`min_time + window_span_days`) stays valid regardless
+    of whether the source column is date or timestamp.
+    """
+    ts_src = f"test_schema.smooth_ts_src__{CONSTS.DEFAULT_DS_NODASH}"
+    ts_out = f"test_schema.smooth_ts_out__{CONSTS.DEFAULT_DS_NODASH}"
+    d = [date(2025, 1, n) for n in range(1, 11)]
+    df = pl.DataFrame(
+        {
+            "time_value": d,
+            "geo_type": ["county"] * 10,
+            "geo_value": ["A"] * 10,
+            "measure": ["m"] * 10,
+            "value": [float(n + 1) for n in range(10)],
+        },
+        strict=False,
+    )
+    pg_hook_delphi.write_polars_df_to_postgres(
+        df,
+        ts_src,
+        schema_types={
+            "time_value": "timestamp",
+            "geo_type": "varchar",
+            "geo_value": "varchar",
+            "measure": "varchar",
+            "value": "float8",
+        },
+        mode="drop-create",
+    )
+    try:
+        params = {
+            "params": {
+                **PARAMS["params"],
+                "from_table_name": f"smooth_ts_src__{CONSTS.DEFAULT_DS_NODASH}",
+                "to_table_name": f"smooth_ts_out__{CONSTS.DEFAULT_DS_NODASH}",
+            }
+        }
+        run_sql_file(pg_hook_delphi, SQL, params)
+        out = get_table_data(pg_hook_delphi, ts_out, "polars").sort("time_value")
+        assert out["time_value"].to_list() == [date(2025, 1, n) for n in range(7, 11)]
+        assert out["value"].to_list() == [pytest.approx(4.0 + n) for n in range(4)]
+    finally:
+        pg_hook_delphi.run(f"DROP TABLE IF EXISTS {ts_src}; DROP TABLE IF EXISTS {ts_out};")
+
+
 # Dense Jan1-Jan10 with an interior hole at Jan9. Jan10's window (Jan4-Jan10)
 # has present days {4,5,6,7,8,10} (Jan9 missing) -- present_count=6, sum=40.
 _FILL_MODE_ROWS = [("A", date(2025, 1, n + 1), float(n + 1)) for n in range(10) if n != 8]
@@ -298,3 +393,69 @@ def test_null_fill_avg_extrapolates_a_full_window_sum(pg_hook_delphi):
     run_sql_file(pg_hook_delphi, SQL, params)
     out = _out_map(pg_hook_delphi)
     assert out[date(2025, 1, 10)] == pytest.approx((40 / 6) * 7)
+
+
+# --- noise_var propagation (var of a mean over present days) -----------------
+
+def _write_src_with_noise_var(pg_hook, rows: list[tuple[str, date, float, float]]):
+    """rows: (geo_value, time_value, value, noise_var) for geo_type=county, measure=m."""
+    df = pl.DataFrame(
+        {
+            "time_value": [r[1] for r in rows],
+            "geo_type": ["county"] * len(rows),
+            "geo_value": [r[0] for r in rows],
+            "measure": ["m"] * len(rows),
+            "value": [r[2] for r in rows],
+            "noise_var": [r[3] for r in rows],
+        },
+        strict=False,
+    )
+    pg_hook.write_polars_df_to_postgres(
+        df,
+        SRC,
+        schema_types={
+            "time_value": "date",
+            "geo_type": "varchar",
+            "geo_value": "varchar",
+            "measure": "varchar",
+            "value": "float8",
+            "noise_var": "float8",
+        },
+        mode="drop-create",
+    )
+
+
+def _out_noise_var_map(pg_hook, geo="A") -> dict[date, float | None]:
+    df = get_table_data(pg_hook, OUT, "polars").filter(pl.col("geo_value") == geo).sort("time_value")
+    return dict(zip(df["time_value"].to_list(), df["noise_var"].to_list()))
+
+
+_NV_PARAMS = {"params": {**PARAMS["params"], "noise_var_col": "noise_var"}}
+
+
+def test_noise_var_smoothed_as_variance_of_mean_full_window(pg_hook_delphi):
+    """noise_var is smoothed as the variance of a MEAN over the present days:
+    sum(noise_var)/m^2, not the plain window mean. Dense d1-d10, noise_var=2.0/day,
+    so a full 7-day window has sum=14, m=7 -> 14/49."""
+    rows = [("A", date(2025, 1, n), float(n), 2.0) for n in range(1, 11)]
+    _write_src_with_noise_var(pg_hook_delphi, rows)
+
+    run_sql_file(pg_hook_delphi, SQL, _NV_PARAMS)
+    nv = _out_noise_var_map(pg_hook_delphi)
+
+    # d7: window d1-d7, present_count=7, sum(noise_var)=14 -> 14/7^2
+    assert nv[date(2025, 1, 7)] == pytest.approx(14.0 / 49.0)
+
+
+def test_noise_var_uses_present_days_when_window_has_missing_days(pg_hook_delphi):
+    """When a window has fewer than window_days present (m < 7), the divisor is
+    m^2 (present days), not window_days^2 -- consistent with the value's mean over
+    present days. Dense d1-d10 with an interior hole at d9: d10's window (d4-d10)
+    has present days {4,5,6,7,8,10} = 6, so sum=12 -> 12/6^2."""
+    rows = [("A", date(2025, 1, n), float(n), 2.0) for n in range(1, 11) if n != 9]
+    _write_src_with_noise_var(pg_hook_delphi, rows)
+
+    run_sql_file(pg_hook_delphi, SQL, _NV_PARAMS)
+    nv = _out_noise_var_map(pg_hook_delphi)
+
+    assert nv[date(2025, 1, 10)] == pytest.approx(12.0 / 36.0)  # m=6, not 7

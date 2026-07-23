@@ -297,15 +297,18 @@ patient_dx as (
             else 0
         end as uri,
         case
-            when dxcode like '%R50.9%' or dxcode like '%R50.81%' then 1
+            when dxcode like '%R50.9%' then 1
             else 0
         end as fever,
         case
-            when dxcode like '%J00%' or dxcode like '%J02.8%' or dxcode like '%J02.9%' or dxcode like '%J05.1%' or dxcode like '%J05.8%' or dxcode like '%J05.9%' then 1
+            when dxcode like '%J00%' or dxcode like '%J01.9%' or dxcode like '%J02.8%'
+                or dxcode like '%J02.9%' or dxcode like '%J05.1%' or dxcode like '%J20.9%'
+                or dxcode like '%R05.1%' then 1
             else 0
         end as cough,
         case
-            when dxcode like '%B97.4%' or dxcode like '%J12.1%' or dxcode like '%J20.5%' or dxcode like '%J21.0%' then 1
+            when dxcode like '%B97.4%' or dxcode like '%J12.1%' or dxcode like '%J20.5%'
+                or dxcode like '%J21.0%' then 1
             else 0
         end as rsv,
         case
@@ -313,8 +316,8 @@ patient_dx as (
             else 0
         end as covid,
         case
-        	when dxcode like '%A00%' or dxcode like '%A01%' or dxcode like '%A02%' 
-        		or dxcode like '%A03%' or dxcode like '%A04%' or dxcode like '%A05%' 
+        	when dxcode like '%A00%' or dxcode like '%A01%' or dxcode like '%A02%'
+        		or dxcode like '%A03%' or dxcode like '%A04%' or dxcode like '%A05%'
         		or dxcode like '%A06%' or dxcode like '%A07%' or dxcode like '%A08%'
         		or dxcode like '%A09%' or dxcode like '%R19.7%' then 1
         end as diarrhea,
@@ -337,13 +340,32 @@ patient_dx as (
     -- was in a different setting (inpatient, ambulatory, etc) or associated
     -- with a different encounter for that patient_. We use 14 days because
     -- respiratory infections last about that long.
+    -- Diarrhea dxcodes are the exception: they're only matched to the same
+    -- encounter (via encounterid), not via the 28 day window, since we want
+    -- diarrhea diagnoses tied specifically to the encounter they occurred in.
     left join
         -- Ignore diagnoses with NULL dxcode.
         -- We don't know if those belong in the numerator or denominator.
         -- This removes ~1% of diagnose
         (select * from rwd_production.emr_lion.diagnosis where dxcode is not NULL) as dx
         on filtered_enc.nickel_patient_id = dx.nickel_patient_id
-            and dx.dxdate between DATEADD(day, -14, filtered_enc.reference_date) and DATEADD(day, 14, filtered_enc.reference_date)
+            and (
+                (
+                    not (dx.dxcode like '%A00%' or dx.dxcode like '%A01%' or dx.dxcode like '%A02%'
+                        or dx.dxcode like '%A03%' or dx.dxcode like '%A04%' or dx.dxcode like '%A05%'
+                        or dx.dxcode like '%A06%' or dx.dxcode like '%A07%' or dx.dxcode like '%A08%'
+                        or dx.dxcode like '%A09%' or dx.dxcode like '%R19.7%')
+                    and dx.dxdate between DATEADD(day, -14, filtered_enc.reference_date) and DATEADD(day, 14, filtered_enc.reference_date)
+                )
+                or
+                (
+                    (dx.dxcode like '%A00%' or dx.dxcode like '%A01%' or dx.dxcode like '%A02%'
+                        or dx.dxcode like '%A03%' or dx.dxcode like '%A04%' or dx.dxcode like '%A05%'
+                        or dx.dxcode like '%A06%' or dx.dxcode like '%A07%' or dx.dxcode like '%A08%'
+                        or dx.dxcode like '%A09%' or dx.dxcode like '%R19.7%')
+                    and dx.encounterid = filtered_enc.encounterid
+                )
+            )
     left join
         labresults_by_patient as labs
         on filtered_enc.nickel_patient_id = labs.nickel_patient_id

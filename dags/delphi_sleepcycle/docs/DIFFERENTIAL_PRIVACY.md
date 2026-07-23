@@ -1,180 +1,254 @@
+# Differential privacy for count-proportion signals
 
-# Differential privacy for proportion data — design notes
+Status: **implemented**. Sleepcycle is the reference pipeline; nickel is the
+second integration. This doc gives the design overview and the checklist for
+adding DP to a new pipeline; the appendix records the design decisions that
+make re-noising *possible but never accidental*.
 
-Status: **implemented** for sleepcycle. The pseudo-random function (PRF) core
-lives in `dags/common/pipeline/utils/dp_noise.py` (pure numpy/polars/stdlib,
-no Airflow), with invariant tests in `tests/common/test_dp_noise.py`.
-`short_simulations.py` (marimo) is the simulation/visualization notebook and
-imports the same core rather than re-defining it.
+Code map:
 
-## Problem
+- **Core**: `dags/common/pipeline/utils/dp_noise.py` — pure polars/numpy/stdlib
+  (no Airflow), unit-testable; the docstrings are the API reference.
+- **Tests**: `tests/common/test_dp_noise.py` — invariants (determinism,
+  drift-stability, revision reuse) plus **golden vectors** that freeze the
+  canonical-key serialization (see appendix C before touching a failing one).
+- **Reference pipeline**: `dags/delphi_sleepcycle/utils/sleepcycle_tasks.py`,
+  `utils/constants.py` (the `--- differential privacy ---` block), and
+  `include/sql/sleepcycle/*.sql`.
+- **Notebook**: `docs/short_simulations.py` (marimo) imports the core for
+  spread visualization; it is not a second implementation.
 
-The Sleepcycle measure we plan to release is `pct_cough_2_plus`, which is a
-binomial measure: number of users with 2+ coughs in a session, divided by total
-users and turned into a percentage. The data is **revised**: the logical key is
-`(geo, time, report_time)`, and a later `report_time` can revise both the value
-and `n` for an existing `(geo, time)`, or introduce `(geo, time)` pairs that
-were never reported before (value drift), or introduce new measures (schema
-drift). We want to add privacy noise to this signal.
+## Design overview
 
-Two hard requirements:
+**What we protect.** Released signals are binomial proportions (e.g.
+`pct_cough_2_plus` = users with 2+ coughs / `user_count`) at daily county
+grain, and the data is **revised**: a later `report_time` can change the value
+and `n` of an existing `(geo, time)`, introduce never-reported `(geo, time)`
+pairs, or introduce new measures. Two hard requirements follow:
 
-1. **Spend the privacy budget once per `(geo, time, measure)`.** A single draw
-   from the noise distribution, reused across all `report_time` revisions.
-2. **Be canonical under schema drift.** New geos/times must get fresh,
-   independent noise *without* changing the noise already assigned to existing
-   keys, and without a stateful central counter.
+1. **Spend the privacy budget once per `(geo, time, measure)`** — one noise
+   draw, reused across all revisions (fresh noise per revision could be
+   averaged toward the true value).
+2. **Be canonical under schema drift** — new geos/times/measures get fresh,
+   independent noise without disturbing existing draws and without a stateful
+   central counter.
 
-## Mechanism: PRF-keyed quantile reuse
-
-We back out the numerator **count** (e.g. `pct_cough_2_plus / 100 * user_count`)
-per `(geo, time)` and add Laplacian noise to that count. The pipeline then stays
-in count space (the noised value remains a count) and only divides back to a
-percent in the **final** post-process, after geo-aggregation and smoothing --
-see README.md "Count-space pipeline". 
-
-Derive each key's randomness from a keyed pseudo-random function (a PRF), then
-map a fixed quantile through the inverse Laplace CDF at the *current* scale:
-
-```
-u(geo, time, measure, release) = HMAC-SHA256(secret_key, "geo|time|measure|release")  -> uint64 -> [0, 1)
-b                     = Δ / epsilon                       # Laplace scale on the count
-noised_count          = count + laplace_quantile(u, b)    # inverse CDF at fixed u
-
-laplace_quantile(u, b) = -b * sign(u-0.5) * ln(1 - 2|u-0.5|)
-```
-
-- `u` is the single randomness source per key — drawn once, reused forever.
-- `b = Δ/ε` is the noise scale on the **count**, with Δ=1: a daily count has L1
-  sensitivity 1 (one person contributes at most one user-day per (geo, day)),
-  **independent of the denominator `n`** — that independence is exactly why we
-  noise the count.
-- The noised value **stays a count**: we do *not* divide or clip here. Dividing
-  back to a percent (`100 * num / denom`) and clipping to `[0,100]` — which also
-  enforces non-negativity — is the single non-linear **final** post-process step,
-  run after geo-aggregation and smoothing so it can't bias an upstream sum. Both
-  are post-processing and don't affect the privacy guarantee.
-
-### Why this satisfies the requirements
-
-- One draw, budget spent once - `u` is the only randomness; every `report_time`
-  is a deterministic function of the same `u`. Revisions cost no extra budget.
-- Revision-stable - same `(geo, time, measure)` → same `u` forever. Reusing the
-  draw blocks the averaging attack (independent-per-revision noise could be
-  averaged toward zero).
-- Canonical under schema drift - a new key hashes to its own independent `u`.
-  Existing keys never depend on the set of keys present → untouched. Stateless,
-  order-independent, reconstructible from `(raw data, secret_key)` alone.
-
-## Implementation
-
-`dags/common/pipeline/utils/dp_noise.py`:
-
-- `canonical_key(fields, measure, release)` — builds `"field1|...|fieldN|measure|release"`,
-  where `fields` is a `{column_name: value}` mapping joined **ascending by column
-  name** (not caller order — a future caller can't accidentally reorder columns
-  and shift an existing key's string); `measure`/`release` are pinned after the
-  sorted fields since they aren't per-row identity columns. **Asserts** no field
-  contains the `|` separator (injectivity guard).
-- `prf_uniform(secret_key, keys)` — HMAC-SHA256 → uniform `[0,1)`. The only
-  non-vectorized step (one hash per key, not per draw).
-- `laplace_quantile(u, b)` — vectorized inverse Laplace CDF.
-- `noise_counts_prf(df, *, secret_key, measure, key_cols=("geo_value", "time_value"), value_col="value", ...)` —
-  vectorized; `value_col` already holds the numerator **count**, and this
-  **overwrites it** with the noised count (no divide, no clip) and adds `u`,
-  `scale` (the count spread `Δ/ε`), and the `key_version`/`algo`/`canon_version`/
-  `release_num` stamp columns. A noised count may be negative; non-negativity / `[0,100]`
-  truncation is the job of the final post-process, not this function.
-- `noise_long_table(df, *, measure_epsilons, ...)` — applies the above per measure
-  over a long table; measures absent from `measure_epsilons` pass through untouched
-  (this is how the `user_count` denominator measure rides through unperturbed).
-- `get_secret_key(env_var)` — reads and validates the PRF secret key from the
-  named env var (sleepcycle passes `SLEEPCYCLE_DP_SECRET_KEY`, nickel passes
-  `NICKEL_DP_SECRET_KEY`; centralized here since the fetch/validate logic is
-  identical, only the env var name differs per pipeline). Production must
-  source it from a secret manager (the env var is a local-dev sketch).
-
-`short_simulations.py` imports `prf_uniform`/`laplace_quantile`/
-`noise_counts_prf` from the util, so notebook and pipeline can't drift; its
-`generate_data_over_props_vectorized` (position-seeded RNG, `draws=1000`) is a
-spread-visualization artifact only — production needs **one** content-keyed draw
-per `(geo, time, measure)`.
-
-Invariants are tested in `tests/common/test_dp_noise.py`
-(determinism, schema-drift stability, revision reuse, measure independence,
-separator rejection) and demoed in the notebook's "invariant demo" cell.
-
-## Where it runs
-
-Pure deterministic transform: `output = f(raw, secret_key)`. In the sleepcycle
-pipeline (`dags/delphi_sleepcycle/sleepcycle_pipeline.py`) the order is (count
-space throughout until the final divide — see README.md "Count-space pipeline"):
+**Mechanism: PRF-keyed quantile reuse.** Back out the numerator *count*
+(`k = pct/100 * n`), then add Laplace noise to the count, deriving the
+randomness from a keyed hash of the row's identity:
 
 ```
-load raw -> normalize (counts) -> DP noise (county counts) -> geomap (->state, SUM)
-         -> smooth (counts) -> post-process (counts -> percent, clip [0,100]) -> versioning
+u = HMAC-SHA256(secret, "geo|time|measure|ε") -> uint64 -> [0, 1)   # one quantile per key, forever
+b = Δ/ε, Δ = 1          # one person shifts a daily (geo, day) count by at most 1
+noised_count = k + laplace_quantile(u, b)                           # inverse Laplace CDF at fixed u
 ```
 
-The DP step is the `dp_noise_sleepcycle_table` **Python task**: it reads the
-normalized long count table, noises the county-level numerator counts, and writes
-a `*_noised_*` count table that geomapping consumes. County→state aggregation
-(a SUM of the already-noised counts) is **post-processing** — no extra budget, and
-it averages the noise down (utility win). The `*_noised_*` table is a
-materialization, not a source of truth; a lost table rebuilds bit-identically
-from `(normalized rows, secret_key)`.
+- Same key → same `u` forever: revisions re-derive identical noise
+  (deterministic, stateless, rebuilt bit-identically from
+  `(raw, secret, config)` — no stored noise table to lose).
+- A new key hashes to its own independent `u`; existing keys never depend on
+  which other keys are present.
+- `ε` is folded into the key seed on purpose: changing it re-randomizes `u`
+  automatically (appendix A).
+- Δ=1 is independent of the denominator `n` — that independence is exactly why
+  we noise the count, not the proportion.
 
-A pgcrypto SQL twin of the DP step (parity-tested against the numpy
-implementation) was prototyped and removed; search the commit log for
-"sql twin" to recover it.
+**Count space until the very end.** The long table holds numerator count rows
+plus an un-noised `user_count` denominator row per `(geo, time)`. Everything
+after the DP step is linear in counts — geo-aggregation is a crosswalk SUM,
+smoothing a windowed mean — so both are *post-processing*: no extra budget, and
+aggregation averages the noise down. The single non-linear step (divide to
+percent, clip to `[0,100]`) runs last, where it cannot bias an upstream sum:
 
-## Q&A / decisions
+```
+load -> normalize (counts) -> DP noise (county counts) -> geomap (SUM)
+     -> smooth (7d mean) -> post-process (percent + CI, clip) -> versioning
+```
 
-### Future-proofing the hash + adding keys/streams
+**Exact CIs by variance propagation.** The DP step stamps each noised row with
+`noise_var = 2b²` (count-space Laplace variance; 0 for un-noised passthrough).
+Because the pipeline is linear, the variance composes exactly: geomap SUMs it
+(independent draws → variances add), smoothing emits `Σ var / m²` over the `m`
+present days, and the final Wilson interval folds in `c = noise_var / n²`.
+Un-noised measures get the plain Wilson interval automatically. The one
+remaining approximation: `n` is treated as exact (see Guarantees).
 
-Expect to add keys/streams over time; handle it with versioning, not a redesign.
+## Writing a new DP pipeline
 
-1. **Persist `key_version`/`algo` per output row** (done — stamped by
-  `noise_counts_prf`). Rotation or a hash-algorithm change doesn't break
-  reproducibility of old rows; treat a rotation as a new release epoch.
-2. **Derive sub-keys from one master via HMAC** (HKDF-style): a second independent
-  stream is `subkey = HMAC(master_key, "purpose-label")`, then key the PRF with
-  `subkey`. One master secret spawns arbitrarily many reproducible streams.
-3. **New dimensions are free.** `measure` is in the hash input, so new
-  measures/geo_types get independent `u` automatically.
-4. **The real fragility is the canonical-key *serialization*, not the algorithm.**
-  Format drift (separator, date format, FIPS padding) silently re-randomizes
-  every `u` and reopens the averaging attack with no error. Defenses, all in
-  place: version the spec (`canon_version`); injective key string (the `|`
-  charset assert in `canonical_key`). Watch `time_value` string
-  formatting and zero-padded FIPS as drift points.
-5. **`secret_key` is the entire privacy guarantee.** Secret manager / KMS, never
-  logged, never committed. See feedback: never read secrets files.
-6. **Budget allocation across geos/measures**: if we ever *also* release
-  directly-noised aggregates at a coarser geo, or protect a person across a
-  multi-day window, ε must be split across those releases (the code once carried
-  `days_in_window`/`n_geos` divisors for this; removed as unused — reintroduce
-  deliberately if the release shape changes). County→state aggregation of
-  already-noised values is post-processing (no extra budget).
-7. **`RELEASE_NUM` is the release-epoch counter**, folded into the canonical key
-  (`geo|time|measure|release`). It exists because changing a measure's epsilon
-  is a real event that must not reuse `u`: the two releases `v1 = k + b1*g(u)`
-  and `v2 = k + b2*g(u)` are two linear equations in the two unknowns `k` and
-  `g(u)`, so an attacker who sees both solves for the exact true count. Bumping
-  `RELEASE_NUM` re-randomizes every `u` at once, so any epsilon change requires
-  a bump — this is the default, deliberate knob for re-releasing (key rotation
-  is the heavier alternative, useful when the secret itself is suspect).
-- Schema: long-format from day one: Key on `(geo, time, measure)` from the
-  start. A new source column → pivot long → new `measure` value → **new rows,
-  never a new key column**; existing `u` are untouched. A `measure` slug is
-  **frozen on release** (part of the canonical key) — use a stable slug, never the
-  display name, and freeze new slugs via golden vectors.
-- We're fine with releasing revision deltas: Reusing `u` across revisions lets
-  an attacker compute `v_t - v_s` exactly (the shared noise cancels). We've
-  decided these revision deltas are not sensitive, and reuse is strictly safer
-  than fresh-noise-per- revision (which would let an attacker average releases
-  to shrink the noise). Recorded for the audit trail.
+Copy the sleepcycle wiring (`dp_noise_sleepcycle_table` and its constants);
+nickel shows the same core under a different table shape. The checklist:
 
-### Assuming `n` is low sensitivity
+1. **Secret**: add a non-secret `DP_SOURCE_KEY_BASE = "<source>"` to the DAG
+   constants and call
+   `derive_source_secret(f"{DP_SOURCE_KEY_BASE}-{config.key_epoch}")` with the
+   resolved config. The effective PRF secret is
+   `HMAC(DP_MASTER_SECRET_KEY, "<source>-<epoch>")` — one master secret for all
+   sources, domain separation structural (the base is hard-coded per source, so
+   two sources cannot share a PRF key even if a config is misconfigured). The
+   trailing `key_epoch` is that source's targeted re-release knob, and because it
+   lives in the time-varying config it can be scoped to a slice of history
+   (appendix A/B).
+2. **Config**: add a `DP_CONFIGS` list of
+   `DpConfig(valid_from, measure_epsilons, ..., key_epoch)`; the DP task resolves
+   the one in effect at the snapshot's `source_time` via `resolve_dp_config`, so
+   re-running old snapshots reproduces old noise (appendix B).
+3. **Noising**: pivot to a long count table, then
+   `noise_long_table(..., measure_epsilons=..., passthrough_measures=...)`.
+   Every measure present must be *explicitly* accounted for — noised (in
+   `measure_epsilons`) or allowlisted (`passthrough_measures`, e.g. the
+   denominator) — anything else raises rather than shipping un-noised.
+4. **Only noise genuine counts.** Δ=1 holds only for a numerator one person can
+   shift by at most 1 (a count of users). A sum-valued numerator (e.g. an
+   unbounded average like `avg_cough`) has sensitivity = the per-user value
+   range; the current code does not support it — do not list such a measure.
+5. **Account the budget.** Measures computed over the same users compose: the
+   per-user-day spend is the SUM of the listed epsilons, not the max. Overlap
+   is the default assumption for a new measure; disjointness needs
+   justification (see Guarantees).
+6. **Freeze slugs with golden vectors.** Measure slugs are part of the
+   canonical key: pick a stable slug (not a display name), add golden vectors
+   for it in `test_dp_noise.py`, and never rename it in place after release —
+   rename downstream of the noising step if a display change is needed.
 
-`n` (`user_count`) is public / low-sensitivity; otherwise pin a conservative `n` or
-noise it separately. It sets the scale `b`.
+## Guarantees and assumptions
+
+- **Unit of protection: a user-day per measure (event-level DP), not a user.**
+  Epsilons compose across overlapping measures (sleepcycle's two released
+  measures are nested — a ≥10-cough user shifts both counts — so the per-day
+  spend is `1.0 + 1.0 = 2.0`) and across days (a user present `D` days spends
+  `~D · Σ_m ε_m`; a full month at the current config is ~60-ε-equivalent).
+  Protecting a person across a multi-day window would require splitting ε over
+  the window — reintroduce deliberately if the release shape changes.
+- **`n` (`user_count`) is assumed public / low-sensitivity.** It is essentially
+  released un-noised (can be rederived from two revisions or from CI). If that
+  assumption falls, pin a conservative `n` or noise it separately.
+- **The source percentage is assumed full float precision.** Δ=1 requires the
+  backed-out `k = pct/100 * n` to recover the true integer count. A provider
+  that rounds the pct puts the recovered statistic on a grid of `n·unit/100` —
+  one person can jump it by a whole grid step, so effective sensitivity
+  exceeds 1. Sanity check: backed-out counts should land ~on integers (also
+  noted at the back-out in `normalize_sleepcycle_table.sql`).
+- **Revision deltas are released exactly.** Reusing `u` means
+  `v_t - v_s = k_t - k_s` (the shared noise cancels). Decision: these deltas
+  are not sensitive, and reuse is strictly safer than fresh noise per revision.
+  Recorded for the audit trail.
+- **The master secret is the entire privacy guarantee.** `DP_MASTER_SECRET_KEY`
+  lives in a secret manager / KMS, never logged, never committed; the
+  per-source `DP_SOURCE_KEY_BASE` label and `key_epoch` are non-secret. Dev
+  never needs the real master.
+
+## Appendix: re-noising — possible, never accidental
+
+Intent: noise every key **once** and never again. Everything here exists so
+that the rare, deliberate re-noise is a small config change, while an
+accidental one fails loudly.
+
+### A. Release-epoch knobs
+
+Each of these re-randomizes `u`; use the narrowest one that fits.
+
+| Knob | Scope | When |
+|---|---|---|
+| `DpConfig` new epsilon | one source, forward from `valid_from` | epsilon change (case 2 below) |
+| `DpConfig` `key_epoch` bump on a **new-dated** config | one source, forward from `valid_from` | re-noise a slice at the *same* epsilon |
+| `DpConfig` `key_epoch` bump on the **earliest** config | one source, all history | targeted re-release / stream compromise (case E.1) |
+| `DP_MASTER_SECRET_KEY` rotation | every source, all history | master compromised |
+
+`key_epoch` is composed with `DP_SOURCE_KEY_BASE` into the source key
+(`"sleepcycle-1"`) and resolved per `source_time`, so old configs keep old keys:
+old snapshots still reproduce their released noise, and only the epoch's own time
+slice gets fresh noise. That is the difference from bumping a single module-level
+constant, which would silently change *all* history's noise and break
+reproducibility of what was already published. To re-noise all history on
+purpose (compromise), bump the epoch on the **earliest** config — a forward-dated
+bump leaves old released rows on the old, possibly compromised key.
+
+Why epsilon lives **in the key seed** (not just in `b`): releasing the same
+count at two scales with the same `u` gives `v1 = k + b1·g(u)` and
+`v2 = k + b2·g(u)` — two linear equations, exact recovery of `k`. Folding ε
+into the key makes a new epsilon hash to an independent draw with no manual
+counter to remember. The token is an **exact reduced rational** `"p/q"`
+(`_epsilon_token`), which carries both halves of the guarantee for free:
+distinct epsilons get distinct tokens (injective — no 1/3-onto-a-grid collision,
+so no same-`u`-two-scales de-noising), and equal epsilons written differently
+(`1/2` vs `2/4`, or the float `0.5`) reduce to one token (canonical — else the
+same scale would draw twice under independent `u`, the averaging attack). Pass a
+non-terminating split like 1/3 as `Fraction(1, 3)`, not the float `1/3` (which
+has no short exact decimal); ints and nice float literals coerce losslessly.
+
+`key_version`/`algo` (stamped per output row by `noise_counts_prf`) are
+provenance labels only, deliberately NOT in the seed: the events they name
+(secret rotation, hash change) re-randomize `u` on their own. `key_epoch` is the
+opposite — it is not in the seed *string* either, but it changes the derived
+*secret* (the HMAC key), so it re-randomizes `u` directly. That is why `key_epoch`
+is a real re-noise knob and `key_version` is not.
+
+### B. Time-varying config and re-noise scope
+
+DP forces pipeline reproducibility, and reproducibility means versioning the
+config. The one piece of accepted state is the per-source `DP_CONFIGS` list
+(future: a `dp_configs` DB registry keyed by `(source, source_time)`, modeled
+on `crosswalk_versions`). Default behavior is reproducibility — a snapshot's
+`source_time` selects the config valid then. Editing a config, or adding a
+later-dated one, is the deliberate contingency knob.
+
+Re-noise scope is bounded by the ingest lookback window
+(`BIGQUERY_LOOKBACK_MONTHS`, currently 1 month): a config change re-noises
+**every** `(geo, time)` inside the lookback of subsequent snapshots — each such
+row gets a second independent release, spending `ε_old + ε_new` — and
+conversely a config-edit re-release only reaches `time_value`s that new
+snapshots still cover; older history is not re-emitted.
+
+A `key_epoch` bump is resolved by exactly this same `source_time` lookup and is
+bounded the same way: it re-randomizes `u` (via the derived secret, not epsilon)
+for the `(geo, time)`s a later config epoch covers *and* that snapshots still
+carry. So "selectively re-noise a slice of history" means the slice that later
+snapshots still re-emit — to reach older `time_value`s you must also widen the
+lookback (or backfill). Because it is a second independent draw, it spends
+`ε_old + ε_new` just like an epsilon change, even though the epsilon is unchanged.
+
+### C. The canonical key is a frozen serialization
+
+The real fragility is not the hash algorithm but the key *string*:
+`field1|...|fieldN|measure|ε`, identity fields ascending by column name,
+`|`-separated (a charset assert rejects `|` in values; sanitize upstream by
+replacing with `_` if it ever appears). Any format drift — separator, date
+formatting, FIPS zero-padding, epsilon token — silently re-randomizes every
+`u` and reopens the averaging attack with **no error**. The golden-vector
+tests are the tripwire: a failing golden vector means either broken
+reproducibility of released noise or a knowingly-started release epoch — never
+just update the expected values without deciding which.
+
+### D. Schema drift
+
+- **New value columns are free**: pivot long → new `measure` rows → independent
+  `u`; existing keys untouched. Never a new key column for a new metric.
+- **New key columns (e.g. `age_group`) hard-fail for free**: unhandled, they
+  collapse to duplicate `(geo, time)` rows and violate the versioning table's
+  uniqueness constraint, forcing a manual decision (aggregate the subgroups
+  away, or release them as new measures with their own budget).
+
+### E. Contingency cases
+
+1. **Master secret leaked** — the data is fully compromised for an attacker
+   who had it. Rotate the master, re-run history; every source gets fresh
+   noise (global epoch, table in A). A suspicion scoped to one stream takes a
+   `key_epoch` bump on that source's **earliest** config instead (all history,
+   one source) — a forward-dated bump would leave the compromised slice on the
+   old key.
+2. **Change epsilon** — new-dated `DpConfig` applies it forward; independence
+   of old/new draws is automatic (A). The one case needing *old* noise
+   regenerated — boundary observations already released and still under
+   revision — is exactly what the config-by-`source_time` lookup provides.
+3. **Change the canonical-key algorithm** — no known reason to; handled like
+   case 2 (new `DpConfig` with a new `algo`).
+
+### F. History
+
+- A pgcrypto SQL twin of the DP step (parity-tested against numpy) was
+  prototyped and removed; search the commit log for "sql twin".
+- Migration note (one-time): we moved from per-pipeline secret env vars
+  (`SLEEPCYCLE_DP_SECRET_KEY`, used directly as the PRF secret) to derived
+  `HMAC(master, source_key)`. The derived bytes differ from the old raw key,
+  so the switch itself is a release epoch; it must land before public release
+  or be treated as a deliberate re-noise of everything published.

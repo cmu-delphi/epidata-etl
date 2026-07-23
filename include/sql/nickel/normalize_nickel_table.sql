@@ -7,8 +7,18 @@ SELECT * FROM {{ params.source }}.{{ params.from_table_name }}
 -- TODO test code
 WHERE reference_date > '2025-10-01'::DATE;
 
--- 1. Zero-pad the zip codes. When zip comes from the `patient` table, they have been censored to only have the first 3 digits. Otherwise, zips seem to be formatted correctly.
-UPDATE {{ params.source }}.{{ params.to_table_name }} SET zip = RPAD(zip, 5, '0');
+-- 1. Zero-pad the zip codes. When zip comes from the `patient` table, they have been
+-- censored to only have the first 3 digits -- right-pad those to a representative
+-- ZIP3-area code. Separately, a genuine 5-digit zip starting with '0' (New England,
+-- mid-Atlantic, PR/VI) loses that leading zero upstream, where it round-trips through
+-- an int64 parquet column -- those land here as a 4-character string and need
+-- left-padding to restore the true zip. Length alone distinguishes the two cases:
+-- patient-table censoring only ever produces 3 characters, never 4.
+UPDATE {{ params.source }}.{{ params.to_table_name }}
+SET zip = CASE
+    WHEN LENGTH(zip) = 4 THEN LPAD(zip, 5, '0')
+    ELSE RPAD(zip, 5, '0')
+END;
 
 -- 2. Rename the columns to the names in the signals_map (names we're already
 --    committed to using downstream).
@@ -84,25 +94,3 @@ GROUP BY
 
 DROP TABLE {{ params.source }}.{{ params.to_table_name }};
 ALTER TABLE {{ params.source }}.{{ params.to_table_name }}_pivoted RENAME TO {{ params.to_table_name }};
-
--- 9. Create a smushed version of geo info
--- We need to do this to make our data compatible with the 7-day summing code.
--- 7-day-sum processing only allows 2 specific key columns to be used, geo_value and time_value.
--- So we need to contain all of our geo info in a single column.
-ALTER TABLE {{ params.source }}.{{ params.to_table_name }} ADD COLUMN IF NOT EXISTS geo_value TEXT;
-UPDATE {{ params.source }}.{{ params.to_table_name }}
-SET geo_value = CONCAT_WS(',',
-    {% for geo_col in params.geo_cols -%}
-        -- Built-in string concatenation functions drop NULLs.
-        -- However, sometimes our geo fields are NULL and we need to preserve them.
-        -- In that case, replace a true NULL with a string "NULL"
-        COALESCE({{ geo_col }}, 'NULL'){{"" if loop.last else "," }}
-    {% endfor -%}
-);
-
-
--- 10. Drop unused geo columns
--- We will be reconstructing these later.
-{% for geo_col in params.geo_cols -%}
-ALTER TABLE {{ params.source }}.{{ params.to_table_name }} DROP COLUMN IF EXISTS {{ geo_col }};
-{% endfor -%}

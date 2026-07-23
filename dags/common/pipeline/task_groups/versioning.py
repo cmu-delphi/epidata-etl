@@ -235,6 +235,18 @@ def make_versioning_tasks(
     )
 
     @task(max_active_tis_per_dag=1)
+    def refresh_latest_task(version_table_name: str, versioning_config: dict):
+        """Refresh the {version_table_name}_latest matview.."""
+        if not versioning_config.get("build_metadata_tables", True):
+            logger.info("Skipping _latest refresh (build_metadata_tables=False)")
+            return
+        pg_hook = PostgresHookDelphi(postgres_conn_id=PG_CONN_ID)
+        schema = f"{DAG_ID}_versioned"
+        pg_hook.run(f"REFRESH MATERIALIZED VIEW {schema}.{version_table_name}_latest")
+
+    _refresh_latest = refresh_latest_task(version_table_name, versioning_config)
+
+    @task(max_active_tis_per_dag=1)
     def finalize_versioning_with_indices_task(version_table_name: str, versioning_config: dict):
         """Rebuild PK/FK and indexes after ingest. Typically gated to the final
         backfill event, where PK/FK were dropped for ingest speed."""
@@ -272,7 +284,7 @@ def make_versioning_tasks(
 
     _dequeue = dequeue_run(raw_file_name, version_table_name)
 
-    (_wait_for_earlier_runs >> versioning_setup >> versioning_ingest >> [_dequeue, _rebuild])
+    (_wait_for_earlier_runs >> versioning_setup >> versioning_ingest >> [_refresh_latest, _dequeue, _rebuild])
     return {
         "before": versioning_setup,
         "after": versioning_ingest,

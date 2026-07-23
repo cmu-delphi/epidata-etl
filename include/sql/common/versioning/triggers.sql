@@ -106,23 +106,3 @@ ON {{ params.dag_schema }}_versioned.{{ params.version_table_name }}
 REFERENCING NEW TABLE AS NEW_VERSION
 FOR EACH STATEMENT
 EXECUTE FUNCTION after_update_function_{{ params.dag_schema }}_{{ params.version_table_name }}();
-
--- Refresh latest materialized view.
-CREATE OR REPLACE FUNCTION after_anything_{{ params.dag_schema }}_{{ params.version_table_name }}()
-RETURNS TRIGGER
-LANGUAGE PLPGSQL
-AS
-$$
-    BEGIN
-
-        REFRESH MATERIALIZED VIEW {{ params.dag_schema }}_versioned.{{ params.version_table_name }}_latest;
-        RETURN NULL;
-    END;
-$$;
--- Set new trigger.
-DROP TRIGGER IF EXISTS after_anything_{{ params.dag_schema }}_{{ params.version_table_name }} ON {{ params.dag_schema }}_versioned.{{ params.version_table_name }};
-CREATE TRIGGER after_anything_{{ params.dag_schema }}_{{ params.version_table_name }}
-AFTER INSERT OR UPDATE OR DELETE
-ON {{ params.dag_schema }}_versioned.{{ params.version_table_name }}
-FOR EACH STATEMENT
-EXECUTE FUNCTION after_anything_{{ params.dag_schema }}_{{ params.version_table_name }}();

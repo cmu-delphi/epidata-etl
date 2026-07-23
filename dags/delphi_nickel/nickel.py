@@ -19,7 +19,11 @@ from dags.common.pipeline.utils.helper_functions import (
     resolve_config_bundle,
     run_sql,
 )
-from dags.delphi_nickel.utils.nickel_tasks import dp_noise_nickel_table, nickel_geomapping
+from dags.delphi_nickel.utils.nickel_tasks import (
+    dp_noise_nickel_table,
+    nickel_geomapping_county,
+    nickel_geomapping_other_geos,
+)
 
 
 @dag(
@@ -61,7 +65,6 @@ def nickel():
             "normalized_table_name": f"pull_data_normalized_{source_date}",
             "perc_pos_std_table_name": f"derived_perc_pos_and_std_{source_date}",
             "sum_7d_table_name": f"summed_pull_data_normalized_{source_date}",
-            "split_geovalues_table_name": f"summed_pull_data_normalized_{source_date}_split_geovalue",
             "long_table_name": f"{CONST.PIPELINE_ID}_long_{source_date}",
             "versioning_config": versioning_config,
         }
@@ -105,13 +108,10 @@ def nickel():
                 "to_table_name": normalized_table_name,
                 "now": f"{config['source_date']}",
                 # Remove rows where all key columns are missing.
-                # age_group is included so it gets smushed into geo_value alongside
-                # state/zip — the 7-day sum SQL only partitions by geo_value, so
-                # age_group must be embedded there to preserve per-age-group series.
                 "geo_cols": list(CONST.RAW_LOCATION_COLUMNS.keys()) + ["age_group"],
                 # Drop unused encountertypes
                 "encountertypes_to_keep": tuple(CONST.ENCOUNTERTYPES_MAP.keys()),
-                # Group raw encountertypes into inpatient/outpatient groups.
+                # Group raw encountertypes into inpatient/outpatient/ed groups.
                 "encountertype_map": list(CONST.ENCOUNTERTYPES_MAP.items()),
                 "encountertype_groups": list(set(CONST.ENCOUNTERTYPES_MAP.values())),
                 "signal_columns": list(CONST.VALUE_COLUMNS.keys()),
@@ -122,41 +122,49 @@ def nickel():
 
     normalize_nickel = normalize_nickel_table(config["load_table_name"], config["normalized_table_name"])
 
+    # Each of the 14 signal x encountertype columns is smoothed independently
+    # (rather than melted to long rows) because they can have genuinely
+    # different real-data ranges, and the numerator/denominator pairing used
+    # by nickel_geomapping below needs the result row-aligned anyway.
+    # smooth_long_table takes arbitrary partition_cols natively, so unlike the
+    # old calculate_parallel_seven_day_sum.sql (geo_value + time_value only)
+    # there's no need to smush state/zip/age_group into one geo_value column
+    # first, or split it back apart after.
     @task
     def calculate_7d_sums(from_table, to_table, **context):
         hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+        partition_cols = list(CONST.RAW_LOCATION_COLUMNS.keys()) + ["age_group"]
+        smoothed_tables = {}
+        for signal_col in CONST.SIGNAL_ENCOUNTERTYPE_COLUMNS:
+            smoothed_table = f"{to_table}__{signal_col}"
+            hook.run_template(
+                sql=Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/common/smooth_long_table.sql"),
+                params={
+                    "source": CONST.PIPELINE_ID,
+                    "from_table_name": from_table,
+                    "to_table_name": smoothed_table,
+                    "partition_cols": partition_cols,
+                    "value_col": signal_col,
+                    "agg": "sum",
+                    "window_days": 7,
+                    "min_required": 5,
+                },
+                context=context,
+            )
+            smoothed_tables[signal_col] = smoothed_table
+
         hook.run_template(
-            sql=Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/common/calculate_parallel_seven_day_sum.sql"),
+            sql=Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/common/join_smoothed_columns.sql"),
             params={
                 "source": CONST.PIPELINE_ID,
-                "source_table_name": from_table,
-                "result_table_name": to_table,
-                "min_allowed_week_size": 5,
-                "signal_cols": list(CONST.SIGNAL_ENCOUNTERTYPE_COLUMNS.keys()),
-                "now": f"{config['source_date']}",
+                "to_table_name": to_table,
+                "key_cols": partition_cols + ["time_value"],
+                "tables": smoothed_tables,
             },
             context=context,
         )
 
     sum_7d = calculate_7d_sums(config["normalized_table_name"], config["sum_7d_table_name"])
-
-    # Convert concatted `geo_value` column back into 3 separate geo columns.
-    # geo_cols must match the order used in normalize_nickel_table's smush step.
-    @task
-    def unsmush_geovalue_task(from_table, to_table, **context):
-        hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-        hook.run_template(
-            sql=Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/{CONST.PIPELINE_ID}/unconcat_geovalue_col.sql"),
-            params={
-                "source": CONST.PIPELINE_ID,
-                "from_table_name": from_table,
-                "to_table_name": to_table,
-                "geo_cols": list(CONST.RAW_LOCATION_COLUMNS.keys()) + ["age_group"],
-            },
-            context=context,
-        )
-
-    unsmush_geovalue = unsmush_geovalue_task(config["sum_7d_table_name"], config["split_geovalues_table_name"])
 
     # Calculate percent positive and standard errors from raw counts.
     # See SQL comments for details on calculation method.
@@ -177,15 +185,21 @@ def nickel():
 
     calc_percent_positive = calc_percent_positive_task(config["long_table_name"], config["perc_pos_std_table_name"])
 
-    geomapping_task = nickel_geomapping(
-        from_table_name=config["split_geovalues_table_name"],
+    geomapping_county_task = nickel_geomapping_county(
+        from_table_name=config["sum_7d_table_name"],
         long_table_name=config["long_table_name"],
         source_date_str=config["source_date"],
         crosswalk_version_id=CONST.CROSSWALK_VERSION,
     )
 
-    dp_noise_task = dp_noise_nickel_table(
+    # dp_noise_task = dp_noise_nickel_table(
+    #     long_table_name=config["long_table_name"],
+    # )
+
+    geomapping_other_geos_task = nickel_geomapping_other_geos(
         long_table_name=config["long_table_name"],
+        source_date_str=config["source_date"],
+        crosswalk_version_id=CONST.CROSSWALK_VERSION,
     )
 
     # TODO: Consider dropping AcquisitionOperator - pretty sure we don't want to
@@ -209,21 +223,21 @@ def nickel():
         >> pull_nickel_from_s3
         >> normalize_nickel
         >> sum_7d
-        >> unsmush_geovalue
-        >> geomapping_task
-        >> dp_noise_task
+        >> geomapping_county_task
+        # >> dp_noise_task
+        >> geomapping_other_geos_task
         >> calc_percent_positive
     )
 
     # Versioning MVP.
-    # 1. Create long table of all the data: signal, week_end, geo_value, fill_method, value. (done above)
+    # 1. Compute percent positive + se from the long table. (done above)
     # 2. Setup versioning tables and triggers.
-    # 3. Load everything from the single table into the versioned table.
+    # 3. Load everything from the percent-positive table into the versioned table.
     versioning_tasks = make_versioning_tasks(
         GLOBAL_CONST.PG_CONN_ID,
         CONST.PIPELINE_ID,
         schema=CONST.VERSIONING_SCHEMA,
-        source_table_name=config["long_table_name"],
+        source_table_name=config["perc_pos_std_table_name"],
         report_ts_nominal=config["source_date"],
         raw_file_name=config["filename"],
         versioning_config=config["versioning_config"],
@@ -237,7 +251,7 @@ def nickel():
     calc_percent_positive >> acquisition_task
     acquisition_task >> cleanup
     # Cleanup must wait for versioning_ingest to complete before dropping the
-    # source long table (nickel_long_*), which versioning_ingest reads from.
+    # source table (derived_perc_pos_and_std_*), which versioning_ingest reads from.
     versioning_tasks["after"] >> cleanup  # type: ignore[operator]
 
 
