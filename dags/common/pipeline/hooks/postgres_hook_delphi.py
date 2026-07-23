@@ -98,7 +98,6 @@ class PostgresHookDelphi(PostgresHook):
             to a table (will error if the table doesn't exist). If
             "drop-create", the table will be dropped before creation.
         """
-        import polars as pl
         from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 
         s3_hook = S3Hook(aws_conn_id=aws_conn_id)
@@ -114,19 +113,80 @@ class PostgresHookDelphi(PostgresHook):
             )
             self.logger.info("Downloaded S3 file", s3_filepath=downloaded_path)
             if s3_key.endswith(".parquet"):
-                # TODO: Do this with duckdb?
-                df = pl.scan_parquet(downloaded_path)
-                csv_path = Path(tmpdir) / "data.csv"
-                df.sink_csv(csv_path)
-                downloaded_path = str(csv_path)
+                if ignore_errors:
+                    raise NotImplementedError("ignore_errors is not supported for parquet loads")
+                self.write_parquet_file_to_postgres(
+                    parquet_filepath=downloaded_path,
+                    postgres_table_name=postgres_table_name,
+                    schema_types=schema_types,
+                    mode=mode,
+                )
+            else:
+                self.write_csv_file_to_postgres(
+                    csv_filepath=downloaded_path,
+                    postgres_table_name=postgres_table_name,
+                    schema_types=schema_types,
+                    mode=mode,
+                    ignore_errors=ignore_errors,
+                )
 
-            self.write_csv_file_to_postgres(
-                csv_filepath=downloaded_path,
-                postgres_table_name=postgres_table_name,
-                schema_types=schema_types,
-                mode=mode,
-                ignore_errors=ignore_errors,
-            )
+    def write_parquet_file_to_postgres(
+        self,
+        parquet_filepath: str,
+        postgres_table_name: str,
+        schema_types: dict[str, str] | None = None,
+        mode: Literal["create", "append", "drop-create"] = "create",
+    ) -> None:
+        """Stream a parquet file into Postgres with DuckDB's postgres extension.
+
+        DuckDB pushes batches over COPY FROM STDIN (FORMAT BINARY) with bounded
+        memory: a 1GB/202M-row nickel parquet peaked at 0.15GB RSS. The
+        previous polars scan_parquet -> sink_csv route decoded row groups
+        using many cores which blew up memory.
+
+        Unlike the CSV path, a created table gets column types from the parquet
+        schema (or from schema_types when given). The insert matches columns by
+        name: a parquet column absent from schema_types errors, a schema_types
+        column absent from the parquet is NULL-filled, and a failed or
+        out-of-range cast errors.
+        """
+        import duckdb
+        from psycopg2.extensions import make_dsn
+
+        # DDL runs through Postgres itself so type names never round-trip
+        # through DuckDB's parser, and before ATTACH so DuckDB's catalog
+        # snapshot sees the table.
+        if mode == "drop-create":
+            self.run(f"DROP TABLE IF EXISTS {postgres_table_name};")
+        if mode in ("create", "drop-create") and schema_types is not None:
+            column_defs = ", ".join(f"{k} {v}" for k, v in schema_types.items())
+            self.run(f"CREATE TABLE {postgres_table_name} ({column_defs});")
+
+        conn = self.get_connection(self.get_conn_id())
+        dsn = make_dsn(
+            host=conn.host,
+            port=conn.port or 5432,
+            dbname=self.database or conn.schema,
+            user=conn.login,
+            password=conn.password,
+        )
+        duck = duckdb.connect()
+        # The extension download is cached in ~/.duckdb after the first task run.
+        duck.execute("INSTALL postgres; LOAD postgres;")
+        # preserve_insertion_order=false is what bounds memory; row order in
+        # these load tables is meaningless.
+        duck.execute("SET preserve_insertion_order = false; SET threads = 4; SET memory_limit = '2GB';")
+        duck.execute(f"ATTACH '{dsn}' AS pg (TYPE postgres)")
+        self.logger.info(
+            "Streaming parquet to Postgres via duckdb",
+            parquet_filepath=parquet_filepath,
+            postgres_table_name=postgres_table_name,
+            mode=mode,
+        )
+        if mode in ("create", "drop-create") and schema_types is None:
+            duck.execute(f"CREATE TABLE pg.{postgres_table_name} AS FROM read_parquet('{parquet_filepath}')")
+        else:
+            duck.execute(f"INSERT INTO pg.{postgres_table_name} BY NAME FROM read_parquet('{parquet_filepath}')")
 
     def write_csv_file_to_postgres(
         self,
