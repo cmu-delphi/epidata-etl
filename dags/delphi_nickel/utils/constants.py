@@ -43,11 +43,10 @@ REFERENCE_COL = "total_encounters"
 VALUE_COLUMNS = {
     REFERENCE_COL: "float4",
     "flu1": "float4",
-    "flu3": "float4",
+    "resp_synd": "float4",
     "rsv": "float4",
-    "rsv3": "float4",
     "covid": "float4",
-    "covid3": "float4",
+    "diarrhea": "float4",
 }
 PROCESSED_DATA_COLUMNS = {**KEY_COLUMNS, **VALUE_COLUMNS}
 
@@ -56,17 +55,19 @@ SOURCE_COLUMNS = {
     ("reference_date" if key == "time_value" else key): value for key, value in PROCESSED_DATA_COLUMNS.items()
 }
 
-# Not interested in
-#   "OA" (Other Ambulatory Visit)
-#   "IS" (Non-Acute Institutional Stay)
-#   "OS" (Observational Stay)
-#   "IC" (Institutional Professional Consult)
-#   "OT" (Other)
+# The raw two-letter encountertype codes are kept as-is in the extract for
+# archival purposes only ("TH", "ED", "AV", "IP", "OA", "IS", "OS", "IC",
+# "OT"). What we report on is the grouped encountertype the source query
+# already builds (see the `encountertype` CASE in
+# dags/delphi_nickel/queries/encounters_pos_lab_in_numer_age_groups_*.sql):
+# delphi_IP, delphi_OP (TH, AV, OA), delphi_ED (ED, OS). Not interested in
+# "IS" (Non-Acute Institutional Stay), "IC" (Institutional Professional
+# Consult), or "OT" (Other) — the source query never groups these into a
+# delphi_* bucket, so they're dropped at normalization.
 ENCOUNTERTYPES_MAP = {
-    "TH": "outpatient",  # Telehealth
-    "ED": "outpatient",  # Emergency department
-    "AV": "outpatient",  # Ambulatory Visit
-    "IP": "inpatient",  # Inpatient Hospital Stay
+    "delphi_IP": "ip",
+    "delphi_OP": "op",
+    "delphi_ED": "ed",
 }
 
 SIGNAL_ENCOUNTERTYPE_COLUMNS = {
@@ -76,11 +77,11 @@ SIGNAL_ENCOUNTERTYPE_COLUMNS = {
 }
 
 LONG_TABLE_COLUMN_TYPES = {
-    "signal": "VARCHAR(255)",
-    "geo_type": "VARCHAR(255)",
-    "geo_value": "VARCHAR(255)",
-    "age_group": "VARCHAR(255)",
-    "fill_method": "VARCHAR(255)",
+    "signal": "text",
+    "geo_type": "text",
+    "geo_value": "text",
+    "age_group": "text",
+    "fill_method": "text",
     "time_value": "DATE",
     "value": "DOUBLE PRECISION",
     # nickel retains the geomapped denominator alongside the numerator so

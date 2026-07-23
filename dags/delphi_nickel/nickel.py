@@ -20,7 +20,7 @@ from dags.common.pipeline.utils.helper_functions import (
     run_sql,
 )
 from dags.delphi_nickel.utils.nickel_tasks import (
-    dp_noise_nickel_table,
+    # dp_noise_nickel_table,
     nickel_geomapping_county,
     nickel_geomapping_other_geos,
 )
@@ -111,7 +111,7 @@ def nickel():
                 "geo_cols": list(CONST.RAW_LOCATION_COLUMNS.keys()) + ["age_group"],
                 # Drop unused encountertypes
                 "encountertypes_to_keep": tuple(CONST.ENCOUNTERTYPES_MAP.keys()),
-                # Group raw encountertypes into inpatient/outpatient groups.
+                # Group raw encountertypes into inpatient/outpatient/ed groups.
                 "encountertype_map": list(CONST.ENCOUNTERTYPES_MAP.items()),
                 "encountertype_groups": list(set(CONST.ENCOUNTERTYPES_MAP.values())),
                 "signal_columns": list(CONST.VALUE_COLUMNS.keys()),
@@ -192,9 +192,9 @@ def nickel():
         crosswalk_version_id=CONST.CROSSWALK_VERSION,
     )
 
-    dp_noise_task = dp_noise_nickel_table(
-        long_table_name=config["long_table_name"],
-    )
+    # dp_noise_task = dp_noise_nickel_table(
+    #     long_table_name=config["long_table_name"],
+    # )
 
     geomapping_other_geos_task = nickel_geomapping_other_geos(
         long_table_name=config["long_table_name"],
@@ -224,7 +224,7 @@ def nickel():
         >> normalize_nickel
         >> sum_7d
         >> geomapping_county_task
-        >> dp_noise_task
+        # >> dp_noise_task
         >> geomapping_other_geos_task
         >> calc_percent_positive
     )
