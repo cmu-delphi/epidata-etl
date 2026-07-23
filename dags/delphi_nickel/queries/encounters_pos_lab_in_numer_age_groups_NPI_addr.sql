@@ -246,8 +246,7 @@ uri_dxcodes AS (
     SELECT 'J06.9' AS dxcode
 ),
 fever_dxcodes AS (
-    SELECT 'R50.9' AS dxcode UNION ALL
-    SELECT 'R50.81'
+    SELECT 'R50.9' AS dxcode
 ),
 cough_dxcodes AS (
     SELECT 'J00' AS dxcode UNION ALL
