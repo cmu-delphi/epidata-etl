@@ -8,7 +8,6 @@ from airflow.sdk import Asset, dag, task
 import dags.delphi_nickel.utils.constants as CONST
 from dags.common.core import constants as GLOBAL_CONST
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
-from dags.common.pipeline.operators.acq_operator import AcquisitionOperator
 from dags.common.pipeline.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
 from dags.common.pipeline.utils.helper_functions import (
@@ -202,20 +201,6 @@ def nickel():
         crosswalk_version_id=CONST.CROSSWALK_VERSION,
     )
 
-    # TODO: Consider dropping AcquisitionOperator - pretty sure we don't want to
-    # keep supporting legacy API for new signals.
-    # the final step that loads data into the API; all signal processing tasks should ultimately chain to this:
-    acquisition_task = AcquisitionOperator(
-        postgres_conn_id=GLOBAL_CONST.PG_CONN_ID,
-        ssh_conn_id="acquisition_ssh_default",
-        cronicle_conn_id="cronicle_default",
-        time_type=CONST.TIMETYPE,
-        issue_date=config["source_date"],
-        load_table=config["perc_pos_std_table_name"],
-        # TODO: This seems unnecessary and isn't supported anyway.
-        # val_cols={"val": "value", "se": "se"},
-    )
-
     (
         config
         >> create_schemas
@@ -248,8 +233,6 @@ def nickel():
     )
 
     calc_percent_positive >> versioning_tasks["before"]
-    calc_percent_positive >> acquisition_task
-    acquisition_task >> cleanup
     # Cleanup must wait for versioning_ingest to complete before dropping the
     # source table (derived_perc_pos_and_std_*), which versioning_ingest reads from.
     versioning_tasks["after"] >> cleanup  # type: ignore[operator]
