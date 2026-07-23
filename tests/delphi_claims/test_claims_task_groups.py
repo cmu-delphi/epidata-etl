@@ -23,7 +23,6 @@ def test_load_ftp_data_into_postgres(mocker):
                 table_name,
                 mode="drop-create",
                 schema_types=claims_task_groups.CONST.SOURCE_COLTYPES,
-                ignore_errors=True,
             ),
             call(
                 claims_task_groups.CONST.FTP_CONN_ID,
@@ -33,7 +32,6 @@ def test_load_ftp_data_into_postgres(mocker):
                 table_name,
                 mode="append",
                 schema_types=claims_task_groups.CONST.SOURCE_COLTYPES,
-                ignore_errors=True,
             ),
         ]
     )

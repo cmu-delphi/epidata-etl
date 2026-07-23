@@ -141,6 +141,32 @@ def test_write_csv_text_to_postgres_create(pg_hook_delphi, sample_csv_data):
     expected = [("1", "Alice", "25", "95.5"), ("2", "Bob", "30", "87.2"), ("3", "Charlie", "35", "92.1")]
     assert result == expected
 
+def test_write_csv_text_to_postgres_quoted_empty_is_null(pg_hook_delphi):
+    """Quoted empty strings load as NULL, even in non-text columns.
+
+    Some sources quote their nulls (claims files, 2026-05-19 failure); without
+    FORCE_NULL, "" fails the cast in a numeric column and kills the load.
+    """
+    quoted_empty_csv_data = '''id,name,hrrid
+1,Alice,"12"
+2,"",""
+3,Charlie,34'''
+    schema_types = {"id": "int4", "name": "text", "hrrid": "numeric"}
+    schema = "test_schema"
+    table_name = "test_table"
+
+    create_postgres_table(pg_hook_delphi, schema_types, f"{schema}.{table_name}")
+    pg_hook_delphi.write_csv_text_to_postgres(
+        csv_reader=io.StringIO(quoted_empty_csv_data),
+        postgres_table_name=f"{schema}.{table_name}",
+        mode="append",
+    )
+
+    result = get_table_data(pg_hook_delphi, f"{schema}.{table_name}", "records")
+    expected = [(1, "Alice", 12), (2, None, None), (3, "Charlie", 34)]
+    assert result == expected
+
+
 def test_write_csv_text_to_postgres_wrong_order(pg_hook_delphi):
     """Test writing a CSV file to Postgres where the CSV file has a different column order from the schema."""
     wrong_order_csv_data = """score,name,id,age

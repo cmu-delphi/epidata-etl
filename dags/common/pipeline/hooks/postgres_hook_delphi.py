@@ -81,7 +81,6 @@ class PostgresHookDelphi(PostgresHook):
         postgres_table_name: str,
         schema_types: dict[str, str] | None = None,
         mode: Literal["create", "append", "drop-create"] = "create",
-        ignore_errors: bool = False,
     ):
         """From an S3 CSV.GZ file, load into Postgres.
 
@@ -113,8 +112,6 @@ class PostgresHookDelphi(PostgresHook):
             )
             self.logger.info("Downloaded S3 file", s3_filepath=downloaded_path)
             if s3_key.endswith(".parquet"):
-                if ignore_errors:
-                    raise NotImplementedError("ignore_errors is not supported for parquet loads")
                 self.write_parquet_file_to_postgres(
                     parquet_filepath=downloaded_path,
                     postgres_table_name=postgres_table_name,
@@ -127,7 +124,6 @@ class PostgresHookDelphi(PostgresHook):
                     postgres_table_name=postgres_table_name,
                     schema_types=schema_types,
                     mode=mode,
-                    ignore_errors=ignore_errors,
                 )
 
     def write_parquet_file_to_postgres(
@@ -194,7 +190,6 @@ class PostgresHookDelphi(PostgresHook):
         postgres_table_name: str,
         schema_types: dict[str, str] | None = None,
         mode: Literal["create", "append", "drop-create"] = "create",
-        ignore_errors: bool = False,
     ) -> None:
         """Write a CSV file to a PostgreSQL table.
 
@@ -219,14 +214,10 @@ class PostgresHookDelphi(PostgresHook):
         )
         if csv_filepath.endswith(".csv.gz"):
             with gzip.open(csv_filepath, "rt", encoding="utf-8") as f:
-                self.write_csv_text_to_postgres(
-                    f, postgres_table_name, schema_types=schema_types, mode=mode, ignore_errors=ignore_errors
-                )
+                self.write_csv_text_to_postgres(f, postgres_table_name, schema_types=schema_types, mode=mode)
         else:
             with open(csv_filepath, "rt", encoding="utf-8") as f:
-                self.write_csv_text_to_postgres(
-                    f, postgres_table_name, schema_types=schema_types, mode=mode, ignore_errors=ignore_errors
-                )
+                self.write_csv_text_to_postgres(f, postgres_table_name, schema_types=schema_types, mode=mode)
 
     def write_csv_text_to_postgres(
         self,
@@ -234,7 +225,6 @@ class PostgresHookDelphi(PostgresHook):
         postgres_table_name: str,
         schema_types: dict[str, str] | None = None,
         mode: Literal["create", "append", "drop-create"] = "create",
-        ignore_errors: bool = False,
     ) -> None:
         """Efficiently upload a CSV into a postgres database.
 
@@ -283,15 +273,13 @@ class PostgresHookDelphi(PostgresHook):
             raise ValueError("postgres_table_name must include the schema name (e.g. 'schema.table')")
 
         # Get the header from the CSV reader.
-        header = csv_reader.readline().split(",")
+        header = [col.strip() for col in csv_reader.readline().split(",")]
         csv_reader.seek(0)
-        # The common COPY command, using the header from the CSV.
-        copy_sql_part = (
-            " WITH (FORMAT csv, HEADER true, ON_ERROR IGNORE, LOG_VERBOSITY VERBOSE);"
-            if ignore_errors
-            else " WITH (FORMAT CSV, HEADER);"
-        )
-        copy_sql = f"COPY {postgres_table_name} ({','.join(header)}) FROM STDIN" + copy_sql_part
+        # The common COPY command, using the header from the CSV. FORCE_NULL
+        # loads quoted empty strings ("") as NULL: some sources quote their
+        # nulls, which otherwise fails the cast in non-text columns.
+        columns = ",".join(header)
+        copy_sql = f"COPY {postgres_table_name} ({columns}) FROM STDIN WITH (FORMAT csv, HEADER, FORCE_NULL ({columns}));"
 
         if mode == "append":
             # Just copy the data into the table.
