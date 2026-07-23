@@ -42,8 +42,17 @@ testpaths = [
     "tests/tools",
 ]
 
-[tool.pyright]
-pythonpath = ["dags"]
+# [tool.pyright]
+# pythonpath = ["dags"]
+
+[tool.basedpyright]
+typeCheckingMode = "standard"
+useLibraryCodeForTypes = true
+reportMissingTypeStubs = false
+reportUnknownMemberType = false
+reportUnknownArgumentType = false
+reportUnknownVariableType = false
+reportMissingImports = "warning"
 
 [tool.ty.environment]
 root = ["./dags"]

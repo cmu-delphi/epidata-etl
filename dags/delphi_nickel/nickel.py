@@ -165,7 +165,7 @@ def nickel():
 
     sum_7d = calculate_7d_sums(config["normalized_table_name"], config["sum_7d_table_name"])
 
-    # Calculate percent positive and standard errors from raw counts.
+    # Calculate percent positive and Wilson CI bounds from raw counts.
     # See SQL comments for details on calculation method.
     @task
     def calc_percent_positive_task(from_table, to_table, **context):
@@ -215,7 +215,7 @@ def nickel():
     )
 
     # Versioning MVP.
-    # 1. Compute percent positive + se from the long table. (done above)
+    # 1. Compute percent positive + CI bounds from the long table. (done above)
     # 2. Setup versioning tables and triggers.
     # 3. Load everything from the percent-positive table into the versioned table.
     versioning_tasks = make_versioning_tasks(
