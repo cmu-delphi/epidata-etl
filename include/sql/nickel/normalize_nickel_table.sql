@@ -7,18 +7,23 @@ SELECT * FROM {{ params.source }}.{{ params.from_table_name }}
 -- TODO test code
 WHERE reference_date > '2025-10-01'::DATE;
 
--- 1. Zero-pad the zip codes. When zip comes from the `patient` table, they have been
--- censored to only have the first 3 digits -- right-pad those to a representative
--- ZIP3-area code. Separately, a genuine 5-digit zip starting with '0' (New England,
--- mid-Atlantic, PR/VI) loses that leading zero upstream, where it round-trips through
--- an int64 parquet column -- those land here as a 4-character string and need
--- left-padding to restore the true zip. Length alone distinguishes the two cases:
--- patient-table censoring only ever produces 3 characters, never 4.
+-- 1. Zero-pad the zip codes. Zip always comes from `dim_npi_hcp_address` here (never
+-- the `patient` table), so we're always dealing with genuine zip5s, never a
+-- ZIP3-censored patient zip -- no need to worry about distinguishing the two here.
+-- A genuine 5-digit zip starting with one or two zeros (Holtsville NY 00501/00544,
+-- New England, mid-Atlantic, PR/VI) loses those leading zeros upstream, where it
+-- round-trips through an int64 parquet column -- those land here as a 3- or
+-- 4-character string and need left-padding to restore the true zip.
+-- NB: if this table ever starts sourcing zip from the `patient` table again, those
+-- would arrive pre-censored to 3 digits (real ZIP3, not a truncated zip5) and would
+-- need to be filtered out instead, since Zip3 isn't currently supported by most of
+-- our downstream systems -- previously this was done by right-padding to a
+-- representative ZIP3-area code (RPAD(zip, 5, '0'), treating '123' as '12300') before
+-- being dropped outright; length alone can't distinguish that case from the
+-- double-leading-zero zip5 case handled below.
 UPDATE {{ params.source }}.{{ params.to_table_name }}
-SET zip = CASE
-    WHEN LENGTH(zip) = 4 THEN LPAD(zip, 5, '0')
-    ELSE RPAD(zip, 5, '0')
-END;
+SET zip = LPAD(zip, 5, '0')
+WHERE LENGTH(zip) IN (3, 4);
 
 -- 2. Rename the columns to the names in the signals_map (names we're already
 --    committed to using downstream).
