@@ -64,7 +64,7 @@ def nickel_asset():
             return "check_for_updates"
 
         elif re.search("backfill", context["run_id"]):
-            raise AirflowFailException("Backfill should be run with nickel_backfill_assets")
+            raise AirflowFailException("Backfill should be run with nickel_asset_backfill")
 
     source_info = generate_source_full_path()
     source_path = source_info["source_path"]
