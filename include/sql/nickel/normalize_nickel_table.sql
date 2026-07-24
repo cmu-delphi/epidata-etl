@@ -3,9 +3,7 @@
 -- 0. Move the data to the normalized table.
 DROP TABLE IF EXISTS {{ params.source }}.{{ params.to_table_name }};
 CREATE TABLE IF NOT EXISTS {{ params.source }}.{{ params.to_table_name }} AS
-SELECT * FROM {{ params.source }}.{{ params.from_table_name }}
--- TODO test code
-WHERE reference_date > '2025-10-01'::DATE;
+SELECT * FROM {{ params.source }}.{{ params.from_table_name }};
 
 -- 1. Zero-pad the zip codes. Zip always comes from `dim_npi_hcp_address` here (never
 -- the `patient` table), so we're always dealing with genuine zip5s, never a
