@@ -10,7 +10,13 @@
 -- So a lot of the complex logic is handling panels.
 --
 -- This is run on Nickel's side.
-WITH covid_loincs AS (
+WITH cyclo_loincs AS (
+    SELECT '41436-7' AS loinc UNION ALL
+    SELECT '10659-1' UNION ALL
+    SELECT '38403-2' UNION ALL
+    SELECT '50313-6'
+),
+covid_loincs AS (
     SELECT '94500-6' AS loinc UNION ALL
     SELECT '94759-8' UNION ALL
     SELECT '94559-2' UNION ALL
@@ -238,6 +244,7 @@ othervirus_raw AS (
         labloinc IN (SELECT loinc FROM covid_loincs)
         OR labloinc IN (SELECT loinc FROM flu_loincs)
         OR labloinc IN (SELECT loinc FROM rsv_loincs)
+        OR labloinc IN (SELECT loinc FROM cyclo_loincs) 
 ),
 othervirus_counts_pnt AS (
     SELECT
@@ -287,7 +294,20 @@ othervirus_counts_pnt AS (
                 THEN 1
                 ELSE 0
             END
-        ) AS rsv_denom
+        ) AS rsv_denom,
+        sum(
+            CASE WHEN labloinc IN (SELECT loinc FROM cyclo_loincs)
+                and resultqual IN ('DETECTED', 'POSITIVE')
+                THEN 1
+                ELSE 0
+            END
+        ) AS cyclo_pos,
+        sum(
+            CASE WHEN labloinc IN (SELECT loinc FROM cyclo_loincs)
+                THEN 1
+                ELSE 0
+            END
+        ) AS cyclo_denom
     FROM othervirus_raw
     GROUP BY
     	nickel_patient_id,
@@ -336,7 +356,19 @@ othervirus_counts AS (
                 THEN 1
                 ELSE 0
             END
-        ) AS rsv_denom
+        ) AS rsv_denom,
+        sum(
+            CASE WHEN cyclo_pos > 0
+                THEN 1
+                ELSE 0
+            END
+        ) AS cyclo_pos,
+        sum(
+            CASE WHEN cyclo_denom > 0
+                THEN 1
+                ELSE 0
+            END
+        ) AS cyclo_denom
     FROM othervirus_counts_pnt
     GROUP by
         specimendate,
@@ -353,7 +385,9 @@ SELECT
     COALESCE(oc.flu_pos, 0) + COALESCE(fc.flupanel_pos, 0) AS flu_pos,
     COALESCE(oc.flu_denom, 0) + COALESCE(fc.flupanel_denom, 0) AS flu_denom,
     oc.rsv_pos,
-    oc.rsv_denom
+    oc.rsv_denom,
+    oc.cyclo_pos,
+    oc.cyclo_denom
 FROM othervirus_counts oc
 -- Use full join in case panel tests include dates that other tests don't.
 FULL JOIN flupanel_counts fc

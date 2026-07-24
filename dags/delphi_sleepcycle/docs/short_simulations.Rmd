@@ -1,0 +1,226 @@
+---
+title: "Differential privacy application to to binomial proportions"
+output: html_document
+date: "2026-02-27"
+---
+## Simulations
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, eval = TRUE, cache = FALSE)
+
+suppressPackageStartupMessages({
+  library("rmutil")
+  library("GenBinomApps")
+  library("purrr")
+  library("ggplot2")
+  library("dplyr")
+  library(readr)
+  library(stats)
+})
+```
+
+### What is the range of values noised proportions can take?
+
+```{r}
+## Generate noised proportions and corresponding standard errors for a range of
+## target proportions
+# Output includes reference proportion (target proportion) and standard error
+# (what standard error would have been with no added noise)
+generate_data_over_props <- function(
+    # Any value, but we're mostly interested in 1 or 7 days
+    days_in_window = 1,
+    # person or event
+    privacy_level = "person",
+    # A theoretically pretty safe epsilon is 1
+    epsilon_ref = 1,
+    n_geos = 1,
+    target_props = c(2, 15, 50, 200, 1000) / 10000,
+    # Sample size *per day* we want to treat as default
+    n_ref = 1700,
+    seed = 0,
+    # Should we trim values to be within 0 and 1? Useful for percentages
+    threshold = TRUE
+) {
+  set.seed(seed)
+  
+  # how many times to draw noise for good plot
+  draws <- 1000
+  
+  # How many times can a single person maximally contribute samples per day?
+  n_personobs_per_day <- 1
+  
+  # sample size of synthetic data. Defined with respect to 1-day window
+  n <- n_ref * days_in_window
+  epsilon <- epsilon_ref / (days_in_window * n_geos)
+  # How much does removing one obs (person or event) maximally change the proportion?
+  sensitivity <- switch(
+    privacy_level,
+    # Removing all of a person's contributions within a window of a given size
+    person = n_personobs_per_day * days_in_window / n,
+    # Removing a _single_ obs out of all obs
+    event = 1 / n
+  )
+  
+  # For each target proportion, do...
+  dd <- lapply(target_props, function(p) {
+    prop <- p
+    # Draw noise from a Laplacian distribution.
+    noise <- rmutil::rlaplace(draws, 0, sensitivity / epsilon)
+    
+    # After adding noise, keep prop from going below 0 or over 1
+    if (threshold) {
+      prop_with_noise <- map_dbl(prop + noise, ~ min(max(.x, 0), 1))  
+    } else {
+      prop_with_noise <- prop + noise
+    }
+    
+    # Wald (normal approximation) formula
+    stderr <- sqrt(prop * (1-prop) / n)
+    stderr_with_noise <- sqrt(
+      (prop_with_noise * (1-prop_with_noise) / (n + 1)) + 2 * (sensitivity/epsilon)^2
+    )
+    
+    data.frame(
+      target_prop = prop,
+      prop_with_noise = prop_with_noise,
+      stderr = stderr,
+      stderr_with_noise = stderr_with_noise
+      # # Should exactly equal sample size given by n_ref and window size
+      # ,implied_n = prop * (1 - prop) / (stderr ^ 2),
+      # # What sample size does it look like we had
+      # # This is calculated by solving the non-noised Wald formula ( sigma^2 = p*(1-p)/n ) for n,
+      # # and evaluating it using the noised values for p and sigma (stderr)
+      # implied_n_with_noise = prop_with_noise * (1 - prop_with_noise) / (stderr_with_noise ^ 2)
+    )
+  })
+  
+  return(dd %>% bind_rows())
+}
+```
+
+```{r}
+## 1-day (raw) version with higher epsilon
+days_in_window <- 1
+privacy_level <- "person"
+epsilon <- 4
+
+df <- generate_data_over_props(
+    days_in_window = days_in_window,
+    privacy_level = privacy_level,
+    epsilon_ref = epsilon,
+    target_props = c(15, 50, 200, 600, 1000) / 10000
+)
+
+ggplot(df, aes(x = factor(target_prop), y = prop_with_noise)) +
+  geom_violin(trim = TRUE) +
+  geom_point(aes(x = factor(target_prop), y = target_prop), data = df %>% distinct(target_prop)) +
+  labs(
+    x = "Target proportion",
+    y = "Experimental proportion with Laplacian noise",
+    title = glue::glue("Spread of noisy proportions calculated over
+                       a {days_in_window}-day window with {privacy_level}-level privacy;
+                       point shows target proportion")
+  )
+```
+
+
+## Compare state-noised vs county-noised -> state for all states
+
+```{r}
+df_county_all <- read_csv(
+  "path/path/sleepcycle_all_county_sample_data.csv",
+  col_types = cols(
+    date = col_date(format = ""),
+    county_geoid = col_character(),
+    county_name = col_character(),
+    user_count = col_double(),
+    avg_cough = col_double(),
+    pct_cough_2_plus = col_double(),
+    avg_median_respiratory_rate = col_double(),
+    avg_median_respiratory_rate_deviation = col_double(),
+    state = col_character()
+  )
+)
+
+# Raw (unnoised) state values
+df_state <- df_county_all %>% 
+  group_by(state, date) %>%
+  summarize(
+    avg_cough = weighted.mean(avg_cough, user_count, na.rm = TRUE),
+    pct_cough_2_plus = weighted.mean(pct_cough_2_plus, user_count, na.rm = TRUE),
+    avg_median_respiratory_rate = weighted.mean(avg_median_respiratory_rate, user_count, na.rm = TRUE),
+    avg_median_respiratory_rate_deviation = weighted.mean(avg_median_respiratory_rate_deviation, user_count, na.rm = TRUE),
+    user_count = sum(user_count)
+  )
+```
+
+```{r warning=FALSE}
+epsilon_ref <- 4
+days_in_window <- 1
+n_geos <- 1
+privacy_level <- "person"
+
+# We need to skip thresholding so that we can aggregate these values to the state level
+# without biasing the state values up.
+df_county_all_noised_no_threshold <- lapply(seq_len(nrow(df_county_all)),
+       function(i) {
+         row <- df_county_all[i, ]
+         target_prop <- row$pct_cough_2_plus / 100
+         n_ref <- row$user_count
+         generate_data_over_props(
+           days_in_window = days_in_window,
+           privacy_level = privacy_level,
+           epsilon_ref = epsilon_ref,
+           n_geos = n_geos,
+           target_props = target_prop,
+           n_ref = n_ref,
+           seed = i,
+           threshold = FALSE
+         ) %>%
+           mutate(
+             geo_value = row$county_geoid,
+             geo_type = "county",
+             state = row$state,
+             time_value = row$date,
+             n = n_ref,
+             index = 1:1000
+           )
+       }
+) %>% bind_rows
+
+df_state_aggregate <- df_county_all_noised_no_threshold %>% 
+  group_by(time_value, state, index) %>%
+  summarize(
+    target_prop_weighted = weighted.mean(target_prop, n),
+    prop_with_noise_weighted = weighted.mean(prop_with_noise, n)
+  )
+```
+
+```{r}
+# drop territories/low-count locations
+df_local <- df_state_aggregate %>% filter(time_value == "2025-07-01", as.numeric(state) < 60)
+ggplot(df_local, aes(x = factor(state), y = prop_with_noise_weighted)) +
+  geom_violin(trim = TRUE) +
+  geom_point(aes(x = factor(state), y = target_prop_weighted), data = df_local %>% distinct(state, target_prop_weighted)) +
+  labs(
+    x = "Date",
+    y = "Experimental proportion with Laplacian noise",
+    title = glue::glue("Spread of noisy proportions for states;
+                       noise added to county values and then aggregated (weighted mean)")
+  )
+```
+
+
+```{r}
+# Plot only california counties for a single date
+ggplot(df_county_all_noised_no_threshold %>% filter(time_value == "2025-07-01", state == "06"), aes(x = factor(geo_value), y = prop_with_noise)) +
+  geom_boxplot(outliers = FALSE) +
+  geom_point(aes(x = factor(geo_value), y = target_prop), data = df_county_all_noised_no_threshold %>% filter(time_value == "2025-07-01", state == "06") %>% distinct(geo_value, target_prop)) +
+  labs(
+    x = "County",
+    y = "Experimental proportion with Laplacian noise",
+    title = glue::glue("")
+  )
+
+```
+

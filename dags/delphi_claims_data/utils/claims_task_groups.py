@@ -1,12 +1,11 @@
 """task groups for claims."""
 
-from airflow.exceptions import AirflowFailException, AirflowSkipException
+from airflow.exceptions import AirflowFailException
 from airflow.sdk import task, task_group
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_claims_data.utils.constants as CONST
 from dags.common.asset.utils.data_loading import load_from_sftp_to_postgres
-from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.pipeline.operators.geomap_operator import GeomapOperator
 from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
 from dags.delphi_claims_data.utils.claims_tasks import (
@@ -17,22 +16,11 @@ from dags.delphi_claims_data.utils.claims_tasks import (
 
 
 @task
-def load_ftp_data_into_postgres(source_timestamp_key, filenames, overwrite_flag):
-    pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-    table_exists = pg_hook.get_records(
-        f"""SELECT EXISTS (
-            SELECT FROM information_schema.tables
-            WHERE table_schema = '{CONST.PIPELINE_ID}'
-            AND table_name = 'raw_{source_timestamp_key}'
-        );"""
-    )[0][0]
-    if table_exists and not overwrite_flag:
-        raise AirflowSkipException()
-
+def load_ftp_data_into_postgres(source_timestamp_key, filenames):
     table_name = f"{CONST.PIPELINE_ID}.raw_{source_timestamp_key}"
     for i, filename in enumerate(filenames):
         if i == 0:
-            mode = "drop-create" if overwrite_flag else "create"
+            mode = "drop-create"
         else:
             mode = "append"
         print(f"Loading file {filename} into table {table_name} with mode={mode}")
@@ -44,7 +32,6 @@ def load_ftp_data_into_postgres(source_timestamp_key, filenames, overwrite_flag)
             table_name,
             mode=mode,
             schema_types=CONST.SOURCE_COLTYPES,
-            ignore_errors=True,
         )
 
 

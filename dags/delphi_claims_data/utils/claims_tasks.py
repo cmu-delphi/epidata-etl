@@ -76,7 +76,7 @@ def calc_seven_day_sum(source_timestamp_key, **context):
 
 
 @task
-def create_long_table(source_timestamp_key, overwrite, **context):
+def create_long_table(source_timestamp_key, **context):
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     table_name = "long_" + source_timestamp_key
     pg_hook.run_template(
@@ -92,7 +92,7 @@ def create_long_table(source_timestamp_key, overwrite, **context):
                 "time_value": "DATE",
                 "value": "DOUBLE PRECISION",
             },
-            "overwrite": overwrite,
+            "overwrite": True,
         },
         context=context,
     )

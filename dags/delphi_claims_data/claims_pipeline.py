@@ -41,31 +41,24 @@ def claims_data():
         print_asset_metadata(triggering_asset_events, CONST.ASSET)
         asset_metadata = get_asset_metadata(triggering_asset_events, CONST.ASSET)
 
-        overwrite_flag = asset_metadata.get("overwrite_flag", False)
-
         versioning_config = resolve_config_bundle(
             GLOBAL_CONST.VERSIONING_CONFIG, triggering_asset_events, CONST.ASSET, context
         )
         return {
             **{k: v for k, v in asset_metadata.items() if k not in versioning_config},
-            "overwrite_flag": overwrite_flag,
             "versioning_config": versioning_config,
         }
 
     config = resolve_pipeline_config()
     create_schemas = make_create_schema_task(CONST.PIPELINE_ID)
-    load_raw_data = load_ftp_data_into_postgres(
-        config["source_timestamp_key"], config["filenames"], config["overwrite_flag"]
-    )
+    load_raw_data = load_ftp_data_into_postgres(config["source_timestamp_key"], config["filenames"])
     county_group = process_county_or_hrr.override(group_id="process_county")(
         "county", "patcountyfips", config["source_timestamp_key"], config["source"], config["report_date"]
     )
     hrr_group = process_county_or_hrr.override(group_id="process_hrr")(
         "hrr", "pathrrid", config["source_timestamp_key"], config["source"], config["report_date"]
     )
-    long_table = create_long_table(
-        source_timestamp_key=config["source_timestamp_key"], overwrite=config["overwrite_flag"]
-    )
+    long_table = create_long_table(source_timestamp_key=config["source_timestamp_key"])
 
     config >> create_schemas >> [load_raw_data, long_table]
 

@@ -1,11 +1,13 @@
 # Astro Runtime includes the following pre-installed providers packages: https://www.astronomer.io/docs/astro/runtime-image-architecture#provider-packages
 apache-airflow-providers-amazon==9.22.0
+apache-airflow-providers-datadog==3.10.5
 apache-airflow-providers-google==19.3.0
 apache-airflow-providers-postgres==6.5.1
 apache-airflow-providers-slack==9.6.1
 apache-airflow-providers-ssh==4.2.1
 apache-airflow-providers-sftp==5.3.4
 census==0.8.24
+duckdb==1.5.3 # Streams S3 parquet into Postgres in PostgresHookDelphi
 epiweeks==2.4.0
 fastexcel==0.20.2 # Needed for Polars to read the NCI HSA .xls in the geomap crosswalk build
 google-cloud-bigquery-storage==2.38.0 # Need for faster BigQuery downloads

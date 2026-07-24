@@ -23,6 +23,15 @@
 -- bottom of the file so this doesn't leak into the rest of the pipeline
 -- (versioning runs all steps in one transaction, so a bare SET would persist).
 SET enable_mergejoin = off;
+{% if params.is_latest == 1 %}
+-- Also disable nested loops on the fast path: pg_stats null_frac for
+-- report_ts_nominal_end can be sampled as 0 on huge tables (open rows are
+-- ~0.1% of a multi-billion-row table), making the planner think the partial
+-- index holds ~1 row and drive a nested loop from a full scan of it. The hash
+-- join (partial-index scan hashed, source seq-scanned) is correct regardless
+-- of that estimate. The is_latest = 0 LATERAL path still needs nested loops.
+SET enable_nestloop = off;
+{% endif %}
 
 -- Analyze to help query planner.
 ANALYZE {{ params.dag_schema }}.{{ params.source_table_name }};
@@ -63,3 +72,6 @@ CREATE TEMPORARY TABLE previous_version ON COMMIT DROP AS (
 );
 
 RESET enable_mergejoin;
+{% if params.is_latest == 1 %}
+RESET enable_nestloop;
+{% endif %}

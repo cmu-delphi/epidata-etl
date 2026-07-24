@@ -141,6 +141,32 @@ def test_write_csv_text_to_postgres_create(pg_hook_delphi, sample_csv_data):
     expected = [("1", "Alice", "25", "95.5"), ("2", "Bob", "30", "87.2"), ("3", "Charlie", "35", "92.1")]
     assert result == expected
 
+def test_write_csv_text_to_postgres_quoted_empty_is_null(pg_hook_delphi):
+    """Quoted empty strings load as NULL, even in non-text columns.
+
+    Some sources quote their nulls (claims files, 2026-05-19 failure); without
+    FORCE_NULL, "" fails the cast in a numeric column and kills the load.
+    """
+    quoted_empty_csv_data = '''id,name,hrrid
+1,Alice,"12"
+2,"",""
+3,Charlie,34'''
+    schema_types = {"id": "int4", "name": "text", "hrrid": "numeric"}
+    schema = "test_schema"
+    table_name = "test_table"
+
+    create_postgres_table(pg_hook_delphi, schema_types, f"{schema}.{table_name}")
+    pg_hook_delphi.write_csv_text_to_postgres(
+        csv_reader=io.StringIO(quoted_empty_csv_data),
+        postgres_table_name=f"{schema}.{table_name}",
+        mode="append",
+    )
+
+    result = get_table_data(pg_hook_delphi, f"{schema}.{table_name}", "records")
+    expected = [(1, "Alice", 12), (2, None, None), (3, "Charlie", 34)]
+    assert result == expected
+
+
 def test_write_csv_text_to_postgres_wrong_order(pg_hook_delphi):
     """Test writing a CSV file to Postgres where the CSV file has a different column order from the schema."""
     wrong_order_csv_data = """score,name,id,age
@@ -275,4 +301,39 @@ def test_write_s3_file_to_postgres_parquet(mock_download_file, pg_hook_delphi, s
     # Verify data was loaded correctly
     result = get_table_data(pg_hook_delphi, f"{schema}.{table_name}", "records")
     expected = [(1, "Alice", 25, 95.5), (2, "Bob", 30, 87.2), (3, "Charlie", 35, 92.1)]
+    assert result == expected
+
+
+@patch("airflow.providers.amazon.aws.hooks.s3.S3Hook.download_file")
+def test_write_s3_file_to_postgres_parquet_nulls_drop_create(mock_download_file, pg_hook_delphi):
+    """Parquet nulls arrive as SQL NULL; drop-create replaces an existing table."""
+    schema = "test_schema"
+    table_name = "test_table"
+
+    def write_parquet_to_path(**kwargs):
+        local_path = kwargs["local_path"]
+        df = pl.DataFrame(
+            {
+                "id": [1, 2, 3],
+                "name": ["Alice", None, "Charlie"],
+                "score": [95.5, 87.2, None],
+            }
+        )
+        df.write_parquet(local_path + "data.parquet")
+        return local_path + "data.parquet"
+
+    mock_download_file.side_effect = write_parquet_to_path
+    pg_hook_delphi.run(f"CREATE TABLE {schema}.{table_name} (stale text);")
+
+    pg_hook_delphi.write_s3_file_to_postgres(
+        aws_conn_id="aws_default",
+        s3_bucket="test-bucket",
+        s3_key="test/data.parquet",
+        postgres_table_name=f"{schema}.{table_name}",
+        schema_types={"id": "int4", "name": "text", "score": "float8"},
+        mode="drop-create",
+    )
+
+    result = get_table_data(pg_hook_delphi, f"{schema}.{table_name}", "records")
+    expected = [(1, "Alice", 95.5), (2, None, 87.2), (3, "Charlie", None)]
     assert result == expected

@@ -15,18 +15,16 @@
 """Versioning write + read benchmark CLI.
 
 Reads all credentials from the environment (load them via direnv/.envrc).
-Profiles are selectable with --profile on any DB-connected command; the PG
-profiles use `{PREFIX}_HOST/USER/PASSWORD/PORT` env vars. S3 commands also use
---profile via PROFILE_S3_BUCKETS / PROFILE_AWS.
 
-  local          -> LOCAL_*
-  forecast_dev   -> FORECAST_DEV_*
-  forecast_prod  -> FORECAST_PROD_*
-  legacy_dev     -> LEGACY_DEV_*      (S3 only; no PG creds wired up)
-  legacy_staging -> LEGACY_STAGING_*  (S3 only)
-  legacy_prod    -> LEGACY_PROD_*     (S3 only)
+A single profile selects both the Postgres target and the S3 bucket/AWS creds
+for a command (any given command uses one or the other):
 
-Each profile requires HOST, USER, PASSWORD, DATABASE; PORT is optional (default 5432).
+  profile   PG env prefix   AWS profile              S3 bucket
+    local   LOCAL_*         (minio, via AWS_* env)   localdev
+    dev     DEV_*           delphi-etl-development   delphi-source-stash-test
+    prod    PROD_*          delphi-etl-production    delphi-data-ops-s3-production
+
+Each PG profile requires HOST, USER, PASSWORD, DATABASE; PORT is optional (default 5432).
 Default profile is local.
 """
 
@@ -98,28 +96,23 @@ SQL_DIR = Path(__file__).parents[1] / "include" / "sql" / "common" / "versioning
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+# Unified profile: selects PG creds (PROFILE_PREFIXES) and S3 config (PROFILE_AWS).
 class Profile(str, Enum):
     local = "local"
-    forecast_dev = "forecast_dev"
-    forecast_prod = "forecast_prod"
-    legacy_dev = "legacy_dev"
-    legacy_staging = "legacy_staging"
-    legacy_prod = "legacy_prod"
+    dev = "dev"
+    prod = "prod"
 
 
 PROFILE_PREFIXES: dict[Profile, str] = {
     Profile.local: "LOCAL",
-    Profile.forecast_dev: "FORECAST_DEV",
-    Profile.forecast_prod: "FORECAST_PROD",
-    Profile.legacy_dev: "LEGACY_DEV",
-    Profile.legacy_staging: "LEGACY_STAGING",
-    Profile.legacy_prod: "LEGACY_PROD",
+    Profile.dev: "DEV",
+    Profile.prod: "PROD",
 }
 
 PROFILE_OPTION = typer.Option(
     Profile.local,
     "--profile",
-    help="Profile (local | forecast_dev | forecast_prod | legacy_dev | legacy_staging | legacy_prod).",
+    help="Profile (local | dev | prod).",
 )
 
 
@@ -356,6 +349,24 @@ def load(
 
     result = _psql(f"SELECT count(*) FROM {VERSIONED_TABLE}", db=db)
     print(f"Versioned row count: {result.strip().splitlines()[-2].strip()}")
+
+
+@app.command()
+def dump_table(
+    table: str = typer.Argument(..., help="Schema-qualified table, e.g. sleepcycle.sleepcycle_long_<file_ts>"),
+    output: Optional[Path] = typer.Option(None, "--output", "-o", help="Output path (default: <schema>_<table>.parquet)"),
+    query: Optional[str] = typer.Option(None, help="Override the SELECT (default: SELECT * FROM <table>)"),
+    profile: Profile = PROFILE_OPTION,
+):
+    """Dump a table to a Parquet file for notebook inspection (e.g. marimo)."""
+    import polars as pl
+
+    out = output or Path(f"{table.replace('.', '_')}.parquet")
+    sql = query or f"SELECT * FROM {table}"
+    with contextlib.closing(_get_conn(profile)) as conn:
+        df = pl.read_database(sql, connection=conn)
+    df.write_parquet(out)
+    typer.echo(f"Wrote {df.height} rows x {df.width} cols to {out} ({out.stat().st_size / 1024 / 1024:.1f} MB)")
 
 
 @app.command()
@@ -1108,7 +1119,7 @@ def sftp_list(
     from collections import defaultdict
 
     import pendulum
-    from dags.delphi_claims.utils.claims_utils import parse_claims_ftp_filename
+    from dags.delphi_claims_data.utils.claims_utils import parse_claims_ftp_filename
 
     if source_filter and source_filter not in ("inpatient", "outpatient"):
         typer.echo(f"--source must be 'inpatient' or 'outpatient', got '{source_filter}'")
@@ -1178,7 +1189,7 @@ def sftp_download(filename: str = typer.Argument(help="Filename to download from
 def sftp_list_date(date_str: str = typer.Argument(help="Date to list files for (YYYY-MM-DD)")):
     """List Vendor SFTP files for a specific date."""
     import pendulum
-    from dags.delphi_claims.utils.claims_utils import parse_claims_ftp_filename
+    from dags.delphi_claims_data.utils.claims_utils import parse_claims_ftp_filename
 
     target_date = pendulum.from_format(date_str, "YYYY-MM-DD")
     client = _sftp_connect()
@@ -1306,16 +1317,13 @@ DAG_PROCESSOR_SERVICE = "dag-processor"
 AIRFLOW_META_DSN = dict(host="localhost", port=5432, user="postgres", password="postgres", dbname="postgres")
 
 
-# Profile -> (aws credentials profile name, S3 bucket) for list_delphi_buckets.
-# aws_profile=None means "use default IAM creds" (after clearing AWS_* env vars).
-# Mappings for legacy_* come from the original scratch.sh list-delphi-buckets loop.
+# Profile -> (aws credentials profile name, S3 bucket).
+# aws_profile=None means "use default IAM creds" (after clearing AWS_* env vars);
+# local goes to minio (see _aws_session).
 PROFILE_AWS: dict[Profile, tuple[str | None, str]] = {
     Profile.local: (None, "localdev"),
-    Profile.forecast_dev: (None, "delphi-forecasting-s3-development"),
-    Profile.forecast_prod: (None, "delphi-forecasting-s3-production"),
-    Profile.legacy_dev: ("delphi-etl-development", "delphi-source-stash-test"),
-    Profile.legacy_staging: ("delphi-etl-staging", "delphi-data-ops-s3-staging"),
-    Profile.legacy_prod: ("delphi-etl-production", "delphi-data-ops-s3-production"),
+    Profile.dev: ("delphi-etl-development", "delphi-source-stash-test"),
+    Profile.prod: ("delphi-etl-production", "delphi-data-ops-s3-production"),
 }
 
 # AWS_* env vars that .envrc / direnv tend to inject; we clear them for dev/prod so boto3
@@ -1372,7 +1380,7 @@ def list_delphi_buckets(
     prefix: str = typer.Argument("", help="Key prefix to list under the bucket."),
     profile: Profile = PROFILE_OPTION,
 ):
-    """List objects in the delphi forecasting S3 bucket for the chosen profile.
+    """List objects in the delphi S3 bucket for the chosen profile.
 
     See PROFILE_AWS for the profile -> (aws credentials profile, bucket) map.
     Non-local profiles clear AWS_* env vars so boto3 reads ~/.aws/credentials.
@@ -1465,6 +1473,18 @@ def s3_download(
 
 
 @app.command()
+def s3_upload(
+    local_path: Path = typer.Argument(..., help="Local source file."),
+    key: str = typer.Argument(..., help="S3 key (under the profile's bucket)."),
+    profile: Profile = PROFILE_OPTION,
+):
+    """Upload LOCAL_PATH to S3_KEY in the profile's bucket."""
+    with _aws_session(profile) as (_session, s3, bucket):
+        s3.upload_file(str(local_path), bucket, key)
+        print(f"Uploaded {local_path} -> s3://{bucket}/{key}")
+
+
+@app.command()
 def s3_list_keys(
     pattern: str = typer.Argument(..., help="Prefix or glob-like pattern (e.g. nssp/*/*)."),
     profile: Profile = PROFILE_OPTION,
@@ -1489,7 +1509,7 @@ def s3_list_keys(
 
 # ---------------------------------------------------------------------------
 # S3 sync — a small rsync-like primitive over the profile system. Endpoints are
-# either a local path or "<profile>:<prefix>" (e.g. forecast_prod:geomap/).
+# either a local path or "<profile>:<prefix>" (e.g. prod:geomap/).
 # ---------------------------------------------------------------------------
 def _parse_s3_location(loc: str) -> tuple[Optional[Profile], str]:
     """Parse a sync endpoint: '<profile>:<prefix>' -> (Profile, prefix); else (None, local_path)."""
@@ -1684,7 +1704,7 @@ def _sync_across(src: Profile, src_prefix: str, dst: Profile, dst_prefix: str, *
 
 @app.command()
 def s3_sync(
-    source: str = typer.Argument(..., help="Local path or '<profile>:<prefix>' (e.g. forecast_prod:geomap/)."),
+    source: str = typer.Argument(..., help="Local path or '<profile>:<prefix>' (e.g. prod:geomap/)."),
     dest: str = typer.Argument(..., help="Local path or '<profile>:<prefix>'."),
     pattern: list[str] = typer.Option(
         ["**/*"],
@@ -1734,7 +1754,7 @@ CROSSWALK_PATTERNS = ["geocorr_*.csv", "geocorr_*.csv.gz", "census_regions_divis
 CROSSWALK_BACKUP_DIR = Path(__file__).parent / "geomap_backups"
 
 
-CROSSWALK_DOWNLOAD_PROFILE = Profile.forecast_dev
+CROSSWALK_DOWNLOAD_PROFILE = Profile.dev
 
 
 @app.command()
@@ -1769,7 +1789,7 @@ def crosswalk_sync(
     geomap_backups/ first.
 
     Download (--download): pull the *entire* prefix (inputs, parquets, sources/)
-    from a single profile (default forecast_dev) down into DIRECTORY, creating
+    from a single profile (default dev) down into DIRECTORY, creating
     it if needed. The --pattern filter applies to uploads only.
 
     Both directions use the shared, diff-based s3_sync core. Defaults to a dry
@@ -1879,6 +1899,9 @@ def execute_on_postgres(
     try:
         with conn.cursor() as cur:
             cur.execute(sql)
+            # Surface WARNINGs (e.g. non-owner VACUUM/ANALYZE silently skips the table).
+            for notice in conn.notices:
+                typer.echo(notice.rstrip(), err=True)
             if cur.description is None:
                 print(f"{cur.rowcount} row(s) affected.")
                 return
@@ -2092,13 +2115,13 @@ def check_time_windows(
     from unittest.mock import MagicMock, patch
 
     import pendulum
-    from dags.delphi_claims.utils.claims_tasks import get_relevant_file_dicts
+    from dags.delphi_claims_data.utils.claims_tasks import get_relevant_file_dicts
 
     paramiko_client = _sftp_connect()
     mock_hook = MagicMock()
     mock_hook.get_conn.return_value = paramiko_client
 
-    with patch("dags.delphi_claims.utils.claims_tasks.SSHHook", return_value=mock_hook):
+    with patch("dags.delphi_claims_data.utils.claims_tasks.SSHHook", return_value=mock_hook):
         result = get_relevant_file_dicts.function(
             date_range=(
                 pendulum.from_format(start_date, "YYYY-MM-DD"),

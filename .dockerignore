@@ -5,6 +5,7 @@
 !Dockerfile
 !dags/
 dags/**/*.md
+dags/**/docs/
 !include/
 !plugins/
 !packages.txt

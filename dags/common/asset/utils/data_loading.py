@@ -158,7 +158,6 @@ def load_from_sftp_to_postgres(
     postgres_table_name: str,
     mode: Literal["create", "append", "drop-create"],
     schema_types: dict[str, str] | None = None,
-    ignore_errors: bool = False,
 ):
     import tempfile
 
@@ -187,7 +186,6 @@ def load_from_sftp_to_postgres(
             postgres_table_name=postgres_table_name,
             schema_types=schema_types,
             mode=mode,
-            ignore_errors=ignore_errors,
         )
 
 

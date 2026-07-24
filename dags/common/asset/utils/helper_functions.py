@@ -171,13 +171,14 @@ def check_if_github_updated(
 def get_socrata_content_hash(dataset_id: str) -> str:  # pragma: no cover
     """Download a Socrata dataset and return the MD5 of its gzip-compressed content.
 
-    Uses mtime=0 for deterministic gzip output, matching how load_from_socrata_to_s3 stores files.
+    Uses mtime=0 and an empty gzip filename for deterministic output, matching how
+    load_from_socrata_to_s3 stores files (see _deterministic_gzip_writer).
     """
     hook = SocrataHook()
     response = hook.get_data(dataset_id)
     md5 = hashlib.md5()
     with tempfile.NamedTemporaryFile(delete=True) as tmp:
-        with gzip.GzipFile(filename=f"{dataset_id}.csv", fileobj=tmp, mode="wb", mtime=0) as gzfile:
+        with gzip.GzipFile(filename="", fileobj=tmp, mode="wb", mtime=0) as gzfile:
             for chunk in response.iter_content(chunk_size=1024 * 1024):
                 gzfile.write(chunk)
         tmp.seek(0)

@@ -5,7 +5,7 @@ for architecture details and instructions on adding new geographic types.
 """
 
 from pathlib import Path
-from typing import Literal, get_args
+from typing import Literal, get_args, overload
 
 from airflow.sdk import BaseOperator
 
@@ -40,6 +40,49 @@ geo_value_types = get_args(LIT_GEO_VALUE_TYPES)
 geo_types = geo_key_types + geo_value_types
 
 
+# Overloads tie the return type to `return_sql`: True renders and returns the
+# SQL string, False (default) executes it and returns None.
+@overload
+def run_geomap(
+    pg_hook: PostgresHookDelphi,
+    context: dict,
+    source: str,
+    rate_like: bool,
+    missing_fill_ave: bool,
+    from_table_name: str,
+    to_table_name: str,
+    from_code: str,
+    to_code: str,
+    data_col: str | list[str],
+    group_by_cols: list[str],
+    crosswalk_table_name: str,
+    filter_conditions: str = "TRUE",
+    from_geo_col: str = "geo_value",
+    to_geo_col: str = "geo_value",
+    data_col_to: str | list[str] = "val",
+    *,
+    return_sql: Literal[True],
+) -> str: ...
+@overload
+def run_geomap(
+    pg_hook: PostgresHookDelphi,
+    context: dict,
+    source: str,
+    rate_like: bool,
+    missing_fill_ave: bool,
+    from_table_name: str,
+    to_table_name: str,
+    from_code: str,
+    to_code: str,
+    data_col: str | list[str],
+    group_by_cols: list[str],
+    crosswalk_table_name: str,
+    filter_conditions: str = "TRUE",
+    from_geo_col: str = "geo_value",
+    to_geo_col: str = "geo_value",
+    data_col_to: str | list[str] = "val",
+    return_sql: Literal[False] = False,
+) -> None: ...
 def run_geomap(
     pg_hook: PostgresHookDelphi,
     context: dict,

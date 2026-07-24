@@ -13,6 +13,7 @@ import dags.delphi_nwss.utils.constants as CONST
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.pipeline.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
+from dags.common.pipeline.utils.crosswalk import resolve_crosswalk_table_task
 from dags.common.pipeline.utils.helper_functions import (
     get_asset_metadata,
     make_create_schema_task,
@@ -276,6 +277,14 @@ def nwss():
         versioning_config=config["versioning_config"],
     )
 
+    sewershed_crosswalk_table_name = resolve_crosswalk_table_task(version_id=CONST.CROSSWALK_VERSION)
+
+    build_sewershed_crosswalk = run_sql.override(task_id="build_sewershed_crosswalk")(
+        postgres_conn_id=GLOBAL_CONST.PG_CONN_ID,
+        sql=Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/nwss_wastewater/build_sewershed_crosswalk.sql"),
+        params={"crosswalk_table_name": sewershed_crosswalk_table_name},
+    )
+
     # Explicit table list because flu_ is a prefix of flu_h5_, so substring
     # matching by date would have flu_ runs delete temp tables for flu_h5_ runs.
     @task
@@ -306,7 +315,7 @@ def nwss():
     data_validation >> dont_mark_dag_as_failure
     process_tasks >> [signal_versioning_tasks["after"], aux_data_versioning_tasks["after"]]
     signal_versioning_tasks["after"] >> cleanup
-    aux_data_versioning_tasks["after"] >> cleanup
+    aux_data_versioning_tasks["after"] >> [cleanup, build_sewershed_crosswalk]
 
 
 nwss()
