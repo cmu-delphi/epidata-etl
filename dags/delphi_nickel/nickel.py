@@ -96,6 +96,21 @@ def nickel():
         trigger_rule="none_failed_min_one_success",
     )
 
+    # TEMPORARY (2026-07-24): drop pre-cutoff history right after load so an
+    # oversized snapshot fits through the pipeline in one run. Backfill the
+    # older reference_dates separately, then remove this task and
+    # CONST.REFERENCE_DATE_CUTOFF.
+    @task(pool="postgres_pool")
+    def shrink_load_table(load_table_name, **context):
+        hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+        table = f"{CONST.PIPELINE_ID}.{load_table_name}"
+        hook.run(
+            f"DELETE FROM {table} WHERE reference_date < %s;",
+            parameters=(CONST.REFERENCE_DATE_CUTOFF,),
+        )
+
+    shrink_load = shrink_load_table(config["load_table_name"])
+
     @task(pool="postgres_pool")
     def normalize_nickel_table(load_table_name, normalized_table_name, **context):
         hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
@@ -206,6 +221,7 @@ def nickel():
         >> create_schemas
         >> create_long_table
         >> pull_nickel_from_s3
+        >> shrink_load
         >> normalize_nickel
         >> sum_7d
         >> geomapping_county_task
