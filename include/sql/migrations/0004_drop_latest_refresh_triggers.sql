@@ -37,7 +37,7 @@ BEGIN
         SELECT n.nspname AS schema_name, p.proname AS func_name
         FROM pg_proc p
         JOIN pg_namespace n ON n.oid = p.pronamespace
-        WHERE p.proname LIKE 'after_anything_function_%'
+        WHERE p.proname LIKE 'after_anything_%'
     LOOP
         EXECUTE format('DROP FUNCTION IF EXISTS %I.%I()', r.schema_name, r.func_name);
         RAISE NOTICE 'Dropped function %.%()', r.schema_name, r.func_name;

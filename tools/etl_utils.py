@@ -1473,6 +1473,18 @@ def s3_download(
 
 
 @app.command()
+def s3_upload(
+    local_path: Path = typer.Argument(..., help="Local source file."),
+    key: str = typer.Argument(..., help="S3 key (under the profile's bucket)."),
+    profile: Profile = PROFILE_OPTION,
+):
+    """Upload LOCAL_PATH to S3_KEY in the profile's bucket."""
+    with _aws_session(profile) as (_session, s3, bucket):
+        s3.upload_file(str(local_path), bucket, key)
+        print(f"Uploaded {local_path} -> s3://{bucket}/{key}")
+
+
+@app.command()
 def s3_list_keys(
     pattern: str = typer.Argument(..., help="Prefix or glob-like pattern (e.g. nssp/*/*)."),
     profile: Profile = PROFILE_OPTION,
