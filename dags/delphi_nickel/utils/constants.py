@@ -121,6 +121,12 @@ VERSIONING_SCHEMA = {
 GEOS = ["state", "county", "msa", "hrr", "census_region", "census_division", "nation"]
 CROSSWALK_VERSION = 20200101
 
+# TODO
+# TEMPORARY (2026-07-24): oversized snapshots (~203M rows) are very slow to run.
+# Drop pre-cutoff history right after load so the
+# current run completes in a reasonable time; we will fill older reference_dates separately.
+REFERENCE_DATE_CUTOFF = "2025-01-01"
+
 # --- differential privacy -------------------------------------------------
 # Key columns that uniquely identify a row within a signal partition of the
 # long table. geo_values are distinct across geo_types for nickel (state
