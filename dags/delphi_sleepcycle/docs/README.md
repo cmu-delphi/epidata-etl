@@ -1,5 +1,7 @@
 # Sleepcycle
 
+See high-level differential privacy goals and design in [the spec doc](../INDICATOR_ANALYSIS_SUMMARY.md), along with more up-to-date info about the data source and data contents.
+
 ## Notes
 
 ### BigQuery source schema: `sleeplabels.cmu_delphi.county_daily`
@@ -25,6 +27,7 @@ read was incomplete and dropped `pct_cough_2_plus`).
 | `avg_median_respiratory_rate` | FLOAT | NULLABLE | |
 | `avg_median_respiratory_rate_deviation` | FLOAT | NULLABLE | |
 | `pct_cough_2_plus` | FLOAT | NULLABLE | **percentage [0, 100]** (mean 9.86, median ~4.5), 0 nulls; active DP measure |
+| `pct_cough_10_plus` | FLOAT | NULLABLE | **percentage [0, 100]**; active DP measure |
 
 Measure value ranges (from `_inspect_bq.py` `measure_ranges`):
 - `pct_cough_2_plus`: min 0.0, mean 9.86, max 100.0, quartiles `[0, 0, 4.55, 11.76, 100]`, 0 nulls — a [0,100] percent.
@@ -143,7 +146,7 @@ last caller is gone.
 
 ### Differential Privacy
 
-See differential privacy design notes in [`DIFFERENTIAL_PRIVACY.md`](DIFFERENTIAL_PRIVACY.md).
+See differential privacy design notes in [`DIFFERENTIAL_PRIVACY.md`](DIFFERENTIAL_PRIVACY.md), and high-level goals and design in [the spec doc](../INDICATOR_ANALYSIS_SUMMARY.md).
 The DP step is implemented in Python (`dags/common/pipeline/utils/dp_noise.py`). A pgcrypto SQL twin
 (with bit-parity tests) was prototyped and removed; search the commit log for
 "sql twin" to recover it.
