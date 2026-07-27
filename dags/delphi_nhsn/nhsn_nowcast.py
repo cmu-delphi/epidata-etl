@@ -16,12 +16,15 @@ _DATE_QUERY = """
     ORDER BY report_ts_nominal_start
 """
 
+_NHSN_LOOKBACK_DAYS = 70  # 10 weeks
+
 nhsn_nowcast = make_nowcast_dag(
     CONST.PIPELINE_ID,
     CONST.VERSIONED_ASSET,
     CONST.NOWCAST_CONFIGS,
     versioned_table="main",
     preferred_dow="Wed",
+    lookback_days=_NHSN_LOOKBACK_DAYS,
     extra_tags=[GLOBAL_CONST.TAG_NOWCAST],
 )
 
@@ -32,6 +35,8 @@ nhsn_nowcast_backfill = make_versioned_asset_backfill_dag(
     extra_tags=[GLOBAL_CONST.TAG_NOWCAST, GLOBAL_CONST.TAG_BACKFILL],
 )
 
+_NHSN_GEO_TYPES = ["census_division", "census_region", "hhs", "nation", "state"]
+
 nhsn_nowcast_evaluation = make_nowcast_evaluation_dag(
     CONST.PIPELINE_ID,
     EVAL_CONFIGS,
@@ -39,6 +44,8 @@ nhsn_nowcast_evaluation = make_nowcast_evaluation_dag(
     notebook_path="include/nowcasting/evaluation_notebook.md",
     versioned_table="main",
     preferred_dow="Wed",
+    lookback_days=_NHSN_LOOKBACK_DAYS,
+    geo_types=_NHSN_GEO_TYPES,
     extra_tags=[GLOBAL_CONST.TAG_NOWCAST],
 )
 
@@ -49,6 +56,8 @@ nhsn_nowcast_evaluation = make_nowcast_evaluation_dag(
     notebook_path="include/nowcasting/evaluation_notebook.md",
     versioned_table="main",
     preferred_dow="Sat",
+    lookback_days=_NHSN_LOOKBACK_DAYS,
+    geo_types=_NHSN_GEO_TYPES,
     extra_tags=[GLOBAL_CONST.TAG_NOWCAST],
     eval_dag_name="nhsn_nowcast_evaluation_sat",
 )

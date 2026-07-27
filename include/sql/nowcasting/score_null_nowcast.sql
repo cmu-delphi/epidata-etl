@@ -1,17 +1,34 @@
--- Compute null (as-of snapshot) nowcast scores into {schema}.null_scores.
+-- Score the null (as-of snapshot) nowcast into {{ schema }}.{{ null_table }}.
+-- Requires temp tables created by null_nowcast_setup.sql.
 --
--- Python-side .format() placeholders: schema, truth_table (pre-materialized
--- table with columns target, target_end_date, geo_type, geo_value, true_value),
--- and null_nowcast_query (a SQL fragment returning target, origin_date,
--- target_end_date, geo_type, geo_value, value; may use %(start_date)s and
--- %(end_date)s named bind params).  No SQL percent operator anywhere; use mod().
---
--- null_wis = AE of the as-of snapshot (point nowcast, so WIS = AE).
-TRUNCATE {schema}.null_scores;
-INSERT INTO {schema}.null_scores
-    (target, origin_date, target_end_date, horizon, geo_type, geo_value, null_wis, null_log_wis)
+-- Jinja variables: schema, null_table, truth_table,
+--                  dow (PostgreSQL DOW int),
+--                  min_horizon, max_horizon (ints),
+--                  missing_fill (SQL expression: either 0 or mr.value).
+
+TRUNCATE {{ schema }}.{{ null_table }};
+
+INSERT INTO {{ schema }}.{{ null_table }}
+    (target, origin_date, target_end_date, horizon, geo_type, geo_value, null_wis, null_log_wis, null_data_available)
 WITH null_forecast AS (
-{null_nowcast_query}
+    SELECT mr.target,
+           mr.origin_date,
+           mr.origin_date + (gs.h * 7)
+               - mod(EXTRACT(DOW FROM (mr.origin_date + (gs.h * 7)))::int - {{ dow }} + 7, 7) AS target_end_date,
+           gs.h AS horizon,
+           mr.geo_type,
+           mr.geo_value,
+           COALESCE(ad.value, {{ missing_fill }}) AS value,
+           (ad.value IS NOT NULL)                 AS data_available
+    FROM {{ schema }}.most_recent_tmp mr
+    CROSS JOIN generate_series({{ min_horizon }}, {{ max_horizon }}) gs(h)
+    LEFT JOIN {{ schema }}.as_of_data_tmp ad
+        ON  ad.target          = mr.target
+        AND ad.origin_date     = mr.origin_date
+        AND ad.geo_type        = mr.geo_type
+        AND ad.geo_value       = mr.geo_value
+        AND ad.target_end_date = mr.origin_date + (gs.h * 7)
+            - mod(EXTRACT(DOW FROM (mr.origin_date + (gs.h * 7)))::int - {{ dow }} + 7, 7)
 )
 SELECT nf.target,
        nf.origin_date,
@@ -19,12 +36,12 @@ SELECT nf.target,
        nf.horizon,
        nf.geo_type,
        nf.geo_value,
-       ABS(tt.true_value - nf.value)                                   AS null_wis,
-       ABS(ln(tt.true_value + 1) - ln(nf.value + 1))                  AS null_log_wis
+       ABS(tt.true_value - nf.value)                  AS null_wis,
+       ABS(ln(tt.true_value + 1) - ln(nf.value + 1)) AS null_log_wis,
+       nf.data_available                              AS null_data_available
 FROM null_forecast nf
-JOIN {truth_table} tt
-  ON tt.target          = nf.target
- AND tt.target_end_date = nf.target_end_date
- AND tt.geo_type        = nf.geo_type
- AND tt.geo_value       = nf.geo_value
-;
+JOIN {{ truth_table }} tt
+  ON  tt.target          = nf.target
+  AND tt.target_end_date = nf.target_end_date
+  AND tt.geo_type        = nf.geo_type
+  AND tt.geo_value       = nf.geo_value;

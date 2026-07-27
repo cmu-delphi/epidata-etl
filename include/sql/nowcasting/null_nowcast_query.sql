@@ -1,20 +1,19 @@
--- As-of snapshot null nowcast for a set of origin dates, with forward-fill
--- for target dates where data has not yet been released.
+-- As-of snapshot null nowcast for a set of origin dates.
 --
 -- For each (origin_date, target_end_date, geo) in the horizon window, the
 -- null nowcast value is the as-of snapshot for that exact target_end_date if
--- it exists; otherwise the most recently available reference date's value is
--- forward-filled.  This handles the horizon-0 case where the current week has
--- not been released yet.
+-- it exists; otherwise {missing_fill} is used.  Use 0 for the zero null
+-- baseline, or mr.value to forward-fill from the most recently available date.
 --
 -- Python-side .format() placeholders: versioned_schema, versioned_table, dow,
 -- date_source (a SQL fragment returning report_ts_nominal_start; may use
 -- %(start_date)s and %(end_date)s named bind params), min_horizon and
--- max_horizon (integer week offsets from origin_date, e.g. -8 and 0).
+-- max_horizon (integer week offsets from origin_date, e.g. -8 and 0),
+-- missing_fill (SQL expression: 0 or mr.value).
 -- No SQL percent operator anywhere; use mod().  target_end_date snaps back
 -- to the weekly anchor day {dow} (PostgreSQL DOW: Sun=0..Sat=6).
--- origin_date must already be on the anchor DOW so that origin_date + h*7
--- also lands on the anchor.
+-- origin_date need not be on the anchor DOW; the snap handles non-anchor
+-- report dates (e.g. holiday-delayed releases).
 WITH as_of_data AS (
     SELECT v.signal AS target,
            r.report_ts_nominal_start::date AS origin_date,
@@ -41,11 +40,12 @@ most_recent AS (
 )
 SELECT mr.target,
        mr.origin_date,
-       mr.origin_date + (gs.h * 7)                          AS target_end_date,
+       mr.origin_date + (gs.h * 7)
+           - mod(EXTRACT(DOW FROM (mr.origin_date + (gs.h * 7)))::int - {dow} + 7, 7) AS target_end_date,
        gs.h                                                   AS horizon,
        mr.geo_type,
        mr.geo_value,
-       COALESCE(ad.value, mr.value)                          AS value
+       COALESCE(ad.value, {missing_fill})                    AS value
 FROM most_recent mr
 CROSS JOIN generate_series({min_horizon}, {max_horizon}) gs(h)
 LEFT JOIN as_of_data ad
@@ -54,3 +54,4 @@ LEFT JOIN as_of_data ad
     AND ad.geo_type        = mr.geo_type
     AND ad.geo_value       = mr.geo_value
     AND ad.target_end_date = mr.origin_date + (gs.h * 7)
+        - mod(EXTRACT(DOW FROM (mr.origin_date + (gs.h * 7)))::int - {dow} + 7, 7)

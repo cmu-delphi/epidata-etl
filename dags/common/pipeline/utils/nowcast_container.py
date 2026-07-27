@@ -18,6 +18,7 @@ def run_nowcast_container(
     versioned_schema: str,
     versioned_table: str,
     preferred_dow: str,
+    lookback_days: int,
     extra_args: list[str] | None = None,
 ) -> None:
     """Run one nowcast config for one report date via the nowcast R image.
@@ -56,6 +57,7 @@ def run_nowcast_container(
         + ["--versioned-schema", versioned_schema]
         + ["--versioned-table", versioned_table]
         + ["--preferred-dow", str(DOW_TO_INT[preferred_dow])]
+        + ["--lookback-weeks", str(lookback_days // 7)]
         + (
             ["--exogenous-signals", ",".join(nowcast_config["exogenous_signals"])]
             if nowcast_config.get("exogenous_signals")

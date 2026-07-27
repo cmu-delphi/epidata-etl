@@ -50,6 +50,8 @@ def make_nowcast_evaluation_dag(
     notebook_path: str,
     versioned_table: str,
     preferred_dow: str,
+    lookback_days: int,
+    geo_types: list[str] | None = None,
     extra_tags: list[str] | None = None,
     versioning_notes: str | None = None,
     cross_model_notes: str | None = None,
@@ -73,6 +75,7 @@ def make_nowcast_evaluation_dag(
     Assign the return value to a module-level variable so Airflow's file
     scanner can discover it.
     """
+    _geo_types = geo_types if geo_types is not None else ["state"]
     tags = [GLOBAL_CONST.TAG_BACKFILL, pipeline_id] + (extra_tags or [])
     nowcasts_schema = f"{pipeline_id}_nowcasts"
     versioned_schema = f"{pipeline_id}_versioned"
@@ -211,6 +214,8 @@ def make_nowcast_evaluation_dag(
         @task(trigger_rule="none_failed_min_one_success")
         def score(**context):
             """Score model predictions and the null nowcast, then compute rel_wis."""
+            from jinja2 import Template
+
             from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 
             hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
@@ -221,8 +226,8 @@ def make_nowcast_evaluation_dag(
             score_table_ddl = Path("include/sql/nowcasting/score_table_ddl.sql").read_text()
             compute_scores = Path("include/sql/nowcasting/compute_scores.sql").read_text()
             null_score_ddl = Path("include/sql/nowcasting/null_score_ddl.sql").read_text()
+            null_nowcast_setup = Path("include/sql/nowcasting/null_nowcast_setup.sql").read_text()
             score_null_template = Path("include/sql/nowcasting/score_null_nowcast.sql").read_text()
-            null_nowcast_query = Path("include/sql/nowcasting/null_nowcast_query.sql").read_text()
 
             artifacts = [
                 (cfg["model"], cfg["artifact_id"])
@@ -255,11 +260,6 @@ def make_nowcast_evaluation_dag(
                 scored_tables.append(score_table)
 
             # Null nowcast scores.
-            date_source = (
-                f"SELECT DISTINCT report_ts_nominal_start"
-                f" FROM {versioned_schema}.metadata_{versioned_table}_all_versions"
-                f" WHERE report_ts_nominal_start BETWEEN %(start_date)s AND %(end_date)s"
-            )
             sql = null_score_ddl.format(schema=nowcasts_schema)
             hook.logger.info("Rendered SQL", sql=sql)
             hook.run(sql)
@@ -278,20 +278,30 @@ def make_nowcast_evaluation_dag(
             min_horizon = min(horizon_bounds) if horizon_bounds else -12
             max_horizon = max(max(horizon_bounds), 0) if horizon_bounds else 0
 
-            sql = score_null_template.format(
+            setup_sql = Template(null_nowcast_setup).render(
                 schema=nowcasts_schema,
-                truth_table=truth_tmp,
-                null_nowcast_query=null_nowcast_query.format(
-                    versioned_schema=versioned_schema,
-                    versioned_table=versioned_table,
+                versioned_schema=versioned_schema,
+                versioned_table=versioned_table,
+                dow=dow_int,
+                start_date=start_date,
+                end_date=end_date,
+                lookback_days=lookback_days,
+            )
+            hook.logger.info("Rendered null nowcast setup SQL", sql=setup_sql)
+            hook.run([s.strip() for s in setup_sql.split(";") if s.strip()])
+
+            for null_table, missing_fill in [("null_scores", "0"), ("null_fill_forward_scores", "mr.value")]:
+                sql = Template(score_null_template).render(
+                    schema=nowcasts_schema,
+                    null_table=null_table,
+                    truth_table=truth_tmp,
                     dow=dow_int,
-                    date_source=date_source,
                     min_horizon=min_horizon,
                     max_horizon=max_horizon,
-                ),
-            )
-            hook.logger.info("Rendered SQL", sql=sql)
-            hook.run(sql, parameters=date_params)
+                    missing_fill=missing_fill,
+                )
+                hook.logger.info("Rendered SQL", sql=sql)
+                hook.run(sql)
 
             # rel_wis / rel_log_wis = model WIS / null WIS, into the score tables just written.
             for score_table in scored_tables:
@@ -317,6 +327,7 @@ def make_nowcast_evaluation_dag(
             import os
             import subprocess
             import tempfile
+            from datetime import timedelta
 
             import polars as pl
             from airflow.providers.amazon.aws.hooks.s3 import S3Hook
@@ -384,15 +395,29 @@ def make_nowcast_evaluation_dag(
                 else pl.DataFrame(schema={**score_schema, "nowcaster": pl.String, "artifact_id": pl.String})
             )
 
-            if hook.get_first("SELECT to_regclass(%s)", parameters=(f"{nowcasts_schema}.null_scores",))[0] is not None:
+            null_schema = {
+                "target": pl.String,
+                "origin_date": pl.Date,
+                "target_end_date": pl.Date,
+                "horizon": pl.Int32,
+                "geo_type": pl.String,
+                "geo_value": pl.String,
+                "null_wis": pl.Float64,
+                "null_log_wis": pl.Float64,
+                "null_data_available": pl.Boolean,
+            }
+
+            def _read_null_scores(table: str, nowcaster_label: str) -> pl.DataFrame | None:
+                if hook.get_first("SELECT to_regclass(%s)", parameters=(f"{nowcasts_schema}.{table}",))[0] is None:
+                    return None
                 null_horizon_bounds = (
                     hook.get_first(
                         "SELECT MIN(lo), MAX(hi) FROM ("
                         + " UNION ALL ".join(
                             f"SELECT MIN(horizon) AS lo, MAX(horizon) AS hi"
-                            f" FROM {nowcasts_schema}.{nowcaster}_{artifact_id}_scores"
+                            f" FROM {nowcasts_schema}.{nc}_{aid}_scores"
                             f" WHERE origin_date BETWEEN %s AND %s"
-                            for nowcaster, artifact_id in artifacts
+                            for nc, aid in artifacts
                         )
                         + ") _bounds",
                         parameters=[val for _ in artifacts for val in (start_date, end_date)],
@@ -406,44 +431,69 @@ def make_nowcast_evaluation_dag(
                 null_horizon_max = (
                     max(null_horizon_bounds[1], 0) if null_horizon_bounds and null_horizon_bounds[1] is not None else 0
                 )
-                null_rows = hook.get_records(
+                has_col = (
+                    hook.get_first(
+                        "SELECT COUNT(*) FROM information_schema.columns"
+                        f" WHERE table_schema = '{nowcasts_schema}' AND table_name = %s"
+                        " AND column_name = 'null_data_available'",
+                        parameters=(table,),
+                    )[0]
+                    > 0
+                )
+                select_col = "null_data_available" if has_col else "NULL::boolean AS null_data_available"
+                rows = hook.get_records(
                     f"""
                     SELECT target, origin_date, target_end_date,
                            COALESCE(horizon, (target_end_date - origin_date) / 7) AS horizon,
-                           geo_type, geo_value, null_wis, null_log_wis
-                    FROM {nowcasts_schema}.null_scores
+                           geo_type, geo_value, null_wis, null_log_wis, {select_col}
+                    FROM {nowcasts_schema}.{table}
                     WHERE origin_date BETWEEN %s AND %s
                       AND target = ANY(%s)
                       AND COALESCE(horizon, (target_end_date - origin_date) / 7) BETWEEN %s AND %s
                     """,
                     parameters=(start_date, end_date, eval_signals, null_horizon_min, null_horizon_max),
                 )
-                null_schema = {
-                    "target": pl.String,
-                    "origin_date": pl.Date,
-                    "target_end_date": pl.Date,
-                    "horizon": pl.Int32,
-                    "geo_type": pl.String,
-                    "geo_value": pl.String,
-                    "null_wis": pl.Float64,
-                    "null_log_wis": pl.Float64,
-                }
-                null_df = (
-                    pl.DataFrame(null_rows, schema=null_schema, orient="row")
+                return (
+                    pl.DataFrame(rows, schema=null_schema, orient="row")
                     .with_columns(
-                        nowcaster=pl.lit("null"),
+                        nowcaster=pl.lit(nowcaster_label),
                         artifact_id=pl.lit("null"),
                         wis=pl.col("null_wis"),
                         ae_median=pl.col("null_wis"),
                         l1_calibration=pl.lit(None, dtype=pl.Float64),
-                        rel_wis=pl.lit(1.0),
+                        rel_wis=pl.lit(1.0) if nowcaster_label == "null" else pl.lit(None, dtype=pl.Float64),
                         log_wis=pl.col("null_log_wis"),
-                        rel_log_wis=pl.lit(1.0),
+                        rel_log_wis=pl.lit(1.0) if nowcaster_label == "null" else pl.lit(None, dtype=pl.Float64),
                     )
                     .drop("null_wis", "null_log_wis")
-                    .select(scores.columns)
                 )
-                scores = pl.concat([scores, null_df])
+
+            _zero_null_df = _read_null_scores("null_scores", "null")
+            _ff_null_df = _read_null_scores("null_fill_forward_scores", "null_fill_forward")
+
+            if _zero_null_df is not None:
+                scores = pl.concat([scores, _zero_null_df], how="diagonal_relaxed")
+
+            if _ff_null_df is not None and _zero_null_df is not None:
+                _join_cols = ["target", "origin_date", "target_end_date", "geo_type", "geo_value"]
+                _zero_wis = _zero_null_df.select(
+                    [*_join_cols, pl.col("wis").alias("_zero_wis"), pl.col("log_wis").alias("_zero_log_wis")]
+                )
+                _ff_null_df = (
+                    _ff_null_df.join(_zero_wis, on=_join_cols, how="left")
+                    .with_columns(
+                        rel_wis=pl.when(pl.col("_zero_wis") > 0)
+                        .then(pl.col("wis") / pl.col("_zero_wis"))
+                        .otherwise(None),
+                        rel_log_wis=pl.when(pl.col("_zero_log_wis") > 0)
+                        .then(pl.col("log_wis") / pl.col("_zero_log_wis"))
+                        .otherwise(None),
+                    )
+                    .drop("_zero_wis", "_zero_log_wis")
+                )
+                scores = pl.concat([scores, _ff_null_df], how="diagonal_relaxed")
+            elif _ff_null_df is not None:
+                scores = pl.concat([scores, _ff_null_df], how="diagonal_relaxed")
 
             versioning_sql = PostgresHookDelphi.render_sql(
                 Path("include/sql/nowcasting/versioning_summary.sql"),
@@ -460,6 +510,318 @@ def make_nowcast_evaluation_dag(
             versioning_rows = hook.get_records(versioning_sql)
             versioning = pl.DataFrame(versioning_rows, schema=versioning_schema, orient="row")
 
+            truth_fc = f"{nowcasts_schema}.truth_fc"
+            hook.run(
+                [
+                    f"DROP TABLE IF EXISTS {truth_fc}",
+                    f"CREATE TABLE {truth_fc} AS {_truth_query}",
+                ]
+            )
+
+            # Pull raw quantile predictions per model — no joins, no temp tables.
+            raw_pred_schema = {
+                "target": pl.String,
+                "origin_date": pl.Date,
+                "target_end_date": pl.Date,
+                "horizon": pl.Int32,
+                "geo_type": pl.String,
+                "geo_value": pl.String,
+                "quantile_level": pl.Float64,
+                "value": pl.Float64,
+            }
+            raw_pred_frames = []
+            for nowcaster, artifact_id in artifacts:
+                pred_table = f"{nowcaster}_{artifact_id}"
+                if hook.get_first("SELECT to_regclass(%s)", parameters=(f"{nowcasts_schema}.{pred_table}",))[0] is None:
+                    continue
+                rows = hook.get_records(
+                    f"""
+                    SELECT target, origin_date, target_end_date, horizon,
+                           geo_type, geo_value,
+                           output_type_id::double precision AS quantile_level,
+                           value
+                    FROM {nowcasts_schema}.{pred_table}
+                    WHERE output_type = 'quantile'
+                      AND origin_date BETWEEN %s AND %s
+                    """,
+                    parameters=(start_date, end_date),
+                )
+                if rows:
+                    raw_pred_frames.append(
+                        pl.DataFrame(rows, schema=raw_pred_schema, orient="row").with_columns(
+                            nowcaster=pl.lit(nowcaster),
+                            artifact_id=pl.lit(artifact_id),
+                            model=pl.lit(f"{nowcaster}/{artifact_id[:8]}"),
+                        )
+                    )
+
+            all_preds = (
+                pl.concat(raw_pred_frames)
+                if raw_pred_frames
+                else pl.DataFrame(
+                    schema={**raw_pred_schema, "nowcaster": pl.String, "artifact_id": pl.String, "model": pl.String}
+                )
+            )
+
+            # Select best/worst 6 (origin_date, geo_value) pairs per model in Python.
+            # Only pairs where q50 > 1 and at least 2 distinct horizons were scored qualify.
+            model_nowcasters = {nc for nc, _ in artifacts}
+            nonzero_medians = (
+                all_preds.filter(pl.col("quantile_level") == 0.5, pl.col("value") > 1)
+                .select(["nowcaster", "artifact_id", "origin_date", "geo_value"])
+                .unique()
+            )
+            _null_wis_by_key = (
+                scores.filter(
+                    pl.col("nowcaster") == "null",
+                    pl.col("wis") > 0,
+                    pl.col("null_data_available").is_null() | pl.col("null_data_available"),
+                )
+                .select(
+                    ["target", "origin_date", "target_end_date", "geo_type", "geo_value"]
+                    + [pl.col("wis").alias("null_wis")]
+                )
+                .unique(subset=["target", "origin_date", "target_end_date", "geo_type", "geo_value"])
+            )
+            pair_scores = (
+                scores.filter(pl.col("nowcaster").is_in(list(model_nowcasters)))
+                .join(nonzero_medians, on=["nowcaster", "artifact_id", "origin_date", "geo_value"])
+                .join(
+                    _null_wis_by_key,
+                    on=["target", "origin_date", "target_end_date", "geo_type", "geo_value"],
+                    how="left",
+                )
+                .filter(pl.col("null_wis").is_not_null(), pl.col("null_wis") > 0, pl.col("wis") > 0)
+                .group_by(["nowcaster", "artifact_id", "origin_date", "geo_value", "target", "geo_type"])
+                .agg(
+                    pl.col("wis").mean().alias("mean_wis"),
+                    pl.col("null_wis").mean().alias("_mean_null_wis"),
+                    pl.col("ae_median").mean().alias("mean_ae"),
+                    pl.col("horizon").n_unique().alias("n_horizons"),
+                )
+                .with_columns(mean_rwis=(pl.col("mean_wis") / pl.col("_mean_null_wis")))
+                .drop("_mean_null_wis")
+                .filter(pl.col("n_horizons") >= 2)
+            )
+            _partition_cols = ["nowcaster", "artifact_id", "target", "geo_type"]
+
+            # Bulk versioned pull for all qualifying pair geo_values. Done before
+            # fan_pairs selection so revision % can be used as a selection criterion.
+            _by_cols = ["target", "geo_type", "geo_value", "target_end_date"]
+
+            def _asof_join_versioned(query_dates: pl.DataFrame, versioned: pl.DataFrame) -> pl.DataFrame:
+                return (
+                    query_dates.sort(_by_cols + ["origin_date"])
+                    .join_asof(
+                        versioned.sort(_by_cols + ["rts"]),
+                        left_on="origin_date",
+                        right_on="rts",
+                        by=_by_cols,
+                        strategy="backward",
+                    )
+                    .rename({"value": "as_of_value"})
+                )
+
+            versioned_df = pl.DataFrame(
+                schema={
+                    "target": pl.String,
+                    "target_end_date": pl.Date,
+                    "geo_type": pl.String,
+                    "geo_value": pl.String,
+                    "value": pl.Float64,
+                    "rts": pl.Date,
+                }
+            )
+            if not pair_scores.is_empty():
+                all_geo_values = pair_scores["geo_value"].unique().to_list()
+                origin_max = pair_scores["origin_date"].max()
+                origin_min = pair_scores["origin_date"].min()
+                versioned_date_min = origin_min - timedelta(weeks=28)
+                versioned_date_max = origin_max + timedelta(weeks=10)
+                versioned_rows = hook.get_records(
+                    f"""
+                    SELECT signal AS target,
+                           (time_value::date
+                            - mod(EXTRACT(DOW FROM time_value::date)::int - %s + 7, 7)
+                           )::date                          AS target_end_date,
+                           geo_type, geo_value, value,
+                           report_ts_nominal_start::date    AS rts
+                    FROM {versioned_schema}.{versioned_table}
+                    WHERE geo_value  = ANY(%s)
+                      AND is_deleted = FALSE
+                      AND report_ts_nominal_start <= %s
+                      AND (time_value::date
+                           - mod(EXTRACT(DOW FROM time_value::date)::int - %s + 7, 7)
+                          ) BETWEEN %s AND %s
+                    """,
+                    parameters=(
+                        dow_int,
+                        all_geo_values,
+                        str(origin_max),
+                        dow_int,
+                        str(versioned_date_min),
+                        str(versioned_date_max),
+                    ),
+                )
+                if versioned_rows:
+                    versioned_df = pl.DataFrame(
+                        versioned_rows,
+                        schema={
+                            "target": pl.String,
+                            "target_end_date": pl.Date,
+                            "geo_type": pl.String,
+                            "geo_value": pl.String,
+                            "value": pl.Float64,
+                            "rts": pl.Date,
+                        },
+                        orient="row",
+                    )
+
+            # Pull finalized truth once and join in Python.
+            truth_rows = hook.get_records(
+                f"SELECT target, target_end_date, geo_type, geo_value, true_value FROM {truth_fc}"
+            )
+            truth_df = pl.DataFrame(
+                truth_rows,
+                schema={
+                    "target": pl.String,
+                    "target_end_date": pl.Date,
+                    "geo_type": pl.String,
+                    "geo_value": pl.String,
+                    "true_value": pl.Float64,
+                },
+                orient="row",
+            )
+
+            # Compute revision for each (origin_date, geo_value) pair: compare the
+            # as-of signal value (at origin_date) with finalized truth across all
+            # actual prediction target_end_dates. Negative-horizon dates (past weeks)
+            # have versioned data available; positive-horizon dates don't and are
+            # dropped by the is_not_null filter below. Used as a fan_pair criterion.
+            revision_ranks = pl.DataFrame(
+                schema={
+                    "nowcaster": pl.String,
+                    "artifact_id": pl.String,
+                    "origin_date": pl.Date,
+                    "geo_value": pl.String,
+                    "max_abs_revision": pl.Float64,
+                    "rn_revision": pl.UInt32,
+                }
+            )
+            if not versioned_df.is_empty():
+                _qualifying_pairs = pair_scores.select(
+                    ["nowcaster", "artifact_id", "origin_date", "geo_value", "target", "geo_type"]
+                ).unique()
+                revision_query = (
+                    scores.filter(pl.col("nowcaster").is_in(list(model_nowcasters)))
+                    .join(
+                        _qualifying_pairs,
+                        on=["nowcaster", "artifact_id", "origin_date", "geo_value", "target", "geo_type"],
+                    )
+                    .select(["origin_date", "geo_value", "target", "geo_type", "target_end_date"])
+                    .unique()
+                )
+                revision_aoi = _asof_join_versioned(revision_query, versioned_df)
+                revision_max_per_pair = (
+                    revision_aoi.join(truth_df, on=["target", "target_end_date", "geo_type", "geo_value"], how="left")
+                    .filter(
+                        pl.col("as_of_value").is_not_null(),
+                        pl.col("true_value").is_not_null(),
+                        pl.col("geo_value") != "us",
+                    )
+                    .with_columns(abs_revision=(pl.col("true_value") - pl.col("as_of_value")).abs())
+                    .join(
+                        pair_scores.select(
+                            ["nowcaster", "artifact_id", "origin_date", "geo_value", "target", "geo_type"]
+                        ).unique(),
+                        on=["origin_date", "geo_value", "target", "geo_type"],
+                        how="inner",
+                    )
+                    .group_by(["nowcaster", "artifact_id", "origin_date", "geo_value", "target", "geo_type"])
+                    .agg(pl.col("abs_revision").max().alias("max_abs_revision"))
+                )
+                revision_with_rank = (
+                    revision_max_per_pair.with_columns(
+                        rn_revision=pl.col("max_abs_revision").rank("ordinal", descending=True).over(_partition_cols)
+                    )
+                    .select(["nowcaster", "artifact_id", "origin_date", "geo_value", "max_abs_revision", "rn_revision"])
+                    .unique(subset=["nowcaster", "artifact_id", "origin_date", "geo_value"])
+                )
+                if not revision_with_rank.is_empty():
+                    revision_ranks = revision_with_rank
+
+            ae_ranks = (
+                pair_scores.filter(pl.col("mean_ae").is_not_null())
+                .with_columns(rn_ae_best=pl.col("mean_ae").rank("ordinal").over(_partition_cols))
+                .select(["nowcaster", "artifact_id", "origin_date", "geo_value", "rn_ae_best"])
+            )
+            # Origin-level median rel_WIS — all geos for top/worst origins get included so
+            # the notebook's origin-level pair selection has the full geo set to pick from.
+            origin_rwis_ranks = (
+                pair_scores.group_by([*_partition_cols, "origin_date"])
+                .agg(pl.col("mean_rwis").median().alias("origin_median_rwis"))
+                .with_columns(
+                    rn_origin_best=pl.col("origin_median_rwis").rank("ordinal").over(_partition_cols),
+                    rn_origin_worst=pl.col("origin_median_rwis").rank("ordinal", descending=True).over(_partition_cols),
+                )
+                .select([*_partition_cols, "origin_date", "rn_origin_best", "rn_origin_worst"])
+            )
+            fan_pairs = (
+                pair_scores.with_columns(
+                    rn_rwis_best=pl.col("mean_rwis").rank("ordinal").over(_partition_cols),
+                    rn_rwis_worst=pl.col("mean_rwis").rank("ordinal", descending=True).over(_partition_cols),
+                    rn_wis_best=pl.col("mean_wis").rank("ordinal").over(_partition_cols),
+                )
+                .join(ae_ranks, on=["nowcaster", "artifact_id", "origin_date", "geo_value"], how="left")
+                .join(revision_ranks, on=["nowcaster", "artifact_id", "origin_date", "geo_value"], how="left")
+                .join(origin_rwis_ranks, on=[*_partition_cols, "origin_date"], how="left")
+                .filter(
+                    (pl.col("rn_rwis_best") <= 2)
+                    | (pl.col("rn_rwis_worst") <= 2)
+                    | (pl.col("rn_wis_best") <= 2)
+                    | (pl.col("rn_ae_best") <= 2)
+                    | (pl.col("rn_revision") <= 2)
+                    | (pl.col("rn_origin_best") <= 2)
+                    | (pl.col("rn_origin_worst") <= 2)
+                )
+                .select(["nowcaster", "artifact_id", "origin_date", "geo_value", "target", "geo_type"])
+            )
+
+            # Build final predictions: filter to fan pairs, join truth + as-of + rel_wis.
+            fan_preds = all_preds.join(
+                fan_pairs.select(["nowcaster", "artifact_id", "origin_date", "geo_value"]),
+                on=["nowcaster", "artifact_id", "origin_date", "geo_value"],
+            )
+            pred_dates = fan_preds.select(["nowcaster", "artifact_id", "model", *_by_cols, "origin_date"]).unique()
+            pred_aoi = _asof_join_versioned(pred_dates, versioned_df).select(
+                ["nowcaster", "artifact_id", "origin_date", "target_end_date", "geo_type", "geo_value", "as_of_value"]
+            )
+            score_rel_wis = (
+                scores.filter(pl.col("nowcaster").is_in(list(model_nowcasters)))
+                .select(
+                    [
+                        "nowcaster",
+                        "artifact_id",
+                        "target",
+                        "origin_date",
+                        "target_end_date",
+                        "geo_type",
+                        "geo_value",
+                        "rel_wis",
+                    ]
+                )
+                .unique(
+                    subset=[
+                        "nowcaster",
+                        "artifact_id",
+                        "target",
+                        "origin_date",
+                        "target_end_date",
+                        "geo_type",
+                        "geo_value",
+                    ]
+                )
+            )
             pred_row_schema = {
                 "target": pl.String,
                 "origin_date": pl.Date,
@@ -473,188 +835,197 @@ def make_nowcast_evaluation_dag(
                 "as_of_value": pl.Float64,
                 "rel_wis": pl.Float64,
             }
-            truth_fc = f"{nowcasts_schema}.truth_fc"
-            fan_pairs_tmp = f"{nowcasts_schema}.fan_pairs_tmp"
-            hook.run(
-                [
-                    f"DROP TABLE IF EXISTS {truth_fc}",
-                    f"CREATE TABLE {truth_fc} AS {_truth_query}",
-                    f"DROP TABLE IF EXISTS {fan_pairs_tmp}",
-                    f"CREATE TABLE {fan_pairs_tmp} (nowcaster TEXT, artifact_id TEXT, origin_date DATE, geo_value TEXT)",
-                ]
+            _revision_for_preds = revision_ranks.select(
+                ["nowcaster", "artifact_id", "origin_date", "geo_value", "max_abs_revision"]
             )
-
-            for nowcaster, artifact_id in artifacts:
-                score_table = f"{nowcaster}_{artifact_id}_scores"
-                if (
-                    hook.get_first("SELECT to_regclass(%s)", parameters=(f"{nowcasts_schema}.{score_table}",))[0]
-                    is None
-                ):
-                    continue
-                sql = f"""
-                    INSERT INTO {fan_pairs_tmp}
-                    WITH ranked AS (
-                        SELECT origin_date, geo_value,
-                               ROW_NUMBER() OVER (ORDER BY AVG(rel_wis) ASC)  AS rn_best,
-                               ROW_NUMBER() OVER (ORDER BY AVG(rel_wis) DESC) AS rn_worst
-                        FROM {nowcasts_schema}.{score_table}
-                        WHERE origin_date BETWEEN %s AND %s
-                          AND rel_wis IS NOT NULL
-                          AND wis > 0
-                        GROUP BY origin_date, geo_value
-                    )
-                    SELECT %s, %s, origin_date, geo_value
-                    FROM ranked
-                    WHERE rn_best <= 5 OR rn_worst <= 5
-                    """
-                hook.logger.info("Rendered SQL", sql=sql)
-                hook.run(sql, parameters=(start_date, end_date, nowcaster, artifact_id))
-
-            pred_frames = []
-            for nowcaster, artifact_id in artifacts:
-                pred_table = f"{nowcaster}_{artifact_id}"
-                score_table = f"{nowcaster}_{artifact_id}_scores"
-                if hook.get_first("SELECT to_regclass(%s)", parameters=(f"{nowcasts_schema}.{pred_table}",))[0] is None:
-                    continue
-                sql = f"""
-                    SELECT p.target, p.origin_date, p.target_end_date, p.horizon,
-                           p.geo_type, p.geo_value,
-                           p.output_type_id::double precision AS quantile_level,
-                           p.value,
-                           t.true_value,
-                           aov.as_of_value,
-                           s.rel_wis
-                    FROM {nowcasts_schema}.{pred_table} p
-                    JOIN {fan_pairs_tmp} fp
-                        ON fp.nowcaster    = %s
-                        AND fp.artifact_id = %s
-                        AND fp.origin_date = p.origin_date
-                        AND fp.geo_value   = p.geo_value
-                    LEFT JOIN {truth_fc} t
-                        ON t.target           = p.target
-                        AND t.target_end_date = p.target_end_date
-                        AND t.geo_type        = p.geo_type
-                        AND t.geo_value       = p.geo_value
-                    LEFT JOIN LATERAL (
-                        SELECT MAX(v.value) AS as_of_value
-                        FROM {versioned_schema}.{versioned_table} v
-                        WHERE v.signal     = p.target
-                          AND (v.time_value::date
-                               - mod(EXTRACT(DOW FROM v.time_value::date)::int - {dow_int} + 7, 7)
-                              ) = p.target_end_date
-                          AND v.geo_type   = p.geo_type
-                          AND v.geo_value  = p.geo_value
-                          AND v.is_deleted = FALSE
-                          AND v.report_ts_nominal_start <= p.origin_date
-                          AND (v.report_ts_nominal_end IS NULL
-                               OR v.report_ts_nominal_end > p.origin_date)
-                    ) aov ON TRUE
-                    LEFT JOIN {nowcasts_schema}.{score_table} s
-                        ON s.target           = p.target
-                        AND s.origin_date     = p.origin_date
-                        AND s.target_end_date = p.target_end_date
-                        AND s.geo_type        = p.geo_type
-                        AND s.geo_value       = p.geo_value
-                    WHERE p.output_type = 'quantile'
-                      AND p.origin_date BETWEEN %s AND %s
-                    """
-                hook.logger.info("Rendered SQL", sql=sql)
-                rows = hook.get_records(sql, parameters=(nowcaster, artifact_id, start_date, end_date))
-                if rows:
-                    pred_frames.append(
-                        pl.DataFrame(rows, schema=pred_row_schema, orient="row").with_columns(
-                            nowcaster=pl.lit(nowcaster),
-                            artifact_id=pl.lit(artifact_id),
-                            model=pl.lit(f"{nowcaster}/{artifact_id[:8]}"),
-                        )
-                    )
-
             predictions = (
-                pl.concat(pred_frames)
-                if pred_frames
+                fan_preds.join(truth_df, on=["target", "target_end_date", "geo_type", "geo_value"], how="left")
+                .join(
+                    pred_aoi,
+                    on=["nowcaster", "artifact_id", "origin_date", "target_end_date", "geo_type", "geo_value"],
+                    how="left",
+                )
+                .join(
+                    score_rel_wis,
+                    on=[
+                        "nowcaster",
+                        "artifact_id",
+                        "target",
+                        "origin_date",
+                        "target_end_date",
+                        "geo_type",
+                        "geo_value",
+                    ],
+                    how="left",
+                )
+                .join(_revision_for_preds, on=["nowcaster", "artifact_id", "origin_date", "geo_value"], how="left")
+                if not fan_preds.is_empty()
                 else pl.DataFrame(
                     schema={
                         **pred_row_schema,
                         "nowcaster": pl.String,
                         "artifact_id": pl.String,
                         "model": pl.String,
+                        "max_abs_revision": pl.Float64,
                     }
                 )
             )
 
+            # Build context: expand fan pairs across a [-16w, +8w] window, join as-of + truth.
+            _offset_weeks = pl.Series("offset_weeks", list(range(-16, 9)))
+            context_dates = (
+                fan_pairs.join(_offset_weeks.to_frame(), how="cross")
+                .with_columns(
+                    # Snap each generated date to the DOW anchor used by the versioned
+                    # table (same mod expression as the SQL).  1970-01-01 is a Thursday
+                    # (PostgreSQL DOW = 4), so (days_since_epoch + 4) % 7 gives the
+                    # PostgreSQL DOW for any date.
+                    target_end_date=(pl.col("origin_date").cast(pl.Int32) + pl.col("offset_weeks") * 7)
+                    .pipe(lambda raw: raw - ((raw + 4) % 7 - pl.lit(dow_int) + 7) % 7)
+                    .cast(pl.Date)
+                )
+                .drop("offset_weeks")
+                .with_columns(model=pl.col("nowcaster") + "/" + pl.col("artifact_id").str.slice(0, 8))
+            )
+            context_data = pl.DataFrame(
+                schema={
+                    "model": pl.String,
+                    "origin_date": pl.Date,
+                    "geo_type": pl.String,
+                    "geo_value": pl.String,
+                    "target": pl.String,
+                    "target_end_date": pl.Date,
+                    "true_value": pl.Float64,
+                    "as_of_value": pl.Float64,
+                }
+            )
+            if not context_dates.is_empty():
+                context_aoi = _asof_join_versioned(context_dates, versioned_df)
+                context_data = (
+                    context_aoi.join(truth_df, on=["target", "target_end_date", "geo_type", "geo_value"], how="left")
+                    .filter(pl.col("as_of_value").is_not_null() | pl.col("true_value").is_not_null())
+                    .select(
+                        [
+                            "model",
+                            "origin_date",
+                            "geo_type",
+                            "geo_value",
+                            "target",
+                            "target_end_date",
+                            "true_value",
+                            "as_of_value",
+                        ]
+                    )
+                )
+
+            # Empirical coverage per (model, target, geo_type, geo_value, quantile_level),
+            # aggregated over all forecast occasions, for ACE and reliability diagrams.
+            coverage_df = pl.DataFrame(
+                schema={
+                    "model": pl.String,
+                    "target": pl.String,
+                    "geo_type": pl.String,
+                    "geo_value": pl.String,
+                    "quantile_level": pl.Float64,
+                    "empirical_coverage": pl.Float64,
+                    "n_obs": pl.Int64,
+                }
+            )
+            if not all_preds.is_empty():
+                coverage_df = (
+                    all_preds.join(truth_df, on=["target", "target_end_date", "geo_type", "geo_value"], how="inner")
+                    .with_columns(covered=(pl.col("true_value") <= pl.col("value")).cast(pl.Float64))
+                    .group_by(["model", "target", "geo_type", "geo_value", "quantile_level"])
+                    .agg(
+                        pl.col("covered").mean().alias("empirical_coverage"),
+                        pl.col("covered").count().alias("n_obs"),
+                    )
+                )
+
             with tempfile.TemporaryDirectory() as tmp_dir:
+                from datetime import timezone
+
                 scores_path = Path(tmp_dir) / "scores.parquet"
                 scores.write_parquet(scores_path)
                 versioning_path = Path(tmp_dir) / "versioning.parquet"
                 versioning.write_parquet(versioning_path)
                 predictions_path = Path(tmp_dir) / "predictions.parquet"
                 predictions.write_parquet(predictions_path)
-                html_path = Path(tmp_dir) / "nowcast_evaluation.html"
-                from datetime import timezone
+                context_path = Path(tmp_dir) / "context.parquet"
+                context_data.write_parquet(context_path)
+                coverage_path = Path(tmp_dir) / "coverage.parquet"
+                coverage_df.write_parquet(coverage_path)
 
-                notebook_env = {
+                _signal_prefix = "_".join(sorted(eval_signals))
+                _generated_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+                _base_env = {
                     **os.environ,
                     "NOWCAST_SCORES_PARQUET": str(scores_path),
                     "NOWCAST_VERSIONING_PARQUET": str(versioning_path),
                     "NOWCAST_PREDICTIONS_PARQUET": str(predictions_path),
+                    "NOWCAST_CONTEXT_PARQUET": str(context_path),
+                    "NOWCAST_COVERAGE_PARQUET": str(coverage_path),
                     "NOWCAST_PIPELINE_ID": pipeline_id,
                     "NOWCAST_EVAL_CONFIGS": json.dumps(annotated_configs),
-                    "NOWCAST_GENERATED_AT": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+                    "NOWCAST_GENERATED_AT": _generated_at,
                     **({"NOWCAST_VERSIONING_NOTES": versioning_notes} if versioning_notes else {}),
                     **({"NOWCAST_CROSS_MODEL_NOTES": cross_model_notes} if cross_model_notes else {}),
                     **({"NOWCAST_PER_MODEL_NOTES": per_model_notes} if per_model_notes else {}),
                 }
-                result = subprocess.run(
-                    [
-                        "python",
-                        "-m",
-                        "marimo",
-                        "export",
-                        "html",
-                        "--no-sandbox",
-                        notebook_path,
-                        "-o",
-                        str(html_path),
-                    ],
-                    capture_output=True,
-                    text=True,
-                    env=notebook_env,
-                )
-                if result.returncode != 0:
-                    print(result.stdout)
-                    print(result.stderr)
-                    script_path = Path(tmp_dir) / "notebook_debug.py"
-                    subprocess.run(
-                        ["python", "-m", "marimo", "export", "script", notebook_path, "-o", str(script_path)],
-                        env=os.environ,
-                        check=False,
-                    )
-                    if script_path.exists():
-                        subprocess.run(["python", str(script_path)], env=notebook_env, check=False)
-                    raise RuntimeError(f"marimo export failed (exit {result.returncode})")
-
-                _signal_prefix = "_".join(sorted(eval_signals))
-                s3_key = (
-                    f"nowcast_evaluation/{pipeline_id}/{_signal_prefix}_{start_date}_{end_date}_{preferred_dow}.html"
-                )
                 s3_hook = S3Hook(aws_conn_id=GLOBAL_CONST.AWS_CONN_ID)
-                s3_hook.load_file(
-                    str(html_path),
-                    key=s3_key,
-                    bucket_name=GLOBAL_CONST.AWS_S3_BUCKET,
-                    replace=True,
-                )
-                print(f"Uploaded evaluation notebook to s3://{GLOBAL_CONST.AWS_S3_BUCKET}/{s3_key}")
 
-                if os.getenv("RUNTIME_ENVIRONMENT") == "local":
-                    import shutil
+                for geo_type in _geo_types:
+                    html_path = Path(tmp_dir) / f"nowcast_evaluation_{geo_type}.html"
+                    notebook_env = {**_base_env, "NOWCAST_GEO_TYPE": geo_type}
+                    result = subprocess.run(
+                        [
+                            "python",
+                            "-m",
+                            "marimo",
+                            "export",
+                            "html",
+                            "--no-sandbox",
+                            notebook_path,
+                            "-o",
+                            str(html_path),
+                        ],
+                        capture_output=True,
+                        text=True,
+                        env=notebook_env,
+                    )
+                    if result.returncode != 0:
+                        print(result.stdout)
+                        print(result.stderr)
+                        script_path = Path(tmp_dir) / "notebook_debug.py"
+                        subprocess.run(
+                            ["python", "-m", "marimo", "export", "script", notebook_path, "-o", str(script_path)],
+                            env=os.environ,
+                            check=False,
+                        )
+                        if script_path.exists():
+                            subprocess.run(["python", str(script_path)], env=notebook_env, check=False)
+                        raise RuntimeError(f"marimo export failed for geo_type={geo_type} (exit {result.returncode})")
 
-                    airflow_home = Path(os.environ.get("AIRFLOW_HOME", "/usr/local/airflow"))
-                    local_out = airflow_home / "notebooks" / pipeline_id
-                    local_out.mkdir(parents=True, exist_ok=True)
-                    local_file = local_out / f"{_signal_prefix}_{start_date}_{end_date}_{preferred_dow}.html"
-                    shutil.copy(html_path, local_file)
-                    print(f"Saved local copy to {local_file}")
+                    s3_key = f"nowcast_evaluation/{pipeline_id}/{_signal_prefix}_{start_date}_{end_date}_{preferred_dow}_{geo_type}.html"
+                    s3_hook.load_file(
+                        str(html_path),
+                        key=s3_key,
+                        bucket_name=GLOBAL_CONST.AWS_S3_BUCKET,
+                        replace=True,
+                    )
+                    print(f"Uploaded evaluation notebook to s3://{GLOBAL_CONST.AWS_S3_BUCKET}/{s3_key}")
+
+                    if os.getenv("RUNTIME_ENVIRONMENT") == "local":
+                        import shutil
+
+                        airflow_home = Path(os.environ.get("AIRFLOW_HOME", "/usr/local/airflow"))
+                        local_out = airflow_home / "notebooks" / pipeline_id
+                        local_out.mkdir(parents=True, exist_ok=True)
+                        local_file = (
+                            local_out / f"{_signal_prefix}_{start_date}_{end_date}_{preferred_dow}_{geo_type}.html"
+                        )
+                        shutil.copy(html_path, local_file)
+                        print(f"Saved local copy to {local_file}")
 
         @task
         def score_gate(grid: list[dict], **context) -> None:
