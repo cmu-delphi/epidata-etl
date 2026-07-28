@@ -19,7 +19,6 @@ options(
 )
 
 lib <- "/usr/local/lib/R/site-library"
-lib <- "."
 
 pkgs <- c("epinowcast", "cmdstanr", "RPostgres", "Rglpk", "optparse")
 renv::install(pkgs, library = lib)

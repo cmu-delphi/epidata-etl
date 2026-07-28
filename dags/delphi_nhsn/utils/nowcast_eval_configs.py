@@ -75,6 +75,37 @@ EVAL_CONFIGS = [
             "lp_solver": "glpk",
         },
     },
+    # daily, super short ref_lag, exogenous variables
+    {
+        **_BASE,
+        "params": {
+            "exogenous_signals": ["inpatient_beds_ew", "inpatient_beds_occupied_pct_ew"],
+            "temporal_resol": "daily",
+            "ref_lag": 28,
+            "training_days": 189,
+            "smoothed": True,
+            "lambda": 0.1,
+            "lag_pad": 0,
+            "smoothed_target": True,
+            "gamma": 0.1,
+            "lp_solver": "glpk",
+        },
+    },
+    {
+        **_BASE,
+        "params": {
+            "exogenous_signals": ["inpatient_beds_occupied_pct_ew"],
+            "temporal_resol": "daily",
+            "ref_lag": 28,
+            "training_days": 189,
+            "smoothed": True,
+            "lambda": 0.1,
+            "lag_pad": 0,
+            "smoothed_target": True,
+            "gamma": 0.1,
+            "lp_solver": "glpk",
+        },
+    },
     # daily, super short ref_lag
     {
         **_BASE,

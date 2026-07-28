@@ -37,7 +37,7 @@ CmdStan is compiled from source — this is unavoidable and slow on first build,
 Regenerate the lockfile using the same base image as the Dockerfile, from the `nowcast/` directory:
 
 ```bash
-docker run --rm -it -v "$(pwd):/app" -w /app rocker/tidyverse:4.5.3 Rscript install_packages.R
+docker run --rm -v "$PWD:/app" -w /app rocker/tidyverse:4.5.3 Rscript install_packages.R
 ```
 
 This writes a fresh `renv.lock`. Commit it, then rebuild the image.

@@ -54,14 +54,6 @@ option_list <- list(
       "(reference_date, report_date, geo) cells in the reporting triangle.",
       "Default 3 (Wednesday), matching the NHSN preliminary release cadence."
     )
-  ),
-  make_option("--exogenous-signals",
-    type = "character", default = NULL,
-    help = paste(
-      "Comma-separated signal names to include as exogenous covariates.",
-      "Each signal is fetched from the same versioned schema/table as the",
-      "primary signal and passed to the model as an auxiliary reporting triangle."
-    )
   )
 )
 
@@ -107,11 +99,7 @@ model_args <- utils::modifyList(
   model_params
 )
 
-exogenous_signal_names <- if (!is.null(opts$`exogenous-signals`)) {
-  strsplit(opts$`exogenous-signals`, ",")[[1]]
-} else {
-  NULL
-}
+exogenous_signal_names <- model_params$exogenous_signals
 
 con <- pg_connect()
 on.exit(DBI::dbDisconnect(con))
@@ -156,7 +144,7 @@ artifact <- register_artifact(
 results <- do.call(model_fn, c(
   list(data = raw_data, report_date = report_date, start_date = start_date,
        signal = signal, aux_triangles = aux_triangles),
-  model_args
+  model_args[names(model_args) != "exogenous_signals"]
 ))
 if (nrow(results) == 0) {
   message(sprintf(

@@ -209,6 +209,7 @@ def make_nowcast_evaluation_dag(
                     versioned_schema=versioned_schema,
                     versioned_table=versioned_table,
                     preferred_dow=preferred_dow,
+                    lookback_days=lookback_days,
                 )
 
         @task(trigger_rule="none_failed_min_one_success")
