@@ -12,8 +12,8 @@ This pipeline runs in *count* space and differs in shape from the other indicato
                  user_count-weighted rate at that geo)
     smooth       7-day windowed mean of the counts (in addition to the raw counts)
     post-process divide numerator/denominator back to a percent, clip [0,100],
-                 and drop CONST.CENSORED_GEOS (small enough to be individually
-                 identifying) before the long/versioning table
+                 and drop some locations from CONST.CENSORED_GEOS (small enough to potentially
+                 extremely noise after DP noising process) before the long/versioning table
 
 Counts are additive, so geo-agg and smoothing are exact linear sums that commute;
 the DP noise lands on the numerator (the thing with L1 sensitivity); and the one
@@ -144,8 +144,9 @@ def sleepcycle_geomapping(file_ts, load_table_prefix, crosswalk_table_name, **co
     weight is 1 for nested county->X, SUM(num) / SUM(denom) downstream is
     exactly the user_count-weighted X-level rate.
 
-    Every geo in CONST.GEOS is computed here, including CENSORED_GEOS -- they're
-    kept for internal QA but withheld from publication in
+    Every geo in CONST.GEOS is computed here, including CENSORED_GEOS -- all locations
+    at these geolevels are kept for internal QA but some specific locations that
+    are either very small or very noisy post-DP are withheld from publication in
     postprocess_sleepcycle_to_long (see postprocess_to_percent.sql). Every
     statement runs in one transaction so the all-geo count table is atomic.
 
@@ -254,9 +255,10 @@ def postprocess_sleepcycle_to_long(file_ts, load_table_prefix, **context):
     into Wilson -- so un-noised measures (noise_var 0) get the plain Wilson
     interval automatically, with no scale plumbed in from here.
 
-    This is also the publication boundary: CONST.CENSORED_GEOS (county, msa,
-    hrr -- small enough to be individually identifying) are computed upstream
-    for internal QA but excluded here, so only CONST.UNCENSORED_GEOS reach the
+    This is also the publication boundary: CONST.CENSORED_GEOS (county and msa 
+    -- small enough to be potentially very perturbed by DP noising) are computed upstream
+    for internal QA but not all component locations are published. Only 
+    CONST.UNCENSORED_GEOS + allowed locations from the KEEP_GEOS_LIST reach the 
     long/versioning table.
     """
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
@@ -278,6 +280,9 @@ def postprocess_sleepcycle_to_long(file_ts, load_table_prefix, **context):
         (f"{load_table_prefix}_counts_{file_ts}", ""),
         (f"{load_table_prefix}_counts_smoothed_{file_ts}", CONST.SMOOTHED_SUFFIX),
     ]
+    # Get pairs of geo_type, geo_value to keep
+    specific_geos_df = pl.read_csv(CONST.KEEP_GEOS_LIST_PATH, schema_overrides={"geo_value": pl.Utf8})[["geo_type", "geo_value"]]
+    specific_geos_tuples = [tuple(x) for x in specific_geos_df.iter_rows()]
     for from_table, signal_suffix in sources:
         pg_hook.run_template(
             sql=Path("include/sql/sleepcycle/postprocess_to_percent.sql"),
@@ -287,7 +292,8 @@ def postprocess_sleepcycle_to_long(file_ts, load_table_prefix, **context):
                 "from_table_name": from_table,
                 "signal_suffix": signal_suffix,
                 "measure_denominators": CONST.MEASURE_DENOMINATORS,
-                "censored_geos": tuple(CONST.CENSORED_GEOS),
+                "keep_geos": tuple(CONST.UNCENSORED_GEOS),
+                "keep_specific_locations": specific_geos_tuples,
             },
             context=context,
         )

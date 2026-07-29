@@ -2,6 +2,7 @@
 
 import os
 from fractions import Fraction
+from importlib.resources import files
 
 from airflow.sdk import Asset
 
@@ -118,14 +119,17 @@ SMOOTHED_SUFFIX = "_7dav"
 # aggregation of already-noised counts is post-processing (no extra budget)
 # and averages the noise down.
 #
-# county, msa, and hrr are small enough to be individually identifying, so
-# they're computed here (for internal QA / future use) but withheld from
-# publication -- see CENSORED_GEOS and its use in postprocess_to_percent.sql.
-# The remaining geos are released relying on DP noise alone.
-CENSORED_GEOS = ["county", "msa", "hrr"]
-UNCENSORED_GEOS = ["state", "hhs", "census_region", "census_division", "nation"]
+# county and msa are small enough that adding DP noise can create
+# impractical or misleading indicators, due to the low signal-to-noise ratio.
+# Compute them all here (for internal QA / future use) but withhold specific
+# geos from publication -- see CENSORED_GEOS and its use in
+# postprocess_to_percent.sql.
+CENSORED_GEOS = ["county", "msa"]
+UNCENSORED_GEOS = ["hrr", "state", "hhs", "census_region", "census_division", "nation"]
 GEOS = CENSORED_GEOS + UNCENSORED_GEOS
 EXTRACT_ONLY_GEOS = ["county"]
+
+KEEP_GEOS_LIST_PATH = files("dags.delphi_sleepcycle.utils") / "20260722_geo_keep_list.csv"
 
 # --- long table (post geomap) --------------------------------------------
 LONG_TABLE_PRIMARY_KEYS = ["signal", "geo_type", "geo_value", "fill_method", "time_value"]
