@@ -140,11 +140,12 @@ class PostgresHookDelphi(PostgresHook):
         previous polars scan_parquet -> sink_csv route decoded row groups
         using many cores which blew up memory.
 
-        Unlike the CSV path, a created table gets column types from the parquet
-        schema (or from schema_types when given). The insert matches columns by
-        name: a parquet column absent from schema_types errors, a schema_types
-        column absent from the parquet is NULL-filled, and a failed or
-        out-of-range cast errors.
+        When schema_types is None, all columns are loaded as TEXT to match the
+        behaviour of the old CSV path — downstream normalize steps are
+        responsible for type-casting. When schema_types is given, the table is
+        created with those explicit types and the parquet values are cast on
+        insert. A parquet column absent from schema_types errors; a schema_types
+        column absent from the parquet is NULL-filled.
         """
         import duckdb
         from psycopg2.extensions import make_dsn
@@ -180,7 +181,9 @@ class PostgresHookDelphi(PostgresHook):
             mode=mode,
         )
         if mode in ("create", "drop-create") and schema_types is None:
-            duck.execute(f"CREATE TABLE pg.{postgres_table_name} AS FROM read_parquet('{parquet_filepath}')")
+            cols = [row[0] for row in duck.execute(f"DESCRIBE FROM read_parquet('{parquet_filepath}')").fetchall()]
+            cast_exprs = ", ".join(f"{col}::TEXT AS {col}" for col in cols)
+            duck.execute(f"CREATE TABLE pg.{postgres_table_name} AS SELECT {cast_exprs} FROM read_parquet('{parquet_filepath}')")
         else:
             duck.execute(f"INSERT INTO pg.{postgres_table_name} BY NAME FROM read_parquet('{parquet_filepath}')")
 
