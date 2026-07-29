@@ -305,6 +305,37 @@ def test_write_s3_file_to_postgres_parquet(mock_download_file, pg_hook_delphi, s
 
 
 @patch("airflow.providers.amazon.aws.hooks.s3.S3Hook.download_file")
+def test_write_s3_file_to_postgres_parquet_no_schema_types_loads_as_text(mock_download_file, pg_hook_delphi, sample_csv_data):
+    """Without schema_types, parquet columns are loaded as TEXT regardless of the parquet schema types."""
+    schema = "test_schema"
+    table_name = "test_table"
+
+    def write_parquet_to_path(**kwargs):
+        local_path = kwargs["local_path"]
+        pl.read_csv(io.StringIO(sample_csv_data)).write_parquet(local_path + "data.parquet")
+        return local_path + "data.parquet"
+
+    mock_download_file.side_effect = write_parquet_to_path
+
+    pg_hook_delphi.write_s3_file_to_postgres(
+        aws_conn_id="aws_default",
+        s3_bucket="test-bucket",
+        s3_key="test/data.parquet",
+        postgres_table_name=f"{schema}.{table_name}",
+        schema_types=None,
+        mode="create",
+    )
+
+    col_types = dict(
+        pg_hook_delphi.get_records(
+            f"SELECT column_name, data_type FROM information_schema.columns "
+            f"WHERE table_schema = '{schema}' AND table_name = '{table_name}'"
+        )
+    )
+    assert all(dtype == "text" for dtype in col_types.values()), f"Expected all TEXT columns, got: {col_types}"
+
+
+@patch("airflow.providers.amazon.aws.hooks.s3.S3Hook.download_file")
 def test_write_s3_file_to_postgres_parquet_nulls_drop_create(mock_download_file, pg_hook_delphi):
     """Parquet nulls arrive as SQL NULL; drop-create replaces an existing table."""
     schema = "test_schema"
