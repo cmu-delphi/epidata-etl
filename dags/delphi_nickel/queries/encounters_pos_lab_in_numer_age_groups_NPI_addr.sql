@@ -405,7 +405,7 @@ patient_dx as (
         dx.is_rsv as rsv,
         dx.is_covid as covid,
         dx.is_diarrhea as diarrhea,
-        -- <0, 0-4, 5-17, 18-49, 50-64, 65+
+        -- <1, 1-4, 5-17, 18-49, 50-64, 65+
         case    
 	        when FLOOR(DATEDIFF(days, birthdate, reference_date) / 365.25) < 1 then '<1'
         	when FLOOR(DATEDIFF(days, birthdate, reference_date) / 365.25) < 5 then '1-4'
