@@ -68,7 +68,7 @@ CROSS_MODEL_NOTES = os.getenv("NOWCAST_CROSS_MODEL_NOTES")
 PER_MODEL_NOTES = os.getenv("NOWCAST_PER_MODEL_NOTES")
 
 mo.md(f"""
-# Nowcast evaluation — {PIPELINE_ID.upper()} ({GEO_TYPE})
+# Nowcast evaluation — {PIPELINE_ID.upper()} ({GEO_TYPE}) · {", ".join(targets)}
 
 Origin dates **{scores["origin_date"].min()}** – **{scores["origin_date"].max()}**,
 {len(models)} model configuration(s), {scores["geo_value"].n_unique()} geo value(s).
@@ -232,20 +232,31 @@ def _cross_lag_chart(metric, ylabel, log_scale, baseline_y, stat="mean"):
     if metric in _REL_METRICS:
         base_col, rel_col = _REL_METRICS[metric]
         pre_filter += [pl.col(rel_col).is_not_null(), pl.col(rel_col) > 0, pl.col(base_col) > 0]
-        data = (
-            scores
-            .filter(*pre_filter)
-            .group_by("model", "target", "horizon")
-            .agg(
-                pl.col(base_col).sum().alias("_sum_model"),
-                (pl.col(base_col) / pl.col(rel_col)).sum().alias("_sum_null"),
+        if stat == "median":
+            data = (
+                scores
+                .filter(*pre_filter)
+                .group_by("model", "target", "horizon")
+                .agg(pl.col(rel_col).median().alias("val"))
+                .with_columns(lag=-pl.col("horizon"))
+                .sort("lag")
+                .join(_model_config_lookup, on="model", how="left")
             )
-            .with_columns(val=(pl.col("_sum_model") / pl.col("_sum_null")))
-            .drop("_sum_model", "_sum_null")
-            .with_columns(lag=-pl.col("horizon"))
-            .sort("lag")
-            .join(_model_config_lookup, on="model", how="left")
-        )
+        else:
+            data = (
+                scores
+                .filter(*pre_filter)
+                .group_by("model", "target", "horizon")
+                .agg(
+                    pl.col(base_col).sum().alias("_sum_model"),
+                    (pl.col(base_col) / pl.col(rel_col)).sum().alias("_sum_null"),
+                )
+                .with_columns(val=(pl.col("_sum_model") / pl.col("_sum_null")))
+                .drop("_sum_model", "_sum_null")
+                .with_columns(lag=-pl.col("horizon"))
+                .sort("lag")
+                .join(_model_config_lookup, on="model", how="left")
+            )
     else:
         agg_fn = pl.col(metric).mean() if stat == "mean" else pl.col(metric).median()
         pre_filter += [pl.col(metric).is_not_null()]
@@ -260,7 +271,7 @@ def _cross_lag_chart(metric, ylabel, log_scale, baseline_y, stat="mean"):
             .sort("lag")
             .join(_model_config_lookup, on="model", how="left")
         )
-    y_enc = alt.Y("val:Q", title=ylabel, scale=alt.Scale(type="log") if log_scale else alt.Undefined)
+    y_enc = alt.Y("val:Q", title=ylabel, scale=alt.Scale(type="log", nice=False) if log_scale else alt.Undefined)
     x_enc = alt.X("lag:Q", title="Lag (weeks)")
     _tooltip = [
         alt.Tooltip("model:N", title="Model"),
@@ -333,7 +344,7 @@ def _cross_geo_heatmap(metric, ylabel, color_scale):
                 alt.Tooltip("config:N", title="Config"),
             ],
         )
-        .properties(title=f"Mean {ylabel} by {GEO_TYPE}", width=700, height=max(100, 60 * len(models)))
+        .properties(title=f"Mean {ylabel} by {GEO_TYPE}", width=700, height=max(100, 35 * len(models)))
     )
 
 
@@ -349,7 +360,7 @@ def _joint_over_time_chart(metric, ylabel, log_scale, baseline_y):
         .sort("origin_date")
         .join(_model_config_lookup, on="model", how="left")
     )
-    y_enc = alt.Y("mean_val:Q", title=f"Mean {ylabel}", scale=alt.Scale(type="log") if log_scale else alt.Undefined)
+    y_enc = alt.Y("mean_val:Q", title=f"Mean {ylabel}", scale=alt.Scale(type="log", nice=False) if log_scale else alt.Undefined)
     _tooltip = [
         alt.Tooltip("model:N", title="Model"),
         alt.Tooltip("origin_date:T", title="Origin date"),
@@ -448,7 +459,7 @@ if not coverage_data.is_empty():
                 alt.Tooltip("config:N", title="Config"),
             ],
         )
-        .properties(title=f"ACE by {GEO_TYPE}", width=700, height=max(100, 60 * len(models)))
+        .properties(title=f"ACE by {GEO_TYPE}", width=700, height=max(100, 35 * len(models)))
     )
     _calibration_block = mo.vstack([
         mo.md("## Calibration (ACE)"),
@@ -583,12 +594,12 @@ def _fan_chart(preds: pl.DataFrame, context_series: pl.DataFrame, title: str) ->
 
     _obs_color = alt.Color(
         "obs_series:N",
-        scale=alt.Scale(domain=["Final value", "At-origin value"], range=["firebrick", "darkorange"]),
+        scale=alt.Scale(domain=["Final value", "As_of value"], range=["firebrick", "darkorange"]),
         legend=alt.Legend(title="Observed"),
     )
     _obs_shape = alt.Shape(
         "obs_series:N",
-        scale=alt.Scale(domain=["Final value", "At-origin value"], range=["diamond", "triangle-up"]),
+        scale=alt.Scale(domain=["Final value", "As_of value"], range=["diamond", "triangle-up"]),
         legend=alt.Legend(title="Observed"),
     )
     chart = alt.layer(
@@ -599,7 +610,7 @@ def _fan_chart(preds: pl.DataFrame, context_series: pl.DataFrame, title: str) ->
             point=alt.OverlayMarkDef(size=60, filled=True),
         ).encode(x=x_enc, y=alt.Y("true_value:Q", title="Value"), color=_obs_color, shape=_obs_shape),
         alt.Chart().transform_filter("isValid(datum.as_of_value)").transform_calculate(
-            obs_series="'At-origin value'"
+            obs_series="'As_of value'"
         ).mark_line(
             point=alt.OverlayMarkDef(size=60, filled=True),
             strokeDash=[4, 2],
@@ -608,7 +619,7 @@ def _fan_chart(preds: pl.DataFrame, context_series: pl.DataFrame, title: str) ->
     ).facet(
         facet=alt.Facet("facet_label:N", title=None),
         columns=3,
-    ).resolve_scale(y="independent").properties(title=title)
+    ).resolve_scale(y="independent", x="independent").properties(title=title)
 
     return mo.as_html(chart)
 
@@ -675,7 +686,7 @@ def _model_fan_section(model_name: str):
         )
     )
 
-    def _pairs(col: str, descending: bool = False, nn: int = 2) -> pl.DataFrame:
+    def _pairs(col: str, descending: bool = False, nn: int = 2, min_gap_days: int = 28) -> pl.DataFrame:
         ranked_origins = (
             pair_rank
             .filter(pl.col(col).is_not_null())
@@ -690,7 +701,7 @@ def _model_fan_section(model_name: str):
             per_geo_src = _per_geo_rank.select(["origin_date", "geo_value", pl.col(_col_map[col]).alias("_geo_val")])
         # Join all origins to available geos, then take top-nn origins that have
         # at least one available prediction, skipping origins with none.
-        return (
+        candidates = (
             per_geo_src
             .join(ranked_origins, on="origin_date")
             .join(available_pairs, on=["origin_date", "geo_value"])
@@ -698,9 +709,18 @@ def _model_fan_section(model_name: str):
             .sort(["_origin_rank", "_dist"])
             .unique(subset=["origin_date"], keep="first")
             .sort("_origin_rank")
-            .head(nn)
             .select(["origin_date", "geo_value"])
         )
+        selected_rows = []
+        selected_dates = []
+        for row in candidates.iter_rows(named=True):
+            dt = row["origin_date"]
+            if all(abs((dt - sd).days) >= min_gap_days for sd in selected_dates):
+                selected_rows.append(row)
+                selected_dates.append(dt)
+                if len(selected_rows) >= nn:
+                    break
+        return pl.DataFrame(selected_rows, schema=candidates.schema) if selected_rows else candidates.head(0)
 
     def _chart(pairs: pl.DataFrame, label: str) -> mo.Html:
         return _fan_chart(
@@ -716,14 +736,14 @@ def _model_fan_section(model_name: str):
         mo.md(f"## {model_name}"),
         mo.hstack([
             _labeled_chart("mean_rwis", "Best 2 by rel_WIS (beat null the most)"),
+            _labeled_chart("max_abs_revision", "Most revised: largest absolute change between as_of and final value", descending=True),
+        ]),
+        mo.hstack([
+            _labeled_chart("mean_wis",  "Best 2 by WIS (lowest absolute error)"),
             _labeled_chart("mean_ae",   "Best 2 by AE (lowest median absolute error)"),
         ]),
         mo.hstack([
             _labeled_chart("mean_rwis", "Worst 2 by rel_WIS (underperformed null the most)", descending=True),
-        ]),
-        mo.hstack([
-            _labeled_chart("mean_wis",  "Best 2 by WIS (lowest absolute error)"),
-            _labeled_chart("max_abs_revision", "Most revised: largest absolute change between at-origin and final value", descending=True),
         ]),
     ])
 

@@ -43,6 +43,18 @@ def _annotate_artifact_ids(hook, configs: list[dict], base_params: dict) -> list
     return [{**config, "artifact_id": _resolve_artifact_id(hook, config, base_params)} for config in configs]
 
 
+def _expand_configs(configs: list[dict]) -> list[dict]:
+    """Expand configs with list signals into one config per signal."""
+    expanded = []
+    for cfg in configs:
+        if isinstance(cfg["signal"], list):
+            for sig in cfg["signal"]:
+                expanded.append({**cfg, "signal": sig})
+        else:
+            expanded.append(cfg)
+    return expanded
+
+
 def make_nowcast_evaluation_dag(
     pipeline_id: str,
     eval_configs: list[dict],
@@ -75,6 +87,7 @@ def make_nowcast_evaluation_dag(
     Assign the return value to a module-level variable so Airflow's file
     scanner can discover it.
     """
+    eval_configs = _expand_configs(eval_configs)
     _geo_types = geo_types if geo_types is not None else ["state"]
     tags = [GLOBAL_CONST.TAG_BACKFILL, pipeline_id] + (extra_tags or [])
     nowcasts_schema = f"{pipeline_id}_nowcasts"
@@ -353,6 +366,7 @@ def make_nowcast_evaluation_dag(
                 "rel_log_wis": pl.Float64,
             }
             versioning_schema = {
+                "signal": pl.String,
                 "geo_type": pl.String,
                 "geo_value": pl.String,
                 "reference_date": pl.Date,
@@ -395,6 +409,8 @@ def make_nowcast_evaluation_dag(
                 if frames
                 else pl.DataFrame(schema={**score_schema, "nowcaster": pl.String, "artifact_id": pl.String})
             )
+            _active_ids = set(scores["artifact_id"].unique().to_list())
+            annotated_configs = [cfg for cfg in annotated_configs if cfg.get("artifact_id") in _active_ids]
 
             null_schema = {
                 "target": pl.String,
@@ -946,87 +962,94 @@ def make_nowcast_evaluation_dag(
             with tempfile.TemporaryDirectory() as tmp_dir:
                 from datetime import timezone
 
-                scores_path = Path(tmp_dir) / "scores.parquet"
-                scores.write_parquet(scores_path)
-                versioning_path = Path(tmp_dir) / "versioning.parquet"
-                versioning.write_parquet(versioning_path)
-                predictions_path = Path(tmp_dir) / "predictions.parquet"
-                predictions.write_parquet(predictions_path)
-                context_path = Path(tmp_dir) / "context.parquet"
-                context_data.write_parquet(context_path)
-                coverage_path = Path(tmp_dir) / "coverage.parquet"
-                coverage_df.write_parquet(coverage_path)
-
-                _signal_prefix = "_".join(sorted(eval_signals))
                 _generated_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-                _base_env = {
-                    **os.environ,
-                    "NOWCAST_SCORES_PARQUET": str(scores_path),
-                    "NOWCAST_VERSIONING_PARQUET": str(versioning_path),
-                    "NOWCAST_PREDICTIONS_PARQUET": str(predictions_path),
-                    "NOWCAST_CONTEXT_PARQUET": str(context_path),
-                    "NOWCAST_COVERAGE_PARQUET": str(coverage_path),
-                    "NOWCAST_PIPELINE_ID": pipeline_id,
-                    "NOWCAST_EVAL_CONFIGS": json.dumps(annotated_configs),
-                    "NOWCAST_GENERATED_AT": _generated_at,
-                    **({"NOWCAST_VERSIONING_NOTES": versioning_notes} if versioning_notes else {}),
-                    **({"NOWCAST_CROSS_MODEL_NOTES": cross_model_notes} if cross_model_notes else {}),
-                    **({"NOWCAST_PER_MODEL_NOTES": per_model_notes} if per_model_notes else {}),
-                }
                 s3_hook = S3Hook(aws_conn_id=GLOBAL_CONST.AWS_CONN_ID)
 
-                for geo_type in _geo_types:
-                    html_path = Path(tmp_dir) / f"nowcast_evaluation_{geo_type}.html"
-                    notebook_env = {**_base_env, "NOWCAST_GEO_TYPE": geo_type}
-                    result = subprocess.run(
-                        [
-                            "python",
-                            "-m",
-                            "marimo",
-                            "export",
-                            "html",
-                            "--no-sandbox",
-                            notebook_path,
-                            "-o",
+                for signal in sorted(eval_signals):
+                    sig_scores = scores.filter(pl.col("target") == signal)
+                    sig_predictions = predictions.filter(pl.col("target") == signal)
+                    sig_context = context_data.filter(pl.col("target") == signal)
+                    sig_coverage = coverage_df.filter(pl.col("target") == signal)
+                    sig_versioning = versioning.filter(pl.col("signal") == signal).drop("signal")
+
+                    scores_path = Path(tmp_dir) / f"scores_{signal}.parquet"
+                    predictions_path = Path(tmp_dir) / f"predictions_{signal}.parquet"
+                    context_path = Path(tmp_dir) / f"context_{signal}.parquet"
+                    coverage_path = Path(tmp_dir) / f"coverage_{signal}.parquet"
+                    versioning_path = Path(tmp_dir) / f"versioning_{signal}.parquet"
+                    sig_scores.write_parquet(scores_path)
+                    sig_predictions.write_parquet(predictions_path)
+                    sig_context.write_parquet(context_path)
+                    sig_coverage.write_parquet(coverage_path)
+                    sig_versioning.write_parquet(versioning_path)
+
+                    _base_env = {
+                        **os.environ,
+                        "NOWCAST_SCORES_PARQUET": str(scores_path),
+                        "NOWCAST_VERSIONING_PARQUET": str(versioning_path),
+                        "NOWCAST_PREDICTIONS_PARQUET": str(predictions_path),
+                        "NOWCAST_CONTEXT_PARQUET": str(context_path),
+                        "NOWCAST_COVERAGE_PARQUET": str(coverage_path),
+                        "NOWCAST_PIPELINE_ID": pipeline_id,
+                        "NOWCAST_EVAL_CONFIGS": json.dumps(annotated_configs),
+                        "NOWCAST_GENERATED_AT": _generated_at,
+                        **({"NOWCAST_VERSIONING_NOTES": versioning_notes} if versioning_notes else {}),
+                        **({"NOWCAST_CROSS_MODEL_NOTES": cross_model_notes} if cross_model_notes else {}),
+                        **({"NOWCAST_PER_MODEL_NOTES": per_model_notes} if per_model_notes else {}),
+                    }
+
+                    for geo_type in _geo_types:
+                        html_path = Path(tmp_dir) / f"nowcast_evaluation_{signal}_{geo_type}.html"
+                        notebook_env = {**_base_env, "NOWCAST_GEO_TYPE": geo_type}
+                        result = subprocess.run(
+                            [
+                                "python",
+                                "-m",
+                                "marimo",
+                                "export",
+                                "html",
+                                "--no-sandbox",
+                                notebook_path,
+                                "-o",
+                                str(html_path),
+                            ],
+                            capture_output=True,
+                            text=True,
+                            env=notebook_env,
+                        )
+                        if result.returncode != 0:
+                            print(result.stdout)
+                            print(result.stderr)
+                            script_path = Path(tmp_dir) / "notebook_debug.py"
+                            subprocess.run(
+                                ["python", "-m", "marimo", "export", "script", notebook_path, "-o", str(script_path)],
+                                env=os.environ,
+                                check=False,
+                            )
+                            if script_path.exists():
+                                subprocess.run(["python", str(script_path)], env=notebook_env, check=False)
+                            raise RuntimeError(
+                                f"marimo export failed for signal={signal} geo_type={geo_type} (exit {result.returncode})"
+                            )
+
+                        s3_key = f"nowcast_evaluation/{pipeline_id}/{signal}_{start_date}_{end_date}_{preferred_dow}_{geo_type}.html"
+                        s3_hook.load_file(
                             str(html_path),
-                        ],
-                        capture_output=True,
-                        text=True,
-                        env=notebook_env,
-                    )
-                    if result.returncode != 0:
-                        print(result.stdout)
-                        print(result.stderr)
-                        script_path = Path(tmp_dir) / "notebook_debug.py"
-                        subprocess.run(
-                            ["python", "-m", "marimo", "export", "script", notebook_path, "-o", str(script_path)],
-                            env=os.environ,
-                            check=False,
+                            key=s3_key,
+                            bucket_name=GLOBAL_CONST.AWS_S3_BUCKET,
+                            replace=True,
                         )
-                        if script_path.exists():
-                            subprocess.run(["python", str(script_path)], env=notebook_env, check=False)
-                        raise RuntimeError(f"marimo export failed for geo_type={geo_type} (exit {result.returncode})")
+                        print(f"Uploaded evaluation notebook to s3://{GLOBAL_CONST.AWS_S3_BUCKET}/{s3_key}")
 
-                    s3_key = f"nowcast_evaluation/{pipeline_id}/{_signal_prefix}_{start_date}_{end_date}_{preferred_dow}_{geo_type}.html"
-                    s3_hook.load_file(
-                        str(html_path),
-                        key=s3_key,
-                        bucket_name=GLOBAL_CONST.AWS_S3_BUCKET,
-                        replace=True,
-                    )
-                    print(f"Uploaded evaluation notebook to s3://{GLOBAL_CONST.AWS_S3_BUCKET}/{s3_key}")
+                        if os.getenv("RUNTIME_ENVIRONMENT") == "local":
+                            import shutil
 
-                    if os.getenv("RUNTIME_ENVIRONMENT") == "local":
-                        import shutil
-
-                        airflow_home = Path(os.environ.get("AIRFLOW_HOME", "/usr/local/airflow"))
-                        local_out = airflow_home / "notebooks" / pipeline_id
-                        local_out.mkdir(parents=True, exist_ok=True)
-                        local_file = (
-                            local_out / f"{_signal_prefix}_{start_date}_{end_date}_{preferred_dow}_{geo_type}.html"
-                        )
-                        shutil.copy(html_path, local_file)
-                        print(f"Saved local copy to {local_file}")
+                            airflow_home = Path(os.environ.get("AIRFLOW_HOME", "/usr/local/airflow"))
+                            local_out = airflow_home / "notebooks" / pipeline_id
+                            local_out.mkdir(parents=True, exist_ok=True)
+                            local_file = local_out / f"{signal}_{start_date}_{end_date}_{preferred_dow}_{geo_type}.html"
+                            shutil.copy(html_path, local_file)
+                            print(f"Saved local copy to {local_file}")
 
         @task
         def score_gate(grid: list[dict], **context) -> None:

@@ -16,10 +16,20 @@ _BASE = {
     "geo_type": ["census_division", "census_region", "hhs", "nation", "state"],
 }
 
+_UNIVERSAL = {
+    "model": "delphirf",
+    "signal": [
+        "confirmed_admissions_covid_ew",
+        "confirmed_admissions_flu_ew",
+        "confirmed_admissions_rsv_ew",
+    ],
+    "geo_type": ["census_division", "census_region", "hhs", "nation", "state"],
+}
+
 EVAL_CONFIGS = [
     # --- Weekly candidates ---------------------------------------------------
     {
-        **_BASE,
+        **_UNIVERSAL,
         "params": {
             "temporal_resol": "weekly",
             "ref_lag": 182,
@@ -62,7 +72,7 @@ EVAL_CONFIGS = [
     },
     # daily, super short ref_lag
     {
-        **_BASE,
+        **_UNIVERSAL,
         "params": {
             "temporal_resol": "daily",
             "ref_lag": 28,
@@ -77,7 +87,7 @@ EVAL_CONFIGS = [
     },
     # daily, super short ref_lag, exogenous variables
     {
-        **_BASE,
+        **_UNIVERSAL,
         "params": {
             "exogenous_signals": ["inpatient_beds_ew", "inpatient_beds_occupied_pct_ew"],
             "temporal_resol": "daily",

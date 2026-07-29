@@ -72,7 +72,7 @@ nssp_raw_data/
 nhsn_raw_data/
 
 # David's files
-*renv*
+*renv/
 *tmp*
 scripts*
 signal_analysis/*
