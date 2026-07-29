@@ -315,7 +315,7 @@ dx_exploded AS (
 -- each lookup list's codes/prefixes are mutually exclusive as prefixes of
 -- a given code, so every join below matches at most one row, and this
 -- can't fan out multiple rows per dxcode.
-dx_classified AS (
+dx_window AS (
     SELECT
         e.nickel_patient_id,
         e.encounterid,
@@ -326,8 +326,7 @@ dx_classified AS (
         case when feverc.dxcode is not null then 1 else 0 end as is_fever,
         case when coughc.dxcode is not null then 1 else 0 end as is_cough,
         case when rsvc.dxcode is not null then 1 else 0 end as is_rsv,
-        case when covidc.dxcode is not null then 1 else 0 end as is_covid,
-        case when diap.dxcode_prefix is not null or diac.dxcode is not null then 1 else 0 end as is_diarrhea
+        case when covidc.dxcode is not null then 1 else 0 end as is_covid
     FROM dx_exploded e
     LEFT JOIN flu1_dxcode_prefixes flu1p ON e.dxcode LIKE flu1p.dxcode_prefix || '%'
     LEFT JOIN uri_dxcodes uric ON e.dxcode = uric.dxcode
@@ -335,6 +334,15 @@ dx_classified AS (
     LEFT JOIN cough_dxcodes coughc ON e.dxcode = coughc.dxcode
     LEFT JOIN rsv_dxcodes rsvc ON e.dxcode = rsvc.dxcode
     LEFT JOIN covid_dxcodes covidc ON e.dxcode = covidc.dxcode
+),
+dx_distinct AS (
+    SELECT
+        e.nickel_patient_id,
+        e.encounterid,
+        e.dxdate,
+        e.dxcode,
+        case when diap.dxcode_prefix is not null or diac.dxcode is not null then 1 else 0 end as is_diarrhea
+    FROM dx_exploded e
     LEFT JOIN diarrhea_dxcode_prefixes diap ON e.dxcode LIKE diap.dxcode_prefix || '%'
     LEFT JOIN diarrhea_dxcodes diac ON e.dxcode = diac.dxcode
 ),
@@ -404,7 +412,7 @@ patient_dx as (
         dx.is_cough as cough,
         dx.is_rsv as rsv,
         dx.is_covid as covid,
-        dx.is_diarrhea as diarrhea,
+        dxd.is_diarrhea as diarrhea,
         -- <0, 0-4, 5-17, 18-49, 50-64, 65+
         case    
 	        when FLOOR(DATEDIFF(days, birthdate, reference_date) / 365.25) < 1 then '<1'
@@ -432,19 +440,14 @@ patient_dx as (
     -- correlated subqueries -- see the note on dx_classified for why that
     -- matters on Redshift.
     left join
-        dx_classified as dx
+        dx_window as dx
         on filtered_enc.nickel_patient_id = dx.nickel_patient_id
-            and (
-                (
-                    dx.is_diarrhea = 0
-                    and dx.dxdate between DATEADD(day, -14, filtered_enc.reference_date) and DATEADD(day, 14, filtered_enc.reference_date)
-                )
-                or
-                (
-                    dx.is_diarrhea = 1
-                    and dx.encounterid = filtered_enc.encounterid
-                )
-            )
+            and dx.dxdate between DATEADD(day, -14, filtered_enc.reference_date) and DATEADD(day, 14, filtered_enc.reference_date)
+    left join
+        dx_distinct as dxd
+        on filtered_enc.nickel_patient_id = dxd.nickel_patient_id
+            and dxd.encounterid = filtered_enc.encounterid
+            and dxd.dxcode = dx.dxcode
     left join
         labresults_by_patient as labs
         on filtered_enc.nickel_patient_id = labs.nickel_patient_id
