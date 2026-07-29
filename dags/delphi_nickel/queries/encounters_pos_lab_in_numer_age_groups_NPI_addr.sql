@@ -310,15 +310,26 @@ dx_exploded AS (
 ),
 -- Redshift rejects EXISTS-style correlated subqueries in a SELECT-list CASE
 -- or nested inside a JOIN's ON clause ("This type of correlated subquery
--- pattern is not supported yet"). So classify each exploded code into its
--- symptom categories here, once, via plain (non-correlated) LEFT JOINs --
--- each lookup list's codes/prefixes are mutually exclusive as prefixes of
--- a given code, so every join below matches at most one row, and this
--- can't fan out multiple rows per dxcode.
-dx_classified AS (
+-- pattern is not supported yet"). So classify each exploded code via plain
+-- (non-correlated) LEFT JOINs -- each lookup list's codes/prefixes are
+-- mutually exclusive as prefixes of a given code, so every join below
+-- matches at most one row, and this can't fan out multiple rows per dxcode.
+--
+-- Diarrhea diagnoses are matched back to encounters by exact encounterid
+-- (a diarrhea diagnosis only counts toward the specific encounter it was
+-- recorded against, see patient_dx below); every other symptom category is
+-- matched back by a +/-14 day window around the encounter's reference_date,
+-- regardless of which encounter the diagnosis itself was recorded against.
+-- Those are two different join conditions, so we split classification into
+-- dx_window (everything but diarrhea) and dx_exact (diarrhea only) up
+-- front, instead of computing every category's flag on one shared row and
+-- deciding the join condition per-row from a single is_diarrhea flag --
+-- that would silently apply the wrong match rule to a whole row (including
+-- its non-diarrhea flags) if a future dxcode ever landed in both a
+-- diarrhea and a respiratory list.
+dx_window AS (
     SELECT
         e.nickel_patient_id,
-        e.encounterid,
         e.dxdate,
         e.dxcode,
         case when flu1p.dxcode_prefix is not null then 1 else 0 end as is_flu1,
@@ -326,8 +337,7 @@ dx_classified AS (
         case when feverc.dxcode is not null then 1 else 0 end as is_fever,
         case when coughc.dxcode is not null then 1 else 0 end as is_cough,
         case when rsvc.dxcode is not null then 1 else 0 end as is_rsv,
-        case when covidc.dxcode is not null then 1 else 0 end as is_covid,
-        case when diap.dxcode_prefix is not null or diac.dxcode is not null then 1 else 0 end as is_diarrhea
+        case when covidc.dxcode is not null then 1 else 0 end as is_covid
     FROM dx_exploded e
     LEFT JOIN flu1_dxcode_prefixes flu1p ON e.dxcode LIKE flu1p.dxcode_prefix || '%'
     LEFT JOIN uri_dxcodes uric ON e.dxcode = uric.dxcode
@@ -337,6 +347,17 @@ dx_classified AS (
     LEFT JOIN covid_dxcodes covidc ON e.dxcode = covidc.dxcode
     LEFT JOIN diarrhea_dxcode_prefixes diap ON e.dxcode LIKE diap.dxcode_prefix || '%'
     LEFT JOIN diarrhea_dxcodes diac ON e.dxcode = diac.dxcode
+    WHERE diap.dxcode_prefix IS NULL AND diac.dxcode IS NULL
+),
+dx_exact AS (
+    SELECT
+        e.nickel_patient_id,
+        e.encounterid,
+        e.dxcode
+    FROM dx_exploded e
+    LEFT JOIN diarrhea_dxcode_prefixes diap ON e.dxcode LIKE diap.dxcode_prefix || '%'
+    LEFT JOIN diarrhea_dxcodes diac ON e.dxcode = diac.dxcode
+    WHERE diap.dxcode_prefix IS NOT NULL OR diac.dxcode IS NOT NULL
 ),
 filtered_enc as (
     (select
@@ -395,18 +416,28 @@ filtered_enc as (
     	enc.encountertype in ('IP', 'TH', 'AV', 'OA', 'ED', 'OS')
     )
 ),
+-- Split into two independently-joined branches, unioned together, rather
+-- than one join with an is_diarrhea-dependent OR condition (see the note on
+-- dx_window/dx_exact above for why). Each branch only ever contributes the
+-- flags its own join is capable of finding (the other branch's categories
+-- are filled with a literal 0), and patient_symptoms_by_day's
+-- `sum(...) > 0` aggregation below correctly ORs the two branches back
+-- together per patient/day/encountertype, so this split changes nothing
+-- about the final output -- it just makes each category's match rule
+-- syntactically impossible to mix up with the other's.
 patient_dx as (
+    (
     select
         filtered_enc.*,
-        dx.is_flu1 as flu1,
-        dx.is_uri as uri,
-        dx.is_fever as fever,
-        dx.is_cough as cough,
-        dx.is_rsv as rsv,
-        dx.is_covid as covid,
-        dx.is_diarrhea as diarrhea,
+        case when dxw.is_flu1 = 1 then 1 else 0 end as flu1,
+        case when dxw.is_uri = 1 then 1 else 0 end as uri,
+        case when dxw.is_fever = 1 then 1 else 0 end as fever,
+        case when dxw.is_cough = 1 then 1 else 0 end as cough,
+        case when dxw.is_rsv = 1 then 1 else 0 end as rsv,
+        case when dxw.is_covid = 1 then 1 else 0 end as covid,
+        0 as diarrhea,
         -- <0, 0-4, 5-17, 18-49, 50-64, 65+
-        case    
+        case
 	        when FLOOR(DATEDIFF(days, birthdate, reference_date) / 365.25) < 1 then '<1'
         	when FLOOR(DATEDIFF(days, birthdate, reference_date) / 365.25) < 5 then '1-4'
         	when FLOOR(DATEDIFF(days, birthdate, reference_date) / 365.25) < 18 then '5-17'
@@ -419,32 +450,15 @@ patient_dx as (
         case when sum(flu_pos) > 0 then 1 else 0 end as flu_lab_pos,
         case when sum(rsv_pos) > 0 then 1 else 0 end as rsv_lab_pos
     from filtered_enc
-    -- Duplicates each encounter obs for every diagnosis for that patient
-    -- within a 28 day window (14 days on either side), _even if the diagnosis
-    -- was in a different setting (inpatient, ambulatory, etc) or associated
-    -- with a different encounter for that patient_. We use 14 days because
-    -- respiratory infections last about that long.
-    -- Diarrhea dxcodes are the exception: they're only matched to the same
-    -- encounter (via encounterid), not via the 28 day window, since we want
-    -- diarrhea diagnoses tied specifically to the encounter they occurred in.
-    -- dx_classified already drops NULL dxcode rows (see dx_exploded's WHERE
-    -- clause above) and precomputes is_diarrhea, so this join has no
-    -- correlated subqueries -- see the note on dx_classified for why that
-    -- matters on Redshift.
+    -- Duplicates each encounter obs for every non-diarrhea diagnosis for
+    -- that patient within a 28 day window (14 days on either side), _even
+    -- if the diagnosis was in a different setting (inpatient, ambulatory,
+    -- etc) or associated with a different encounter for that patient_. We
+    -- use 14 days because respiratory infections last about that long.
     left join
-        dx_classified as dx
-        on filtered_enc.nickel_patient_id = dx.nickel_patient_id
-            and (
-                (
-                    dx.is_diarrhea = 0
-                    and dx.dxdate between DATEADD(day, -14, filtered_enc.reference_date) and DATEADD(day, 14, filtered_enc.reference_date)
-                )
-                or
-                (
-                    dx.is_diarrhea = 1
-                    and dx.encounterid = filtered_enc.encounterid
-                )
-            )
+        dx_window as dxw
+        on filtered_enc.nickel_patient_id = dxw.nickel_patient_id
+            and dxw.dxdate between DATEADD(day, -14, filtered_enc.reference_date) and DATEADD(day, 14, filtered_enc.reference_date)
     left join
         labresults_by_patient as labs
         on filtered_enc.nickel_patient_id = labs.nickel_patient_id
@@ -462,14 +476,65 @@ patient_dx as (
         filtered_enc.state,
         filtered_enc.zip,
         pnt.birthdate,
-        dx.dxcode,
-        dx.is_flu1,
-        dx.is_uri,
-        dx.is_fever,
-        dx.is_cough,
-        dx.is_rsv,
-        dx.is_covid,
-        dx.is_diarrhea
+        dxw.dxcode,
+        dxw.is_flu1,
+        dxw.is_uri,
+        dxw.is_fever,
+        dxw.is_cough,
+        dxw.is_rsv,
+        dxw.is_covid
+    )
+    union all
+    (
+    select
+        filtered_enc.*,
+        0 as flu1,
+        0 as uri,
+        0 as fever,
+        0 as cough,
+        0 as rsv,
+        0 as covid,
+        case when dxe.dxcode is not null then 1 else 0 end as diarrhea,
+        -- <0, 0-4, 5-17, 18-49, 50-64, 65+
+        case
+	        when FLOOR(DATEDIFF(days, birthdate, reference_date) / 365.25) < 1 then '<1'
+        	when FLOOR(DATEDIFF(days, birthdate, reference_date) / 365.25) < 5 then '1-4'
+        	when FLOOR(DATEDIFF(days, birthdate, reference_date) / 365.25) < 18 then '5-17'
+        	when FLOOR(DATEDIFF(days, birthdate, reference_date) / 365.25) < 50 then '18-49'
+        	when FLOOR(DATEDIFF(days, birthdate, reference_date) / 365.25) < 65 then '50-64'
+        	when FLOOR(DATEDIFF(days, birthdate, reference_date) / 365.25) >= 65 then '65+'
+        	else NULL
+        end as age_group,
+        case when sum(covid_pos) > 0 then 1 else 0 end as covid_lab_pos,
+        case when sum(flu_pos) > 0 then 1 else 0 end as flu_lab_pos,
+        case when sum(rsv_pos) > 0 then 1 else 0 end as rsv_lab_pos
+    from filtered_enc
+    -- Diarrhea diagnoses are matched only to the same encounter (via
+    -- encounterid), not via the 28 day window, since we want diarrhea
+    -- diagnoses tied specifically to the encounter they occurred in.
+    left join
+        dx_exact as dxe
+        on filtered_enc.nickel_patient_id = dxe.nickel_patient_id
+            and dxe.encounterid = filtered_enc.encounterid
+    left join
+        labresults_by_patient as labs
+        on filtered_enc.nickel_patient_id = labs.nickel_patient_id
+            and labs.specimendate between DATEADD(day, -14, filtered_enc.reference_date) and DATEADD(day, 14, filtered_enc.reference_date)
+    left join
+    	rwd_production.emr_lion.patient as pnt
+    	on filtered_enc.nickel_patient_id = pnt.nickel_patient_id
+    where
+        filtered_enc.reference_date is not null
+    group by
+    	filtered_enc.reference_date,
+    	filtered_enc.encountertype,
+        filtered_enc.nickel_patient_id,
+        filtered_enc.encounterid,
+        filtered_enc.state,
+        filtered_enc.zip,
+        pnt.birthdate,
+        dxe.dxcode
+    )
 ),
 patient_symptoms_by_day as (
     select
