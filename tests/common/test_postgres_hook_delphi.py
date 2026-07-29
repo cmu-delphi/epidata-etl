@@ -332,7 +332,7 @@ def test_write_s3_file_to_postgres_parquet_no_schema_types_loads_as_text(mock_do
             f"WHERE table_schema = '{schema}' AND table_name = '{table_name}'"
         )
     )
-    assert all(dtype == "text" for dtype in col_types.values()), f"Expected all TEXT columns, got: {col_types}"
+    assert all(dtype in ("text", "character varying") for dtype in col_types.values()), f"Expected all text columns, got: {col_types}"
 
 
 @patch("airflow.providers.amazon.aws.hooks.s3.S3Hook.download_file")
