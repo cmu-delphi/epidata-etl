@@ -19,10 +19,12 @@ GEO_TYPE = os.getenv("NOWCAST_GEO_TYPE", "state")
 VERSIONING_PATH = os.getenv("NOWCAST_VERSIONING_PARQUET")
 EVAL_CONFIGS = json.loads(os.getenv("NOWCAST_EVAL_CONFIGS", "[]"))
 GENERATED_AT = os.getenv("NOWCAST_GENERATED_AT", "")
+_EXCLUDE_GEOS = [tuple(pair) for pair in json.loads(os.getenv("NOWCAST_EXCLUDE_GEOS", "[]"))]
 
 _raw_scores = pl.read_parquet(os.getenv("NOWCAST_SCORES_PARQUET", "_local/nhsn_nowcast_scores.parquet"))
 _backfill = {c: pl.lit(None, dtype=pl.Float64) for c in ("log_wis", "rel_log_wis") if c not in _raw_scores.columns}
 NULL_NOWCASTERS = {"null", "null_fill_forward"}
+_excl_structs = [{"geo_type": gt, "geo_value": gv} for gt, gv in _EXCLUDE_GEOS]
 scores = (
     _raw_scores
     .with_columns(
@@ -31,6 +33,7 @@ scores = (
         .otherwise(pl.col("nowcaster") + "/" + pl.col("artifact_id").str.slice(0, 8)),
         **_backfill,
     )
+    .pipe(lambda df: df.filter(~pl.struct("geo_type", "geo_value").is_in(_excl_structs)) if _excl_structs else df)
 )
 targets = scores["target"].unique().sort().to_list()
 models = scores.filter(~pl.col("nowcaster").is_in(list(NULL_NOWCASTERS)))["model"].unique().sort().to_list()
@@ -226,32 +229,66 @@ _CROSS_METRICS = [
 
 _REL_METRICS = {"rel_wis": ("wis", "rel_wis"), "rel_log_wis": ("log_wis", "rel_log_wis")}
 
+if "null_data_available" in scores.columns:
+    _bad_nda = (
+        scores
+        .filter(
+            pl.col("nowcaster") == "null",
+            pl.col("null_data_available") == False,
+            pl.col("horizon") != 0,
+            pl.col("wis").is_not_null(),
+        )
+    )
+    assert _bad_nda.is_empty(), (
+        f"null_data_available=False at non-zero horizon — scoring SQL bug? "
+        f"({len(_bad_nda)} rows, horizons: {sorted(_bad_nda['horizon'].unique().to_list())})"
+    )
+
+_JOIN_COLS = ["target", "origin_date", "target_end_date", "geo_type", "geo_value"]
+_null_base = scores.filter(pl.col("nowcaster") == "null", pl.col("geo_type") == GEO_TYPE)
+_null_lookup = {
+    base_col: (
+        _null_base
+        .select([*_JOIN_COLS, pl.col(base_col).alias("_null_wis")])
+        .drop_nulls("_null_wis")
+    )
+    for base_col in {base for base, _ in _REL_METRICS.values()}
+}
+
 
 def _cross_lag_chart(metric, ylabel, log_scale, baseline_y, stat="mean"):
     pre_filter = [pl.col("horizon").is_not_null(), pl.col("geo_type") == GEO_TYPE]
     if metric in _REL_METRICS:
         base_col, rel_col = _REL_METRICS[metric]
-        pre_filter += [pl.col(rel_col).is_not_null(), pl.col(rel_col) > 0, pl.col(base_col) > 0]
+        model_scores = (
+            scores
+            .filter(
+                *pre_filter,
+                ~pl.col("nowcaster").is_in(list(NULL_NOWCASTERS)),
+                pl.col(base_col).is_not_null(),
+            )
+            .join(_null_lookup[base_col], on=_JOIN_COLS, how="inner")
+        )
         if stat == "median":
             data = (
-                scores
-                .filter(*pre_filter)
+                model_scores
+                .filter(pl.col("_null_wis") > 0)
+                .with_columns((pl.col(base_col) / pl.col("_null_wis")).alias("_ratio"))
                 .group_by("model", "target", "horizon")
-                .agg(pl.col(rel_col).median().alias("val"))
+                .agg(pl.col("_ratio").median().alias("val"))
                 .with_columns(lag=-pl.col("horizon"))
                 .sort("lag")
                 .join(_model_config_lookup, on="model", how="left")
             )
         else:
             data = (
-                scores
-                .filter(*pre_filter)
+                model_scores
                 .group_by("model", "target", "horizon")
                 .agg(
                     pl.col(base_col).sum().alias("_sum_model"),
-                    (pl.col(base_col) / pl.col(rel_col)).sum().alias("_sum_null"),
+                    pl.col("_null_wis").sum().alias("_sum_null"),
                 )
-                .with_columns(val=(pl.col("_sum_model") / pl.col("_sum_null")))
+                .with_columns(val=pl.col("_sum_model") / pl.col("_sum_null"))
                 .drop("_sum_model", "_sum_null")
                 .with_columns(lag=-pl.col("horizon"))
                 .sort("lag")
@@ -260,8 +297,6 @@ def _cross_lag_chart(metric, ylabel, log_scale, baseline_y, stat="mean"):
     else:
         agg_fn = pl.col(metric).mean() if stat == "mean" else pl.col(metric).median()
         pre_filter += [pl.col(metric).is_not_null()]
-        if log_scale:
-            pre_filter.append(pl.col(metric) > 0)
         data = (
             scores
             .filter(*pre_filter)

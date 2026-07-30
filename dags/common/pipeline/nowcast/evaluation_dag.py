@@ -64,6 +64,7 @@ def make_nowcast_evaluation_dag(
     preferred_dow: str,
     lookback_days: int,
     geo_types: list[str] | None = None,
+    exclude_geos: list[tuple[str, str]] | None = None,
     extra_tags: list[str] | None = None,
     versioning_notes: str | None = None,
     cross_model_notes: str | None = None,
@@ -526,6 +527,9 @@ def make_nowcast_evaluation_dag(
             hook.logger.info("Rendered SQL", sql=versioning_sql)
             versioning_rows = hook.get_records(versioning_sql)
             versioning = pl.DataFrame(versioning_rows, schema=versioning_schema, orient="row")
+            if exclude_geos:
+                _excl = [{"geo_type": gt, "geo_value": gv} for gt, gv in exclude_geos]
+                versioning = versioning.filter(~pl.struct("geo_type", "geo_value").is_in(_excl))
 
             truth_fc = f"{nowcasts_schema}.truth_fc"
             hook.run(
@@ -579,6 +583,11 @@ def make_nowcast_evaluation_dag(
                     schema={**raw_pred_schema, "nowcaster": pl.String, "artifact_id": pl.String, "model": pl.String}
                 )
             )
+
+            if exclude_geos:
+                _excl = [{"geo_type": gt, "geo_value": gv} for gt, gv in exclude_geos]
+                scores = scores.filter(~pl.struct("geo_type", "geo_value").is_in(_excl))
+                all_preds = all_preds.filter(~pl.struct("geo_type", "geo_value").is_in(_excl))
 
             # Select best/worst 6 (origin_date, geo_value) pairs per model in Python.
             # Only pairs where q50 > 1 and at least 2 distinct horizons were scored qualify.
@@ -993,6 +1002,7 @@ def make_nowcast_evaluation_dag(
                         "NOWCAST_PIPELINE_ID": pipeline_id,
                         "NOWCAST_EVAL_CONFIGS": json.dumps(annotated_configs),
                         "NOWCAST_GENERATED_AT": _generated_at,
+                        "NOWCAST_EXCLUDE_GEOS": json.dumps(list(exclude_geos or [])),
                         **({"NOWCAST_VERSIONING_NOTES": versioning_notes} if versioning_notes else {}),
                         **({"NOWCAST_CROSS_MODEL_NOTES": cross_model_notes} if cross_model_notes else {}),
                         **({"NOWCAST_PER_MODEL_NOTES": per_model_notes} if per_model_notes else {}),

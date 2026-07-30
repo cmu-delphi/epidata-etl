@@ -37,6 +37,15 @@ nhsn_nowcast_backfill = make_versioned_asset_backfill_dag(
 
 _NHSN_GEO_TYPES = ["census_division", "census_region", "hhs", "nation", "state"]
 
+# US territories with intermittent NHSN reporting; excluded from evaluation to
+# avoid spurious null-model scores from fill-value fallback.
+_NHSN_EXCLUDE_GEOS = [
+    ("state", "as"),  # American Samoa
+    ("state", "gu"),  # Guam
+    ("state", "mp"),  # Northern Mariana Islands
+    ("state", "vi"),  # Virgin Islands
+]
+
 nhsn_nowcast_evaluation = make_nowcast_evaluation_dag(
     CONST.PIPELINE_ID,
     EVAL_CONFIGS,
@@ -46,6 +55,7 @@ nhsn_nowcast_evaluation = make_nowcast_evaluation_dag(
     preferred_dow="Wed",
     lookback_days=_NHSN_LOOKBACK_DAYS,
     geo_types=_NHSN_GEO_TYPES,
+    exclude_geos=_NHSN_EXCLUDE_GEOS,
     extra_tags=[GLOBAL_CONST.TAG_NOWCAST],
 )
 
@@ -58,6 +68,7 @@ nhsn_nowcast_evaluation = make_nowcast_evaluation_dag(
     preferred_dow="Sat",
     lookback_days=_NHSN_LOOKBACK_DAYS,
     geo_types=_NHSN_GEO_TYPES,
+    exclude_geos=_NHSN_EXCLUDE_GEOS,
     extra_tags=[GLOBAL_CONST.TAG_NOWCAST],
     eval_dag_name="nhsn_nowcast_evaluation_sat",
 )
