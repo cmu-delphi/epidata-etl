@@ -438,12 +438,12 @@ patient_dx as (
         0 as diarrhea,
         -- <1, 0-4, 5-17, 18-49, 50-64, 65+
         case
-	        when FLOOR(DATEDIFF(days, birthdate, reference_date) / 365.25) < 1 then '<1'
-        	when FLOOR(DATEDIFF(days, birthdate, reference_date) / 365.25) < 5 then '1-4'
-        	when FLOOR(DATEDIFF(days, birthdate, reference_date) / 365.25) < 18 then '5-17'
-        	when FLOOR(DATEDIFF(days, birthdate, reference_date) / 365.25) < 50 then '18-49'
-        	when FLOOR(DATEDIFF(days, birthdate, reference_date) / 365.25) < 65 then '50-64'
-        	when FLOOR(DATEDIFF(days, birthdate, reference_date) / 365.25) >= 65 then '65+'
+	        when FLOOR(DATEDIFF(day, birthdate, reference_date) / 365.25) < 1 then '<1'
+        	when FLOOR(DATEDIFF(day, birthdate, reference_date) / 365.25) < 5 then '1-4'
+        	when FLOOR(DATEDIFF(day, birthdate, reference_date) / 365.25) < 18 then '5-17'
+        	when FLOOR(DATEDIFF(day, birthdate, reference_date) / 365.25) < 50 then '18-49'
+        	when FLOOR(DATEDIFF(day, birthdate, reference_date) / 365.25) < 65 then '50-64'
+        	when FLOOR(DATEDIFF(day, birthdate, reference_date) / 365.25) >= 65 then '65+'
         	else NULL
         end as age_group,
         case when sum(covid_pos) > 0 then 1 else 0 end as covid_lab_pos,
@@ -495,14 +495,14 @@ patient_dx as (
         0 as rsv,
         0 as covid,
         case when dxe.dxcode is not null then 1 else 0 end as diarrhea,
-        -- <0, 0-4, 5-17, 18-49, 50-64, 65+
+        -- <1, 0-4, 5-17, 18-49, 50-64, 65+
         case
-	        when FLOOR(DATEDIFF(days, birthdate, reference_date) / 365.25) < 1 then '<1'
-        	when FLOOR(DATEDIFF(days, birthdate, reference_date) / 365.25) < 5 then '1-4'
-        	when FLOOR(DATEDIFF(days, birthdate, reference_date) / 365.25) < 18 then '5-17'
-        	when FLOOR(DATEDIFF(days, birthdate, reference_date) / 365.25) < 50 then '18-49'
-        	when FLOOR(DATEDIFF(days, birthdate, reference_date) / 365.25) < 65 then '50-64'
-        	when FLOOR(DATEDIFF(days, birthdate, reference_date) / 365.25) >= 65 then '65+'
+	        when FLOOR(DATEDIFF(day, birthdate, reference_date) / 365.25) < 1 then '<1'
+        	when FLOOR(DATEDIFF(day, birthdate, reference_date) / 365.25) < 5 then '1-4'
+        	when FLOOR(DATEDIFF(day, birthdate, reference_date) / 365.25) < 18 then '5-17'
+        	when FLOOR(DATEDIFF(day, birthdate, reference_date) / 365.25) < 50 then '18-49'
+        	when FLOOR(DATEDIFF(day, birthdate, reference_date) / 365.25) < 65 then '50-64'
+        	when FLOOR(DATEDIFF(day, birthdate, reference_date) / 365.25) >= 65 then '65+'
         	else NULL
         end as age_group,
         case when sum(covid_pos) > 0 then 1 else 0 end as covid_lab_pos,
