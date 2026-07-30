@@ -516,7 +516,6 @@ patient_dx as (
         dx_exact as dxe
         on filtered_enc.nickel_patient_id = dxe.nickel_patient_id
             and dxe.encounterid = filtered_enc.encounterid
-            and labs.specimendate between DATEADD(day, -14, filtered_enc.reference_date) and DATEADD(day, 14, filtered_enc.reference_date)
     left join
     	rwd_production.emr_lion.patient as pnt
     	on filtered_enc.nickel_patient_id = pnt.nickel_patient_id
