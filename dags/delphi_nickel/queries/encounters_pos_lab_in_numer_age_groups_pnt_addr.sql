@@ -434,14 +434,14 @@ patient_dx as (
         case when dxw.is_rsv = 1 then 1 else 0 end as rsv,
         case when dxw.is_covid = 1 then 1 else 0 end as covid,
         0 as diarrhea,
-        -- <0, 0-4, 5-17, 18-49, 50-64, 65+
+        -- <1, 0-4, 5-17, 18-49, 50-64, 65+
         case
-	        when FLOOR(DATEDIFF(days, birthdate, reference_date) / 365.25) < 1 then '<1'
-        	when FLOOR(DATEDIFF(days, birthdate, reference_date) / 365.25) < 5 then '1-4'
-        	when FLOOR(DATEDIFF(days, birthdate, reference_date) / 365.25) < 18 then '5-17'
-        	when FLOOR(DATEDIFF(days, birthdate, reference_date) / 365.25) < 50 then '18-49'
-        	when FLOOR(DATEDIFF(days, birthdate, reference_date) / 365.25) < 65 then '50-64'
-        	when FLOOR(DATEDIFF(days, birthdate, reference_date) / 365.25) >= 65 then '65+'
+	        when FLOOR(DATEDIFF(day, birthdate, reference_date) / 365.25) < 1 then '<1'
+        	when FLOOR(DATEDIFF(day, birthdate, reference_date) / 365.25) < 5 then '1-4'
+        	when FLOOR(DATEDIFF(day, birthdate, reference_date) / 365.25) < 18 then '5-17'
+        	when FLOOR(DATEDIFF(day, birthdate, reference_date) / 365.25) < 50 then '18-49'
+        	when FLOOR(DATEDIFF(day, birthdate, reference_date) / 365.25) < 65 then '50-64'
+        	when FLOOR(DATEDIFF(day, birthdate, reference_date) / 365.25) >= 65 then '65+'
         	else NULL
         end as age_group,
         case when sum(covid_pos) > 0 then 1 else 0 end as covid_lab_pos,
@@ -493,31 +493,32 @@ patient_dx as (
         0 as rsv,
         0 as covid,
         case when dxe.dxcode is not null then 1 else 0 end as diarrhea,
-        -- <0, 0-4, 5-17, 18-49, 50-64, 65+
+        -- <1, 0-4, 5-17, 18-49, 50-64, 65+
         case
-	        when FLOOR(DATEDIFF(days, birthdate, reference_date) / 365.25) < 1 then '<1'
-        	when FLOOR(DATEDIFF(days, birthdate, reference_date) / 365.25) < 5 then '1-4'
-        	when FLOOR(DATEDIFF(days, birthdate, reference_date) / 365.25) < 18 then '5-17'
-        	when FLOOR(DATEDIFF(days, birthdate, reference_date) / 365.25) < 50 then '18-49'
-        	when FLOOR(DATEDIFF(days, birthdate, reference_date) / 365.25) < 65 then '50-64'
-        	when FLOOR(DATEDIFF(days, birthdate, reference_date) / 365.25) >= 65 then '65+'
+	        when FLOOR(DATEDIFF(day, birthdate, reference_date) / 365.25) < 1 then '<1'
+        	when FLOOR(DATEDIFF(day, birthdate, reference_date) / 365.25) < 5 then '1-4'
+        	when FLOOR(DATEDIFF(day, birthdate, reference_date) / 365.25) < 18 then '5-17'
+        	when FLOOR(DATEDIFF(day, birthdate, reference_date) / 365.25) < 50 then '18-49'
+        	when FLOOR(DATEDIFF(day, birthdate, reference_date) / 365.25) < 65 then '50-64'
+        	when FLOOR(DATEDIFF(day, birthdate, reference_date) / 365.25) >= 65 then '65+'
         	else NULL
         end as age_group,
-        case when sum(covid_pos) > 0 then 1 else 0 end as covid_lab_pos,
-        case when sum(flu_pos) > 0 then 1 else 0 end as flu_lab_pos,
-        case when sum(rsv_pos) > 0 then 1 else 0 end as rsv_lab_pos
+        0 as covid_lab_pos,
+        0 as flu_lab_pos,
+        0 as rsv_lab_pos
     from filtered_enc
     -- Diarrhea diagnoses are matched only to the same encounter (via
     -- encounterid), not via the 28 day window, since we want diarrhea
     -- diagnoses tied specifically to the encounter they occurred in.
+    -- No labresults_by_patient join here: the window branch above already
+    -- runs (and joins labs) for every filtered_enc row unconditionally, so
+    -- it already carries the correct covid_lab_pos/flu_lab_pos/rsv_lab_pos
+    -- signal for every encounter; this branch only needs to add the
+    -- diarrhea signal on top via patient_symptoms_by_day's sum(...) > 0.
     left join
         dx_exact as dxe
         on filtered_enc.nickel_patient_id = dxe.nickel_patient_id
             and dxe.encounterid = filtered_enc.encounterid
-    left join
-        labresults_by_patient as labs
-        on filtered_enc.nickel_patient_id = labs.nickel_patient_id
-            and labs.specimendate between DATEADD(day, -14, filtered_enc.reference_date) and DATEADD(day, 14, filtered_enc.reference_date)
     left join
     	rwd_production.emr_lion.patient as pnt
     	on filtered_enc.nickel_patient_id = pnt.nickel_patient_id

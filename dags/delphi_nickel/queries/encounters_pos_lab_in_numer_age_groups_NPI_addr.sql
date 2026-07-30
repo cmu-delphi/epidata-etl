@@ -505,13 +505,18 @@ patient_dx as (
         	when FLOOR(DATEDIFF(day, birthdate, reference_date) / 365.25) >= 65 then '65+'
         	else NULL
         end as age_group,
-        case when sum(covid_pos) > 0 then 1 else 0 end as covid_lab_pos,
-        case when sum(flu_pos) > 0 then 1 else 0 end as flu_lab_pos,
-        case when sum(rsv_pos) > 0 then 1 else 0 end as rsv_lab_pos
+        0 as covid_lab_pos,
+        0 as flu_lab_pos,
+        0 as rsv_lab_pos
     from filtered_enc
     -- Diarrhea diagnoses are matched only to the same encounter (via
     -- encounterid), not via the 28 day window, since we want diarrhea
     -- diagnoses tied specifically to the encounter they occurred in.
+    -- No labresults_by_patient join here: the window branch above already
+    -- runs (and joins labs) for every filtered_enc row unconditionally, so
+    -- it already carries the correct covid_lab_pos/flu_lab_pos/rsv_lab_pos
+    -- signal for every encounter; this branch only needs to add the
+    -- diarrhea signal on top via patient_symptoms_by_day's sum(...) > 0.
     left join
         dx_exact as dxe
         on filtered_enc.nickel_patient_id = dxe.nickel_patient_id
