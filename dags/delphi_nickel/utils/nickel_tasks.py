@@ -216,7 +216,5 @@ def dp_noise_nickel_table(long_table_name: str, **context):
     # Atomically replace the long table contents, preserving its primary key
     # constraints (which write_polars_df_to_postgres would drop on drop-create).
     pg_hook.run(
-        f"TRUNCATE {full_table};"
-        f" INSERT INTO {full_table} SELECT * FROM {staging_table};"
-        f" DROP TABLE {staging_table};"
+        f"TRUNCATE {full_table}; INSERT INTO {full_table} SELECT * FROM {staging_table}; DROP TABLE {staging_table};"
     )

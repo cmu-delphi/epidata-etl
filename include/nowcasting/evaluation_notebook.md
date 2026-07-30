@@ -11,6 +11,18 @@ import os
 import altair as alt
 import marimo as mo
 import polars as pl
+from common.pipeline.nowcast.evaluation import (
+    JOIN_COLS,
+    REL_METRICS,
+    build_fan_wide,
+    build_scores,
+    compute_coverage_data,
+    compute_cross_geo_data,
+    compute_cross_lag_data,
+    compute_joint_over_time_data,
+    select_fan_pairs,
+    validate_null_data_available,
+)
 ```
 
 ```{.marimo hide_code="true"}
@@ -21,20 +33,9 @@ EVAL_CONFIGS = json.loads(os.getenv("NOWCAST_EVAL_CONFIGS", "[]"))
 GENERATED_AT = os.getenv("NOWCAST_GENERATED_AT", "")
 _EXCLUDE_GEOS = [tuple(pair) for pair in json.loads(os.getenv("NOWCAST_EXCLUDE_GEOS", "[]"))]
 
-_raw_scores = pl.read_parquet(os.getenv("NOWCAST_SCORES_PARQUET", "_local/nhsn_nowcast_scores.parquet"))
-_backfill = {c: pl.lit(None, dtype=pl.Float64) for c in ("log_wis", "rel_log_wis") if c not in _raw_scores.columns}
 NULL_NOWCASTERS = {"null", "null_fill_forward"}
-_excl_structs = [{"geo_type": gt, "geo_value": gv} for gt, gv in _EXCLUDE_GEOS]
-scores = (
-    _raw_scores
-    .with_columns(
-        model=pl.when(pl.col("nowcaster").is_in(list(NULL_NOWCASTERS)))
-        .then(pl.col("nowcaster"))
-        .otherwise(pl.col("nowcaster") + "/" + pl.col("artifact_id").str.slice(0, 8)),
-        **_backfill,
-    )
-    .pipe(lambda df: df.filter(~pl.struct("geo_type", "geo_value").is_in(_excl_structs)) if _excl_structs else df)
-)
+_raw_scores = pl.read_parquet(os.getenv("NOWCAST_SCORES_PARQUET", "_local/nhsn_nowcast_scores.parquet"))
+scores = build_scores(_raw_scores, NULL_NOWCASTERS, _EXCLUDE_GEOS or None)
 targets = scores["target"].unique().sort().to_list()
 models = scores.filter(~pl.col("nowcaster").is_in(list(NULL_NOWCASTERS)))["model"].unique().sort().to_list()
 _predictions_path = os.getenv("NOWCAST_PREDICTIONS_PARQUET")
@@ -227,85 +228,12 @@ _CROSS_METRICS = [
 ]
 
 
-_REL_METRICS = {"rel_wis": ("wis", "rel_wis"), "rel_log_wis": ("log_wis", "rel_log_wis")}
 
-if "null_data_available" in scores.columns:
-    _bad_nda = (
-        scores
-        .filter(
-            pl.col("nowcaster") == "null",
-            pl.col("null_data_available") == False,
-            pl.col("horizon") != 0,
-            pl.col("wis").is_not_null(),
-        )
-    )
-    assert _bad_nda.is_empty(), (
-        f"null_data_available=False at non-zero horizon — scoring SQL bug? "
-        f"({len(_bad_nda)} rows, horizons: {sorted(_bad_nda['horizon'].unique().to_list())})"
-    )
-
-_JOIN_COLS = ["target", "origin_date", "target_end_date", "geo_type", "geo_value"]
-_null_base = scores.filter(pl.col("nowcaster") == "null", pl.col("geo_type") == GEO_TYPE)
-_null_lookup = {
-    base_col: (
-        _null_base
-        .select([*_JOIN_COLS, pl.col(base_col).alias("_null_wis")])
-        .drop_nulls("_null_wis")
-    )
-    for base_col in {base for base, _ in _REL_METRICS.values()}
-}
+validate_null_data_available(scores)
 
 
 def _cross_lag_chart(metric, ylabel, log_scale, baseline_y, stat="mean"):
-    pre_filter = [pl.col("horizon").is_not_null(), pl.col("geo_type") == GEO_TYPE]
-    if metric in _REL_METRICS:
-        base_col, rel_col = _REL_METRICS[metric]
-        model_scores = (
-            scores
-            .filter(
-                *pre_filter,
-                ~pl.col("nowcaster").is_in(list(NULL_NOWCASTERS)),
-                pl.col(base_col).is_not_null(),
-            )
-            .join(_null_lookup[base_col], on=_JOIN_COLS, how="inner")
-        )
-        if stat == "median":
-            data = (
-                model_scores
-                .filter(pl.col("_null_wis") > 0)
-                .with_columns((pl.col(base_col) / pl.col("_null_wis")).alias("_ratio"))
-                .group_by("model", "target", "horizon")
-                .agg(pl.col("_ratio").median().alias("val"))
-                .with_columns(lag=-pl.col("horizon"))
-                .sort("lag")
-                .join(_model_config_lookup, on="model", how="left")
-            )
-        else:
-            data = (
-                model_scores
-                .group_by("model", "target", "horizon")
-                .agg(
-                    pl.col(base_col).sum().alias("_sum_model"),
-                    pl.col("_null_wis").sum().alias("_sum_null"),
-                )
-                .with_columns(val=pl.col("_sum_model") / pl.col("_sum_null"))
-                .drop("_sum_model", "_sum_null")
-                .with_columns(lag=-pl.col("horizon"))
-                .sort("lag")
-                .join(_model_config_lookup, on="model", how="left")
-            )
-    else:
-        agg_fn = pl.col(metric).mean() if stat == "mean" else pl.col(metric).median()
-        pre_filter += [pl.col(metric).is_not_null()]
-        data = (
-            scores
-            .filter(*pre_filter)
-            .group_by("model", "target", "horizon")
-            .agg(agg_fn.alias("val"))
-            .with_columns(lag=-pl.col("horizon"))
-            .sort("lag")
-            .join(_model_config_lookup, on="model", how="left")
-        )
+    data = compute_cross_lag_data(scores, metric, GEO_TYPE, _model_config_lookup, NULL_NOWCASTERS, stat=stat)
     y_enc = alt.Y("val:Q", title=ylabel, scale=alt.Scale(type="log", nice=False) if log_scale else alt.Undefined)
     x_enc = alt.X("lag:Q", title="Lag (weeks)")
     _tooltip = [
@@ -336,34 +264,7 @@ def _cross_lag_chart(metric, ylabel, log_scale, baseline_y, stat="mean"):
 
 
 def _cross_geo_heatmap(metric, ylabel, color_scale):
-    if metric in _REL_METRICS:
-        base_col, rel_col = _REL_METRICS[metric]
-        data = (
-            scores
-            .filter(pl.col("geo_type") == GEO_TYPE, pl.col(rel_col).is_not_null(), pl.col(rel_col) > 0, pl.col(base_col) > 0)
-            .group_by("model", "geo_value")
-            .agg(
-                pl.col(base_col).sum().alias("_sum_model"),
-                (pl.col(base_col) / pl.col(rel_col)).sum().alias("_sum_null"),
-                pl.col(rel_col).std().alias("std_val"),
-            )
-            .with_columns(mean_val=(pl.col("_sum_model") / pl.col("_sum_null")))
-            .drop("_sum_model", "_sum_null")
-            .sort("geo_value")
-            .join(_model_config_lookup, on="model", how="left")
-        )
-    else:
-        data = (
-            scores
-            .filter(pl.col("geo_type") == GEO_TYPE, pl.col(metric).is_not_null())
-            .group_by("model", "geo_value")
-            .agg(
-                pl.col(metric).mean().alias("mean_val"),
-                pl.col(metric).std().alias("std_val"),
-            )
-            .sort("geo_value")
-            .join(_model_config_lookup, on="model", how="left")
-        )
+    data = compute_cross_geo_data(scores, metric, GEO_TYPE, _model_config_lookup)
     return (
         alt.Chart(data)
         .mark_rect()
@@ -384,17 +285,7 @@ def _cross_geo_heatmap(metric, ylabel, color_scale):
 
 
 def _joint_over_time_chart(metric, ylabel, log_scale, baseline_y):
-    data = (
-        scores
-        .filter(
-            pl.col("geo_type") == GEO_TYPE,
-            pl.col(metric).is_not_null(),
-        )
-        .group_by("model", "origin_date", "target")
-        .agg(pl.col(metric).mean().alias("mean_val"))
-        .sort("origin_date")
-        .join(_model_config_lookup, on="model", how="left")
-    )
+    data = compute_joint_over_time_data(scores, metric, GEO_TYPE, _model_config_lookup)
     y_enc = alt.Y("mean_val:Q", title=f"Mean {ylabel}", scale=alt.Scale(type="log", nice=False) if log_scale else alt.Undefined)
     _tooltip = [
         alt.Tooltip("model:N", title="Model"),
@@ -430,26 +321,8 @@ def _joint_over_time_chart(metric, ylabel, log_scale, baseline_y):
         return alt.layer(*layers).properties(title=f"{ylabel} over time ({GEO_TYPE})", width=700, height=250)
 
 
-if not coverage_data.is_empty():
-    _global_coverage = (
-        coverage_data
-        .join(_model_config_lookup, on="model", how="left")
-        .group_by(["model", "target", "quantile_level", "config"])
-        .agg(
-            (pl.col("empirical_coverage") * pl.col("n_obs")).sum().alias("_w"),
-            pl.col("n_obs").sum().alias("total_obs"),
-        )
-        .with_columns(global_coverage=pl.col("_w") / pl.col("total_obs"))
-        .drop("_w")
-        .sort("quantile_level")
-    )
-    _ace_by_geo = (
-        coverage_data
-        .join(_model_config_lookup, on="model", how="left")
-        .with_columns(abs_err=(pl.col("empirical_coverage") - pl.col("quantile_level")).abs())
-        .group_by(["model", "target", "geo_type", "geo_value", "config"])
-        .agg(pl.col("abs_err").mean().alias("ace"))
-    )
+_global_coverage, _ace_by_geo = compute_coverage_data(coverage_data, _model_config_lookup, GEO_TYPE)
+if not _global_coverage.is_empty():
     _diag = (
         alt.Chart({"values": [{"x": 0.0, "y": 0.0}, {"x": 1.0, "y": 1.0}]})
         .mark_line(strokeDash=[4, 4], color="gray", strokeWidth=1)
@@ -481,7 +354,7 @@ if not coverage_data.is_empty():
         )
     )
     _ace_heatmap = (
-        alt.Chart(_ace_by_geo.filter(pl.col("geo_type") == GEO_TYPE))
+        alt.Chart(_ace_by_geo)
         .mark_rect()
         .encode(
             x=alt.X("geo_value:N", title="Geo"),
@@ -498,7 +371,7 @@ if not coverage_data.is_empty():
     )
     _calibration_block = mo.vstack([
         mo.md("## Calibration (ACE)"),
-        mo.hstack([mo.as_html(_reliability_chart), mo.as_html(_ace_heatmap)]),
+        mo.as_html(_reliability_chart),
     ])
 else:
     _calibration_block = None
@@ -510,7 +383,7 @@ for metric, ylabel, log_scale, baseline_y, color_scale in _CROSS_METRICS:
         mo.hstack([
             mo.vstack([
                 mo.as_html(_cross_lag_chart(metric, ylabel, log_scale, baseline_y, stat="mean")),
-                mo.as_html(_cross_lag_chart(metric, ylabel, log_scale, baseline_y, stat="median")),
+                *([] if metric == "l1_calibration" else [mo.as_html(_cross_lag_chart(metric, ylabel, False, baseline_y, stat="median"))]),
             ]),
             mo.as_html(_cross_geo_heatmap(metric, ylabel, color_scale)),
         ]),
@@ -547,61 +420,14 @@ def _fan_chart(preds: pl.DataFrame, context_series: pl.DataFrame, title: str) ->
 
     target_val = preds["target"].unique().sort()[0]
     plot_df = preds.filter(pl.col("target") == target_val)
-
-    mean_rwis = (
-        plot_df
-        .filter(pl.col("rel_wis").is_not_null())
-        .group_by(["origin_date", "geo_value"])
-        .agg(pl.col("rel_wis").mean().alias("mean_rwis"))
-    )
-    plot_df = (
-        plot_df
-        .join(mean_rwis, on=["origin_date", "geo_value"], how="left")
-        .with_columns(
-            facet_label=(
-                "geo=" + pl.col("geo_value") + " | origin="
-                + pl.col("origin_date").cast(pl.String)
-                + " | rWIS=" + pl.col("mean_rwis").round(3).cast(pl.String)
-            )
-        )
+    ctx_filtered = (
+        context_series.filter(pl.col("target") == target_val)
+        if not context_series.is_empty()
+        else context_series
     )
 
-    wide = (
-        plot_df
-        .with_columns(
-            q_col=(
-                pl.lit("q")
-                + (pl.col("quantile_level") * 100).round(0).cast(pl.Int32).cast(pl.String).str.pad_start(2, "0")
-            )
-        )
-        .pivot(
-            on="q_col",
-            index=["facet_label", "geo_value", "target_end_date", "true_value", "as_of_value"],
-            values="value",
-            aggregate_function="first",
-        )
-    )
-
-    # Merge context rows into wide as null-quantile rows so Vega-Lite's facet
-    # filter applies — a bare alt.Chart(separate_df) inside a facet does NOT get
-    # facet-filtered, so every panel would see the full series.
-    _q_cols = [c for c in wide.columns if c.startswith("q") and c[1:].isdigit()]
-    if not context_series.is_empty():
-        geo_origin_facet_map = plot_df.select(["geo_value", "origin_date", "facet_label"]).unique()
-        _existing_dates = wide.select(["facet_label", "geo_value", "target_end_date"])
-        context_rows = (
-            context_series
-            .filter(pl.col("target") == target_val)
-            .join(geo_origin_facet_map, on=["geo_value", "origin_date"], how="inner")
-            .select(["facet_label", "geo_value", "target_end_date", "true_value", "as_of_value"])
-            .unique(subset=["facet_label", "geo_value", "target_end_date"])
-            .join(_existing_dates, on=["facet_label", "geo_value", "target_end_date"], how="anti")
-            .with_columns([pl.lit(None, dtype=wide.schema[c]).alias(c) for c in _q_cols])
-            .select(wide.columns)
-        )
-        wide_extended = pl.concat([wide, context_rows], how="vertical")
-    else:
-        wide_extended = wide
+    wide_extended = build_fan_wide(plot_df, ctx_filtered)
+    wide = wide_extended.filter(pl.col("q50").is_not_null())  # original rows only, for n_unique check
 
     x_enc = alt.X(
         "target_end_date:T",
@@ -722,40 +548,7 @@ def _model_fan_section(model_name: str):
     )
 
     def _pairs(col: str, descending: bool = False, nn: int = 2, min_gap_days: int = 28) -> pl.DataFrame:
-        ranked_origins = (
-            pair_rank
-            .filter(pl.col(col).is_not_null())
-            .sort(col, descending=descending)
-            .with_row_index("_origin_rank")
-            .select(["origin_date", pl.col(col).alias("_origin_val"), "_origin_rank"])
-        )
-        _col_map = {"mean_rwis": "geo_rwis", "mean_wis": "mean_wis", "mean_ae": "mean_ae"}
-        if col == "max_abs_revision":
-            per_geo_src = revision_by_pair.select(["origin_date", "geo_value", pl.col("max_abs_revision").alias("_geo_val")])
-        else:
-            per_geo_src = _per_geo_rank.select(["origin_date", "geo_value", pl.col(_col_map[col]).alias("_geo_val")])
-        # Join all origins to available geos, then take top-nn origins that have
-        # at least one available prediction, skipping origins with none.
-        candidates = (
-            per_geo_src
-            .join(ranked_origins, on="origin_date")
-            .join(available_pairs, on=["origin_date", "geo_value"])
-            .with_columns(_dist=(pl.col("_geo_val") - pl.col("_origin_val")).abs())
-            .sort(["_origin_rank", "_dist"])
-            .unique(subset=["origin_date"], keep="first")
-            .sort("_origin_rank")
-            .select(["origin_date", "geo_value"])
-        )
-        selected_rows = []
-        selected_dates = []
-        for row in candidates.iter_rows(named=True):
-            dt = row["origin_date"]
-            if all(abs((dt - sd).days) >= min_gap_days for sd in selected_dates):
-                selected_rows.append(row)
-                selected_dates.append(dt)
-                if len(selected_rows) >= nn:
-                    break
-        return pl.DataFrame(selected_rows, schema=candidates.schema) if selected_rows else candidates.head(0)
+        return select_fan_pairs(pair_rank, _per_geo_rank, available_pairs, revision_by_pair, col, descending, nn, min_gap_days)
 
     def _chart(pairs: pl.DataFrame, label: str) -> mo.Html:
         return _fan_chart(

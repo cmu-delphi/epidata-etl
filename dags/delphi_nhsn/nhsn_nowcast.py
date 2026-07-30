@@ -7,7 +7,7 @@ import dags.delphi_nhsn.utils.constants as CONST
 from dags.common.pipeline.nowcast.dag import make_nowcast_dag
 from dags.common.pipeline.nowcast.evaluation_dag import make_nowcast_evaluation_dag
 from dags.common.pipeline.versioned_asset_backfill_dag import make_versioned_asset_backfill_dag
-from dags.delphi_nhsn.utils.nowcast_eval_configs import EVAL_CONFIGS
+from dags.delphi_nhsn.utils.nowcast_eval_configs import EVAL_CONFIGS, EXCLUDE_GEOS as _NHSN_EXCLUDE_GEOS
 
 _DATE_QUERY = """
     SELECT DISTINCT report_ts_nominal_start
@@ -37,14 +37,6 @@ nhsn_nowcast_backfill = make_versioned_asset_backfill_dag(
 
 _NHSN_GEO_TYPES = ["census_division", "census_region", "hhs", "nation", "state"]
 
-# US territories with intermittent NHSN reporting; excluded from evaluation to
-# avoid spurious null-model scores from fill-value fallback.
-_NHSN_EXCLUDE_GEOS = [
-    ("state", "as"),  # American Samoa
-    ("state", "gu"),  # Guam
-    ("state", "mp"),  # Northern Mariana Islands
-    ("state", "vi"),  # Virgin Islands
-]
 
 nhsn_nowcast_evaluation = make_nowcast_evaluation_dag(
     CONST.PIPELINE_ID,

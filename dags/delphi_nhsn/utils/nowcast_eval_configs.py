@@ -26,6 +26,15 @@ _UNIVERSAL = {
     "geo_type": ["census_division", "census_region", "hhs", "nation", "state"],
 }
 
+# US territories with intermittent NHSN reporting; excluded from evaluation to
+# avoid spurious null-model scores from fill-value fallback.
+EXCLUDE_GEOS: list[tuple[str, str]] = [
+    ("state", "as"),  # American Samoa
+    ("state", "gu"),  # Guam
+    ("state", "mp"),  # Northern Mariana Islands
+    ("state", "vi"),  # Virgin Islands
+]
+
 EVAL_CONFIGS = [
     # --- Weekly candidates ---------------------------------------------------
     {
