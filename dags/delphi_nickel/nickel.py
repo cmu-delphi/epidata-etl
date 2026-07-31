@@ -32,7 +32,6 @@ from dags.delphi_nickel.utils.nickel_tasks import (
     render_template_as_native_obj=True,
     catchup=False,
     tags=["indicator", CONST.PIPELINE_ID],
-    dagrun_timeout=timedelta(minutes=240),
     template_searchpath=[
         f"{GLOBAL_CONST.BASE_SQL_PATH}/{CONST.PIPELINE_ID}",
         f"{GLOBAL_CONST.BASE_SQL_PATH}/common/versioning",
