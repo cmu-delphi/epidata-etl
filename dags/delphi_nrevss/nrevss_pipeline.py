@@ -18,7 +18,6 @@ from dags.common.pipeline.utils.helper_functions import (
     make_create_schema_task,
     print_asset_metadata,
     resolve_config_bundle,
-    resolve_ma_params,
     run_sql,
 )
 
@@ -114,28 +113,28 @@ def nrevss():
     @task_group
     def calculate_3wma_positive():
         smoothed_col = "positive_tests_3wav"
+        # NREVSS reports weekly, so period_days=7 with window_periods=3 gives a trailing
+        # 3-week window; min_required=1 tolerates up to 2 missing weeks (mirrors the
+        # old calculate_moving_avg min_required_values for this cadence).
         generate_3wma = run_sql.override(task_id=f"calculate_3_week_positive_{CONST.PIPELINE_ID}_table")(
-            Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/common/calculate_moving_avg.sql"),
+            Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/common/smooth_long_table.sql"),
             params={
                 "source": CONST.PIPELINE_ID,
-                "to_table_name": config["wma_table_name"],
                 "from_table_name": config["norm_table_name"],
-                "smoothed_col": smoothed_col,
-                "signal_col": "Detections",
-                "time_column": CONST.DATE_COLUMN_NAME,
-                "extra_partition_cols": ["pathogen"],
-            }
-            | resolve_ma_params(
-                source_date_format="day",
-                window_size=3,
-                source_reporting_cadence="week",
-            ),
+                "to_table_name": config["wma_table_name"],
+                "partition_cols": ["geo_value", "pathogen"],
+                "value_col": "Detections",
+                "agg": "avg",
+                "period_days": 7,
+                "window_periods": 3,
+                "min_required": 1,
+            },
         )
         join_results = run_sql.override(task_id="join_results")(
             f"""
                 drop table if exists {CONST.PIPELINE_ID}.{config["processed_table_name"]};
                 create table {CONST.PIPELINE_ID}.{config["processed_table_name"]} as
-                select source.*, _3wma.{smoothed_col} from {CONST.PIPELINE_ID}.{config["norm_table_name"]} source
+                select source.*, _3wma.Detections AS {smoothed_col} from {CONST.PIPELINE_ID}.{config["norm_table_name"]} source
                 left join {CONST.PIPELINE_ID}.{config["wma_table_name"]} _3wma
                 on source.geo_value = _3wma.geo_value and source.time_value = _3wma.time_value
                 and source.pathogen = _3wma.pathogen

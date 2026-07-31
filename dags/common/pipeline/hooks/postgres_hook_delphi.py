@@ -81,7 +81,6 @@ class PostgresHookDelphi(PostgresHook):
         postgres_table_name: str,
         schema_types: dict[str, str] | None = None,
         mode: Literal["create", "append", "drop-create"] = "create",
-        ignore_errors: bool = False,
     ):
         """From an S3 CSV.GZ file, load into Postgres.
 
@@ -98,7 +97,6 @@ class PostgresHookDelphi(PostgresHook):
             to a table (will error if the table doesn't exist). If
             "drop-create", the table will be dropped before creation.
         """
-        import polars as pl
         from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 
         s3_hook = S3Hook(aws_conn_id=aws_conn_id)
@@ -112,21 +110,91 @@ class PostgresHookDelphi(PostgresHook):
             downloaded_path = s3_hook.download_file(
                 key=s3_key, bucket_name=s3_bucket, local_path=tmpdir, preserve_file_name=True
             )
-            self.logger.info("Downloaded S3 file", s3_filepath=downloaded_path)
-            if s3_key.endswith(".parquet"):
-                # TODO: Do this with duckdb?
-                df = pl.scan_parquet(downloaded_path)
-                csv_path = Path(tmpdir) / "data.csv"
-                df.sink_csv(csv_path)
-                downloaded_path = str(csv_path)
-
-            self.write_csv_file_to_postgres(
-                csv_filepath=downloaded_path,
-                postgres_table_name=postgres_table_name,
-                schema_types=schema_types,
-                mode=mode,
-                ignore_errors=ignore_errors,
+            self.logger.info(
+                "Downloaded S3 file", s3_filepath=downloaded_path, file_bytes=Path(downloaded_path).stat().st_size
             )
+            if s3_key.endswith(".parquet"):
+                self.write_parquet_file_to_postgres(
+                    parquet_filepath=downloaded_path,
+                    postgres_table_name=postgres_table_name,
+                    schema_types=schema_types,
+                    mode=mode,
+                )
+            else:
+                self.write_csv_file_to_postgres(
+                    csv_filepath=downloaded_path,
+                    postgres_table_name=postgres_table_name,
+                    schema_types=schema_types,
+                    mode=mode,
+                )
+
+    def write_parquet_file_to_postgres(
+        self,
+        parquet_filepath: str,
+        postgres_table_name: str,
+        schema_types: dict[str, str] | None = None,
+        mode: Literal["create", "append", "drop-create"] = "create",
+    ) -> None:
+        """Stream a parquet file into Postgres with DuckDB's postgres extension.
+
+        DuckDB pushes batches over COPY FROM STDIN (FORMAT BINARY) with bounded
+        memory: a 1GB/202M-row nickel parquet peaked at 0.15GB RSS. The
+        previous polars scan_parquet -> sink_csv route decoded row groups
+        using many cores which blew up memory.
+
+        When schema_types is None, all columns are loaded as TEXT to match the
+        behaviour of the old CSV path — downstream normalize steps are
+        responsible for type-casting. When schema_types is given, the table is
+        created with those explicit types and the parquet values are cast on
+        insert. A parquet column absent from schema_types errors; a schema_types
+        column absent from the parquet is NULL-filled.
+        """
+        import duckdb
+        from psycopg2.extensions import make_dsn
+
+        # DDL runs through Postgres itself so type names never round-trip
+        # through DuckDB's parser, and before ATTACH so DuckDB's catalog
+        # snapshot sees the table.
+        if mode == "drop-create":
+            self.run(f"DROP TABLE IF EXISTS {postgres_table_name};")
+        if mode in ("create", "drop-create") and schema_types is not None:
+            column_defs = ", ".join(f"{k} {v}" for k, v in schema_types.items())
+            self.run(f"CREATE TABLE {postgres_table_name} ({column_defs});")
+
+        conn = self.get_connection(self.get_conn_id())
+        dsn = make_dsn(
+            host=conn.host,
+            port=conn.port or 5432,
+            dbname=self.database or conn.schema,
+            user=conn.login,
+            password=conn.password,
+        )
+        duck = duckdb.connect()
+        # The extension download is cached in ~/.duckdb after the first task run.
+        duck.execute("INSTALL postgres; LOAD postgres;")
+        # preserve_insertion_order=false is what bounds memory; row order in
+        # these load tables is meaningless.
+        duck.execute("SET preserve_insertion_order = false; SET threads = 4; SET memory_limit = '2GB';")
+        duck.execute(f"ATTACH '{dsn}' AS pg (TYPE postgres)")
+        # Reads only the parquet footer metadata, not the data itself.
+        num_rows, num_row_groups = duck.execute(
+            "SELECT num_rows, num_row_groups FROM parquet_file_metadata(?)", [parquet_filepath]
+        ).fetchone()
+        self.logger.info(
+            "Streaming parquet to Postgres via duckdb",
+            parquet_filepath=parquet_filepath,
+            postgres_table_name=postgres_table_name,
+            mode=mode,
+            file_bytes=Path(parquet_filepath).stat().st_size,
+            rows=num_rows,
+            row_groups=num_row_groups,
+        )
+        if mode in ("create", "drop-create") and schema_types is None:
+            cols = [row[0] for row in duck.execute(f"DESCRIBE FROM read_parquet('{parquet_filepath}')").fetchall()]
+            cast_exprs = ", ".join(f"{col}::TEXT AS {col}" for col in cols)
+            duck.execute(f"CREATE TABLE pg.{postgres_table_name} AS SELECT {cast_exprs} FROM read_parquet('{parquet_filepath}')")
+        else:
+            duck.execute(f"INSERT INTO pg.{postgres_table_name} BY NAME FROM read_parquet('{parquet_filepath}')")
 
     def write_csv_file_to_postgres(
         self,
@@ -134,7 +202,6 @@ class PostgresHookDelphi(PostgresHook):
         postgres_table_name: str,
         schema_types: dict[str, str] | None = None,
         mode: Literal["create", "append", "drop-create"] = "create",
-        ignore_errors: bool = False,
     ) -> None:
         """Write a CSV file to a PostgreSQL table.
 
@@ -159,14 +226,10 @@ class PostgresHookDelphi(PostgresHook):
         )
         if csv_filepath.endswith(".csv.gz"):
             with gzip.open(csv_filepath, "rt", encoding="utf-8") as f:
-                self.write_csv_text_to_postgres(
-                    f, postgres_table_name, schema_types=schema_types, mode=mode, ignore_errors=ignore_errors
-                )
+                self.write_csv_text_to_postgres(f, postgres_table_name, schema_types=schema_types, mode=mode)
         else:
             with open(csv_filepath, "rt", encoding="utf-8") as f:
-                self.write_csv_text_to_postgres(
-                    f, postgres_table_name, schema_types=schema_types, mode=mode, ignore_errors=ignore_errors
-                )
+                self.write_csv_text_to_postgres(f, postgres_table_name, schema_types=schema_types, mode=mode)
 
     def write_csv_text_to_postgres(
         self,
@@ -174,7 +237,6 @@ class PostgresHookDelphi(PostgresHook):
         postgres_table_name: str,
         schema_types: dict[str, str] | None = None,
         mode: Literal["create", "append", "drop-create"] = "create",
-        ignore_errors: bool = False,
     ) -> None:
         """Efficiently upload a CSV into a postgres database.
 
@@ -223,15 +285,13 @@ class PostgresHookDelphi(PostgresHook):
             raise ValueError("postgres_table_name must include the schema name (e.g. 'schema.table')")
 
         # Get the header from the CSV reader.
-        header = csv_reader.readline().split(",")
+        header = [col.strip() for col in csv_reader.readline().split(",")]
         csv_reader.seek(0)
-        # The common COPY command, using the header from the CSV.
-        copy_sql_part = (
-            " WITH (FORMAT csv, HEADER true, ON_ERROR IGNORE, LOG_VERBOSITY VERBOSE);"
-            if ignore_errors
-            else " WITH (FORMAT CSV, HEADER);"
-        )
-        copy_sql = f"COPY {postgres_table_name} ({','.join(header)}) FROM STDIN" + copy_sql_part
+        # The common COPY command, using the header from the CSV. FORCE_NULL
+        # loads quoted empty strings ("") as NULL: some sources quote their
+        # nulls, which otherwise fails the cast in non-text columns.
+        columns = ",".join(header)
+        copy_sql = f"COPY {postgres_table_name} ({columns}) FROM STDIN WITH (FORMAT csv, HEADER, FORCE_NULL ({columns}));"
 
         if mode == "append":
             # Just copy the data into the table.
@@ -267,6 +327,7 @@ class PostgresHookDelphi(PostgresHook):
             self.logger.info(sql_to_execute)
             cursor.copy_expert(sql_to_execute, csv_reader)
             conn.commit()
+            self.logger.info("Loaded CSV into Postgres", postgres_table_name=postgres_table_name, rows=cursor.rowcount)
         except Exception as e:
             conn.rollback()
             raise ValueError(f"Error inserting into Postgres table: {e}")

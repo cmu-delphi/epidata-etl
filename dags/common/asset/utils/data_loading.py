@@ -45,13 +45,23 @@ def _stream_to_gzip_tempfile(chunks: Iterable[bytes], gzip_content: bool = True)
     path — typically upload it — inside the `with` block. Compression goes through
     `_deterministic_gzip_writer` for reproducible output.
     """
+    import os
     import tempfile
 
+    import structlog
+
+    logger = structlog.get_logger("data_loading")
+    raw_bytes = 0
     with tempfile.NamedTemporaryFile(suffix=".gz" if gzip_content else "") as tmp:
         sink = _deterministic_gzip_writer(tmp.name) if gzip_content else open(tmp.name, "wb")
         with sink as f:
             for chunk in chunks:
+                raw_bytes += len(chunk)
                 f.write(chunk)
+        if gzip_content:
+            logger.info("Wrote stream to tempfile", raw_bytes=raw_bytes, gz_bytes=os.path.getsize(tmp.name))
+        else:
+            logger.info("Wrote stream to tempfile", file_bytes=os.path.getsize(tmp.name))
         yield tmp.name
 
 
@@ -158,13 +168,15 @@ def load_from_sftp_to_postgres(
     postgres_table_name: str,
     mode: Literal["create", "append", "drop-create"],
     schema_types: dict[str, str] | None = None,
-    ignore_errors: bool = False,
 ):
     import tempfile
 
+    import structlog
     from airflow.providers.ssh.hooks.ssh import SSHHook
 
     from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
+
+    logger = structlog.get_logger("data_loading")
 
     if remote_filename.endswith(".csv.gz"):
         suffix = ".csv.gz"
@@ -180,6 +192,8 @@ def load_from_sftp_to_postgres(
     paramiko_client = ssh_hook.get_conn()
     sftp_client = paramiko_client.open_sftp()
     sftp_client.chdir(remote_rootdir)
+    remote_bytes = sftp_client.stat(remote_filename).st_size
+    logger.info("Downloading SFTP file", remote_filename=remote_filename, remote_bytes=remote_bytes)
     with tempfile.NamedTemporaryFile(suffix=suffix, delete=True) as tmpfile:
         sftp_client.get(remote_filename, tmpfile.name)
         pg_hook.write_csv_file_to_postgres(
@@ -187,7 +201,6 @@ def load_from_sftp_to_postgres(
             postgres_table_name=postgres_table_name,
             schema_types=schema_types,
             mode=mode,
-            ignore_errors=ignore_errors,
         )
 
 
@@ -201,15 +214,20 @@ def load_from_sftp_to_s3(
     gzip_content: bool = False,
 ):
     """Stream a file from SFTP to S3, optionally gzipping it."""
+    import os
     import tempfile
 
+    import structlog
     from airflow.providers.amazon.aws.hooks.s3 import S3Hook
     from airflow.providers.ssh.hooks.ssh import SSHHook
+
+    logger = structlog.get_logger("data_loading")
 
     ssh_hook = SSHHook(ssh_conn_id=sftp_conn_id)
     paramiko_client = ssh_hook.get_conn()
     sftp_client = paramiko_client.open_sftp()
     sftp_client.chdir(remote_rootdir)
+    remote_bytes = sftp_client.stat(remote_filename).st_size
     with tempfile.NamedTemporaryFile(suffix=".gz" if gzip_content else "") as tmpfile:
         if gzip_content:
             with _deterministic_gzip_writer(tmpfile.name) as f_out:
@@ -219,6 +237,10 @@ def load_from_sftp_to_s3(
 
         s3_hook = S3Hook(aws_conn_id=aws_conn_id)
         s3_hook.load_file(filename=tmpfile.name, key=s3_key, bucket_name=s3_bucket, replace=True)
+        log_kwargs = {"s3_key": s3_key, "remote_bytes": remote_bytes}
+        if gzip_content:
+            log_kwargs["gz_bytes"] = os.path.getsize(tmpfile.name)
+        logger.info("Loaded SFTP file to S3", **log_kwargs)
 
 
 def load_list_iterator_to_s3_csv_gz(
@@ -245,6 +267,7 @@ def load_list_iterator_to_s3_csv_gz(
     None
         Saves the data to S3.
     """
+    import os
     import tempfile
 
     import structlog
@@ -254,14 +277,17 @@ def load_list_iterator_to_s3_csv_gz(
     s3_hook = S3Hook(aws_conn_id=aws_conn_id)
     data = data if isinstance(data, Iterator) else iter(data)
 
+    rows = 0
     with tempfile.NamedTemporaryFile(suffix=".csv.gz") as tmp:
         with _deterministic_gzip_writer(tmp.name, text=True) as f:
             writer = csv.writer(f)
             for row in data:
                 writer.writerow(row)
+                rows += 1
+        gz_bytes = os.path.getsize(tmp.name)
 
         s3_hook.load_file(filename=tmp.name, key=key, bucket_name=bucket, replace=True)
-    logger.info(f"Successfully saved CSV data to S3: {key} in bucket {bucket}")
+    logger.info("Saved CSV data to S3", key=key, bucket=bucket, rows=rows, gz_bytes=gz_bytes)
 
 
 def load_dict_iterator_to_s3_csv_gz(
@@ -291,6 +317,7 @@ def load_dict_iterator_to_s3_csv_gz(
     None
         Saves the data to S3.
     """
+    import os
     import tempfile
 
     import structlog
@@ -300,6 +327,7 @@ def load_dict_iterator_to_s3_csv_gz(
     s3_hook = S3Hook(aws_conn_id=aws_conn_id)
     data = data if isinstance(data, Iterator) else iter(data)
 
+    rows = 0
     with tempfile.NamedTemporaryFile(suffix=".csv.gz") as tmp:
         with _deterministic_gzip_writer(tmp.name, text=True) as f:
             # Look at the first row to get the header.
@@ -309,7 +337,11 @@ def load_dict_iterator_to_s3_csv_gz(
             writer = csv.DictWriter(f, fieldnames=header)
             writer.writeheader()
             writer.writerow(first_row)
-            writer.writerows(data)
+            rows += 1
+            for row in data:
+                writer.writerow(row)
+                rows += 1
+        gz_bytes = os.path.getsize(tmp.name)
 
         s3_hook.load_file(filename=tmp.name, key=key, bucket_name=bucket, replace=True)
-    logger.info(f"Successfully saved CSV data to S3: {key} in bucket {bucket}")
+    logger.info("Saved CSV data to S3", key=key, bucket=bucket, rows=rows, gz_bytes=gz_bytes)

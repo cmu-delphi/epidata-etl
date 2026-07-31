@@ -43,7 +43,7 @@ Columns provided by source:
 ### Uncertainty
 
 <!--
-Should we also publish a mesure of uncertainty (sample size, standard error, or quantiles)?
+Should we also publish a measure of uncertainty (sample size, standard error, or quantiles)?
 -->
 
 ### Temporal granularity
@@ -61,6 +61,13 @@ How often are revisions made?
 What geos are reported by the source?
 What additional geos do we want to publish?
 Do any need new geotypes supported in the geomapper?
+-->
+
+### Privacy and censoring
+
+<!--
+Do we need to use differential privacy? with what parameters?
+Do we need to censor observations with low sample sizes, or poor quality, or bad signal-to-noise ratio?
 -->
 
 ### Smoothing

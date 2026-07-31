@@ -92,9 +92,8 @@ Columns output by our SQL queries:
 | flu1 | int | encounters that have a positive Influenza diagnosis or lab result
 | flu3 | int | flu1 + encounters with a diagnosis of cough and fever
 | rsv | int | encounters that have a positive RSV diagnosis or lab result
-| rsv3 | int | rsv + encounters with a diagnosis of cough and fever
 | covid | int | encounters that have a positive COVID-19 diagnosis or lab result
-| covid3 | int | covid + encounters with a diagnosis of cough and fever
+| diarrhea | int | encounters that have a diarrhea diagnosis
 
 | Encountertype code | Meaning |
 | -------- | -------- |

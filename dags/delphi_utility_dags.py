@@ -33,6 +33,7 @@ PIPELINE_IDS = [
     "nwss",
     "pophive",
     "nrevss",
+    "nickel",
     "sleepcycle",
     "va_respiratory",
 ]

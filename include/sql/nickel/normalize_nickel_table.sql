@@ -3,12 +3,25 @@
 -- 0. Move the data to the normalized table.
 DROP TABLE IF EXISTS {{ params.source }}.{{ params.to_table_name }};
 CREATE TABLE IF NOT EXISTS {{ params.source }}.{{ params.to_table_name }} AS
-SELECT * FROM {{ params.source }}.{{ params.from_table_name }}
--- TODO test code
-WHERE reference_date > '2025-10-01'::DATE;
+SELECT * FROM {{ params.source }}.{{ params.from_table_name }};
 
--- 1. Zero-pad the zip codes. When zip comes from the `patient` table, they have been censored to only have the first 3 digits. Otherwise, zips seem to be formatted correctly.
-UPDATE {{ params.source }}.{{ params.to_table_name }} SET zip = RPAD(zip, 5, '0');
+-- 1. Zero-pad the zip codes. Zip always comes from `dim_npi_hcp_address` here (never
+-- the `patient` table), so we're always dealing with genuine zip5s, never a
+-- ZIP3-censored patient zip -- no need to worry about distinguishing the two here.
+-- A genuine 5-digit zip starting with one or two zeros (Holtsville NY 00501/00544,
+-- New England, mid-Atlantic, PR/VI) loses those leading zeros upstream, where it
+-- round-trips through an int64 parquet column -- those land here as a 3- or
+-- 4-character string and need left-padding to restore the true zip.
+-- NB: if this table ever starts sourcing zip from the `patient` table again, those
+-- would arrive pre-censored to 3 digits (real ZIP3, not a truncated zip5) and would
+-- need to be filtered out instead, since Zip3 isn't currently supported by most of
+-- our downstream systems -- previously this was done by right-padding to a
+-- representative ZIP3-area code (RPAD(zip, 5, '0'), treating '123' as '12300') before
+-- being dropped outright; length alone can't distinguish that case from the
+-- double-leading-zero zip5 case handled below.
+UPDATE {{ params.source }}.{{ params.to_table_name }}
+SET zip = LPAD(zip, 5, '0')
+WHERE LENGTH(zip) IN (3, 4);
 
 -- 2. Rename the columns to the names in the signals_map (names we're already
 --    committed to using downstream).
@@ -38,19 +51,57 @@ DELETE FROM {{ params.source }}.{{ params.to_table_name }} WHERE
     time_value > '{{ params.now }}'::DATE
     OR time_value < '2010-01-01'::DATE;
 
--- 6. Fill in missing age_group values.
-UPDATE {{ params.source }}.{{ params.to_table_name }}
-    SET age_group = 'All'
+-- 6. Add a genuine "All ages" row per remaining key combination, summing
+-- signal columns across every age_group stratum -- including rows with
+-- unknown age (age_group IS NULL, no birthdate on file upstream), so their
+-- counts aren't silently dropped from the total. GROUP BY omits age_group
+-- entirely, so NULL-age rows fold into the same group as the real age
+-- buckets here rather than forming their own group.
+INSERT INTO {{ params.source }}.{{ params.to_table_name }} (
+    {% for key_col in params.key_columns -%}
+        {{ key_col }},
+    {% endfor -%}
+    {% for signal_col in params.signal_columns -%}
+        {{ signal_col }}{{ "," if not loop.last }}
+    {% endfor -%}
+)
+SELECT
+    {% for key_col in params.key_columns -%}
+        {% if key_col == 'age_group' -%}
+            'All',
+        {% else -%}
+            {{ key_col }},
+        {% endif -%}
+    {% endfor -%}
+    {% for signal_col in params.signal_columns -%}
+        SUM({{ signal_col }}) AS {{ signal_col }}{{ "," if not loop.last }}
+    {% endfor -%}
+FROM {{ params.source }}.{{ params.to_table_name }}
+GROUP BY
+    {% for key_col in params.key_columns -%}
+        {% if key_col != 'age_group' -%}
+            {% if not loop.last -%}
+                {{ key_col }},
+            {% else -%}
+                {{ key_col }}
+            {% endif -%}
+        {% endif -%}
+    {% endfor -%};
+
+-- 7. Drop the unknown-age rows -- their counts are already folded into the
+-- "All ages" aggregate above, and we don't want to expose an "unknown age"
+-- category of its own downstream.
+DELETE FROM {{ params.source }}.{{ params.to_table_name }}
     WHERE age_group IS NULL;
 
--- 7. Replace encountertype column to have better naming
+-- 8. Replace encountertype column to have better naming
 {% for old_val, new_val in params.encountertype_map -%}
     UPDATE {{ params.source }}.{{ params.to_table_name }}
     SET encountertype = REPLACE(encountertype, '{{ old_val }}', '{{ new_val }}')
     WHERE encountertype = '{{ old_val }}';
 {% endfor -%};
 
--- 8. Pivot the encountertype column to create separate columns for each encountertype group and signal
+-- 9. Pivot the encountertype column to create separate columns for each encountertype group and signal
 DROP TABLE IF EXISTS {{ params.source }}.{{ params.to_table_name }}_pivoted;
 CREATE TABLE {{ params.source }}.{{ params.to_table_name }}_pivoted AS
 SELECT
@@ -84,25 +135,3 @@ GROUP BY
 
 DROP TABLE {{ params.source }}.{{ params.to_table_name }};
 ALTER TABLE {{ params.source }}.{{ params.to_table_name }}_pivoted RENAME TO {{ params.to_table_name }};
-
--- 9. Create a smushed version of geo info
--- We need to do this to make our data compatible with the 7-day summing code.
--- 7-day-sum processing only allows 2 specific key columns to be used, geo_value and time_value.
--- So we need to contain all of our geo info in a single column.
-ALTER TABLE {{ params.source }}.{{ params.to_table_name }} ADD COLUMN IF NOT EXISTS geo_value TEXT;
-UPDATE {{ params.source }}.{{ params.to_table_name }}
-SET geo_value = CONCAT_WS(',',
-    {% for geo_col in params.geo_cols -%}
-        -- Built-in string concatenation functions drop NULLs.
-        -- However, sometimes our geo fields are NULL and we need to preserve them.
-        -- In that case, replace a true NULL with a string "NULL"
-        COALESCE({{ geo_col }}, 'NULL'){{"" if loop.last else "," }}
-    {% endfor -%}
-);
-
-
--- 10. Drop unused geo columns
--- We will be reconstructing these later.
-{% for geo_col in params.geo_cols -%}
-ALTER TABLE {{ params.source }}.{{ params.to_table_name }} DROP COLUMN IF EXISTS {{ geo_col }};
-{% endfor -%}

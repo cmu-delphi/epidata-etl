@@ -1,19 +1,6 @@
 # Sleepcycle
 
-## TODO
-
-Dmitry's TODOs to track partial implementation.
-
-- [x] We need to add 7day smoothing signals as well. This is in addition to the
-  regular non-smoothed signals. Smoothing uses the unified
-  `include/sql/common/smooth_long_table.sql` macro (long-shaped: one row per
-  time_value x partition_cols). It gap-fills to contiguous dates, bridges small
-  interior gaps via `min_required`, and truncates each series at the latest
-  fully-present 7-day window so the right edge doesn't churn as recent days
-  backfill. (Superseded the earlier bespoke `smooth_counts.sql`, which had a
-  dynamic right-boundary window that shifted version-to-version.)
-
-- [ ] Aggregation to levels other than state?
+See high-level differential privacy goals and design in [the spec doc](../INDICATOR_ANALYSIS_SUMMARY.md), along with more up-to-date info about the data source and data contents.
 
 ## Notes
 
@@ -40,6 +27,7 @@ read was incomplete and dropped `pct_cough_2_plus`).
 | `avg_median_respiratory_rate` | FLOAT | NULLABLE | |
 | `avg_median_respiratory_rate_deviation` | FLOAT | NULLABLE | |
 | `pct_cough_2_plus` | FLOAT | NULLABLE | **percentage [0, 100]** (mean 9.86, median ~4.5), 0 nulls; active DP measure |
+| `pct_cough_10_plus` | FLOAT | NULLABLE | **percentage [0, 100]**; active DP measure |
 
 Measure value ranges (from `_inspect_bq.py` `measure_ranges`):
 - `pct_cough_2_plus`: min 0.0, mean 9.86, max 100.0, quartiles `[0, 0, 4.55, 11.76, 100]`, 0 nulls — a [0,100] percent.
@@ -106,41 +94,33 @@ ever needs a denominator a sibling doesn't share. Constants:
 
 ### Moving-average / smoothing SQL macros
 
-Three trailing-window macros live in `include/sql/common/`. They all compute the
+Two trailing-window macros live in `include/sql/common/`. They both compute the
 same idea — a trailing time-window aggregate per series over a date range — but
 differ in table shape, aggregate, and correctness. **`smooth_long_table.sql` is
-the intended standard going forward**; the other two predate it and are still
-wired into other pipelines.
+the intended standard going forward**; `calculate_parallel_seven_day_sum.sql`
+predates it and is still wired into other pipelines.
+`calculate_moving_avg.sql` predated it too but has been removed — nrevss (its
+only caller) migrated to `smooth_long_table.sql`, using its `period_days` param
+for the weekly cadence.
 
 | macro | agg | table shape | gap-fill | right edge | used by |
 |---|---|---|---|---|---|
-| `smooth_long_table.sql` | AVG or SUM | **long**: `time_value` × `partition_cols`, one `value_col` | per-series date range, bounded by each series' own (min, max) real day | ends at the series' own last real day; `min_required` alone governs how much of the trailing window may be missing (no full-window cutoff) | sleepcycle |
-| `calculate_moving_avg.sql` | AVG | **wide**: single `signal_col` (+ `extra_partition_cols`) | `geo_value` × dates only | none | nrevss |
+| `smooth_long_table.sql` | AVG or SUM | **long**: `time_value` × `partition_cols`, one `value_col` | per-series date range, bounded by each series' own (min, max) real day | ends at the series' own last real day; `min_required` alone governs how much of the trailing window may be missing (no full-window cutoff) | sleepcycle, nrevss |
 | `calculate_parallel_seven_day_sum.sql` | SUM | **wide**: multiple `signal_cols` | `geo_value` × dates | none (first 6 days dropped on the *left*) | claims, nickel |
 
-**How they differ.** The wide macros carry each signal as its own column and
-identify a series by `geo_value` (plus, for `calculate_moving_avg`, optional
-`extra_partition_cols`). `smooth_long_table` carries signals as *rows* (a
-`measure`/signal value in the long table) and takes an arbitrary
+**How they differ.** The wide macro carries each signal as its own column and
+identifies a series by `geo_value` only. `smooth_long_table` carries signals as
+*rows* (a `measure`/signal value in the long table) and takes an arbitrary
 `partition_cols` list, so one call smooths every series regardless of how many
 signal/geo dimensions there are. It is also the only one that gap-fills per
 series (not globally) and bounds both edges to that series' own real data
 range, so a series that starts late or lags behind never gets padded with
-days it has no data for.
+days it has no data for. `smooth_long_table` also supports non-daily cadences
+via `period_days` (default 1) — `window_periods` counts periods, not calendar
+days, so a weekly source like nrevss sets `period_days=7`.
 
 **Known issues.**
 
-- `calculate_moving_avg.sql`:
-  1. **Won't render without `extra_partition_cols`** — the bare-column SELECT
-     line emits a stray `,` and Postgres rejects it. It only runs in the
-     partitioned mode.
-  2. **Broken gap-fill in that mode.** The scaffold cross-joins only `geo_value`
-     and the left join keys on `(geo_value, time_value)`, *not* the partition
-     cols. A fully-absent `(geo, date)` comes back with NULL partition cols and
-     orphans into a junk partition; multiple partition values at one
-     `(geo, date)` fan out. So recent gaps surface as NULL/garbage rather than
-     smoothed values.
-  3. No right-edge handling.
 - `calculate_parallel_seven_day_sum.sql`:
   1. Series key is `geo_value` only — no room for an extra series dimension
      (e.g. measure/pathogen) beyond the multiple value columns.
@@ -153,7 +133,7 @@ days it has no data for.
      `smooth_long_table`'s truncation is designed to prevent.
 - `smooth_long_table.sql`:
   1. A series whose real range never reaches a full window (max_time -
-     min_time < window_days - 1) has no valid output day and is withheld
+     min_time < window_periods - 1) has no valid output day and is withheld
      entirely.
   2. The `min_allowed_week_size == 0` zero-fill convention is available via
      `null_fill='zero'` (missing days count as 0 rather than being excluded);
@@ -166,7 +146,7 @@ last caller is gone.
 
 ### Differential Privacy
 
-See differential privacy design notes in [`DIFFERENTIAL_PRIVACY.md`](DIFFERENTIAL_PRIVACY.md).
+See differential privacy design notes in [`DIFFERENTIAL_PRIVACY.md`](DIFFERENTIAL_PRIVACY.md), and high-level goals and design in [the spec doc](../INDICATOR_ANALYSIS_SUMMARY.md).
 The DP step is implemented in Python (`dags/common/pipeline/utils/dp_noise.py`). A pgcrypto SQL twin
 (with bit-parity tests) was prototyped and removed; search the commit log for
 "sql twin" to recover it.

@@ -19,7 +19,7 @@ Percents are provided.
 They are calculated from raw counts by Pophive in their cleaning process.
 Weeks are epiweek, dates given are Saturdays (last day of each week).
 Published about twice a month as CSV via GitHub (public) at state and national granularity.
-Also available split by age groups (1-4, 5-17, 18-49, 50-64, 65+).
+Also available split by age groups (<1, 1-4, 5-17, 18-49, 50-64, 65+).
 Low sample sizes (<10) are replaced with the value 5, _and_ flagged in a separate column as being suppressed.
 
 ### Publishing restrictions
