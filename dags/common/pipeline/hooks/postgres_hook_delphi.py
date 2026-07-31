@@ -110,7 +110,9 @@ class PostgresHookDelphi(PostgresHook):
             downloaded_path = s3_hook.download_file(
                 key=s3_key, bucket_name=s3_bucket, local_path=tmpdir, preserve_file_name=True
             )
-            self.logger.info("Downloaded S3 file", s3_filepath=downloaded_path)
+            self.logger.info(
+                "Downloaded S3 file", s3_filepath=downloaded_path, file_bytes=Path(downloaded_path).stat().st_size
+            )
             if s3_key.endswith(".parquet"):
                 self.write_parquet_file_to_postgres(
                     parquet_filepath=downloaded_path,
@@ -174,11 +176,18 @@ class PostgresHookDelphi(PostgresHook):
         # these load tables is meaningless.
         duck.execute("SET preserve_insertion_order = false; SET threads = 4; SET memory_limit = '2GB';")
         duck.execute(f"ATTACH '{dsn}' AS pg (TYPE postgres)")
+        # Reads only the parquet footer metadata, not the data itself.
+        num_rows, num_row_groups = duck.execute(
+            "SELECT num_rows, num_row_groups FROM parquet_file_metadata(?)", [parquet_filepath]
+        ).fetchone()
         self.logger.info(
             "Streaming parquet to Postgres via duckdb",
             parquet_filepath=parquet_filepath,
             postgres_table_name=postgres_table_name,
             mode=mode,
+            file_bytes=Path(parquet_filepath).stat().st_size,
+            rows=num_rows,
+            row_groups=num_row_groups,
         )
         if mode in ("create", "drop-create") and schema_types is None:
             cols = [row[0] for row in duck.execute(f"DESCRIBE FROM read_parquet('{parquet_filepath}')").fetchall()]
@@ -318,6 +327,7 @@ class PostgresHookDelphi(PostgresHook):
             self.logger.info(sql_to_execute)
             cursor.copy_expert(sql_to_execute, csv_reader)
             conn.commit()
+            self.logger.info("Loaded CSV into Postgres", postgres_table_name=postgres_table_name, rows=cursor.rowcount)
         except Exception as e:
             conn.rollback()
             raise ValueError(f"Error inserting into Postgres table: {e}")
