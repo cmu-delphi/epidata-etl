@@ -1,6 +1,6 @@
 """indicator pipeline for nickel"""
 
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 
 from airflow.sdk import Asset, dag, task
