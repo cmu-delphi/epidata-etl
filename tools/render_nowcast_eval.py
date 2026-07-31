@@ -130,6 +130,8 @@ def render(
         eval_configs_mod = importlib.import_module(f"dags.delphi_{pipeline}.utils.nowcast_eval_configs")
         raw_configs = eval_configs_mod.EVAL_CONFIGS
         pipeline_exclude_geos = list(getattr(eval_configs_mod, "EXCLUDE_GEOS", []))
+        pipeline_max_prediction_value: float | None = getattr(eval_configs_mod, "MAX_PREDICTION_VALUE", None)
+        pipeline_coverage_horizons: list[int] | None = getattr(eval_configs_mod, "COVERAGE_HORIZONS", None)
     except ModuleNotFoundError:
         typer.echo(f"No eval configs found at dags.delphi_{pipeline}.utils.nowcast_eval_configs", err=True)
         raise typer.Exit(1)
@@ -187,6 +189,7 @@ def render(
             exclude_geos=_exclude_geos,
             versioning_sql=versioning_sql,
             truth_query=truth_query,
+            max_prediction_value=pipeline_max_prediction_value,
         )
     finally:
         conn.close()
@@ -225,6 +228,16 @@ def render(
                 "NOWCAST_EVAL_CONFIGS": json.dumps(eval_data.annotated_configs),
                 "NOWCAST_GENERATED_AT": generated_at,
                 "NOWCAST_EXCLUDE_GEOS": json.dumps(list(_exclude_geos)),
+                **(
+                    {"NOWCAST_MAX_PREDICTION_VALUE": str(pipeline_max_prediction_value)}
+                    if pipeline_max_prediction_value is not None
+                    else {}
+                ),
+                **(
+                    {"NOWCAST_COVERAGE_HORIZONS": json.dumps(pipeline_coverage_horizons)}
+                    if pipeline_coverage_horizons is not None
+                    else {}
+                ),
             }
 
             for geo_type in _geo_types:

@@ -190,18 +190,22 @@ def compute_coverage_data(
     coverage_data: pl.DataFrame,
     model_config_lookup: pl.DataFrame,
     geo_type: str,
+    coverage_horizons: list[int] | None = None,
 ) -> tuple[pl.DataFrame, pl.DataFrame]:
     """Compute global reliability and per-geo ACE from coverage_data.
 
     Returns (global_coverage, ace_by_geo).
-    global_coverage columns: model, target, quantile_level, config, global_coverage, total_obs.
+    global_coverage columns: model, target, horizon, lag, quantile_level, config, global_coverage, total_obs.
     ace_by_geo columns: model, target, geo_type, geo_value, config, ace.
 
     If coverage_data is empty, returns empty DataFrames with those schemas.
+    coverage_horizons: horizons to include (e.g. [0, -2, -4, -8]); None includes all.
     """
     _global_schema = {
         "model": pl.String,
         "target": pl.String,
+        "horizon": pl.Int32,
+        "lag": pl.Int32,
         "quantile_level": pl.Float64,
         "config": pl.String,
         "global_coverage": pl.Float64,
@@ -218,17 +222,21 @@ def compute_coverage_data(
     if coverage_data.is_empty():
         return pl.DataFrame(schema=_global_schema), pl.DataFrame(schema=_ace_schema)
 
-    joined = coverage_data.join(model_config_lookup, on="model", how="left")
+    horizon_filter = pl.col("horizon").is_in(coverage_horizons) if coverage_horizons is not None else pl.lit(True)
+    joined = coverage_data.filter(horizon_filter).join(model_config_lookup, on="model", how="left")
 
     global_coverage = (
-        joined.group_by(["model", "target", "quantile_level", "config"])
+        joined.group_by(["model", "target", "horizon", "quantile_level", "config"])
         .agg(
             (pl.col("empirical_coverage") * pl.col("n_obs")).sum().alias("_w"),
             pl.col("n_obs").sum().cast(pl.Int64).alias("total_obs"),
         )
-        .with_columns(global_coverage=pl.col("_w") / pl.col("total_obs"))
+        .with_columns(
+            global_coverage=pl.col("_w") / pl.col("total_obs"),
+            lag=(-pl.col("horizon")).cast(pl.Int32),
+        )
         .drop("_w")
-        .sort("quantile_level")
+        .sort(["lag", "quantile_level"])
         .select(list(_global_schema.keys()))
     )
 

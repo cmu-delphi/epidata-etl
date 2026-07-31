@@ -28,6 +28,9 @@ _UNIVERSAL = {
 
 # US territories with intermittent NHSN reporting; excluded from evaluation to
 # avoid spurious null-model scores from fill-value fallback.
+MAX_PREDICTION_VALUE: float | None = 15_000
+COVERAGE_HORIZONS: list[int] = [0, -2, -4, -8]
+
 EXCLUDE_GEOS: list[tuple[str, str]] = [
     ("state", "as"),  # American Samoa
     ("state", "gu"),  # Guam

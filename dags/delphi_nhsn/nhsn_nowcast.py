@@ -63,4 +63,5 @@ nhsn_nowcast_evaluation = make_nowcast_evaluation_dag(
     exclude_geos=_NHSN_EXCLUDE_GEOS,
     extra_tags=[GLOBAL_CONST.TAG_NOWCAST],
     eval_dag_name="nhsn_nowcast_evaluation_sat",
+    versioning_notes="",
 )

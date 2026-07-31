@@ -39,11 +39,28 @@ scores = build_scores(_raw_scores, NULL_NOWCASTERS, _EXCLUDE_GEOS or None)
 targets = scores["target"].unique().sort().to_list()
 models = scores.filter(~pl.col("nowcaster").is_in(list(NULL_NOWCASTERS)))["model"].unique().sort().to_list()
 _predictions_path = os.getenv("NOWCAST_PREDICTIONS_PARQUET")
-predictions = (
+_max_prediction_value = float(os.getenv("NOWCAST_MAX_PREDICTION_VALUE", "inf"))
+_predictions_raw = (
     pl.read_parquet(_predictions_path)
     if _predictions_path and os.path.exists(_predictions_path)
     else pl.DataFrame()
 )
+_Q_GROUP = ["model", "geo_type", "geo_value", "origin_date", "target_end_date", "target"]
+if not _predictions_raw.is_empty():
+    predictions = (
+        _predictions_raw
+        .sort([*_Q_GROUP, "quantile_level"])
+        .with_columns(pl.col("value").sort().over(_Q_GROUP))
+    )
+    if _max_prediction_value < float("inf"):
+        predictions = predictions.with_columns(
+            pl.when(pl.col("value").max().over(_Q_GROUP) > _max_prediction_value)
+            .then(pl.lit(None, dtype=pl.Float64))
+            .otherwise(pl.col("value"))
+            .alias("value")
+        )
+else:
+    predictions = _predictions_raw
 _context_path = os.getenv("NOWCAST_CONTEXT_PARQUET")
 context_data = (
     pl.read_parquet(_context_path)
@@ -165,9 +182,16 @@ _fit_dates = (
 )
 
 _config_rows = [
-    {"model": cfg["model"], "signal": cfg["signal"], "artifact_id": cfg.get("artifact_id"), **cfg.get("params", {})}
+    {
+        "model": cfg["model"],
+        "signal": cfg["signal"],
+        "artifact_id": cfg.get("artifact_id"),
+        "null_count": cfg.get("null_count", 0),
+        "null_pct": cfg.get("null_pct", 0.0),
+        **cfg.get("params", {}),
+    }
     for cfg in EVAL_CONFIGS
-    if cfg.get("model") != "null"
+    if cfg.get("model") != "null" and cfg.get("signal") in targets
 ]
 
 _configs_df = None
@@ -321,7 +345,8 @@ def _joint_over_time_chart(metric, ylabel, log_scale, baseline_y):
         return alt.layer(*layers).properties(title=f"{ylabel} over time ({GEO_TYPE})", width=700, height=250)
 
 
-_global_coverage, _ace_by_geo = compute_coverage_data(coverage_data, _model_config_lookup, GEO_TYPE)
+_coverage_horizons = json.loads(os.getenv("NOWCAST_COVERAGE_HORIZONS", "null"))
+_global_coverage, _ace_by_geo = compute_coverage_data(coverage_data, _model_config_lookup, GEO_TYPE, coverage_horizons=_coverage_horizons)
 if not _global_coverage.is_empty():
     _diag = (
         alt.Chart({"values": [{"x": 0.0, "y": 0.0}, {"x": 1.0, "y": 1.0}]})
@@ -337,6 +362,7 @@ if not _global_coverage.is_empty():
             color=alt.Color("model:N"),
             tooltip=[
                 alt.Tooltip("model:N", title="Model"),
+                alt.Tooltip("lag:O", title="Lag"),
                 alt.Tooltip("quantile_level:Q", format=".2f", title="Nominal"),
                 alt.Tooltip("global_coverage:Q", format=".3f", title="Empirical"),
                 alt.Tooltip("total_obs:Q", format=",d", title="Obs"),
@@ -346,12 +372,8 @@ if not _global_coverage.is_empty():
     )
     _reliability_chart = (
         alt.layer(_diag, _rel_line, data=_global_coverage)
-        .facet(facet=alt.Facet("target:N"), columns=2)
-        .properties(title="Reliability diagram")
-        if len(targets) > 1
-        else alt.layer(_diag, _rel_line, data=_global_coverage).properties(
-            title="Reliability diagram", width=350, height=300,
-        )
+        .facet(column=alt.Column("lag:O", title="Lag", sort="ascending"))
+        .properties(title="Reliability diagram by lag")
     )
     _ace_heatmap = (
         alt.Chart(_ace_by_geo)

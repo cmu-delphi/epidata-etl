@@ -342,7 +342,7 @@ def build_coverage_from_preds(
     return (
         all_preds.join(truth_df, on=["target", "target_end_date", "geo_type", "geo_value"], how="inner")
         .with_columns(covered=(pl.col("true_value") <= pl.col("value")).cast(pl.Float64))
-        .group_by(["model", "target", "geo_type", "geo_value", "quantile_level"])
+        .group_by(["model", "target", "geo_type", "geo_value", "quantile_level", "horizon"])
         .agg(
             pl.col("covered").mean().alias("empirical_coverage"),
             pl.col("covered").count().alias("n_obs"),
@@ -436,6 +436,7 @@ def assemble_evaluation_data(
     exclude_geos: list[tuple[str, str]] | None,
     versioning_sql: str,
     truth_query: str,
+    max_prediction_value: float | None = None,
 ) -> EvaluationData:
     """Assemble all DataFrames needed to render an evaluation notebook.
 
@@ -512,6 +513,8 @@ def assemble_evaluation_data(
     truth_df = pl.DataFrame(truth_rows, schema=_TRUTH_SCHEMA, orient="row")
 
     # --- Raw predictions -----------------------------------------------------
+    null_counts: dict[str, int] = {}
+    total_counts: dict[str, int] = {}
     raw_frames = []
     for nowcaster, artifact_id in artifacts:
         pred_table = f"{nowcaster}_{artifact_id}"
@@ -530,18 +533,43 @@ def assemble_evaluation_data(
             parameters=(start_date, end_date),
         )
         if rows:
-            raw_frames.append(
-                pl.DataFrame(rows, schema=_PRED_SCHEMA, orient="row").with_columns(
-                    nowcaster=pl.lit(nowcaster),
-                    artifact_id=pl.lit(artifact_id),
-                    model=pl.lit(f"{nowcaster}/{artifact_id[:8]}"),
-                )
+            frame = pl.DataFrame(rows, schema=_PRED_SCHEMA, orient="row").with_columns(
+                nowcaster=pl.lit(nowcaster),
+                artifact_id=pl.lit(artifact_id),
+                model=pl.lit(f"{nowcaster}/{artifact_id[:8]}"),
             )
+            _pred_groups = frame.select(["origin_date", "geo_type", "geo_value", "target_end_date"]).unique()
+            total_counts[artifact_id] = len(_pred_groups)
+            null_counts[artifact_id] = (
+                frame.filter(pl.col("value").is_null())
+                .select(["origin_date", "geo_type", "geo_value", "target_end_date"])
+                .unique()
+                .shape[0]
+            )
+            raw_frames.append(frame)
     all_preds = (
         pl.concat(raw_frames)
         if raw_frames
         else pl.DataFrame(schema={**_PRED_SCHEMA, "nowcaster": pl.String, "artifact_id": pl.String, "model": pl.String})
     )
+
+    # --- Drop out-of-range predictions ---------------------------------------
+    # Crossed quantiles are sorted at notebook render time; only drop groups
+    # where any quantile exceeds the plausible ceiling set by the pipeline.
+    _QUANT_GROUP = ["artifact_id", "origin_date", "geo_type", "geo_value", "target_end_date"]
+    if not all_preds.is_empty() and max_prediction_value is not None:
+        out_of_range = (
+            all_preds.filter(pl.col("quantile_level").is_not_null())
+            .group_by(_QUANT_GROUP)
+            .agg(pl.col("value").max().alias("max_val"))
+            .filter(pl.col("max_val") > max_prediction_value)
+            .select(_QUANT_GROUP)
+        )
+        if len(out_of_range) > 0:
+            oor_counts = out_of_range.group_by("artifact_id").agg(pl.len().alias("n_oor"))
+            for row in oor_counts.iter_rows(named=True):
+                null_counts[row["artifact_id"]] = null_counts.get(row["artifact_id"], 0) + row["n_oor"]
+            all_preds = all_preds.join(out_of_range, on=_QUANT_GROUP, how="anti")
 
     # --- Exclude geos --------------------------------------------------------
     if exclude_geos:
@@ -661,6 +689,20 @@ def assemble_evaluation_data(
 
     # --- Coverage ------------------------------------------------------------
     coverage = build_coverage_from_preds(all_preds, truth_df)
+
+    annotated_configs = [
+        {
+            **cfg,
+            "dropped": null_counts.get(cfg.get("artifact_id"), 0),
+            "dropped %": round(
+                100 * null_counts.get(cfg.get("artifact_id"), 0) / total
+                if (total := total_counts.get(cfg.get("artifact_id"), 0)) > 0
+                else 0.0,
+                1,
+            ),
+        }
+        for cfg in annotated_configs
+    ]
 
     return EvaluationData(
         scores=scores,

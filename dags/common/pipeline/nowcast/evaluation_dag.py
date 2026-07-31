@@ -70,6 +70,8 @@ def make_nowcast_evaluation_dag(
     cross_model_notes: str | None = None,
     per_model_notes: str | None = None,
     eval_dag_name: str | None = None,
+    max_prediction_value: float | None = None,
+    coverage_horizons: list[int] | None = None,
 ) -> DAG:
     """Return a ``{pipeline_id}_nowcast_evaluation`` DAG object.
 
@@ -313,6 +315,7 @@ def make_nowcast_evaluation_dag(
                 exclude_geos=exclude_geos,
                 versioning_sql=versioning_sql,
                 truth_query=_truth_query,
+                max_prediction_value=max_prediction_value,
             )
             scores = eval_data.scores
             versioning = eval_data.versioning
@@ -362,6 +365,16 @@ def make_nowcast_evaluation_dag(
                         **({"NOWCAST_VERSIONING_NOTES": versioning_notes} if versioning_notes else {}),
                         **({"NOWCAST_CROSS_MODEL_NOTES": cross_model_notes} if cross_model_notes else {}),
                         **({"NOWCAST_PER_MODEL_NOTES": per_model_notes} if per_model_notes else {}),
+                        **(
+                            {"NOWCAST_MAX_PREDICTION_VALUE": str(max_prediction_value)}
+                            if max_prediction_value is not None
+                            else {}
+                        ),
+                        **(
+                            {"NOWCAST_COVERAGE_HORIZONS": json.dumps(coverage_horizons)}
+                            if coverage_horizons is not None
+                            else {}
+                        ),
                     }
 
                     for geo_type in _geo_types:
