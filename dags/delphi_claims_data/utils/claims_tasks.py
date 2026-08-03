@@ -60,19 +60,54 @@ def create_normalized(geo_level_col, geo_prefix, source_timestamp_key, report_da
 
 @task
 def calc_seven_day_sum(source_timestamp_key, **context):
+    """Smooth each claims data column independently, then rejoin into one wide row per (time_value, geo_value).
+
+    Columns are smoothed separately (rather than melted to long rows) because
+    denominator/flu1/covid_like/flu_like/mixed need to stay row-aligned for the
+    ratio math in censor_ratio_insert.sql. Smoothing them one at a time via
+    smooth_long_table.sql (instead of the old parallel-columns macro) gives
+    each column its own correct per-geo bounds, rather than one shared/global
+    date range applied to all five.
+    """
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+    smoothed_tables = {}
+    for data_col in CONST.DATA_COLUMNS:
+        to_table_name = f"smoothed_{data_col}_{source_timestamp_key}"
+        pg_hook.run_template(
+            sql=Path("include/sql/common/smooth_long_table.sql"),
+            params={
+                "source": CONST.PIPELINE_ID,
+                "from_table_name": source_timestamp_key,
+                "to_table_name": to_table_name,
+                "value_col": data_col,
+                "partition_cols": ["geo_value"],
+                "agg": "sum",
+                "null_fill": "zero",
+                "window_days": 7,
+                "min_required": 5,
+                "index_cols": ["geo_value"],
+            },
+            context=context,
+        )
+        smoothed_tables[data_col] = to_table_name
+
+    result_table_name = "summed_" + source_timestamp_key
+    # denominator first so it leads the SELECT; any (time_value, geo_value) where
+    # it's NULL is deleted downstream in censor_ratio_insert.sql anyway, so the
+    # shared union-driven macro gives the same result as anchoring to it.
+    tables = {"denominator": smoothed_tables["denominator"]}
+    tables.update({col: table for col, table in smoothed_tables.items() if col != "denominator"})
     pg_hook.run_template(
-        sql=Path("include/sql/common/calculate_parallel_seven_day_sum.sql"),
+        sql=Path("include/sql/common/join_smoothed_columns.sql"),
         params={
-            "source_table_name": source_timestamp_key,
-            "result_table_name": "summed_" + source_timestamp_key,
-            "signal_cols": CONST.DATA_COLUMNS,
             "source": CONST.PIPELINE_ID,
-            "min_allowed_week_size": 5,
+            "to_table_name": result_table_name,
+            "key_cols": ["time_value", "geo_value"],
+            "tables": tables,
         },
         context=context,
     )
-    return "summed_" + source_timestamp_key
+    return result_table_name
 
 
 @task

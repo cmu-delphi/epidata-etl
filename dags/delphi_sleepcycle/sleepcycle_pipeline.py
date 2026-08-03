@@ -4,6 +4,7 @@ Consumes the sleepcycle datalake asset (county-grain CSV in S3, produced by
 sleepcycle_asset.py from BigQuery) and runs:
 
     load raw -> normalize (long) -> DP noise (county) -> geomap (->state)
+        -> smooth -> trim to publish window
         -> insert into versioning table
 
 Modeled on delphi_nssp. The one step
@@ -37,6 +38,7 @@ from dags.delphi_sleepcycle.utils.sleepcycle_tasks import (
     postprocess_sleepcycle_to_long,
     sleepcycle_geomapping,
     smooth_sleepcycle_counts,
+    trim_sleepcycle_to_publish_window,
 )
 
 
@@ -75,8 +77,20 @@ def sleepcycle():
         versioning_config = resolve_config_bundle(
             GLOBAL_CONST.VERSIONING_CONFIG, triggering_asset_events, CONST.ASSET, context
         )
+        # ensure_dag_params writes an explicit null for any DAG param missing from
+        # the asset run's param snapshot, and resolve_config_bundle only falls back
+        # to its default when the key is ABSENT -- so a present-but-null arrives
+        # here as None. Happens whenever an asset run predates a param being added
+        # (e.g. a run that straddles a deploy). Coalesce to this source's default.
+        if versioning_config.get("time_window_days") is None:
+            versioning_config["time_window_days"] = CONST.TIME_WINDOW_DAYS
         return {
             **{k: v for k, v in asset_metadata.items() if k not in versioning_config},
+            # Surfaced top-level on purpose: `config` is a multiple_outputs XComArg,
+            # and XComArg.__getitem__ REPLACES the key instead of nesting, so
+            # config["versioning_config"]["time_window_days"] silently resolves to
+            # None (it looks up a top-level XCom named "time_window_days").
+            "time_window_days": versioning_config["time_window_days"],
             "file_ts": file_ts,
             "table_prefix": table_prefix,
             "load_table_name": f"{table_prefix}_{file_ts}",
@@ -111,7 +125,16 @@ def sleepcycle():
         trigger_rule="none_failed_min_one_success",
     )
 
-    normalize = normalize_sleepcycle_table(config["file_ts"], config["table_prefix"], config["normalized_table_name"])
+    normalize = normalize_sleepcycle_table(
+        config["file_ts"],
+        config["table_prefix"],
+        config["normalized_table_name"],
+        report_ts_nominal=config["source_date"],
+        # Same value versioning uses for its previous-version scan, so the rows
+        # normalize emits can never fall outside the window versioning compares
+        # against (see TIME_WINDOW_DAYS).
+        time_window_days=config["time_window_days"],
+    )
     dp_noise = dp_noise_sleepcycle_table(config["file_ts"], config["table_prefix"])
     crosswalk_table_name = resolve_crosswalk_table_task(version_id=CONST.CROSSWALK_VERSION)
     geomapping = sleepcycle_geomapping(
@@ -120,6 +143,12 @@ def sleepcycle():
         crosswalk_table_name=crosswalk_table_name,
     )
     smoothing = smooth_sleepcycle_counts(config["file_ts"], config["table_prefix"])
+    trim = trim_sleepcycle_to_publish_window(
+        config["file_ts"],
+        config["table_prefix"],
+        report_ts_nominal=config["source_date"],
+        time_window_days=config["time_window_days"],
+    )
     postprocess = postprocess_sleepcycle_to_long(config["file_ts"], config["table_prefix"])
 
     versioning_tasks = make_versioning_tasks(
@@ -146,6 +175,7 @@ def sleepcycle():
         >> dp_noise
         >> geomapping
         >> smoothing
+        >> trim
         >> postprocess
         >> versioning_tasks["before"]
     )

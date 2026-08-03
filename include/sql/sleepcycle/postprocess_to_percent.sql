@@ -37,9 +37,11 @@
 -- user_count) is treated as exact / public; the denominator's own variance is
 -- not folded in.
 --
--- The from_table holds every geo CONST.GEOS computes, including
+-- The from_table holds every geo CONST.GEOS computes, including very small locations in
 -- CONST.CENSORED_GEOS (kept upstream for internal QA); this is the
--- publication boundary, so params.censored_geos is filtered out here.
+-- publication boundary, so only CONST.UNCENSORED_GEOS + allowed locations
+-- from the KEEP_GEOS_LIST are kept here.
+--
 -- params.signal_suffix distinguishes the raw signal ('') from the smoothed one
 -- ('_7dav'). Rows with a NULL/<=0 denominator or a NULL numerator (e.g. a
 -- smoothed value below the min-days threshold) are dropped, not emitted as NULL.
@@ -88,10 +90,20 @@ FROM (
            AND n.geo_type  = d.geo_type
            AND n.geo_value = d.geo_value
         WHERE n.measure = '{{ num }}'
-          AND d.measure = '{{ denom }}'
-          AND n.value IS NOT NULL
-          AND d.value > 0
-          AND n.geo_type NOT IN {{ params.censored_geos }}
+            AND d.measure = '{{ denom }}'
+            AND n.value IS NOT NULL
+            AND d.value > 0
+            AND (
+                n.geo_type IN {{ params.keep_geos }}
+                {% if params.keep_specific_locations -%}
+                -- Use IN-VALUES here so comparisons to keep list are hash lookups
+                OR (n.geo_type, n.geo_value) IN (VALUES
+                    {% for keep_geotype, keep_geoval in params.keep_specific_locations -%}
+                    ('{{ keep_geotype }}', '{{ keep_geoval }}'){{ "," if not loop.last }}
+                    {% endfor %}
+                )
+                {%- endif %}
+            )
     ) calc
 ) wilson
 {{ "UNION ALL" if not loop.last else "" }}

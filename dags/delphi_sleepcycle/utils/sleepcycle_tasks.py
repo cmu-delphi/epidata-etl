@@ -1,7 +1,7 @@
 """tasks for delphi_sleepcycle.
 
 This pipeline runs in *count* space and differs in shape from the other indicators
-(load -> normalize -> DP noise -> geomap -> smooth -> post-process -> versioning):
+(load -> normalize -> DP noise -> geomap -> smooth -> trim -> post-process -> versioning):
 
     normalize    raw county CSV -> long table of additive COUNTS (numerator
                  counts + a user_count denominator measure)
@@ -11,9 +11,11 @@ This pipeline runs in *count* space and differs in shape from the other indicato
                  crosswalk (count-like; SUM(num)/SUM(denom) is the
                  user_count-weighted rate at that geo)
     smooth       7-day windowed mean of the counts (in addition to the raw counts)
+    trim         drop the smoothing-warmup rows normalize kept as inputs, so only
+                 rows with a complete smoothing window are published
     post-process divide numerator/denominator back to a percent, clip [0,100],
-                 and drop CONST.CENSORED_GEOS (small enough to be individually
-                 identifying) before the long/versioning table
+                 and drop some locations from CONST.CENSORED_GEOS (small enough to potentially
+                 extremely noise after DP noising process) before the long/versioning table
 
 Counts are additive, so geo-agg and smoothing are exact linear sums that commute;
 the DP noise lands on the numerator (the thing with L1 sensitivity); and the one
@@ -50,13 +52,20 @@ def _source_time(file_ts: str) -> str:
 
 
 @task
-def normalize_sleepcycle_table(file_ts, load_table_prefix, table_name_normalized, **context):
-    """Pivot the raw county CSV to a long count table.
+def normalize_sleepcycle_table(
+    file_ts, load_table_prefix, table_name_normalized, report_ts_nominal, time_window_days, **context
+):
+    """Pivot the raw county CSV to a long count table, windowed to recent dates.
 
     Always destroys the destination table. Emits, per (time, geo): one numerator
     COUNT row per ACTIVE_MEASURES measure (proportion * user_count) plus one
     user_count denominator measure row. Widen CONST.ACTIVE_MEASURES as the other
     measures are validated.
+
+    The raw snapshot holds the full source history (the asset step doesn't
+    window), so this is where `time_window_days` narrows it -- before the pivot
+    triples the row count. Anchored on report_ts_nominal, so replays are
+    deterministic; -1 keeps everything.
     """
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     pg_hook.run_template(
@@ -65,6 +74,9 @@ def normalize_sleepcycle_table(file_ts, load_table_prefix, table_name_normalized
             "source": CONST.PIPELINE_ID,
             "from_table_name": f"{load_table_prefix}_{file_ts}",
             "to_table_name": table_name_normalized,
+            "report_ts_nominal": report_ts_nominal,
+            # None means unset, not "no window" -- see CONST.publish_window_for.
+            "time_window_days": CONST.TIME_WINDOW_DAYS if time_window_days is None else time_window_days,
             "date_column": CONST.DATE_COLUMN_NAME,
             "geo_column": CONST.GEO_COLUMN_NAME,
             "sample_size_column": CONST.SAMPLE_SIZE_COLUMN,
@@ -144,8 +156,9 @@ def sleepcycle_geomapping(file_ts, load_table_prefix, crosswalk_table_name, **co
     weight is 1 for nested county->X, SUM(num) / SUM(denom) downstream is
     exactly the user_count-weighted X-level rate.
 
-    Every geo in CONST.GEOS is computed here, including CENSORED_GEOS -- they're
-    kept for internal QA but withheld from publication in
+    Every geo in CONST.GEOS is computed here, including CENSORED_GEOS -- all locations
+    at these geolevels are kept for internal QA but some specific locations that
+    are either very small or very noisy post-DP are withheld from publication in
     postprocess_sleepcycle_to_long (see postprocess_to_percent.sql). Every
     statement runs in one transaction so the all-geo count table is atomic.
 
@@ -241,6 +254,34 @@ def smooth_sleepcycle_counts(file_ts, load_table_prefix, **context) -> str:
 
 
 @task
+def trim_sleepcycle_to_publish_window(file_ts, load_table_prefix, report_ts_nominal, time_window_days, **context):
+    """Drop the smoothing-warmup rows, leaving only what gets published.
+
+    normalize keeps CONST.WARMUP_DAYS more history than we publish so that every
+    published row has a complete smoothing window. Those extra rows have served
+    their purpose by now; publishing them would make each time_value revise
+    itself as the window slides past (see CONST.publish_window_for). Runs on the
+    raw and smoothed counts alike so a signal and its _7dav sibling cover the
+    same range. No-op when the ingest window is -1 (bootstrap, full history).
+    """
+    publish_window_days = CONST.publish_window_for(time_window_days)
+    if publish_window_days < 0:
+        return
+    pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+    for table_name in (f"{load_table_prefix}_counts_{file_ts}", f"{load_table_prefix}_counts_smoothed_{file_ts}"):
+        pg_hook.run_template(
+            sql=Path("include/sql/sleepcycle/trim_to_publish_window.sql"),
+            params={
+                "source": CONST.PIPELINE_ID,
+                "table_name": table_name,
+                "report_ts_nominal": report_ts_nominal,
+                "publish_window_days": publish_window_days,
+            },
+            context=context,
+        )
+
+
+@task
 def postprocess_sleepcycle_to_long(file_ts, load_table_prefix, **context):
     """Divide counts back to a percent, clip to [0,100], insert into the long table.
 
@@ -254,9 +295,10 @@ def postprocess_sleepcycle_to_long(file_ts, load_table_prefix, **context):
     into Wilson -- so un-noised measures (noise_var 0) get the plain Wilson
     interval automatically, with no scale plumbed in from here.
 
-    This is also the publication boundary: CONST.CENSORED_GEOS (county, msa,
-    hrr -- small enough to be individually identifying) are computed upstream
-    for internal QA but excluded here, so only CONST.UNCENSORED_GEOS reach the
+    This is also the publication boundary: CONST.CENSORED_GEOS (county and msa 
+    -- small enough to be potentially very perturbed by DP noising) are computed upstream
+    for internal QA but not all component locations are published. Only 
+    CONST.UNCENSORED_GEOS + allowed locations from the KEEP_GEOS_LIST reach the 
     long/versioning table.
     """
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
@@ -278,6 +320,9 @@ def postprocess_sleepcycle_to_long(file_ts, load_table_prefix, **context):
         (f"{load_table_prefix}_counts_{file_ts}", ""),
         (f"{load_table_prefix}_counts_smoothed_{file_ts}", CONST.SMOOTHED_SUFFIX),
     ]
+    # Get pairs of geo_type, geo_value to keep
+    specific_geos_df = pl.read_csv(CONST.KEEP_GEOS_LIST_PATH, schema_overrides={"geo_value": pl.Utf8})[["geo_type", "geo_value"]]
+    specific_geos_tuples = [tuple(x) for x in specific_geos_df.iter_rows()]
     for from_table, signal_suffix in sources:
         pg_hook.run_template(
             sql=Path("include/sql/sleepcycle/postprocess_to_percent.sql"),
@@ -287,7 +332,8 @@ def postprocess_sleepcycle_to_long(file_ts, load_table_prefix, **context):
                 "from_table_name": from_table,
                 "signal_suffix": signal_suffix,
                 "measure_denominators": CONST.MEASURE_DENOMINATORS,
-                "censored_geos": tuple(CONST.CENSORED_GEOS),
+                "keep_geos": tuple(CONST.UNCENSORED_GEOS),
+                "keep_specific_locations": specific_geos_tuples,
             },
             context=context,
         )

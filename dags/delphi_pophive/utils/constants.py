@@ -41,11 +41,11 @@ CROSSWALK_VERSION = 20251017
 DATE_COLUMN_NAME = "time_value"
 
 AGE_GROUPS_MAP = {
-    "<1 Years": "0-1",
-    "1-4 Years": "1-5",
-    "18-49 Years": "18-50",
-    "5-17 Years": "5-18",
-    "50-64 Years": "50-65",
+    "<1 Years": "<1",
+    "1-4 Years": "1-4",
+    "5-17 Years": "5-17",
+    "18-49 Years": "18-49",
+    "50-64 Years": "50-64",
     "65+ Years": "65+",
     "Total": "all",
 }

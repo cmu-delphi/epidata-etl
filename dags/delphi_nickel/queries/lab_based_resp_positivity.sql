@@ -163,7 +163,7 @@ flupanel_deduplicated AS (
         zip,
         nickel_patient_id,
         labloinc,
-        CASE WHEN COUNT(resultqual IN ('DETECTED', 'POSITIVE')) >= 1
+        CASE WHEN SUM(CASE WHEN resultqual IN ('DETECTED', 'POSITIVE') THEN 1 ELSE 0 END) >= 1
             THEN 'POSITIVE'
             ELSE 'NEGATIVE'
         END AS resultqual

@@ -6,7 +6,7 @@ from datetime import datetime
 import pendulum
 import structlog
 from airflow.exceptions import AirflowFailException
-from airflow.sdk import Label, Metadata, PokeReturnValue, dag, task
+from airflow.sdk import Label, Metadata, Param, PokeReturnValue, dag, task
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_sleepcycle.utils.constants as CONST
@@ -19,7 +19,22 @@ from dags.common.asset.utils.helper_functions import (
     throttle_asset_event,
 )
 
-DAG_PARAMS = GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS | GLOBAL_CONST.DAG_CONTROL_PARAMS
+DAG_PARAMS = (
+    GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS
+    | GLOBAL_CONST.DAG_CONTROL_PARAMS
+    | {
+        # Overrides the global -1 default: the pull is unwindowed, so the
+        # snapshot carries all of history and the pipeline has to narrow it.
+        "time_window_days": Param(
+            default=CONST.TIME_WINDOW_DAYS,
+            type="integer",
+            description=(
+                "Days of history, back from the snapshot's report date, that normalize keeps and "
+                "that versioning scans for previous versions. -1 processes the snapshot in full."
+            ),
+        )
+    }
+)
 
 
 @dag(
@@ -56,7 +71,7 @@ def sleep_cycle_asset():
             return "check_for_updates"
         # when
         elif re.search("backfill", context["run_id"]):
-            raise AirflowFailException("Backfill should be run with SLEEP_CYCLE_backfill_assets")
+            raise AirflowFailException(f"Backfill should be run with {CONST.PIPELINE_ID}_backfill_asset")
 
     @task.sensor(
         poke_interval=CONST.POKE_INTERVAL_IN_MIN * 60,
@@ -104,11 +119,9 @@ def sleep_cycle_asset():
         aws_conn_id=GLOBAL_CONST.AWS_CONN_ID,
         gcp_conn_id=GLOBAL_CONST.GCP_CONN_ID,
         bigquery_sql="pull_from_bigquery.sql",
-        params={
-            "table": f"{CONST.BIGQUERY_PROJECT}.{CONST.BIGQUERY_DATASET}.{CONST.DATA_TABLE}",
-            "date_col": CONST.DATE_COLUMN_NAME,
-            "lookback_months": CONST.BIGQUERY_LOOKBACK_MONTHS,
-        },
+        # Full-table pull, unwindowed: the S3 archive is the complete source of
+        # truth that backfills replay. The pipeline narrows to a window.
+        params={"table": f"{CONST.BIGQUERY_PROJECT}.{CONST.BIGQUERY_DATASET}.{CONST.DATA_TABLE}"},
         s3_bucket=GLOBAL_CONST.AWS_S3_BUCKET,
         s3_key="{{ ti.xcom_pull(task_ids='branch_on_run_type', key='filename') or ti.xcom_pull(task_ids='check_for_updates', key='filename') }}",
         trigger_rule="none_failed_min_one_success",
