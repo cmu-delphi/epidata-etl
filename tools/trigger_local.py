@@ -146,8 +146,10 @@ PIPELINES: list[Pipeline] = [
                 dag_id="pophive_backfill_asset",
                 params=COMMON_PARAMS | {"start_date": "2026-01-05", "end_date": "2026-01-25"},
             ),
-            # Triggers 1 Asset event from your latest snapshot in the lake
-            DagRun(dag_id="pophive_asset_ingestion", params=COMMON_PARAMS),
+            # Triggers 1 Asset event from your latest resp snapshot in the lake
+            DagRun(dag_id="pophive_resp_asset_ingestion", params=COMMON_PARAMS),
+            # Triggers 1 Asset event from your latest diarrhea snapshot in the lake
+            DagRun(dag_id="pophive_diarrhea_asset_ingestion", params=COMMON_PARAMS),
         ],
     ),
     Pipeline(

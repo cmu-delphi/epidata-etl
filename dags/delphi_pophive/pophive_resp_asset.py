@@ -1,4 +1,4 @@
-"""Manage the datalake assets for pophive."""
+"""Manage the datalake assets for pophive (respiratory infections source)."""
 
 import re
 from datetime import datetime
@@ -22,16 +22,23 @@ from dags.common.asset.utils.helper_functions import (
 
 DAG_PARAMS = GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS | GLOBAL_CONST.DAG_CONTROL_PARAMS
 
+RESP_PATH = CONST.PATH_MAPPING[CONST.RESP_PREFIX]
+
 
 @dag(
     start_date=datetime(2025, 4, 1),
-    dag_id=f"{CONST.PIPELINE_ID}_asset_ingestion",
-    tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, CONST.PIPELINE_ID, GLOBAL_CONST.TAG_ASSET_GENERATOR],
+    dag_id=f"{CONST.PIPELINE_ID}_resp_asset_ingestion",
+    tags=[
+        GLOBAL_CONST.TAG_REAL_INDICATOR,
+        CONST.PIPELINE_ID,
+        f"{CONST.PIPELINE_ID}_resp",
+        GLOBAL_CONST.TAG_ASSET_GENERATOR,
+    ],
     schedule=CONST.SCHEDULE,
     max_active_runs=1,
     params=DAG_PARAMS,
 )
-def pophive_asset():
+def pophive_resp_asset():
     @task.branch
     def branch_on_run_type(**context):
         if re.search("manual", context["run_id"]):
@@ -39,10 +46,10 @@ def pophive_asset():
                 GLOBAL_CONST.AWS_CONN_ID,
                 GLOBAL_CONST.AWS_S3_BUCKET,
                 CONST.PIPELINE_ID,
-                metadata_prefix=CONST.GITHUB_PREFIX,
+                metadata_prefix=CONST.RESP_PREFIX,
             )
             if context["params"].get("force_download_new") or not latest_file:
-                result = make_asset_result(CONST.PIPELINE_ID, CONST.GITHUB_PREFIX)
+                result = make_asset_result(CONST.PIPELINE_ID, CONST.RESP_PREFIX)
                 context["ti"].xcom_push(key="filename", value=result["filename"])
                 return "pull_from_api"
             else:
@@ -69,13 +76,13 @@ def pophive_asset():
         if check_if_github_updated(
             GLOBAL_CONST.GITHUB_API_CONN_ID,
             GLOBAL_CONST.AWS_CONN_ID,
-            f"repos/{CONST.OWNER}/{CONST.REPO}/commits?path={CONST.PATH}&per_page=1",
+            f"repos/{CONST.OWNER}/{CONST.REPO}/commits?path={RESP_PATH}&per_page=1",
             GLOBAL_CONST.AWS_S3_BUCKET,
             CONST.PIPELINE_ID,
-            CONST.GITHUB_PREFIX,
+            CONST.RESP_PREFIX,
             "csv.gz",
         ):
-            result = make_asset_result(CONST.PIPELINE_ID, CONST.GITHUB_PREFIX)
+            result = make_asset_result(CONST.PIPELINE_ID, CONST.RESP_PREFIX)
             context["ti"].xcom_push(key="filename", value=result["filename"])
             return PokeReturnValue(is_done=True)
 
@@ -107,7 +114,7 @@ def pophive_asset():
         task_id="pull_from_api",
         http_conn_id=GLOBAL_CONST.GITHUB_DATA_CONN_ID,
         aws_conn_id=GLOBAL_CONST.AWS_CONN_ID,
-        endpoint=f"/{CONST.OWNER}/{CONST.REPO}/refs/heads/main/{CONST.PATH}",
+        endpoint=f"/{CONST.OWNER}/{CONST.REPO}/refs/heads/main/{RESP_PATH}",
         s3_bucket=GLOBAL_CONST.AWS_S3_BUCKET,
         s3_key="{{ ti.xcom_pull(task_ids='branch_on_run_type', key='filename') or ti.xcom_pull(task_ids='check_for_updates', key='filename') }}",
         trigger_rule="none_failed_min_one_success",
@@ -120,7 +127,7 @@ def pophive_asset():
     branch >> Label("use cached") >> asset_metadata
 
 
-pophive_asset()
+pophive_resp_asset()
 
 if __name__ == "__main__":
-    pophive_asset().test()
+    pophive_resp_asset().test()

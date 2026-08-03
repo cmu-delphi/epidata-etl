@@ -60,20 +60,24 @@ def pophive_backfill_dag():
         if context["params"]["load_all_files"]:
             result = [s3_file.__dict__ for s3_file in s3_files]
         else:
-            # Else, group by source date and pick out the latest file for each date
+            # Else, group by (source date, source) and pick out the latest file
+            # for each. Grouping must include the source (metadata prefix):
+            # resp and diarrhea are independent signals, not alternate copies
+            # of the same data, so a diarrhea file must never be dropped as a
+            # "duplicate" of a resp file (or vice versa) sharing a source_date.
             latest_file_by_date = {}
             for s3_file in s3_files:
-                source_date = s3_file.source_date
-                if source_date not in latest_file_by_date:
-                    latest_file_by_date[source_date] = s3_file
+                key = (s3_file.source_date, s3_file.metadata)
+                if key not in latest_file_by_date:
+                    latest_file_by_date[key] = s3_file
                 else:
-                    existing_file = latest_file_by_date[source_date]
+                    existing_file = latest_file_by_date[key]
                     if s3_file.delphi_ts > existing_file.delphi_ts:
-                        latest_file_by_date[source_date] = s3_file
+                        latest_file_by_date[key] = s3_file
             result = [s3_file.__dict__ for s3_file in latest_file_by_date.values()]
 
-        result.sort(key=lambda f: f["source_date"])
-        apply_backfill_order_flags(result, context)
+        result.sort(key=lambda f: (f["source_date"], f.get("metadata", "")))
+        apply_backfill_order_flags(result, context, source_key="metadata")
         return result
 
     @task(
@@ -89,7 +93,7 @@ def pophive_backfill_dag():
             dag_id=CONST.PIPELINE_ID,
             sources=[
                 "main"
-            ],  # Only one queue for Pophive, since there is only one file source and one versioning table.
+            ],  # Only one queue for Pophive: resp and diarrhea both feed the same single versioning table.
             queue_key=merged_file["filename"],
             report_ts_nominal=pendulum.from_format(merged_file["source_date"], "YYYYMMDD"),
         )

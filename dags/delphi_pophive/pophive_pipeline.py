@@ -4,6 +4,7 @@ import re
 from datetime import datetime
 from pathlib import Path
 
+from airflow.exceptions import AirflowFailException
 from airflow.sdk import Asset, dag, task
 
 import dags.common.core.constants as GLOBAL_CONST
@@ -45,6 +46,16 @@ def pophive():
         print_asset_metadata(triggering_asset_events, CONST.ASSET)
         asset_metadata = get_asset_metadata(triggering_asset_events, CONST.ASSET)
 
+        table_prefix = asset_metadata.get("metadata", None)
+        if table_prefix is None:
+            raise AirflowFailException(
+                "Expected 'metadata' field in asset metadata to determine which pophive source (resp/diarrhea) "
+                "this file is. Check upstream asset events."
+            )
+        if table_prefix not in CONST.VALID_PREFIXES:
+            raise AirflowFailException(f"{table_prefix} isn't one of the allowed prefixes: {CONST.VALID_PREFIXES}")
+        table_key = CONST.TABLE_KEY_MAPPING[table_prefix]
+
         file_ts = re.search(r"(\d{8}T\d{6})", asset_metadata["filename"])
         if file_ts is None:
             raise ValueError(
@@ -58,9 +69,16 @@ def pophive():
         return {
             **{k: v for k, v in asset_metadata.items() if k not in versioning_config},
             "file_ts": file_ts,
-            "load_table_name": f"{CONST.SOURCE_TABLE_PREFIX}_{file_ts}",
-            "normalized_table_name": f"pull_data_normalized_{file_ts}",
-            "long_table_name": f"{CONST.LONG_TABLE_PREFIX}_{file_ts}",
+            "table_prefix": table_prefix,
+            "table_key": table_key,
+            "load_table_name": f"{CONST.SOURCE_TABLE_PREFIX}_{table_key}_{file_ts}",
+            "normalized_table_name": f"pull_data_normalized_{table_key}_{file_ts}",
+            "long_table_name": f"{CONST.LONG_TABLE_PREFIX}_{table_key}_{file_ts}",
+            # Cleanup must be scoped to this run's source: resp and diarrhea
+            # files can share file_ts, so a bare file_ts pattern would drop the
+            # sibling run's tables mid-flight. drop_temp_tables_by_pattern already
+            # wraps this in a LIKE '%...%'.
+            "temp_table_pattern": f"{table_key}_{file_ts}",
             "versioning_config": versioning_config,
         }
 
@@ -93,7 +111,9 @@ def pophive():
     )
 
     @task
-    def normalize_pophive_table(from_table_name, to_table_name, **context):
+    def normalize_pophive_table(from_table_name, to_table_name, table_prefix, **context):
+        signal_columns = CONST.SIGNAL_COLUMNS_MAPPING[table_prefix]
+        rename_column_mapping = CONST.COLUMN_RENAME_MAPPING_BY_PREFIX[table_prefix]
         pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
         pg_hook.run_template(
             sql=Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/pophive/normalize_pophive_table.sql"),
@@ -102,16 +122,17 @@ def pophive():
                 "from_table_name": from_table_name,
                 "to_table_name": to_table_name,
                 "date_column": CONST.DATE_COLUMN_NAME,
-                "signal_schema": CONST.SIGNAL_COLUMNS,
-                "columns_to_check": list(CONST.SIGNAL_COLUMNS.keys()),
+                "columns_to_check": list(signal_columns.keys()),
                 "age_groups_mapping": list(CONST.AGE_GROUPS_MAP.items()),
                 "key_columns": CONST.NORMALIZED_KEY_COLUMNS,
-                "rename_column_mapping": list(CONST.COLUMN_RENAME_MAPPING.items()),
+                "rename_column_mapping": list(rename_column_mapping.items()),
             },
             context=context,
         )
 
-    normalize_pophive = normalize_pophive_table(config["load_table_name"], config["normalized_table_name"])
+    normalize_pophive = normalize_pophive_table(
+        config["load_table_name"], config["normalized_table_name"], config["table_prefix"]
+    )
 
     # f-strings force XComArgs into Jinja template strings, which operators
     # need for params/template_fields that go through Param validation.
@@ -119,6 +140,8 @@ def pophive():
     geomapping_tasks = pophive_geomapping_tasks(
         GLOBAL_CONST.PG_CONN_ID,
         config["normalized_table_name"],
+        config["long_table_name"],
+        config["table_prefix"],
         config["file_ts"],
         crosswalk_table_name,
     )
@@ -138,7 +161,7 @@ def pophive():
     )
 
     cleanup = drop_temp_tables_by_pattern(
-        CONST.PIPELINE_ID, GLOBAL_CONST.PG_CONN_ID, config["drop_temp_tables"], config["file_ts"]
+        CONST.PIPELINE_ID, GLOBAL_CONST.PG_CONN_ID, config["drop_temp_tables"], config["temp_table_pattern"]
     )
 
     (
@@ -157,23 +180,28 @@ def pophive():
 def pophive_geomapping_tasks(
     db_conn_id: str,
     table_name_normalized: str,
+    long_table_name: str,
+    table_prefix: str,
     file_ts: str,
     crosswalk_table_name: str,
     **context,
 ):
     """All geomapping for Pophive — nation, state, and HHS — in a single task."""
     pg_hook = PostgresHookDelphi(postgres_conn_id=db_conn_id)
+    signal_columns = CONST.SIGNAL_COLUMNS_MAPPING[table_prefix]
+    table_key = CONST.TABLE_KEY_MAPPING[table_prefix]
 
     # One staging table reused across all signal/geo/fill iterations: each
     # iteration drop-creates it, then immediately merges it into the long
     # table, so reuse is safe within this sequential task. Avoids per-signal
     # `{signal}__{geo}__{file_ts}` names, which risk Postgres' 63-char
-    # identifier truncation as signal names grow.
-    staging_table_name = f"geomap_staging_{file_ts}"
+    # identifier truncation as signal names grow. Namespaced by table_key:
+    # resp and diarrhea runs can be in flight at the same time.
+    staging_table_name = f"geomap_staging_{table_key}_{file_ts}"
 
     def _merge_to_long_table(signal, geo_type, fill_method, from_table):
         pg_hook.run(f"""
-            INSERT INTO {CONST.PIPELINE_ID}.{CONST.LONG_TABLE_PREFIX}_{file_ts} (
+            INSERT INTO {CONST.PIPELINE_ID}.{long_table_name} (
                 signal, geo_type, geo_value, age_group, fill_method, time_value, value
             )
             SELECT '{signal}' as signal, '{geo_type}' as geo_type, geo_value, age_group,
@@ -185,7 +213,7 @@ def pophive_geomapping_tasks(
         """)
 
     # Nation is a simple select.
-    for signal in CONST.SIGNAL_COLUMNS:
+    for signal in signal_columns:
         pg_hook.run(f"""
             DROP TABLE IF EXISTS {CONST.PIPELINE_ID}.{staging_table_name};
             CREATE TABLE {CONST.PIPELINE_ID}.{staging_table_name} AS
@@ -197,7 +225,7 @@ def pophive_geomapping_tasks(
 
     # Save suspicious null-age-group rows before further geomapping. Only happens for
     # the first 9 or drop of data where null age_group seems to reflect censored values.
-    sus_table_name = f"null_age_group_table_{file_ts}"
+    sus_table_name = f"null_age_group_table_{table_key}_{file_ts}"
     sus_condition = "age_group IS NULL"
     pg_hook.run(f"""
         DROP TABLE IF EXISTS {CONST.PIPELINE_ID}.{sus_table_name};
@@ -205,13 +233,13 @@ def pophive_geomapping_tasks(
         BEGIN
             IF (SELECT COUNT(*) FROM {CONST.PIPELINE_ID}.{table_name_normalized} WHERE {sus_condition}) > 0 THEN
                 CREATE TABLE {CONST.PIPELINE_ID}.{sus_table_name} AS
-                SELECT time_value, {",".join(CONST.SIGNAL_COLUMNS)} FROM {CONST.PIPELINE_ID}.{table_name_normalized} WHERE {sus_condition};
+                SELECT time_value, {",".join(signal_columns)} FROM {CONST.PIPELINE_ID}.{table_name_normalized} WHERE {sus_condition};
             END IF;
         END $$;
     """)
 
     # State and HHS require geomapping.
-    for signal, sql_type in CONST.SIGNAL_COLUMNS.items():
+    for signal, sql_type in signal_columns.items():
         rate_like = sql_type == "float"
         run_geomap(
             pg_hook=pg_hook,
@@ -231,7 +259,7 @@ def pophive_geomapping_tasks(
         )
         _merge_to_long_table(signal, "state", "source", staging_table_name)
 
-    for signal, sql_type in CONST.SIGNAL_COLUMNS.items():
+    for signal, sql_type in signal_columns.items():
         rate_like = sql_type == "float"
         for fill_type in ["zero", "ave"]:
             run_geomap(
