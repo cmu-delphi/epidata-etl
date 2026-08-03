@@ -32,12 +32,6 @@ DATA_TABLE = "county_daily"
 # DATA_TABLE now; historically this was `delphi_cmu_county_daily`.
 FRESHNESS_TABLE = "county_daily"
 
-# Rolling lookback for the BigQuery pull. The source is partitioned on `date`
-# (DAY), so this filter prunes partitions rather than scanning the full ~3M-row
-# table. Provisional at 1 month -- revisit once we understand how far back
-# revisions actually reach (see PLAN.md).
-BIGQUERY_LOOKBACK_MONTHS = 1
-
 CROSSWALK_VERSION = 20251017
 LONG_TABLE_NAME = "long"
 
@@ -109,6 +103,60 @@ SMOOTHING_WINDOW_DAYS = 7
 SMOOTHING_MIN_REQUIRED = 5  # need >=5 of 7 days present to report a smoothed value
 SMOOTHED_SUFFIX = "_7dav"
 
+# --- time windows: ingest, warmup, publish ---------------------------------
+# The BigQuery pull is unwindowed (S3 keeps a complete, replayable archive), so
+# each snapshot carries all of history and the pipeline narrows it. Three filters
+# do that, and they are NOT interchangeable:
+#
+#   1. normalize   keeps TIME_WINDOW_DAYS back from the report date. Bounds
+#                  per-run compute -- everything after it (the pivot, DP noise,
+#                  geomap over 7 geo levels, smoothing) scales with this.
+#   2. trim        keeps PUBLISH_WINDOW_DAYS, applied AFTER smoothing. Decides
+#                  what is actually published.
+#   3. versioning  restricts the previous-version scan to TIME_WINDOW_DAYS
+#                  (the shared `time_window_days` control param; see
+#                  GLOBAL_CONST.DEFAULT_VERSIONING_CONFIG_BUNDLE, default -1).
+#
+# The WARMUP_DAYS gap between (1) and (2) is the point of the design. A row needs
+# the SMOOTHING_WINDOW_DAYS - 1 days BEFORE it to be smoothed, so rows at the old
+# edge of the normalize window have truncated smoothing windows. If those rows
+# were published, each time_value would pick up spurious revisions as the window
+# slid past it (6 inputs, then 5, then dropped by SMOOTHING_MIN_REQUIRED) -- and
+# because versioning never touches keys absent from the source, the LAST such
+# artifact would stick as that time_value's permanent final value. Trimming makes
+# the warmup rows inputs only, never outputs, so a published row's smoothing
+# inputs are always complete and rows leave the window by ceasing to be emitted
+# (their last good value stays open) rather than by degrading.
+#
+# Constraint: versioning's window must be >= the trim, or ingest-enrich would
+# drop rows the trim kept. Sharing TIME_WINDOW_DAYS satisfies it by construction.
+#
+# Provisional -- revisit once we understand how far back revisions actually reach
+# (see PLAN.md).
+WARMUP_DAYS = SMOOTHING_WINDOW_DAYS - 1
+PUBLISH_WINDOW_DAYS = 30
+TIME_WINDOW_DAYS = PUBLISH_WINDOW_DAYS + WARMUP_DAYS
+
+
+def publish_window_for(time_window_days: int | None) -> int:
+    """Trim width implied by an ingest window: the window minus its warmup.
+
+    Derived rather than a second constant so an overridden `time_window_days`
+    (a wider backfill replay, say) keeps the same warmup gap instead of silently
+    publishing truncated smoothing. -1 (no ingest window, e.g. the bootstrap
+    entry of a backfill) means publish everything -- the oldest rows in a full
+    history genuinely have no earlier data to smooth against.
+
+    None (an unset param; see the coalesce in resolve_pipeline_config) means
+    "not specified", so it falls back to this source's default rather than to
+    the global -1.
+    """
+    if time_window_days is None:
+        time_window_days = TIME_WINDOW_DAYS
+    if time_window_days < 0:
+        return -1
+    return max(time_window_days - WARMUP_DAYS, 0)
+
 # --- geo resolution -------------------------------------------------------
 # County is present in the source (county_geoid); every other geo is a direct
 # county-> crosswalk join (the crosswalk carries county as a from_type for all
@@ -165,15 +213,16 @@ VERSIONING_SCHEMA = {
 # original noise; adding a later-dated entry (or editing a range) is the
 # contingency knob to re-noise part of history.
 #
-# RE-NOISE SCOPE = the BigQuery lookback window. The config resolves on the
-# snapshot's source_time, but each snapshot only carries the time_values inside
-# BIGQUERY_LOOKBACK_MONTHS (currently 1 month). So (a) a config change re-noises
-# EVERY (geo, time) inside the lookback window of subsequent snapshots -- those
-# rows get a second, independent noised release, spending eps_old + eps_new, not
-# just genuinely new data; and (b) a deliberate re-release via a config edit only
-# reaches time_values that later snapshots still cover -- history older than the
-# lookback window is not re-emitted. See DIFFERENTIAL_PRIVACY.md "Time-varying
-# config".
+# RE-NOISE SCOPE = the pipeline window (TIME_WINDOW_DAYS), which is a knob, not
+# a hard bound: every snapshot in S3 carries the FULL source table, so a replay
+# with time_window_days=-1 (or a wider value) can reach any time_value. So (a) a config change re-noises EVERY (geo, time) inside the
+# window of subsequent runs -- those rows get a second, independent noised
+# release, spending eps_old + eps_new, not just genuinely new data; and (b) a
+# deliberate re-release via a config edit reaches exactly as far back as the
+# window you replay with. Note (a) is only a cost for CHANGED configs: an
+# unchanged config re-derives the identical noise from the same PRF key, so
+# widening the window on a normal run spends nothing. See
+# DIFFERENTIAL_PRIVACY.md "Time-varying config".
 #
 # measure_epsilons: measure slug -> epsilon; only listed measures get noised,
 # others pass through. A safe epsilon is ~1; the prototype used 4 for a 1-day

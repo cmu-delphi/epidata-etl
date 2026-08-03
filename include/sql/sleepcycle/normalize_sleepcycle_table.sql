@@ -13,6 +13,12 @@
 --     in the final post-process.
 -- `geo_value` is the 5-digit county FIPS, zero-padded so "06001" and "6001"
 -- never collide in the DP canonical key.
+--
+-- This is also where the snapshot's time window is applied. The asset step
+-- archives the full source table, so the filter lives here, ahead of the pivot
+-- that triples the row count. It is anchored on the snapshot's own report date,
+-- NOT wall-clock, so replaying an old S3 file reproduces the same rows.
+-- time_window_days < 0 processes the snapshot's whole history.
 
 DROP TABLE IF EXISTS {{ params.source }}.{{ params.to_table_name }};
 
@@ -41,6 +47,9 @@ CROSS JOIN LATERAL (VALUES
 -- Drop rows with no sample backing them; they cannot be safely noised.
 WHERE {{ params.sample_size_column }} IS NOT NULL
   AND {{ params.sample_size_column }}::int > 0
+{%- if params.time_window_days >= 0 %}
+  AND {{ params.date_column }}::date >= '{{ params.report_ts_nominal }}'::date - INTERVAL '{{ params.time_window_days }} days'
+{%- endif %}
 ;
 
 -- Indexes for the county->state geomap join on FIPS and per-measure scans.

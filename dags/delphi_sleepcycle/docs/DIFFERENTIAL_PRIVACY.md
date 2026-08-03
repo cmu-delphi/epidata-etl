@@ -192,20 +192,29 @@ on `crosswalk_versions`). Default behavior is reproducibility — a snapshot's
 `source_time` selects the config valid then. Editing a config, or adding a
 later-dated one, is the deliberate contingency knob.
 
-Re-noise scope is bounded by the ingest lookback window
-(`BIGQUERY_LOOKBACK_MONTHS`, currently 1 month): a config change re-noises
-**every** `(geo, time)` inside the lookback of subsequent snapshots — each such
-row gets a second independent release, spending `ε_old + ε_new` — and
-conversely a config-edit re-release only reaches `time_value`s that new
-snapshots still cover; older history is not re-emitted.
+Re-noise scope is set by the pipeline window (`TIME_WINDOW_DAYS`, the
+sleepcycle default for the shared `time_window_days` control param), and it is
+a knob rather than a hard bound. The asset step archives the **full** source
+table on every pull, so each S3 snapshot carries all of history; the window is
+applied downstream in `normalize`, anchored on the snapshot's report date. A
+config change therefore re-noises **every** `(geo, time)` inside the window of
+subsequent runs — each such row gets a second independent release, spending
+`ε_old + ε_new` — and conversely a config-edit re-release reaches exactly as far
+back as the window you replay with. Widening `time_window_days` (or setting it
+to `-1`) on a `sleepcycle_backfill_asset` run re-emits arbitrarily old
+`time_value`s.
+
+Note the asymmetry: this only costs budget for a **changed** config. An
+unchanged config re-derives the identical `u` from the same PRF key and the same
+canonical key, so re-emitting a row reproduces its already-released noised value
+bit-for-bit. Window width is a compute decision; only a config edit is a privacy
+decision.
 
 A `key_epoch` bump is resolved by exactly this same `source_time` lookup and is
-bounded the same way: it re-randomizes `u` (via the derived secret, not epsilon)
-for the `(geo, time)`s a later config epoch covers *and* that snapshots still
-carry. So "selectively re-noise a slice of history" means the slice that later
-snapshots still re-emit — to reach older `time_value`s you must also widen the
-lookback (or backfill). Because it is a second independent draw, it spends
-`ε_old + ε_new` just like an epsilon change, even though the epsilon is unchanged.
+scoped the same way: it re-randomizes `u` (via the derived secret, not epsilon)
+for the `(geo, time)`s a later config epoch covers *and* that the replayed window
+carries. Because it is a second independent draw, it spends `ε_old + ε_new` just
+like an epsilon change, even though the epsilon is unchanged.
 
 ### C. The canonical key is a frozen serialization
 

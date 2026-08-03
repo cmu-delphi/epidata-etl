@@ -1,7 +1,7 @@
 """tasks for delphi_sleepcycle.
 
 This pipeline runs in *count* space and differs in shape from the other indicators
-(load -> normalize -> DP noise -> geomap -> smooth -> post-process -> versioning):
+(load -> normalize -> DP noise -> geomap -> smooth -> trim -> post-process -> versioning):
 
     normalize    raw county CSV -> long table of additive COUNTS (numerator
                  counts + a user_count denominator measure)
@@ -11,6 +11,8 @@ This pipeline runs in *count* space and differs in shape from the other indicato
                  crosswalk (count-like; SUM(num)/SUM(denom) is the
                  user_count-weighted rate at that geo)
     smooth       7-day windowed mean of the counts (in addition to the raw counts)
+    trim         drop the smoothing-warmup rows normalize kept as inputs, so only
+                 rows with a complete smoothing window are published
     post-process divide numerator/denominator back to a percent, clip [0,100],
                  and drop some locations from CONST.CENSORED_GEOS (small enough to potentially
                  extremely noise after DP noising process) before the long/versioning table
@@ -50,13 +52,20 @@ def _source_time(file_ts: str) -> str:
 
 
 @task
-def normalize_sleepcycle_table(file_ts, load_table_prefix, table_name_normalized, **context):
-    """Pivot the raw county CSV to a long count table.
+def normalize_sleepcycle_table(
+    file_ts, load_table_prefix, table_name_normalized, report_ts_nominal, time_window_days, **context
+):
+    """Pivot the raw county CSV to a long count table, windowed to recent dates.
 
     Always destroys the destination table. Emits, per (time, geo): one numerator
     COUNT row per ACTIVE_MEASURES measure (proportion * user_count) plus one
     user_count denominator measure row. Widen CONST.ACTIVE_MEASURES as the other
     measures are validated.
+
+    The raw snapshot holds the full source history (the asset step doesn't
+    window), so this is where `time_window_days` narrows it -- before the pivot
+    triples the row count. Anchored on report_ts_nominal, so replays are
+    deterministic; -1 keeps everything.
     """
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     pg_hook.run_template(
@@ -65,6 +74,9 @@ def normalize_sleepcycle_table(file_ts, load_table_prefix, table_name_normalized
             "source": CONST.PIPELINE_ID,
             "from_table_name": f"{load_table_prefix}_{file_ts}",
             "to_table_name": table_name_normalized,
+            "report_ts_nominal": report_ts_nominal,
+            # None means unset, not "no window" -- see CONST.publish_window_for.
+            "time_window_days": CONST.TIME_WINDOW_DAYS if time_window_days is None else time_window_days,
             "date_column": CONST.DATE_COLUMN_NAME,
             "geo_column": CONST.GEO_COLUMN_NAME,
             "sample_size_column": CONST.SAMPLE_SIZE_COLUMN,
@@ -239,6 +251,34 @@ def smooth_sleepcycle_counts(file_ts, load_table_prefix, **context) -> str:
         context=context,
     )
     return smoothed_table
+
+
+@task
+def trim_sleepcycle_to_publish_window(file_ts, load_table_prefix, report_ts_nominal, time_window_days, **context):
+    """Drop the smoothing-warmup rows, leaving only what gets published.
+
+    normalize keeps CONST.WARMUP_DAYS more history than we publish so that every
+    published row has a complete smoothing window. Those extra rows have served
+    their purpose by now; publishing them would make each time_value revise
+    itself as the window slides past (see CONST.publish_window_for). Runs on the
+    raw and smoothed counts alike so a signal and its _7dav sibling cover the
+    same range. No-op when the ingest window is -1 (bootstrap, full history).
+    """
+    publish_window_days = CONST.publish_window_for(time_window_days)
+    if publish_window_days < 0:
+        return
+    pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+    for table_name in (f"{load_table_prefix}_counts_{file_ts}", f"{load_table_prefix}_counts_smoothed_{file_ts}"):
+        pg_hook.run_template(
+            sql=Path("include/sql/sleepcycle/trim_to_publish_window.sql"),
+            params={
+                "source": CONST.PIPELINE_ID,
+                "table_name": table_name,
+                "report_ts_nominal": report_ts_nominal,
+                "publish_window_days": publish_window_days,
+            },
+            context=context,
+        )
 
 
 @task
