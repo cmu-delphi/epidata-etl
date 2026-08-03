@@ -143,7 +143,7 @@
       "RemoteUsername": "cmu-delphi",
       "RemoteRepo": "DelphiRF",
       "RemoteRef": "dev",
-      "RemoteSha": "787882839448f04e4d2ebef4767c2ccd1f60db29"
+      "RemoteSha": "26beefa1a39ddad2e43efcc7e86ee9e817b678f3"
     },
     "Lahman": {
       "Package": "Lahman",

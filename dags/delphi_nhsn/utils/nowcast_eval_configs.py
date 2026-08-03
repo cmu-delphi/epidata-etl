@@ -26,11 +26,10 @@ _UNIVERSAL = {
     "geo_type": ["census_division", "census_region", "hhs", "nation", "state"],
 }
 
-# US territories with intermittent NHSN reporting; excluded from evaluation to
-# avoid spurious null-model scores from fill-value fallback.
 MAX_PREDICTION_VALUE: float | None = 15_000
 COVERAGE_HORIZONS: list[int] = [0, -2, -4, -8]
 
+# US territories with intermittent/unreliable NHSN reporting
 EXCLUDE_GEOS: list[tuple[str, str]] = [
     ("state", "as"),  # American Samoa
     ("state", "gu"),  # Guam
@@ -97,6 +96,26 @@ EVAL_CONFIGS = [
             "lp_solver": "glpk",
         },
     },
+    # daily, super short ref_lag, Wed/Fri one-hot encoding
+    {
+        **_UNIVERSAL,
+        "params": {
+            "temporal_resol": "daily",
+            "ref_lag": 28,
+            "training_days": 189,
+            "smoothed": True,
+            "lambda": 0.1,
+            "lag_pad": 0,
+            "smoothed_target": True,
+            "gamma": 0.1,
+            "lp_solver": "glpk",
+            "lagged_term_list": [1, 3],
+            "onehot_weekdays": {
+                "Wed": ["Wed"],
+                "Fri": ["Fri"],
+            },
+        },
+    },
     # daily, super short ref_lag, exogenous variables
     {
         **_UNIVERSAL,
@@ -111,6 +130,26 @@ EVAL_CONFIGS = [
             "smoothed_target": True,
             "gamma": 0.1,
             "lp_solver": "glpk",
+        },
+    },
+    # daily, super short ref_lag, exogenous variables, Wed/Fri one-hot encoding
+    {
+        **_UNIVERSAL,
+        "params": {
+            "exogenous_signals": ["inpatient_beds_ew", "inpatient_beds_occupied_pct_ew"],
+            "temporal_resol": "daily",
+            "ref_lag": 28,
+            "training_days": 189,
+            "smoothed": True,
+            "lambda": 0.1,
+            "lag_pad": 0,
+            "smoothed_target": True,
+            "gamma": 0.1,
+            "lp_solver": "glpk",
+            "onehot_weekdays": {
+                "Wed": ["Wed"],
+                "Fri": ["Fri"],
+            },
         },
     },
     {
