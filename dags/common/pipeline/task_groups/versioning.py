@@ -289,7 +289,10 @@ def make_versioning_tasks(
     if versioned_asset is not None:
 
         @task(outlets=[versioned_asset])
-        def emit_versioned_asset_task(report_ts_nominal, **context):
+        def emit_versioned_asset_task(report_ts_nominal, versioning_config, **context):
+            if not versioning_config.get("emit_versioned_asset", True):
+                logger.info("Skipping versioned_asset emit (emit_versioned_asset=False)")
+                return
             from airflow.sdk import Metadata
 
             yield Metadata(
@@ -298,7 +301,7 @@ def make_versioning_tasks(
                 alias=versioned_asset,
             )
 
-        _emit = emit_versioned_asset_task(report_ts_nominal)
+        _emit = emit_versioned_asset_task(report_ts_nominal, versioning_config)
         versioning_ingest >> _emit
 
     return {
