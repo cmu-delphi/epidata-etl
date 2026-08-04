@@ -13,6 +13,7 @@ from dags.common.pipeline.operators.geomap_operator import run_geomap
 from dags.common.pipeline.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
 from dags.common.pipeline.utils.crosswalk import resolve_crosswalk_table_task
+from dags.common.pipeline.utils.datadog_metrics import increment, report_freshness, timed
 from dags.common.pipeline.utils.helper_functions import (
     drop_temp_tables_by_pattern,
     get_asset_metadata,
@@ -123,6 +124,27 @@ def pophive():
         crosswalk_table_name,
     )
 
+    @task
+    def report_data_freshness(long_table_name, **context):
+        """Report this run's data freshness (lag_days) and row volume to Datadog.
+
+        Runs right after geomapping fills `long_table_name` and before
+        `cleanup` can drop it (its name contains `file_ts`, matching cleanup's
+        drop pattern) -- at this point the table holds exactly this run's
+        rows, not a running total, so MAX(time_value)/COUNT(*) reflect what
+        this pull actually landed. That's the "succeeded but stale" catch:
+        the DAG can go green while `lag_days` keeps climbing because the
+        underlying source stopped updating.
+        """
+        pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+        latest_date, row_count = pg_hook.get_first(
+            f"SELECT MAX({CONST.DATE_COLUMN_NAME}), COUNT(*) FROM {CONST.PIPELINE_ID}.{long_table_name}"
+        )
+        report_freshness(CONST.PIPELINE_ID, latest_date, row_count or 0)
+        increment("pophive.pipeline.completed", CONST.PIPELINE_ID)
+
+    data_freshness = report_data_freshness(config["long_table_name"])
+
     # Versioning MVP.
     # 1. Create long table of all the data: signal, week_end, geo_value, fill_method, value. (done above)
     # 2. Setup versioning tables and triggers.
@@ -148,6 +170,7 @@ def pophive():
         >> pull_pophive_from_s3
         >> normalize_pophive
         >> geomapping_tasks
+        >> data_freshness
         >> versioning_tasks["before"]
     )
     versioning_tasks["after"] >> cleanup
@@ -164,93 +187,98 @@ def pophive_geomapping_tasks(
     """All geomapping for Pophive — nation, state, and HHS — in a single task."""
     pg_hook = PostgresHookDelphi(postgres_conn_id=db_conn_id)
 
-    # One staging table reused across all signal/geo/fill iterations: each
-    # iteration drop-creates it, then immediately merges it into the long
-    # table, so reuse is safe within this sequential task. Avoids per-signal
-    # `{signal}__{geo}__{file_ts}` names, which risk Postgres' 63-char
-    # identifier truncation as signal names grow.
-    staging_table_name = f"geomap_staging_{file_ts}"
+    # This loops over every signal x geo x fill_method combination, so it's
+    # comfortably the heaviest task in the pipeline. Timed to Datadog so a
+    # slow crosswalk/geomap regression shows up as a trend, not a surprise
+    # when max_active_tis_per_dag-style backlogs build up.
+    with timed("pophive.geomapping.duration_seconds", CONST.PIPELINE_ID):
+        # One staging table reused across all signal/geo/fill iterations: each
+        # iteration drop-creates it, then immediately merges it into the long
+        # table, so reuse is safe within this sequential task. Avoids per-signal
+        # `{signal}__{geo}__{file_ts}` names, which risk Postgres' 63-char
+        # identifier truncation as signal names grow.
+        staging_table_name = f"geomap_staging_{file_ts}"
 
-    def _merge_to_long_table(signal, geo_type, fill_method, from_table):
+        def _merge_to_long_table(signal, geo_type, fill_method, from_table):
+            pg_hook.run(f"""
+                INSERT INTO {CONST.PIPELINE_ID}.{CONST.LONG_TABLE_PREFIX}_{file_ts} (
+                    signal, geo_type, geo_value, age_group, fill_method, time_value, value
+                )
+                SELECT '{signal}' as signal, '{geo_type}' as geo_type, geo_value, age_group,
+                       '{fill_method}' as fill_method, time_value, value
+                FROM {CONST.PIPELINE_ID}.{from_table}
+                -- This filters out critical NULLs in early versions of the data.
+                WHERE age_group IS NOT NULL AND time_value IS NOT NULL;
+                TRUNCATE TABLE {CONST.PIPELINE_ID}.{from_table};
+            """)
+
+        # Nation is a simple select.
+        for signal in CONST.SIGNAL_COLUMNS:
+            pg_hook.run(f"""
+                DROP TABLE IF EXISTS {CONST.PIPELINE_ID}.{staging_table_name};
+                CREATE TABLE {CONST.PIPELINE_ID}.{staging_table_name} AS
+                SELECT time_value, 'us' as geo_value, age_group, {signal} as value
+                FROM {CONST.PIPELINE_ID}.{table_name_normalized} data_table
+                WHERE data_table.{signal} IS NOT NULL AND data_table.geography = '00';
+            """)
+            _merge_to_long_table(signal, "nation", "source", staging_table_name)
+
+        # Save suspicious null-age-group rows before further geomapping. Only happens for
+        # the first 9 or drop of data where null age_group seems to reflect censored values.
+        sus_table_name = f"null_age_group_table_{file_ts}"
+        sus_condition = "age_group IS NULL"
         pg_hook.run(f"""
-            INSERT INTO {CONST.PIPELINE_ID}.{CONST.LONG_TABLE_PREFIX}_{file_ts} (
-                signal, geo_type, geo_value, age_group, fill_method, time_value, value
-            )
-            SELECT '{signal}' as signal, '{geo_type}' as geo_type, geo_value, age_group,
-                   '{fill_method}' as fill_method, time_value, value
-            FROM {CONST.PIPELINE_ID}.{from_table}
-            -- This filters out critical NULLs in early versions of the data.
-            WHERE age_group IS NOT NULL AND time_value IS NOT NULL;
-            TRUNCATE TABLE {CONST.PIPELINE_ID}.{from_table};
+            DROP TABLE IF EXISTS {CONST.PIPELINE_ID}.{sus_table_name};
+            DO $$
+            BEGIN
+                IF (SELECT COUNT(*) FROM {CONST.PIPELINE_ID}.{table_name_normalized} WHERE {sus_condition}) > 0 THEN
+                    CREATE TABLE {CONST.PIPELINE_ID}.{sus_table_name} AS
+                    SELECT time_value, {",".join(CONST.SIGNAL_COLUMNS)} FROM {CONST.PIPELINE_ID}.{table_name_normalized} WHERE {sus_condition};
+                END IF;
+            END $$;
         """)
 
-    # Nation is a simple select.
-    for signal in CONST.SIGNAL_COLUMNS:
-        pg_hook.run(f"""
-            DROP TABLE IF EXISTS {CONST.PIPELINE_ID}.{staging_table_name};
-            CREATE TABLE {CONST.PIPELINE_ID}.{staging_table_name} AS
-            SELECT time_value, 'us' as geo_value, age_group, {signal} as value
-            FROM {CONST.PIPELINE_ID}.{table_name_normalized} data_table
-            WHERE data_table.{signal} IS NOT NULL AND data_table.geography = '00';
-        """)
-        _merge_to_long_table(signal, "nation", "source", staging_table_name)
-
-    # Save suspicious null-age-group rows before further geomapping. Only happens for
-    # the first 9 or drop of data where null age_group seems to reflect censored values.
-    sus_table_name = f"null_age_group_table_{file_ts}"
-    sus_condition = "age_group IS NULL"
-    pg_hook.run(f"""
-        DROP TABLE IF EXISTS {CONST.PIPELINE_ID}.{sus_table_name};
-        DO $$
-        BEGIN
-            IF (SELECT COUNT(*) FROM {CONST.PIPELINE_ID}.{table_name_normalized} WHERE {sus_condition}) > 0 THEN
-                CREATE TABLE {CONST.PIPELINE_ID}.{sus_table_name} AS
-                SELECT time_value, {",".join(CONST.SIGNAL_COLUMNS)} FROM {CONST.PIPELINE_ID}.{table_name_normalized} WHERE {sus_condition};
-            END IF;
-        END $$;
-    """)
-
-    # State and HHS require geomapping.
-    for signal, sql_type in CONST.SIGNAL_COLUMNS.items():
-        rate_like = sql_type == "float"
-        run_geomap(
-            pg_hook=pg_hook,
-            context=context,
-            rate_like=rate_like,
-            missing_fill_ave=False,
-            source=CONST.PIPELINE_ID,
-            from_table_name=table_name_normalized,
-            to_table_name=staging_table_name,
-            from_code="state_num",
-            to_code="state",
-            data_col=signal,
-            group_by_cols=["time_value", "age_group"],
-            filter_conditions=f"data_table.{signal} IS NOT NULL AND data_table.geography <> '00'",
-            from_geo_col="geography",
-            crosswalk_table_name=crosswalk_table_name,
-        )
-        _merge_to_long_table(signal, "state", "source", staging_table_name)
-
-    for signal, sql_type in CONST.SIGNAL_COLUMNS.items():
-        rate_like = sql_type == "float"
-        for fill_type in ["zero", "ave"]:
+        # State and HHS require geomapping.
+        for signal, sql_type in CONST.SIGNAL_COLUMNS.items():
+            rate_like = sql_type == "float"
             run_geomap(
                 pg_hook=pg_hook,
                 context=context,
                 rate_like=rate_like,
-                missing_fill_ave=fill_type == "ave",
+                missing_fill_ave=False,
                 source=CONST.PIPELINE_ID,
                 from_table_name=table_name_normalized,
                 to_table_name=staging_table_name,
                 from_code="state_num",
-                to_code="hhs",
+                to_code="state",
                 data_col=signal,
                 group_by_cols=["time_value", "age_group"],
                 filter_conditions=f"data_table.{signal} IS NOT NULL AND data_table.geography <> '00'",
                 from_geo_col="geography",
                 crosswalk_table_name=crosswalk_table_name,
             )
-            _merge_to_long_table(signal, "hhs", fill_type, staging_table_name)
+            _merge_to_long_table(signal, "state", "source", staging_table_name)
+
+        for signal, sql_type in CONST.SIGNAL_COLUMNS.items():
+            rate_like = sql_type == "float"
+            for fill_type in ["zero", "ave"]:
+                run_geomap(
+                    pg_hook=pg_hook,
+                    context=context,
+                    rate_like=rate_like,
+                    missing_fill_ave=fill_type == "ave",
+                    source=CONST.PIPELINE_ID,
+                    from_table_name=table_name_normalized,
+                    to_table_name=staging_table_name,
+                    from_code="state_num",
+                    to_code="hhs",
+                    data_col=signal,
+                    group_by_cols=["time_value", "age_group"],
+                    filter_conditions=f"data_table.{signal} IS NOT NULL AND data_table.geography <> '00'",
+                    from_geo_col="geography",
+                    crosswalk_table_name=crosswalk_table_name,
+                )
+                _merge_to_long_table(signal, "hhs", fill_type, staging_table_name)
 
 
 pophive()

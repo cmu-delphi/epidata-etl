@@ -7,6 +7,7 @@ apache-airflow-providers-slack==9.6.1
 apache-airflow-providers-ssh==4.2.1
 apache-airflow-providers-sftp==5.3.4
 census==0.8.24
+datadog==0.53.0 # DogStatsD client for custom metrics (dags/common/pipeline/utils/datadog_metrics.py); previously only pulled in transitively via apache-airflow-providers-datadog
 duckdb==1.5.3 # Streams S3 parquet into Postgres in PostgresHookDelphi
 epiweeks==2.4.0
 fastexcel==0.20.2 # Needed for Polars to read the NCI HSA .xls in the geomap crosswalk build
