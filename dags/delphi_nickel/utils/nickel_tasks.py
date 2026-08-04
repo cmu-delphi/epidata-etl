@@ -21,6 +21,12 @@ def nickel_geomapping_county(
 ):
     """Crosswalk-aggregate nickel's wide per-encountertype columns from zip to county.
 
+    Writes raw (unsmoothed) counts into long_table_name -- smoothing happens
+    afterward, in place on this same table (see calculate_7d_sums in
+    nickel.py), rather than here at zip granularity, so a low-provider-count
+    geo doesn't have its 7-day smoothing gate independently tripped by each of
+    its (thin-reporting) zips at once.
+
     county is the DP noise anchor: `dp_noise_nickel_table` runs on the
     county-level rows this produces (~3,143 counties, vs ~10,600 zips -- less
     accumulated noise variance for rare/low-volume signals) before
@@ -82,7 +88,11 @@ def nickel_geomapping_county(
                     -- granularity, where a county may have only a handful of zips.
                     -- Other pipelines rely on that NULL (e.g. to gate completeness
                     -- windows), so it can't be fixed in the shared template; nickel's
-                    -- own fill_type="zero" contract is enforced here instead.
+                    -- own fill_type="zero" contract is enforced here instead. This is a
+                    -- true daily zero-fill on raw (pre-smoothing) counts -- "no zip in
+                    -- this county reported that day" -- not a stand-in for an
+                    -- insufficient-smoothing-window gate, which now runs afterward on
+                    -- this already-aggregated series instead of per zip.
                     COALESCE(value, 0), COALESCE(denom, 0)
                 FROM {CONST.PIPELINE_ID}.{to_table_name};
             """,
@@ -102,7 +112,7 @@ def nickel_geomapping_other_geos(
     crosswalk_version_id: int,
     **context,
 ):
-    """Crosswalk-sum the (noised) county-level long rows into every other geo.
+    """Crosswalk-sum the (noised) raw county-level long rows into every other geo.
 
     Reads the county rows that `nickel_geomapping_county` wrote and
     `dp_noise_nickel_table` noised in place, and SUMs them (count-like) into
@@ -111,6 +121,11 @@ def nickel_geomapping_other_geos(
     time_value) rather than looping per signal as the county geomap does.
     Aggregating already-noised counts is post-processing -- it spends no extra
     privacy budget and averages the noise down.
+
+    Output is still raw (unsmoothed) counts -- nickel.py's
+    calculate_7d_sums smooths every geo level produced here in one pass,
+    after this task, rather than each zip having been smoothed before
+    reaching this aggregation.
     """
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     crosswalk_table_name = resolve_crosswalk_table(pg_hook, CROSSWALK_SCHEMA, crosswalk_version_id)
@@ -135,8 +150,8 @@ def nickel_geomapping_other_geos(
             data_col_to=["value", "denom"],
             group_by_cols=["time_value", "age_group", "signal"],
             crosswalk_table_name=crosswalk_table_name,
-            # long_table_name holds only noised county rows at this point, but
-            # scope explicitly in case this task is ever retried after a
+            # long_table_name holds only noised county rows at this point,
+            # but scope explicitly in case this task is ever retried after a
             # partial run has already inserted other geos into it.
             filter_conditions="data_table.geo_type = 'county'",
             from_geo_col="geo_value",
