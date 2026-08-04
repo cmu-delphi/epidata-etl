@@ -19,7 +19,7 @@ from dags.common.pipeline.utils.helper_functions import (
     run_sql,
 )
 from dags.delphi_nickel.utils.nickel_tasks import (
-    # dp_noise_nickel_table,
+    dp_noise_nickel_table,
     nickel_geomapping_county,
     nickel_geomapping_other_geos,
 )
@@ -170,9 +170,9 @@ def nickel():
         crosswalk_version_id=CONST.CROSSWALK_VERSION,
     )
 
-    # dp_noise_task = dp_noise_nickel_table(
-    #     long_table_name=config["long_table_name"],
-    # )
+    dp_noise_task = dp_noise_nickel_table(
+        long_table_name=config["long_table_name"],
+    )
 
     geomapping_other_geos_task = nickel_geomapping_other_geos(
         long_table_name=config["long_table_name"],
@@ -266,7 +266,7 @@ def nickel():
         >> shrink_load
         >> normalize_nickel
         >> geomapping_county_task
-        # >> dp_noise_task
+        >> dp_noise_task
         >> geomapping_other_geos_task
         >> sum_7d
         >> calc_percent_positive
