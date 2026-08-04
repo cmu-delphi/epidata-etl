@@ -181,6 +181,12 @@ _fit_dates = (
     )
 )
 
+def _flatten_params(params: dict) -> dict:
+    return {
+        k: json.dumps(v) if isinstance(v, (dict, list)) else v
+        for k, v in params.items()
+    }
+
 _config_rows = [
     {
         "model": cfg["model"],
@@ -188,7 +194,7 @@ _config_rows = [
         "artifact_id": cfg.get("artifact_id"),
         "null_count": cfg.get("null_count", 0),
         "null_pct": cfg.get("null_pct", 0.0),
-        **cfg.get("params", {}),
+        **_flatten_params(cfg.get("params", {})),
     }
     for cfg in EVAL_CONFIGS
     if cfg.get("model") != "null" and cfg.get("signal") in targets
@@ -258,6 +264,7 @@ validate_null_data_available(scores)
 
 def _cross_lag_chart(metric, ylabel, log_scale, baseline_y, stat="mean"):
     data = compute_cross_lag_data(scores, metric, GEO_TYPE, _model_config_lookup, NULL_NOWCASTERS, stat=stat)
+    _sel = alt.selection_point(fields=["model"], bind="legend", toggle=True)
     y_enc = alt.Y("val:Q", title=ylabel, scale=alt.Scale(type="log", nice=False) if log_scale else alt.Undefined)
     x_enc = alt.X("lag:Q", title="Lag (weeks)")
     _tooltip = [
@@ -274,21 +281,29 @@ def _cross_lag_chart(metric, ylabel, log_scale, baseline_y, stat="mean"):
     )
     title = f"{ylabel} by lag ({stat})"
     if len(targets) > 1:
-        line = alt.Chart().mark_line(point=True).encode(x=x_enc, y=y_enc, color=alt.Color("model:N"), tooltip=_tooltip)
+        line = alt.Chart().mark_line(point=True).encode(
+            x=x_enc, y=y_enc, color=alt.Color("model:N"), tooltip=_tooltip,
+            opacity=alt.condition(_sel, alt.value(1.0), alt.value(0.15)),
+        )
         layers = [line] + ([_rule] if _rule else [])
         return (
             alt.layer(*layers, data=data)
+            .add_params(_sel)
             .facet(facet=alt.Facet("target:N"), columns=2)
             .properties(title=title)
         )
     else:
-        line = alt.Chart(data).mark_line(point=True).encode(x=x_enc, y=y_enc, color=alt.Color("model:N"), tooltip=_tooltip)
+        line = alt.Chart(data).mark_line(point=True).encode(
+            x=x_enc, y=y_enc, color=alt.Color("model:N"), tooltip=_tooltip,
+            opacity=alt.condition(_sel, alt.value(1.0), alt.value(0.15)),
+        )
         layers = [line] + ([_rule] if _rule else [])
-        return alt.layer(*layers).properties(title=title, width=500, height=220)
+        return alt.layer(*layers).add_params(_sel).properties(title=title, width=500, height=220)
 
 
 def _cross_geo_heatmap(metric, ylabel, color_scale):
     data = compute_cross_geo_data(scores, metric, GEO_TYPE, _model_config_lookup)
+    _sel = alt.selection_point(fields=["model"])
     return (
         alt.Chart(data)
         .mark_rect()
@@ -296,6 +311,7 @@ def _cross_geo_heatmap(metric, ylabel, color_scale):
             x=alt.X("geo_value:N", title="Geo"),
             y=alt.Y("model:N", title=None),
             color=alt.Color("mean_val:Q", title=f"Mean {ylabel}", scale=color_scale),
+            opacity=alt.condition(_sel, alt.value(1.0), alt.value(0.2)),
             tooltip=[
                 "geo_value",
                 "model",
@@ -304,12 +320,14 @@ def _cross_geo_heatmap(metric, ylabel, color_scale):
                 alt.Tooltip("config:N", title="Config"),
             ],
         )
+        .add_params(_sel)
         .properties(title=f"Mean {ylabel} by {GEO_TYPE}", width=700, height=max(100, 35 * len(models)))
     )
 
 
 def _joint_over_time_chart(metric, ylabel, log_scale, baseline_y):
     data = compute_joint_over_time_data(scores, metric, GEO_TYPE, _model_config_lookup)
+    _sel = alt.selection_point(fields=["model"], bind="legend", toggle=True)
     y_enc = alt.Y("mean_val:Q", title=f"Mean {ylabel}", scale=alt.Scale(type="log", nice=False) if log_scale else alt.Undefined)
     _tooltip = [
         alt.Tooltip("model:N", title="Model"),
@@ -327,11 +345,15 @@ def _joint_over_time_chart(metric, ylabel, log_scale, baseline_y):
         line = (
             alt.Chart()
             .mark_line(point=True)
-            .encode(x=alt.X("origin_date:T", title="Origin date"), y=y_enc, color=alt.Color("model:N"), tooltip=_tooltip)
+            .encode(
+                x=alt.X("origin_date:T", title="Origin date"), y=y_enc, color=alt.Color("model:N"), tooltip=_tooltip,
+                opacity=alt.condition(_sel, alt.value(1.0), alt.value(0.15)),
+            )
         )
         layers = [line] + ([_rule] if _rule else [])
         return (
             alt.layer(*layers, data=data)
+            .add_params(_sel)
             .facet(facet=alt.Facet("target:N"), columns=2)
             .properties(title=f"{ylabel} over time ({GEO_TYPE})")
         )
@@ -339,10 +361,13 @@ def _joint_over_time_chart(metric, ylabel, log_scale, baseline_y):
         line = (
             alt.Chart(data)
             .mark_line(point=True)
-            .encode(x=alt.X("origin_date:T", title="Origin date"), y=y_enc, color=alt.Color("model:N"), tooltip=_tooltip)
+            .encode(
+                x=alt.X("origin_date:T", title="Origin date"), y=y_enc, color=alt.Color("model:N"), tooltip=_tooltip,
+                opacity=alt.condition(_sel, alt.value(1.0), alt.value(0.15)),
+            )
         )
         layers = [line] + ([_rule] if _rule else [])
-        return alt.layer(*layers).properties(title=f"{ylabel} over time ({GEO_TYPE})", width=700, height=250)
+        return alt.layer(*layers).add_params(_sel).properties(title=f"{ylabel} over time ({GEO_TYPE})", width=700, height=250)
 
 
 _coverage_horizons = json.loads(os.getenv("NOWCAST_COVERAGE_HORIZONS", "null"))
@@ -353,6 +378,7 @@ if not _global_coverage.is_empty():
         .mark_line(strokeDash=[4, 4], color="gray", strokeWidth=1)
         .encode(x=alt.X("x:Q"), y=alt.Y("y:Q"))
     )
+    _cov_sel = alt.selection_point(fields=["model"], bind="legend", toggle=True)
     _rel_line = (
         alt.Chart()
         .mark_line(point=True)
@@ -360,6 +386,7 @@ if not _global_coverage.is_empty():
             x=alt.X("quantile_level:Q", title="Nominal quantile", scale=alt.Scale(domain=[0, 1])),
             y=alt.Y("global_coverage:Q", title="Empirical coverage", scale=alt.Scale(domain=[0, 1])),
             color=alt.Color("model:N"),
+            opacity=alt.condition(_cov_sel, alt.value(1.0), alt.value(0.15)),
             tooltip=[
                 alt.Tooltip("model:N", title="Model"),
                 alt.Tooltip("lag:O", title="Lag"),
@@ -372,6 +399,7 @@ if not _global_coverage.is_empty():
     )
     _reliability_chart = (
         alt.layer(_diag, _rel_line, data=_global_coverage)
+        .add_params(_cov_sel)
         .facet(column=alt.Column("lag:O", title="Lag", sort="ascending"))
         .properties(title="Reliability diagram by lag")
     )

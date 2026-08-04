@@ -22,14 +22,27 @@ DEFAULT_PROBS = [0.05, 0.10, 0.20, 0.50, 0.80, 0.90, 0.95]
 MAX_RUN_NOWCAST_TASKS = 1024
 
 
+def _simplify_vectors(value):
+    """Mirror jsonlite::fromJSON(simplifyVector=TRUE): collapse length-1 scalar arrays to scalars."""
+    if isinstance(value, dict):
+        return {k: _simplify_vectors(v) for k, v in value.items()}
+    if isinstance(value, list) and len(value) == 1 and isinstance(value[0], (str, int, float, bool)):
+        return value[0]
+    return value
+
+
 def _resolve_artifact_id(hook, config: dict, base_params: dict) -> str | None:
     """Return the registry artifact ID for *config*, or None if unregistered.
 
     Matched by exact jsonb equality on the model params merged with *base_params*
     — the probs/preferred_dow/temporal_resol that run_nowcast.R folds into
     model_args before hashing the artifact ID.
+
+    Params are normalised with _simplify_vectors to match jsonlite's
+    simplifyVector=TRUE behaviour (e.g. ["Mon"] -> "Mon") before comparison.
     """
-    registry_params = json.dumps({**config["params"], **base_params})
+    merged = _simplify_vectors({**config["params"], **base_params})
+    registry_params = json.dumps(merged)
     row = hook.get_first(
         "SELECT artifact_id FROM nowcast_registry.model_artifacts"
         " WHERE nowcaster = %s AND signal = %s AND params = %s::jsonb LIMIT 1",
