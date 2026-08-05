@@ -112,13 +112,14 @@ nickel shows the same core under a different table shape. The checklist:
 
 ## Guarantees and assumptions
 
-- **Unit of protection: a user-day per measure (event-level DP), not a user.**
+- **Unit of protection: a `w`-day window per user (`w`-event DP), not a user.**
   Epsilons compose across overlapping measures (sleepcycle's two released
   measures are nested — a ≥10-cough user shifts both counts — so the per-day
-  spend is `1.0 + 1.0 = 2.0`) and across days (a user present `D` days spends
-  `~D · Σ_m ε_m`; a full month at the current config is ~60-ε-equivalent).
-  Protecting a person across a multi-day window would require splitting ε over
-  the window — reintroduce deliberately if the release shape changes.
+  spend is `Σ_m ε_m`) and across days (a user present `D` days spends
+  `~D · Σ_m ε_m`). Sleepcycle splits `ε_total` uniformly over the measures and
+  over a `w = 7` day window, so any 7 consecutive days spend `ε_total` and a
+  longer presence still grows linearly past it — full user-level DP would need
+  `w → ∞`. Set the split in `DP_CONFIGS`; the unit follows from it.
 - **`n` (`user_count`) is assumed public / low-sensitivity.** It is essentially
   released un-noised (can be rederived from two revisions or from CI). If that
   assumption falls, pin a conservative `n` or noise it separately.

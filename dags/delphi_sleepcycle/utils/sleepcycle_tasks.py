@@ -111,10 +111,17 @@ def dp_noise_sleepcycle_table(file_ts, load_table_prefix, **context) -> str:
     normalized = f"{CONST.PIPELINE_ID}.{load_table_prefix}_normalized_{file_ts}"
     noised_table = f"{load_table_prefix}_noised_{file_ts}"
 
-    df = pl.read_database(
-        f"SELECT time_value, geo_value, measure, value FROM {normalized}",
-        connection=pg_hook.get_sqlalchemy_engine().connect(),
-    )
+    # Context manager so the connection (and the AccessShareLock its open
+    # transaction holds on `normalized`) is released rather than leaked --
+    # that lock would otherwise linger until GC. A leak here once deadlocked
+    # nickel's equivalent task, back when it swapped a table in place over
+    # the one it had just read; nickel has since moved to a fresh table
+    # per stage, but the context manager is worth keeping regardless.
+    with pg_hook.get_sqlalchemy_engine().connect() as conn:
+        df = pl.read_database(
+            f"SELECT time_value, geo_value, measure, value FROM {normalized}",
+            connection=conn,
+        )
 
     config = resolve_dp_config(CONST.DP_CONFIGS, _source_time(file_ts))
     out = noise_long_table(

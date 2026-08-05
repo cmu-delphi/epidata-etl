@@ -208,18 +208,18 @@ VERSIONING_SCHEMA = {
 # COMPOSITION: epsilons COMPOSE across measures. The listed measures are computed
 # over the SAME users and are nested (a >=10-cough user shifts both pct_cough_2_plus
 # and pct_cough_10_plus counts), so a user's per-day budget is the SUM of the
-# epsilons here (currently 1.0 + 1.0 = 2.0), not the max. Default assumption when
-# adding a measure: it overlaps existing ones and adds its epsilon to the daily
-# total. Claiming disjointness (parallel composition, budget = max) requires
-# justification. See DIFFERENTIAL_PRIVACY.md "Guarantees and assumptions".
+# epsilons here, not the max. Default assumption when adding a measure: it
+# overlaps existing ones and adds its epsilon to the daily total. Claiming
+# disjointness (parallel composition, budget = max) requires justification.
+# See DIFFERENTIAL_PRIVACY.md "Guarantees and assumptions".
 DP_CONFIGS = [
     DpConfig(
         valid_from="2000-01-01",
-        # Exact rationals: the canonical-key token is the reduced p/q, so a
-        # budget split like Fraction(1, 3) stays exact. These two currently spend
-        # 1 each; to divide a fixed budget over the measures, write e.g.
-        # Fraction(1, 2). See dp_noise._epsilon_token.
-        measure_epsilons={"pct_cough_2_plus": Fraction(1), "pct_cough_10_plus": Fraction(1)},
+        # epsilon_total / (n_measures * w) with epsilon_total=1, w=7: w-event DP
+        # over a 7-day window, uniform composition (spec "Privacy and censoring").
+        # Exact rationals: the canonical-key token is the reduced p/q, so the
+        # split stays exact. See dp_noise._epsilon_token.
+        measure_epsilons={"pct_cough_2_plus": Fraction(1, 14), "pct_cough_10_plus": Fraction(1, 14)},
         key_epoch=1,
     ),
 ]
