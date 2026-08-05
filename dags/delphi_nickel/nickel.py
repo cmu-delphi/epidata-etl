@@ -13,6 +13,7 @@ from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
 from dags.common.pipeline.utils.helper_functions import (
     drop_temp_tables_by_pattern,
     get_asset_metadata,
+    log_rows,
     make_create_schema_task,
     print_asset_metadata,
     resolve_config_bundle,
@@ -103,10 +104,15 @@ def nickel():
     def shrink_load_table(load_table_name, **context):
         hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
         table = f"{CONST.PIPELINE_ID}.{load_table_name}"
+        # pull_nickel_from_s3 is a shared S3ToPostgresOperator we don't
+        # modify, so log the raw table's count here, at the start of the next
+        # pg_hook task -- both before and after the cutoff delete below.
+        log_rows(hook, CONST.PIPELINE_ID, load_table_name, step="raw_loaded")
         hook.run(
             f"DELETE FROM {table} WHERE reference_date < %s;",
             parameters=(CONST.REFERENCE_DATE_CUTOFF,),
         )
+        log_rows(hook, CONST.PIPELINE_ID, load_table_name, step="raw_shrunk")
 
     shrink_load = shrink_load_table(config["load_table_name"])
 
@@ -132,6 +138,7 @@ def nickel():
             },
             context=context,
         )
+        log_rows(hook, CONST.PIPELINE_ID, normalized_table_name, step="normalized")
 
     normalize_nickel = normalize_nickel_table(config["load_table_name"], config["normalized_table_name"])
 
@@ -244,6 +251,7 @@ def nickel():
             },
             context=context,
         )
+        log_rows(hook, CONST.PIPELINE_ID, staging_table_name, step="summed")
 
         full_table = f"{CONST.PIPELINE_ID}.{long_table_name}"
         staging_table = f"{CONST.PIPELINE_ID}.{staging_table_name}"
@@ -255,6 +263,7 @@ def nickel():
             f"FROM {staging_table}; "
             f"DROP TABLE {staging_table};"
         )
+        log_rows(hook, CONST.PIPELINE_ID, long_table_name, step="percent_positive")
 
     sum_7d = calculate_7d_sums(config["long_table_name"], config["sum_7d_table_name"])
 

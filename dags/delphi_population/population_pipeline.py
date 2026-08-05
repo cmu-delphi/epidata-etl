@@ -96,7 +96,8 @@ def population():
                     list_of_year_filenames=list_of_year_filenames,
                     geo_level=geo,
                     dataset_ids=dataset_dict,
-                    postgres_table_name=f"{CONST.DAG_ID}.{geo}",
+                    schema=CONST.DAG_ID,
+                    table_name=str(geo),
                 )  # type: ignore
                 # ignoring the ds_nodash arg b/c that is supplied to the task by airflow
                 year_jobs >> joining_data  # type: ignore

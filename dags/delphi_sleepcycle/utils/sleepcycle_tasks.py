@@ -28,6 +28,7 @@ privacy budget and averages the noise down. The DP math lives in `dp_noise.py`
 from pathlib import Path
 
 import polars as pl
+import structlog
 from airflow.sdk import task
 
 import dags.common.core.constants as GLOBAL_CONST
@@ -39,6 +40,9 @@ from dags.common.pipeline.utils.dp_noise import (
     noise_long_table,
     resolve_dp_config,
 )
+from dags.common.pipeline.utils.helper_functions import log_rows
+
+logger = structlog.get_logger("sleepcycle_tasks")
 
 
 def _source_time(file_ts: str) -> str:
@@ -86,6 +90,8 @@ def normalize_sleepcycle_table(
         },
         context=context,
     )
+    log_rows(pg_hook, CONST.PIPELINE_ID, f"{load_table_prefix}_{file_ts}", step="raw_loaded")
+    log_rows(pg_hook, CONST.PIPELINE_ID, table_name_normalized, step="normalized")
 
 
 @task
@@ -141,6 +147,7 @@ def dp_noise_sleepcycle_table(file_ts, load_table_prefix, **context) -> str:
             "noise_var": "double precision",
         },
     )
+    log_rows(pg_hook, CONST.PIPELINE_ID, noised_table, step="dp_noised")
     return noised_table
 
 
@@ -215,6 +222,7 @@ def sleepcycle_geomapping(file_ts, load_table_prefix, crosswalk_table_name, **co
         )
 
     pg_hook.run("\n".join(statements))
+    log_rows(pg_hook, CONST.PIPELINE_ID, counts_table, step="geomapped")
     return counts_table
 
 
@@ -250,6 +258,7 @@ def smooth_sleepcycle_counts(file_ts, load_table_prefix, **context) -> str:
         },
         context=context,
     )
+    log_rows(pg_hook, CONST.PIPELINE_ID, smoothed_table, step="smoothed")
     return smoothed_table
 
 
@@ -266,9 +275,11 @@ def trim_sleepcycle_to_publish_window(file_ts, load_table_prefix, report_ts_nomi
     """
     publish_window_days = CONST.publish_window_for(time_window_days)
     if publish_window_days < 0:
+        logger.info("skipping trim (no ingest window)", time_window_days=time_window_days)
         return
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     for table_name in (f"{load_table_prefix}_counts_{file_ts}", f"{load_table_prefix}_counts_smoothed_{file_ts}"):
+        before = log_rows(pg_hook, CONST.PIPELINE_ID, table_name, step="pre_trim")
         pg_hook.run_template(
             sql=Path("include/sql/sleepcycle/trim_to_publish_window.sql"),
             params={
@@ -278,6 +289,14 @@ def trim_sleepcycle_to_publish_window(file_ts, load_table_prefix, report_ts_nomi
                 "publish_window_days": publish_window_days,
             },
             context=context,
+        )
+        after = log_rows(pg_hook, CONST.PIPELINE_ID, table_name, step="post_trim")
+        logger.info(
+            "trimmed warmup rows",
+            table=table_name,
+            deleted=before - after,
+            kept=after,
+            publish_window_days=publish_window_days,
         )
 
 
@@ -337,3 +356,6 @@ def postprocess_sleepcycle_to_long(file_ts, load_table_prefix, **context):
             },
             context=context,
         )
+        # Cumulative: postprocess appends both the raw and _7dav signals into the
+        # same long table, so the second line is the total handed to versioning.
+        log_rows(pg_hook, CONST.PIPELINE_ID, long_table, step=f"long_after{signal_suffix or '_raw'}")

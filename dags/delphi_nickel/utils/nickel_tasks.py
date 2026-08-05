@@ -1,6 +1,7 @@
 """tasks for delphi_nickel"""
 
 import polars as pl
+import structlog
 from airflow.sdk import task
 
 import dags.common.core.constants as GLOBAL_CONST
@@ -9,6 +10,9 @@ from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.pipeline.operators.geomap_operator import run_geomap
 from dags.common.pipeline.utils.crosswalk import CROSSWALK_SCHEMA, resolve_crosswalk_table
 from dags.common.pipeline.utils.dp_noise import derive_source_secret, noise_long_table
+from dags.common.pipeline.utils.helper_functions import log_rows
+
+logger = structlog.get_logger("nickel_tasks")
 
 
 @task(pool="postgres_pool")
@@ -104,6 +108,17 @@ def nickel_geomapping_county(
         # table, since it's reused (not recreated) across signals.
         pg_hook.run(f"TRUNCATE {CONST.PIPELINE_ID}.{to_table_name};")
 
+    # to_table_name (staging) is truncated every iteration above, so per-signal
+    # counts can't be read from it afterwards. The long table's per-signal
+    # breakdown (county rows only, since this task writes only county) recovers
+    # the same information.
+    for signal, rows in pg_hook.get_records(
+        f"SELECT signal, count(*) FROM {CONST.PIPELINE_ID}.{long_table_name} WHERE geo_type = 'county' "
+        f"GROUP BY signal ORDER BY signal"
+    ):
+        logger.info("stage rowcount", step="geomapped_county", signal=signal, rows=rows)
+    log_rows(pg_hook, CONST.PIPELINE_ID, long_table_name, step="geomapped_county_total")
+
 
 @task(pool="postgres_pool")
 def nickel_geomapping_other_geos(
@@ -156,6 +171,7 @@ def nickel_geomapping_other_geos(
             filter_conditions="data_table.geo_type = 'county'",
             from_geo_col="geo_value",
         )
+        log_rows(pg_hook, CONST.PIPELINE_ID, to_table_name, step=f"geomapped_{geo_res}")
 
         pg_hook.run_template(
             sql=f"""
@@ -168,6 +184,8 @@ def nickel_geomapping_other_geos(
             params={},
             context=context,
         )
+
+    log_rows(pg_hook, CONST.PIPELINE_ID, long_table_name, step="geomapped_all_geos_total")
 
 
 @task

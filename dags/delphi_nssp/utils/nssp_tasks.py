@@ -2,12 +2,16 @@
 
 from pathlib import Path
 
+import structlog
 from airflow.sdk import task
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nssp.utils.constants as CONST
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.pipeline.operators.geomap_operator import run_geomap
+from dags.common.pipeline.utils.helper_functions import log_rows
+
+logger = structlog.get_logger("nssp_tasks")
 
 
 def _get_table_columns(table_name: str, table_schema: str) -> list[str]:
@@ -127,6 +131,8 @@ def normalize_nssp_table(file_ts, load_table_prefix, table_name_normalized, **co
         },
         context=context,
     )
+    log_rows(pg_hook, CONST.PIPELINE_ID, from_table_name, step="raw_loaded")
+    log_rows(pg_hook, CONST.PIPELINE_ID, table_name_normalized, step="normalized")
 
 
 @task(pool="postgres_pool")
@@ -225,6 +231,18 @@ def nssp_geomapping(
     # One transaction, one commit: atomic and free of per-statement overhead.
     pg_hook.run("\n".join(statements))
 
+    # The staging table is truncated inside the transaction above, so per-stage
+    # counts can't be read from it afterwards. The long table's (geo_type,
+    # fill_method) breakdown recovers the same information: one row group per
+    # merge statement.
+    long_table = f"{load_table_prefix}_{CONST.LONG_TABLE_NAME}_{file_ts}"
+    for geo_type, fill_method, rows in pg_hook.get_records(
+        f"SELECT geo_type, fill_method, count(*) FROM {CONST.PIPELINE_ID}.{long_table} "
+        f"GROUP BY geo_type, fill_method ORDER BY geo_type, fill_method"
+    ):
+        logger.info("stage rowcount", step="geomapped", geo_type=geo_type, fill_method=fill_method, rows=rows)
+    log_rows(pg_hook, CONST.PIPELINE_ID, long_table, step="long_total")
+
 
 @task
 def make_acq_table(load_table_prefix, file_ts, value_col, **context):
@@ -248,5 +266,6 @@ def make_acq_table(load_table_prefix, file_ts, value_col, **context):
         params={},
         context=context,
     )
+    log_rows(pg_hook, CONST.PIPELINE_ID, f"{load_table_prefix}_acq_table_{file_ts}", step="acq_table")
 
     return acquisition_table

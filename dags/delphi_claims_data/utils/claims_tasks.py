@@ -12,6 +12,7 @@ import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_claims_data.utils.constants as CONST
 from dags.common.asset.utils.helper_functions import apply_backfill_order_flags
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
+from dags.common.pipeline.utils.helper_functions import log_rows
 from dags.delphi_claims_data.utils.claims_utils import ClaimsFTPMetadata, parse_claims_ftp_filename
 
 # county and hrr are already present in the data
@@ -45,6 +46,7 @@ def create_normalized(geo_level_col, geo_prefix, source_timestamp_key, report_da
         },
         context=context,
     )
+    log_rows(pg_hook, CONST.PIPELINE_ID, geo_source_timestamp_key, step="normalized")
     # go no further if there are rows that are partially missing data
     partial_rows = pg_hook.get_records(
         f"""
@@ -107,6 +109,7 @@ def calc_seven_day_sum(source_timestamp_key, **context):
         },
         context=context,
     )
+    log_rows(pg_hook, CONST.PIPELINE_ID, result_table_name, step="summed")
     return result_table_name
 
 
@@ -155,6 +158,9 @@ def censor_ratio_and_insert(geo_level, source_timestamp_key, indicator_source, *
         },
         context=context,
     )
+    # long_ table is shared/cumulative across all geo_level calls, so each call's
+    # count reflects the running total after this geo's insert.
+    log_rows(pg_hook, CONST.PIPELINE_ID, "long_" + source_timestamp_key, step=f"censored_{geo_level}")
 
 
 def _scan_ftp_files(

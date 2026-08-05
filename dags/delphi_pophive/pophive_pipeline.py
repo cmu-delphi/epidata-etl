@@ -4,6 +4,7 @@ import re
 from datetime import datetime
 from pathlib import Path
 
+import structlog
 from airflow.sdk import Asset, dag, task
 
 import dags.common.core.constants as GLOBAL_CONST
@@ -17,11 +18,14 @@ from dags.common.pipeline.utils.datadog_metrics import increment, report_freshne
 from dags.common.pipeline.utils.helper_functions import (
     drop_temp_tables_by_pattern,
     get_asset_metadata,
+    log_rows,
     make_create_schema_task,
     print_asset_metadata,
     resolve_config_bundle,
     run_sql,
 )
+
+logger = structlog.get_logger("pophive_pipeline")
 
 
 @dag(
@@ -111,6 +115,11 @@ def pophive():
             },
             context=context,
         )
+        # pull_pophive_from_s3 is a shared S3ToPostgresOperator we don't
+        # modify, so log the raw table's count here, at the start of the next
+        # pg_hook task.
+        log_rows(pg_hook, CONST.PIPELINE_ID, from_table_name, step="raw_loaded")
+        log_rows(pg_hook, CONST.PIPELINE_ID, to_table_name, step="normalized")
 
     normalize_pophive = normalize_pophive_table(config["load_table_name"], config["normalized_table_name"])
 
@@ -237,6 +246,10 @@ def pophive_geomapping_tasks(
                 END IF;
             END $$;
         """)
+        # Table is only created conditionally (when suspicious rows exist), so
+        # check it exists before counting it.
+        if pg_hook.get_first(f"SELECT to_regclass('{CONST.PIPELINE_ID}.{sus_table_name}')")[0]:
+            log_rows(pg_hook, CONST.PIPELINE_ID, sus_table_name, step="null_age_group")
 
         # State and HHS require geomapping.
         for signal, sql_type in CONST.SIGNAL_COLUMNS.items():
@@ -279,6 +292,18 @@ def pophive_geomapping_tasks(
                     crosswalk_table_name=crosswalk_table_name,
                 )
                 _merge_to_long_table(signal, "hhs", fill_type, staging_table_name)
+
+    # staging_table_name is truncated by every _merge_to_long_table call, so
+    # per-(geo,signal,fill) counts can't be read from it afterwards. The long
+    # table's (geo_type, fill_method) breakdown recovers the same information:
+    # one row group per merge.
+    long_table_name = f"{CONST.LONG_TABLE_PREFIX}_{file_ts}"
+    for geo_type, fill_method, rows in pg_hook.get_records(
+        f"SELECT geo_type, fill_method, count(*) FROM {CONST.PIPELINE_ID}.{long_table_name} "
+        f"GROUP BY geo_type, fill_method ORDER BY geo_type, fill_method"
+    ):
+        logger.info("stage rowcount", step="geomapped", geo_type=geo_type, fill_method=fill_method, rows=rows)
+    log_rows(pg_hook, CONST.PIPELINE_ID, long_table_name, step="long_total")
 
 
 pophive()
