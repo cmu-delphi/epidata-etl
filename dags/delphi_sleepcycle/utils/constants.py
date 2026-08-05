@@ -103,59 +103,16 @@ SMOOTHING_WINDOW_DAYS = 7
 SMOOTHING_MIN_REQUIRED = 5  # need >=5 of 7 days present to report a smoothed value
 SMOOTHED_SUFFIX = "_7dav"
 
-# --- time windows: ingest, warmup, publish ---------------------------------
+# --- time window -----------------------------------------------------------
 # The BigQuery pull is unwindowed (S3 keeps a complete, replayable archive), so
-# each snapshot carries all of history and the pipeline narrows it. Three filters
-# do that, and they are NOT interchangeable:
-#
-#   1. normalize   keeps TIME_WINDOW_DAYS back from the report date. Bounds
-#                  per-run compute -- everything after it (the pivot, DP noise,
-#                  geomap over 7 geo levels, smoothing) scales with this.
-#   2. trim        keeps PUBLISH_WINDOW_DAYS, applied AFTER smoothing. Decides
-#                  what is actually published.
-#   3. versioning  restricts the previous-version scan to TIME_WINDOW_DAYS
-#                  (the shared `time_window_days` control param; see
-#                  GLOBAL_CONST.DEFAULT_VERSIONING_CONFIG_BUNDLE, default -1).
-#
-# The WARMUP_DAYS gap between (1) and (2) is the point of the design. A row needs
-# the SMOOTHING_WINDOW_DAYS - 1 days BEFORE it to be smoothed, so rows at the old
-# edge of the normalize window have truncated smoothing windows. If those rows
-# were published, each time_value would pick up spurious revisions as the window
-# slid past it (6 inputs, then 5, then dropped by SMOOTHING_MIN_REQUIRED) -- and
-# because versioning never touches keys absent from the source, the LAST such
-# artifact would stick as that time_value's permanent final value. Trimming makes
-# the warmup rows inputs only, never outputs, so a published row's smoothing
-# inputs are always complete and rows leave the window by ceasing to be emitted
-# (their last good value stays open) rather than by degrading.
-#
-# Constraint: versioning's window must be >= the trim, or ingest-enrich would
-# drop rows the trim kept. Sharing TIME_WINDOW_DAYS satisfies it by construction.
-#
-# Provisional -- revisit once we understand how far back revisions actually reach
-# (see PLAN.md).
+# each snapshot carries all of history; normalize narrows it to this many days
+# back from the report date, and versioning reuses the same value for its
+# previous-version scan. 30 days of interest plus padding for 7-day smoothing
+# (the shared smoother drops each series' first SMOOTHING_WINDOW_DAYS - 1 days,
+# so the oldest day we publish still gets a full window).
 WARMUP_DAYS = SMOOTHING_WINDOW_DAYS - 1
 PUBLISH_WINDOW_DAYS = 30
 TIME_WINDOW_DAYS = PUBLISH_WINDOW_DAYS + WARMUP_DAYS
-
-
-def publish_window_for(time_window_days: int | None) -> int:
-    """Trim width implied by an ingest window: the window minus its warmup.
-
-    Derived rather than a second constant so an overridden `time_window_days`
-    (a wider backfill replay, say) keeps the same warmup gap instead of silently
-    publishing truncated smoothing. -1 (no ingest window, e.g. the bootstrap
-    entry of a backfill) means publish everything -- the oldest rows in a full
-    history genuinely have no earlier data to smooth against.
-
-    None (an unset param; see the coalesce in resolve_pipeline_config) means
-    "not specified", so it falls back to this source's default rather than to
-    the global -1.
-    """
-    if time_window_days is None:
-        time_window_days = TIME_WINDOW_DAYS
-    if time_window_days < 0:
-        return -1
-    return max(time_window_days - WARMUP_DAYS, 0)
 
 # --- geo resolution -------------------------------------------------------
 # County is present in the source (county_geoid); every other geo is a direct

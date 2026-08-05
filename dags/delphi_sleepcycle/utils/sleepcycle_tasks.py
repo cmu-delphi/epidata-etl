@@ -1,7 +1,7 @@
 """tasks for delphi_sleepcycle.
 
 This pipeline runs in *count* space and differs in shape from the other indicators
-(load -> normalize -> DP noise -> geomap -> smooth -> trim -> post-process -> versioning):
+(load -> normalize -> DP noise -> geomap -> smooth -> post-process -> versioning):
 
     normalize    raw county CSV -> long table of additive COUNTS (numerator
                  counts + a user_count denominator measure)
@@ -10,9 +10,10 @@ This pipeline runs in *count* space and differs in shape from the other indicato
     geomap       county -> every geo in CONST.GEOS by SUMMING counts over the
                  crosswalk (count-like; SUM(num)/SUM(denom) is the
                  user_count-weighted rate at that geo)
-    smooth       7-day windowed mean of the counts (in addition to the raw counts)
-    trim         drop the smoothing-warmup rows normalize kept as inputs, so only
-                 rows with a complete smoothing window are published
+    smooth       7-day windowed mean of the counts (in addition to the raw counts);
+                 the shared smoother drops each series' leading partial-window days
+                 itself, so the smoothed signal starts CONST.SMOOTHING_WINDOW_DAYS - 1
+                 days later than the raw one
     post-process divide numerator/denominator back to a percent, clip [0,100],
                  and drop some locations from CONST.CENSORED_GEOS (small enough to potentially
                  extremely noise after DP noising process) before the long/versioning table
@@ -28,7 +29,6 @@ privacy budget and averages the noise down. The DP math lives in `dp_noise.py`
 from pathlib import Path
 
 import polars as pl
-import structlog
 from airflow.sdk import task
 
 import dags.common.core.constants as GLOBAL_CONST
@@ -41,8 +41,6 @@ from dags.common.pipeline.utils.dp_noise import (
     resolve_dp_config,
 )
 from dags.common.pipeline.utils.helper_functions import log_rows
-
-logger = structlog.get_logger("sleepcycle_tasks")
 
 
 def _source_time(file_ts: str) -> str:
@@ -79,7 +77,8 @@ def normalize_sleepcycle_table(
             "from_table_name": f"{load_table_prefix}_{file_ts}",
             "to_table_name": table_name_normalized,
             "report_ts_nominal": report_ts_nominal,
-            # None means unset, not "no window" -- see CONST.publish_window_for.
+            # None means unset (an unset param), not "no window" -- fall back to
+            # this source's default rather than the global -1.
             "time_window_days": CONST.TIME_WINDOW_DAYS if time_window_days is None else time_window_days,
             "date_column": CONST.DATE_COLUMN_NAME,
             "geo_column": CONST.GEO_COLUMN_NAME,
@@ -260,44 +259,6 @@ def smooth_sleepcycle_counts(file_ts, load_table_prefix, **context) -> str:
     )
     log_rows(pg_hook, CONST.PIPELINE_ID, smoothed_table, step="smoothed")
     return smoothed_table
-
-
-@task
-def trim_sleepcycle_to_publish_window(file_ts, load_table_prefix, report_ts_nominal, time_window_days, **context):
-    """Drop the smoothing-warmup rows, leaving only what gets published.
-
-    normalize keeps CONST.WARMUP_DAYS more history than we publish so that every
-    published row has a complete smoothing window. Those extra rows have served
-    their purpose by now; publishing them would make each time_value revise
-    itself as the window slides past (see CONST.publish_window_for). Runs on the
-    raw and smoothed counts alike so a signal and its _7dav sibling cover the
-    same range. No-op when the ingest window is -1 (bootstrap, full history).
-    """
-    publish_window_days = CONST.publish_window_for(time_window_days)
-    if publish_window_days < 0:
-        logger.info("skipping trim (no ingest window)", time_window_days=time_window_days)
-        return
-    pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-    for table_name in (f"{load_table_prefix}_counts_{file_ts}", f"{load_table_prefix}_counts_smoothed_{file_ts}"):
-        before = log_rows(pg_hook, CONST.PIPELINE_ID, table_name, step="pre_trim")
-        pg_hook.run_template(
-            sql=Path("include/sql/sleepcycle/trim_to_publish_window.sql"),
-            params={
-                "source": CONST.PIPELINE_ID,
-                "table_name": table_name,
-                "report_ts_nominal": report_ts_nominal,
-                "publish_window_days": publish_window_days,
-            },
-            context=context,
-        )
-        after = log_rows(pg_hook, CONST.PIPELINE_ID, table_name, step="post_trim")
-        logger.info(
-            "trimmed warmup rows",
-            table=table_name,
-            deleted=before - after,
-            kept=after,
-            publish_window_days=publish_window_days,
-        )
 
 
 @task
