@@ -373,10 +373,20 @@ load-nssp-full-minio:
 # Uses jj when a local .jj directory is present, otherwise falls back to plain
 # git checkout.
 #
+# The trigger_local.py harness itself is pinned from the invoking revision
+# (copied to a temp path before either checkout) so both passes share
+# identical failure detection and diff logic, regardless of what version of
+# the tool `base` or `revision` happen to contain.
+#
 # Usage: just regression-test <revision> [dag_id] [respawn] [base]
 regression-test revision dag_id="" respawn="false" base="development":
     #!/usr/bin/env bash
     set -euo pipefail
+
+    # Pin the harness before switching revisions: it's self-contained
+    # (stdlib + typer + requests), so a copy survives checkouts untouched.
+    harness="$(mktemp -d)/trigger_local.py"
+    cp tools/trigger_local.py "$harness"
 
     checkout() {
         if [ -d .jj ]; then
@@ -394,9 +404,9 @@ regression-test revision dag_id="" respawn="false" base="development":
 
     clean_run() {
         if [ -n "{{dag_id}}" ]; then
-            uv run tools/trigger_local.py clean-run --include-geomap --pipeline "{{dag_id}}"
+            uv run "$harness" clean-run --include-geomap --pipeline "{{dag_id}}"
         else
-            uv run tools/trigger_local.py clean-run --include-geomap
+            uv run "$harness" clean-run --include-geomap
         fi
     }
 
@@ -404,10 +414,10 @@ regression-test revision dag_id="" respawn="false" base="development":
     checkout "{{base}}"
     maybe_respawn
     clean_run
-    uv run tools/trigger_local.py snapshot
+    uv run "$harness" snapshot
 
     # Candidate pass: run and diff against the baseline snapshot.
     checkout "{{revision}}"
     maybe_respawn
     clean_run
-    uv run tools/trigger_local.py compare
+    uv run "$harness" compare

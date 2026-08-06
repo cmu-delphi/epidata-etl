@@ -164,7 +164,13 @@ PIPELINES: list[Pipeline] = [
             DagRun(dag_id="nickel_asset_ingestion", params=COMMON_PARAMS),
         ],
     ),
-    Pipeline("sleepcycle"),
+    Pipeline(
+        "sleepcycle",
+        [
+            # Triggers 1 Asset event from your latest snapshot in the lake
+            DagRun(dag_id="sleepcycle_asset_ingestion", params=COMMON_PARAMS),
+        ],
+    ),
     Pipeline("va_respiratory"),
 ]
 
@@ -219,6 +225,7 @@ VERSIONED_TABLES: list[VersionedTable] = [
     VersionedTable("nwss_versioned.main", extra_keys=["nwss_source", "pcr_target", "sample_index"]),
     VersionedTable("nrevss_versioned.main"),
     VersionedTable("nickel_versioned.main", extra_keys=["age_group"]),
+    VersionedTable("sleepcycle_versioned.main"),
 ]
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -326,6 +333,65 @@ def _wait_until_idle(headers: dict, group: str, poll_interval: int = 15) -> None
 
 def _auth_headers() -> dict:
     return {"Accept": "application/json", "Authorization": f"Bearer {_get_token()}"}
+
+
+def _task_log_tail(headers: dict, dag_id: str, run_id: str, task_id: str, try_number: int, n: int = 15) -> list[str]:
+    """Last error-ish lines of a task try's log, so failures are debuggable from
+    this script's output without opening the UI. Prefers lines mentioning
+    error/traceback/exception; falls back to the plain tail."""
+    try:
+        resp = requests.get(
+            f"{BASE_URL}/api/v2/dags/{dag_id}/dagRuns/{run_id}/taskInstances/{task_id}/logs/{max(try_number, 1)}",
+            headers=headers,
+        )
+        resp.raise_for_status()
+        content = resp.json().get("content", [])
+    except (requests.RequestException, ValueError):
+        return ["(no log available)"]
+    # The actual exception lives in the structured `error_detail` field of the
+    # "Task failed with exception" event, not in any event's text -- surface
+    # exc_type/exc_value from it first, they beat any text-tail heuristic.
+    details = []
+    for e in content:
+        if isinstance(e, dict):
+            for detail in e.get("error_detail") or []:
+                details.append(f"{detail.get('exc_type', '?')}: {detail.get('exc_value', '?')}")
+    if details:
+        return details[-n:]
+    events = [e.get("event", str(e)) if isinstance(e, dict) else str(e) for e in content]
+    errors = [e for e in events if any(marker in e.lower() for marker in ("error", "traceback", "exception"))]
+    return (errors or events)[-n:]
+
+
+def _report_failed_runs(headers: dict, since: str) -> int:
+    """Print every failed DAG run started at/after `since` (ISO-8601), with its
+    failed task instances and a log tail per task. Returns the failure count so
+    callers can bail before comparing garbage."""
+    resp = requests.get(
+        f"{BASE_URL}/api/v2/dags/~/dagRuns",
+        headers=headers,
+        params={"state": ["failed"], "start_date_gte": since, "limit": 100},
+    )
+    resp.raise_for_status()
+    failed_runs = resp.json()["dag_runs"]
+    for run in failed_runs:
+        dag_id, run_id = run["dag_id"], run["dag_run_id"]
+        typer.echo(f"\nFAILED: {dag_id} / {run_id}")
+        typer.echo(f"  view : {BASE_URL}/dags/{dag_id}/runs/{run_id}")
+        try:
+            tis = requests.get(
+                f"{BASE_URL}/api/v2/dags/{dag_id}/dagRuns/{run_id}/taskInstances",
+                headers=headers,
+                params={"state": ["failed"], "limit": 100},
+            )
+            tis.raise_for_status()
+            for ti in tis.json()["task_instances"]:
+                typer.echo(f"  task : {ti['task_id']} (try {ti['try_number']})")
+                for line in _task_log_tail(headers, dag_id, run_id, ti["task_id"], ti["try_number"]):
+                    typer.echo(f"    {line}")
+        except (requests.RequestException, ValueError, KeyError) as e:
+            typer.echo(f"  (could not fetch failed task details: {e})")
+    return len(failed_runs)
 
 
 def _unpause(dag_id: str, headers: dict) -> None:
@@ -631,6 +697,10 @@ def run(
 
     typer.echo("\nTriggering DAG runs. Take a break, this will take a while...")
 
+    # Failure watermark: anything that starts after this and ends up failed
+    # (including asset-triggered downstream pipeline runs) gets reported below.
+    session_start = datetime.now(tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
     # geomap must finish before downstream DAGs run since they depend on the crosswalk tables.
     # Everything else fires in parallel — queue_throttle_assets=True lets the run_queue serialize
     # downstream pipeline runs instead of polling here.
@@ -645,6 +715,9 @@ def run(
             _trigger(dag_run, headers)
             typer.echo(f"\nWaiting for {dag_run.dag_id} to finish before firing the rest...")
             _wait_until_idle(headers, dag_run.dag_id)
+        if _report_failed_runs(headers, since=session_start):
+            typer.echo("\ngeomap failed; not firing downstream runs.")
+            raise typer.Exit(1)
 
     for dag_run in other_runs:
         typer.echo(f"\n{dag_run.dag_id}")
@@ -655,6 +728,11 @@ def run(
     if other_runs:
         typer.echo("\nWaiting for all triggered runs to finish...")
         _wait_until_idle(headers, "all")
+        # Exit nonzero so callers under `set -e` (e.g. `just regression-test`)
+        # abort instead of snapshotting/comparing a broken run.
+        if failed_count := _report_failed_runs(headers, since=session_start):
+            typer.echo(f"\n{failed_count} DAG run(s) failed.")
+            raise typer.Exit(1)
 
 
 def _filter_versioned_tables(dag_id: str | None) -> list[VersionedTable]:
