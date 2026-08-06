@@ -4,7 +4,7 @@ Consumes the sleepcycle datalake asset (county-grain CSV in S3, produced by
 sleepcycle_asset.py from BigQuery) and runs:
 
     load raw -> normalize (long) -> DP noise (county) -> geomap (->state)
-        -> smooth -> trim to publish window
+        -> smooth -> post-process to percent
         -> insert into versioning table
 
 Modeled on delphi_nssp. The one step
@@ -38,7 +38,6 @@ from dags.delphi_sleepcycle.utils.sleepcycle_tasks import (
     postprocess_sleepcycle_to_long,
     sleepcycle_geomapping,
     smooth_sleepcycle_counts,
-    trim_sleepcycle_to_publish_window,
 )
 
 
@@ -143,12 +142,6 @@ def sleepcycle():
         crosswalk_table_name=crosswalk_table_name,
     )
     smoothing = smooth_sleepcycle_counts(config["file_ts"], config["table_prefix"])
-    trim = trim_sleepcycle_to_publish_window(
-        config["file_ts"],
-        config["table_prefix"],
-        report_ts_nominal=config["source_date"],
-        time_window_days=config["time_window_days"],
-    )
     postprocess = postprocess_sleepcycle_to_long(config["file_ts"], config["table_prefix"])
 
     versioning_tasks = make_versioning_tasks(
@@ -175,7 +168,6 @@ def sleepcycle():
         >> dp_noise
         >> geomapping
         >> smoothing
-        >> trim
         >> postprocess
         >> versioning_tasks["before"]
     )

@@ -13,6 +13,7 @@ from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
 from dags.common.pipeline.utils.helper_functions import (
     drop_temp_tables_by_pattern,
     get_asset_metadata,
+    log_rows,
     make_create_schema_task,
     print_asset_metadata,
     resolve_config_bundle,
@@ -103,10 +104,15 @@ def nickel():
     def shrink_load_table(load_table_name, **context):
         hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
         table = f"{CONST.PIPELINE_ID}.{load_table_name}"
+        # pull_nickel_from_s3 is a shared S3ToPostgresOperator we don't
+        # modify, so log the raw table's count here, at the start of the next
+        # pg_hook task -- both before and after the cutoff delete below.
+        log_rows(hook, CONST.PIPELINE_ID, load_table_name, step="raw_loaded")
         hook.run(
             f"DELETE FROM {table} WHERE reference_date < %s;",
             parameters=(CONST.REFERENCE_DATE_CUTOFF,),
         )
+        log_rows(hook, CONST.PIPELINE_ID, load_table_name, step="raw_shrunk")
 
     shrink_load = shrink_load_table(config["load_table_name"])
 
@@ -132,52 +138,9 @@ def nickel():
             },
             context=context,
         )
+        log_rows(hook, CONST.PIPELINE_ID, normalized_table_name, step="normalized")
 
     normalize_nickel = normalize_nickel_table(config["load_table_name"], config["normalized_table_name"])
-
-    # Each of the 14 signal x encountertype columns is smoothed independently
-    # (rather than melted to long rows) because they can have genuinely
-    # different real-data ranges, and the numerator/denominator pairing used
-    # by nickel_geomapping below needs the result row-aligned anyway.
-    # smooth_long_table takes arbitrary partition_cols natively, so unlike the
-    # old calculate_parallel_seven_day_sum.sql (geo_value + time_value only)
-    # there's no need to smush state/zip/age_group into one geo_value column
-    # first, or split it back apart after.
-    @task
-    def calculate_7d_sums(from_table, to_table, **context):
-        hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-        partition_cols = list(CONST.RAW_LOCATION_COLUMNS.keys()) + ["age_group"]
-        smoothed_tables = {}
-        for signal_col in CONST.SIGNAL_ENCOUNTERTYPE_COLUMNS:
-            smoothed_table = f"{to_table}__{signal_col}"
-            hook.run_template(
-                sql=Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/common/smooth_long_table.sql"),
-                params={
-                    "source": CONST.PIPELINE_ID,
-                    "from_table_name": from_table,
-                    "to_table_name": smoothed_table,
-                    "partition_cols": partition_cols,
-                    "value_col": signal_col,
-                    "agg": "sum",
-                    "window_periods": 7,
-                    "min_required": 5,
-                },
-                context=context,
-            )
-            smoothed_tables[signal_col] = smoothed_table
-
-        hook.run_template(
-            sql=Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/common/join_smoothed_columns.sql"),
-            params={
-                "source": CONST.PIPELINE_ID,
-                "to_table_name": to_table,
-                "key_cols": partition_cols + ["time_value"],
-                "tables": smoothed_tables,
-            },
-            context=context,
-        )
-
-    sum_7d = calculate_7d_sums(config["normalized_table_name"], config["sum_7d_table_name"])
 
     # Calculate percent positive and Wilson CI bounds from raw counts.
     # See SQL comments for details on calculation method.
@@ -198,8 +161,17 @@ def nickel():
 
     calc_percent_positive = calc_percent_positive_task(config["long_table_name"], config["perc_pos_std_table_name"])
 
+    # Geomap raw (unsmoothed) counts zip -> county -> every other geo first,
+    # then smooth afterward (calculate_7d_sums below) -- see its docstring for
+    # why this order, rather than the reverse, avoids a zero/spike artifact in
+    # low-provider-count geos and is also considerably faster. Both tasks
+    # write raw counts into long_table_name; calculate_7d_sums truncates and
+    # refills it with the smoothed values afterward, the same way
+    # dp_noise_nickel_table replaces the table's contents in place, so
+    # long_table_name never needs to be dropped/recreated (and never loses
+    # its primary key) partway through the pipeline.
     geomapping_county_task = nickel_geomapping_county(
-        from_table_name=config["sum_7d_table_name"],
+        from_table_name=config["normalized_table_name"],
         long_table_name=config["long_table_name"],
         source_date_str=config["source_date"],
         crosswalk_version_id=CONST.CROSSWALK_VERSION,
@@ -215,6 +187,86 @@ def nickel():
         crosswalk_version_id=CONST.CROSSWALK_VERSION,
     )
 
+    # Each of value/denom is smoothed once across every geo x signal x
+    # age_group series at once (the data is already long-format by this
+    # point), rather than looping per signal column like the old pre-geomap
+    # calculate_7d_sums did.
+    @task
+    def calculate_7d_sums(long_table_name, staging_table_name, **context):
+        """Smooth long_table_name's raw geomapped counts (value + denom) in place.
+
+        Runs after geo-aggregation rather than before it. The old order
+        smoothed at zip granularity (partition_cols = state/zip/age_group)
+        and only geo-aggregated afterward, so the `min_required` (5-of-7)
+        presence gate below was checked on each individual zip's daily
+        reporting. A low-provider-count state like CT can have every one of
+        its zips independently miss that gate in the same week (e.g. from
+        reporting backfill lag), collapsing the whole state's smoothed total
+        to zero via the zero-fill COALESCE in nickel_geomapping_*, then
+        jumping back up once the zips backfill -- a hard zero/spike artifact,
+        not genuine smoothing. Checking `min_required` on the already
+        geo-aggregated (denser) daily series instead makes that collapse far
+        less likely, since it takes the whole state's combined reporting
+        missing the gate, not any single contributing zip.
+
+        This also cuts the smoothing workload from one `smooth_long_table`
+        call per signal x encountertype column (14, each re-scaffolding a
+        full zip x age_group calendar) down to two (value, denom) covering
+        every geo/signal series at once, since geomapping has already melted
+        the wide per-signal columns into a `signal` column on one long table.
+
+        Reads long_table_name (raw counts at this point) into a smoothed
+        staging table, then truncates and refills long_table_name from it --
+        rather than writing a second full-schema raw/smoothed table pair --
+        so long_table_name's primary key constraint survives the swap.
+        """
+        hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+        partition_cols = ["signal", "geo_type", "geo_value", "age_group", "fill_method"]
+        smoothed_tables = {}
+        for value_col in ("value", "denom"):
+            smoothed_table = f"{staging_table_name}__{value_col}"
+            hook.run_template(
+                sql=Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/common/smooth_long_table.sql"),
+                params={
+                    "source": CONST.PIPELINE_ID,
+                    "from_table_name": long_table_name,
+                    "to_table_name": smoothed_table,
+                    "partition_cols": partition_cols,
+                    "value_col": value_col,
+                    "agg": "sum",
+                    "window_periods": 7,
+                    "min_required": 5,
+                },
+                context=context,
+            )
+            smoothed_tables[value_col] = smoothed_table
+
+        hook.run_template(
+            sql=Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/common/join_smoothed_columns.sql"),
+            params={
+                "source": CONST.PIPELINE_ID,
+                "to_table_name": staging_table_name,
+                "key_cols": partition_cols + ["time_value"],
+                "tables": smoothed_tables,
+            },
+            context=context,
+        )
+        log_rows(hook, CONST.PIPELINE_ID, staging_table_name, step="summed")
+
+        full_table = f"{CONST.PIPELINE_ID}.{long_table_name}"
+        staging_table = f"{CONST.PIPELINE_ID}.{staging_table_name}"
+        hook.run(
+            f"TRUNCATE {full_table}; "
+            f"INSERT INTO {full_table} ("
+            f"signal, geo_type, geo_value, age_group, fill_method, time_value, value, denom"
+            f") SELECT signal, geo_type, geo_value, age_group, fill_method, time_value, value, denom "
+            f"FROM {staging_table}; "
+            f"DROP TABLE {staging_table};"
+        )
+        log_rows(hook, CONST.PIPELINE_ID, long_table_name, step="percent_positive")
+
+    sum_7d = calculate_7d_sums(config["long_table_name"], config["sum_7d_table_name"])
+
     (
         config
         >> create_schemas
@@ -222,10 +274,10 @@ def nickel():
         >> pull_nickel_from_s3
         >> shrink_load
         >> normalize_nickel
-        >> sum_7d
         >> geomapping_county_task
         # >> dp_noise_task
         >> geomapping_other_geos_task
+        >> sum_7d
         >> calc_percent_positive
     )
 

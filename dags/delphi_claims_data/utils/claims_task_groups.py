@@ -6,8 +6,10 @@ from airflow.sdk import task, task_group
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_claims_data.utils.constants as CONST
 from dags.common.asset.utils.data_loading import load_from_sftp_to_postgres
+from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.pipeline.operators.geomap_operator import GeomapOperator
 from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
+from dags.common.pipeline.utils.helper_functions import log_rows
 from dags.delphi_claims_data.utils.claims_tasks import (
     calc_seven_day_sum,
     censor_ratio_and_insert,
@@ -33,6 +35,10 @@ def load_ftp_data_into_postgres(source_timestamp_key, filenames):
             mode=mode,
             schema_types=CONST.SOURCE_COLTYPES,
         )
+    # load_from_sftp_to_postgres is a shared helper we don't modify, so log the
+    # raw table's count here, right after the last write to it.
+    pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+    log_rows(pg_hook, CONST.PIPELINE_ID, f"raw_{source_timestamp_key}", step="raw_loaded")
 
 
 @task_group
@@ -80,7 +86,8 @@ def process_other_geo(geo_level, source_timestamp_key, source, crosswalk_table_n
     )
 
     geo_7dsum = calc_seven_day_sum.override(task_id=f"{geo_level}_calc_seven_day_sum")(
-        geo_level=geo_level, source_timestamp_key=f"{geo_level}_{source_timestamp_key}"
+        geo_level=geo_level,
+        source_timestamp_key=f"{geo_level}_{source_timestamp_key}",
     )
     geomapped >> geo_7dsum
 

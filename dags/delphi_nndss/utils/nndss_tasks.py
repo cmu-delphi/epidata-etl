@@ -9,6 +9,7 @@ import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nndss.utils.constants as CONST
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.pipeline.operators.geomap_operator import run_geomap
+from dags.common.pipeline.utils.helper_functions import log_rows
 
 
 def _get_table_columns(table_name: str, table_schema: str) -> list[str]:  # pragma: no cover
@@ -117,6 +118,10 @@ def normalize_nndss_table(from_table_name, to_table_name, **context):  # pragma:
         },
         context=context,
     )
+    # pull_nndss_from_s3 is a shared S3ToPostgresOperator we don't modify, so
+    # log the raw table's count here, at the start of the next pg_hook task.
+    log_rows(pg_hook, CONST.PIPELINE_ID, from_table_name, step="raw_loaded")
+    log_rows(pg_hook, CONST.PIPELINE_ID, to_table_name, step="normalized")
 
 
 @task(pool="postgres_pool")
@@ -215,6 +220,16 @@ def nndss_geomapping(
                 logger.debug(
                     f"Completed geomapping for disease: {disease_signal[1]}, geo_res: {geo_res}, fill_type: {fill_type}"
                 )
+
+    # staging_table_name is truncated by every merge call, so per-(disease,geo)
+    # counts can't be read from it afterwards. The long table's (geo_type,
+    # signal) breakdown recovers the same information: one row group per merge.
+    for geo_type, signal, rows in pg_hook.get_records(
+        f"SELECT geo_type, signal, count(*) FROM {CONST.PIPELINE_ID}.{long_table_name} "
+        f"GROUP BY geo_type, signal ORDER BY geo_type, signal"
+    ):
+        logger.info("stage rowcount", step="geomapped", geo_type=geo_type, signal=signal, rows=rows)
+    log_rows(pg_hook, CONST.PIPELINE_ID, long_table_name, step="long_total")
 
 
 @task

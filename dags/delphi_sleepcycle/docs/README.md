@@ -88,9 +88,10 @@ modifying the shared `map_count_like.sql` / smoothing SQL; revisit if a measure
 ever needs a denominator a sibling doesn't share. Constants:
 `DENOMINATOR_MEASURE`, `MEASURE_DENOMINATORS` in `utils/constants.py`.
 
-> Privacy-unit vs smoothing window: the DP unit is the **person-day** (count
-> sensitivity Δ=1), and is unrelated to the 7-day **smoothing** window, which is
-> post-processing and spends no budget. Don't conflate them.
+> Privacy-unit vs smoothing window: noise sensitivity is per person-day (Δ=1),
+> and the DP budget is split over a `w`-day **privacy** window. That window is
+> unrelated to the 7-day **smoothing** window, which is post-processing and
+> spends no budget — they merely happen to share a length. Don't conflate them.
 
 ### Moving-average / smoothing SQL macros
 
