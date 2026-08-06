@@ -4,6 +4,7 @@ on:
     branches:
       - main
       - dev
+      - bc-add-k8s-pod-config
     paths:
       - 'nowcast/**'
   workflow_dispatch:
