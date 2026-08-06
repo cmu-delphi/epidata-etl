@@ -41,6 +41,13 @@ Notes:
 - All this information can be obtained via the dev-only DAG `_inspect_bq.py`
   which hooks into Airflow's Connections.
 
+### Snapshot schema cutoff: only ingest 2026-06-19 and later
+
+Our S3 snapshots dated before **2026-06-19** predate `pct_cough_10_plus` (and
+`total_coughs` / `total_session_hours`) in the upstream table. **We deliberately do
+not support that older schema — including in backfill.** Treat 2026-06-19 as the
+earliest ingestable snapshot.
+
 ### Count-space pipeline
 
 This pipeline is shaped differently from the other indicators: it stays in

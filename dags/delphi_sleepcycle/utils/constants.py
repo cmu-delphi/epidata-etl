@@ -240,3 +240,7 @@ DP_SOURCE_KEY_BASE = "sleepcycle"
 UNNOISED_MEASURES: set = set()
 
 IGNORED_FILES = set()
+
+# Older snapshots predate pct_cough_10_plus and fail in normalize; see docs/README.md
+# "Snapshot schema cutoff".
+EARLIEST_SNAPSHOT_DATE = "20260619"

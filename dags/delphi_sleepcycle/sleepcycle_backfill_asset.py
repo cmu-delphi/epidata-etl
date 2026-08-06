@@ -64,6 +64,12 @@ def sleepcycle_backfill_dag():
         start_date = pendulum.from_format(context["params"]["start_date"], "YYYY-MM-DD")
         end_date = pendulum.from_format(context["params"]["end_date"], "YYYY-MM-DD")
 
+        # Snapshots older than this lack pct_cough_10_plus and fail in normalize.
+        earliest = pendulum.from_format(CONST.EARLIEST_SNAPSHOT_DATE, "YYYYMMDD", tz="UTC")
+        if start_date < earliest:
+            logger.info("Clamping start_date %s to the schema cutoff %s.", start_date.date(), earliest.date())
+            start_date = earliest
+
         # Get all files metadata from S3 for this pipeline
         s3_files = get_s3_all_files_metadata(GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID)
 
