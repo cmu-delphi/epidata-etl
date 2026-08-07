@@ -14,7 +14,7 @@ from airflow.providers.cncf.kubernetes.operators.pod import KubernetesPodOperato
 logger = logging.getLogger("airflow.task")
 
 
-NOWCAST_IMAGE = os.getenv("NOWCAST_R_IMAGE", "registry:5000/nowcast_r:latest")
+NOWCAST_R_IMAGE = os.getenv("NOWCAST_R_IMAGE", "registry:5000/nowcast_r:latest")
 NOWCAST_K8S_NAMESPACE = conf.get("kubernetes", "NAMESPACE", fallback="default")
 NOWCAST_K8S_IMAGE_PULL_SECRET_NAME = os.getenv("DELPHI_GHCR_IMAGE_PULL_SECRET_NAME", "")
 
@@ -98,15 +98,15 @@ def run_nowcast_container(
                 "pipeline_id": pipeline_id,
                 "model": nowcast_config["model"],
                 "signal": nowcast_config["signal"],
-                "image": NOWCAST_IMAGE,
+                "image": NOWCAST_R_IMAGE,
                 "report_ts_nominal": report_ts_nominal,
             },
         )
 
         client = docker.from_env()
-        client.images.pull(NOWCAST_IMAGE)
+        client.images.pull(NOWCAST_R_IMAGE)
         container = client.containers.run(
-            image=NOWCAST_IMAGE,
+            image=NOWCAST_R_IMAGE,
             command=command,
             environment=pg_env,
             network_mode="host",
@@ -142,7 +142,7 @@ def run_nowcast_container(
                 "model": nowcast_config["model"],
                 "signal": nowcast_config["signal"],
                 "namespace": NOWCAST_K8S_NAMESPACE,
-                "image": NOWCAST_IMAGE,
+                "image": NOWCAST_R_IMAGE,
                 "report_ts_nominal": report_ts_nominal,
                 "command": command,
                 "image_pull_secret_name": NOWCAST_K8S_IMAGE_PULL_SECRET_NAME,
@@ -154,7 +154,7 @@ def run_nowcast_container(
             task_id=safe_task_id,
             name=safe_task_id,
             namespace=NOWCAST_K8S_NAMESPACE,
-            image=NOWCAST_IMAGE,
+            image=NOWCAST_R_IMAGE,
             cmds=command[:2],
             arguments=command[2:],
             env_vars=pg_env,
