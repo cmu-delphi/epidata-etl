@@ -3,11 +3,15 @@
 import json
 import os
 import importlib
+import logging
 
 import dags.common.core.constants as GLOBAL_CONST
 
 from airflow.configuration import conf
 from airflow.providers.cncf.kubernetes.operators.pod import KubernetesPodOperator
+
+
+logger = logging.getLogger("airflow.task")
 
 
 NOWCAST_IMAGE = os.getenv("NOWCAST_R_IMAGE", "registry:5000/nowcast_r:latest")
@@ -87,6 +91,17 @@ def run_nowcast_container(
     if GLOBAL_CONST.RUNTIME_ENVIRONMENT == "local":
         import docker
 
+        logger.info(
+            "Launching nowcast local Docker container",
+            extra={
+                "pipeline_id": pipeline_id,
+                "model": nowcast_config["model"],
+                "signal": nowcast_config["signal"],
+                "image": NOWCAST_IMAGE,
+                "report_ts_nominal": report_ts_nominal,
+            },
+        )
+
         client = docker.from_env()
         client.images.pull(NOWCAST_IMAGE)
         container = client.containers.run(
@@ -116,6 +131,23 @@ def run_nowcast_container(
     else:
         task_id = f"nowcast_{pipeline_id}_{nowcast_config['model']}_{nowcast_config['signal']}"
         safe_task_id = "".join(ch if ch.isalnum() or ch == "_" else "_" for ch in task_id).lower()[:250]
+        pull_secrets = _parse_image_pull_secrets() or None
+
+        logger.info(
+            "Launching nowcast KubernetesPodOperator task",
+            extra={
+                "task_id": safe_task_id,
+                "pipeline_id": pipeline_id,
+                "model": nowcast_config["model"],
+                "signal": nowcast_config["signal"],
+                "namespace": NOWCAST_K8S_NAMESPACE,
+                "image": NOWCAST_IMAGE,
+                "report_ts_nominal": report_ts_nominal,
+                "command": command,
+                "image_pull_secret_name": NOWCAST_K8S_IMAGE_PULL_SECRET_NAME,
+                "has_image_pull_secrets": bool(pull_secrets),
+            },
+        )
 
         pod_op = KubernetesPodOperator(
             task_id=safe_task_id,
@@ -127,7 +159,8 @@ def run_nowcast_container(
             env_vars=pg_env,
             in_cluster=True,
             get_logs=True,
-            image_pull_secrets=_parse_image_pull_secrets() or None,
+            log_events_on_failure=True,
+            image_pull_secrets=pull_secrets,
             labels={
                 "app.kubernetes.io/name": "epidata-etl",
                 "app.kubernetes.io/component": "nowcast",
