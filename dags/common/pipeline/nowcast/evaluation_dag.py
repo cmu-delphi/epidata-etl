@@ -219,7 +219,7 @@ def make_nowcast_evaluation_dag(
                 " ({{ run_specs|length }}){% endif %}"
             ),
         )
-        def run_nowcast(run_specs: list[dict]):
+        def run_nowcast(run_specs: list[dict], **context):
             from dags.common.pipeline.utils.nowcast_container import run_nowcast_container
 
             for run_spec in run_specs:
@@ -232,6 +232,7 @@ def make_nowcast_evaluation_dag(
                     versioned_table=versioned_table,
                     preferred_dow=preferred_dow,
                     lookback_days=lookback_days,
+                    context=context,
                 )
 
         @task(trigger_rule="none_failed_min_one_success")

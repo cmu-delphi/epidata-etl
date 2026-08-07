@@ -41,6 +41,7 @@ def run_nowcast_container(
     preferred_dow: str,
     lookback_days: int,
     extra_args: list[str] | None = None,
+    context: dict | None = None,
 ) -> None:
     """Run one nowcast config for one report date via the nowcast R image.
 
@@ -167,4 +168,4 @@ def run_nowcast_container(
                 "epidata.delphi.cmu.edu/pipeline": pipeline_id,
             },
         )
-        pod_op.execute(context={})
+        pod_op.execute(context=context or {})
