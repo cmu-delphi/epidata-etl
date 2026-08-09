@@ -165,6 +165,52 @@ LONG_TABLE_COLUMNS = {
     "value": "DOUBLE PRECISION",
 }
 
+# --------------------------------------------------------------------------- #
+# New York reconstruction.
+#
+# CDC never emits a full New York row: it reports "New York" (== NY *excluding*
+# NYC, mapped to 'nys') and "New York City" ('nyc') separately. The old epidata
+# pipeline synthesized a combined 'ny' from the two. We do the same:
+#   - count signals  -> straight sum of the nyc + nys values;
+#   - rate signals   -> recomputed as a pooled ratio from the summed
+#                       numerator/denominator (NOT an average of the two rates).
+# wILI is excluded (it isn't published at state level at all).
+#
+# Both parts must be present for a given (signal, week) or that ny cell is
+# skipped -- a partial sum would understate the state.
+NY_RATE_SIGNALS = {
+    # signal -> pooled ratio: scale * SUM(numerators) / SUM(denominator)
+    "ili": {"numerators": ["num_ili"], "denominator": "num_patients", "scale": 100},
+    "clinical_pct_positive": {
+        "numerators": ["clinical_positive_a", "clinical_positive_b"],
+        "denominator": "clinical_total_specimens",
+        "scale": 100,
+    },
+    "clinical_pct_positive_a": {
+        "numerators": ["clinical_positive_a"],
+        "denominator": "clinical_total_specimens",
+        "scale": 100,
+    },
+    "clinical_pct_positive_b": {
+        "numerators": ["clinical_positive_b"],
+        "denominator": "clinical_total_specimens",
+        "scale": 100,
+    },
+}
+
+# Every state-level signal that is a count (additive) -> straight-summed for ny.
+_ALL_STATE_SIGNALS = [
+    spec["signal"]
+    for signal_map in (ILINET_SIGNALS, CLINICAL_SIGNALS, PUBLIC_SIGNALS)
+    for spec in signal_map.values()
+]
+_NON_SUMMABLE = set(NY_RATE_SIGNALS) | {"wili"}
+NY_SUM_SIGNALS = [s for s in _ALL_STATE_SIGNALS if s not in _NON_SUMMABLE]
+
+# fill_method marking the reconstructed geo (nyc/nys keep 'source'). Follows the
+# project convention of flagging derived rows via fill_method (cf. nssp geomap).
+NY_FILL_METHOD = "nyc_plus_nys"
+
 VERSIONING_SCHEMA = {
     "column_types": LONG_TABLE_COLUMNS,
     "primary_keys": list(LONG_TABLE_PRIMARY_KEYS.keys()),

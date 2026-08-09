@@ -77,3 +77,71 @@ for tier, (tier_id, location_ids) in tier_configs.items():
 
     print(f"{tier}: {wili_x}/{total} wILI suppressed ({100*wili_x/total:.1f}%)")
 ```
+
+## Pipeline (`fluview` DAG)
+
+`fluview_asset.py` downloads the CDC zips and lands 12 objects in S3 (4 geo tiers
+× 3 sheets), emitting one asset per sheet (`fluview/ilinet`, `fluview/clinical`,
+`fluview/public`). The `fluview` pipeline DAG (`fluview_pipeline.py`) consumes all
+three and versions the result into `fluview_versioned.main`. Design rationale
+lives in `RESEARCH.md` (engineering companion) and `INDICATOR_ANALYSIS_SUMMARY.md`
+(the official spec). It follows the nrevss pipeline template.
+
+Flow: `resolve_pipeline_config` → `create_schemas` + `create_long_table` →
+`pull_*` → `normalize_*` → `insert_*` → `reconstruct_ny` → versioning → cleanup.
+
+### Shape
+
+- **Long / vanilla base table.** One `fluview_versioned.main` with
+  `(signal, geo_type, geo_value, fill_method, time_value, value)` + report_time.
+  Flu type/subtype and ILINet age buckets are folded into the `signal` name
+  ("Option A"), so there are **no extra key columns**. Signal vocabulary lives in
+  `utils/constants.py` (`ILINET_SIGNALS` / `CLINICAL_SIGNALS` / `PUBLIC_SIGNALS`).
+
+- **Pull can't use `S3ToPostgresOperator`.** The CDC CSVs keep a 1-line preamble
+  before the header, and the header names have spaces / `%` / parens that aren't
+  valid Postgres identifiers. `utils/fluview_tasks.py` strips the preamble,
+  rewrites the header to safe snake_case names, concatenates tiers, and COPYs to
+  an all-TEXT staging table.
+
+- **Public-labs state tier is seasonal.** Its `SEASON_DESCRIPTION` replaces
+  `YEAR, WEEK`, so it's pulled and normalized separately (`time_mode='seasonal'`,
+  `epiweek = week 40 of the season's start year`) from the weekly nat/hhs/cen
+  tiers.
+
+- **`time_value`** = the epiweek's week-ending Saturday, computed in SQL from the
+  "MMWR week 1 contains Jan 4" identity.
+
+- **wILI** is dropped at the state level (systematically suppressed and not
+  comparable across states); we do **not** fall back to unweighted ILI there.
+
+### Geo mapping
+
+CDC `REGION TYPE`/`REGION` → `geo_type`/`geo_value` (see
+`include/sql/fluview/normalize_table.sql`):
+
+| REGION TYPE       | geo_type  | geo_value                         |
+|-------------------|-----------|-----------------------------------|
+| National          | `nation`  | `us`                              |
+| HHS Regions       | `hhs`     | region number                     |
+| Census Divisions  | `census`  | division number                   |
+| States            | `state`   | 2-letter abbrev                   |
+
+### New York reconstruction
+
+CDC never emits a full New York row — it reports `New York` (NY **excluding**
+NYC → `nys`) and `New York City` (`nyc`) separately. Like the old epidata
+pipeline, we synthesize a combined `ny` (`reconstruct_ny` task +
+`include/sql/fluview/reconstruct_ny.sql`):
+
+- **Count signals** (num_ili, num_patients, providers, age buckets, clinical/
+  public specimen & positive counts) → **straight sum** of `nyc` + `nys`.
+- **Rate signals** (ili, clinical_pct_positive/_a/_b) → **recomputed as a pooled
+  ratio** `scale * Σnumerator / Σdenominator`, i.e. combine the underlying
+  numerator/denominator counts and re-divide — **not** an average of the two
+  rates. This resolves the spec's open "straight vs. weighted combine" question:
+  the denominator (patients / specimens) provides the implicit weighting.
+- Both `nyc` **and** `nys` must contribute for a given `(signal, week)`, else that
+  `ny` cell is skipped (a partial sum would understate the state).
+- `ny` rows are tagged `fill_method = 'nyc_plus_nys'` to flag their derived
+  provenance (`nyc`/`nys` keep `'source'`).

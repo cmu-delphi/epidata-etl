@@ -224,6 +224,40 @@ def fluview():
     )
     inserts = [insert_ilinet, insert_clinical, insert_public_weekly, insert_public_seasonal]
 
+    # Reconstruct full New York ('ny') from the CDC-split 'nyc' + 'nys' parts:
+    # counts are summed, rates are recomputed as pooled ratios. Runs after all
+    # per-sheet inserts so the nyc/nys rows it reads are already in the long table.
+    @task
+    def reconstruct_ny(long_table_name, **context):
+        pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+        common = {
+            "source": CONST.PIPELINE_ID,
+            "to_table_name": long_table_name,
+            "fill_method": CONST.NY_FILL_METHOD,
+            "unique_cols": list(CONST.LONG_TABLE_PRIMARY_KEYS.keys()),
+        }
+        sql = Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/fluview/reconstruct_ny.sql")
+        pg_hook.run_template(
+            sql=sql,
+            params={**common, "mode": "sum", "sum_signals": CONST.NY_SUM_SIGNALS},
+            context=context,
+        )
+        for signal, spec in CONST.NY_RATE_SIGNALS.items():
+            pg_hook.run_template(
+                sql=sql,
+                params={
+                    **common,
+                    "mode": "rate",
+                    "signal": signal,
+                    "numerators": spec["numerators"],
+                    "denominator": spec["denominator"],
+                    "scale": spec["scale"],
+                },
+                context=context,
+            )
+
+    ny = reconstruct_ny(config["long_table_name"])
+
     versioning_tasks = make_versioning_tasks(
         PG_CONN_ID=GLOBAL_CONST.PG_CONN_ID,
         DAG_ID=CONST.PIPELINE_ID,
@@ -251,7 +285,7 @@ def fluview():
     pull_public_seasonal >> norm_public_seasonal >> insert_public_seasonal
 
     create_long_table >> inserts
-    inserts >> versioning_tasks["before"] >> versioning_tasks["after"] >> cleanup
+    inserts >> ny >> versioning_tasks["before"] >> versioning_tasks["after"] >> cleanup
 
 
 fluview()
