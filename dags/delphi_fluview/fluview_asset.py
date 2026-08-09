@@ -47,7 +47,7 @@ def fluview_asset():
 
     @task.sensor(
         poke_interval=60 * 60,
-        timeout=24 * 60 * 60,
+        timeout=24 * 60 * 60,#???
         mode="reschedule",
     )
     def check_if_fluview_updated() -> PokeReturnValue:
@@ -112,7 +112,8 @@ def fluview_asset():
 
     @task
     def update_last_issue(metadata: dict):
-        Variable.set("fluview_last_issue", metadata["issue"])
+        # Airflow 3's Variable.set requires a string value; issue is an int.
+        Variable.set("fluview_last_issue", str(metadata["issue"]))
 
     metadata = check_if_fluview_updated()
     tier_results = upload_tier.partial(metadata=metadata).expand(tier=TIERS)
