@@ -6,9 +6,9 @@ See high-level differential privacy goals and design in [the spec doc](../INDICA
 
 ### BigQuery source schema: `sleeplabels.cmu_delphi.county_daily`
 
-Introspected 2026-06-08 via the `_inspect_bq.py` `dag.test()` utility
-(`INFORMATION_SCHEMA.COLUMNS`, authoritative — an earlier `get_table().schema`
-read was incomplete and dropped `pct_cough_2_plus`).
+Introspected 2026-06-08 via the `_inspect_bq.py` `dag.test()` utility. Use
+`INFORMATION_SCHEMA.COLUMNS` (authoritative) — a `get_table().schema` read can
+be incomplete and silently drop columns.
 
 - **Rows:** 3,043,224 · **Size:** 0.21 GB
 - **Partitioning:** `TimePartitioning(field='date', type_='DAY')`
@@ -61,7 +61,7 @@ normalize     raw county CSV -> long table of additive COUNTS
               (one numerator-count row per measure + one user_count
               denominator measure row)
 DP noise      PRF-keyed Laplace noise on the county numerator COUNTS
-              (denominator passes through; see DIFFERENTIAL_PRIVACY.md)
+              (denominator passes through; see docs/DIFFERENTIAL_PRIVACY.md)
 geomap        county -> state by SUMMING counts over the crosswalk
               (run_geomap rate_like=False -> map_count_like.sql)
 smooth        7-day windowed mean of the counts (common/smooth_long_table.sql)
@@ -76,11 +76,13 @@ exact linear sums. Three payoffs:
 - **The noise lands on the numerator** — the quantity with L1 sensitivity Δ — so
   the DP scale is `Δ/ε`, independent of the denominator. (The shrink-with-`n`
   effect re-emerges only when we finally divide.)
-- **Geo-agg and smoothing commute.** `Σ_county Σ_day = Σ_day Σ_county` for both
-  numerator and denominator, so "smooth before or after geo-agg" gives identical
-  numbers; we pick the order for convenience. (The old proportion-weighted path
-  did not commute this cleanly.) `SUM(num)/SUM(denom)` over counties is exactly
-  the `user_count`-weighted state rate — for free, no rate weighting in geomap.
+- **Geo-agg goes first.** In exact arithmetic geo-agg and smoothing would
+  commute (`Σ_county Σ_day = Σ_day Σ_county`), but `min_required` censoring
+  breaks that: smoothing first would drop counties with too few present days
+  before their partial counts could feed the aggregate. Aggregating first keeps
+  those counts in the sums, and censoring applies once, per aggregated series.
+  `SUM(num)/SUM(denom)` over counties is exactly the `user_count`-weighted state
+  rate — for free, no rate weighting in geomap.
 - **Clip is the only non-linear step**, so it runs **last** (in post-process),
   where it can't bias an upstream aggregate. Counts stay un-clipped (even
   negative) through every sum.
@@ -103,19 +105,43 @@ ever needs a denominator a sibling doesn't share. Constants:
 
 ### Differential Privacy
 
-See differential privacy design notes in [`DIFFERENTIAL_PRIVACY.md`](DIFFERENTIAL_PRIVACY.md), and high-level goals and design in [the spec doc](../INDICATOR_ANALYSIS_SUMMARY.md).
+The DP design (mechanism, re-noise knobs, checklist for new pipelines) lives in
+the repo-wide [`docs/DIFFERENTIAL_PRIVACY.md`](../../../docs/DIFFERENTIAL_PRIVACY.md);
+high-level goals and decisions in [the spec doc](../INDICATOR_ANALYSIS_SUMMARY.md).
 The DP step runs in-database as parameterized pgcrypto SQL built by
 `dags/common/pipeline/utils/dp_noise.py`, frozen by golden vectors in
-`tests/common/test_dp_noise.py` (see DIFFERENTIAL_PRIVACY.md appendix F). A
-runnable Python implementation of the same mechanism lives in the prototype
-notebook `short_simulations.py` in this directory.
+`tests/common/test_dp_noise.py` (see docs/DIFFERENTIAL_PRIVACY.md appendix F);
+a runnable Python implementation of the same mechanism lives in the prototype
+notebook `short_simulations.py` in this directory. What follows is sleepcycle's
+own budget ledger.
+
+**Budget ledger.** The unit of protection is a `w`-day window per user
+(w-event DP with `w=7`; see spec doc §Privacy and censoring). Sleepcycle's two
+released measures are nested — a ≥10-cough user shifts both `pct_cough_2_plus`
+and `pct_cough_10_plus` counts — so the per-user-day spend is the SUM of the
+configured epsilons. `DP_CONFIGS` splits `ε_total = 1` uniformly over the two
+measures and the 7-day window: per-computation
+`ε = ε_total/(2·7) = Fraction(1, 14)`, so any 7 consecutive days spend
+`ε_total`; a user present `D > 7` days keeps spending linearly past it (full
+user-level DP would need `w → ∞`).
+
+### Geo keep-list
+
+`CENSORED_GEOS` (county, msa) are computed for internal QA but only specific
+allowed locations are published: `utils/20260722_geo_keep_list.csv`
+(`KEEP_GEOS_LIST_PATH` in constants). The list was produced by
+[`generate_geo_keep_list.Rmd`](generate_geo_keep_list.Rmd) from the geocorr
+export, applying the by-eye + sample-size-vs-autocorrelation procedure recorded
+in the spec doc §Privacy and censoring. To regenerate: rerun the Rmd, drop the
+new dated CSV in `utils/`, and update `KEEP_GEOS_LIST_PATH`.
 
 ### Notebooks
 
 There is an R notebook `short_simulations.Rmd` in this directory, which contains
 some of Nat's experiments and demos for the differential privacy mechanism.
 There is a port of that to a Python [Marimo notebook](https://marimo.io)
-`short_simulations.py`.
+`short_simulations.py`. `sleepcycle_dp_compare.py` is a second marimo notebook
+for comparing noised against un-noised pipeline output.
 
 ```sh
 uv pip install marimo

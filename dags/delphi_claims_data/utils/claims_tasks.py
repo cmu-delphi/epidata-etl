@@ -179,9 +179,9 @@ def censor_ratio_and_insert(smoothed_table_name, summed_table_name, long_table_n
     """Pivot the smoothed long table back wide and censor/ratio/insert in one pass.
 
     The ratio math needs denominator and numerators row-aligned, which the
-    pivot restores; its GROUP BY drives the same union-of-keys row set per geo
-    the old per-geo pipelines produced. The censor SQL reads geo_type from the
-    column, so a single call covers all eight geo levels.
+    pivot restores; its GROUP BY drives a union-of-keys row set per geo. The
+    censor SQL reads geo_type from the column, so a single call covers all
+    eight geo levels.
     """
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     pg_hook.run_template(

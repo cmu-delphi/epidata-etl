@@ -101,8 +101,7 @@ def claims_data():
     )
 
     # One parameterized versioning group: `source` (inpatient_adm or
-    # outpatient_ov) resolves at runtime to pick the versioned table, replacing
-    # the old branch + two statically-instantiated groups.
+    # outpatient_ov) resolves at runtime to pick the versioned table.
     versioning_group = make_versioning_tasks(
         GLOBAL_CONST.PG_CONN_ID,
         CONST.PIPELINE_ID,

@@ -15,10 +15,12 @@ Code map:
   serialization and the noise end to end (see appendix C before touching a
   failing one).
 - **Reference pipeline**: `dags/delphi_sleepcycle/utils/sleepcycle_tasks.py`,
-  `utils/constants.py` (the `--- differential privacy ---` block), and
-  `include/sql/sleepcycle/*.sql`.
-- **Notebook**: `docs/short_simulations.py` (marimo) imports the core for
-  spread visualization; it is not a second implementation.
+  `dags/delphi_sleepcycle/utils/constants.py` (the `--- differential privacy ---`
+  block), and `include/sql/sleepcycle/*.sql`; sleepcycle's own budget ledger
+  lives in `dags/delphi_sleepcycle/docs/README.md`.
+- **Notebook**: `dags/delphi_sleepcycle/docs/short_simulations.py` (marimo)
+  keeps a numpy reference implementation of the mechanism for spread
+  visualization (epsilon token and scale still imported from the core).
 
 ## Design overview
 
@@ -55,17 +57,13 @@ noised_count = k + laplace_quantile(u, b)                           # inverse La
 - Δ=1 is independent of the denominator `n` — that independence is exactly why
   we noise the count, not the proportion.
 
-**Count space until the very end.** The long table holds numerator count rows
-plus an un-noised `user_count` denominator row per `(geo, time)`. Everything
-after the DP step is linear in counts — geo-aggregation is a crosswalk SUM,
-smoothing a windowed mean — so both are *post-processing*: no extra budget, and
-aggregation averages the noise down. The single non-linear step (divide to
-percent, clip to `[0,100]`) runs last, where it cannot bias an upstream sum:
-
-```
-load -> normalize (counts) -> DP noise (county counts) -> geomap (SUM)
-     -> smooth (7d mean) -> post-process (percent + CI, clip) -> versioning
-```
+**Count space until the very end.** Everything after the DP step is linear in
+counts — geo-aggregation is a crosswalk SUM, smoothing a windowed mean — so both
+are *post-processing*: no extra budget, and aggregation averages the noise down.
+The single non-linear step (divide to percent, clip to `[0,100]`) runs last,
+where it cannot bias an upstream sum. The full pipeline-shape rationale lives in
+the reference pipeline's README (`dags/delphi_sleepcycle/docs/README.md`
+"Count-space pipeline").
 
 **Exact CIs by variance propagation.** The DP step stamps each noised row with
 `noise_var = 2b²` (count-space Laplace variance; 0 for un-noised passthrough).
@@ -118,11 +116,11 @@ nickel shows the same core under a different table shape. The checklist:
 - **Unit of protection: a `w`-day window per user (`w`-event DP), not a user.**
   Epsilons compose across overlapping measures (sleepcycle's two released
   measures are nested — a ≥10-cough user shifts both counts — so the per-day
-  spend is `Σ_m ε_m`) and across days (a user present `D` days spends
-  `~D · Σ_m ε_m`). Sleepcycle splits `ε_total` uniformly over the measures and
-  over a `w = 7` day window, so any 7 consecutive days spend `ε_total` and a
-  longer presence still grows linearly past it — full user-level DP would need
-  `w → ∞`. Set the split in `DP_CONFIGS`; the unit follows from it.
+  spend is `Σ_m ε_m`) and across days. A user present `D` days spends a privacy 
+  budget of `~D · Σ_m ε_m`. Sleepcycle splits `ε_total` uniformly over the measures
+  and over a `w = 7` day window, so a subset of any 7 days spends `ε_total`. The
+  privacy budget for a longer  period still grows linearly past it — full user-level DP
+  would need `w → ∞`. Set the split in `DP_CONFIGS`.
 - **`n` (`user_count`) is assumed public / low-sensitivity.** It is essentially
   released un-noised (can be rederived from two revisions or from CI). If that
   assumption falls, pin a conservative `n` or noise it separately.
@@ -292,4 +290,5 @@ Requires `CREATE EXTENSION pgcrypto` on the pipeline database (migration
 `0005_enable_pgcrypto.sql`).
 
 A runnable Python implementation of the same mechanism lives in the prototype
-notebook `docs/short_simulations.py`, for the simulations and demos there.
+notebook `dags/delphi_sleepcycle/docs/short_simulations.py`, for the
+simulations and demos there.

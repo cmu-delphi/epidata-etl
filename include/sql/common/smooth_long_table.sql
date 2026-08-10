@@ -1,6 +1,6 @@
 -- Trailing-window smoother (AVG or SUM) for LONG-shaped tables. For each
 -- series it unions the real rows with the gap dates a trailing window could
--- actually reach (a "pruned scaffold" -- see SMOOTHING.md for a worked
+-- actually reach (a "pruned scaffold" -- see docs/SMOOTHING.md for a worked
 -- example), computes the window aggregate in one pass, and trims the leading
 -- partial windows.
 --

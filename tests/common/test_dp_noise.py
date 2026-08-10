@@ -11,7 +11,7 @@ Two layers:
 WHY GOLDEN VECTORS (read before "fixing" a failure there): the invariant tests
 would keep passing if the canonical-key format silently changed (separator,
 field ordering, date formatting, epsilon token) or the HMAC->uniform fold were
-altered. Per DIFFERENTIAL_PRIVACY.md appendix C, that drift is the #1
+altered. Per docs/DIFFERENTIAL_PRIVACY.md appendix C, that drift is the #1
 fragility: it re-randomizes every quantile `u` with NO error, silently
 reopening the two-scale averaging attack against already-released noise. The
 vectors freeze the exact wire format; they were generated from an independent
