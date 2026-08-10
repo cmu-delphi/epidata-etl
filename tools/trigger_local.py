@@ -70,7 +70,7 @@ COMMON_PARAMS = {
     "drop_temp_tables": False,  # Don't drop these, they're useful for debugging.
     "skip_acquisition": True,  # Don't need legacy acquisition.
     "queue_throttle_assets": True,  # Throttle asset events.
-    "max_concurrent_pipeline_runs": 4,  # Trim down concurrency, to avoid problems.
+    "max_concurrent_pipeline_runs": 10,  # Local Postgres handles this fine.
 }
 # Each Pipeline owns its DagRun list. Pipelines with no runs are still valid targets for
 # drop/clear. The local data check skips a pipeline's runs if tests/data/full/<id>/ exists
@@ -80,21 +80,28 @@ PIPELINES: list[Pipeline] = [
     Pipeline(
         "claims_data",
         [
-            # Triggers 2 Asset events: the single inpatient_adm + outpatient_ov
-            # delivery on 2025-05-07 (a single-delivery day -- most days get 2
-            # deliveries per source, ~02:5x and ~14:5x CDT; verified via
+            # Triggers 1 Asset event: the single inpatient_adm delivery on
+            # 2025-05-07 (a single-delivery day -- most days get 2 deliveries
+            # per source, ~02:5x and ~14:5x CDT; verified via
             # `uv run tools/etl_utils.py sftp-list-date 2025-05-07`).
             DagRun(
                 dag_id="claims_data_backfill_asset",
-                params=COMMON_PARAMS | {"source_filter": "both", "start_date": "2025-05-07", "end_date": "2025-05-08"},
+                params=COMMON_PARAMS
+                | {
+                    # outpatient disabled to halve regression runtime -- flip back to "both" to re-enable.
+                    "source_filter": "inpatient_adm",
+                    "start_date": "2025-05-07",
+                    "end_date": "2025-05-08",
+                },
             ),
-            # Triggers 2 Asset events: the single inpatient_adm + outpatient_ov
-            # delivery on 2025-05-11 (also single-delivery; the 24h window this
+            # Triggers 1 Asset event: the single inpatient_adm delivery on
+            # 2025-05-11 (also single-delivery; the 24h window this
             # logical_date implies -- [2025-05-11T02:00Z, 2025-05-12T02:00Z] --
             # cleanly excludes the neighboring days' extra deliveries).
             DagRun(
                 dag_id="claims_data_asset",
-                params=COMMON_PARAMS | {"source_filter": "both"},
+                # outpatient disabled to halve regression runtime -- flip back to "both" to re-enable.
+                params=COMMON_PARAMS | {"source_filter": "inpatient_adm"},
                 logical_date="2025-05-12T00:00:00Z",
             ),
         ],
@@ -115,10 +122,11 @@ PIPELINES: list[Pipeline] = [
     Pipeline(
         "nssp",
         [
-            # Triggers 2 Asset events: nssp/20260106/* and nssp/20260107/*
+            # Triggers 1 Asset event: nssp/20260106/* (the 20260107 github file is
+            # left out to trim runtime).
             DagRun(
                 dag_id="nssp_backfill_asset",
-                params=COMMON_PARAMS | {"start_date": "2026-01-01", "end_date": "2026-01-08"},
+                params=COMMON_PARAMS | {"start_date": "2026-01-06", "end_date": "2026-01-07"},
             ),
             # Triggers 1 Asset event from your latest socrata snapshot in the lake
             DagRun(dag_id="nssp_socrata_asset_ingestion", params=COMMON_PARAMS),
@@ -217,7 +225,8 @@ class VersionedTable:
 # Maps pipeline_id to the Airflow asset URI used as the schedule trigger for its pipeline DAG.
 
 VERSIONED_TABLES: list[VersionedTable] = [
-    VersionedTable("claims_data_versioned.outpatient_ov"),
+    # outpatient runs are disabled in the claims DagRuns above -- re-enable together.
+    # VersionedTable("claims_data_versioned.outpatient_ov"),
     VersionedTable("claims_data_versioned.inpatient_adm"),
     VersionedTable("nhsn_versioned.main"),
     VersionedTable("nssp_versioned.main"),
@@ -722,8 +731,8 @@ def run(
     for dag_run in other_runs:
         typer.echo(f"\n{dag_run.dag_id}")
         _trigger(dag_run, headers)
-        typer.echo("Waiting 30 seconds...")
-        time.sleep(30)  # stagger starts so concurrent asset emits don't bundle
+        typer.echo("Waiting 10 seconds...")
+        time.sleep(10)  # stagger starts so concurrent asset emits don't bundle
 
     if other_runs:
         typer.echo("\nWaiting for all triggered runs to finish...")

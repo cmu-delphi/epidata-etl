@@ -410,14 +410,32 @@ regression-test revision dag_id="" respawn="false" base="development":
         fi
     }
 
+    # snapshot/compare --dag-id filters on versioned-table qualified names, not dag ids, but
+    # pipeline-name arguments (e.g. "nssp", "claims_data") match both, so this reuses dag_id.
+    snapshot() {
+        if [ -n "{{dag_id}}" ]; then
+            uv run "$harness" snapshot --dag-id "{{dag_id}}"
+        else
+            uv run "$harness" snapshot
+        fi
+    }
+
+    compare() {
+        if [ -n "{{dag_id}}" ]; then
+            uv run "$harness" compare --dag-id "{{dag_id}}"
+        else
+            uv run "$harness" compare
+        fi
+    }
+
     # Baseline pass: run and snapshot the versioning tables.
     checkout "{{base}}"
     maybe_respawn
     clean_run
-    uv run "$harness" snapshot
+    snapshot
 
     # Candidate pass: run and diff against the baseline snapshot.
     checkout "{{revision}}"
     maybe_respawn
     clean_run
-    uv run "$harness" compare
+    compare
