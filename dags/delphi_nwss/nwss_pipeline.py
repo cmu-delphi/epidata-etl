@@ -5,7 +5,7 @@ from datetime import datetime
 from itertools import product
 from pathlib import Path
 
-from airflow.exceptions import AirflowFailException
+from airflow.sdk.exceptions import AirflowFailException
 from airflow.sdk import dag, task, task_group
 
 import dags.common.core.constants as GLOBAL_CONST

@@ -4,7 +4,7 @@ import re
 from datetime import datetime
 
 import pendulum
-from airflow.exceptions import AirflowFailException
+from airflow.sdk.exceptions import AirflowFailException
 from airflow.sdk import Label, Metadata, Param, dag, task
 from airflow.sdk.bases.sensor import PokeReturnValue
 

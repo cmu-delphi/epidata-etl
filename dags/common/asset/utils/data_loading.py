@@ -8,7 +8,7 @@ import gzip
 import io
 from typing import Any, Iterable, Iterator, Literal
 
-from airflow.exceptions import AirflowFailException
+from airflow.sdk.exceptions import AirflowFailException
 
 from dags.common.core.constants import USER_AGENT
 

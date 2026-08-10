@@ -51,18 +51,6 @@ clear-data-postgres:
         -c "DROP DATABASE IF EXISTS postgres WITH (FORCE);" \
         -c "CREATE DATABASE postgres;"
 
-# Exec a command in an Astro-managed container, located by Compose service name.
-# Usage: just dexec dag-processor airflow dags list
-# NOTE: args pass through just's text interpolation, so quoting-sensitive
-# payloads (e.g. JSON with spaces) get mangled — there's no array-preserving
-# expansion to fix this. For those, resolve the container with `just _cid
-# <service>` in a recipe and call `docker exec` directly (see
-# load-airflow-connections), where bash quoting is under your control.
-dexec service +cmd:
-    #!/usr/bin/env bash
-    cid=$(just _cid {{service}}) || exit 1
-    docker exec "$cid" {{cmd}}
-
 # Resolve an Astro-managed container id by Compose service name and print it.
 # Astro appends a hash to container names, so the stable handle is the service
 # label (also why these services can't pin container_name without breaking Astro

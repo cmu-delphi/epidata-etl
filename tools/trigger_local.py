@@ -269,7 +269,7 @@ def _scheduler_container() -> str:
     """Locate the running Airflow scheduler container by its Compose service label.
 
     Astro appends a hash to the Compose project, so container names aren't stable —
-    the service label is. Mirrors the `dexec` recipe in the Justfile.
+    the service label is. Mirrors the `_cid` recipe in the Justfile.
     """
     import subprocess
 

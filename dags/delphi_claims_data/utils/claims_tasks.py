@@ -3,7 +3,7 @@
 from pathlib import Path
 
 import pendulum
-from airflow.exceptions import AirflowFailException
+from airflow.sdk.exceptions import AirflowFailException
 from airflow.providers.ssh.hooks.ssh import SSHHook
 from airflow.sdk import task
 
