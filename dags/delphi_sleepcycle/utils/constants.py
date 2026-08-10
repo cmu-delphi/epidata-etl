@@ -63,6 +63,9 @@ ALL_MEASURES = [
 # pipeline hard-fails (noise_long_table / postprocess) otherwise rather than
 # shipping the new measure published un-noised.
 ACTIVE_MEASURES = ["pct_cough_2_plus", "pct_cough_10_plus"]
+# normalize pivots only the measures here whose source column actually exists in
+# the snapshot -- old snapshots predate pct_cough_10_plus but still yield
+# pct_cough_2_plus. See docs/README.md "Adaptive snapshot schema".
 
 # Measures stored as a [0, 100] percentage in the source. normalize scales these
 # to a [0, 1] proportion (value / 100) before backing out the count (value*n), so
@@ -240,7 +243,3 @@ DP_SOURCE_KEY_BASE = "sleepcycle"
 UNNOISED_MEASURES: set = set()
 
 IGNORED_FILES = set()
-
-# Older snapshots predate pct_cough_10_plus and fail in normalize; see docs/README.md
-# "Snapshot schema cutoff".
-EARLIEST_SNAPSHOT_DATE = "20260619"

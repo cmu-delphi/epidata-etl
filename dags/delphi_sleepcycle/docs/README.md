@@ -41,12 +41,13 @@ Notes:
 - All this information can be obtained via the dev-only DAG `_inspect_bq.py`
   which hooks into Airflow's Connections.
 
-### Snapshot schema cutoff: only ingest 2026-06-19 and later
+### Adaptive snapshot schema
 
-Our S3 snapshots dated before **2026-06-19** predate `pct_cough_10_plus` (and
-`total_coughs` / `total_session_hours`) in the upstream table. **We deliberately do
-not support that older schema — including in backfill.** Treat 2026-06-19 as the
-earliest ingestable snapshot.
+Some of our earlier S3 snapshots are missing the column `pct_cough_10_plus`
+(and `total_coughs` / `total_session_hours`), since they were added later.
+Rather than refuse to ingest those snapshots, `normalize` inspects the loaded
+snapshot's actual columns and adapts to the possibility of that column being
+missing.
 
 ### Count-space pipeline
 

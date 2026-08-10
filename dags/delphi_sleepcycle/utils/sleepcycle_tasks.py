@@ -26,6 +26,7 @@ privacy budget and averages the noise down. The DP math lives in `dp_noise.py`
 (pure, unit tested); this module wires it to the database.
 """
 
+import logging
 from pathlib import Path
 
 import polars as pl
@@ -60,9 +61,14 @@ def normalize_sleepcycle_table(
     """Pivot the raw county CSV to a long count table, windowed to recent dates.
 
     Always destroys the destination table. Emits, per (time, geo): one numerator
-    COUNT row per ACTIVE_MEASURES measure (proportion * user_count) plus one
-    user_count denominator measure row. Widen CONST.ACTIVE_MEASURES as the other
-    measures are validated.
+    COUNT row per present ACTIVE_MEASURES measure (proportion * user_count) plus
+    one user_count denominator measure row. Widen CONST.ACTIVE_MEASURES as the
+    other measures are validated.
+
+    Adapts to the snapshot's schema: measures whose source column is absent (old
+    snapshots predate `pct_cough_10_plus`) are skipped rather than failing the
+    ingest, and downstream stages (DP noise, geomap, smooth, postprocess) handle
+    an absent measure as a no-op.
 
     The raw snapshot holds the full source history (the asset step doesn't
     window), so this is where `time_window_days` narrows it -- before the pivot
@@ -70,11 +76,31 @@ def normalize_sleepcycle_table(
     deterministic; -1 keeps everything.
     """
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+    raw_table_name = f"{load_table_prefix}_{file_ts}"
+    columns = {
+        row[0]
+        for row in pg_hook.get_records(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_schema = %s AND table_name = %s",
+            parameters=(CONST.PIPELINE_ID, raw_table_name.lower()),
+        )
+    }
+    for required in (CONST.SAMPLE_SIZE_COLUMN, CONST.DATE_COLUMN_NAME, CONST.GEO_COLUMN_NAME):
+        if required not in columns:
+            raise ValueError(f"raw table {CONST.PIPELINE_ID}.{raw_table_name} is missing required column {required!r}")
+    present = [m for m in CONST.ACTIVE_MEASURES if m in columns]
+    for skipped in CONST.ACTIVE_MEASURES:
+        if skipped not in present:
+            logging.getLogger("sleepcycle.normalize").warning(
+                "snapshot %s has no %s column; skipping that measure", raw_table_name, skipped
+            )
+    if not present:
+        raise ValueError(f"raw table {CONST.PIPELINE_ID}.{raw_table_name} has none of CONST.ACTIVE_MEASURES {CONST.ACTIVE_MEASURES}")
     pg_hook.run_template(
         sql=Path("include/sql/sleepcycle/normalize_sleepcycle_table.sql"),
         params={
             "source": CONST.PIPELINE_ID,
-            "from_table_name": f"{load_table_prefix}_{file_ts}",
+            "from_table_name": raw_table_name,
             "to_table_name": table_name_normalized,
             "report_ts_nominal": report_ts_nominal,
             # None means unset (an unset param), not "no window" -- fall back to
@@ -83,7 +109,7 @@ def normalize_sleepcycle_table(
             "date_column": CONST.DATE_COLUMN_NAME,
             "geo_column": CONST.GEO_COLUMN_NAME,
             "sample_size_column": CONST.SAMPLE_SIZE_COLUMN,
-            "measures": CONST.ACTIVE_MEASURES,
+            "measures": present,
             "percentage_measures": list(CONST.PERCENTAGE_MEASURES),
             "denominator_measure": CONST.DENOMINATOR_MEASURE,
         },
