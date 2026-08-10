@@ -1,6 +1,5 @@
 """tasks for delphi_nickel"""
 
-import polars as pl
 import structlog
 from airflow.sdk import task
 
@@ -9,7 +8,11 @@ import dags.delphi_nickel.utils.constants as CONST
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.pipeline.operators.geomap_operator import run_geomap
 from dags.common.pipeline.utils.crosswalk import CROSSWALK_SCHEMA, resolve_crosswalk_table
-from dags.common.pipeline.utils.dp_noise import derive_source_secret, noise_long_table
+from dags.common.pipeline.utils.dp_noise import (
+    derive_source_secret,
+    noise_long_table,
+    raise_on_invalid_measures,
+)
 from dags.common.pipeline.utils.helper_functions import log_rows
 
 logger = structlog.get_logger("nickel_tasks")
@@ -216,41 +219,47 @@ def dp_noise_nickel_table(long_table_name: str, **context):
     full_table = f"{CONST.PIPELINE_ID}.{long_table_name}"
     staging_table = f"{CONST.PIPELINE_ID}.{long_table_name}_dp_staging"
 
-    long_cols = list(CONST.LONG_TABLE_COLUMN_TYPES.keys())
-    col_select = ", ".join(long_cols)
-
-    # Use a context manager so the connection (and its AccessShareLock on
-    # full_table) is released before the TRUNCATE below. Without this, the
-    # open SQLAlchemy transaction holds AccessShareLock indefinitely, and the
-    # subsequent TRUNCATE (which needs AccessExclusiveLock) blocks forever.
-    with pg_hook.get_sqlalchemy_engine().connect() as conn:
-        df = pl.read_database(f"SELECT {col_select} FROM {full_table}", connection=conn)
-
-    out = noise_long_table(
-        df,
-        secret_key=derive_source_secret(CONST.DP_SOURCE_KEY),
+    dp_kwargs = dict(
         measure_epsilons=CONST.DP_NOISE_MEASURES,
         # Denominator signals are the only measures allowed through un-noised;
-        # any other signal present hard-fails in noise_long_table.
+        # any other signal present hard-fails in the pre-flight
+        # raise_on_invalid_measures check below.
         passthrough_measures=set(CONST.SIGNAL_ENCOUNTERTYPE_COLUMNS.values()),
         measure_col="signal",
         key_cols=CONST.DP_KEY_COLS,
     )
-
-    # Strip DP metadata columns (u, scale, key_version, algo)
-    # added by noise_long_table -- the nickel long table schema doesn't
-    # include them; only the noised `value` matters downstream.
-    out = out.select(long_cols)
-
-    pg_hook.write_polars_df_to_postgres(
-        out,
-        postgres_table_name=staging_table,
-        mode="drop-create",
-        schema_types=CONST.LONG_TABLE_COLUMN_TYPES,
+    noise_sql, params = noise_long_table(
+        full_table,
+        secret_key=derive_source_secret(CONST.DP_SOURCE_KEY),
+        **dp_kwargs,
     )
 
-    # Atomically replace the long table contents, preserving its primary key
-    # constraints (which write_polars_df_to_postgres would drop on drop-create).
-    pg_hook.run(
-        f"TRUNCATE {full_table}; INSERT INTO {full_table} SELECT * FROM {staging_table}; DROP TABLE {staging_table};"
+    # The noise SQL emits only (key_cols, signal, value) plus DP metadata the
+    # long schema doesn't carry; join it back to the long table on
+    # (key_cols, signal) -- unique here: county rows only, one
+    # geo_type/fill_method -- to carry geo_type/fill_method/denom through.
+    long_cols = ", ".join(
+        f"n.{c}" if c == "value" else f"t.{c}" for c in CONST.LONG_TABLE_COLUMN_TYPES
     )
+    join_cond = " AND ".join(f"t.{c} = n.{c}" for c in (*CONST.DP_KEY_COLS, "signal"))
+
+    conn = pg_hook.get_conn()
+    try:
+        with conn.cursor() as cur:
+            raise_on_invalid_measures(cur, full_table, **dp_kwargs)
+            cur.execute(f"DROP TABLE IF EXISTS {staging_table}")
+            cur.execute(
+                f"CREATE TABLE {staging_table} AS "
+                f"SELECT {long_cols} FROM {full_table} t JOIN ({noise_sql}) n ON {join_cond}",
+                params,
+            )
+            # Atomically replace the long table contents, preserving its
+            # primary key constraints.
+            cur.execute(
+                f"TRUNCATE {full_table}; "
+                f"INSERT INTO {full_table} SELECT * FROM {staging_table}; "
+                f"DROP TABLE {staging_table};"
+            )
+        conn.commit()
+    finally:
+        conn.close()

@@ -39,6 +39,7 @@ from dags.common.pipeline.operators.geomap_operator import run_geomap
 from dags.common.pipeline.utils.dp_noise import (
     derive_source_secret,
     noise_long_table,
+    raise_on_invalid_measures,
     resolve_dp_config,
 )
 from dags.common.pipeline.utils.helper_functions import log_rows
@@ -132,53 +133,42 @@ def dp_noise_sleepcycle_table(file_ts, load_table_prefix, **context) -> str:
     Stateless: output = f(normalized rows, secret_key, DP config). The `*_noised_*`
     table is a materialization, not a source of truth -- a lost table rebuilds
     bit-identically from the same inputs, key, and config.
+
+    The noise runs in-database via pgcrypto (dp_noise.py; the secret key
+    travels only as a bind parameter). The float-identity contract and design
+    are documented in docs/DIFFERENTIAL_PRIVACY.md appendix "The pgcrypto SQL
+    implementation".
     """
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     normalized = f"{CONST.PIPELINE_ID}.{load_table_prefix}_normalized_{file_ts}"
     noised_table = f"{load_table_prefix}_noised_{file_ts}"
 
-    # Context manager so the connection (and the AccessShareLock its open
-    # transaction holds on `normalized`) is released rather than leaked --
-    # that lock would otherwise linger until GC. A leak here once deadlocked
-    # nickel's equivalent task, back when it swapped a table in place over
-    # the one it had just read; nickel has since moved to a fresh table
-    # per stage, but the context manager is worth keeping regardless.
-    with pg_hook.get_sqlalchemy_engine().connect() as conn:
-        df = pl.read_database(
-            f"SELECT time_value, geo_value, measure, value FROM {normalized}",
-            connection=conn,
-        )
-
     config = resolve_dp_config(CONST.DP_CONFIGS, _source_time(file_ts))
-    out = noise_long_table(
-        df,
-        secret_key=derive_source_secret(f"{CONST.DP_SOURCE_KEY_BASE}-{config.key_epoch}"),
+    dp_kwargs = dict(
         measure_epsilons=config.measure_epsilons,
         # Only the denominator and any deliberately un-noised measures may ride
-        # through un-noised; anything else present hard-fails in noise_long_table.
+        # through un-noised; anything else present hard-fails in the pre-flight
+        # raise_on_invalid_measures check below.
         passthrough_measures={CONST.DENOMINATOR_MEASURE} | CONST.UNNOISED_MEASURES,
+    )
+    noise_sql, params = noise_long_table(
+        normalized,
+        secret_key=derive_source_secret(f"{CONST.DP_SOURCE_KEY_BASE}-{config.key_epoch}"),
         key_version=config.key_version,
         algo=config.algo,
+        **dp_kwargs,
     )
 
-    pg_hook.write_polars_df_to_postgres(
-        out,
-        postgres_table_name=f"{CONST.PIPELINE_ID}.{noised_table}",
-        mode="drop-create",
-        # TODO: Is this the right place to enforce this?
-        schema_types={
-            "time_value": "date",
-            "geo_value": "varchar",
-            "measure": "varchar",
-            "value": "float",
-            "u": "float",
-            "scale": "float",
-            # Count-space Laplace variance per row (2*b^2 for noised measures,
-            # 0.0 for passthrough). Propagated through geomap (SUM) and smoothing
-            # (mean) into the Wilson CI; see postprocess_to_percent.sql.
-            "noise_var": "double precision",
-        },
-    )
+    conn = pg_hook.get_conn()
+    try:
+        with conn.cursor() as cur:
+            raise_on_invalid_measures(cur, normalized, **dp_kwargs)
+            cur.execute(f"DROP TABLE IF EXISTS {CONST.PIPELINE_ID}.{noised_table}")
+            cur.execute(f"CREATE TABLE {CONST.PIPELINE_ID}.{noised_table} AS {noise_sql}", params)
+        conn.commit()
+    finally:
+        conn.close()
+
     log_rows(pg_hook, CONST.PIPELINE_ID, noised_table, step="dp_noised")
     return noised_table
 

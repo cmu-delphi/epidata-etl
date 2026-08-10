@@ -156,9 +156,11 @@ last caller is gone.
 ### Differential Privacy
 
 See differential privacy design notes in [`DIFFERENTIAL_PRIVACY.md`](DIFFERENTIAL_PRIVACY.md), and high-level goals and design in [the spec doc](../INDICATOR_ANALYSIS_SUMMARY.md).
-The DP step is implemented in Python (`dags/common/pipeline/utils/dp_noise.py`). A pgcrypto SQL twin
-(with bit-parity tests) was prototyped and removed; search the commit log for
-"sql twin" to recover it.
+The DP step runs in-database as parameterized pgcrypto SQL built by
+`dags/common/pipeline/utils/dp_noise.py`, frozen by golden vectors in
+`tests/common/test_dp_noise.py` (see DIFFERENTIAL_PRIVACY.md appendix F). A
+runnable Python implementation of the same mechanism lives in the prototype
+notebook `short_simulations.py` in this directory.
 
 ### Notebooks
 
