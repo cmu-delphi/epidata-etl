@@ -184,6 +184,32 @@ def test_no_full_window_cutoff_on_right_edge(pg_hook_delphi):
     assert out[date(2025, 1, 13)] == pytest.approx(9.4)
 
 
+def test_prunes_unreachable_desert_dates(pg_hook_delphi):
+    """Dense d1-d7, then nothing until a lone d20. Gap dates within window
+    reach of d7 (d8-d13) are emitted -- valued while min_required holds, NULL
+    once it doesn't -- but the deep-desert dates d14-d19, whose windows contain
+    no data at all, are not emitted even as NULLs (the pruned scaffold never
+    materializes them).
+    """
+    rows = [("A", date(2025, 1, n), float(n)) for n in range(1, 8)]
+    rows.append(("A", date(2025, 1, 20), 20.0))
+    _write_src(pg_hook_delphi, rows)
+
+    run_sql_file(pg_hook_delphi, SQL, PARAMS)
+    out = _out_map(pg_hook_delphi)
+
+    # d7-d13 (reachable) and d20 (real) -- nothing for d14-d19.
+    assert sorted(out.keys()) == [date(2025, 1, n) for n in range(7, 14)] + [date(2025, 1, 20)]
+    assert out[date(2025, 1, 7)] == pytest.approx(4.0)  # mean(1..7)
+    # d10: window d4-d10, present d4..d7 = 4 days >= min_required(4)
+    assert out[date(2025, 1, 10)] == pytest.approx(5.5)  # mean(4..7)
+    # d11-d13: window still reaches real days, but fewer than min_required
+    assert out[date(2025, 1, 11)] is None
+    assert out[date(2025, 1, 13)] is None
+    # d20: real day, but its window (d14-d20) has only itself
+    assert out[date(2025, 1, 20)] is None
+
+
 def test_rerun_is_idempotent(pg_hook_delphi):
     """Running the macro twice against the same to_table must not error --
     regression test for a whitespace bug where DROP TABLE got swallowed into

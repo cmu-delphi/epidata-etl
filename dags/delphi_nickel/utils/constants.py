@@ -90,8 +90,6 @@ LONG_TABLE_COLUMN_TYPES = {
     "denom": "DOUBLE PRECISION",
 }
 
-LONG_TABLE_PRIMARY_KEYS = ["signal", "geo_type", "geo_value", "age_group", "fill_method", "time_value"]
-
 # calc_percent_positive_task's output schema (percent positive `value` plus
 # Wilson score interval bounds), not the raw-count long table -- this is what
 # gets versioned, since it's the thing actually published.
@@ -111,7 +109,7 @@ PERC_POS_TABLE_COLUMN_TYPES = {
 
 VERSIONING_SCHEMA = {
     "column_types": PERC_POS_TABLE_COLUMN_TYPES,
-    "primary_keys": LONG_TABLE_PRIMARY_KEYS,
+    "primary_keys": ["signal", "geo_type", "geo_value", "age_group", "fill_method", "time_value"],
     "value_columns": ["value", "ci_lower", "ci_upper"],
     "metadata_keys": ["signal", "fill_method", "age_group", "geo_type", "geo_value"],
     # Partition is disabled for now.

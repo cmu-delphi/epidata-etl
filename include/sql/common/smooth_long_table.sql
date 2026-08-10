@@ -1,83 +1,71 @@
--- Unified trailing-window smoother for LONG-shaped tables.
+-- Trailing-window smoother (AVG or SUM) for LONG-shaped tables. For each
+-- series it unions the real rows with the gap dates a trailing window could
+-- actually reach (a "pruned scaffold" -- see SMOOTHING.md for a worked
+-- example), computes the window aggregate in one pass, and trims the leading
+-- partial windows.
 --
--- Input contract: one row per (time_value, <partition_cols>) with a numeric
--- `value_col`. `time_value` may be `date` or `timestamp` -- bounds cast it to
--- `date` (`date + integer` is valid in Postgres, `timestamp + integer` is
--- not, which the trim step below relies on). `partition_cols` are the
--- series-identifying columns (e.g. geo_type, geo_value, measure). Supersedes
--- the wide-shaped
--- calculate_moving_avg.sql / calculate_parallel_seven_day_sum.sql; migrate those
--- pipelines onto this by melting to long.
+-- Input: one row per (time_value, <partition_cols>) with a numeric value_col.
+-- time_value may be date or timestamp. NULL and NaN both mean "missing"
+-- throughout. Series with a NULL partition key are dropped entirely -- fix
+-- the keys upstream.
 --
--- `window_periods` counts periods, not calendar days -- `period_days`
--- (default 1) is the calendar-day spacing between periods, so a weekly source
--- sets period_days=7 and window_periods=3 for a trailing 3-week window. The
--- scaffold steps by period_days, and the window/trim math below scales by it
--- (window_span_days = (window_periods - 1) * period_days), collapsing back to
--- today's daily-only behavior when period_days=1.
+-- Params:
 --
--- Three things it guarantees, in order:
+--   partition_cols (required) -- the columns identifying a series
+--       (e.g. geo_type, geo_value, measure).
+--   value_col (default 'value') -- the numeric column to smooth.
+--   agg (default 'avg') -- 'avg' or 'sum'.
+--   window_periods (default 7) -- window length, counted in periods, not
+--       calendar days.
+--   period_days (default 1) -- calendar-day spacing between periods. A weekly
+--       source sets period_days=7; window_periods=3 is then a trailing
+--       3-week window. Gap periods are generated stepping period_days from
+--       each real row. All window/trim math scales by this and collapses to
+--       plain daily behavior at the default.
+--   min_required (default window_periods) -- minimum number of real
+--       (non-NULL, non-NaN) days in the window needed to emit a value;
+--       otherwise NULL. Lowering it bridges small interior holes instead of
+--       blanking them.
+--   null_fill (default 'null') -- what a missing day contributes to the
+--       aggregate. Never affects the min_required gate, which always counts
+--       real data.
+--         'null' -- nothing; AVG divides by the number of present days.
+--         'zero' -- a literal 0. Identical to 'null' for SUM; for AVG the
+--             divisor becomes a fixed window_periods.
+--         'avg' -- the window's own present-day average. Identical to 'null'
+--             for AVG (algebraically collapses to the same expression); for
+--             SUM this extrapolates a full-window total from a partial one
+--             (present_avg * window_periods).
+--   noise_var_col (default none) -- optional per-row noise variance carried
+--       alongside value_col (e.g. propagated DP Laplace variance). Smoothed
+--       as the variance of a mean over the m present days,
+--       SUM(var_i) / m^2, independent of agg/null_fill, and gated on the
+--       same min_required so it is only emitted where a value is.
+--   source, from_table_name, to_table_name -- input and output tables,
+--       qualified as source.name.
+--   index_cols (optional) -- if set, index the output on these columns and
+--       ANALYZE.
 --
---   1. PER-SERIES BOUNDED RANGE. `bounds` finds each series' own first and
---      last real (non-NULL, non-NaN) day, [min_time, max_time]. The scaffold
---      (gap-filled contiguous dates) only spans that range, not a global
---      min/max across every series -- so a series that starts late or lags
---      behind on recent days never gets padded with days outside of the range
---      it originally reported on.
+-- Output: DROPs and recreates to_table with one smoothed row per
+-- (time_value, <partition_cols>). Each series' rows are bounded by its own
+-- data:
 --
---   2. TOLERANT INTERIOR. A day reports the window agg when at least
---      `min_required` days are present out of the N days of the full window
---      (COUNT ignores gap-filled and NaN-normalized NULLs); this bridges
---      small interior holes instead of blanking them.
---
---   3. TRIMMED EDGES, NO SEPARATE CUTOFF. The output only starts at
---      `min_time + window_span_days` -- the earliest day whose N-period window
---      could possibly be fully inside the series' real range -- so we never
---      emit the leading partial-window NULLs rule 2 would otherwise produce.
---      The output ends at `max_time`, the series' own last real day, so a
---      lagging series doesn't trail off into NULLs padded past its actual
---      data. There is no additional "last fully-present window" cutoff on the
---      right: min_required alone governs how much of the trailing window may
---      be missing, even at the last emitted day. That day can still churn as
---      later days backfill (unlike the old full-window cutoff), which is the
---      accepted tradeoff for not withholding a lagging series' recent data.
---
--- NULL and NaN are treated identically as "missing" throughout: NaN in
--- value_col is normalized to NULL before it reaches COUNT/agg, and the
--- per-series bounds only consider real (non-NULL, non-NaN) rows. The NaN
--- checks cast to double precision first -- comparing an integer column
--- directly to the string 'NaN' is a Postgres type error (NaN only exists in
--- the float/numeric domain), and the cast is a no-op for value_cols that are
--- already float/numeric.
---
--- A series whose real range never reaches a full window (max_time - min_time
--- < window_span_days) has no valid output day and is withheld entirely -- a
--- window average is never even partially inside its data there.
---
--- `null_fill` controls what a missing day within a window contributes to
--- agg_value (it never affects present_count or the min_required gate above --
--- that's always based on real data, regardless of fill mode):
---
---   'null' (default) -- missing days contribute nothing; SUM/AVG ignore them
---      (AVG divides by present_count, not window_periods).
---   'zero' -- missing days count as a literal 0. For SUM this is identical to
---      'null' (adding zeros doesn't change a sum). For AVG this changes the
---      divisor from present_count to a fixed window_periods.
---   'avg' -- missing days are filled with the window's own present-day
---      average. For AVG this is mathematically identical to 'null' (filling
---      with the mean and then averaging over window_periods algebraically
---      collapses back to sum_present / present_count), so it's implemented as
---      the same expression. For SUM this extrapolates a full-window total
---      from a partial one: present_avg * window_periods.
---
--- OPTIONAL `noise_var_col` (default none): a per-row count-space variance carried
--- alongside value_col (e.g. propagated DP Laplace noise variance). It is smoothed
--- as the variance of a MEAN over the present days, NOT the plain window agg:
---   smoothed_noise_var = SUM(noise_var over present days) / present_count^2
--- (variance of avg(X_i) = sum(var_i)/m^2 for independent draws). It gates on the
--- same present_count / min_required as value_col, so it is only emitted where a
--- smoothed value is emitted. Independent of `agg`/`null_fill` (those govern the
--- value; the noise variance always propagates as var-of-a-mean over present days).
+--   - They START one full window after the series' first real day, so leading
+--     partial windows are never emitted.
+--   - They END at the series' last real day, so a lagging series is never
+--     padded past its data. There is no full-window cutoff on the right —
+--     min_required alone governs how much of the trailing window may be
+--     missing, so the most recent days can revise as lagged data arrives.
+--     That churn is the accepted tradeoff for not withholding a lagging
+--     series' recent values.
+--   - Between those edges, a row is emitted for every real day and for every
+--     gap day within window reach of one (strictly less than window_periods
+--     periods after a real day). Gap days deeper into a reporting desert are
+--     NOT emitted: their windows contain no data, so they could only ever be
+--     the all-NULL placeholder rows this macro previously materialized (at
+--     one point 72% of nickel's output, at ~9x the runtime).
+--   - A series whose real range is shorter than one full window is withheld
+--     entirely.
 
 {%- set value_col = params.value_col | default('value') -%}
 {%- set noise_var_col = params.noise_var_col | default(none) -%}
@@ -91,8 +79,15 @@
 {%- set from_table = params.source ~ '.' ~ params.from_table_name -%}
 {%- set to_table = params.source ~ '.' ~ params.to_table_name -%}
 
-{%- if null_fill == 'zero' -%}
-{%- set agg_expr = agg ~ "(COALESCE(" ~ value_col ~ ", 0.0)) OVER w" -%}
+{#- Every fill mode must be written frame-size-independent (built from
+    SUM/COUNT/AVG, which ignore NULLs): the pruned scaffold does not guarantee
+    a full window_periods rows in every frame, so anything that divides by the
+    frame's row count (e.g. AVG over COALESCEd values) would be wrong near
+    pruned gaps. -#}
+{%- if null_fill == 'zero' and agg == 'AVG' -%}
+{%- set agg_expr = "SUM(" ~ value_col ~ ") OVER w / " ~ window_periods ~ "::double precision" -%}
+{%- elif null_fill == 'zero' -%}
+{%- set agg_expr = "SUM(" ~ value_col ~ ") OVER w" -%}
 {%- elif null_fill == 'avg' and agg == 'SUM' -%}
 {%- set agg_expr = "AVG(" ~ value_col ~ ") OVER w * " ~ window_periods -%}
 {%- else -%}
@@ -102,8 +97,11 @@
 DROP TABLE IF EXISTS {{ to_table }};
 
 CREATE TABLE {{ to_table }} AS
--- For each set of keys, generate a complete set of time_values bounded by the
--- earliest and latest time_values seen in the source table.
+-- Each series' own first and last real (non-NULL, non-NaN) day. The ::date
+-- cast lets the edge trim below use `date + integer` arithmetic (invalid on
+-- timestamp); the ::double precision cast makes the NaN check legal for
+-- integer value_cols (NaN only exists in the float/numeric domain) and is a
+-- no-op for float/numeric ones. Same cast pattern in `with_next` below.
 WITH bounds AS (
     SELECT
         {{ pcols | join(', ') }},
@@ -112,33 +110,57 @@ WITH bounds AS (
     FROM {{ from_table }}
     WHERE {{ value_col }} IS NOT NULL
       AND {{ value_col }}::double precision != 'NaN'
+      AND {% for c in pcols %}{{ c }} IS NOT NULL{{ " AND " if not loop.last }}{% endfor %}
     GROUP BY {{ pcols | join(', ') }}
 ),
-scaffold AS (
+-- Real rows, NaN normalized to NULL, each carrying its successor's date --
+-- next_time bounds the gap generation below.
+with_next AS (
     SELECT
-        gs::date AS time_value{% for c in pcols %},
-        b.{{ c }}{% endfor %}
-    FROM bounds b
-    CROSS JOIN LATERAL generate_series(b.min_time, b.max_time, '{{ period_days }} days') AS gs
-),
--- Join the complete set of dates onto the source table. Since the windowed
--- aggregation calculation only reports values for dates that are already included
--- in the raw data, the source data must include a complete set of dates so
--- that we can report the moving average on missing dates, too.
-filled AS (
-    SELECT
-        sc.time_value{% for c in pcols %},
-        sc.{{ c }}{% endfor %},
-        CASE WHEN t.{{ value_col }}::double precision = 'NaN' THEN NULL ELSE t.{{ value_col }} END AS {{ value_col }}
+        {{ pcols | join(', ') }},
+        time_value::date AS time_value,
+        LEAD(time_value::date) OVER (
+            PARTITION BY {{ pcols | join(', ') }}
+            ORDER BY time_value
+        ) AS next_time,
+        CASE WHEN {{ value_col }}::double precision = 'NaN' THEN NULL ELSE {{ value_col }} END AS {{ value_col }}
         {%- if noise_var_col %},
-        t.{{ noise_var_col }} AS {{ noise_var_col }}
+        {{ noise_var_col }}
         {%- endif %}
-    FROM scaffold sc
-    LEFT JOIN {{ from_table }} t
-        ON t.time_value = sc.time_value
-        {%- for c in pcols %}
-        AND t.{{ c }} = sc.{{ c }}
-        {%- endfor %}
+    FROM {{ from_table }}
+    WHERE {% for c in pcols %}{{ c }} IS NOT NULL{{ " AND " if not loop.last }}{% endfor %}
+),
+-- The pruned scaffold: real rows plus only the window-REACHABLE gap dates.
+-- Each real row owns the gap strictly between itself and its successor,
+-- capped at window reach; those open intervals partition the gaps, so no
+-- date is ever generated twice and no dedup or anti-join is needed.
+filled AS (
+    SELECT {{ pcols | join(', ') }}, time_value, {{ value_col }}
+        {%- if noise_var_col %}, {{ noise_var_col }}{% endif %}
+    FROM with_next
+    UNION ALL
+    SELECT
+        w.{{ pcols | join(', w.') }},
+        gs::date AS time_value,
+        -- CASE WHEN FALSE gives a NULL of value_col's own type; a bare or
+        -- wider-cast NULL would widen the UNION column and change the
+        -- aggregate's float arithmetic.
+        CASE WHEN FALSE THEN w.{{ value_col }} END AS {{ value_col }}
+        {%- if noise_var_col %},
+        CASE WHEN FALSE THEN w.{{ noise_var_col }} END AS {{ noise_var_col }}
+        {%- endif %}
+    FROM with_next w
+    CROSS JOIN LATERAL generate_series(
+        w.time_value + {{ period_days }},
+        LEAST(w.next_time - 1, w.time_value + {{ window_span_days }}),
+        '{{ period_days }} days'
+    ) AS gs
+    -- Both conditions only skip provably-empty generate_series calls. The
+    -- IS NOT NULL one matters for waste, not correctness: LEAST ignores NULL
+    -- args, so the last row of a series would otherwise generate dates past
+    -- its end (the max_time trim below would still drop them).
+    WHERE w.next_time IS NOT NULL
+      AND w.next_time > w.time_value + {{ period_days }}
 ),
 -- Calculate the N-period windowed aggregation per series, requiring at least
 -- `min_required` days be available in the window to report the aggregated
@@ -151,8 +173,8 @@ smoothed AS (
         COUNT({{ value_col }}) OVER w AS present_count,
         {{ agg_expr }} AS agg_value
         {%- if noise_var_col %},
-        -- Numerator of the var-of-a-mean: SUM over present days (SUM ignores NULLs,
-        -- so gap-filled days contribute nothing); divided by present_count^2 below.
+        -- SUM of per-day variances over the present days (SUM ignores NULLs, so
+        -- gap days contribute nothing); divided by present_count^2 below.
         SUM({{ noise_var_col }}) OVER w AS agg_noise_var
         {%- endif %}
     FROM filled
@@ -180,9 +202,12 @@ SELECT
     {%- endif %}
 FROM smoothed s
 JOIN bounds b USING ({{ pcols | join(', ') }})
--- Drop first N-1 dates because they are always computed on artificially
--- less-than-full windows.
+-- Trim the leading partial windows (the first valid day is the earliest one
+-- whose full window fits inside the series' real range) and everything past
+-- the last real value -- rows can exist there because NULL/NaN source rows
+-- and over-generated gap dates flow through `filled`.
 WHERE s.time_value >= b.min_time + {{ window_span_days }}
+  AND s.time_value <= b.max_time
 ;
 
 {% if params.index_cols is defined and params.index_cols -%}
