@@ -403,6 +403,32 @@ def _report_failed_runs(headers: dict, since: str) -> int:
     return len(failed_runs)
 
 
+def _report_run_durations(headers: dict, since: str, wall_seconds: float) -> None:
+    """Print each session run's duration and the wall-clock total, so runtime
+    regressions show up in `just regression-test` output (which runs this once
+    per pass), not just output diffs."""
+    try:
+        resp = requests.get(
+            f"{BASE_URL}/api/v2/dags/~/dagRuns",
+            headers=headers,
+            params={"start_date_gte": since, "limit": 100, "order_by": "start_date"},
+        )
+        resp.raise_for_status()
+        dag_runs = resp.json()["dag_runs"]
+    except (requests.RequestException, ValueError, KeyError) as e:
+        typer.echo(f"(could not fetch run durations: {e})")
+        return
+    typer.echo("\nRun durations:")
+    for run in dag_runs:
+        if run.get("start_date") and run.get("end_date"):
+            start = datetime.fromisoformat(run["start_date"])
+            duration = str(datetime.fromisoformat(run["end_date"]) - start).split(".")[0]
+        else:
+            duration = "?"
+        typer.echo(f"  {duration:>8}  [{run['state']}] {run['dag_id']} / {run['dag_run_id']}")
+    typer.echo(f"  {str(timedelta(seconds=int(wall_seconds))):>8}  total wall clock")
+
+
 def _unpause(dag_id: str, headers: dict) -> None:
     resp = requests.patch(
         f"{BASE_URL}/api/v2/dags/{dag_id}",
@@ -709,6 +735,7 @@ def run(
     # Failure watermark: anything that starts after this and ends up failed
     # (including asset-triggered downstream pipeline runs) gets reported below.
     session_start = datetime.now(tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    wall_start = time.monotonic()
 
     # geomap must finish before downstream DAGs run since they depend on the crosswalk tables.
     # Everything else fires in parallel — queue_throttle_assets=True lets the run_queue serialize
@@ -737,6 +764,7 @@ def run(
     if other_runs:
         typer.echo("\nWaiting for all triggered runs to finish...")
         _wait_until_idle(headers, "all")
+        _report_run_durations(headers, since=session_start, wall_seconds=time.monotonic() - wall_start)
         # Exit nonzero so callers under `set -e` (e.g. `just regression-test`)
         # abort instead of snapshotting/comparing a broken run.
         if failed_count := _report_failed_runs(headers, since=session_start):

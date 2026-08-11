@@ -40,6 +40,15 @@ GEO_LEVEL_COLUMNS = [("county", "patcountyfips"), ("hrr", "pathrrid")]
 # geos, minus the already included county/fips and hrr
 OTHER_GEOS = ["msa", "hhs", "state", "census_region", "census_division", "nation"]
 
+# 7-day trailing sum window used by calc_seven_day_sum. The shared smoother
+# (include/sql/common/smooth_long_table.sql) trims each series' leading
+# partial windows, so the shrink cutoff keeps WARMUP_DAYS extra days beyond
+# the versioning window so every day inside the versioning window still gets
+# a full smoothing window -- windowed runs stay identical to full-history
+# runs inside the window.
+SMOOTHING_WINDOW_DAYS = 7
+WARMUP_DAYS = SMOOTHING_WINDOW_DAYS - 1
+
 CENSOR_THRESHOLD = 100
 COVID_INCLUDES_UNKNOWN_END_DATE = "2021-06-01"
 UNKNOWN_SIGNAL_START_DATE = "2022-08-01"

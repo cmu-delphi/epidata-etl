@@ -22,6 +22,7 @@ from dags.delphi_claims_data.utils.claims_tasks import (
     geomap_other_geos,
     load_ftp_data_into_postgres,
     normalize_claims,
+    shrink_melted_table,
 )
 
 
@@ -52,13 +53,26 @@ def claims_data():
         versioning_config = resolve_config_bundle(
             GLOBAL_CONST.VERSIONING_CONFIG, triggering_asset_events, CONST.ASSET, context
         )
+        # ensure_dag_params writes an explicit null for any DAG param missing from
+        # the asset run's param snapshot, and resolve_config_bundle only falls back
+        # to its default when the key is ABSENT -- so a present-but-null arrives
+        # here as None. Happens whenever an asset run predates a param being added
+        # (e.g. a run that straddles a deploy). Coalesce to claims' default (-1 =
+        # full history, from DEFAULT_VERSIONING_CONFIG_BUNDLE).
+        if versioning_config.get("time_window_days") is None:
+            versioning_config["time_window_days"] = -1
         return {
             **{k: v for k, v in asset_metadata.items() if k not in versioning_config},
+            # Surfaced top-level on purpose: `config` is a multiple_outputs XComArg,
+            # and XComArg.__getitem__ REPLACES the key instead of nesting, so
+            # config["versioning_config"]["time_window_days"] silently resolves to
+            # a top-level XCom named "time_window_days".
+            "time_window_days": versioning_config["time_window_days"],
             "raw_table_name": f"raw_{key}",
             "normalized_table_name": f"normalized_{key}",
             "melted_table_name": f"melted_{key}",
             "smoothed_table_name": f"smoothed_{key}",
-            "summed_table_name": f"summed_{key}",
+            "pivoted_table_name": f"pivoted_{key}",
             "long_table_name": f"long_{key}",
             "versioning_config": versioning_config,
         }
@@ -73,6 +87,11 @@ def claims_data():
         melted_table_name=config["melted_table_name"],
         report_date=config["report_date"],
     )
+    shrink = shrink_melted_table(
+        melted_table_name=config["melted_table_name"],
+        report_date=config["report_date"],
+        time_window_days=config["time_window_days"],
+    )
     crosswalk_table_name = resolve_crosswalk_table_task(version_id=CONST.CROSSWALK_VERSION)
     geomap = geomap_other_geos(
         melted_table_name=config["melted_table_name"],
@@ -81,11 +100,11 @@ def claims_data():
     )
     smooth = calc_seven_day_sum(
         melted_table_name=config["melted_table_name"],
+        pivoted_table_name=config["pivoted_table_name"],
         smoothed_table_name=config["smoothed_table_name"],
     )
     censor_insert = censor_ratio_and_insert(
         smoothed_table_name=config["smoothed_table_name"],
-        summed_table_name=config["summed_table_name"],
         long_table_name=config["long_table_name"],
         indicator_source=config["source"],
     )
@@ -123,6 +142,7 @@ def claims_data():
         >> long_table
         >> load_raw_data
         >> normalize
+        >> shrink
         >> geomap
         >> smooth
         >> censor_insert

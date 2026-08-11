@@ -2,10 +2,13 @@
 
 All smoothing goes through one macro, `include/sql/common/smooth_long_table.sql`:
 a trailing time-window aggregate (AVG or SUM) per series over a LONG-shaped
-table — one row per `time_value` × `partition_cols`, one value column. Wide
-sources melt to long first (`melt_wide_table.sql`), smooth in a single pass
-with the measure name as a partition column, and pivot back wide only where
-downstream math needs row-aligned columns (`pivot_long_table.sql`).
+table — one row per `time_value` × `partition_cols`, and one or more value
+columns. Wide sources melt to long first (`melt_wide_table.sql`) when the long
+shape buys something — a measure-grouped geomap, or measures with genuinely
+different reporting patterns — and pivot back wide (`pivot_long_table.sql`)
+where downstream math needs row-aligned columns. Where the measures are always
+reported together, the pivot can come *before* the smoother instead, and one
+call smooths every column at once (see `value_cols` below).
 
 **Key properties.**
 
@@ -24,7 +27,22 @@ downstream math needs row-aligned columns (`pivot_long_table.sql`).
   weekly source, sets `period_days=7`.
 - *Noise-variance propagation.* An optional `noise_var_col` is smoothed
   alongside the value as the variance of a mean over the m present days,
-  `SUM(var_i)/m^2`, gated on the same `min_required`.
+  `SUM(var_i)/m^2`, gated on the same `min_required`. Single value column only.
+- *Multiple value columns.* `value_cols` smooths several columns of a wide
+  table in one call. `agg`, `null_fill`, `window_periods`, `min_required` and
+  `period_days` are shared.
+
+**Shared scaffold (`value_cols`).** With several value columns the scaffold is
+built once for the whole row: a "real day" is one where *any* value column has
+data, and the series' bounds are the min/max of those days. Only the gate stays
+per-column — each column is compared against its own present count, so a
+sparser column goes NULL rather than borrowing a neighbor's presence. That
+makes the wide path a strict win only when the columns' presence patterns
+coincide; otherwise the shared bounds extend a sparse column's emitted range
+with rows that can only ever be NULL. Claims qualifies because missingness
+there is purely row-level — `normalize_claims` fails the run outright if any
+row has some of the five counts and not others — so five identical scaffolds
+were being built where one would do.
 
 **How gap-fill works: the pruned scaffold.** Window functions only emit on
 rows that exist, so reporting a smoothed value on a date the source skipped
@@ -65,10 +83,11 @@ would be wrong there.
 
 **Who uses it.**
 
-- **claims** melts its five wide claim-count columns and SUMs them in one
-  7-day pass partitioned by `(geo_type, geo_value, measure)` with
-  `min_required=5`, then pivots back wide so the censor/ratio SQL can read
-  numerators and the denominator row-aligned.
+- **claims** melts its five wide claim-count columns only so the derived geos
+  can be crosswalked in one measure-grouped geomap pass, then pivots straight
+  back wide and SUMs all five columns over one shared scaffold, partitioned by
+  `(geo_type, geo_value)` with `min_required=5`. The censor/ratio SQL reads
+  that wide table directly.
 - **nickel** melts its signal × encountertype columns and SUMs them in one
   7-day pass per `(state, zip, age_group, measure)` series with
   `min_required=5`; the smoothed long table feeds the measure-grouped county

@@ -71,7 +71,7 @@ def normalize_claims(raw_table_name, normalized_table_name, melted_table_name, r
     partial_rows = pg_hook.get_records(
         f"""
     SELECT count(*) FROM {CONST.PIPELINE_ID}.{raw_table_name} WHERE
-    denominator IS NULL OR flu1 IS NULL OR covid_like IS NULL or mixed IS NULL;
+    denominator IS NULL OR flu1 IS NULL OR covid_like IS NULL OR flu_like IS NULL OR mixed IS NULL;
     """
     )
     if partial_rows[0][0] > 0:
@@ -89,6 +89,27 @@ def normalize_claims(raw_table_name, normalized_table_name, melted_table_name, r
         },
         context=context,
     )
+
+
+@task(pool="postgres_pool")
+def shrink_melted_table(melted_table_name, report_date, time_window_days, **context):
+    """Narrow the melted table to the versioning scan window plus smoothing warmup.
+
+    Anchored on report_date (same object normalize_claims formats) so replays
+    are deterministic. time_window_days < 0 (including the -1 default) keeps
+    everything.
+    """
+    if time_window_days is None or time_window_days < 0:
+        print("time_window_days is None or negative; skipping shrink (full history).")
+        return
+    pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+    log_rows(pg_hook, CONST.PIPELINE_ID, melted_table_name, step="melted")
+    pg_hook.run(
+        f"DELETE FROM {CONST.PIPELINE_ID}.{melted_table_name} "
+        f"WHERE time_value < %s::date - make_interval(days => %s);",
+        parameters=(report_date.format("YYYY-MM-DD"), time_window_days + CONST.WARMUP_DAYS),
+    )
+    log_rows(pg_hook, CONST.PIPELINE_ID, melted_table_name, step="melted_shrunk")
 
 
 @task(pool="postgres_pool")
@@ -133,20 +154,36 @@ def geomap_other_geos(melted_table_name, source_timestamp_key, crosswalk_table_n
 
 
 @task
-def calc_seven_day_sum(melted_table_name, smoothed_table_name, **context):
-    """Smooth every (geo_type, geo_value, measure) series in one window pass."""
+def calc_seven_day_sum(melted_table_name, pivoted_table_name, smoothed_table_name, **context):
+    """Pivot the geomapped long table back wide, then smooth all five columns at once.
+
+    The five claim counts are present or absent together per (geo, date) --
+    normalize_claims enforces this -- so one shared scaffold serves all five
+    columns (see docs/SMOOTHING.md).
+    """
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+    pg_hook.run_template(
+        sql=Path("include/sql/common/pivot_long_table.sql"),
+        params={
+            "source": CONST.PIPELINE_ID,
+            "from_table_name": melted_table_name,
+            "to_table_name": pivoted_table_name,
+            "id_cols": ["geo_type", "geo_value", "time_value"],
+            "measures": CONST.DATA_COLUMNS,
+        },
+        context=context,
+    )
     pg_hook.run_template(
         sql=Path("include/sql/common/smooth_long_table.sql"),
         params={
             "source": CONST.PIPELINE_ID,
-            "from_table_name": melted_table_name,
+            "from_table_name": pivoted_table_name,
             "to_table_name": smoothed_table_name,
-            "value_col": "value",
-            "partition_cols": ["geo_type", "geo_value", "measure"],
+            "value_cols": CONST.DATA_COLUMNS,
+            "partition_cols": ["geo_type", "geo_value"],
             "agg": "sum",
             "null_fill": "zero",
-            "window_periods": 7,
+            "window_periods": CONST.SMOOTHING_WINDOW_DAYS,
             "min_required": 5,
         },
         context=context,
@@ -175,31 +212,19 @@ def create_long_table(long_table_name, **context):
 
 
 @task
-def censor_ratio_and_insert(smoothed_table_name, summed_table_name, long_table_name, indicator_source, **context):
-    """Pivot the smoothed long table back wide and censor/ratio/insert in one pass.
+def censor_ratio_and_insert(smoothed_table_name, long_table_name, indicator_source, **context):
+    """Censor, ratio and insert straight off the smoothed wide table.
 
-    The ratio math needs denominator and numerators row-aligned, which the
-    pivot restores; its GROUP BY drives a union-of-keys row set per geo. The
-    censor SQL reads geo_type from the column, so a single call covers all
-    eight geo levels.
+    The wide smoother output is already row-aligned for the ratio math, and one
+    call covers all eight geo levels. Note that the censor SQL mutates the
+    smoothed table in place (deletes censored rows, adds pct_ columns).
     """
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-    pg_hook.run_template(
-        sql=Path("include/sql/common/pivot_long_table.sql"),
-        params={
-            "source": CONST.PIPELINE_ID,
-            "from_table_name": smoothed_table_name,
-            "to_table_name": summed_table_name,
-            "id_cols": ["geo_type", "geo_value", "time_value"],
-            "measures": CONST.DATA_COLUMNS,
-        },
-        context=context,
-    )
     pg_hook.run_template(
         sql=Path("include/sql/claims/censor_ratio_insert.sql"),
         params={
             "pipeline_id": CONST.PIPELINE_ID,
-            "source_table": summed_table_name,
+            "source_table": smoothed_table_name,
             "long_table": long_table_name,
             "censor_threshold": CONST.CENSOR_THRESHOLD,
             "unknown_signal_start_date": CONST.UNKNOWN_SIGNAL_START_DATE,
