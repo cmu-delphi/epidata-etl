@@ -101,9 +101,16 @@ IGNORED_FILES = set()
 # to all geos.
 TRAINING_EXCLUSIONS: list[dict] = [
     {
-        "reason": "Government shutdown — CDC stopped publishing data",
+        "reason": "Government shutdown: CDC stopped publishing data",
         "start": "2025-09-27",
         "end": "2025-11-13",
+        "geo_type": None,
+        "geo_values": None,
+    },
+    {
+        "reason": "Initial backfill: 4 years of data in one week",
+        "start": "2024-11-20",
+        "end": "2024-11-20",
         "geo_type": None,
         "geo_values": None,
     },
