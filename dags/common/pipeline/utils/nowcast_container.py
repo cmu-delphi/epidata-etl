@@ -1,14 +1,35 @@
-"""Runs the nowcast R image as a container, on Docker locally or Kubernetes otherwise."""
+"""Runs the nowcast R image as a container, on Docker locally or in Astro via KubernetesPodOperator otherwise."""
 
 import json
 import os
+import importlib
+import logging
 
 import dags.common.core.constants as GLOBAL_CONST
 
-NOWCAST_IMAGE = os.getenv("NOWCAST_R_IMAGE", "registry:5000/nowcast_r:latest")
-NOWCAST_K8S_NAMESPACE = os.getenv("NOWCAST_K8S_NAMESPACE") or None
+from airflow.configuration import conf
+from airflow.providers.cncf.kubernetes.operators.pod import KubernetesPodOperator
+
+
+logger = logging.getLogger("airflow.task")
+
+
+NOWCAST_R_IMAGE = os.getenv("NOWCAST_R_IMAGE", "registry:5000/nowcast_r:latest")
+NOWCAST_K8S_NAMESPACE = conf.get("kubernetes", "NAMESPACE", fallback="default")
+NOWCAST_K8S_IMAGE_PULL_SECRET_NAME = os.getenv("DELPHI_GHCR_IMAGE_PULL_SECRET_NAME", "")
 
 DOW_TO_INT = {"Sun": 0, "Mon": 1, "Tue": 2, "Wed": 3, "Thu": 4, "Fri": 5, "Sat": 6}
+
+
+def _parse_image_pull_secrets() -> list:
+    """Build image pull secret refs from a single GHCR secret env value."""
+    secret_name = NOWCAST_K8S_IMAGE_PULL_SECRET_NAME.strip()
+    if not secret_name:
+        return []
+
+    k8s_models = importlib.import_module("kubernetes.client.models")
+
+    return [k8s_models.V1LocalObjectReference(name=secret_name)]
 
 
 def run_nowcast_container(
@@ -20,6 +41,7 @@ def run_nowcast_container(
     preferred_dow: str,
     lookback_days: int,
     extra_args: list[str] | None = None,
+    context: dict | None = None,
 ) -> None:
     """Run one nowcast config for one report date via the nowcast R image.
 
@@ -30,8 +52,7 @@ def run_nowcast_container(
     ``run_nowcast.R`` as the schema and table for versioned signal data.
     *preferred_dow* (``"Sun"``…``"Sat"``) sets the preferred day of week for
     resolving duplicate reporting-triangle cells.  *extra_args* are appended to
-    the ``run_nowcast.R`` invocation (e.g. ``["--skip-existing"]``).  Raises
-    ``RuntimeError`` when the container exits non-zero.
+    the ``run_nowcast.R`` invocation (e.g. ``["--skip-existing"]``).
     """
     from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 
@@ -71,10 +92,21 @@ def run_nowcast_container(
     if GLOBAL_CONST.RUNTIME_ENVIRONMENT == "local":
         import docker
 
+        logger.info(
+            "Launching nowcast local Docker container",
+            extra={
+                "pipeline_id": pipeline_id,
+                "model": nowcast_config["model"],
+                "signal": nowcast_config["signal"],
+                "image": NOWCAST_R_IMAGE,
+                "report_ts_nominal": report_ts_nominal,
+            },
+        )
+
         client = docker.from_env()
-        client.images.pull(NOWCAST_IMAGE)
+        client.images.pull(NOWCAST_R_IMAGE)
         container = client.containers.run(
-            image=NOWCAST_IMAGE,
+            image=NOWCAST_R_IMAGE,
             command=command,
             environment=pg_env,
             network_mode="host",
@@ -98,45 +130,42 @@ def run_nowcast_container(
         if exit_status != 0:
             raise RuntimeError(f"Nowcast container exited with status {exit_status}; see logs above")
     else:
-        from kubernetes import client as k8s_client
-        from kubernetes import config as k8s_config
-        from kubernetes import watch
+        task_id = f"nowcast_{pipeline_id}_{nowcast_config['model']}_{nowcast_config['signal']}"
+        safe_task_id = "".join(ch if ch.isalnum() or ch == "_" else "_" for ch in task_id).lower()[:250]
+        pull_secrets = _parse_image_pull_secrets() or None
 
-        k8s_config.load_incluster_config()
-        core_v1 = k8s_client.CoreV1Api()
-        namespace = NOWCAST_K8S_NAMESPACE or open("/var/run/secrets/kubernetes.io/serviceaccount/namespace").read()
-
-        pod = k8s_client.V1Pod(
-            metadata=k8s_client.V1ObjectMeta(generate_name="nowcast-"),
-            spec=k8s_client.V1PodSpec(
-                restart_policy="Never",
-                containers=[
-                    k8s_client.V1Container(
-                        name="nowcast",
-                        image=NOWCAST_IMAGE,
-                        command=command,
-                        env=[k8s_client.V1EnvVar(name=kk, value=vv) for kk, vv in pg_env.items()],
-                    )
-                ],
-            ),
+        logger.info(
+            "Launching nowcast KubernetesPodOperator task",
+            extra={
+                "task_id": safe_task_id,
+                "pipeline_id": pipeline_id,
+                "model": nowcast_config["model"],
+                "signal": nowcast_config["signal"],
+                "namespace": NOWCAST_K8S_NAMESPACE,
+                "image": NOWCAST_R_IMAGE,
+                "report_ts_nominal": report_ts_nominal,
+                "command": command,
+                "image_pull_secret_name": NOWCAST_K8S_IMAGE_PULL_SECRET_NAME,
+                "has_image_pull_secrets": bool(pull_secrets),
+            },
         )
-        created = core_v1.create_namespaced_pod(namespace=namespace, body=pod)
-        pod_name = created.metadata.name
 
-        watcher = watch.Watch()
-        for event in watcher.stream(
-            core_v1.list_namespaced_pod,
-            namespace=namespace,
-            field_selector=f"metadata.name={pod_name}",
-            timeout_seconds=3600,
-        ):
-            phase = event["object"].status.phase
-            if phase in ("Succeeded", "Failed"):
-                watcher.stop()
-
-        logs = core_v1.read_namespaced_pod_log(name=pod_name, namespace=namespace)
-        print(logs)
-        core_v1.delete_namespaced_pod(name=pod_name, namespace=namespace)
-
-        if phase == "Failed":
-            raise RuntimeError(f"Nowcast pod {pod_name} failed")
+        pod_op = KubernetesPodOperator(
+            task_id=safe_task_id,
+            name=safe_task_id,
+            namespace=NOWCAST_K8S_NAMESPACE,
+            image=NOWCAST_R_IMAGE,
+            cmds=command[:2],
+            arguments=command[2:],
+            env_vars=pg_env,
+            in_cluster=True,
+            get_logs=True,
+            log_events_on_failure=True,
+            image_pull_secrets=pull_secrets,
+            labels={
+                "app.kubernetes.io/name": "epidata-etl",
+                "app.kubernetes.io/component": "nowcast",
+                "epidata.delphi.cmu.edu/pipeline": pipeline_id,
+            },
+        )
+        pod_op.execute(context=context or {})

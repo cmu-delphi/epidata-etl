@@ -64,7 +64,7 @@ def make_nowcast_dag(
             pool="nowcast_containers",
             map_index_template="{{ nowcast_config['model'] }}__{{ nowcast_config['signal'] }}",
         )
-        def run_nowcast(nowcast_config: dict, report_ts_nominal: str):
+        def run_nowcast(nowcast_config: dict, report_ts_nominal: str, **context):
             from dags.common.pipeline.utils.nowcast_container import run_nowcast_container
 
             run_nowcast_container(
@@ -75,6 +75,7 @@ def make_nowcast_dag(
                 versioned_table=versioned_table,
                 preferred_dow=preferred_dow,
                 lookback_days=lookback_days,
+                context=context,
             )
 
         config = resolve_config()
