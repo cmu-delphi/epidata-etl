@@ -61,6 +61,8 @@ just -l
 ### Setup
 
 Follow the instructions at the links below to setup your development environment.
+Operational CLIs (the trigger_local regression harness, etl_utils, and the
+raw-data archive tools) are documented in [`tools/README.md`](tools/README.md).
 
 - Required Tools
   - [**Docker Engine**](https://docs.docker.com/engine/install/) (or another container system that supports

@@ -1,7 +1,7 @@
 from unittest import mock
 import tempfile
 
-from airflow.exceptions import AirflowSkipException
+from airflow.sdk.exceptions import AirflowSkipException
 from dags.common.pipeline.operators.acq_operator import AcquisitionOperator
 import dags.common.pipeline.operators.acq_operator as acq_op_module
 import psycopg2

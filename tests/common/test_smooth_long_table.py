@@ -184,6 +184,32 @@ def test_no_full_window_cutoff_on_right_edge(pg_hook_delphi):
     assert out[date(2025, 1, 13)] == pytest.approx(9.4)
 
 
+def test_prunes_unreachable_desert_dates(pg_hook_delphi):
+    """Dense d1-d7, then nothing until a lone d20. Gap dates within window
+    reach of d7 (d8-d13) are emitted -- valued while min_required holds, NULL
+    once it doesn't -- but the deep-desert dates d14-d19, whose windows contain
+    no data at all, are not emitted even as NULLs (the pruned scaffold never
+    materializes them).
+    """
+    rows = [("A", date(2025, 1, n), float(n)) for n in range(1, 8)]
+    rows.append(("A", date(2025, 1, 20), 20.0))
+    _write_src(pg_hook_delphi, rows)
+
+    run_sql_file(pg_hook_delphi, SQL, PARAMS)
+    out = _out_map(pg_hook_delphi)
+
+    # d7-d13 (reachable) and d20 (real) -- nothing for d14-d19.
+    assert sorted(out.keys()) == [date(2025, 1, n) for n in range(7, 14)] + [date(2025, 1, 20)]
+    assert out[date(2025, 1, 7)] == pytest.approx(4.0)  # mean(1..7)
+    # d10: window d4-d10, present d4..d7 = 4 days >= min_required(4)
+    assert out[date(2025, 1, 10)] == pytest.approx(5.5)  # mean(4..7)
+    # d11-d13: window still reaches real days, but fewer than min_required
+    assert out[date(2025, 1, 11)] is None
+    assert out[date(2025, 1, 13)] is None
+    # d20: real day, but its window (d14-d20) has only itself
+    assert out[date(2025, 1, 20)] is None
+
+
 def test_rerun_is_idempotent(pg_hook_delphi):
     """Running the macro twice against the same to_table must not error --
     regression test for a whitespace bug where DROP TABLE got swallowed into
@@ -480,3 +506,86 @@ def test_noise_var_uses_present_days_when_window_has_missing_days(pg_hook_delphi
     nv = _out_noise_var_map(pg_hook_delphi)
 
     assert nv[date(2025, 1, 10)] == pytest.approx(12.0 / 36.0)  # m=6, not 7
+
+
+# --- multiple value columns over one shared scaffold -------------------------
+
+_MULTI_PARAMS = {
+    "params": {
+        **{k: v for k, v in PARAMS["params"].items() if k != "value_col"},
+        "partition_cols": ["geo_type", "geo_value"],
+        "value_cols": ["a", "b"],
+    }
+}
+
+
+def _write_src_wide(pg_hook, rows: list[tuple[date, float | None, float | None]]):
+    """rows: (time_value, a, b) for geo_type=county, geo_value=A."""
+    df = pl.DataFrame(
+        {
+            "time_value": [r[0] for r in rows],
+            "geo_type": ["county"] * len(rows),
+            "geo_value": ["A"] * len(rows),
+            "a": [r[1] for r in rows],
+            "b": [r[2] for r in rows],
+        },
+        strict=False,
+    )
+    pg_hook.write_polars_df_to_postgres(
+        df,
+        SRC,
+        schema_types={
+            "time_value": "date",
+            "geo_type": "varchar",
+            "geo_value": "varchar",
+            "a": "float8",
+            "b": "float8",
+        },
+        mode="drop-create",
+    )
+
+
+def _out_wide(pg_hook) -> dict[date, tuple[float | None, float | None]]:
+    df = get_table_data(pg_hook, OUT, "polars").sort("time_value")
+    return {t: (a, b) for t, a, b in zip(df["time_value"], df["a"], df["b"])}
+
+
+def test_multi_col_scaffold_bounds_use_any_column(pg_hook_delphi):
+    """The scaffold's bounds are the days where ANY column has data.
+
+    `a` is present d1-d10; `b` only d3-d12. The emitted range runs d7 (d1+6,
+    a's first day) to d12 (b's last day) -- neither column's own range on its
+    own -- and each column reports NULL outside its own data where the shared
+    window can no longer reach min_required.
+    """
+    rows = [
+        (date(2025, 1, n), float(n) if n <= 10 else None, float(n) if n >= 3 else None) for n in range(1, 13)
+    ]
+    _write_src_wide(pg_hook_delphi, rows)
+
+    run_sql_file(pg_hook_delphi, SQL, _MULTI_PARAMS)
+    out = _out_wide(pg_hook_delphi)
+
+    assert sorted(out.keys()) == [date(2025, 1, n) for n in range(7, 13)]
+    # d9: both columns have a full 7-day window of their own data.
+    assert out[date(2025, 1, 9)][0] == pytest.approx(6.0)  # mean(3..9)
+    assert out[date(2025, 1, 9)][1] == pytest.approx(6.0)
+    # d12: a's window (d6-d12) holds only d6..d10 = 5 present >= min_required(4)
+    assert out[date(2025, 1, 12)][0] == pytest.approx(8.0)  # mean(6..10)
+    assert out[date(2025, 1, 12)][1] == pytest.approx(9.0)  # mean(6..12)
+
+
+def test_multi_col_min_required_gates_each_column_separately(pg_hook_delphi):
+    """Each column is gated on its OWN present count, not the row's.
+
+    d1-d10 with `b` missing on d7-d10: at d10, a has 7 present days but b has
+    only 3 (< min_required(4)), so a reports and b goes NULL on the same row.
+    """
+    rows = [(date(2025, 1, n), float(n), float(n) if n <= 6 else None) for n in range(1, 11)]
+    _write_src_wide(pg_hook_delphi, rows)
+
+    run_sql_file(pg_hook_delphi, SQL, _MULTI_PARAMS)
+    out = _out_wide(pg_hook_delphi)
+
+    assert out[date(2025, 1, 10)][0] == pytest.approx(7.0)  # mean(4..10)
+    assert out[date(2025, 1, 10)][1] is None  # only d4,d5,d6 present -> 3 < 4

@@ -6,7 +6,7 @@ from typing import Dict, List
 
 import pendulum
 import structlog
-from airflow.exceptions import AirflowSkipException
+from airflow.sdk.exceptions import AirflowSkipException
 from airflow.sdk import Metadata, dag, task
 from croniter import croniter
 

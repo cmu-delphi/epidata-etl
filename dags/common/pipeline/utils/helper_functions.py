@@ -155,6 +155,19 @@ def make_create_schema_task(
     )
 
 
+def log_rows(pg_hook, schema: str, table_name: str, step: str) -> int:
+    """Log the row count of a stage's output table.
+
+    A debugging aid for pipeline observability: run_template executes whole
+    multi-statement files in one cursor, so psycopg2 only exposes the LAST
+    statement's rowcount -- useless when a file ends in ANALYZE. A COUNT(*) on
+    the table we just wrote is a few ms and needs no changes to the shared hook.
+    """
+    rows = pg_hook.get_first(f"SELECT count(*) FROM {schema}.{table_name}")[0]
+    logger.info("stage rowcount", step=step, table=table_name, rows=rows)
+    return rows
+
+
 @task(trigger_rule="none_failed_min_one_success")
 def drop_temp_tables_by_pattern(pipeline_id: str, pg_conn_id: str, cleanup: bool, pattern: str):
     """Drop temp tables in `pipeline_id` schema whose names contain `pattern`."""

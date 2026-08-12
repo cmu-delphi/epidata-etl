@@ -34,8 +34,20 @@ SOURCE_COLTYPES = {
 # data columns
 DATA_COLUMNS = ["denominator", "flu1", "covid_like", "flu_like", "mixed"]
 
+# the geos natively present in the raw data: (geo_type, raw column) pairs
+GEO_LEVEL_COLUMNS = [("county", "patcountyfips"), ("hrr", "pathrrid")]
+
 # geos, minus the already included county/fips and hrr
 OTHER_GEOS = ["msa", "hhs", "state", "census_region", "census_division", "nation"]
+
+# 7-day trailing sum window used by calc_seven_day_sum. The shared smoother
+# (include/sql/common/smooth_long_table.sql) trims each series' leading
+# partial windows, so the shrink cutoff keeps WARMUP_DAYS extra days beyond
+# the versioning window so every day inside the versioning window still gets
+# a full smoothing window -- windowed runs stay identical to full-history
+# runs inside the window.
+SMOOTHING_WINDOW_DAYS = 7
+WARMUP_DAYS = SMOOTHING_WINDOW_DAYS - 1
 
 CENSOR_THRESHOLD = 100
 COVID_INCLUDES_UNKNOWN_END_DATE = "2021-06-01"
@@ -67,15 +79,6 @@ SEARCHPATH = [
 ]
 
 
-# output column name map
-OUTPATIENT_DATA_SIGNALS = {
-    "flu1": "doctor_visits_claims_flu",
-    "covid_like": "doctor_visits_claims_covid",
-}
-INPATIENT_DATA_SIGNALS = {
-    "flu1": "hospital_admissions_claims_flu",
-    "covid_like": "hospital_admissions_claims_covid",
-}
 # Signal names as they appear in the versioned long table (from censor_ratio_insert.sql).
 VERSIONED_SIGNALS = [
     f"claims_{source}_{suffix}"
@@ -101,15 +104,6 @@ VERSIONING_SCHEMA = {
     "partition_values": None,
     # "partition_values": VERSIONED_SIGNALS,
 }
-
-# key columns
-KEY_COLUMNS = {
-    "servicedate": "time_value",
-    "patcountyfips": "fips",
-    "pathrrid": "hrr",
-}
-# renames of key columns effectively
-EXTRA_COLUMNS = {"pathrrname": "hrr_name"}
 
 # Ignore these files during backfill. These can either be temporary or permanent
 # workarounds. Try to annotate a quick reason why files are ignored.

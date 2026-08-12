@@ -10,6 +10,7 @@ import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nhsn.utils.constants as CONST
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.pipeline.operators.geomap_operator import run_geomap
+from dags.common.pipeline.utils.helper_functions import log_rows
 
 
 def _get_table_columns(table_name: str, table_schema: str) -> list[str]:
@@ -44,6 +45,10 @@ def normalize_nhsn_table(file_ts, load_table_prefix, table_name_normalized, **co
         },
         context=context,
     )
+    # pull_nhsn_from_s3 is a shared S3ToPostgresOperator we don't modify, so
+    # log the raw table's count here, at the start of the next pg_hook task.
+    log_rows(pg_hook, CONST.PIPELINE_ID, from_table_name, step="raw_loaded")
+    log_rows(pg_hook, CONST.PIPELINE_ID, table_name_normalized, step="normalized")
     exclude_cols = ["time_value", "geo_value"]
     return [new_name for _, _, new_name in reduced_schema_map if new_name not in exclude_cols]
 
@@ -93,6 +98,17 @@ def nhsn_geomapping(
                 file_ts,
                 **context,
             )
+
+    # staging_table_name is truncated by every merge call, so per-(geo,signal)
+    # counts can't be read from it afterwards. The long table's (geo_type,
+    # signal) breakdown recovers the same information: one row group per merge.
+    long_table = f"{load_table_prefix}_{CONST.LONG_TABLE_NAME}_{file_ts}"
+    for geo_type, signal, rows in pg_hook.get_records(
+        f"SELECT geo_type, signal, count(*) FROM {CONST.PIPELINE_ID}.{long_table} "
+        f"GROUP BY geo_type, signal ORDER BY geo_type, signal"
+    ):
+        logger.info("stage rowcount", step="geomapped", geo_type=geo_type, signal=signal, rows=rows)
+    log_rows(pg_hook, CONST.PIPELINE_ID, long_table, step="long_total")
 
 
 def extract_present(

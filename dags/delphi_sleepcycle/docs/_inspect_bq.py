@@ -5,7 +5,7 @@ schema/partitioning/volume, every table+column in the dataset, and the value
 range of the measures (units, nulls). Connections in Airflow 3 only resolve
 inside a task context, so this is a small DAG run via `dag.test()`:
 
-    just dexec dag-processor python \
+    docker exec "$(just _cid dag-processor)" python \
         /usr/local/airflow/dags/delphi_sleepcycle/docs/_inspect_bq.py
 
 It must be instantiated at module level (bottom) so the dag-processor serializes

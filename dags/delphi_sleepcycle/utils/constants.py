@@ -9,7 +9,6 @@ from airflow.sdk import Asset
 from dags.common.core.constants import ASSET_SUFFIX
 from dags.common.pipeline.utils.dp_noise import DpConfig
 
-# If True, will pull from API.
 POKE_INTERVAL_IN_MIN = 10
 TIMEOUT_IN_HOURS = 24
 
@@ -26,17 +25,11 @@ ASSET = Asset(ASSET_NAME)
 # BigQuery source location for SLEEP_CYCLE.
 BIGQUERY_PROJECT = "sleeplabels"
 BIGQUERY_DATASET = "cmu_delphi"
-# Table we pull the data from. Historically this was `delphi_cmu_county_daily`.
+# Table we pull the data from.
 DATA_TABLE = "county_daily"
-# Table whose `modified` timestamp we poll as a freshness signal. Same as
-# DATA_TABLE now; historically this was `delphi_cmu_county_daily`.
+# Table whose `modified` timestamp we poll as a freshness signal (same as
+# DATA_TABLE, but they can diverge).
 FRESHNESS_TABLE = "county_daily"
-
-# Rolling lookback for the BigQuery pull. The source is partitioned on `date`
-# (DAY), so this filter prunes partitions rather than scanning the full ~3M-row
-# table. Provisional at 1 month -- revisit once we understand how far back
-# revisions actually reach (see PLAN.md).
-BIGQUERY_LOOKBACK_MONTHS = 1
 
 CROSSWALK_VERSION = 20251017
 LONG_TABLE_NAME = "long"
@@ -69,6 +62,9 @@ ALL_MEASURES = [
 # pipeline hard-fails (noise_long_table / postprocess) otherwise rather than
 # shipping the new measure published un-noised.
 ACTIVE_MEASURES = ["pct_cough_2_plus", "pct_cough_10_plus"]
+# normalize pivots only the measures here whose source column actually exists in
+# the snapshot -- old snapshots predate pct_cough_10_plus but still yield
+# pct_cough_2_plus. See docs/README.md "Adaptive snapshot schema".
 
 # Measures stored as a [0, 100] percentage in the source. normalize scales these
 # to a [0, 1] proportion (value / 100) before backing out the count (value*n), so
@@ -77,19 +73,12 @@ ACTIVE_MEASURES = ["pct_cough_2_plus", "pct_cough_10_plus"]
 PERCENTAGE_MEASURES = {"pct_cough_2_plus", "pct_cough_10_plus"}
 
 # --- count-space pipeline -------------------------------------------------
-# This pipeline stays in *count* space (numerator counts + denominators) from
-# normalize through geo-aggregation and smoothing, only dividing back to a
-# percent in the final post-processing step. Counts are additive, so geo-agg and
-# smoothing are exact linear sums that commute; the DP noise lands on the
-# numerator (the thing with L1 sensitivity); and the single non-linear step
-# (clip to [0,100]) happens last, where it can't bias an aggregate. See
-# docs/README.md "Count-space pipeline" for the rationale.
-#
-# The denominator travels as its *own measure row* in the long table (not a
-# column), so geo-agg and smoothing treat it like any other additive count and
-# the geomap/smoothing SQL stays measure-agnostic (no two-column variants). The
-# only place numerator and denominator are paired is the final divide. Decision
-# recorded in docs; revisit if a measure needs a denominator a sibling doesn't.
+# The pipeline stays in count space from normalize through smoothing, dividing
+# back to a percent only in post-process; see docs/README.md "Count-space
+# pipeline" for the rationale. The denominator travels as its *own measure row*
+# (not a column), so the geomap/smoothing SQL stays measure-agnostic; numerator
+# and denominator are paired only at the final divide. Revisit if a measure
+# ever needs a denominator a sibling doesn't share.
 DENOMINATOR_MEASURE = "user_count"  # denominator measure slug; value == user_count
 
 # Numerator measure -> its denominator measure. The post-process divide joins on
@@ -108,6 +97,17 @@ MEASURE_DENOMINATORS = {
 SMOOTHING_WINDOW_DAYS = 7
 SMOOTHING_MIN_REQUIRED = 5  # need >=5 of 7 days present to report a smoothed value
 SMOOTHED_SUFFIX = "_7dav"
+
+# --- time window -----------------------------------------------------------
+# The BigQuery pull is unwindowed (S3 keeps a complete, replayable archive), so
+# each snapshot carries all of history; normalize narrows it to this many days
+# back from the report date, and versioning reuses the same value for its
+# previous-version scan. 30 days of interest plus padding for 7-day smoothing
+# (the shared smoother drops each series' first SMOOTHING_WINDOW_DAYS - 1 days,
+# so the oldest day we publish still gets a full window).
+WARMUP_DAYS = SMOOTHING_WINDOW_DAYS - 1
+PUBLISH_WINDOW_DAYS = 30
+TIME_WINDOW_DAYS = PUBLISH_WINDOW_DAYS + WARMUP_DAYS
 
 # --- geo resolution -------------------------------------------------------
 # County is present in the source (county_geoid); every other geo is a direct
@@ -157,72 +157,32 @@ VERSIONING_SCHEMA = {
 }
 
 # --- differential privacy -------------------------------------------------
-# Time-varying DP config, keyed by source_time. DP_CONFIGS is this source's
-# stand-in for the future (source, source_time)-keyed `dp_configs` registry
-# (modeled on crosswalk_versions; see dp_noise.DpConfig / resolve_dp_config and
-# docs/DIFFERENTIAL_PRIVACY.md "Time-varying config"). The DP task resolves the
-# config in effect at a snapshot's file_ts, so old snapshots reproduce their
-# original noise; adding a later-dated entry (or editing a range) is the
-# contingency knob to re-noise part of history.
+# Time-varying DP config, resolved per snapshot source_time so old snapshots
+# reproduce their original noise; a later-dated entry (or a key_epoch bump) is
+# the deliberate re-noise knob. Semantics of every knob -- re-noise scope,
+# epsilon-in-key, key_epoch forward-vs-all-history -- live in
+# docs/DIFFERENTIAL_PRIVACY.md (esp. appendices A/B); the API contracts in
+# dp_noise.DpConfig / resolve_dp_config.
 #
-# RE-NOISE SCOPE = the BigQuery lookback window. The config resolves on the
-# snapshot's source_time, but each snapshot only carries the time_values inside
-# BIGQUERY_LOOKBACK_MONTHS (currently 1 month). So (a) a config change re-noises
-# EVERY (geo, time) inside the lookback window of subsequent snapshots -- those
-# rows get a second, independent noised release, spending eps_old + eps_new, not
-# just genuinely new data; and (b) a deliberate re-release via a config edit only
-# reaches time_values that later snapshots still cover -- history older than the
-# lookback window is not re-emitted. See DIFFERENTIAL_PRIVACY.md "Time-varying
-# config".
-#
-# measure_epsilons: measure slug -> epsilon; only listed measures get noised,
-# others pass through. A safe epsilon is ~1; the prototype used 4 for a 1-day
-# county release. Changing an epsilon re-randomizes `u` automatically (epsilon is
-# folded into the canonical key), so no manual release-counter bump is needed; to
-# change it only going forward, add a new DpConfig with a later valid_from rather
-# than editing the existing entry.
-#
-# key_epoch: the source re-release counter (composed with DP_SOURCE_KEY_BASE into
-# the PRF source key, e.g. "sleepcycle-1"), made time-varying so a re-noise can be
-# scoped to a slice of history WITHOUT changing epsilon. Bump it on a NEW-dated
-# DpConfig to re-noise only forward from that valid_from; bump it on the EARLIEST
-# config to re-noise all history (the stream-compromise response -- a forward-only
-# bump would leave old released rows on the old, possibly compromised key).
-#
-# pct_cough_2_plus and pct_cough_10_plus are genuine count proportions (# users
-# with >=2 / >=10 coughs / user_count). normalize backs out that numerator count
-# (PERCENTAGE_MEASURES scaling + *user_count), and dp_noise adds Laplace noise to
-# the count directly (count sensitivity Δ=1: one person contributes at most one
-# user-day per daily county count).
-# avg_cough is intentionally NOT noised: it is an unbounded average (max ~338),
-# so its numerator is a *sum* whose sensitivity is the per-user range, not 1 --
-# the DP model for it and other unbounded metrics must be revisited before they
-# can be released with DP noise.
-#
-# COMPOSITION: epsilons COMPOSE across measures. The listed measures are computed
-# over the SAME users and are nested (a >=10-cough user shifts both pct_cough_2_plus
-# and pct_cough_10_plus counts), so a user's per-day budget is the SUM of the
-# epsilons here (currently 1.0 + 1.0 = 2.0), not the max. Default assumption when
-# adding a measure: it overlaps existing ones and adds its epsilon to the daily
-# total. Claiming disjointness (parallel composition, budget = max) requires
-# justification. See DIFFERENTIAL_PRIVACY.md "Guarantees and assumptions".
+# Only listed measures get noised; both are genuine count proportions, so the
+# count back-out (Δ=1) is valid. avg_cough is deliberately NOT noised: an
+# unbounded average is a *sum* whose sensitivity is the per-user range, not 1.
+# Epsilons COMPOSE across these nested measures (per-user-day spend = their
+# SUM); the budget arithmetic is in docs/README.md "Budget ledger".
 DP_CONFIGS = [
     DpConfig(
         valid_from="2000-01-01",
-        # Exact rationals: the canonical-key token is the reduced p/q, so a
-        # budget split like Fraction(1, 3) stays exact. These two currently spend
-        # 1 each; to divide a fixed budget over the measures, write e.g.
-        # Fraction(1, 2). See dp_noise._epsilon_token.
-        measure_epsilons={"pct_cough_2_plus": Fraction(1), "pct_cough_10_plus": Fraction(1)},
+        # epsilon_total / (n_measures * w) with epsilon_total=1, w=7: w-event DP
+        # over a 7-day window, uniform composition (spec "Privacy and censoring").
+        # Exact rationals: the canonical-key token is the reduced p/q, so the
+        # split stays exact. See dp_noise._epsilon_token.
+        measure_epsilons={"pct_cough_2_plus": Fraction(1, 14), "pct_cough_10_plus": Fraction(1, 14)},
         key_epoch=1,
     ),
 ]
-# Non-secret, per-source base label. The effective PRF secret is
-# HMAC(DP_MASTER_SECRET_KEY, f"{DP_SOURCE_KEY_BASE}-{config.key_epoch}") --
-# structural domain separation from every other source (the base is hard-coded to
-# this source, so a config can never collide another source's key). The trailing
-# counter is DpConfig.key_epoch, resolved per source_time: see the DP_CONFIGS
-# comment above for the forward-vs-all-history re-release semantics.
+# Non-secret, per-source base label; the effective PRF secret is
+# HMAC(DP_MASTER_SECRET_KEY, f"{DP_SOURCE_KEY_BASE}-{config.key_epoch}").
+# See docs/DIFFERENTIAL_PRIVACY.md appendix A for the epoch semantics.
 DP_SOURCE_KEY_BASE = "sleepcycle"
 
 # Measures deliberately published WITHOUT DP noise. Listing a measure here is an

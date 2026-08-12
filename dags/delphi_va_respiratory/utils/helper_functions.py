@@ -3,7 +3,7 @@
 import re
 from typing import List
 
-from airflow.exceptions import AirflowFailException
+from airflow.sdk.exceptions import AirflowFailException
 from airflow.providers.http.hooks.http import HttpHook
 
 from dags.common.asset.utils.helper_functions import get_http_content_hash

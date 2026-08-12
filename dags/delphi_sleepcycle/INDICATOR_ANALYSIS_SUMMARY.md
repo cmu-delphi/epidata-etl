@@ -159,7 +159,7 @@ Do we need to use differential privacy? with what parameters?
 Do we need to censor observations with low sample sizes, or poor quality, or bad signal-to-noise ratio?
 -->
 
-[Details about our differential privacy approach in `DIFFERENTIAL_PRIVACY.md`](./docs/DIFFERENTIAL_PRIVACY.md) and the DP [README](./docs/README.md).
+[Details about our differential privacy approach in the repo-wide `docs/DIFFERENTIAL_PRIVACY.md`](../../docs/DIFFERENTIAL_PRIVACY.md), and sleepcycle's budget ledger in the DP section of [the README](./docs/README.md).
 
 We will apply differential privacy to this source.
 DP noise (Laplacian noise with parameters `location = 0`, `scale = delta/epsilon`, `epsilon = 1/(2*7)`, sensitivity `delta = 1`) will be added to county level numerator (positive) counts only.
@@ -223,7 +223,7 @@ Weekly data normally doesn't need any smoothing.
 
 We want to report 7dav in addition to daily data.
 When daily data is not releasable in certain locations due to quality, sample size, etc concerns, we may want to release only 7dav.
-Smoothed values will be calculated by _summing_ noised un-thresholded (not restricted to [0, n]) counts.
+Smoothed values are computed from the noised, un-thresholded (not restricted to [0, n]) counts over a trailing 7-day window; the published smoothed signal is the 7-day average (the ratio of the windowed numerator and denominator counts).
 
 ### Order of processing
 

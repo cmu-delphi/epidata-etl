@@ -1,3 +1,7 @@
+-- Operates on the pivoted all-geo table (one row per (geo_type, geo_value,
+-- time_value) with the five wide measure columns), so one pass covers every
+-- geo level; geo_type is read from the column rather than a parameter.
+
 -- 1. censor and delete NULLs
 -- first remove entries where there aren't enough cases total
 DELETE FROM {{ params.pipeline_id }}.{{ params.source_table }}
@@ -36,20 +40,20 @@ SET pct_flu = flu1 / denominator * 100;
 INSERT INTO {{ params.pipeline_id }}.{{ params.long_table }} (
     signal, geo_type, geo_value, fill_method, time_value, "value"
 )
-SELECT 'claims_{{ params.indicator_source }}_pct_claims_covid' as signal, '{{ params.geo_level }}' as geo_type, geo_value, '{{ params.fill_method }}' as fill_method, time_value, pct_covid as val
+SELECT 'claims_{{ params.indicator_source }}_pct_claims_covid' as signal, geo_type, geo_value, '{{ params.fill_method }}' as fill_method, time_value, pct_covid as val
 FROM {{ params.pipeline_id }}.{{ params.source_table }};
 
 -- inserting flu_like
 INSERT INTO {{ params.pipeline_id }}.{{ params.long_table }} (
     signal, geo_type, geo_value, fill_method, time_value, "value"
 )
-SELECT 'claims_{{ params.indicator_source }}_pct_claims_flu' as signal, '{{ params.geo_level }}' as geo_type, geo_value, '{{ params.fill_method }}' as fill_method, time_value, pct_flu as val
+SELECT 'claims_{{ params.indicator_source }}_pct_claims_flu' as signal, geo_type, geo_value, '{{ params.fill_method }}' as fill_method, time_value, pct_flu as val
 FROM {{ params.pipeline_id }}.{{ params.source_table }};
 
 -- inserting unknown
 INSERT INTO {{ params.pipeline_id }}.{{ params.long_table }} (
     signal, geo_type, geo_value, fill_method, time_value, "value"
 )
-SELECT 'claims_{{ params.indicator_source }}_pct_ari_other' as signal, '{{ params.geo_level }}' as geo_type, geo_value, '{{ params.fill_method }}' as fill_method, time_value, pct_ari_other as "value"
+SELECT 'claims_{{ params.indicator_source }}_pct_ari_other' as signal, geo_type, geo_value, '{{ params.fill_method }}' as fill_method, time_value, pct_ari_other as "value"
 FROM {{ params.pipeline_id }}.{{ params.source_table }}
 WHERE pct_ari_other IS NOT NULL;

@@ -14,7 +14,8 @@ def join_years_upload_postgres(
     list_of_year_filenames: list[tuple[int, str]],
     geo_level: tuple[str, str],
     dataset_ids: dict[str, str],
-    postgres_table_name: str,
+    schema: str,
+    table_name: str,
     load: bool = True,
 ):
     """Join multiple years of census results into a normalized DataFrame.
@@ -24,6 +25,8 @@ def join_years_upload_postgres(
     list_of_year_filenames: a list of (year, s3_key) tuples, as created by a CensusOperator
     geo_level: the geo level used
     dataset_ids: the dictionary of dataset name mappings
+    schema: the postgres schema to write to
+    table_name: the postgres table to write to
     load: whether to return or load the value into postgres
     """
     import tempfile
@@ -32,6 +35,7 @@ def join_years_upload_postgres(
     from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 
     from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
+    from dags.common.pipeline.utils.helper_functions import log_rows
 
     pg_hook = PostgresHookDelphi(postgres_conn_id=db_conn_id)
     s3_hook = S3Hook(aws_conn_id=aws_conn_id)
@@ -64,9 +68,10 @@ def join_years_upload_postgres(
         pg_hook.write_polars_df_to_postgres(
             df=yearly_pop,
             schema_types=POPULATION_COLUMNS,
-            postgres_table_name=postgres_table_name,
+            postgres_table_name=f"{schema}.{table_name}",
             mode="create",
         )
+        log_rows(pg_hook, schema, table_name, step="loaded")
         return None
     else:
         return yearly_pop

@@ -4,7 +4,7 @@ import re
 from datetime import datetime
 from pathlib import Path
 
-from airflow.exceptions import AirflowFailException
+from airflow.sdk.exceptions import AirflowFailException
 from airflow.sdk import dag, task, task_group
 
 import dags.common.core.constants as GLOBAL_CONST
@@ -15,6 +15,7 @@ from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
 from dags.common.pipeline.utils.helper_functions import (
     drop_temp_tables_by_pattern,
     get_asset_metadata,
+    log_rows,
     make_create_schema_task,
     print_asset_metadata,
     resolve_config_bundle,
@@ -145,6 +146,26 @@ def nrevss():
 
     calculate_3wma = calculate_3wma_positive()
 
+    @task
+    def log_load_rowcounts(**context):
+        """Log row counts for the tables written by the shared `run_sql` tasks above.
+
+        pull_nrevss_from_s3 (raw), normalize_table, generate_3wma, and
+        join_results are all instances of the generic `run_sql` task (defined
+        in common/helper_functions.py, out of scope to modify), so their row
+        counts can't be logged inline. Logging them here, once, right after
+        they're all written, avoids duplicating identical logs across every
+        expanded process_signal task instance below.
+        """
+        pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+        log_rows(pg_hook, CONST.PIPELINE_ID, config["pull_table_name"], step="raw_loaded")
+        log_rows(pg_hook, CONST.PIPELINE_ID, config["norm_table_name"], step="normalized")
+        log_rows(pg_hook, CONST.PIPELINE_ID, config["wma_table_name"], step="3wma")
+        log_rows(pg_hook, CONST.PIPELINE_ID, config["processed_table_name"], step="processed")
+
+    log_counts = log_load_rowcounts()
+    calculate_3wma >> log_counts
+
     @task_group
     def process_signal_tasks():
         pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
@@ -165,6 +186,10 @@ def nrevss():
                 },
                 context=context,
             )
+            # long_table_name is cumulative across every expanded signal
+            # instance, so each instance's count reflects the running total
+            # after this signal's insert.
+            log_rows(pg_hook, CONST.PIPELINE_ID, config["long_table_name"], step=f"long_{signal}")
 
         process_signal.expand(signal=list(CONST.SIGNAL_COLUMNS.keys()))
 
@@ -185,7 +210,7 @@ def nrevss():
 
     config >> create_schemas >> [create_long_table, pull_nrevss_from_s3]
     pull_nrevss_from_s3 >> normalize_table >> calculate_3wma
-    [create_long_table, calculate_3wma] >> process_signals
+    [create_long_table, log_counts] >> process_signals
     process_signals >> versioning_tasks["before"] >> versioning_tasks["after"] >> cleanup
 
 

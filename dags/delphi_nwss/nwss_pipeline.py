@@ -5,7 +5,7 @@ from datetime import datetime
 from itertools import product
 from pathlib import Path
 
-from airflow.exceptions import AirflowFailException
+from airflow.sdk.exceptions import AirflowFailException
 from airflow.sdk import dag, task, task_group
 
 import dags.common.core.constants as GLOBAL_CONST
@@ -16,6 +16,7 @@ from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
 from dags.common.pipeline.utils.crosswalk import resolve_crosswalk_table_task
 from dags.common.pipeline.utils.helper_functions import (
     get_asset_metadata,
+    log_rows,
     make_create_schema_task,
     print_asset_metadata,
     resolve_config_bundle,
@@ -106,6 +107,11 @@ def nwss():
             },
             context=context,
         )
+        # pull_nwss_from_s3 is a shared S3ToPostgresOperator we don't modify,
+        # so log the raw table's count here, at the start of the next pg_hook
+        # task.
+        log_rows(pg_hook, CONST.PIPELINE_ID, from_table_name, step="raw_loaded")
+        log_rows(pg_hook, CONST.PIPELINE_ID, to_table_name, step="normalized")
 
     normalize_table = normalize_nwss_table(config["pull_table_name"], config["norm_table_name"])
 
@@ -218,6 +224,10 @@ def nwss():
                 },
                 context=context,
             )
+            # to_table_name is cumulative across every expanded geo/signal
+            # combo, so each instance's count reflects the running total after
+            # this combo's insert.
+            log_rows(pg_hook, CONST.PIPELINE_ID, to_table_name, step=f"long_{geo}_{signal}")
 
         insert_long_table = parse_signal_data.partial(
             from_table_name=from_table_name,
@@ -241,6 +251,7 @@ def nwss():
                 },
                 context=context,
             )
+            log_rows(pg_hook, CONST.PIPELINE_ID, to_table_name, step="aux_data")
 
         populate_details_task = populate_aux_data(from_table_name=from_table_name, to_table_name=aux_data_table_name)
         create_aux_data_table >> populate_details_task

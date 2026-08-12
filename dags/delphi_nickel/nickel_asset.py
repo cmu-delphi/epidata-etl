@@ -5,7 +5,7 @@ from datetime import datetime
 
 import pendulum
 import structlog
-from airflow.exceptions import AirflowFailException
+from airflow.sdk.exceptions import AirflowFailException
 from airflow.providers.sftp.hooks.sftp import SFTPHook
 from airflow.sdk import Label, Metadata, Param, PokeReturnValue, dag, task
 

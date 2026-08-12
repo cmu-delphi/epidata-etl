@@ -310,7 +310,7 @@ def test_load_from_bigquery_to_s3_empty_result(mock_get_client):
 
     Verifies that the function fails fast when no data is available.
     """
-    from airflow.exceptions import AirflowFailException
+    from airflow.sdk.exceptions import AirflowFailException
 
     # Mock empty row iterator
     mock_row_iterator = mock.MagicMock()
@@ -340,7 +340,7 @@ def test_load_from_bigquery_to_s3_empty_result(mock_get_client):
 @mock.patch("dags.common.asset.hooks.socrata_hook.SocrataHook.get_data")
 def test_load_from_socrata_to_s3_4xx_error(mock_get_data):
     """Test that a 4xx from Socrata raises AirflowFailException (no retry)."""
-    from airflow.exceptions import AirflowFailException
+    from airflow.sdk.exceptions import AirflowFailException
 
     # Mock error response
     mock_response = mock.Mock()

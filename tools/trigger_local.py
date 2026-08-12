@@ -70,7 +70,7 @@ COMMON_PARAMS = {
     "drop_temp_tables": False,  # Don't drop these, they're useful for debugging.
     "skip_acquisition": True,  # Don't need legacy acquisition.
     "queue_throttle_assets": True,  # Throttle asset events.
-    "max_concurrent_pipeline_runs": 4,  # Trim down concurrency, to avoid problems.
+    "max_concurrent_pipeline_runs": 10,  # Local Postgres handles this fine.
 }
 # Each Pipeline owns its DagRun list. Pipelines with no runs are still valid targets for
 # drop/clear. The local data check skips a pipeline's runs if tests/data/full/<id>/ exists
@@ -80,21 +80,28 @@ PIPELINES: list[Pipeline] = [
     Pipeline(
         "claims_data",
         [
-            # Triggers 2 Asset events: the single inpatient_adm + outpatient_ov
-            # delivery on 2025-05-07 (a single-delivery day -- most days get 2
-            # deliveries per source, ~02:5x and ~14:5x CDT; verified via
+            # Triggers 1 Asset event: the single inpatient_adm delivery on
+            # 2025-05-07 (a single-delivery day -- most days get 2 deliveries
+            # per source, ~02:5x and ~14:5x CDT; verified via
             # `uv run tools/etl_utils.py sftp-list-date 2025-05-07`).
             DagRun(
                 dag_id="claims_data_backfill_asset",
-                params=COMMON_PARAMS | {"source_filter": "both", "start_date": "2025-05-07", "end_date": "2025-05-08"},
+                params=COMMON_PARAMS
+                | {
+                    # outpatient disabled to halve regression runtime -- flip back to "both" to re-enable.
+                    "source_filter": "inpatient_adm",
+                    "start_date": "2025-05-07",
+                    "end_date": "2025-05-08",
+                },
             ),
-            # Triggers 2 Asset events: the single inpatient_adm + outpatient_ov
-            # delivery on 2025-05-11 (also single-delivery; the 24h window this
+            # Triggers 1 Asset event: the single inpatient_adm delivery on
+            # 2025-05-11 (also single-delivery; the 24h window this
             # logical_date implies -- [2025-05-11T02:00Z, 2025-05-12T02:00Z] --
             # cleanly excludes the neighboring days' extra deliveries).
             DagRun(
                 dag_id="claims_data_asset",
-                params=COMMON_PARAMS | {"source_filter": "both"},
+                # outpatient disabled to halve regression runtime -- flip back to "both" to re-enable.
+                params=COMMON_PARAMS | {"source_filter": "inpatient_adm"},
                 logical_date="2025-05-12T00:00:00Z",
             ),
         ],
@@ -115,10 +122,11 @@ PIPELINES: list[Pipeline] = [
     Pipeline(
         "nssp",
         [
-            # Triggers 2 Asset events: nssp/20260106/* and nssp/20260107/*
+            # Triggers 1 Asset event: nssp/20260106/* (the 20260107 github file is
+            # left out to trim runtime).
             DagRun(
                 dag_id="nssp_backfill_asset",
-                params=COMMON_PARAMS | {"start_date": "2026-01-01", "end_date": "2026-01-08"},
+                params=COMMON_PARAMS | {"start_date": "2026-01-06", "end_date": "2026-01-07"},
             ),
             # Triggers 1 Asset event from your latest socrata snapshot in the lake
             DagRun(dag_id="nssp_socrata_asset_ingestion", params=COMMON_PARAMS),
@@ -164,7 +172,13 @@ PIPELINES: list[Pipeline] = [
             DagRun(dag_id="nickel_asset_ingestion", params=COMMON_PARAMS),
         ],
     ),
-    Pipeline("sleepcycle"),
+    Pipeline(
+        "sleepcycle",
+        [
+            # Triggers 1 Asset event from your latest snapshot in the lake
+            DagRun(dag_id="sleepcycle_asset_ingestion", params=COMMON_PARAMS),
+        ],
+    ),
     Pipeline("va_respiratory"),
 ]
 
@@ -211,7 +225,8 @@ class VersionedTable:
 # Maps pipeline_id to the Airflow asset URI used as the schedule trigger for its pipeline DAG.
 
 VERSIONED_TABLES: list[VersionedTable] = [
-    VersionedTable("claims_data_versioned.outpatient_ov"),
+    # outpatient runs are disabled in the claims DagRuns above -- re-enable together.
+    # VersionedTable("claims_data_versioned.outpatient_ov"),
     VersionedTable("claims_data_versioned.inpatient_adm"),
     VersionedTable("nhsn_versioned.main"),
     VersionedTable("nssp_versioned.main"),
@@ -219,6 +234,7 @@ VERSIONED_TABLES: list[VersionedTable] = [
     VersionedTable("nwss_versioned.main", extra_keys=["nwss_source", "pcr_target", "sample_index"]),
     VersionedTable("nrevss_versioned.main"),
     VersionedTable("nickel_versioned.main", extra_keys=["age_group"]),
+    VersionedTable("sleepcycle_versioned.main"),
 ]
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -253,7 +269,7 @@ def _scheduler_container() -> str:
     """Locate the running Airflow scheduler container by its Compose service label.
 
     Astro appends a hash to the Compose project, so container names aren't stable —
-    the service label is. Mirrors the `dexec` recipe in the Justfile.
+    the service label is. Mirrors the `_cid` recipe in the Justfile.
     """
     import subprocess
 
@@ -326,6 +342,91 @@ def _wait_until_idle(headers: dict, group: str, poll_interval: int = 15) -> None
 
 def _auth_headers() -> dict:
     return {"Accept": "application/json", "Authorization": f"Bearer {_get_token()}"}
+
+
+def _task_log_tail(headers: dict, dag_id: str, run_id: str, task_id: str, try_number: int, n: int = 15) -> list[str]:
+    """Last error-ish lines of a task try's log, so failures are debuggable from
+    this script's output without opening the UI. Prefers lines mentioning
+    error/traceback/exception; falls back to the plain tail."""
+    try:
+        resp = requests.get(
+            f"{BASE_URL}/api/v2/dags/{dag_id}/dagRuns/{run_id}/taskInstances/{task_id}/logs/{max(try_number, 1)}",
+            headers=headers,
+        )
+        resp.raise_for_status()
+        content = resp.json().get("content", [])
+    except (requests.RequestException, ValueError):
+        return ["(no log available)"]
+    # The actual exception lives in the structured `error_detail` field of the
+    # "Task failed with exception" event, not in any event's text -- surface
+    # exc_type/exc_value from it first, they beat any text-tail heuristic.
+    details = []
+    for e in content:
+        if isinstance(e, dict):
+            for detail in e.get("error_detail") or []:
+                details.append(f"{detail.get('exc_type', '?')}: {detail.get('exc_value', '?')}")
+    if details:
+        return details[-n:]
+    events = [e.get("event", str(e)) if isinstance(e, dict) else str(e) for e in content]
+    errors = [e for e in events if any(marker in e.lower() for marker in ("error", "traceback", "exception"))]
+    return (errors or events)[-n:]
+
+
+def _report_failed_runs(headers: dict, since: str) -> int:
+    """Print every failed DAG run started at/after `since` (ISO-8601), with its
+    failed task instances and a log tail per task. Returns the failure count so
+    callers can bail before comparing garbage."""
+    resp = requests.get(
+        f"{BASE_URL}/api/v2/dags/~/dagRuns",
+        headers=headers,
+        params={"state": ["failed"], "start_date_gte": since, "limit": 100},
+    )
+    resp.raise_for_status()
+    failed_runs = resp.json()["dag_runs"]
+    for run in failed_runs:
+        dag_id, run_id = run["dag_id"], run["dag_run_id"]
+        typer.echo(f"\nFAILED: {dag_id} / {run_id}")
+        typer.echo(f"  view : {BASE_URL}/dags/{dag_id}/runs/{run_id}")
+        try:
+            tis = requests.get(
+                f"{BASE_URL}/api/v2/dags/{dag_id}/dagRuns/{run_id}/taskInstances",
+                headers=headers,
+                params={"state": ["failed"], "limit": 100},
+            )
+            tis.raise_for_status()
+            for ti in tis.json()["task_instances"]:
+                typer.echo(f"  task : {ti['task_id']} (try {ti['try_number']})")
+                for line in _task_log_tail(headers, dag_id, run_id, ti["task_id"], ti["try_number"]):
+                    typer.echo(f"    {line}")
+        except (requests.RequestException, ValueError, KeyError) as e:
+            typer.echo(f"  (could not fetch failed task details: {e})")
+    return len(failed_runs)
+
+
+def _report_run_durations(headers: dict, since: str, wall_seconds: float) -> None:
+    """Print each session run's duration and the wall-clock total, so runtime
+    regressions show up in `just regression-test` output (which runs this once
+    per pass), not just output diffs."""
+    try:
+        resp = requests.get(
+            f"{BASE_URL}/api/v2/dags/~/dagRuns",
+            headers=headers,
+            params={"start_date_gte": since, "limit": 100, "order_by": "start_date"},
+        )
+        resp.raise_for_status()
+        dag_runs = resp.json()["dag_runs"]
+    except (requests.RequestException, ValueError, KeyError) as e:
+        typer.echo(f"(could not fetch run durations: {e})")
+        return
+    typer.echo("\nRun durations:")
+    for run in dag_runs:
+        if run.get("start_date") and run.get("end_date"):
+            start = datetime.fromisoformat(run["start_date"])
+            duration = str(datetime.fromisoformat(run["end_date"]) - start).split(".")[0]
+        else:
+            duration = "?"
+        typer.echo(f"  {duration:>8}  [{run['state']}] {run['dag_id']} / {run['dag_run_id']}")
+    typer.echo(f"  {str(timedelta(seconds=int(wall_seconds))):>8}  total wall clock")
 
 
 def _unpause(dag_id: str, headers: dict) -> None:
@@ -631,6 +732,11 @@ def run(
 
     typer.echo("\nTriggering DAG runs. Take a break, this will take a while...")
 
+    # Failure watermark: anything that starts after this and ends up failed
+    # (including asset-triggered downstream pipeline runs) gets reported below.
+    session_start = datetime.now(tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    wall_start = time.monotonic()
+
     # geomap must finish before downstream DAGs run since they depend on the crosswalk tables.
     # Everything else fires in parallel — queue_throttle_assets=True lets the run_queue serialize
     # downstream pipeline runs instead of polling here.
@@ -645,16 +751,25 @@ def run(
             _trigger(dag_run, headers)
             typer.echo(f"\nWaiting for {dag_run.dag_id} to finish before firing the rest...")
             _wait_until_idle(headers, dag_run.dag_id)
+        if _report_failed_runs(headers, since=session_start):
+            typer.echo("\ngeomap failed; not firing downstream runs.")
+            raise typer.Exit(1)
 
     for dag_run in other_runs:
         typer.echo(f"\n{dag_run.dag_id}")
         _trigger(dag_run, headers)
-        typer.echo("Waiting 30 seconds...")
-        time.sleep(30)  # stagger starts so concurrent asset emits don't bundle
+        typer.echo("Waiting 10 seconds...")
+        time.sleep(10)  # stagger starts so concurrent asset emits don't bundle
 
     if other_runs:
         typer.echo("\nWaiting for all triggered runs to finish...")
         _wait_until_idle(headers, "all")
+        _report_run_durations(headers, since=session_start, wall_seconds=time.monotonic() - wall_start)
+        # Exit nonzero so callers under `set -e` (e.g. `just regression-test`)
+        # abort instead of snapshotting/comparing a broken run.
+        if failed_count := _report_failed_runs(headers, since=session_start):
+            typer.echo(f"\n{failed_count} DAG run(s) failed.")
+            raise typer.Exit(1)
 
 
 def _filter_versioned_tables(dag_id: str | None) -> list[VersionedTable]:

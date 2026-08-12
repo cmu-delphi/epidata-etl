@@ -16,13 +16,6 @@
 -- This setting lasts for the user session.
 SET work_mem = '16MB';
 
--- Stopgap: the geo-to-geo join matches the source table against an aggregated
--- subquery on correlated keys (group cols + geo), which Postgres estimates as
--- rows=1 and plans as a nested loop that rescans the source thousands of times
--- (minutes per run). Forcing hash/merge joins sidesteps the misestimate.
--- TODO: remove once the windowed-denominator rewrite lands (drops the self-join).
-SET enable_nestloop = off;
-
 -- Drop the load table if it exists to prevent errors.
 DROP TABLE IF EXISTS {{ params.source }}.{{ params.to_table_name }};
 
@@ -98,6 +91,13 @@ HAVING
     -- per-target NULL filter is intrinsic to the table shape, not a workaround.
     -- Sentinel values ('', ' ', 'NA') are normalized to NULL at parquet load.
     crosswalk.{{ params.to_code }} IS NOT NULL
+-- This sort was originally put in to try to get some physical locality in
+-- the versioning table but at this point we know it's compromised by a few
+-- downstream effects: (a) often smoothing happens after this step and it is
+-- not guaranteed to preserve sorting, (b) the versioning step relies on a lot
+-- of UPDATE calls, which destroys locality guarantees (see Postgres MVCC for
+-- more info, e.g. https://planetscale.com/blog/postgresql-mvcc). Eventually, we
+-- might commit to a system with better physical locality guarantees.
 ORDER BY
   crosswalk.{{ params.to_code }},
   {% for group_col in params.group_by_cols -%}

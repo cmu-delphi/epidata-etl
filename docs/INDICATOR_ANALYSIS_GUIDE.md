@@ -53,6 +53,8 @@ It is not the _reporting cadence_, which is when and how often reporting happens
 
 ### Temporal smoothing
 
+(Implementation of the chosen smoother goes through the shared SQL macro — see [`docs/SMOOTHING.md`](SMOOTHING.md).)
+
 The main reasons to consider this are
 
 1. reducing noise
