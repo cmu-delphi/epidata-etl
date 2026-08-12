@@ -54,6 +54,18 @@ option_list <- list(
       "(reference_date, report_date, geo) cells in the reporting triangle.",
       "Default 3 (Wednesday), matching the NHSN preliminary release cadence."
     )
+  ),
+  make_option("--verbose",
+    action = "store_true", default = FALSE,
+    help = "Emit per-geo diagnostic messages (crossed quantiles, out-of-range predictions, etc.)"
+  ),
+  make_option("--exclude-dates",
+    type = "character", default = "[]",
+    help = paste(
+      "JSON array of exclusion rules applied to time_value before model fitting.",
+      "Each rule: {start, end, geo_type, geo_values} where start/end are inclusive",
+      "ISO date strings and geo_type/geo_values are optional (null = all geos)."
+    )
   )
 )
 
@@ -112,10 +124,13 @@ if (opts$`skip-existing` && prediction_exists(con, pipeline, model, signal, mode
   quit(save = "no", status = 0)
 }
 
+exclusions <- jsonlite::fromJSON(opts$`exclude-dates`, simplifyVector = FALSE)
+
 raw_data <- import_versioned_signal(
   con, signal, report_date, start_date,
   versioned_schema = opts$`versioned-schema`,
-  versioned_table = opts$`versioned-table`
+  versioned_table = opts$`versioned-table`,
+  exclusions = exclusions
 )
 raw_data <- raw_data[raw_data$geo_type %in% geo_types, ]
 
@@ -125,7 +140,8 @@ aux_triangles <- if (!is.null(exogenous_signal_names)) {
       aux_raw <- import_versioned_signal(
         con, sig, report_date, start_date,
         versioned_schema = opts$`versioned-schema`,
-        versioned_table = opts$`versioned-table`
+        versioned_table = opts$`versioned-table`,
+        exclusions = exclusions
       )
       aux_raw[aux_raw$geo_type %in% geo_types, ]
     }),
@@ -138,12 +154,15 @@ aux_triangles <- if (!is.null(exogenous_signal_names)) {
 artifact <- register_artifact(
   con, pipeline, model, signal, model_args, raw_data,
   train_data_start = start_date,
-  train_data_end = report_date
+  train_data_end = report_date,
+  exclusions = exclusions
 )
+cat(sprintf("artifact_id=%s run_id=%s table=%s.%s\n",
+            artifact$artifact_id, artifact$run_id, artifact$schema, artifact$table))
 
 results <- do.call(model_fn, c(
   list(data = raw_data, report_date = report_date, start_date = start_date,
-       signal = signal, aux_triangles = aux_triangles),
+       signal = signal, aux_triangles = aux_triangles, verbose = opts$verbose),
   model_args[names(model_args) != "exogenous_signals"]
 ))
 if (nrow(results) == 0) {

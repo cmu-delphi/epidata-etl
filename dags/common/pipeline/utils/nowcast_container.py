@@ -40,6 +40,7 @@ def run_nowcast_container(
     versioned_table: str,
     preferred_dow: str,
     lookback_days: int,
+    training_exclusions: list[dict] | None = None,
     extra_args: list[str] | None = None,
     context: dict | None = None,
 ) -> None:
@@ -79,6 +80,7 @@ def run_nowcast_container(
         + ["--versioned-table", versioned_table]
         + ["--preferred-dow", str(DOW_TO_INT[preferred_dow])]
         + ["--lookback-weeks", str(lookback_days // 7)]
+        + ["--exclude-dates", json.dumps(training_exclusions or [])]
         + (extra_args or [])
     )
     pg_env = {
@@ -102,6 +104,7 @@ def run_nowcast_container(
                 "report_ts_nominal": report_ts_nominal,
             },
         )
+        logger.info("Nowcast command: %s", " ".join(command))
 
         client = docker.from_env()
         client.images.pull(NOWCAST_R_IMAGE)

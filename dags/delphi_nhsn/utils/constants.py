@@ -95,3 +95,16 @@ NOWCAST_CONFIGS = [
 # Ignore these files during backfill. These can either be temporary or permanent
 # workarounds. Try to annotate a quick reason why files are ignored.
 IGNORED_FILES = set()
+
+# Dates excluded from nowcast training data. Each entry has start/end (inclusive ISO date strings)
+# and an optional geo_type + geo_values list. Omitting geo_type/geo_values applies the exclusion
+# to all geos.
+TRAINING_EXCLUSIONS: list[dict] = [
+    {
+        "reason": "Government shutdown — CDC stopped publishing data",
+        "start": "2025-09-27",
+        "end": "2025-11-13",
+        "geo_type": None,
+        "geo_values": None,
+    },
+]

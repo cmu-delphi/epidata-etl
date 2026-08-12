@@ -25,6 +25,7 @@ nhsn_nowcast = make_nowcast_dag(
     versioned_table="main",
     preferred_dow="Wed",
     lookback_days=_NHSN_LOOKBACK_DAYS,
+    training_exclusions=CONST.TRAINING_EXCLUSIONS,
     extra_tags=[GLOBAL_CONST.TAG_NOWCAST],
 )
 

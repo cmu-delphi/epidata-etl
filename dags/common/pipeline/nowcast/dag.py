@@ -15,6 +15,7 @@ def make_nowcast_dag(
     versioned_table: str,
     preferred_dow: str,
     lookback_days: int,
+    training_exclusions: list[dict] | None = None,
     extra_tags: list[str] | None = None,
 ) -> DAG:
     """Return a ``{pipeline_id}_nowcast`` DAG object.
@@ -75,6 +76,7 @@ def make_nowcast_dag(
                 versioned_table=versioned_table,
                 preferred_dow=preferred_dow,
                 lookback_days=lookback_days,
+                training_exclusions=training_exclusions,
                 context=context,
             )
 
