@@ -110,7 +110,7 @@ def sleepcycle_backfill_dag():
         throttle_asset_event(
             context,
             dag_id=CONST.PIPELINE_ID,
-            sources=[CONST.PIPELINE_ID],  # Single source, matching the asset DAG.
+            sources=["main"],  # Must match the pipeline's version_table_name.
             queue_key=merged_file["filename"],
             report_ts_nominal=pendulum.from_format(merged_file["source_date"], "YYYYMMDD"),
         )
