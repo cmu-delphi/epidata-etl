@@ -444,6 +444,54 @@ def make_nowcast_evaluation_dag(
                             shutil.copy(html_path, local_file)
                             print(f"Saved local copy to {local_file}")
 
+                # Generate and upload a sortable HTML index of all eval files in this prefix.
+                from datetime import timezone
+
+                from dags.common.pipeline.nowcast.eval_index import (
+                    generate_eval_index_html,
+                    parse_eval_filename,
+                )
+
+                s3_prefix = f"nowcast_evaluation/{pipeline_id}/"
+                s3_objects = (
+                    s3_hook.get_conn()
+                    .list_objects_v2(Bucket=GLOBAL_CONST.AWS_S3_BUCKET, Prefix=s3_prefix)
+                    .get("Contents", [])
+                )
+                index_entries = []
+                for obj in s3_objects:
+                    basename = obj["Key"].removeprefix(s3_prefix)
+                    if basename == "index.html" or "/" in basename:
+                        continue
+                    meta = parse_eval_filename(basename)
+                    if meta is None:
+                        continue
+                    index_entries.append(
+                        {
+                            **meta,
+                            "updated": obj["LastModified"].astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+                            "filename": basename,
+                        }
+                    )
+                index_html = generate_eval_index_html(
+                    index_entries,
+                    pipeline=pipeline_id,
+                    generated_at=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+                )
+                index_key = f"{s3_prefix}index.html"
+                index_path = Path(tmp_dir) / "index.html"
+                index_path.write_text(index_html)
+                s3_hook.load_file(str(index_path), key=index_key, bucket_name=GLOBAL_CONST.AWS_S3_BUCKET, replace=True)
+                print(
+                    f"Uploaded eval index to s3://{GLOBAL_CONST.AWS_S3_BUCKET}/{index_key} ({len(index_entries)} entries)"
+                )
+
+                if os.getenv("RUNTIME_ENVIRONMENT") == "local":
+                    airflow_home = Path(os.environ.get("AIRFLOW_HOME", "/usr/local/airflow"))
+                    local_index = airflow_home / "notebooks" / pipeline_id / "index.html"
+                    local_index.write_text(index_html)
+                    print(f"Saved local index to {local_index}")
+
         @task
         def score_gate(grid: list[dict], **context) -> None:
             # ensures the score section always runs

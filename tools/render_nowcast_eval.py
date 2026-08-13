@@ -255,6 +255,29 @@ def render(
                     raise typer.Exit(1)
                 typer.echo(f"  ✓ {html_path}")
 
+    _write_eval_index(out_dir, pipeline, generated_at)
+
+
+def _write_eval_index(out_dir: Path, pipeline: str, generated_at: str) -> None:
+    from dags.common.pipeline.nowcast.eval_index import generate_eval_index_html, parse_eval_filename
+
+    entries = []
+    for html_file in out_dir.glob("*.html"):
+        if html_file.name == "index.html":
+            continue
+        meta = parse_eval_filename(html_file.name)
+        if meta is None:
+            continue
+        mtime = html_file.stat().st_mtime
+        from datetime import datetime, timezone
+
+        updated = datetime.fromtimestamp(mtime, tz=timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+        entries.append({**meta, "updated": updated, "filename": html_file.name})
+
+    index_path = out_dir / "index.html"
+    index_path.write_text(generate_eval_index_html(entries, pipeline=pipeline, generated_at=generated_at))
+    typer.echo(f"Wrote index → {index_path} ({len(entries)} entries)")
+
 
 if __name__ == "__main__":
     app()
