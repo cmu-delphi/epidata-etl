@@ -15,6 +15,7 @@ TAG_ASSET_CONSUMER = "asset_consumer"
 TAG_ASSET_GENERATOR = "asset_generator"
 TAG_BACKFILL = "backfill"
 TAG_REAL_INDICATOR = "indicator"
+TAG_NOWCAST = "nowcast"
 TAG_UNDER_CONSTRUCTION = "under_construction"
 TAG_DEPRECATED = "deprecated"
 TAG_UTILS = "utils"
@@ -66,6 +67,11 @@ BACKFILL_DAG_RUN_PARAMS = {
         True,
         type="boolean",
         description="Backfill default override: skip legacy acquisition operations.",
+    ),
+    "emit_versioned_asset": Param(
+        False,
+        type="boolean",
+        description="Backfill default override: suppress versioned_asset events so nowcast DAGs don't fire for every historical date. Use the nowcast_backfill DAG after loading data.",
     ),
     "start_date": Param(type="string", format="date"),
     "end_date": Param(type="string", format="date"),
@@ -122,6 +128,10 @@ DEFAULT_VERSIONING_CONFIG_BUNDLE = {
     # windowing (time_window_days=-1); subsequent drops in the same month use a
     # 365-day window.
     "monthly_snapshots": False,
+    # When False, the versioned_asset event is not emitted after versioning ingest.
+    # Backfill runs set this to False to avoid triggering nowcast DAGs for every
+    # historical date; use the nowcast_backfill DAG to run nowcasts after data is loaded.
+    "emit_versioned_asset": True,
 }
 VERSIONING_CONFIG = {name: p.value for name, p in VERSIONING_DAG_RUN_PARAMS.items()} | DEFAULT_VERSIONING_CONFIG_BUNDLE
 

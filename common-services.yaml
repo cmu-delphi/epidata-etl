@@ -30,6 +30,29 @@ services:
     networks:
       - airflow
 
+  # Isolated Docker daemon for running nowcast model containers locally. The
+  # scheduler talks to it over DOCKER_HOST=tcp://nowcast-docker:2375.
+  # It has its own empty image store, so images must be pulled from the local
+  # registry rather than relying on the host's image cache (see
+  # `just build-nowcast-image`).
+  nowcast-docker:
+    image: docker:27-dind
+    privileged: true
+    # registry:5000 has no TLS, so this daemon needs to be told explicitly
+    # to trust it rather than refusing the plain-HTTP connection.
+    command: ["--insecure-registry=registry:5000"]
+    environment:
+      DOCKER_TLS_CERTDIR: ""
+    volumes:
+      - nowcast-docker-storage:/var/lib/docker
+      # Bind-mounted here (not just on the host) so containers spawned by
+      # this daemon can mount the same path: bind-mount sources for sibling
+      # containers resolve against this daemon's own filesystem, which is
+      # this container's filesystem since it's containerized.
+      - ./nowcast:/nowcast-src:ro
+    networks:
+      - airflow
+
   data-postgres:
     # Matches our Amazon RDS version.
     image: postgres:17.5
@@ -103,4 +126,6 @@ volumes:
   # epidata-db-data:
   #   driver: local
   minio:
+    driver: local
+  nowcast-docker-storage:
     driver: local

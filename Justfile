@@ -20,9 +20,24 @@ conn_file := ".airflow_connections.local.yaml"
 
 
 start-astro-all: start-registry touch-env
+    just build-nowcast-image
     astro dev start --env {{env_dir}}/{{env_file}}
+    docker network connect delphi-etl-network registry 2>/dev/null || true
     just load-minio-test-data
     just load-airflow-connections
+
+# Build the nowcast R image and push it to the local registry, so the DinD
+# sidecar (which has its own empty image store) can pull it. Re-run after any change to nowcast/.
+# Build the nowcast R image; skipped with a message if the delphi-api-nowcasters submodule isn't initialized.
+build-nowcast-image:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ ! -f nowcast/delphi-api-nowcasters/DESCRIPTION ]; then
+        echo "Skipping nowcast image build: the delphi-api-nowcasters submodule is not initialized."
+        exit 0
+    fi
+    docker build -t localhost:5002/nowcast_r:latest nowcast/
+    docker push localhost:5002/nowcast_r:latest
 
 # Start up Astronomer stack with local registry running and console logging.
 start-astro-all-debug: start-registry touch-env
@@ -44,6 +59,10 @@ kill-astro-all: kill-registry
 respawn-astro-all: kill-astro-all
     docker volume prune -f
     just start-astro-all
+
+# Restart, just rebuilding the container-- useful for dependency updates
+restart-astro-all:
+    astro dev restart --env .env/.dev.env
 
 # Drop and recreate the data Postgres database.
 clear-data-postgres:
@@ -115,6 +134,12 @@ load-minio-test-data:
         echo "AWS_ENDPOINT_URL is not set. Please set it to Minio's endpoint URL before running this."
         exit 1
     fi
+
+    # Wait for MinIO to accept the localdev credentials before uploading.
+    echo "Waiting for MinIO to be ready..."
+    until aws s3 ls s3://localdev/ &>/dev/null; do
+        sleep 2
+    done
 
     # Quartz-specific
     current_timestamp=$(date +"%Y_%m_%d_%H_%M")
@@ -247,20 +272,25 @@ format:
 #
 # Notebooks
 #
-# Marimo notebooks live in notebooks/. Each one is a standalone .py or .md file
-# with inline PEP 723 deps -- no project dependency needed.  Render a marimo
-# notebook to a static HTML file, alongside the source by default. Usage:
-# just render-notebook notebooks/foo.py [out.html]
+# Marimo notebook sources live in include/. Output HTML goes to notebooks/ (gitignored).
+# Render a marimo notebook to HTML. Output defaults to notebooks/<basename>.html.
+# Usage: just render-notebook include/nowcasting/evaluation_notebook.md [out.html]
 render-notebook notebook output="":
     #!/usr/bin/env bash
     set -euo pipefail
     notebook="{{notebook}}"
     out="{{output}}"
     if [ -z "$out" ]; then
-        out="${notebook%.*}.html"
+        out="notebooks/$(basename "${notebook%.*}").html"
     fi
+    mkdir -p "$(dirname "$out")"
     uvx marimo export html --sandbox "$notebook" -o "$out" -f
     echo "Rendered to $out"
+
+# Serve locally-generated evaluation notebooks over HTTP.
+# Open http://localhost:8765 in a browser after running.
+serve-local port="8765":
+    uv run python -m http.server {{port}} --directory notebooks
 
 # Show outdated packages, filtered to just the ones pinned in requirements.txt.
 # The trailing whitespace match (not \b) anchors to the end of the package
@@ -340,6 +370,31 @@ test-versioning-scenarios:
     done
     # Run pytest with coverage.
     uv run pytest tests/common/test_versioning_scenarios.py --cov=dags --cov-config=pyproject.toml --cov-report=term-missing -v
+
+#
+# Nowcast R image
+#
+# Regenerate nowcast/renv.lock. Run when R package dependencies change.
+build-nowcast-renv:
+    docker run --rm -it -v "$(pwd)/nowcast:/app" -w /app rocker/tidyverse:4.5.3 Rscript install_packages.R
+
+build-nowcast-r:
+    docker build -t nowcast_r:latest nowcast
+
+# Run a nowcast model locally against the dev Postgres instance.
+# Usage: just run-nowcast epinowcast
+#        just run-nowcast delphirf --signal confirmed_admissions_flu_ew
+# Run a nowcast model locally. All args are forwarded to run_nowcast.R.
+# Examples:
+#   just run-nowcast --help
+#   just run-nowcast --model delphirf
+#   just run-nowcast --model epinowcast --signal confirmed_admissions_flu_ew
+run-nowcast *args="--model epinowcast":
+    nowcast/run_local.sh {{args}}
+
+# Fast iteration variant (epinowcast only): 1 chain, 50 warmup, 100 sampling.
+run-nowcast-fast *args="--model epinowcast":
+    NOWCAST_FAST_MODE=1 nowcast/run_local.sh {{args}}
 
 load-nssp-full-minio:
     #!/usr/bin/env bash

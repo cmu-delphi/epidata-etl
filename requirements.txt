@@ -1,5 +1,7 @@
 # Astro Runtime includes the following pre-installed providers packages: https://www.astronomer.io/docs/astro/runtime-image-architecture#provider-packages
 apache-airflow-providers-amazon==9.22.0
+apache-airflow-providers-cncf-kubernetes==10.20.0
+apache-airflow-providers-docker
 apache-airflow-providers-datadog==3.10.5
 apache-airflow-providers-google==19.3.0
 apache-airflow-providers-postgres==6.5.1
@@ -12,6 +14,8 @@ duckdb==1.5.3 # Streams S3 parquet into Postgres in PostgresHookDelphi
 epiweeks==2.4.0
 fastexcel==0.20.2 # Needed for Polars to read the NCI HSA .xls in the geomap crosswalk build
 google-cloud-bigquery-storage==2.38.0 # Need for faster BigQuery downloads
+altair>=5.5.0 # Needed to render charts in the nowcast evaluation notebook
+marimo==0.23.9 # Needed to render the nowcast evaluation notebook to HTML
 mako==1.3.12 # Pinned below 1.4.0: that release ships a broken top-level `tools` package (tools/__init__.py + maintenance scripts) that shadows our local tools/ dir and breaks `tools.etl_utils` imports in tests/tools/*.py
 polars==1.36.1
 python-dotenv==1.1.0

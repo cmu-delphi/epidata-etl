@@ -19,6 +19,7 @@ SCHEDULE = SCHEDULE_OVERRIDE or (None if RUNTIME_ENVIRONMENT == "local" else "@c
 PIPELINE_ID = "nhsn"
 ASSET_NAME = f"{PIPELINE_ID}_{ASSET_SUFFIX}"
 ASSET = Asset(ASSET_NAME)
+VERSIONED_ASSET = Asset(f"{PIPELINE_ID}_versioned_asset")
 
 LONG_TABLE_NAME = "long"
 GEOS = ["state", "hhs", "census_region", "census_division", "nation"]
@@ -66,6 +67,51 @@ SCHEMA_MAP = [
     ("numinptbedsocc", "DOUBLE PRECISION", "inpatient_beds_occupied_pct_ew"),
 ]
 
+# see delphi-api-nowcasters/R/model_* for available models and params
+_NOWCAST_BASE = {
+    "model": "delphirf",
+    "geo_type": ["census_division", "census_region", "hhs", "nation", "state"],
+    "params": {
+        "temporal_resol": "weekly",
+        "ref_lag": 182,
+        "lp_solver": "glpk",
+        "training_days": 189,
+        "lag_pad": 1,
+        "smoothed_target": False,
+        "lambda": 0.1,
+        "gamma": 0.1,
+    },
+}
+
+NOWCAST_CONFIGS = [
+    {**_NOWCAST_BASE, "signal": signal}
+    for signal in [
+        "confirmed_admissions_covid_ew",
+        "confirmed_admissions_flu_ew",
+        "confirmed_admissions_rsv_ew",
+    ]
+]
+
 # Ignore these files during backfill. These can either be temporary or permanent
 # workarounds. Try to annotate a quick reason why files are ignored.
 IGNORED_FILES = set()
+
+# Dates excluded from nowcast training data. Each entry has start/end (inclusive ISO date strings)
+# and an optional geo_type + geo_values list. Omitting geo_type/geo_values applies the exclusion
+# to all geos.
+TRAINING_EXCLUSIONS: list[dict] = [
+    {
+        "reason": "Government shutdown: CDC stopped publishing data",
+        "start": "2025-09-27",
+        "end": "2025-11-13",
+        "geo_type": None,
+        "geo_values": None,
+    },
+    {
+        "reason": "Initial backfill: 4 years of data in one week",
+        "start": "2024-11-20",
+        "end": "2024-11-20",
+        "geo_type": None,
+        "geo_values": None,
+    },
+]

@@ -1,0 +1,3 @@
+[submodule "nowcast/delphi-api-nowcasters"]
+	path = nowcast/delphi-api-nowcasters
+	url = git@github.com:cmu-delphi/delphi-api-nowcasters.git

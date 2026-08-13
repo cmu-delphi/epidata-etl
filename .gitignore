@@ -72,7 +72,7 @@ nssp_raw_data/
 nhsn_raw_data/
 
 # David's files
-*renv*
+*renv/
 *tmp*
 scripts*
 signal_analysis/*
@@ -83,8 +83,11 @@ tools/rendered_sql/
 
 # Data caches
 cache/*
+nowcast/delphi-api-nowcast-notebooks/
 *.csv.gz
 *.parquet
 *.csv
 *.tar.gz
+tools/geomap_backups
 **/__marimo__
+notebooks/
