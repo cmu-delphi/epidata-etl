@@ -182,6 +182,25 @@ EVAL_CONFIGS = [
             "lp_solver": "glpk",
         },
     },
+    # adaptive target lag: T=60, window [56, 90], shutdown exclusion
+    {
+        **_UNIVERSAL,
+        "params": {
+            "temporal_resol": "daily",
+            "ref_lag": 60,
+            "training_days": 189,
+            "smoothed": True,
+            "lambda": 0.1,
+            "lag_pad": 0,
+            "smoothed_target": True,
+            "gamma": 0.1,
+            "lp_solver": "glpk",
+            "target_lag_lower_tolerance": 4,
+            "target_lag_upper_tolerance": 30,
+            "training_excl_start": "2025-09-27",
+            "training_excl_end": "2025-11-13",
+        },
+    },
     # messing with gamma/lambda
     {
         **_BASE,
