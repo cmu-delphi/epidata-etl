@@ -176,7 +176,7 @@ Generally, indicators have:
 * `<sourcename>_pipeline.py`: The bulk of the processing.
   Fetches the data from S3, does basic processing in the ingest step (e.g. drop unnecessary columns).
   Do custom geo handling (e.g. finding and reporting DC as a state).
-  Advanced processing (e.g. smoothing, geoaggregation) also happens here but heavily uses premade tools for both procedures.
+  Advanced processing (e.g. smoothing, geoaggregation) also happens here but heavily uses premade tools for both procedures (see [`docs/SMOOTHING.md`](SMOOTHING.md) for the smoothing macros).
 * `utils/constants.py`: Lists of geos to produce, signals to produce, dataset ids, data source URL, etc.
 
 Your code should be _extensively_ commented! Especially note sections where you took an unusual approach (make sure to say why and consider briefly discussing alternate approaches that were discarded or could be useful in the future).

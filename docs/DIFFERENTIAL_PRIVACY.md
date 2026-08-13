@@ -7,16 +7,20 @@ make re-noising *possible but never accidental*.
 
 Code map:
 
-- **Core**: `dags/common/pipeline/utils/dp_noise.py` — pure polars/numpy/stdlib
-  (no Airflow), unit-testable; the docstrings are the API reference.
-- **Tests**: `tests/common/test_dp_noise.py` — invariants (determinism,
-  drift-stability, revision reuse) plus **golden vectors** that freeze the
-  canonical-key serialization (see appendix C before touching a failing one).
+- **Core**: `dags/common/pipeline/utils/dp_noise.py` — config/epsilon/secret
+  primitives (pure stdlib) plus the noise itself as parameterized pgcrypto SQL
+  (appendix F); the docstrings are the API reference.
+- **Tests**: `tests/common/test_dp_noise.py` — primitive invariants plus
+  **golden vectors** against a live Postgres that freeze the canonical-key
+  serialization and the noise end to end (see appendix C before touching a
+  failing one).
 - **Reference pipeline**: `dags/delphi_sleepcycle/utils/sleepcycle_tasks.py`,
-  `utils/constants.py` (the `--- differential privacy ---` block), and
-  `include/sql/sleepcycle/*.sql`.
-- **Notebook**: `docs/short_simulations.py` (marimo) imports the core for
-  spread visualization; it is not a second implementation.
+  `dags/delphi_sleepcycle/utils/constants.py` (the `--- differential privacy ---`
+  block), and `include/sql/sleepcycle/*.sql`; sleepcycle's own budget ledger
+  lives in `dags/delphi_sleepcycle/docs/README.md`.
+- **Notebook**: `dags/delphi_sleepcycle/docs/short_simulations.py` (marimo)
+  keeps a numpy reference implementation of the mechanism for spread
+  visualization (epsilon token and scale still imported from the core).
 
 ## Design overview
 
@@ -53,17 +57,13 @@ noised_count = k + laplace_quantile(u, b)                           # inverse La
 - Δ=1 is independent of the denominator `n` — that independence is exactly why
   we noise the count, not the proportion.
 
-**Count space until the very end.** The long table holds numerator count rows
-plus an un-noised `user_count` denominator row per `(geo, time)`. Everything
-after the DP step is linear in counts — geo-aggregation is a crosswalk SUM,
-smoothing a windowed mean — so both are *post-processing*: no extra budget, and
-aggregation averages the noise down. The single non-linear step (divide to
-percent, clip to `[0,100]`) runs last, where it cannot bias an upstream sum:
-
-```
-load -> normalize (counts) -> DP noise (county counts) -> geomap (SUM)
-     -> smooth (7d mean) -> post-process (percent + CI, clip) -> versioning
-```
+**Count space until the very end.** Everything after the DP step is linear in
+counts — geo-aggregation is a crosswalk SUM, smoothing a windowed mean — so both
+are *post-processing*: no extra budget, and aggregation averages the noise down.
+The single non-linear step (divide to percent, clip to `[0,100]`) runs last,
+where it cannot bias an upstream sum. The full pipeline-shape rationale lives in
+the reference pipeline's README (`dags/delphi_sleepcycle/docs/README.md`
+"Count-space pipeline").
 
 **Exact CIs by variance propagation.** The DP step stamps each noised row with
 `noise_var = 2b²` (count-space Laplace variance; 0 for un-noised passthrough).
@@ -92,11 +92,12 @@ nickel shows the same core under a different table shape. The checklist:
    `DpConfig(valid_from, measure_epsilons, ..., key_epoch)`; the DP task resolves
    the one in effect at the snapshot's `source_time` via `resolve_dp_config`, so
    re-running old snapshots reproduces old noise (appendix B).
-3. **Noising**: pivot to a long count table, then
-   `noise_long_table(..., measure_epsilons=..., passthrough_measures=...)`.
-   Every measure present must be *explicitly* accounted for — noised (in
-   `measure_epsilons`) or allowlisted (`passthrough_measures`, e.g. the
-   denominator) — anything else raises rather than shipping un-noised.
+3. **Noising**: pivot to a long count table, run `raise_on_invalid_measures`,
+   then execute `noise_long_table(..., measure_epsilons=...,
+   passthrough_measures=...)` in-database. Every measure present must be
+   *explicitly* accounted for — noised (in `measure_epsilons`) or allowlisted
+   (`passthrough_measures`, e.g. the denominator) — anything else raises
+   rather than shipping un-noised.
 4. **Only noise genuine counts.** Δ=1 holds only for a numerator one person can
    shift by at most 1 (a count of users). A sum-valued numerator (e.g. an
    unbounded average like `avg_cough`) has sensitivity = the per-user value
@@ -115,11 +116,11 @@ nickel shows the same core under a different table shape. The checklist:
 - **Unit of protection: a `w`-day window per user (`w`-event DP), not a user.**
   Epsilons compose across overlapping measures (sleepcycle's two released
   measures are nested — a ≥10-cough user shifts both counts — so the per-day
-  spend is `Σ_m ε_m`) and across days (a user present `D` days spends
-  `~D · Σ_m ε_m`). Sleepcycle splits `ε_total` uniformly over the measures and
-  over a `w = 7` day window, so any 7 consecutive days spend `ε_total` and a
-  longer presence still grows linearly past it — full user-level DP would need
-  `w → ∞`. Set the split in `DP_CONFIGS`; the unit follows from it.
+  spend is `Σ_m ε_m`) and across days. A user present `D` days spends a privacy 
+  budget of `~D · Σ_m ε_m`. Sleepcycle splits `ε_total` uniformly over the measures
+  and over a `w = 7` day window, so a subset of any 7 days spends `ε_total`. The
+  privacy budget for a longer  period still grows linearly past it — full user-level DP
+  would need `w → ∞`. Set the split in `DP_CONFIGS`.
 - **`n` (`user_count`) is assumed public / low-sensitivity.** It is essentially
   released un-noised (can be rederived from two revisions or from CI). If that
   assumption falls, pin a conservative `n` or noise it separately.
@@ -253,12 +254,41 @@ just update the expected values without deciding which.
 3. **Change the canonical-key algorithm** — no known reason to; handled like
    case 2 (new `DpConfig` with a new `algo`).
 
-### F. History
+### F. The pgcrypto SQL implementation
 
-- A pgcrypto SQL twin of the DP step (parity-tested against numpy) was
-  prototyped and removed; search the commit log for "sql twin".
-- Migration note (one-time): we moved from per-pipeline secret env vars
-  (`SLEEPCYCLE_DP_SECRET_KEY`, used directly as the PRF secret) to derived
-  `HMAC(master, source_key)`. The derived bytes differ from the old raw key,
-  so the switch itself is a release epoch; it must land before public release
-  or be treated as a deliberate re-noise of everything published.
+The DP step runs in-database as parameterized pgcrypto SQL
+(`dags/common/pipeline/utils/dp_noise.py`). The wire format is frozen by
+golden vectors in `tests/common/test_dp_noise.py`, generated from an
+independent hand implementation of the spec (stdlib hashlib/hmac + math). The
+contract points behind those vectors:
+
+- **Canonical key**: identity fields ascending by column name, then measure,
+  then the exact-rational epsilon token, joined by `|`. The epsilon token and
+  the Laplace scale are computed by the Python functions and passed as bind
+  parameters, so they have one source of truth. `::text` on a `date` column
+  yields `YYYY-MM-DD` (ISO DateStyle) — the frozen date form; a normalized
+  table whose `time_value` is not a plain `date` would silently re-key
+  everything.
+- **Quantile fold**: `u = (k + ½) / 2^48`, where `k` is the first 6 HMAC bytes
+  as a big-endian integer. Every step is exact in float64 (a 48-bit integer
+  needs no rounding, +½ and /2^48 are exact), so `u` is reproducible
+  bit-for-bit in any language with no rounding footnotes. The half offset puts
+  `u` on a symmetric grid that can never touch 0 or 1 (min 2^-49, max
+  1 − 2^-49), so the quantile transform below needs no clipping; the grid
+  spacing 2^-48 (≈3.6e-15 of quantile resolution) and the implied tail cap
+  (|noise| ≤ ~33·b, truncating ~2^-48 of tail mass) are both immaterial for a
+  noise quantile.
+- **Noise term**: `-b · sign(u−½) · ln(1 − 2|u−½|)`, total on the grid above
+  (the log argument is an exact integer/2^48, never zero). Because that
+  argument is exact, Postgres `ln` and the reference's `log1p` round the same
+  real number — any difference is ~1 ulp of libm disagreement. This is why the
+  golden noised *values* carry a 1e-12 absolute slack while
+  `u`/`scale`/`noise_var` are asserted bit-for-bit (0 deviation observed at
+  freeze time).
+
+Requires `CREATE EXTENSION pgcrypto` on the pipeline database (migration
+`0005_enable_pgcrypto.sql`).
+
+A runnable Python implementation of the same mechanism lives in the prototype
+notebook `dags/delphi_sleepcycle/docs/short_simulations.py`, for the
+simulations and demos there.

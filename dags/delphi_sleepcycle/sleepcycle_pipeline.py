@@ -16,7 +16,7 @@ import re
 from datetime import datetime
 from pathlib import Path
 
-from airflow.exceptions import AirflowFailException
+from airflow.sdk.exceptions import AirflowFailException
 from airflow.sdk import dag, task
 
 import dags.common.core.constants as GLOBAL_CONST

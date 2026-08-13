@@ -254,7 +254,7 @@ def _compose_container(service: str) -> str:
     """Resolve a running container by its Compose service label.
 
     Astro appends a hash to the Compose project, so container names aren't stable —
-    the service label is. Mirrors the `dexec` recipe in the Justfile.
+    the service label is. Mirrors the `_cid` recipe in the Justfile.
     """
     result = subprocess.run(
         ["docker", "ps", "-qf", f"label=com.docker.compose.service={service}", "-f", "name=delphi-etl"],

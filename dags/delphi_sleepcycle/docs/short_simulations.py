@@ -258,11 +258,14 @@ def _(mo):
 
 
 @app.cell
-def _():
-    # The production noise source now lives in the common pipeline utils
-    # (dags/common/pipeline/utils/dp_noise.py). Import it here instead of
-    # re-defining, so this notebook and the pipeline can never drift. dp_noise
-    # only needs numpy/polars (both in this notebook's deps), no Airflow.
+def _(np, pl):
+    # Reference (numpy) implementation of the noise, kept HERE for the
+    # simulations only. The production implementation is the pgcrypto SQL in
+    # dags/common/pipeline/utils/dp_noise.py (parity frozen by golden vectors
+    # in tests/common/test_dp_noise.py); the exact-rational epsilon token and
+    # scale are still imported from it so the two can't drift on those.
+    import hashlib as _hashlib
+    import hmac as _hmac
     import sys
     from pathlib import Path
 
@@ -270,11 +273,39 @@ def _():
     if str(_repo_root) not in sys.path:
         sys.path.insert(0, str(_repo_root))
 
-    from dags.common.pipeline.utils.dp_noise import (
-        laplace_quantile,
-        noise_counts_prf,
-        prf_uniform,
-    )
+    from dags.common.pipeline.utils.dp_noise import _epsilon_token, count_noise_scale
+
+    def prf_uniform(secret_key, keys):
+        # HMAC-SHA256(secret, key) -> u = (first 6 bytes big-endian + 1/2) / 2^48,
+        # exact in float64 and never 0 or 1 (the frozen spec; see
+        # DIFFERENTIAL_PRIVACY.md appendix F).
+        out = np.empty(len(keys), dtype=np.float64)
+        for i, k in enumerate(keys):
+            digest = _hmac.new(secret_key, k.encode("utf-8"), _hashlib.sha256).digest()
+            out[i] = (int.from_bytes(digest[:6], "big") + 0.5) / 2**48
+        return out
+
+    def laplace_quantile(u, b):
+        # Inverse Laplace CDF (loc 0, scale b); total on the u grid above.
+        up = u - 0.5
+        return -b * np.sign(up) * np.log1p(-2.0 * np.abs(up))
+
+    def noise_counts_prf(df, *, secret_key, measure, epsilon=1, value_col="value"):
+        # Canonical key: identity fields ascending by column name, then
+        # measure, then the exact-rational epsilon token, joined by '|'.
+        key_cols = sorted(c for c in df.columns if c != value_col)
+        eps_tok = _epsilon_token(epsilon)
+        keys = [
+            "|".join((*row, measure, eps_tok))
+            for row in zip(*(df[c].cast(pl.Utf8).to_list() for c in key_cols))
+        ]
+        u = prf_uniform(secret_key, keys)
+        b = count_noise_scale(epsilon)
+        return df.with_columns(
+            u=pl.Series(u),
+            scale=pl.lit(b),
+            **{value_col: pl.Series(df[value_col].to_numpy() + laplace_quantile(u, b))},
+        )
 
     return (noise_counts_prf,)
 

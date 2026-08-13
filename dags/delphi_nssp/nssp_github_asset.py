@@ -5,7 +5,7 @@ from datetime import datetime
 
 import pendulum
 import structlog
-from airflow.exceptions import AirflowFailException, AirflowSkipException
+from airflow.sdk.exceptions import AirflowFailException, AirflowSkipException
 from airflow.providers.slack.notifications.slack import SlackNotifier
 from airflow.sdk import Label, Metadata, dag, task
 from airflow.sdk.bases.sensor import PokeReturnValue

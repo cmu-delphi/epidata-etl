@@ -77,6 +77,7 @@ Should we do any smoothing?
 7dav and 3wav are standard choices.
 7dav should be used as the default unless there's a good reason otherwise.
 Weekly data normally doesn't need any smoothing.
+Implementation-wise, smoothing goes through the shared macro — see docs/SMOOTHING.md.
 -->
 
 ### Order of processing

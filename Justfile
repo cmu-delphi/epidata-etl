@@ -51,18 +51,6 @@ clear-data-postgres:
         -c "DROP DATABASE IF EXISTS postgres WITH (FORCE);" \
         -c "CREATE DATABASE postgres;"
 
-# Exec a command in an Astro-managed container, located by Compose service name.
-# Usage: just dexec dag-processor airflow dags list
-# NOTE: args pass through just's text interpolation, so quoting-sensitive
-# payloads (e.g. JSON with spaces) get mangled — there's no array-preserving
-# expansion to fix this. For those, resolve the container with `just _cid
-# <service>` in a recipe and call `docker exec` directly (see
-# load-airflow-connections), where bash quoting is under your control.
-dexec service +cmd:
-    #!/usr/bin/env bash
-    cid=$(just _cid {{service}}) || exit 1
-    docker exec "$cid" {{cmd}}
-
 # Resolve an Astro-managed container id by Compose service name and print it.
 # Astro appends a hash to container names, so the stable handle is the service
 # label (also why these services can't pin container_name without breaking Astro
@@ -373,10 +361,20 @@ load-nssp-full-minio:
 # Uses jj when a local .jj directory is present, otherwise falls back to plain
 # git checkout.
 #
+# The trigger_local.py harness itself is pinned from the invoking revision
+# (copied to a temp path before either checkout) so both passes share
+# identical failure detection and diff logic, regardless of what version of
+# the tool `base` or `revision` happen to contain.
+#
 # Usage: just regression-test <revision> [dag_id] [respawn] [base]
 regression-test revision dag_id="" respawn="false" base="development":
     #!/usr/bin/env bash
     set -euo pipefail
+
+    # Pin the harness before switching revisions: it's self-contained
+    # (stdlib + typer + requests), so a copy survives checkouts untouched.
+    harness="$(mktemp -d)/trigger_local.py"
+    cp tools/trigger_local.py "$harness"
 
     checkout() {
         if [ -d .jj ]; then
@@ -394,9 +392,27 @@ regression-test revision dag_id="" respawn="false" base="development":
 
     clean_run() {
         if [ -n "{{dag_id}}" ]; then
-            uv run tools/trigger_local.py clean-run --include-geomap --pipeline "{{dag_id}}"
+            uv run "$harness" clean-run --include-geomap --pipeline "{{dag_id}}"
         else
-            uv run tools/trigger_local.py clean-run --include-geomap
+            uv run "$harness" clean-run --include-geomap
+        fi
+    }
+
+    # snapshot/compare --dag-id filters on versioned-table qualified names, not dag ids, but
+    # pipeline-name arguments (e.g. "nssp", "claims_data") match both, so this reuses dag_id.
+    snapshot() {
+        if [ -n "{{dag_id}}" ]; then
+            uv run "$harness" snapshot --dag-id "{{dag_id}}"
+        else
+            uv run "$harness" snapshot
+        fi
+    }
+
+    compare() {
+        if [ -n "{{dag_id}}" ]; then
+            uv run "$harness" compare --dag-id "{{dag_id}}"
+        else
+            uv run "$harness" compare
         fi
     }
 
@@ -404,10 +420,10 @@ regression-test revision dag_id="" respawn="false" base="development":
     checkout "{{base}}"
     maybe_respawn
     clean_run
-    uv run tools/trigger_local.py snapshot
+    snapshot
 
     # Candidate pass: run and diff against the baseline snapshot.
     checkout "{{revision}}"
     maybe_respawn
     clean_run
-    uv run tools/trigger_local.py compare
+    compare

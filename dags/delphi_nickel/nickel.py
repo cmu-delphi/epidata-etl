@@ -79,7 +79,10 @@ def nickel():
             "source": CONST.PIPELINE_ID,
             "table_name": config["long_table_name"],
             "columns": CONST.LONG_TABLE_COLUMN_TYPES,
-            "primary_keys": CONST.LONG_TABLE_PRIMARY_KEYS,
+            # No primary key: the raw data is assumed unique on the key columns
+            # (no pipeline has ever tripped the old PK), and index maintenance
+            # dominated the bulk geomap insert and smoothing refill. A raw-data
+            # uniqueness check is planned for the validation pass instead.
             "overwrite": True,
         },
     )
@@ -165,11 +168,9 @@ def nickel():
     # then smooth afterward (calculate_7d_sums below) -- see its docstring for
     # why this order, rather than the reverse, avoids a zero/spike artifact in
     # low-provider-count geos and is also considerably faster. Both tasks
-    # write raw counts into long_table_name; calculate_7d_sums truncates and
-    # refills it with the smoothed values afterward, the same way
-    # dp_noise_nickel_table replaces the table's contents in place, so
-    # long_table_name never needs to be dropped/recreated (and never loses
-    # its primary key) partway through the pipeline.
+    # write raw counts into long_table_name; calculate_7d_sums swaps its
+    # smoothed staging table in under the same name afterward (the long
+    # table carries no constraints, so a drop-and-rename is safe).
     geomapping_county_task = nickel_geomapping_county(
         from_table_name=config["normalized_table_name"],
         long_table_name=config["long_table_name"],
@@ -187,10 +188,9 @@ def nickel():
         crosswalk_version_id=CONST.CROSSWALK_VERSION,
     )
 
-    # Each of value/denom is smoothed once across every geo x signal x
-    # age_group series at once (the data is already long-format by this
-    # point), rather than looping per signal column like the old pre-geomap
-    # calculate_7d_sums did.
+    # value and denom are melted to measure rows, smoothed across every
+    # geo x signal x age_group series in ONE window pass, and pivoted back
+    # wide -- replacing the per-column smooth loop + join_smoothed_columns.
     @task
     def calculate_7d_sums(long_table_name, staging_table_name, **context):
         """Smooth long_table_name's raw geomapped counts (value + denom) in place.
@@ -211,43 +211,59 @@ def nickel():
 
         This also cuts the smoothing workload from one `smooth_long_table`
         call per signal x encountertype column (14, each re-scaffolding a
-        full zip x age_group calendar) down to two (value, denom) covering
-        every geo/signal series at once, since geomapping has already melted
-        the wide per-signal columns into a `signal` column on one long table.
+        full zip x age_group calendar) down to ONE covering every geo/signal
+        series at once: value and denom are melted to measure rows (measure
+        is a partition column, so each series keeps its own bounds), smoothed
+        together, and pivoted back wide. The pivot's GROUP BY drives the same
+        union-of-keys row set join_smoothed_columns used to produce, so a
+        measure trimmed by its own per-series bounds comes back NULL rather
+        than gating the other measure's rows.
 
         Reads long_table_name (raw counts at this point) into a smoothed
-        staging table, then truncates and refills long_table_name from it --
-        rather than writing a second full-schema raw/smoothed table pair --
-        so long_table_name's primary key constraint survives the swap.
+        staging table, then swaps it in under the long table's name (the
+        long table has no constraints to preserve, so a drop-and-rename is
+        enough -- no need to truncate and re-insert every row).
         """
         hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
         partition_cols = ["signal", "geo_type", "geo_value", "age_group", "fill_method"]
-        smoothed_tables = {}
-        for value_col in ("value", "denom"):
-            smoothed_table = f"{staging_table_name}__{value_col}"
-            hook.run_template(
-                sql=Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/common/smooth_long_table.sql"),
-                params={
-                    "source": CONST.PIPELINE_ID,
-                    "from_table_name": long_table_name,
-                    "to_table_name": smoothed_table,
-                    "partition_cols": partition_cols,
-                    "value_col": value_col,
-                    "agg": "sum",
-                    "window_periods": 7,
-                    "min_required": 5,
-                },
-                context=context,
-            )
-            smoothed_tables[value_col] = smoothed_table
 
+        melted_table = f"melted_{long_table_name}"
         hook.run_template(
-            sql=Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/common/join_smoothed_columns.sql"),
+            sql=Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/common/melt_wide_table.sql"),
             params={
                 "source": CONST.PIPELINE_ID,
+                "from_table_name": long_table_name,
+                "to_table_name": melted_table,
+                "id_cols": partition_cols + ["time_value"],
+                "value_cols": ["value", "denom"],
+            },
+            context=context,
+        )
+
+        smoothed_table = f"{staging_table_name}__long"
+        hook.run_template(
+            sql=Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/common/smooth_long_table.sql"),
+            params={
+                "source": CONST.PIPELINE_ID,
+                "from_table_name": melted_table,
+                "to_table_name": smoothed_table,
+                "partition_cols": partition_cols + ["measure"],
+                "value_col": "value",
+                "agg": "sum",
+                "window_periods": 7,
+                "min_required": 5,
+            },
+            context=context,
+        )
+
+        hook.run_template(
+            sql=Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/common/pivot_long_table.sql"),
+            params={
+                "source": CONST.PIPELINE_ID,
+                "from_table_name": smoothed_table,
                 "to_table_name": staging_table_name,
-                "key_cols": partition_cols + ["time_value"],
-                "tables": smoothed_tables,
+                "id_cols": partition_cols + ["time_value"],
+                "measures": ["value", "denom"],
             },
             context=context,
         )
@@ -255,15 +271,8 @@ def nickel():
 
         full_table = f"{CONST.PIPELINE_ID}.{long_table_name}"
         staging_table = f"{CONST.PIPELINE_ID}.{staging_table_name}"
-        hook.run(
-            f"TRUNCATE {full_table}; "
-            f"INSERT INTO {full_table} ("
-            f"signal, geo_type, geo_value, age_group, fill_method, time_value, value, denom"
-            f") SELECT signal, geo_type, geo_value, age_group, fill_method, time_value, value, denom "
-            f"FROM {staging_table}; "
-            f"DROP TABLE {staging_table};"
-        )
-        log_rows(hook, CONST.PIPELINE_ID, long_table_name, step="percent_positive")
+        hook.run(f"DROP TABLE {full_table}; ALTER TABLE {staging_table} RENAME TO {long_table_name};")
+        log_rows(hook, CONST.PIPELINE_ID, long_table_name, step="smoothed")
 
     sum_7d = calculate_7d_sums(config["long_table_name"], config["sum_7d_table_name"])
 

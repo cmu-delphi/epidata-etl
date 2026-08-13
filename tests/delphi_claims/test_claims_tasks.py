@@ -2,7 +2,7 @@ from unittest.mock import MagicMock
 
 import pendulum
 import pytest
-from airflow.exceptions import AirflowFailException
+from airflow.sdk.exceptions import AirflowFailException
 
 from dags.delphi_claims_data.utils import claims_tasks
 from dags.delphi_claims_data.utils.claims_utils import ClaimsFTPMetadata

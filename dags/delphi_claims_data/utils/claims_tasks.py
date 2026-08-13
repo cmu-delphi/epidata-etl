@@ -3,164 +3,237 @@
 from pathlib import Path
 
 import pendulum
-from airflow.exceptions import AirflowFailException
+from airflow.sdk.exceptions import AirflowFailException
 from airflow.providers.ssh.hooks.ssh import SSHHook
 from airflow.sdk import task
-from airflow.timetables.interval import CronDataIntervalTimetable
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_claims_data.utils.constants as CONST
+from dags.common.asset.utils.data_loading import load_from_sftp_to_postgres
 from dags.common.asset.utils.helper_functions import apply_backfill_order_flags
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
+from dags.common.pipeline.operators.geomap_operator import run_geomap
 from dags.common.pipeline.utils.helper_functions import log_rows
 from dags.delphi_claims_data.utils.claims_utils import ClaimsFTPMetadata, parse_claims_ftp_filename
 
-# county and hrr are already present in the data
-OTHER_GEOS = ["msa", "hhs", "state", "nation"]
 
-FTP_ROOT_DIR = "/claims/receiving"
-# note that we're using this crosswalk version because there is at least one fips code missing
-# from geocorr that is used in this dataset
+@task
+def load_ftp_data_into_postgres(raw_table_name, filenames):
+    """Load this run's FTP file(s) into the raw table.
 
-schedule = CronDataIntervalTimetable("0 0 * * *", timezone="UTC")
+    A delivery can be chunked into multiple files sharing one
+    source_timestamp_key; the first chunk drop-creates and the rest append.
+    """
+    table_name = f"{CONST.PIPELINE_ID}.{raw_table_name}"
+    for i, filename in enumerate(filenames):
+        mode = "drop-create" if i == 0 else "append"
+        print(f"Loading file {filename} into table {table_name} with mode={mode}")
+        load_from_sftp_to_postgres(
+            CONST.FTP_CONN_ID,
+            GLOBAL_CONST.PG_CONN_ID,
+            CONST.FTP_ROOT_DIR,
+            filename,
+            table_name,
+            mode=mode,
+            schema_types=CONST.SOURCE_COLTYPES,
+        )
+    # load_from_sftp_to_postgres is a shared helper we don't modify, so log the
+    # raw table's count here, right after the last write to it.
+    pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+    log_rows(pg_hook, CONST.PIPELINE_ID, raw_table_name, step="raw_loaded")
 
 
-@task(
-    trigger_rule="none_failed_min_one_success",
-    map_index_template="{{ source_timestamp_key }}",
-)
-def create_normalized(geo_level_col, geo_prefix, source_timestamp_key, report_date, **context):
-    """Create a normalized table for the from the raw one. Note that this WILL always destroy the later table."""
-    geo_source_timestamp_key = geo_prefix + "_" + source_timestamp_key
+@task(trigger_rule="none_failed_min_one_success")
+def normalize_claims(raw_table_name, normalized_table_name, melted_table_name, report_date, **context):
+    """Normalize both native geos (county, hrr) into one long-keyed table and melt it.
+
+    The normalize SQL runs one grouped pass per geo level and UNION ALLs them
+    into a single (geo_type, geo_value, time_value) x wide-columns table; the
+    melt then produces the long (measure, value) rows every downstream step
+    consumes. Note that this WILL always destroy the target tables.
+    """
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     pg_hook.run_template(
         sql=Path("include/sql/claims/normalize_claims.sql"),
         params={
             "dag_id": CONST.PIPELINE_ID,
-            "from_table_name": "raw_" + source_timestamp_key,
-            "to_table_name": geo_source_timestamp_key,
+            "from_table_name": raw_table_name,
+            "to_table_name": normalized_table_name,
             "data_columns": CONST.DATA_COLUMNS,
             "current_date": report_date.format("YYYY-MM-DD"),
-            "geo_level_col": geo_level_col,
+            "geo_levels": CONST.GEO_LEVEL_COLUMNS,
             "data_start_date": CONST.DATA_START_DATE,
         },
         context=context,
     )
-    log_rows(pg_hook, CONST.PIPELINE_ID, geo_source_timestamp_key, step="normalized")
+    log_rows(pg_hook, CONST.PIPELINE_ID, normalized_table_name, step="normalized")
     # go no further if there are rows that are partially missing data
     partial_rows = pg_hook.get_records(
         f"""
-    SELECT count(*) FROM claims_data.raw_{source_timestamp_key} WHERE
-    denominator IS NULL OR flu1 IS NULL OR covid_like IS NULL or mixed IS NULL;
+    SELECT count(*) FROM {CONST.PIPELINE_ID}.{raw_table_name} WHERE
+    denominator IS NULL OR flu1 IS NULL OR covid_like IS NULL OR flu_like IS NULL OR mixed IS NULL;
     """
     )
     if partial_rows[0][0] > 0:
         print("There are rows with partial values. These need to be handled separately or fully excluded.")
         raise AirflowFailException()
-    return geo_source_timestamp_key
 
-
-@task
-def calc_seven_day_sum(source_timestamp_key, **context):
-    """Smooth each claims data column independently, then rejoin into one wide row per (time_value, geo_value).
-
-    Columns are smoothed separately (rather than melted to long rows) because
-    denominator/flu1/covid_like/flu_like/mixed need to stay row-aligned for the
-    ratio math in censor_ratio_insert.sql. Smoothing them one at a time via
-    smooth_long_table.sql (instead of the old parallel-columns macro) gives
-    each column its own correct per-geo bounds, rather than one shared/global
-    date range applied to all five.
-    """
-    pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-    smoothed_tables = {}
-    for data_col in CONST.DATA_COLUMNS:
-        to_table_name = f"smoothed_{data_col}_{source_timestamp_key}"
-        pg_hook.run_template(
-            sql=Path("include/sql/common/smooth_long_table.sql"),
-            params={
-                "source": CONST.PIPELINE_ID,
-                "from_table_name": source_timestamp_key,
-                "to_table_name": to_table_name,
-                "value_col": data_col,
-                "partition_cols": ["geo_value"],
-                "agg": "sum",
-                "null_fill": "zero",
-                "window_days": 7,
-                "min_required": 5,
-                "index_cols": ["geo_value"],
-            },
-            context=context,
-        )
-        smoothed_tables[data_col] = to_table_name
-
-    result_table_name = "summed_" + source_timestamp_key
-    # denominator first so it leads the SELECT; any (time_value, geo_value) where
-    # it's NULL is deleted downstream in censor_ratio_insert.sql anyway, so the
-    # shared union-driven macro gives the same result as anchoring to it.
-    tables = {"denominator": smoothed_tables["denominator"]}
-    tables.update({col: table for col, table in smoothed_tables.items() if col != "denominator"})
     pg_hook.run_template(
-        sql=Path("include/sql/common/join_smoothed_columns.sql"),
+        sql=Path("include/sql/common/melt_wide_table.sql"),
         params={
             "source": CONST.PIPELINE_ID,
-            "to_table_name": result_table_name,
-            "key_cols": ["time_value", "geo_value"],
-            "tables": tables,
+            "from_table_name": normalized_table_name,
+            "to_table_name": melted_table_name,
+            "id_cols": ["geo_type", "geo_value", "time_value"],
+            "value_cols": CONST.DATA_COLUMNS,
         },
         context=context,
     )
-    log_rows(pg_hook, CONST.PIPELINE_ID, result_table_name, step="summed")
-    return result_table_name
+
+
+@task(pool="postgres_pool")
+def shrink_melted_table(melted_table_name, report_date, time_window_days, **context):
+    """Narrow the melted table to the versioning scan window plus smoothing warmup.
+
+    Anchored on report_date (same object normalize_claims formats) so replays
+    are deterministic. time_window_days < 0 (including the -1 default) keeps
+    everything.
+    """
+    if time_window_days is None or time_window_days < 0:
+        print("time_window_days is None or negative; skipping shrink (full history).")
+        return
+    pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+    log_rows(pg_hook, CONST.PIPELINE_ID, melted_table_name, step="melted")
+    pg_hook.run(
+        f"DELETE FROM {CONST.PIPELINE_ID}.{melted_table_name} "
+        f"WHERE time_value < %s::date - make_interval(days => %s);",
+        parameters=(report_date.format("YYYY-MM-DD"), time_window_days + CONST.WARMUP_DAYS),
+    )
+    log_rows(pg_hook, CONST.PIPELINE_ID, melted_table_name, step="melted_shrunk")
+
+
+@task(pool="postgres_pool")
+def geomap_other_geos(melted_table_name, source_timestamp_key, crosswalk_table_name, **context):
+    """Crosswalk-sum the unsmoothed county rows into every derived geo.
+
+    The melted table is long, so one count-like run_geomap grouped by measure
+    covers all five columns per target geo; the results append back into the
+    melted table under their geo_type, ready for the single smoothing pass.
+    Geomapping the raw (unsmoothed) counts and smoothing afterward preserves
+    the original per-geo pipeline's order of operations.
+    """
+    pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+
+    for geo_res in CONST.OTHER_GEOS:
+        staging_table = f"geomap_{geo_res}_{source_timestamp_key}"
+        run_geomap(
+            pg_hook=pg_hook,
+            context=context,
+            source=CONST.PIPELINE_ID,
+            rate_like=False,
+            missing_fill_ave=False,
+            from_table_name=melted_table_name,
+            to_table_name=staging_table,
+            from_code="county",
+            to_code=geo_res,
+            data_col="value",
+            data_col_to="value",
+            group_by_cols=["time_value", "measure"],
+            crosswalk_table_name=crosswalk_table_name,
+            filter_conditions="data_table.geo_type = 'county'",
+            from_geo_col="geo_value",
+        )
+
+        pg_hook.run(
+            f"""
+            INSERT INTO {CONST.PIPELINE_ID}.{melted_table_name} (geo_type, geo_value, time_value, measure, value)
+            SELECT '{geo_res}', geo_value, time_value, measure, value
+            FROM {CONST.PIPELINE_ID}.{staging_table};
+            """
+        )
 
 
 @task
-def create_long_table(source_timestamp_key, **context):
+def calc_seven_day_sum(melted_table_name, pivoted_table_name, smoothed_table_name, **context):
+    """Pivot the geomapped long table back wide, then smooth all five columns at once.
+
+    The five claim counts are present or absent together per (geo, date) --
+    normalize_claims enforces this -- so one shared scaffold serves all five
+    columns (see docs/SMOOTHING.md).
+    """
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-    table_name = "long_" + source_timestamp_key
+    pg_hook.run_template(
+        sql=Path("include/sql/common/pivot_long_table.sql"),
+        params={
+            "source": CONST.PIPELINE_ID,
+            "from_table_name": melted_table_name,
+            "to_table_name": pivoted_table_name,
+            "id_cols": ["geo_type", "geo_value", "time_value"],
+            "measures": CONST.DATA_COLUMNS,
+        },
+        context=context,
+    )
+    pg_hook.run_template(
+        sql=Path("include/sql/common/smooth_long_table.sql"),
+        params={
+            "source": CONST.PIPELINE_ID,
+            "from_table_name": pivoted_table_name,
+            "to_table_name": smoothed_table_name,
+            "value_cols": CONST.DATA_COLUMNS,
+            "partition_cols": ["geo_type", "geo_value"],
+            "agg": "sum",
+            "null_fill": "zero",
+            "window_periods": CONST.SMOOTHING_WINDOW_DAYS,
+            "min_required": 5,
+        },
+        context=context,
+    )
+    log_rows(pg_hook, CONST.PIPELINE_ID, smoothed_table_name, step="summed")
+
+
+@task
+def create_long_table(long_table_name, **context):
+    pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     pg_hook.run_template(
         sql=Path("include/sql/common/create_and_overwrite_tables.sql"),
         params={
             "source": CONST.PIPELINE_ID,
-            "table_name": table_name,
-            "columns": {
-                "signal": "TEXT",
-                "geo_type": "TEXT",
-                "geo_value": "TEXT",
-                "fill_method": "TEXT",
-                "time_value": "DATE",
-                "value": "DOUBLE PRECISION",
-            },
+            "table_name": long_table_name,
+            "columns": CONST.LONG_TABLE_COLUMN_TYPES,
             "overwrite": True,
         },
         context=context,
     )
     pg_hook.run_template(
-        f"CREATE INDEX ON {CONST.PIPELINE_ID}.{table_name} (geo_type, signal, time_value);", params={}, context=context
+        f"CREATE INDEX ON {CONST.PIPELINE_ID}.{long_table_name} (geo_type, signal, time_value);",
+        params={},
+        context=context,
     )
-    return table_name
 
 
 @task
-def censor_ratio_and_insert(geo_level, source_timestamp_key, indicator_source, **context):
-    """remove the entries which have fewer than CENSOR_THRESHOLD entries."""
+def censor_ratio_and_insert(smoothed_table_name, long_table_name, indicator_source, **context):
+    """Censor, ratio and insert straight off the smoothed wide table.
+
+    The wide smoother output is already row-aligned for the ratio math, and one
+    call covers all eight geo levels. Note that the censor SQL mutates the
+    smoothed table in place (deletes censored rows, adds pct_ columns).
+    """
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     pg_hook.run_template(
         sql=Path("include/sql/claims/censor_ratio_insert.sql"),
         params={
             "pipeline_id": CONST.PIPELINE_ID,
-            "source_table": "summed_" + geo_level + "_" + source_timestamp_key,
-            "long_table": "long_" + source_timestamp_key,
+            "source_table": smoothed_table_name,
+            "long_table": long_table_name,
             "censor_threshold": CONST.CENSOR_THRESHOLD,
             "unknown_signal_start_date": CONST.UNKNOWN_SIGNAL_START_DATE,
             "covid_includes_unknown_end_date": CONST.COVID_INCLUDES_UNKNOWN_END_DATE,
-            "geo_level": geo_level,
             "indicator_source": indicator_source,
         },
         context=context,
     )
-    # long_ table is shared/cumulative across all geo_level calls, so each call's
-    # count reflects the running total after this geo's insert.
-    log_rows(pg_hook, CONST.PIPELINE_ID, "long_" + source_timestamp_key, step=f"censored_{geo_level}")
+    log_rows(pg_hook, CONST.PIPELINE_ID, long_table_name, step="censored")
 
 
 def _scan_ftp_files(
