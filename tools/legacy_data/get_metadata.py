@@ -13,27 +13,30 @@ which is where MySQL stores metadata about table sizes.
 """
 
 import os
+from pathlib import Path
 
 import pandas as pd
 from sqlalchemy import create_engine
 
-
 connection_string = "mysql+pymysql://%s:%s@%s:%s/%s" % (
-    os.getenv("PROD_USER"),
-    os.getenv("PROD_PASSWORD"),
-    os.getenv("PROD_HOST"),
-    os.getenv("PROD_PORT"),
+    os.getenv("EPIDATA_PROD_USER"),
+    os.getenv("EPIDATA_PROD_PASSWORD"),
+    os.getenv("EPIDATA_PROD_HOST"),
+    os.getenv("EPIDATA_PROD_PORT"),
     "epidata",
 )
 engine = create_engine(connection_string)
 conn = engine.connect()
 df = pd.read_sql(
-    """SELECT table_name, table_rows, data_length, index_length
+    """SELECT table_schema, table_name, table_rows, data_length, index_length
     FROM information_schema.tables
-    WHERE table_schema = 'epidata'
+    WHERE table_schema IN ('epidata', 'covid')
     ORDER BY table_rows DESC""",
     conn,
 )
-df.to_csv("prod_table_sizes.csv", index=False)
+
+DATA_DIR = Path(__file__).parent / "data"
+DATA_DIR.mkdir(exist_ok=True)
+df.to_csv(DATA_DIR / "prod_table_sizes.csv", index=False)
 
 conn.close()
