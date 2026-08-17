@@ -32,6 +32,6 @@ class SocrataHook(BaseHook):
         return r
 
     def get_metadata(self, dataset_id):  # pragma: no cover
-        r = requests.get(f"https://data.cdc.gov/api/views/{dataset_id}.json")
+        r = requests.get(f"https://data.cdc.gov/api/views/{dataset_id}.json", timeout=30)
         r.raise_for_status()
         return r.json()

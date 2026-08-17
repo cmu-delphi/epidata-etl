@@ -10,7 +10,9 @@ from dataclasses import dataclass
 from typing import Dict
 
 import pendulum
+import requests
 import structlog
+import tenacity
 from airflow.providers.http.hooks.http import HttpHook
 
 import dags.common.core.constants as GLOBAL_CONST
@@ -118,10 +120,31 @@ def get_s3_latest_file_metadata(
     return s3files[-1] if s3files else None
 
 
+def is_transient_http_error(e: requests.exceptions.RequestException) -> bool:
+    """True for network errors and 5xx/429 responses; sensors should reschedule rather than fail."""
+    if isinstance(e, (requests.exceptions.ConnectionError, requests.exceptions.Timeout)):
+        return True
+    if isinstance(e, requests.exceptions.HTTPError) and e.response is not None:
+        if e.response.status_code >= 500 or e.response.status_code == 429:
+            return True
+        # GitHub signals rate limiting as 403 with an exhausted quota header.
+        return e.response.status_code == 403 and e.response.headers.get("x-ratelimit-remaining") == "0"
+    return False
+
+
+# Quick in-process retries for flaky metadata endpoints; callers then fall back to the poke interval.
+retry_transient_http = tenacity.retry(
+    retry=tenacity.retry_if_exception(is_transient_http_error),
+    wait=tenacity.wait_exponential(multiplier=1, max=30),
+    stop=tenacity.stop_after_attempt(4),
+    reraise=True,
+)
+
+
 def get_updates_socrata(dataset_id: str) -> pendulum.DateTime:
     logger = structlog.get_logger("get_updates_socrata")
     socrata_hook = SocrataHook()
-    resp = socrata_hook.get_metadata(dataset_id=dataset_id)
+    resp = retry_transient_http(socrata_hook.get_metadata)(dataset_id=dataset_id)
     # TODO confirm that viewLastModified is update time for the data
     updated_ts = pendulum.from_timestamp(int(resp["viewLastModified"]), tz="UTC")
     logger.debug("Socrata dataset last updated timestamp", dataset_id=dataset_id, updated_ts=updated_ts, tz="UTC")
@@ -140,9 +163,20 @@ def check_if_github_updated(
     # Get the metadata update time from Github.
     http_hook = HttpHook(http_conn_id=github_conn_id, method="GET")
     logger.info("Checking GitHub API for updates", github_endpoint=resource_url)
-    response = http_hook.run(resource_url, extra_options={"timeout": 10})
-    if response.status_code != 200:
-        return False
+    @retry_transient_http
+    def _fetch_commits() -> requests.Response:
+        # check_response=False: HttpHook would raise AirflowException, losing the status code.
+        resp = http_hook.run(resource_url, extra_options={"timeout": 30, "check_response": False})
+        resp.raise_for_status()
+        return resp
+
+    try:
+        response = _fetch_commits()
+    except requests.exceptions.RequestException as e:
+        if is_transient_http_error(e):
+            logger.warning("Transient GitHub API error; treating as no update", error=str(e))
+            return False
+        raise
 
     # Get the latest file from S3.
     latest_s3_file = get_s3_latest_file_metadata(
@@ -268,14 +302,26 @@ def check_if_socrata_updated(
         return True
     logger.info("Latest S3 file timestamp: ", ts=latest_s3_file.delphi_ts)
     # Get the metadata update time from Socrata.
-    latest_api_timestamp = get_updates_socrata(dataset_id)
+    try:
+        latest_api_timestamp = get_updates_socrata(dataset_id)
+    except requests.exceptions.RequestException as e:
+        if is_transient_http_error(e):
+            logger.warning("Transient Socrata API error; treating as no update", dataset_id=dataset_id, error=str(e))
+            return False
+        raise
     logger.info("Latest API update timestamp: ", ts=latest_api_timestamp, dataset_id=dataset_id)
     if latest_api_timestamp <= latest_s3_file.delphi_ts:
         return False
 
     logger.info("Metadata indicates update; verifying content hash", dataset_id=dataset_id)
     # NOTE: if this is overly slow or expensive, we can instead do this check in SocrataToS3Operator
-    current_hash = get_socrata_content_hash(dataset_id)
+    try:
+        current_hash = get_socrata_content_hash(dataset_id)
+    except requests.exceptions.RequestException as e:
+        if is_transient_http_error(e):
+            logger.warning("Transient Socrata API error; treating as no update", dataset_id=dataset_id, error=str(e))
+            return False
+        raise
     if check_if_s3_file_matches_hash(aws_conn_id, s3_bucket, latest_s3_file.filename, current_hash):
         logger.info(
             "Content unchanged despite metadata update; Socrata propagation lag detected", dataset_id=dataset_id
