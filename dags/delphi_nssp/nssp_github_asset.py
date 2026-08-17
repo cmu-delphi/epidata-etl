@@ -68,11 +68,7 @@ def nssp_github_asset():
         poke_interval=CONST.POKE_INTERVAL_IN_MIN * 60,
         timeout=CONST.TIMEOUT_IN_DAYS * 24 * 60 * 60,
         mode="reschedule",
-        # Handle transient GitHub API failures with retries
-        retries=4,
-        retry_delay=pendulum.duration(seconds=5),
-        retry_exponential_backoff=True,
-        max_retry_delay=pendulum.duration(minutes=CONST.POKE_INTERVAL_IN_MIN) / 2,
+        # Transient GitHub failures return is_done=False in the helper; the poke interval is the retry cadence.
     )
     def check_for_updates(**context):
         if check_if_github_updated(

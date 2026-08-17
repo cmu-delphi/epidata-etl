@@ -67,19 +67,19 @@ def _stream_to_gzip_tempfile(chunks: Iterable[bytes], gzip_content: bool = True)
 
 def load_from_socrata_to_s3(aws_conn_id: str, socrata_conn_id: str, dataset_id: str, s3_bucket: str, s3_key: str):
     """Memory-efficient loader from Socrata to S3 using streaming and gzip."""
+    import requests
     from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 
     from dags.common.asset.hooks.socrata_hook import SocrataHook
+    from dags.common.asset.utils.helper_functions import is_transient_http_error
 
-    # Setup a streaming request for a file from Socrata.
     hook = SocrataHook(socrata_conn_id)
-    r = hook.get_data(dataset_id)
-
-    if r.status_code != 200:
-        # 400 codes are client errors, and fail the dag
-        if 400 <= r.status_code < 500:
-            raise AirflowFailException(f"Failed to download file from Socrata: {r.status_code}")
-        raise Exception(f"Failed to download file from Socrata: {r.status_code}")
+    try:
+        r = hook.get_data(dataset_id)
+    except requests.exceptions.RequestException as e:
+        if is_transient_http_error(e):
+            raise  # retryable; leave it to Airflow task retries
+        raise AirflowFailException(f"Failed to download file from Socrata: {e}") from e
 
     with _stream_to_gzip_tempfile(r.iter_content(chunk_size=1024 * 1024)) as upload_path:
         s3_hook = S3Hook(aws_conn_id=aws_conn_id)

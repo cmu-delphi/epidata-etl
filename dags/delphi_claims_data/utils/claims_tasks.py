@@ -283,10 +283,12 @@ def _scan_ftp_files(
     retry_exponential_backoff=False,
 )
 def get_relevant_file_dicts(date_range: tuple[pendulum.DateTime, pendulum.DateTime], **context) -> list[dict]:
-    """Discover FTP source files for this backfill run.
+    """Discover FTP source files for this run (shared by the regular and backfill asset DAGs).
 
     Returns fully-annotated file dicts. All position-dependent flags
-    (time_window_days, build_metadata_tables, finalize_versioning_with_indices) are set here.
+    (time_window_days, build_metadata_tables, finalize_versioning_with_indices) are set here,
+    grouped per source — so only the last file per inpatient/outpatient builds metadata
+    tables and refreshes _latest, even on regular daily runs.
     create_asset_events only adds init_versioning_with_indices and DAG-level params.
     """
     start_date, end_date = date_range

@@ -337,18 +337,24 @@ def test_load_from_bigquery_to_s3_empty_result(mock_get_client):
         assert "zero rows" in str(e).lower()
 
 
+def _http_error(status_code):
+    import requests
+
+    response = mock.Mock()
+    response.status_code = status_code
+    response.headers = {}
+    return requests.exceptions.HTTPError(f"{status_code} error", response=response)
+
+
 @mock.patch("dags.common.asset.hooks.socrata_hook.SocrataHook.get_data")
 def test_load_from_socrata_to_s3_4xx_error(mock_get_data):
     """Test that a 4xx from Socrata raises AirflowFailException (no retry)."""
+    import pytest
     from airflow.sdk.exceptions import AirflowFailException
 
-    # Mock error response
-    mock_response = mock.Mock()
-    mock_response.status_code = 404
-    mock_get_data.return_value = mock_response
+    mock_get_data.side_effect = _http_error(404)
 
-    # Should raise AirflowFailException for error status
-    try:
+    with pytest.raises(AirflowFailException, match="404"):
         load_from_socrata_to_s3(
             aws_conn_id="aws_default",
             socrata_conn_id="socrata_default",
@@ -356,6 +362,21 @@ def test_load_from_socrata_to_s3_4xx_error(mock_get_data):
             s3_bucket="test-bucket",
             s3_key="test-key.csv.gz",
         )
-        assert False, "Expected AirflowFailException"
-    except AirflowFailException as ex:
-        assert "404" in str(ex)
+
+
+@mock.patch("dags.common.asset.hooks.socrata_hook.SocrataHook.get_data")
+def test_load_from_socrata_to_s3_5xx_error(mock_get_data):
+    """Test that a transient 5xx re-raises as-is so Airflow task retries apply."""
+    import pytest
+    import requests
+
+    mock_get_data.side_effect = _http_error(503)
+
+    with pytest.raises(requests.exceptions.HTTPError):
+        load_from_socrata_to_s3(
+            aws_conn_id="aws_default",
+            socrata_conn_id="socrata_default",
+            dataset_id="some-dataset",
+            s3_bucket="test-bucket",
+            s3_key="test-key.csv.gz",
+        )

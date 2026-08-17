@@ -29,6 +29,15 @@ DAG_PARAMS = (
             enum=["both", "inpatient_adm", "outpatient_ov"],
             description="Only include files matching this source type. 'both' means include both inpatient and outpatient files.",
         ),
+        GLOBAL_CONST.QUEUE_THROTTLE_ASSETS_PARAM_KEY: Param(
+            default=True,
+            type="boolean",
+            description=(
+                "Regular-run override: claims pipeline runs take hours, so files can bunch up and "
+                "ingest out of order — correct but slow (LATERAL patch path) and mislabeled is_patch. "
+                "The queue's FIFO gate keeps versioning in report_ts_nominal order."
+            ),
+        ),
     }
 )
 
