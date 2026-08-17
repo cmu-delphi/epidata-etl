@@ -9,6 +9,7 @@ model <- opts$model
 signal <- opts$signal
 report_date <- as.Date(opts$`report-date`)
 pipeline <- opts$pipeline
+source   <- opts$source %||% pipeline
 probs <- as.numeric(strsplit(opts$probs, ",")[[1]])
 model_params <- jsonlite::fromJSON(opts$params, simplifyVector = TRUE)
 if (length(model_params) == 0) model_params <- list()
@@ -97,7 +98,8 @@ artifact <- register_artifact(
   con, pipeline, model, signal, model_args, raw_data,
   train_data_start = start_date,
   train_data_end = report_date,
-  exclusions = exclusions
+  exclusions = exclusions,
+  source = source
 )
 cat(sprintf(
   "artifact_id=%s run_id=%s table=%s.%s\n",

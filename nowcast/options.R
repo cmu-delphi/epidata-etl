@@ -14,6 +14,10 @@ option_list <- list(
     type = "character", default = "nhsn",
     help = "Pipeline identifier; predictions land in <pipeline>_nowcasts schema"
   ),
+  make_option("--source",
+    type = "character", default = NULL,
+    help = "Source label stored in the registry (defaults to --pipeline if omitted)"
+  ),
   make_option("--probs",
     type = "character", default = "0.05,0.10,0.20,0.50,0.80,0.90,0.95",
     help = "Comma-separated quantile probabilities"

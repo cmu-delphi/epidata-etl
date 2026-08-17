@@ -18,6 +18,7 @@ def make_nowcast_dag(
     training_exclusions: list[dict] | None = None,
     extra_tags: list[str] | None = None,
     dag_id_suffix: str | None = None,
+    source: str | None = None,
 ) -> DAG:
     """Return a ``{pipeline_id}_nowcast`` DAG object.
 
@@ -61,6 +62,9 @@ def make_nowcast_dag(
                 Path("include/sql/nowcasting/init_registry_ddl.sql").read_text(),
                 name="init_nowcast_registry",
             )
+            hook.run(
+                "ALTER TABLE nowcast_registry.model_artifacts ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT ''"
+            )
             hook.run(f"CREATE SCHEMA IF NOT EXISTS {pipeline_id}_nowcasts")
 
         @task(
@@ -80,6 +84,7 @@ def make_nowcast_dag(
                 lookback_days=lookback_days,
                 training_exclusions=training_exclusions,
                 context=context,
+                source=source,
             )
 
         config = resolve_config()
