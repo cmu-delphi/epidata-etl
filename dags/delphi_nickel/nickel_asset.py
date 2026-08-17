@@ -72,7 +72,7 @@ def nickel_asset():
 
     @task.sensor(
         poke_interval=CONST.POKE_INTERVAL_IN_MIN * 60,
-        timeout=24 * 60 * 60,
+        timeout=7 * 24 * 60 * 60,
         mode="reschedule",
         trigger_rule="all_done_min_one_success",
     )
