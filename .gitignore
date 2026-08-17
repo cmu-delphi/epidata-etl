@@ -91,3 +91,4 @@ nowcast/delphi-api-nowcast-notebooks/
 tools/geomap_backups
 **/__marimo__
 notebooks/
+temp/nowcast-model-cache/*/

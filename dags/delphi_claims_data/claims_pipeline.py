@@ -61,6 +61,7 @@ def claims_data():
         # full history, from DEFAULT_VERSIONING_CONFIG_BUNDLE).
         if versioning_config.get("time_window_days") is None:
             versioning_config["time_window_days"] = -1
+        versioning_config["emit_versioned_asset"] = source == "outpatient_ov"
         return {
             **{k: v for k, v in asset_metadata.items() if k not in versioning_config},
             # Surfaced top-level on purpose: `config` is a multiple_outputs XComArg,
@@ -130,6 +131,7 @@ def claims_data():
         raw_file_name=config["source_timestamp_key"],
         version_table_name=config["source"],
         versioning_config=config["versioning_config"],
+        versioned_asset=CONST.VERSIONED_ASSET,
     )
 
     cleanup = drop_temp_tables_by_pattern(

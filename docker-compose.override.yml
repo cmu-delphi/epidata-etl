@@ -10,7 +10,9 @@ services:
   scheduler:
     depends_on:
       - nowcast-docker
+      - nowcast-cache-init
     environment:
       DOCKER_HOST: tcp://nowcast-docker:2375
     volumes:
       - ./notebooks:/usr/local/airflow/notebooks
+      - ./temp/nowcast-model-cache:/nowcast-model-cache

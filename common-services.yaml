@@ -24,6 +24,14 @@ services:
     networks:
       - airflow
 
+  nowcast-cache-init:
+    image: busybox
+    command: ["sh", "-c", "chmod -R 777 /nowcast-model-cache"]
+    volumes:
+      - ./temp/nowcast-model-cache:/nowcast-model-cache
+    networks:
+      - airflow
+
   netdebug:
     image: jrecord/nettools
     command: /bin/sh -c "sleep infinity"
@@ -50,6 +58,9 @@ services:
       # containers resolve against this daemon's own filesystem, which is
       # this container's filesystem since it's containerized.
       - ./nowcast:/nowcast-src:ro
+      # Shared model cache: host bind-mount so models survive `docker volume prune`
+      # (i.e. respawn-astro-all).  DinD and scheduler share the same host path.
+      - ./temp/nowcast-model-cache:/nowcast-model-cache
     networks:
       - airflow
 

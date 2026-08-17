@@ -1,5 +1,6 @@
 """Runs the nowcast R image as a container, on Docker locally or in Astro via KubernetesPodOperator otherwise."""
 
+import hashlib
 import json
 import os
 import importlib
@@ -17,8 +18,29 @@ logger = logging.getLogger("airflow.task")
 NOWCAST_R_IMAGE = os.getenv("NOWCAST_R_IMAGE", "registry:5000/nowcast_r:latest")
 NOWCAST_K8S_NAMESPACE = conf.get("kubernetes", "NAMESPACE", fallback="default")
 NOWCAST_K8S_IMAGE_PULL_SECRET_NAME = os.getenv("DELPHI_GHCR_IMAGE_PULL_SECRET_NAME", "")
+_LOCAL_MODEL_CACHE_BASE = "/nowcast-model-cache"
 
 DOW_TO_INT = {"Sun": 0, "Mon": 1, "Tue": 2, "Wed": 3, "Thu": 4, "Fri": 5, "Sat": 6}
+
+
+def _local_model_cache_dir(nowcast_config: dict) -> str:
+    """Stable filesystem path for the local model cache for a given config.
+
+    Used only in local dev (DinD can't reach MinIO).  The key hashes
+    (model, signal, params) — same inputs as R's artifact_id but without
+    needing to replicate jsonlite's exact serialisation.
+    """
+    key = hashlib.sha256(
+        json.dumps(
+            {
+                "model": nowcast_config["model"],
+                "signal": nowcast_config["signal"],
+                "params": nowcast_config["params"],
+            },
+            sort_keys=True,
+        ).encode()
+    ).hexdigest()[:16]
+    return os.path.join(_LOCAL_MODEL_CACHE_BASE, key)
 
 
 def _parse_image_pull_secrets() -> list:
@@ -90,6 +112,23 @@ def run_nowcast_container(
         "PGUSER": conn.login,
         "PGPASSWORD": conn.password or "",
     }
+    # S3 model caching runs in prod (K8s pods can reach S3 directly).
+    # Skipped locally: nowcast containers run inside a DinD daemon that can't
+    # reliably reach MinIO on the outer compose network.
+    _s3_enabled = GLOBAL_CONST.RUNTIME_ENVIRONMENT != "local"
+    s3_env = {
+        key: val
+        for key, val in {
+            "AWS_S3_BUCKET": os.getenv("AWS_S3_BUCKET", "") if _s3_enabled else "",
+            "AWS_ENDPOINT_URL": os.getenv("AWS_ENDPOINT_URL", ""),
+            "AWS_ACCESS_KEY_ID": os.getenv("AWS_ACCESS_KEY_ID", ""),
+            "AWS_SECRET_ACCESS_KEY": os.getenv("AWS_SECRET_ACCESS_KEY", ""),
+            "AWS_DEFAULT_REGION": os.getenv("AWS_DEFAULT_REGION", ""),
+            "NOWCAST_REFIT_INTERVAL_DAYS": os.getenv("NOWCAST_REFIT_INTERVAL_DAYS", ""),
+        }.items()
+        if val
+    }
+    container_env = {**pg_env, **s3_env}
 
     if GLOBAL_CONST.RUNTIME_ENVIRONMENT == "local":
         import docker
@@ -108,10 +147,27 @@ def run_nowcast_container(
 
         client = docker.from_env()
         client.images.pull(NOWCAST_R_IMAGE)
+
+        # Local model cache: the scheduler mounts /nowcast-model-cache from the
+        # shared volume and can check for existing fits.  The same path is
+        # mounted in DinD (where the container runs), so bind-mounting it into
+        # the nowcast container works without going through MinIO.
+        import pathlib
+
+        local_model_dir = _local_model_cache_dir(nowcast_config)
+        pathlib.Path(local_model_dir).mkdir(parents=True, exist_ok=True)
+        has_cache = any(pathlib.Path(local_model_dir).rglob("*.rds"))
+        container_env = {
+            **container_env,
+            "NOWCAST_MODEL_DIR": local_model_dir,
+        }
+        if has_cache:
+            logger.info("Local model cache hit: %s", local_model_dir)
+
         container = client.containers.run(
             image=NOWCAST_R_IMAGE,
             command=command,
-            environment=pg_env,
+            environment=container_env,
             network_mode="host",
             volumes={
                 "/nowcast-src/delphi-api-nowcasters": {
@@ -121,6 +177,10 @@ def run_nowcast_container(
                 "/nowcast-src/run_nowcast.R": {
                     "bind": "/app/run_nowcast.R",
                     "mode": "ro",
+                },
+                local_model_dir: {
+                    "bind": local_model_dir,
+                    "mode": "rw",
                 },
             },
             detach=True,
@@ -160,7 +220,7 @@ def run_nowcast_container(
             image=NOWCAST_R_IMAGE,
             cmds=command[:2],
             arguments=command[2:],
-            env_vars=pg_env,
+            env_vars=container_env,
             in_cluster=True,
             get_logs=True,
             log_events_on_failure=True,

@@ -163,20 +163,26 @@ def make_nowcast_evaluation_dag(
             )
             return [str(row[0]) for row in rows]
 
-        @task
-        def build_run_grid(report_dates: list[str]) -> list[dict]:
-            """Cross eval_configs with report_dates, dropping pairs already attempted.
+        @task(multiple_outputs=True)
+        def build_run_grid(report_dates: list[str]) -> dict:
+            """Cross eval_configs with report_dates, splitting into fitting vs cache-using runs.
 
-            Dedup is against the registry (train_data_end), not the prediction
-            table: register_artifact records every report date before the model
-            runs, so dates that produce zero predictions (too early for enough
-            training history, or too recent for finalized reference values) are
-            recorded and skipped rather than re-attempted every run.
+            Dedup is against the registry (train_data_end), not the prediction table.
+            Runs are classified per artifact: the first date of each refit window is a
+            fitter; all subsequent dates within that window are cache users. The two sets
+            are scheduled in separate mapped-task phases (fitting >> caching) so fitters
+            always complete before their cache users start.
             """
+            import os
+            from datetime import date
+
             from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 
             hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-            grid = []
+            refit_interval_days = int(os.environ.get("NOWCAST_REFIT_INTERVAL_DAYS", "28"))
+            fitting_grid: list[dict] = []
+            caching_grid: list[dict] = []
+
             for nowcast_config in eval_configs:
                 artifact_id = _resolve_artifact_id(hook, nowcast_config, registry_base_params)
                 existing_dates: set[str] = set()
@@ -187,13 +193,22 @@ def make_nowcast_evaluation_dag(
                         parameters=(artifact_id,),
                     )
                     existing_dates = {row[0] for row in existing}
-                missing = [report_date for report_date in report_dates if report_date[:10] not in existing_dates]
+                # report_dates is already sorted ASC by the date_query ORDER BY clause
+                missing = [rd for rd in report_dates if rd[:10] not in existing_dates]
                 print(
                     f"{nowcast_config['model']}__{nowcast_config['signal']}: "
                     f"{len(report_dates) - len(missing)} of {len(report_dates)} report dates already attempted"
                 )
-                grid.extend({"nowcast_config": nowcast_config, "report_ts_nominal": rd} for rd in missing)
-            return grid
+                last_fit_date: date | None = None
+                for rd in missing:
+                    dd = date.fromisoformat(rd[:10])
+                    if last_fit_date is None or (dd - last_fit_date).days > refit_interval_days:
+                        fitting_grid.append({"nowcast_config": nowcast_config, "report_ts_nominal": rd})
+                        last_fit_date = dd
+                    else:
+                        caching_grid.append({"nowcast_config": nowcast_config, "report_ts_nominal": rd})
+
+            return {"fitting": fitting_grid, "caching": caching_grid}
 
         @task
         def init_nowcast_registry():
@@ -207,12 +222,11 @@ def make_nowcast_evaluation_dag(
             )
             hook.run(f"CREATE SCHEMA IF NOT EXISTS {nowcasts_schema}")
 
-        @task
-        def batch_run_grid(grid: list[dict]) -> list[list[dict]]:
-            """Chunk the flat run grid into at most ``MAX_RUN_NOWCAST_TASKS`` batches.
+        def _batch_run_grid(grid: list[dict]) -> list[list[dict]]:
+            """Chunk a run list into at most ``MAX_RUN_NOWCAST_TASKS`` batches.
 
-            Keeps the fan-out of ``run_nowcast`` under Airflow's map-length ceiling.
-            When the grid fits, every batch holds a single (config, date) pair.
+            Keeps the fan-out of the run_nowcast tasks under Airflow's map-length
+            ceiling. When the grid fits, every batch holds a single (config, date) pair.
             """
             import math
 
@@ -222,17 +236,18 @@ def make_nowcast_evaluation_dag(
             batch_size = math.ceil(len(grid) / n_batches)
             return [grid[start : start + batch_size] for start in range(0, len(grid), batch_size)]
 
-        @task(
-            pool="nowcast_containers",
-            map_index_template=(
-                "{{ run_specs[0]['nowcast_config']['model'] }}"
-                "__{{ run_specs[0]['nowcast_config']['signal'] }}"
-                "__{{ run_specs[0]['report_ts_nominal'] }}"
-                "{% if run_specs|length > 1 %}..{{ run_specs[-1]['report_ts_nominal'] }}"
-                " ({{ run_specs|length }}){% endif %}"
-            ),
+        batch_fitting_grid = task(task_id="batch_fitting_grid")(_batch_run_grid)
+        batch_caching_grid = task(task_id="batch_caching_grid")(_batch_run_grid)
+
+        _map_index_template = (
+            "{{ run_specs[0]['nowcast_config']['model'] }}"
+            "__{{ run_specs[0]['nowcast_config']['signal'] }}"
+            "__{{ run_specs[0]['report_ts_nominal'] }}"
+            "{% if run_specs|length > 1 %}..{{ run_specs[-1]['report_ts_nominal'] }}"
+            " ({{ run_specs|length }}){% endif %}"
         )
-        def run_nowcast(run_specs: list[dict], **context):
+
+        def _run_batch(run_specs: list[dict], **context):
             from dags.common.pipeline.utils.nowcast_container import run_nowcast_container
 
             for run_spec in run_specs:
@@ -247,6 +262,17 @@ def make_nowcast_evaluation_dag(
                     lookback_days=lookback_days,
                     context=context,
                 )
+
+        run_nowcast_fitting = task(
+            pool="nowcast_containers",
+            task_id="run_nowcast_fitting",
+            map_index_template=_map_index_template,
+        )(_run_batch)
+        run_nowcast_caching = task(
+            pool="nowcast_containers",
+            task_id="run_nowcast_caching",
+            map_index_template=_map_index_template,
+        )(_run_batch)
 
         @task(trigger_rule="none_failed_min_one_success")
         def score(**context):
@@ -493,15 +519,17 @@ def make_nowcast_evaluation_dag(
                     print(f"Saved local index to {local_index}")
 
         @task
-        def score_gate(grid: list[dict], **context) -> None:
-            # ensures the score section always runs
+        def score_gate(grid: dict, **context) -> None:
+            # ensures the score section always runs even when both run grids are empty
             return
 
         grid = build_run_grid(get_report_dates())
         init_nowcast_registry() >> grid
         gate = score_gate(grid)
-        runs = run_nowcast.expand(run_specs=batch_run_grid(grid))
+        fitting_runs = run_nowcast_fitting.expand(run_specs=batch_fitting_grid(grid["fitting"]))
+        caching_runs = run_nowcast_caching.expand(run_specs=batch_caching_grid(grid["caching"]))
+        fitting_runs >> caching_runs
         scored = score()
-        [gate, runs] >> scored >> render_evaluation_notebook()
+        [gate, caching_runs] >> scored >> render_evaluation_notebook()
 
     return dag_obj

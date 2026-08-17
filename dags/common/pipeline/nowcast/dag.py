@@ -17,6 +17,7 @@ def make_nowcast_dag(
     lookback_days: int,
     training_exclusions: list[dict] | None = None,
     extra_tags: list[str] | None = None,
+    dag_id_suffix: str | None = None,
 ) -> DAG:
     """Return a ``{pipeline_id}_nowcast`` DAG object.
 
@@ -29,8 +30,9 @@ def make_nowcast_dag(
     tags = [GLOBAL_CONST.TAG_ASSET_CONSUMER, pipeline_id] + (extra_tags or [])
     versioned_schema = f"{pipeline_id}_versioned"
 
+    _dag_id = f"{pipeline_id}_{dag_id_suffix}_nowcast" if dag_id_suffix else f"{pipeline_id}_nowcast"
     with DAG(
-        dag_id=f"{pipeline_id}_nowcast",
+        dag_id=_dag_id,
         schedule=[versioned_asset],
         start_date=datetime(2020, 2, 1),
         catchup=False,

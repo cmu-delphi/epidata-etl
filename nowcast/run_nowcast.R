@@ -1,84 +1,9 @@
-library(optparse)
+source("options.R")
 # Loaded from source rather than library(delphiNowcasters) so a bind-mounted
 # nowcast/ directory (see common-services.yaml's nowcast-docker service) is
 # picked up without rebuilding the image; falls back to the image's baked-in
 # copy when nothing is mounted over /app/delphi-api-nowcasters.
 pkgload::load_all("/app/delphi-api-nowcasters", quiet = TRUE, export_all = FALSE)
-
-option_list <- list(
-  make_option("--model", type = "character", help = "Nowcasting model: epinowcast or delphirf"),
-  make_option("--signal", type = "character", default = "confirmed_admissions_covid_ew"),
-  make_option("--report-date", type = "character", default = "2025-09-24"),
-  make_option("--lookback-weeks",
-    type = "integer", default = 26L,
-    help = "Training window size in weeks, for models without their own windowing logic"
-  ),
-  make_option("--pipeline",
-    type = "character", default = "nhsn",
-    help = "Pipeline identifier; predictions land in <pipeline>_nowcasts schema"
-  ),
-  make_option("--probs",
-    type = "character", default = "0.05,0.10,0.20,0.50,0.80,0.90,0.95",
-    help = "Comma-separated quantile probabilities"
-  ),
-  make_option("--skip-existing",
-    action = "store_true", default = FALSE,
-    help = "Exit successfully without fitting when predictions for this configuration and report date already exist"
-  ),
-  make_option("--geo-type",
-    type = "character", default = "state",
-    help = "Geo type to filter on (e.g. state, nation); must match geo_type column in versioned data"
-  ),
-  make_option("--params",
-    type = "character", default = "{}",
-    help = paste(
-      "JSON object of model-specific keyword arguments, passed straight",
-      "through to the model's run_<model>() function. See that function's",
-      "docs for available parameters and defaults:",
-      "\n    epinowcast: nowcast/delphi-api-nowcasters/R/model_epinowcast.R",
-      "\n    delphirf:   nowcast/delphi-api-nowcasters/R/model_delphirf.R"
-    )
-  ),
-  make_option("--versioned-schema",
-    type = "character", default = "nhsn_versioned",
-    help = "Schema containing the versioned signal table. Default 'nhsn_versioned'."
-  ),
-  make_option("--versioned-table",
-    type = "character", default = "main",
-    help = "Versioned signal table name. Default 'main'."
-  ),
-  make_option("--preferred-dow",
-    type = "integer", default = 3L,
-    help = paste(
-      "Day of week (0=Sun ... 6=Sat) to prefer when resolving duplicate",
-      "(reference_date, report_date, geo) cells in the reporting triangle.",
-      "Default 3 (Wednesday), matching the NHSN preliminary release cadence."
-    )
-  ),
-  make_option("--verbose",
-    action = "store_true", default = FALSE,
-    help = "Emit per-geo diagnostic messages (crossed quantiles, out-of-range predictions, etc.)"
-  ),
-  make_option("--exclude-dates",
-    type = "character", default = "[]",
-    help = paste(
-      "JSON array of exclusion rules applied to time_value before model fitting.",
-      "Each rule: {start, end, geo_type, geo_values} where start/end are inclusive",
-      "ISO date strings and geo_type/geo_values are optional (null = all geos)."
-    )
-  )
-)
-
-opts <- parse_args(OptionParser(
-  option_list = option_list,
-  usage = "Rscript run_nowcast.R --model <model> [options]",
-  description = paste(
-    "Run a nowcasting model against the NHSN versioned table and write",
-    "hubverse-format output to Postgres.",
-    "\n\nDB connection (PGHOST, PGPORT, PGDATABASE, PGUSER, PGPASSWORD) is",
-    "read from environment variables."
-  )
-))
 
 model <- opts$model
 signal <- opts$signal
@@ -113,6 +38,37 @@ model_args <- utils::modifyList(
 
 exogenous_signal_names <- model_params$exogenous_signals
 
+load_training_data <- function(con, signal, report_date, start_date,
+                              versioned_schema, versioned_table,
+                              geo_types, exclusions, exogenous_signal_names) {
+  raw_data <- import_versioned_signal(
+    con, signal, report_date, start_date,
+    versioned_schema = versioned_schema,
+    versioned_table  = versioned_table,
+    exclusions       = exclusions
+  )
+  raw_data <- raw_data[raw_data$geo_type %in% geo_types, ]
+
+  aux_triangles <- if (!is.null(exogenous_signal_names)) {
+    stats::setNames(
+      lapply(exogenous_signal_names, function(sig) {
+        aux_raw <- import_versioned_signal(
+          con, sig, report_date, start_date,
+          versioned_schema = versioned_schema,
+          versioned_table  = versioned_table,
+          exclusions       = exclusions
+        )
+        aux_raw[aux_raw$geo_type %in% geo_types, ]
+      }),
+      exogenous_signal_names
+    )
+  } else {
+    NULL
+  }
+
+  list(raw_data = raw_data, aux_triangles = aux_triangles)
+}
+
 con <- pg_connect()
 on.exit(DBI::dbDisconnect(con))
 
@@ -126,30 +82,16 @@ if (opts$`skip-existing` && prediction_exists(con, pipeline, model, signal, mode
 
 exclusions <- jsonlite::fromJSON(opts$`exclude-dates`, simplifyVector = FALSE)
 
-raw_data <- import_versioned_signal(
+training_data <- load_training_data(
   con, signal, report_date, start_date,
-  versioned_schema = opts$`versioned-schema`,
-  versioned_table = opts$`versioned-table`,
-  exclusions = exclusions
+  versioned_schema       = opts$`versioned-schema`,
+  versioned_table        = opts$`versioned-table`,
+  geo_types              = geo_types,
+  exclusions             = exclusions,
+  exogenous_signal_names = exogenous_signal_names
 )
-raw_data <- raw_data[raw_data$geo_type %in% geo_types, ]
-
-aux_triangles <- if (!is.null(exogenous_signal_names)) {
-  stats::setNames(
-    lapply(exogenous_signal_names, function(sig) {
-      aux_raw <- import_versioned_signal(
-        con, sig, report_date, start_date,
-        versioned_schema = opts$`versioned-schema`,
-        versioned_table = opts$`versioned-table`,
-        exclusions = exclusions
-      )
-      aux_raw[aux_raw$geo_type %in% geo_types, ]
-    }),
-    exogenous_signal_names
-  )
-} else {
-  NULL
-}
+raw_data      <- training_data$raw_data
+aux_triangles <- training_data$aux_triangles
 
 artifact <- register_artifact(
   con, pipeline, model, signal, model_args, raw_data,
@@ -157,12 +99,28 @@ artifact <- register_artifact(
   train_data_end = report_date,
   exclusions = exclusions
 )
-cat(sprintf("artifact_id=%s run_id=%s table=%s.%s\n",
-            artifact$artifact_id, artifact$run_id, artifact$schema, artifact$table))
+cat(sprintf(
+  "artifact_id=%s run_id=%s table=%s.%s\n",
+  artifact$artifact_id, artifact$run_id, artifact$schema, artifact$table
+))
+
+refit_interval_days <- as.integer(Sys.getenv("NOWCAST_REFIT_INTERVAL_DAYS", unset = "28"))
+cache <- resolve_model_cache(con, artifact, model, signal, report_date, refit_interval_days)
+model_dir    <- cache$model_dir
+train_models <- cache$train_models
+
+delphirf_extra <- if (model == "delphirf") {
+  list(model_save_dir = model_dir, train_models = train_models)
+} else {
+  list()
+}
 
 results <- do.call(model_fn, c(
-  list(data = raw_data, report_date = report_date, start_date = start_date,
-       signal = signal, aux_triangles = aux_triangles, verbose = opts$verbose),
+  list(
+    data = raw_data, report_date = report_date, start_date = start_date,
+    signal = signal, aux_triangles = aux_triangles, verbose = opts$verbose
+  ),
+  delphirf_extra,
   model_args[names(model_args) != "exogenous_signals"]
 ))
 if (nrow(results) == 0) {
@@ -199,3 +157,5 @@ cat(sprintf(
   paste(sort(unique(as.character(results$origin_date))), collapse = ", "),
   model, signal, artifact$artifact_id
 ))
+
+save_model_cache(con, artifact, pipeline, model, report_date, model_dir, train_models)
