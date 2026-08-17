@@ -59,6 +59,9 @@ def make_nowcast_dag(
                 Path("include/sql/nowcasting/init_registry_ddl.sql").read_text(),
                 name="init_nowcast_registry",
             )
+            hook.run(
+                "ALTER TABLE nowcast_registry.model_artifacts ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT ''"
+            )
             hook.run(f"CREATE SCHEMA IF NOT EXISTS {pipeline_id}_nowcasts")
 
         @task(

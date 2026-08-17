@@ -5,6 +5,7 @@ CREATE SCHEMA IF NOT EXISTS nowcast_registry;
 
 CREATE TABLE IF NOT EXISTS nowcast_registry.model_artifacts (
     run_id           BIGSERIAL    PRIMARY KEY,
+    source           TEXT         NOT NULL DEFAULT '',
     signal           TEXT         NOT NULL,
     nowcaster        TEXT         NOT NULL,
     artifact_id      CHAR(16)     NOT NULL,
