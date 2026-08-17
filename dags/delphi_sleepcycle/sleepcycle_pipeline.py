@@ -72,6 +72,11 @@ def sleepcycle():
         if source_date is None:
             raise AirflowFailException("Expected 'source_date' in asset metadata. Check upstream asset events.")
         file_ts = re.search(r"(\d{8}T\d{6})", asset_metadata["filename"]).group(1).lower()
+        # Full-timestamp report_ts_nominal, matching what the asset producers
+        # enqueue: the FIFO gate's strict < needs same-date files to differ, and
+        # is_latest in ingest-setup.sql needs them ordered. Its ::date anchors
+        # the normalize and versioning time windows, so both get the same value.
+        report_ts_nominal = datetime.strptime(file_ts, "%Y%m%dt%H%M%S").isoformat(sep=" ")
 
         versioning_config = resolve_config_bundle(
             GLOBAL_CONST.VERSIONING_CONFIG, triggering_asset_events, CONST.ASSET, context
@@ -91,6 +96,7 @@ def sleepcycle():
             # None (it looks up a top-level XCom named "time_window_days").
             "time_window_days": versioning_config["time_window_days"],
             "file_ts": file_ts,
+            "report_ts_nominal": report_ts_nominal,
             "table_prefix": table_prefix,
             "load_table_name": f"{table_prefix}_{file_ts}",
             "normalized_table_name": f"{table_prefix}_normalized_{file_ts}",
@@ -128,7 +134,7 @@ def sleepcycle():
         config["file_ts"],
         config["table_prefix"],
         config["normalized_table_name"],
-        report_ts_nominal=config["source_date"],
+        report_ts_nominal=config["report_ts_nominal"],
         # Same value versioning uses for its previous-version scan, so the rows
         # normalize emits can never fall outside the window versioning compares
         # against (see TIME_WINDOW_DAYS).
@@ -149,7 +155,7 @@ def sleepcycle():
         CONST.PIPELINE_ID,
         schema=CONST.VERSIONING_SCHEMA,
         source_table_name=config["long_table_name"],
-        report_ts_nominal=config["source_date"],
+        report_ts_nominal=config["report_ts_nominal"],
         raw_file_name=config["filename"],
         versioning_config=config["versioning_config"],
         version_table_name="main",  # Single versioning table.

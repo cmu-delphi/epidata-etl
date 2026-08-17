@@ -112,7 +112,9 @@ def sleepcycle_backfill_dag():
             dag_id=CONST.PIPELINE_ID,
             sources=["main"],  # Must match the pipeline's version_table_name.
             queue_key=merged_file["filename"],
-            report_ts_nominal=pendulum.from_format(merged_file["source_date"], "YYYYMMDD"),
+            # Full file timestamp, not source_date: same-date files must have
+            # distinct values for the FIFO gate's strict < comparison.
+            report_ts_nominal=merged_file["delphi_ts"],
         )
         yield Metadata(CONST.ASSET, merged_file)
 
