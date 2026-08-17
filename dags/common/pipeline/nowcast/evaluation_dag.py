@@ -31,7 +31,7 @@ def _simplify_vectors(value):
     return value
 
 
-def _resolve_artifact_id(hook, config: dict, base_params: dict) -> str | None:
+def _resolve_artifact_id(hook, config: dict, base_params: dict, source: str) -> str | None:
     """Return the registry artifact ID for *config*, or None if unregistered.
 
     Matched by exact jsonb equality on the model params merged with *base_params*
@@ -45,15 +45,15 @@ def _resolve_artifact_id(hook, config: dict, base_params: dict) -> str | None:
     registry_params = json.dumps(merged)
     row = hook.get_first(
         "SELECT artifact_id FROM nowcast_registry.model_artifacts"
-        " WHERE nowcaster = %s AND signal = %s AND params = %s::jsonb LIMIT 1",
-        parameters=(config["model"], config["signal"], registry_params),
+        " WHERE nowcaster = %s AND signal = %s AND source = %s AND params = %s::jsonb LIMIT 1",
+        parameters=(config["model"], config["signal"], source, registry_params),
     )
     return row[0] if row else None
 
 
-def _annotate_artifact_ids(hook, configs: list[dict], base_params: dict) -> list[dict]:
+def _annotate_artifact_ids(hook, configs: list[dict], base_params: dict, source: str) -> list[dict]:
     """Return each config in *configs* with its registry ``artifact_id`` attached."""
-    return [{**config, "artifact_id": _resolve_artifact_id(hook, config, base_params)} for config in configs]
+    return [{**config, "artifact_id": _resolve_artifact_id(hook, config, base_params, source)} for config in configs]
 
 
 def _expand_configs(configs: list[dict]) -> list[dict]:
@@ -85,6 +85,7 @@ def make_nowcast_evaluation_dag(
     eval_dag_name: str | None = None,
     max_prediction_value: float | None = None,
     coverage_horizons: list[int] | None = None,
+    source: str | None = None,
 ) -> DAG:
     """Return a ``{pipeline_id}_nowcast_evaluation`` DAG object.
 
@@ -104,6 +105,7 @@ def make_nowcast_evaluation_dag(
     scanner can discover it.
     """
     eval_configs = _expand_configs(eval_configs)
+    _source = source or pipeline_id
     _geo_types = geo_types if geo_types is not None else ["state"]
     tags = [GLOBAL_CONST.TAG_BACKFILL, pipeline_id] + (extra_tags or [])
     nowcasts_schema = f"{pipeline_id}_nowcasts"
@@ -178,13 +180,13 @@ def make_nowcast_evaluation_dag(
             hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
             grid = []
             for nowcast_config in eval_configs:
-                artifact_id = _resolve_artifact_id(hook, nowcast_config, registry_base_params)
+                artifact_id = _resolve_artifact_id(hook, nowcast_config, registry_base_params, _source)
                 existing_dates: set[str] = set()
                 if artifact_id:
                     existing = hook.get_records(
                         "SELECT DISTINCT train_data_end::text"
-                        " FROM nowcast_registry.model_artifacts WHERE artifact_id = %s",
-                        parameters=(artifact_id,),
+                        " FROM nowcast_registry.model_artifacts WHERE artifact_id = %s AND source = %s",
+                        parameters=(artifact_id, _source),
                     )
                     existing_dates = {row[0] for row in existing}
                 missing = [report_date for report_date in report_dates if report_date[:10] not in existing_dates]
@@ -204,6 +206,9 @@ def make_nowcast_evaluation_dag(
                 Path("include/sql/nowcasting/init_registry_check.sql").read_text(),
                 Path("include/sql/nowcasting/init_registry_ddl.sql").read_text(),
                 name="init_nowcast_registry",
+            )
+            hook.run(
+                "ALTER TABLE nowcast_registry.model_artifacts ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT ''"
             )
             hook.run(f"CREATE SCHEMA IF NOT EXISTS {nowcasts_schema}")
 
@@ -246,6 +251,7 @@ def make_nowcast_evaluation_dag(
                     preferred_dow=preferred_dow,
                     lookback_days=lookback_days,
                     context=context,
+                    source=_source,
                 )
 
         @task(trigger_rule="none_failed_min_one_success")
@@ -262,7 +268,7 @@ def make_nowcast_evaluation_dag(
             active_configs = [cfg for cfg in eval_configs if not signal_filter or cfg["signal"] in signal_filter]
             artifacts = [
                 (cfg["model"], cfg["artifact_id"])
-                for cfg in _annotate_artifact_ids(hook, active_configs, registry_base_params)
+                for cfg in _annotate_artifact_ids(hook, active_configs, registry_base_params, _source)
                 if cfg["artifact_id"]
             ]
 
@@ -297,7 +303,7 @@ def make_nowcast_evaluation_dag(
 
             hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
             active_configs = [cfg for cfg in eval_configs if not signal_filter or cfg["signal"] in signal_filter]
-            annotated_configs = _annotate_artifact_ids(hook, active_configs, registry_base_params)
+            annotated_configs = _annotate_artifact_ids(hook, active_configs, registry_base_params, pipeline_id)
             artifacts = [
                 (cfg["model"], cfg["artifact_id"]) for cfg in annotated_configs if cfg["artifact_id"] is not None
             ]

@@ -43,6 +43,7 @@ def run_nowcast_container(
     training_exclusions: list[dict] | None = None,
     extra_args: list[str] | None = None,
     context: dict | None = None,
+    source: str | None = None,
 ) -> None:
     """Run one nowcast config for one report date via the nowcast R image.
 
@@ -76,6 +77,7 @@ def run_nowcast_container(
             "--params",
             json.dumps(nowcast_config["params"]),
         ]
+        + ["--source", source or pipeline_id]
         + ["--versioned-schema", versioned_schema]
         + ["--versioned-table", versioned_table]
         + ["--preferred-dow", str(DOW_TO_INT[preferred_dow])]

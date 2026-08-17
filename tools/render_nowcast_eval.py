@@ -67,19 +67,22 @@ class _Psycopg2HookAdapter:
         self._conn.commit()
 
 
-def _resolve_artifact_id(hook, nowcaster: str, signal: str, params: dict, base_params: dict) -> str | None:
+def _resolve_artifact_id(hook, nowcaster: str, signal: str, source: str, params: dict, base_params: dict) -> str | None:
     registry_params = json.dumps({**params, **base_params})
     row = hook.get_first(
         "SELECT artifact_id FROM nowcast_registry.model_artifacts"
-        " WHERE nowcaster = %s AND signal = %s AND params = %s::jsonb LIMIT 1",
-        (nowcaster, signal, registry_params),
+        " WHERE nowcaster = %s AND signal = %s AND source = %s AND params = %s::jsonb LIMIT 1",
+        (nowcaster, signal, source, registry_params),
     )
     return row[0] if row else None
 
 
-def _annotate_configs(hook, configs: list[dict], base_params: dict) -> list[dict]:
+def _annotate_configs(hook, configs: list[dict], base_params: dict, source: str) -> list[dict]:
     return [
-        {**cfg, "artifact_id": _resolve_artifact_id(hook, cfg["model"], cfg["signal"], cfg["params"], base_params)}
+        {
+            **cfg,
+            "artifact_id": _resolve_artifact_id(hook, cfg["model"], cfg["signal"], source, cfg["params"], base_params),
+        }
         for cfg in configs
     ]
 
@@ -150,7 +153,7 @@ def render(
     conn = psycopg2.connect(host=db_host, port=db_port, user=db_user, password=db_password, dbname=db_name)
     try:
         hook = _Psycopg2HookAdapter(conn)
-        annotated_configs = _annotate_configs(hook, eval_configs, registry_base_params)
+        annotated_configs = _annotate_configs(hook, eval_configs, registry_base_params, pipeline)
         artifacts = [(cfg["model"], cfg["artifact_id"]) for cfg in annotated_configs if cfg["artifact_id"] is not None]
         typer.echo(f"Found {len(artifacts)} registered artifact(s)")
 
