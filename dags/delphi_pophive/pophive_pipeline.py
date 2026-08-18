@@ -24,6 +24,7 @@ from dags.common.pipeline.utils.helper_functions import (
     resolve_config_bundle,
     run_sql,
 )
+from dags.delphi_pophive.utils.flash_tasks import flash_score_pophive_table
 
 logger = structlog.get_logger("pophive_pipeline")
 
@@ -172,6 +173,13 @@ def pophive():
         CONST.PIPELINE_ID, GLOBAL_CONST.PG_CONN_ID, config["drop_temp_tables"], config["file_ts"]
     )
 
+    # After versioning, pophive_versioned.main_latest reflects this run's
+    # data -- flash reads from there (not the temp long table cleanup drops),
+    # so ordering relative to cleanup doesn't matter functionally, but
+    # running after versioning and before cleanup keeps it visually grouped
+    # with the rest of the run's post-processing.
+    flash_scoring = flash_score_pophive_table(crosswalk_table_name)
+
     (
         config
         >> create_schemas
@@ -182,7 +190,7 @@ def pophive():
         >> data_freshness
         >> versioning_tasks["before"]
     )
-    versioning_tasks["after"] >> cleanup
+    versioning_tasks["after"] >> flash_scoring >> cleanup
 
 
 @task(pool="postgres_pool")

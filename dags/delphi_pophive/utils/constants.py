@@ -40,6 +40,54 @@ CROSSWALK_VERSION = 20251017
 
 DATE_COLUMN_NAME = "time_value"
 
+# flash (anomaly detection, dags/common/pipeline/utils/flash.py) config.
+# age_group is pophive's one extra key beyond what flash natively expects
+# (geo, signal, time) -- it's folded into the signal identity via
+# flash.fold_extra_keys so each (signal, age_group) combination is scored as
+# its own independent stream.
+FLASH_EXTRA_KEY_COLS = ["age_group"]
+# hhs publishes two fill_method variants (zero-filled and average-filled, to
+# handle missing states before summing); state/nation only ever publish
+# "source". Zero-filling would inject fake dips into a stream whenever data
+# was missing, which is exactly the kind of artifact flash is trying to
+# detect, so score the average-filled variant instead -- this filter is
+# non-overlapping (no geo_type produces both "source" and "ave").
+FLASH_EXCLUDED_FILL_METHODS = ["zero"]
+# geo hierarchy for sibling/comparison groups: state's parent is its HHS
+# region, HHS's parent is the nation. Nation has no parent, so nation-level
+# streams get no sibling group and are excluded from scoring -- there's
+# nothing to compare a single national stream to.
+FLASH_SIBLING_PARENTS = {"state": "hhs", "hhs": "nation"}
+# Force-include every state's single highest-scoring day each run,
+# regardless of threshold, so a map view always has a value per state.
+FLASH_BACKFILL_GEO_TYPES = ["state"]
+FLASH_HISTORY_DAYS = 60
+FLASH_SCORES_TABLE = "flash_scores"
+FLASH_GEO_AVG_TABLE = "flash_geo_avg"
+FLASH_SIGNAL_COUNTS_TABLE = "flash_signal_counts"
+
+FLASH_SCORES_COLUMN_TYPES = {
+    "signal": "TEXT",
+    "geo_type": "TEXT",
+    "geo_value": "TEXT",
+    "age_group": "TEXT",
+    "time_value": "DATE",
+    "window_days": "INT",
+    "value": "DOUBLE PRECISION",
+    "score": "DOUBLE PRECISION",
+    "reviewed": "INT",
+    "rank": "INT",
+}
+FLASH_GEO_AVG_COLUMN_TYPES = {
+    "geo_type": "TEXT",
+    "geo_value": "TEXT",
+    "average_score": "DOUBLE PRECISION",
+}
+FLASH_SIGNAL_COUNTS_COLUMN_TYPES = {
+    "signal": "TEXT",
+    "count": "BIGINT",
+}
+
 AGE_GROUPS_MAP = {
     "<1 Years": "<1",
     "1-4 Years": "1-4",
