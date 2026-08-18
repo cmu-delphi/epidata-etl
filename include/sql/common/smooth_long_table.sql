@@ -44,16 +44,14 @@
 --             for AVG (algebraically collapses to the same expression); for
 --             SUM this extrapolates a full-window total from a partial one
 --             (present_avg * window_periods).
---   noise_var_col (default none) -- optional per-row noise variance carried
---       alongside the value column (e.g. propagated DP Laplace variance).
---       Propagated to MATCH how agg/null_fill combine the value (independent
---       draws, so the variance of a linear combination follows the
---       coefficients), over the m present days in the window:
---         AVG                    value = SUM(x)/m             -> var = SUM(var)/m^2
---         SUM (null / zero fill) value = SUM(x)               -> var = SUM(var)
---         SUM (avg fill)         value = AVG(x)*window_periods -> var = (window_periods/m)^2 * SUM(var)
---       Gated on the same min_required so it is only emitted where a value is.
---       Only supported with a SINGLE value column.
+--   emit_present_count (default false) -- also emit each value column's
+--       `present_count_<col>`: the raw number of real days in that column's
+--       window, UNGATED (reported even where the value itself is NULL). It
+--       exists so a downstream step can finish a variance propagation the
+--       smoother knows nothing about -- e.g. sleepcycle carries DP noise
+--       variance as its own measure, AVG-smoothed like everything else, and
+--       divides by m to recover the variance of the smoothed mean. Never
+--       versioned; a working column for the next step only.
 --   source, from_table_name, to_table_name -- input and output tables,
 --       qualified as source.name.
 --   index_cols (optional) -- if set, index the output on these columns and
@@ -81,7 +79,7 @@
 --     entirely.
 
 {%- set value_cols = params.value_cols | default([params.value_col | default('value')]) -%}
-{%- set noise_var_col = params.noise_var_col | default(none) -%}
+{%- set emit_present_count = params.emit_present_count | default(false) -%}
 {%- set agg = (params.agg | default('avg')) | upper -%}
 {%- set null_fill = (params.null_fill | default('null')) | lower -%}
 {%- set pcols = params.partition_cols -%}
@@ -89,8 +87,6 @@
 {%- set min_required = (params.min_required | default(window_periods)) -%}
 {%- set period_days = (params.period_days | default(1)) -%}
 {%- set window_span_days = (window_periods - 1) * period_days -%}
-{#- Columns carried through the scaffold as-is; the gap rows NULL all of them. -#}
-{%- set carried_cols = value_cols + ([noise_var_col] if noise_var_col else []) -%}
 {%- set from_table = params.source ~ '.' ~ params.from_table_name -%}
 {%- set to_table = params.source ~ '.' ~ params.to_table_name -%}
 
@@ -110,25 +106,6 @@ AVG({{ col }}) OVER w * {{ window_periods }}
 {{ agg }}({{ col }}) OVER w
 {%- endif -%}
 {%- endmacro %}
-
-{#- Noise-variance propagation must MATCH how agg_expr combines the values (see
-    the noise_var_col docstring above). agg_noise_var below is always SUM(var)
-    over present days; here we scale it to the variance of the actual agg_expr.
-    Single-value-column only, so present_count_<col> is unambiguous. -#}
-{%- set pc0 = "s.present_count_" ~ value_cols[0] -%}
-{%- if agg == 'AVG' -%}
-{%- set noise_var_final_expr = "s.agg_noise_var / POWER(" ~ pc0 ~ ", 2)" -%}
-{%- elif agg == 'SUM' and null_fill == 'avg' -%}
-{%- set noise_var_final_expr = "POWER(" ~ window_periods ~ ", 2) * s.agg_noise_var / POWER(" ~ pc0 ~ ", 2)" -%}
-{%- else -%}
-{%- set noise_var_final_expr = "s.agg_noise_var" -%}
-{%- endif %}
-
-{%- if noise_var_col and value_cols | length > 1 %}
--- noise_var propagation divides by a single column's present count, so it has
--- no meaning across a shared multi-column scaffold. Fail loudly at run time.
-DO $$ BEGIN RAISE EXCEPTION 'smooth_long_table: noise_var_col requires a single value column'; END $$;
-{%- endif %}
 
 DROP TABLE IF EXISTS {{ to_table }};
 
@@ -162,9 +139,6 @@ with_next AS (
         {%- for c in value_cols %},
         CASE WHEN {{ c }}::double precision = 'NaN' THEN NULL ELSE {{ c }} END AS {{ c }}
         {%- endfor %}
-        {%- if noise_var_col %},
-        {{ noise_var_col }}
-        {%- endif %}
     FROM {{ from_table }}
     WHERE {% for c in pcols %}{{ c }} IS NOT NULL{{ " AND " if not loop.last }}{% endfor %}
 ),
@@ -173,7 +147,7 @@ with_next AS (
 -- capped at window reach; those open intervals partition the gaps, so no
 -- date is ever generated twice and no dedup or anti-join is needed.
 filled AS (
-    SELECT {{ pcols | join(', ') }}, time_value{% for c in carried_cols %}, {{ c }}{% endfor %}
+    SELECT {{ pcols | join(', ') }}, time_value{% for c in value_cols %}, {{ c }}{% endfor %}
     FROM with_next
     UNION ALL
     SELECT
@@ -182,7 +156,7 @@ filled AS (
         -- CASE WHEN FALSE gives a NULL of the column's own type; a bare or
         -- wider-cast NULL would widen the UNION column and change the
         -- aggregate's float arithmetic.
-{% for c in carried_cols %}        CASE WHEN FALSE THEN w.{{ c }} END AS {{ c }}{{ "," if not loop.last }}
+{% for c in value_cols %}        CASE WHEN FALSE THEN w.{{ c }} END AS {{ c }}{{ "," if not loop.last }}
 {% endfor %}    FROM with_next w
     CROSS JOIN LATERAL generate_series(
         w.time_value + {{ period_days }},
@@ -208,11 +182,6 @@ smoothed AS (
         COUNT({{ c }}) OVER w AS present_count_{{ c }},
         {{ agg_expr(c) }} AS agg_value_{{ c }}
         {%- endfor %}
-        {%- if noise_var_col %},
-        -- SUM of per-day variances over the present days (SUM ignores NULLs, so
-        -- gap days contribute nothing); scaled to the agg's variance below.
-        SUM({{ noise_var_col }}) OVER w AS agg_noise_var
-        {%- endif %}
     FROM filled
     WINDOW w AS (
         PARTITION BY {{ pcols | join(', ') }}
@@ -229,14 +198,11 @@ SELECT
         ELSE NULL
     END AS {{ c }}
     {%- endfor %}
-    {%- if noise_var_col %},
-    -- Propagated noise variance, scaled to match `agg` (see noise_var_final_expr).
-    -- Gated on the same present_count/min_required as the value it accompanies.
-    CASE
-        WHEN s.present_count_{{ value_cols[0] }} >= {{ min_required }}
-            THEN {{ noise_var_final_expr }}
-        ELSE NULL
-    END AS {{ noise_var_col }}
+    {%- if emit_present_count %}
+    {%- for c in value_cols %},
+    -- m: the window's real-day count, ungated on purpose (see emit_present_count).
+    s.present_count_{{ c }}
+    {%- endfor %}
     {%- endif %}
 FROM smoothed s
 JOIN bounds b USING ({{ pcols | join(', ') }})
