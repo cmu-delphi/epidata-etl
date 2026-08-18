@@ -162,7 +162,7 @@ NOISED_SIGNALS = [
 DP_CONFIGS = [
     DpConfig(
         valid_from="2000-01-01",
-        measure_epsilons={signal: Fraction(1) for signal in NOISED_SIGNALS},
+        measure_epsilons={signal: Fraction(1, 3) for signal in NOISED_SIGNALS},
         key_epoch=1,
     ),
 ]
