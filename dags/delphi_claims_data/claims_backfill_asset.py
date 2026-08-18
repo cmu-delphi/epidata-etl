@@ -32,6 +32,13 @@ DAG_PARAMS = (
             enum=["both", "inpatient_adm", "outpatient_ov"],
             description="Only include files matching this source type. 'both' means include both inpatient and outpatient files.",
         ),
+        "skip_already_loaded": Param(
+            default=False,
+            type="boolean",
+            description="Opt-in dedupe: drop files already recorded in versioning.pipeline_runs or in-flight in "
+            "run_queue, so the backfill date range doesn't need exact edges. Leave off after "
+            "drop_versioning_tables — the stale ledger would suppress the re-ingest.",
+        ),
     }
 )
 
