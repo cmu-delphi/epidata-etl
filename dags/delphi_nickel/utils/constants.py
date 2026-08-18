@@ -57,15 +57,8 @@ SOURCE_COLUMNS = {
     ("reference_date" if key == "time_value" else key): value for key, value in PROCESSED_DATA_COLUMNS.items()
 }
 
-# The raw two-letter encountertype codes are kept as-is in the extract for
-# archival purposes only ("TH", "ED", "AV", "IP", "OA", "IS", "OS", "IC",
-# "OT"). What we report on is the grouped encountertype the source query
-# already builds (see the `encountertype` CASE in
-# dags/delphi_nickel/queries/encounters_pos_lab_in_numer_age_groups_*.sql):
-# delphi_IP, delphi_OP (TH, AV, OA), delphi_ED (ED, OS). Not interested in
-# "IS" (Non-Acute Institutional Stay), "IC" (Institutional Professional
-# Consult), or "OT" (Other) — the source query never groups these into a
-# delphi_* bucket, so they're dropped at normalization.
+# Raw encountertype codes grouped into the published delphi_* buckets. See
+# docs/README.md § encountertype.
 ENCOUNTERTYPES_MAP = {
     "delphi_IP": "ip",
     "delphi_OP": "op",
@@ -90,13 +83,8 @@ LONG_TABLE_COLUMN_TYPES = {
     # that calc_percent_positive can compute percent positivity in a single
     # pass without a self-join.
     "denom": "DOUBLE PRECISION",
-    # Count-space DP Laplace variance of the noised numerator. noise_long_table
-    # emits it as a `<signal>_noise_var` measure row; dp_noise_nickel_table
-    # folds it onto its numerator's wide row (row-aligned like denom), then
-    # geo-aggregation and the 7-day sum carry it as a plain data column/measure
-    # -- both SUM it, and variances of independent draws add, so it stays exact.
-    # calc_percent_positive folds it into the Wilson CI. Lives only on this
-    # intermediate table, not the versioned percent-positive table.
+    # Count-space DP noise variance; see docs/README.md § noise_var propagation
+    # into the CI.
     "noise_var": "DOUBLE PRECISION",
 }
 
@@ -129,36 +117,23 @@ VERSIONING_SCHEMA = {
 GEOS = ["state", "county", "msa", "hrr", "census_region", "census_division", "nation"]
 CROSSWALK_VERSION = 20200101
 
-# TODO
-# TEMPORARY (2026-07-24): oversized snapshots (~203M rows) are very slow to run.
-# Drop pre-cutoff history right after load so the
-# current run completes in a reasonable time; we will fill older reference_dates separately.
+# TODO TEMPORARY scaffolding -- see docs/README.md § Temporary scaffolding.
 REFERENCE_DATE_CUTOFF = "2025-01-01"
 
 # --- differential privacy -------------------------------------------------
-# Mirrors the sleepcycle reference wiring (dags/delphi_sleepcycle/utils/
-# constants.py); theory and invariants live in docs/DIFFERENTIAL_PRIVACY.md.
-#
-# Key columns that uniquely identify a row within a signal partition of the
-# long table. geo_type is not needed: geo_values don't overlap across
-# nickel's geo_types (state abbreviations, FIPS, MSA, HRR codes, "US").
+# See docs/README.md § Differential privacy.
 DP_KEY_COLS = ["geo_value", "time_value", "age_group"]
 
-# Numerator signals to noise: every SIGNAL_ENCOUNTERTYPE_COLUMNS key that is not
-# itself a denominator (the denominators are the self-mapped total_encounters_*
-# entries). Denominator signals pass through un-noised (see passthrough_measures
-# in dp_noise_nickel_table).
+# Numerator signals to noise (denominators pass through un-noised).
 NOISED_SIGNALS = [
     signal for signal in SIGNAL_ENCOUNTERTYPE_COLUMNS if signal not in SIGNAL_ENCOUNTERTYPE_COLUMNS.values()
 ]
 
-# Time-varying DP config, keyed by source_time: the DP task resolves the config
-# in effect at a snapshot's source_time, so old snapshots reproduce their
-# original noise. measure_epsilons lists the signals to noise (Fraction so the
-# canonical-key epsilon token is exact); key_epoch is the re-release counter
-# composed with DP_SOURCE_KEY_BASE into the PRF source key. For re-noise
-# contingencies (forward-only vs all-history), epsilon composition across
-# signals, and Δ=1, see docs/DIFFERENTIAL_PRIVACY.md.
+# Time-varying DP config, keyed by source_time -- see docs/README.md
+# § Differential privacy.
+# TODO: epsilon is a PLACEHOLDER and is not agreed yet -- it disagrees with the
+# spec doc and ignores composition across signals/age strata. Do not release on
+# it. See docs/README.md § TODO: epsilon is not agreed yet.
 DP_CONFIGS = [
     DpConfig(
         valid_from="2000-01-01",
@@ -167,9 +142,7 @@ DP_CONFIGS = [
     ),
 ]
 
-# Non-secret, per-source base label; the PRF source key is
-# f"{DP_SOURCE_KEY_BASE}-{config.key_epoch}" (domain separation from other
-# sources -- see docs/DIFFERENTIAL_PRIVACY.md).
+# Non-secret, per-source base label for the PRF source key.
 DP_SOURCE_KEY_BASE = "nickel"
 
 # Signals deliberately published WITHOUT DP noise (explicit allowlist, so an

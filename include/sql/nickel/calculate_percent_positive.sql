@@ -1,37 +1,18 @@
 DROP TABLE IF EXISTS {{ params.source }}.{{ params.to_table_name }};
 CREATE TABLE {{ params.source }}.{{ params.to_table_name }} AS
 -- Divide numerator by denominator to get percent positivity, and attach a
--- Wilson score confidence interval (ci_lower, ci_upper).
---
--- The interval is the Wilson score interval (z = 1.645, a 90% level), with the
--- DP Laplace noise variance folded into the score equation, matching the
--- sleepcycle pipeline (include/sql/sleepcycle/postprocess_to_percent.sql).
--- Wilson is asymmetric and well-behaved near 0/1 and for small n, so we publish
--- the two bounds directly rather than a single symmetric SE.
+-- Wilson score confidence interval (ci_lower, ci_upper) with the DP noise
+-- variance folded in. See dags/delphi_nickel/docs/README.md
+-- § Confidence intervals and § noise_var propagation into the CI.
 --
 -- Derivation: the score interval solves (prop - p)^2 = z^2 * Var(p) for p, where
 -- the variance carries both the binomial sampling term and the noise term:
 --   Var(p) = p(1-p)/n + c ,   c = noise_var / n^2
--- `noise_var` is the count-space variance of the noised numerator, PROPAGATED
--- from the DP step rather than recomputed here from a scale `b`: dp_noise emits
--- noise_var = 2*b^2 per daily county draw, the geo-aggregation and 7-day sum SUM
--- it (independent draws -> variances add; see nickel_geomapping_other_geos /
--- calculate_7d_sums). Dividing the count-space variance by n^2
--- converts it to proportion space, so c = noise_var / n^2 is the noise term.
--- noise_var = 0 (or NULL) for un-noised rows, leaving the plain Wilson interval.
 -- Solving the quadratic in p gives, with n = denom:
 --   center = ( prop + z^2/(2n) ) / ( 1 + z^2/n )
 --   margin = z * sqrt( prop*(1-prop)/n + z^2/(4n^2) + c*(1 + z^2/n) ) / ( 1 + z^2/n )
 --   ci_lower = clip(center - margin, 0, 1) ,  ci_upper = clip(center + margin, 0, 1)
 -- Ref: https://en.wikipedia.org/wiki/Binomial_proportion_confidence_interval#Wilson_score_interval
---
--- The noise term dominates for low-volume rows (small n, few events), which is
--- exactly where the DP perturbation matters most. The one approximation is that
--- n (denom, un-noised) is treated as exact / public; the denominator's own
--- variance is not folded in.
---
--- Rows with denom <= 0 are dropped, not published: Wilson is undefined at n = 0,
--- and a zero-denominator percent is meaningless anyway.
 WITH tbl_w_clipped_pct AS (
     SELECT
     signal,
@@ -44,11 +25,8 @@ WITH tbl_w_clipped_pct AS (
     -- Propagated count-space DP noise variance of the numerator; folded into the
     -- Wilson margin below. COALESCE guards a NULL from an un-noised passthrough.
     COALESCE(noise_var, 0) as noise_var,
-    -- DP noise lands on the numerator only, so for a low-volume signal/geo the
-    -- noised numerator can swing the proportion outside [0, 1] (even negative) --
-    -- clip to the valid range before publishing. This is the final post-process
-    -- step, after all geo-aggregation, so it can't bias upstream sums; it only
-    -- affects what's actually reported.
+    -- Clip last: DP noise can swing a low-volume proportion outside [0, 1].
+    -- See dags/delphi_nickel/docs/README.md § Step ordering.
     LEAST(GREATEST({{ params.value_col }} / {{ params.reference_col }}, 0), 1) as clipped_pct
     FROM {{ params.source }}.{{ params.from_table_name }}
     WHERE {{ params.reference_col }} > 0
