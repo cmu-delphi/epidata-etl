@@ -21,6 +21,7 @@ from dags.common.pipeline.utils.helper_functions import (
     resolve_config_bundle,
     run_sql,
 )
+from dags.delphi_nssp.utils.flash_tasks import flash_score_nssp_table
 from dags.delphi_nssp.utils.nssp_tasks import make_acq_table, normalize_nssp_table, nssp_geomapping
 
 
@@ -153,6 +154,9 @@ def nssp():
         CONST.PIPELINE_ID, GLOBAL_CONST.PG_CONN_ID, config["drop_temp_tables"], config["temp_table_pattern"]
     )
 
+    # Runs after versioning so nssp_versioned.main_latest has this run's data.
+    flash_scoring = flash_score_nssp_table(crosswalk_table_name)
+
     (
         config
         >> create_schemas
@@ -164,7 +168,7 @@ def nssp():
     )
 
     acq_table >> acquisition_task
-    versioning_tasks["after"] >> _cleanup
+    versioning_tasks["after"] >> flash_scoring >> _cleanup
     acquisition_task >> _cleanup
 
 

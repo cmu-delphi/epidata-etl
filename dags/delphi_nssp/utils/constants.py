@@ -140,6 +140,53 @@ GITHUB_SIGNALS_MAP = {
     "percent_visits_ari": "pct_ed_visits_ari",
 }
 
+# flash (anomaly detection, dags/common/pipeline/utils/flash.py) config.
+FLASH_EXTRA_KEY_COLS = []
+# hhs/census_region/census_division/msa/hrr have zero/ave fill_method variants
+# (state/nation/county/hsa_nci only have "source"); zero-filling would fake
+# anomalies, so score the ave-filled variant.
+FLASH_EXCLUDED_FILL_METHODS = ["zero"]
+# Sibling/comparison groups: one parent per geo_type, all built off the same
+# any-to-any crosswalk `_pairs` table. Nation has no parent, so it's excluded
+# from scoring.
+FLASH_SIBLING_PARENTS = {
+    "state": "hhs",
+    "hhs": "nation",
+    "county": "state",
+    "msa": "state",
+    "hrr": "state",
+    "hsa_nci": "state",
+    "census_division": "census_region",
+    "census_region": "nation",
+}
+# Force-include every state's top-scoring day so a map view is never blank.
+FLASH_BACKFILL_GEO_TYPES = ["state"]
+FLASH_HISTORY_DAYS = 60
+FLASH_SCORES_TABLE = "flash_scores"
+FLASH_GEO_AVG_TABLE = "flash_geo_avg"
+FLASH_SIGNAL_COUNTS_TABLE = "flash_signal_counts"
+
+FLASH_SCORES_COLUMN_TYPES = {
+    "signal": "TEXT",
+    "geo_type": "TEXT",
+    "geo_value": "TEXT",
+    "time_value": "DATE",
+    "window_days": "INT",
+    "value": "DOUBLE PRECISION",
+    "score": "DOUBLE PRECISION",
+    "reviewed": "INT",
+    "rank": "INT",
+}
+FLASH_GEO_AVG_COLUMN_TYPES = {
+    "geo_type": "TEXT",
+    "geo_value": "TEXT",
+    "average_score": "DOUBLE PRECISION",
+}
+FLASH_SIGNAL_COUNTS_COLUMN_TYPES = {
+    "signal": "TEXT",
+    "count": "BIGINT",
+}
+
 # Ignore these files during backfill. These can either be temporary or permanent
 # workarounds. Try to annotate a quick reason why files are ignored.
 IGNORED_FILES = set()
