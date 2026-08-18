@@ -1,14 +1,8 @@
 """Real-postgres wiring test for pophive's flash task (flash_tasks.py).
 
-The algorithm itself (leave-window-out diffs, cross-sectional scoring,
-rank/threshold/backfill/canary logic) is exhaustively unit-tested against
-pure polars frames in tests/common/test_flash.py -- nothing here re-verifies
-that math. This is a smoke test for the *wiring*: that
-`flash_score_pophive_table` reads from the right tables/columns
-(`pophive_versioned.main_latest`, the geomap crosswalk's `_pairs`/`_geo_pop`
-tables), that the flash.py SQL builders' output round-trips correctly
-through a raw cursor, and that the three output tables land with the
-expected schema.
+The algorithm itself is unit-tested in tests/common/test_flash.py; this is a
+smoke test that `flash_score_pophive_table` reads the right tables/columns
+and the three output tables land with the expected schema.
 """
 
 import datetime as dt
@@ -49,10 +43,8 @@ def _cleanup(pg_hook_delphi):
 
 
 def _seed_crosswalk(pg_hook):
-    """2 states per HHS region, 2 HHS regions under one nation -- enough for
-    score_against_groups to have a real (non-degenerate) cross-section at the
-    state level. `us` deliberately gets no geo_pop row, exercising the
-    missing-population fallback."""
+    """2 states per HHS region, 2 HHS regions under one nation. `us` gets no
+    geo_pop row, to exercise the missing-population fallback."""
     pairs = pl.DataFrame(
         {
             "from_type": ["state"] * 4 + ["hhs"] * 2,
@@ -86,18 +78,10 @@ def _seed_crosswalk(pg_hook):
 
 
 def _seed_versioned_table(pg_hook):
-    """20 days of daily data for 4 states (2 age groups each) + one nation
-    row; `geo2`/age_group "young" spikes 5 days before the run date. 20 days
-    (> the largest default window, 14) so a window=14 leave-window-out mean
-    has at least one valid position.
-
-    `main_latest` is a real materialized view here, not a plain table --
-    `flash_score_pophive_table` issues `REFRESH MATERIALIZED VIEW` against it
-    (see flash_tasks.py's comment on the versioning_tasks["after"] race), and
-    that statement errors outright against a plain table. Load rows into a
-    staging table, then define the matview over it, so the refresh is a
-    real (if no-op) refresh rather than untested.
-    """
+    """20 days for 4 states (2 age groups) + one nation row; geo2/"young"
+    spikes 5 days before the run date. `main_latest` is a real matview (not a
+    plain table) since flash_tasks.py issues REFRESH MATERIALIZED VIEW
+    against it."""
     today = dt.date.today()
     dates = [today - dt.timedelta(days=d) for d in range(19, -1, -1)]
     rows = []
@@ -165,18 +149,12 @@ def test_flash_score_pophive_table_writes_all_three_tables(pg_hook_delphi):
     assert {"signal", "geo_type", "geo_value", "age_group", "time_value", "window_days", "value", "score", "rank"} <= set(
         scores.columns
     )
-    # the spiking (signal, age_group) stream should be present and ranked.
     spiking = scores.filter((pl.col("geo_value") == "geo2") & (pl.col("age_group") == "young"))
     assert not spiking.is_empty()
     assert spiking["rank"].min() is not None
 
-    # composite signal identity: age_group folded into `signal`, original
-    # age_group column still present as passthrough metadata.
-    assert all("::" in s for s in scores["signal"].unique().to_list())
-
-    # nation has no parent in FLASH_SIBLING_PARENTS, so it gets no sibling
-    # group and is excluded from scoring entirely.
-    assert scores.filter(pl.col("geo_type") == "nation").is_empty()
+    assert all("::" in s for s in scores["signal"].unique().to_list())  # age_group folded into signal
+    assert scores.filter(pl.col("geo_type") == "nation").is_empty()  # no parent -> excluded from scoring
 
     assert not geo_avg.is_empty()
     assert set(geo_avg.columns) == {"geo_type", "geo_value", "average_score"}
@@ -186,8 +164,6 @@ def test_flash_score_pophive_table_writes_all_three_tables(pg_hook_delphi):
 
 
 def test_flash_score_pophive_table_carries_forward_untouched_signals(pg_hook_delphi):
-    """A signal present in a previous run's flash_scores but absent from this
-    run's source data should survive in the rebuilt table."""
     _seed_crosswalk(pg_hook_delphi)
     _seed_versioned_table(pg_hook_delphi)
 

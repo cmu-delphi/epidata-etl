@@ -1,11 +1,8 @@
 """Wires the generic flash anomaly-detection util (dags.common.pipeline.utils.flash)
 into pophive -- flash's reference integration (see docs/FLASH.md).
 
-Mirrors the dp_noise wiring pattern (`dp_noise_sleepcycle_table`/
-`dp_noise_nickel_table`): all the math lives in the shared, DB-free
-`flash.py`; this module just resolves table names, does the Postgres I/O,
-and knows pophive's own schema (its extra `age_group` key, its geo hierarchy,
-its fill_method variants).
+Mirrors the dp_noise wiring pattern: the math lives in the shared, DB-free
+`flash.py`; this module does the Postgres I/O and knows pophive's own schema.
 """
 
 from __future__ import annotations
@@ -35,9 +32,7 @@ from dags.common.pipeline.utils.helper_functions import log_rows
 
 logger = structlog.get_logger("flash_tasks")
 
-# One stream = one (signal [age_group folded in], geo_type, geo_value)
-# combination. geo_value alone (not geo_type/signal) is what "insurance"
-# sampling and the geo<->population/sibling joins key on.
+# One stream = (signal [age_group folded in], geo_type, geo_value).
 STREAM_KEY_COLS = ["signal", "geo_type", "geo_value"]
 GEO_KEY_COLS = ["geo_type", "geo_value"]
 
@@ -45,13 +40,9 @@ GEO_KEY_COLS = ["geo_type", "geo_value"]
 def _fetch_sql(pg_hook: PostgresHookDelphi, sql: str, params: dict) -> pl.DataFrame:
     """Execute a flash.py (sql, params) builder via a raw cursor.
 
-    `PostgresHookDelphi.get_df(..., parameters=...)` routes named `%()s`
-    parameters through polars' generic DBAPI executor, which decides
-    positional-vs-keyword unpacking by introspecting the cursor's `execute`
-    signature -- psycopg2's `execute` is a C method that doesn't introspect
-    cleanly, so a multi-key params dict doesn't reliably round-trip that
-    path. A raw `cursor.execute(sql, params)` is the same pattern
-    `dp_noise.py`'s callers already use and is unambiguous.
+    `get_df(..., parameters=...)` doesn't reliably handle multi-key named
+    params against psycopg2 (see polars' generic DBAPI executor); a raw
+    cursor avoids that, same as `dp_noise.py`'s callers.
     """
     conn = pg_hook.get_conn()
     try:
@@ -68,47 +59,22 @@ def _fetch_sql(pg_hook: PostgresHookDelphi, sql: str, params: dict) -> pl.DataFr
 def flash_score_pophive_table(crosswalk_table_name: str, **context) -> None:  # noqa: ARG001
     """Score every pophive (signal, age_group, geo) stream for anomalies.
 
-    Reads the last `CONST.FLASH_HISTORY_DAYS` of pophive's published data
-    from `pophive_versioned.main_latest` -- the same "current state" table
-    any other consumer reads, populated once versioning has run for this
-    file -- scores it with the generic flash util, and writes three tables
-    under the `pophive` schema:
-    - `flash_scores`: one row per (stream, window, day) kept by
-      `flash.rank_and_filter` (ranked/thresholded/backfilled/canary-spliced).
-    - `flash_geo_avg`: average score per geo, for a map-coloring view.
-    - `flash_signal_counts`: count of scored rows per signal.
-
-    All three are fully rebuilt each run (DROP + CREATE) -- carry-forward of
-    signals not recomputed this run still works because `rank_and_filter`
-    reads the previous run's `flash_scores` before it's dropped.
-
-    `age_group` is pophive's one extra key beyond what flash natively
-    expects; it's folded into the signal identity via `flash.fold_extra_keys`
-    before anything else, so the rest of the algorithm never needs to know
-    it exists.
+    Reads `CONST.FLASH_HISTORY_DAYS` of data from `pophive_versioned.main_latest`,
+    scores it, and rebuilds three `pophive` schema tables: `flash_scores`
+    (per stream/window/day), `flash_geo_avg` (per-geo average, for map
+    coloring), `flash_signal_counts` (per-signal count).
     """
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     config = FlashConfig(backfill_geo_types=CONST.FLASH_BACKFILL_GEO_TYPES)
 
     with timed("pophive.flash.duration_seconds", CONST.PIPELINE_ID):
-        # make_versioning_tasks's "after" (versioning_ingest) does NOT wait
-        # for its own matview refresh -- refresh_latest_task runs off of
-        # versioning_ingest in parallel with dequeue/rebuild, and isn't
-        # exposed in the {"before", "after"} dict callers wire against (see
-        # dags/common/pipeline/task_groups/versioning.py:237-247,287). A
-        # brand-new main_latest is created `WITH NO DATA` (initialize.sql),
-        # so a task wired right after "after" can race ahead of the refresh
-        # and hit "materialized view ... has not been populated". Rather than
-        # depend on DAG-graph timing (or on `build_metadata_tables`, which
-        # gates the *other* refresh task off entirely), flash refreshes the
-        # matview itself before reading it.
+        # versioning_tasks["after"] doesn't wait for main_latest's own
+        # refresh task (versioning.py:237-247,287), so a fresh matview can
+        # still be unpopulated here. Refresh it ourselves rather than race.
         pg_hook.run(f"REFRESH MATERIALIZED VIEW {CONST.PIPELINE_ID}_versioned.main_latest")
 
-        # Anchor every cutoff on the data's own latest date, not wall-clock
-        # `today()` -- pophive's reporting lag (weekly source + processing)
-        # regularly runs several weeks behind real-world today, so a
-        # today()-relative "last 14 days" scoring window can end up entirely
-        # after the newest row that exists, silently scoring nothing.
+        # Anchor cutoffs on the data's own latest date, not today() -- pophive
+        # can lag real time by weeks, which would otherwise score nothing.
         latest_date = pg_hook.get_first(f"SELECT MAX(time_value) FROM {CONST.PIPELINE_ID}_versioned.main_latest")[0]
         if latest_date is None:
             logger.warning("flash: pophive_versioned.main_latest is empty, skipping")
@@ -137,9 +103,7 @@ def flash_score_pophive_table(crosswalk_table_name: str, **context) -> None:  # 
         population = _fetch_sql(pg_hook, pop_sql, pop_params)
 
         # fill_null(1.0): a geo missing from the crosswalk's population table
-        # (shouldn't happen, but the crosswalk isn't flash's to guarantee)
-        # degrades to an unweighted (log(1) == 0) confidence term rather than
-        # nulling out every diff for that stream.
+        # degrades to unweighted (log(1) == 0) rather than nulling the diff.
         diffs = compute_stream_diffs(
             raw.join(population, on=GEO_KEY_COLS, how="left").with_columns(pl.col("population").fill_null(1.0)),
             key_cols=STREAM_KEY_COLS,
@@ -156,9 +120,7 @@ def flash_score_pophive_table(crosswalk_table_name: str, **context) -> None:  # 
             time_col="time_value",
             scoring_cutoff=scoring_cutoff,
         )
-        # Attach the raw value and pophive's own age_group column back for
-        # output -- score_against_groups only ever sees diffs, not the
-        # original measurements or passthrough metadata.
+        # Reattach the raw value and age_group -- score_against_groups only sees diffs.
         scored = scored.join(
             raw.select(*STREAM_KEY_COLS, "time_value", "age_group", "value").unique(
                 subset=[*STREAM_KEY_COLS, "time_value"]

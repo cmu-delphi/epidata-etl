@@ -173,11 +173,7 @@ def pophive():
         CONST.PIPELINE_ID, GLOBAL_CONST.PG_CONN_ID, config["drop_temp_tables"], config["file_ts"]
     )
 
-    # After versioning, pophive_versioned.main_latest reflects this run's
-    # data -- flash reads from there (not the temp long table cleanup drops),
-    # so ordering relative to cleanup doesn't matter functionally, but
-    # running after versioning and before cleanup keeps it visually grouped
-    # with the rest of the run's post-processing.
+    # Runs after versioning so pophive_versioned.main_latest has this run's data.
     flash_scoring = flash_score_pophive_table(crosswalk_table_name)
 
     (

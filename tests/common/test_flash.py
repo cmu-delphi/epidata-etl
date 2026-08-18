@@ -1,18 +1,9 @@
 """Tests for the flash anomaly-detection util (flash.py).
 
-Everything here is pure Python/polars -- no Airflow, no Postgres -- since
-flash.py is deliberately DB-free (same rationale as dp_noise.py: independent
-unit-testability). The two SQL-builder functions
-(`sibling_groups_sql`/`population_sql`) are tested as plain string/param
-builders; nothing here executes them against a real database.
-
-The `compute_stream_diffs`/`score_against_groups` tests use small,
-hand-computable synthetic streams so the expected values in this file are
-independently verifiable by hand (see the comment above each), not just
-"whatever the code currently produces" -- the failure mode this guards
-against is a refactor that's syntactically fine but silently changes which
-day counts as "the window start" or flips which side of the comparison is
-"exceeds".
+Pure Python/polars -- no Airflow, no Postgres. `compute_stream_diffs`/
+`score_against_groups` tests use small, hand-computable synthetic streams so
+expected values are independently verifiable, not just "whatever the code
+currently produces".
 """
 
 import datetime as dt
@@ -49,9 +40,6 @@ def test_fold_extra_keys_is_noop_with_no_extra_keys():
 
 
 def test_fold_extra_keys_composes_signal_and_keeps_original_columns():
-    """The one contract every future 'extra key' DAG relies on: the composite
-    name is deterministic and the original column survives as passthrough
-    metadata."""
     df = pl.DataFrame({"signal": ["covid_n_ed"], "age_group": ["65+"], "value": [3.0]})
     out = fold_extra_keys(df, signal_col="signal", extra_key_cols=["age_group"])
     assert out["signal"].to_list() == ["covid_n_ed::65+"]
@@ -68,14 +56,9 @@ def test_fold_extra_keys_supports_multiple_extra_columns_in_order():
 
 
 def test_stream_diffs_flags_a_spike_with_a_large_deviation():
-    """12 days, one geo, a single spike (40 vs a ~10-11 baseline) on day 6
-    (index 5), window=3, with one missing day (index 3). By hand: total over
-    the 11 observed days = 145, so the leave-window-out mean excluding the
-    window [day6,day7,day8]=[40,10,11] (sum 61, count 3) is
-    (145-61)/(11-3) = 10.5; scale = ln(#observed) = ln(11) ~= 2.397895. diff
-    at offset 0 (the spike itself) = (40 - 10.5) * ln(11) ~= 70.738 -- far
-    larger in magnitude than any other offset/day in the stream.
-    """
+    """window=3, spike=40 on day index 5 (window [40,10,11]), 11 observed of
+    12 days (one None). By hand: predict = (145-61)/(11-3) = 10.5; diff at
+    offset 0 = (40-10.5) * ln(11) ~= 70.738."""
     dates = _dates("2024-01-01", 12)
     values = [10.0, 12.0, 11.0, None, 9.0, 40.0, 10.0, 11.0, 9.0, 10.0, 12.0, 11.0]
     df = pl.DataFrame({"geo": ["a"] * 12, "date": dates, "value": values})
@@ -86,19 +69,15 @@ def test_stream_diffs_flags_a_spike_with_a_large_deviation():
     assert spike_row.height == 1
     assert spike_row["diff"].item() == pytest.approx(29.5 * math.log(11), abs=1e-6)
 
-    # Windows that merely *contain* the spike day at a later offset are also
-    # perturbed (e.g. the window starting the day before), so the right claim
-    # isn't "every other cell is small" -- it's that no other cell in the
-    # whole table is as extreme as the spike's own window-start value.
+    # Windows containing the spike at a later offset are also perturbed, so
+    # assert the spike's own cell is the global max rather than "all others small".
     max_abs_diff = diffs.select(pl.col("diff").abs().max()).item()
     assert max_abs_diff == pytest.approx(spike_row["diff"].item())
 
 
 def test_stream_diffs_excludes_the_final_day_of_each_stream():
-    """The window can never start at a position where it wouldn't fully fit,
-    so the very last day of a stream's own date range never appears as an
-    offset-0 (window-start) row -- a day-by-day guard preserved from the
-    original, not a filtering bug."""
+    """A window can't start where it wouldn't fully fit, so the last day
+    never appears as an offset-0 row."""
     dates = _dates("2024-01-01", 10)
     df = pl.DataFrame({"geo": ["a"] * 10, "date": dates, "value": [1.0] * 10})
     diffs = compute_stream_diffs(df, key_cols=["geo"], time_col="date", value_col="value", windows=[3])
@@ -112,8 +91,7 @@ def test_stream_diffs_requires_nonempty_windows():
 
 
 def test_stream_diffs_weight_col_scales_the_deviation():
-    """A higher population multiplies the deviation's magnitude (more
-    confidence in a big-population stream's estimate), but not its sign."""
+    """Higher population scales up the deviation's magnitude, not its sign."""
     dates = _dates("2024-01-01", 5)
     df = pl.DataFrame(
         {
@@ -129,21 +107,16 @@ def test_stream_diffs_weight_col_scales_the_deviation():
     spike_a = diffs.filter((pl.col("geo") == "a") & (pl.col("date") == dates[2]))["diff"].item()
     spike_b = diffs.filter((pl.col("geo") == "b") & (pl.col("date") == dates[2]))["diff"].item()
     assert spike_a > 0 and spike_b > 0
-    assert spike_b > spike_a  # same underlying deviation, larger population -> larger scaled diff
+    assert spike_b > spike_a  # same deviation, larger population -> larger scaled diff
 
 
 # --- score_against_groups -------------------------------------------------------
 
 
 def test_score_against_groups_matches_hand_computed_scores():
-    """4 sibling geos in 2 comparison groups {a,b} and {c,d}; 'b' spikes on
-    day 6. By hand (see score_against_groups's docstring for the mechanics):
-    at offset 0 on the spike day, group {a,b}'s pooled max is dominated by
-    b's huge deviation, while group {c,d}'s pooled max is the ordinary
-    baseline value -- so 'a' (in the spiking group but not spiking itself)
-    should see exactly one of its two comparison groups (its own) exceed it,
-    giving a lower score than a day with no anomaly anywhere.
-    """
+    """4 geos in 2 groups {a,b}/{c,d}; 'b' spikes on day 6. Group {a,b}'s
+    pooled max is dominated by b, {c,d}'s is the baseline value -- so 'b'
+    scores 0 (nothing exceeds it) and a/c/d score 1/6 (see docstring)."""
     dates = _dates("2024-01-01", 12)
     rows = []
     for i, d in enumerate(dates):
@@ -181,10 +154,8 @@ def test_score_against_groups_matches_hand_computed_scores():
 
 
 def test_score_against_groups_respects_scoring_cutoff_but_pools_full_history():
-    """The comparison pool must still be built from every date passed in, even
-    when `scoring_cutoff` restricts which of the stream's own dates get a
-    score -- otherwise an old spike would silently vanish from the
-    comparison distribution instead of just from the output rows."""
+    """The pool is built from every date, even though `scoring_cutoff`
+    restricts which own-dates get scored."""
     dates = _dates("2024-01-01", 12)
     rows = []
     for i, d in enumerate(dates):
@@ -208,11 +179,7 @@ def test_score_against_groups_respects_scoring_cutoff_but_pools_full_history():
         time_col="date",
         scoring_cutoff=dates[8],
     )
-    # the spike day (index 5) is before the cutoff -- no row scored for it.
-    assert scored.filter(pl.col("date") == dates[5]).is_empty()
-    # but a later, otherwise-unremarkable day for 'a' still "knows about" the
-    # spike because the pool wasn't restricted -- 'a' never exceeds anyone
-    # so its score should reflect ordinary (unremarkable) behavior, i.e. 1.0.
+    assert scored.filter(pl.col("date") == dates[5]).is_empty()  # spike day is before the cutoff
     later = scored.filter((pl.col("date") == dates[9]) & (pl.col("geo_value") == "a"))
     assert later["score"].item() == pytest.approx(1.0)
 
@@ -285,9 +252,7 @@ def test_rank_and_filter_backfills_configured_geo_types_even_below_threshold():
         time_col="time_value",
         config=FlashConfig(score_threshold=0.99, backfill_geo_types=["state"], insurance_sample_n=0, rng_seed=0),
     )
-    # every stream is geo_type "state", so all 3 get force-included despite
-    # none clearing the score threshold.
-    assert set(out["signal"].to_list()) == {"sig0", "sig1", "sig2"}
+    assert set(out["signal"].to_list()) == {"sig0", "sig1", "sig2"}  # all force-included
 
 
 def test_rank_and_filter_carries_forward_signals_not_recomputed_this_run():
