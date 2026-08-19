@@ -9,7 +9,6 @@ from airflow.sdk import Asset
 from dags.common.core import constants as GLOBAL_CONST
 from dags.common.pipeline.utils.dp_noise import DpConfig
 
-# How often the sensor polls for new data
 POKE_INTERVAL_IN_MIN = 10
 
 # Name this unique to your DAG, so we can target this setting in our Astro deploys
@@ -18,11 +17,9 @@ SCHEDULE_OVERRIDE = os.getenv("NICKEL_ASSET_SCHEDULE", None)
 SCHEDULE = SCHEDULE_OVERRIDE or (None if GLOBAL_CONST.RUNTIME_ENVIRONMENT == "local" else "@continuous")
 
 
-# Required constants, commonly used in most dags
 PIPELINE_ID = "nickel"
 S3_FILEPREFIX = "pull_data"
 
-# Connection id unique to pipeline
 SSH_CONN_ID = "nickel_default"
 SRC_PATH_PREFIX = "/to_cmu"
 SOURCE_TYPE = "encountertype_pathogens"

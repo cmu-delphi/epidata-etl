@@ -60,7 +60,6 @@ def nickel_backfill_dag():
                 bucket_name=GLOBAL_CONST.AWS_S3_BUCKET,
                 date_to_check=target_date,
             )
-            # do nothing if there aren't files for this day
             if len(all_files) == 0:
                 raise AirflowSkipException
             logger.info("All files for date: ", target_date=target_date, all_files=all_files)
@@ -87,9 +86,8 @@ def nickel_backfill_dag():
         throttle_asset_event(
             context,
             dag_id=CONST.PIPELINE_ID,
-            sources=[
-                "main"
-            ],  # Only one queue for Pophive, since there is only one file source and one versioning table.
+            # One queue: one file source, one versioning table.
+            sources=["main"],
             queue_key=merged_file["filename"],
             report_ts_nominal=pendulum.from_format(merged_file["source_date"], "YYYYMMDD"),
         )

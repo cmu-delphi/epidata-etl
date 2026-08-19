@@ -112,11 +112,9 @@ def nickel():
                 "from_table_name": load_table_name,
                 "to_table_name": normalized_table_name,
                 "now": f"{config['source_date']}",
-                # Remove rows where all key columns are missing.
                 "geo_cols": list(CONST.RAW_LOCATION_COLUMNS.keys()) + ["age_group"],
-                # Drop unused encountertypes
                 "encountertypes_to_keep": tuple(CONST.ENCOUNTERTYPES_MAP.keys()),
-                # Group raw encountertypes into inpatient/outpatient/ed groups.
+                # Rename delphi_* buckets to the ip/op/ed signal suffixes.
                 "encountertype_map": list(CONST.ENCOUNTERTYPES_MAP.items()),
                 "encountertype_groups": list(set(CONST.ENCOUNTERTYPES_MAP.values())),
                 "signal_columns": list(CONST.VALUE_COLUMNS.keys()),
@@ -134,7 +132,6 @@ def nickel():
     def postprocess_to_percent_task(from_table, to_table, **context):
         hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
 
-        # Get sets of keys (geo type, etc) to keep
         keep_key_df = pl.read_csv(CONST.KEEP_GEOS_LIST_PATH, schema_overrides={"geo_value": pl.Utf8})[["geo_type", "geo_value", "signal", "age_group"]]
         keep_key_tuples = [tuple(x) for x in keep_key_df.iter_rows()]
         hook.run_template(
@@ -249,10 +246,6 @@ def nickel():
         >> postprocess_to_percent
     )
 
-    # Versioning MVP.
-    # 1. Compute percent positive + CI bounds from the smoothed table. (done above)
-    # 2. Setup versioning tables and triggers.
-    # 3. Load everything from the percent-positive table into the versioned table.
     versioning_tasks = make_versioning_tasks(
         GLOBAL_CONST.PG_CONN_ID,
         CONST.PIPELINE_ID,
