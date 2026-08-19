@@ -6,7 +6,7 @@ from airflow.task.trigger_rule import TriggerRule
 from dags.delphi_population.utils.constants import POPULATION_COLUMNS
 
 
-@task(trigger_rule=TriggerRule.NONE_FAILED_MIN_ONE_SUCCESS)
+@task(trigger_rule=TriggerRule.NONE_FAILED_MIN_ONE_SUCCESS)  # upstream branch skips one of two paths per year
 def join_years_upload_postgres(
     db_conn_id: str,
     aws_conn_id: str,
@@ -22,7 +22,7 @@ def join_years_upload_postgres(
 
     Parameters
     ----------
-    list_of_year_filenames: a list of (year, s3_key) tuples, as created by a CensusOperator
+    list_of_year_filenames: (year, s3_key) pairs for files written by CensusOperator
     geo_level: the geo level used
     dataset_ids: the dictionary of dataset name mappings
     schema: the postgres schema to write to
@@ -41,9 +41,7 @@ def join_years_upload_postgres(
     s3_hook = S3Hook(aws_conn_id=aws_conn_id)
 
     polars_results = []
-    # translate each result into a DataFrame and add a year column
     for year, s3_key in list_of_year_filenames:
-        # Read to Polars from S3.
         with tempfile.TemporaryDirectory() as tmp_dir:
             downloaded_path = s3_hook.download_file(
                 key=s3_key, bucket_name=s3_bucket, local_path=tmp_dir, preserve_file_name=True
@@ -53,10 +51,10 @@ def join_years_upload_postgres(
             single_polars = single_polars.drop("state", strict=False)
         polars_results.append(single_polars)
     yearly_pop = pl.concat(polars_results)
-    # county data separates the fips into separate columns, so we concatenate
+    # County FIPS arrives split across a state and a county column.
     if geo_level[0] == "county":
         yearly_pop = yearly_pop.with_columns(county=pl.col("state") + pl.col("county")).drop("state")
-    # rename the data columns, and "lengthen" the `geo_level` into a separate column
+    # Rename the data columns and turn geo_level into a column of its own.
     yearly_pop = (
         yearly_pop.rename(dataset_ids)
         .rename({geo_level[0]: "geo_value"})

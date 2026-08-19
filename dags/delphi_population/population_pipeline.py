@@ -59,7 +59,6 @@ def population():
 
                     @task_group(group_id=f"{year}")
                     def maybe_pull():
-                        # do we already have this saved in the bucket?
                         should_pull = BranchPythonOperator(
                             task_id=f"determine_pull_method_{task_str}",
                             python_callable=_branch_on_s3_key,
@@ -81,7 +80,7 @@ def population():
                             s3_bucket=GLOBAL_CONST.AWS_S3_BUCKET,
                             s3_key=f"{CONST.DAG_ID}/pull_data_{task_str}_{'{{ ds_nodash }}'}.csv.gz",
                         )
-                        # TODO this is apparently needed to allow a pass-through if the data doesn't need to be pulled
+                        # Pass-through branch for when the file is already in S3.
                         pull_data_from_s3 = EmptyOperator(task_id="no_op")
                         should_pull >> [pull_data_from_api, pull_data_from_s3]  # type: ignore
 
@@ -99,7 +98,6 @@ def population():
                     schema=CONST.DAG_ID,
                     table_name=str(geo),
                 )  # type: ignore
-                # ignoring the ds_nodash arg b/c that is supplied to the task by airflow
                 year_jobs >> joining_data  # type: ignore
 
             geo_dataset_jobs.append(pull_format())
