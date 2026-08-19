@@ -64,24 +64,20 @@ def sleepcycle_backfill_dag():
         start_date = pendulum.from_format(context["params"]["start_date"], "YYYY-MM-DD")
         end_date = pendulum.from_format(context["params"]["end_date"], "YYYY-MM-DD")
 
-        # Get all files metadata from S3 for this pipeline
         s3_files = get_s3_all_files_metadata(GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID)
 
-        # Filter down to just the files within the date range
         s3_files = [
             s3_file
             for s3_file in s3_files
             if start_date <= pendulum.from_format(s3_file.source_date, "YYYYMMDD", tz="UTC") <= end_date
         ]
 
-        # Filter out problematic files before any further processing
+        # Files known to break the pipeline; see CONST.IGNORED_FILES.
         s3_files = [f for f in s3_files if f.filename not in CONST.IGNORED_FILES]
 
-        # If all files are requested, just return
         if context["params"]["load_all_files"]:
             result = [s3_file.__dict__ for s3_file in s3_files]
         else:
-            # Else, group by source date and pick out the latest file for each date.
             latest_file_by_date = {}
             for s3_file in s3_files:
                 source_date = s3_file.source_date
@@ -118,10 +114,8 @@ def sleepcycle_backfill_dag():
         )
         yield Metadata(CONST.ASSET, merged_file)
 
-    # Due to luck, the Assets will be generated in the order of the input list,
-    # but Airflow doesn't guarantee this. It might change in the future. I don't
-    # know a way to future proof this. We'll just have to hope that doesn't
-    # happen.
+    # Asset events happen to come out in input-list order today, but Airflow
+    # gives no such guarantee for expanded tasks.
     create_asset_events.expand(file_dict=get_files_list())
 
 

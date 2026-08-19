@@ -16,8 +16,8 @@ This pipeline runs in *count* space and differs in shape from the other indicato
                  itself, so the smoothed signal starts CONST.SMOOTHING_WINDOW_DAYS - 1
                  days later than the raw one
     post-process divide numerator/denominator back to a percent, clip [0,100],
-                 and drop some locations from CONST.CENSORED_GEOS (small enough to potentially
-                 extremely noise after DP noising process) before the long/versioning table
+                 and withhold locations in CONST.CENSORED_GEOS that are too small
+                 to survive DP noise, before the long/versioning table
 
 Why count space: see docs/README.md "Count-space pipeline". The DP math lives in
 `dp_noise.py` (pure, unit tested); this module wires it to the database.
@@ -284,27 +284,25 @@ def smooth_sleepcycle_counts(file_ts, load_table_prefix, **context) -> str:
 def postprocess_sleepcycle_to_long(file_ts, load_table_prefix, **context):
     """Divide counts back to a percent, clip to [0,100], insert into the long table.
 
-    Runs once over the raw all-geo counts and once over the smoothed counts,
-    emitting the raw signal and the `<signal>_7dav` smoothed signal. This is the
+    Runs over the smoothed all-geo counts, emitting the `<signal>_7dav` signal.
+    The template also supports a raw-signal pass (signal_suffix=''), currently
+    unused since `sources` below lists only the smoothed table. This is the
     only place numerator and denominator are paired and the only non-linear step.
     Also emits the Wilson score confidence interval with the propagated DP noise
     variance folded in (the math and propagation chain are documented in
     postprocess_to_percent.sql).
 
-    This is also the publication boundary for geo-censoring and full-indicator censoring:
-
-    CONST.CENSORED_GEOS (state and sub-state geotypes) are computed upstream
-    for internal QA but not all component locations are published. Only
-    CONST.UNCENSORED_GEOS + allowed locations from the KEEP_GEOS_LIST reach the
-    long/versioning table.
+    This is also the publication boundary for geo-censoring and full-indicator censoring.
+    CONST.CENSORED_GEOS (state and sub-state geotypes) are computed upstream for
+    internal QA, but only some of their locations are published: CONST.UNCENSORED_GEOS
+    plus the locations on KEEP_GEOS_LIST reach the long/versioning table.
 
     We are currently only reporting 7dav smoothed indicators. Daily data
     is required for DP noising, so we carry it through to nearly the end of the pipeline.
     """
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-    # Publication-boundary guard (kept even though the CI now reads the propagated
-    # `_noise_var` measure rather than a scale from here): every published numerator must be
-    # either DP-configured for this snapshot or explicitly on the UNNOISED_MEASURES
+    # Publication-boundary guard: every published numerator must be either
+    # DP-configured for this snapshot or explicitly on the UNNOISED_MEASURES
     # allowlist. A numerator that is neither is an omission -> fail loud, mirroring
     # noise_long_table, so an un-noised release can't ship silently.
     config = resolve_dp_config(CONST.DP_CONFIGS, _source_time(file_ts))
@@ -316,11 +314,9 @@ def postprocess_sleepcycle_to_long(file_ts, load_table_prefix, **context):
                 f"explicitly as un-noised"
             )
     long_table = f"{load_table_prefix}_{CONST.LONG_TABLE_NAME}_{file_ts}"
-    # Only publish smoothed indicators for now
     sources = [
         (f"{load_table_prefix}_counts_smoothed_{file_ts}", CONST.SMOOTHED_SUFFIX),
     ]
-    # Get pairs of geo_type, geo_value to keep
     keep_geos_df = pl.read_csv(CONST.KEEP_GEOS_LIST_PATH, schema_overrides={"geo_value": pl.Utf8})[
         ["geo_type", "geo_value"]
     ]
@@ -339,6 +335,4 @@ def postprocess_sleepcycle_to_long(file_ts, load_table_prefix, **context):
             },
             context=context,
         )
-        # Cumulative: postprocess appends both the raw and _7dav signals into the
-        # same long table, so the second line is the total handed to versioning.
         log_rows(pg_hook, CONST.PIPELINE_ID, long_table, step=f"long_after{signal_suffix or '_raw'}")

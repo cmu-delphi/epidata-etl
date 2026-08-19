@@ -41,7 +41,7 @@ LONG_TABLE_NAME = "long"
 # pct_cough_2_plus Float, pct_cough_10_plus Float (both PERCENT, 0-100).
 DATE_COLUMN_NAME = "date"
 GEO_COLUMN_NAME = "county_geoid"  # 5-digit county FIPS, e.g. 27127
-SAMPLE_SIZE_COLUMN = "user_count"  # denominator n for the DP Laplace scale
+SAMPLE_SIZE_COLUMN = "user_count"  # denominator n; normalize multiplies proportions by it to back out counts
 
 # Every value column we *could* expand to long format (measure == column name).
 ALL_MEASURES = [
@@ -61,10 +61,11 @@ ALL_MEASURES = [
 # DP_CONFIGS epsilon entry -- or a deliberate UNNOISED_MEASURES listing. The
 # pipeline hard-fails (noise_long_table / postprocess) otherwise rather than
 # shipping the new measure published un-noised.
-ACTIVE_MEASURES = ["pct_cough_2_plus", "pct_cough_10_plus"]
-# normalize pivots only the measures here whose source column actually exists in
-# the snapshot -- old snapshots predate pct_cough_10_plus but still yield
+#
+# normalize pivots only the measures here whose source column exists in the
+# snapshot -- old snapshots predate pct_cough_10_plus but still yield
 # pct_cough_2_plus. See docs/README.md "Adaptive snapshot schema".
+ACTIVE_MEASURES = ["pct_cough_2_plus", "pct_cough_10_plus"]
 
 # Measures stored as a [0, 100] percentage in the source. normalize scales these
 # to a [0, 1] proportion (value / 100) before backing out the count (value*n), so
@@ -172,12 +173,9 @@ VERSIONING_SCHEMA = {
 DP_CONFIGS = [
     DpConfig(
         valid_from="2000-01-01",
-        # epsilon_total / (n_measures * w) with epsilon_total=1, w=1
-        # The `w` factor is used for w-event DP (uniform composition approach -- see spec
-        # "Privacy and censoring"), which protects users over a `w`-day window.
-        # We are currently not using w-event DP, but it may be helpful in other data streams.
-        # Exact rationals: the canonical-key token is the reduced p/q, so the
-        # split stays exact. See dp_noise._epsilon_token.
+        # ε_total=1 split uniformly over the 2 nested measures, no w-event window.
+        # Exact rationals keep the canonical-key token exact (see
+        # dp_noise._epsilon_token and docs/README.md "Budget ledger").
         measure_epsilons={"pct_cough_2_plus": Fraction(1, 2), "pct_cough_10_plus": Fraction(1, 2)},
         key_epoch=2,
     ),
