@@ -10,7 +10,6 @@ PIPELINE_ID = "nssp"
 ASSET_NAME = f"{PIPELINE_ID}_{ASSET_SUFFIX}"
 ASSET = Asset(ASSET_NAME)
 
-# Schedule override based on environment
 SCHEDULE_OVERRIDE = os.getenv("NSSP_SOCRATA_ASSET_SCHEDULE", None)
 # Continuous everywhere except local, where it's manual (set SCHEDULE_OVERRIDE to change).
 SCHEDULE = SCHEDULE_OVERRIDE or (None if RUNTIME_ENVIRONMENT == "local" else "@continuous")
@@ -35,7 +34,6 @@ DATASET_MAPPING = {SOCRATA_PREFIX: "rdmq-nq56"}
 GITHUB_PREFIX = "github"
 VALID_PREFIXES = [SOCRATA_PREFIX, GITHUB_PREFIX]
 
-# data-aware constants (column names, types, and values)
 DATE_COLUMN_NAME = "week_end"
 GEOS = os.getenv("NSSP_GEOS", "nation,state,hhs,census_region,census_division,hrr,msa,county,hsa_nci").split(",")
 EXTRACT_ONLY_GEOS = ["nation", "county", "hsa_nci"]
@@ -44,10 +42,6 @@ CROSSWALK_VERSION = 20251017
 
 NSSP_SLACK_CONN_ID = "nssp_slack_conn_id"
 
-# If "day", then the second report in a day will be treated as a patch. If
-# "week", then the second report in a week will be treated as a patch. If
-# "hour", then the second report in an hour will be treated as a patch. And so
-# on.
 LONG_TABLE_PRIMARY_KEYS = ["signal", "geo_type", "geo_value", "fill_method", "time_value"]
 LONG_TABLE_COLUMN_TYPES = {
     "signal": "TEXT",
@@ -113,7 +107,9 @@ VERSIONING_SCHEMA = {
     # "partition_values": list(SIGNALS_MAP.values()),
 }
 
-# github has it's own definitions for right now until it gets turned into an asset
+# The GitHub parquet carries a different column set than the Socrata CSV. Both
+# maps below are currently unused. The pipeline runs RAW_*_COLUMNS and
+# SIGNALS_MAP for both sources.
 ALL_GITHUB_COLUMNS = {
     DATE_COLUMN_NAME: "date",
     "geography": "text",
