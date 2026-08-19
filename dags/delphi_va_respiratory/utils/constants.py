@@ -19,7 +19,7 @@ ASSET = Asset(ASSET_NAME)
 
 LOOKBACK_DAYS = 60
 
-# Dedup window: compare a candidate against the last N files of the SAME reference day
+# Dedup window: compare a candidate against the last N files of the same reference day.
 N_DEDUP_FILES = 4
 
 # website info

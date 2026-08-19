@@ -21,7 +21,7 @@ def is_csv_response(resp: requests.Response) -> bool:
 
 
 def gzip_normalized(content: bytes) -> bytes:
-    """Gzip content with mtime=0 and the OS byte normalized, for platform-independent hashes."""
+    """Gzip with mtime=0 and OS byte 255 so the md5 matches files already in S3 across Python/zlib versions."""
     gzipped = bytearray(gzip.compress(content, mtime=0))
     gzipped[9] = 255
     return bytes(gzipped)
