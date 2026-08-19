@@ -1,6 +1,5 @@
 DROP TABLE IF EXISTS {{ params.source }}.{{ params.to_table_name }};
 
--- Cast to appropriate types and rename columns.
 CREATE TABLE {{ params.source }}.{{ params.to_table_name }} AS
 SELECT
 {% set src_cols = params.column_map | map(attribute=0) | list -%}
@@ -9,7 +8,6 @@ CAST({{ src }} AS {{ pg_type }}) AS {{ target }}{{ "," if not loop.last else "" 
 {% endfor -%}
 FROM {{ params.source }}.{{ params.from_table_name }};
 
--- Lower case.
 UPDATE {{ params.source }}.{{ params.to_table_name }}
 SET geo_value = LOWER(geo_value);
 
