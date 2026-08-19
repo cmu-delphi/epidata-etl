@@ -30,7 +30,7 @@ def make_versioning_tasks(
     raw_file_name: str,
     versioning_config: dict,
     version_table_name: str = "main",
-    # Dmitry: ~1e-08 for double precision on my machine. https://docs.python.org/3/library/sys.html#sys.float_info
+    # sqrt(double-precision epsilon) is ~1e-08. https://docs.python.org/3/library/sys.html#sys.float_info
     value_tolerance: float = math.sqrt(sys.float_info.epsilon),
     pipeline_run_schema: str = "versioning",
 ):  # pragma: no cover
@@ -191,9 +191,9 @@ def make_versioning_tasks(
     ):
         pg_hook = PostgresHookDelphi(postgres_conn_id=PG_CONN_ID)
 
-        # We get the time here because I need to make sure the insertion order
-        # into this table is monotonic in this time index. I suspect the logic
-        # might break otherwise.
+        # report_ts_actual is the wall-clock ingest time, so pipeline_runs rows for
+        # the same report_ts_nominal are ordered by ingest (ingest-setup.sql breaks
+        # ties on report_ts_actual DESC).
         report_ts_actual = pendulum.now(tz="UTC").to_datetime_string()
 
         init_versioning_with_indices = versioning_config.get("init_versioning_with_indices", True)
@@ -251,11 +251,10 @@ def make_versioning_tasks(
 
     _rebuild = finalize_versioning_with_indices_task(version_table_name, versioning_config)
 
-    # TriggerRule.ALL_DONE ensures this runs even if upstream tasks fail. This
-    # NONE_FAILED_MIN_ONE_SUCCESS ensures this only fires if at least one
-    # upstream actually ran (not all skipped). This prevents the skipped
-    # branch in claims (inpatient vs outpatient) from prematurely dequeueing.
-    # If the active branch fails, the stale entry timeout handles cleanup.
+    # NONE_FAILED_MIN_ONE_SUCCESS: dequeue only when at least one upstream
+    # actually ran, not when all of them skipped. That keeps the skipped branch
+    # in claims (inpatient vs outpatient) from dequeueing the active branch's
+    # entry. If the active branch fails, the stale entry timeout cleans up.
     @task(trigger_rule=TriggerRule.NONE_FAILED_MIN_ONE_SUCCESS)
     def dequeue_run(raw_file_name, version_table_name, **context):
         pg_hook = PostgresHookDelphi(postgres_conn_id=PG_CONN_ID)
@@ -281,8 +280,8 @@ def _check_versioning_ledger(pg_hook, params):
     pipeline_runs, leaving orphaned rows. Those orphans make ingest-setup.sql's
     next_pipeline CTE return a non-NULL next_pipeline_ts, which forces
     ingest-insert.sql to write every row CLOSED, so the table ends up with zero
-    open rows and updates silently stop forever (see the prod incident this
-    guard was added for). Detect that state here and fail loudly instead.
+    open rows and updates silently stop forever. Detect that state here and fail
+    loudly instead.
 
     Only runs at or after the incoming report_ts_nominal count: next_pipeline
     ignores older runs, so an older ledger entry with no rows (an issue whose
@@ -345,7 +344,9 @@ def run_versioning_ingest(pg_hook, params, context, make_metadata_tables: bool =
     """Run the versioning ingest pipeline, timing each SQL step.
 
     Executes ingest-setup, ingest-previous-version, ingest-enrich, ingest-update,
-    ingest-insert, and optionally metadata.sql in a single transaction.
+    ingest-insert, and optionally metadata.sql. ingest-setup commits on its own
+    so it releases the shared advisory lock early; the remaining steps share one
+    transaction.
 
     DDL (initialize.sql + triggers.sql) is handled by the upstream
     versioning_setup_task, which runs in its own transaction before this.

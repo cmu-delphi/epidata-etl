@@ -1,14 +1,9 @@
-"""
-AB Test creating tables given different overwrite params This is to verify that
-the conditional logic in create_and_overwrite_tables.sql works as intended i.e.
-When the same table is created twice, setting overwrite to False should fail
-while setting it to True should succeed
+"""A/B check of create_and_overwrite_tables.sql with overwrite True vs False.
 
-The two flows (no_overwrite and overwrite) are for seeing what
-"create_and_overwrite_tables.sql" does with overwrite=True vs overwrite=False.
-We expect the overwrite one to work every time, while the no_overwrite one
-should fail for duplicate table error. Re-running the DAG with no interference
-means the no_overwrite job will fail.
+Each flow creates the same table twice. The overwrite flow should succeed every
+time; the no_overwrite flow should fail on its second create with a duplicate
+table error. On a rerun the table already exists, so no_overwrite_1 fails
+instead. Either failure is the expected result.
 """
 
 import os
@@ -83,10 +78,8 @@ def test_env():
 
     create_schemas >> [overwrite_1, no_overwrite_1]
 
-    # This works
     overwrite_1 >> overwrite_2
 
-    # This fails as expected
     no_overwrite_1 >> no_overwrite_2
 
 

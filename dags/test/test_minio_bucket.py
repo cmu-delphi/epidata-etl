@@ -8,7 +8,6 @@ import requests
 from airflow import DAG
 from airflow.providers.standard.operators.python import PythonOperator
 
-# Default arguments for the DAG
 default_args = {
     "owner": "airflow",
     "depends_on_past": False,
@@ -16,7 +15,6 @@ default_args = {
     "email_on_retry": False,
 }
 
-# Define the DAG
 dag = DAG(
     "test_minio_bucket",
     default_args=default_args,
@@ -26,17 +24,14 @@ dag = DAG(
 )
 
 
-# Define the Python function to curl the API and save the response to S3
 def curl_api_to_s3(**kwargs):
     response = requests.get("https://api.delphi.cmu.edu/epidata/covidcast/meta")
     response_text = response.text
 
-    # Save the response to a local file
     local_file_path = "/tmp/api_response.txt"
     with open(local_file_path, "w") as file:
         file.write(response_text)
 
-    # Upload the file to S3
     s3 = boto3.client(
         "s3",
         aws_access_key_id=os.getenv("AWS_ACCESS_KEY_ID"),
@@ -46,10 +41,8 @@ def curl_api_to_s3(**kwargs):
     s3_file_path = "test-minio-bucket/api_response_{}.txt".format(datetime.now().strftime("%Y-%m-%d-%H%MZ"))
     s3.upload_file(local_file_path, bucket_name, s3_file_path)
 
-    # Clean up the local file
     os.remove(local_file_path)
 
-    # Push the S3 file path to XCom
     s3_url = f"s3://{bucket_name}/{s3_file_path}"
     kwargs["ti"].xcom_push(key="s3_url", value=s3_url)
 
@@ -61,7 +54,6 @@ def curl_api_to_s3(**kwargs):
 #    print("Processing response from:", s3_url)
 
 
-# Define the tasks
 curl_task = PythonOperator(
     task_id="curl_api_to_s3",
     python_callable=curl_api_to_s3,
@@ -75,5 +67,4 @@ curl_task = PythonOperator(
 #    dag=dag,
 # )
 
-# Set the task dependencies
 curl_task
