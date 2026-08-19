@@ -13,11 +13,12 @@ from dags.delphi_claims_data.utils.nowcast_outpatient_eval_configs import (
 )
 
 _DATE_QUERY = """
-    SELECT DISTINCT report_ts_nominal_start
+    SELECT MIN(report_ts_nominal_start)
     FROM claims_data_versioned.outpatient_ov
     WHERE report_ts_nominal_start BETWEEN %s AND %s
       AND EXTRACT(DOW FROM report_ts_nominal_start) = 3
-    ORDER BY report_ts_nominal_start
+    GROUP BY report_ts_nominal_start::date
+    ORDER BY MIN(report_ts_nominal_start)
 """
 
 # ref_lag=182 + training_days=189 → need ~371 days of reporting triangle;
@@ -41,6 +42,7 @@ claims_data_nowcast = make_nowcast_dag(
     preferred_dow="Wed",
     lookback_days=_CLAIMS_LOOKBACK_DAYS,
     extra_tags=[GLOBAL_CONST.TAG_NOWCAST],
+    source="outpatient_ov",
 )
 
 claims_data_nowcast_evaluation = make_nowcast_evaluation_dag(
@@ -54,4 +56,5 @@ claims_data_nowcast_evaluation = make_nowcast_evaluation_dag(
     geo_types=_CLAIMS_GEO_TYPES,
     exclude_geos=_CLAIMS_EXCLUDE_GEOS,
     extra_tags=[GLOBAL_CONST.TAG_NOWCAST],
+    source="outpatient_ov",
 )

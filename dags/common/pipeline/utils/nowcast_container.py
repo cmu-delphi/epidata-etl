@@ -171,6 +171,12 @@ def run_nowcast_container(
             command=command,
             environment=container_env,
             network_mode="host",
+            labels={
+                "nowcast.pipeline": pipeline_id,
+                "nowcast.model": nowcast_config["model"],
+                "nowcast.signal": nowcast_config["signal"],
+                "nowcast.report_date": report_ts_nominal[:10],
+            },
             volumes={
                 "/nowcast-src/delphi-api-nowcasters": {
                     "bind": "/app/delphi-api-nowcasters",
@@ -178,6 +184,10 @@ def run_nowcast_container(
                 },
                 "/nowcast-src/run_nowcast.R": {
                     "bind": "/app/run_nowcast.R",
+                    "mode": "ro",
+                },
+                "/nowcast-src/options.R": {
+                    "bind": "/app/options.R",
                     "mode": "ro",
                 },
                 local_model_dir: {
@@ -231,6 +241,10 @@ def run_nowcast_container(
                 "app.kubernetes.io/name": "epidata-etl",
                 "app.kubernetes.io/component": "nowcast",
                 "epidata.delphi.cmu.edu/pipeline": pipeline_id,
+                "nowcast.pipeline": pipeline_id,
+                "nowcast.model": nowcast_config["model"],
+                "nowcast.signal": nowcast_config["signal"],
+                "nowcast.report-date": report_ts_nominal[:10],
             },
         )
         pod_op.execute(context=context or {})

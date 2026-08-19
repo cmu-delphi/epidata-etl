@@ -124,6 +124,7 @@ def make_nowcast_evaluation_dag(
     registry_base_params = {
         "probs": DEFAULT_PROBS,
         "preferred_dow": dow_int,
+        "exclusions": [],
     }
 
     _truth_query = (
@@ -140,6 +141,7 @@ def make_nowcast_evaluation_dag(
         schedule=None,
         start_date=datetime(2020, 2, 1),
         catchup=False,
+        max_active_runs=1,
         tags=tags,
         params={
             "start_date": Param(type="string", format="date"),
@@ -189,26 +191,32 @@ def make_nowcast_evaluation_dag(
                 artifact_id = _resolve_artifact_id(hook, nowcast_config, registry_base_params, _source)
                 existing_dates: set[str] = set()
                 if artifact_id:
+                    pred_table = f"{nowcast_config['model']}_{artifact_id}"
                     existing = hook.get_records(
-                        "SELECT DISTINCT train_data_end::text"
-                        " FROM nowcast_registry.model_artifacts WHERE artifact_id = %s AND source = %s",
-                        parameters=(artifact_id, _source),
+                        f"SELECT DISTINCT origin_date::text FROM {nowcasts_schema}.{pred_table}",
                     )
                     existing_dates = {row[0] for row in existing}
                 # report_dates is already sorted ASC by the date_query ORDER BY clause
                 missing = [rd for rd in report_dates if rd[:10] not in existing_dates]
-                print(
-                    f"{nowcast_config['model']}__{nowcast_config['signal']}: "
-                    f"{len(report_dates) - len(missing)} of {len(report_dates)} report dates already attempted"
-                )
                 last_fit_date: date | None = None
+                n_new_fits = 0
+                n_cached = 0
                 for rd in missing:
                     dd = date.fromisoformat(rd[:10])
                     if last_fit_date is None or (dd - last_fit_date).days > refit_interval_days:
                         fitting_grid.append({"nowcast_config": nowcast_config, "report_ts_nominal": rd})
                         last_fit_date = dd
+                        n_new_fits += 1
                     else:
                         caching_grid.append({"nowcast_config": nowcast_config, "report_ts_nominal": rd})
+                        n_cached += 1
+                print(
+                    f"{nowcast_config['model']}__{nowcast_config['signal']}: "
+                    f"{len(report_dates)} total dates | "
+                    f"{len(report_dates) - len(missing)} already done | "
+                    f"{n_new_fits} new fit runs | "
+                    f"{n_cached} new cached runs"
+                )
 
             return {"fitting": fitting_grid, "caching": caching_grid}
 
@@ -252,9 +260,75 @@ def make_nowcast_evaluation_dag(
             " ({{ run_specs|length }}){% endif %}"
         )
 
+        def _on_run_failure(context):
+            import os
+            import logging
+
+            from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
+
+            log = logging.getLogger("airflow.task")
+            ti = context["task_instance"]
+            run_specs = ti.xcom_pull(task_ids=ti.task_id, map_indexes=ti.map_index, key="run_specs") or []
+
+            hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+            for spec in run_specs:
+                rd = spec["report_ts_nominal"][:10]
+                cfg = spec["nowcast_config"]
+                # if s3_model_uri is an actual
+                hook.run(
+                    "DELETE FROM nowcast_registry.model_artifacts"
+                    " WHERE nowcaster = %s AND signal = %s AND source = %s"
+                    " AND train_data_end = %s"
+                    " AND (s3_model_uri IS NULL OR s3_model_uri ~ '^[0-9]+$')",
+                    parameters=(cfg["model"], cfg["signal"], _source, rd),
+                )
+                log.info("Deleted orphaned registry row: %s %s %s", cfg["model"], cfg["signal"], rd)
+
+            if os.environ.get("RUNTIME_ENVIRONMENT") == "local":
+                try:
+                    import docker
+
+                    client = docker.from_env()
+                    for spec in run_specs:
+                        rd = spec["report_ts_nominal"][:10]
+                        cfg = spec["nowcast_config"]
+                        for container in client.containers.list(
+                            filters={
+                                "label": [
+                                    f"nowcast.pipeline={pipeline_id}",
+                                    f"nowcast.signal={cfg['signal']}",
+                                    f"nowcast.report_date={rd}",
+                                ]
+                            }
+                        ):
+                            log.info("Stopping container %s", container.short_id)
+                            container.stop(timeout=10)
+                except Exception as exc:
+                    log.warning("Container cleanup failed: %s", exc)
+            else:
+                try:
+                    from kubernetes import client as k8s_client, config as k8s_config
+                    from dags.common.pipeline.utils.nowcast_container import NOWCAST_K8S_NAMESPACE
+
+                    k8s_config.load_incluster_config()
+                    core = k8s_client.CoreV1Api()
+                    for spec in run_specs:
+                        rd = spec["report_ts_nominal"][:10]
+                        cfg = spec["nowcast_config"]
+                        label_selector = (
+                            f"nowcast.pipeline={pipeline_id},nowcast.signal={cfg['signal']},nowcast.report-date={rd}"
+                        )
+                        pods = core.list_namespaced_pod(namespace=NOWCAST_K8S_NAMESPACE, label_selector=label_selector)
+                        for pod in pods.items:
+                            log.info("Deleting pod %s", pod.metadata.name)
+                            core.delete_namespaced_pod(pod.metadata.name, NOWCAST_K8S_NAMESPACE)
+                except Exception as exc:
+                    log.warning("Pod cleanup failed: %s", exc)
+
         def _run_batch(run_specs: list[dict], **context):
             from dags.common.pipeline.utils.nowcast_container import run_nowcast_container
 
+            context["task_instance"].xcom_push(key="run_specs", value=run_specs)
             for run_spec in run_specs:
                 run_nowcast_container(
                     pipeline_id,
@@ -273,11 +347,13 @@ def make_nowcast_evaluation_dag(
             pool="nowcast_containers",
             task_id="run_nowcast_fitting",
             map_index_template=_map_index_template,
+            on_failure_callback=_on_run_failure,
         )(_run_batch)
         run_nowcast_caching = task(
             pool="nowcast_containers",
             task_id="run_nowcast_caching",
             map_index_template=_map_index_template,
+            on_failure_callback=_on_run_failure,
         )(_run_batch)
 
         @task(trigger_rule="none_failed_min_one_success")

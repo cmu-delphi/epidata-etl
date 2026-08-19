@@ -85,6 +85,13 @@ _cid service:
     fi
     echo "$cid"
 
+# Kill all containers running inside the nowcast DinD sidecar.
+kill-nowcast-jobs:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cid=$(just _cid nowcast-docker)
+    docker exec "$cid" sh -c 'docker ps -q | xargs -r docker kill'
+
 # Rebuild Astronomer stack, also dropping and recreating the data Postgres database.
 respawn-astro-all-clear-postgres: respawn-astro-all
     just clear-data-postgres

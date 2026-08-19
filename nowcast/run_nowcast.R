@@ -107,12 +107,20 @@ cat(sprintf(
 ))
 
 refit_interval_days <- as.integer(Sys.getenv("NOWCAST_REFIT_INTERVAL_DAYS", unset = "28"))
-cache <- resolve_model_cache(con, artifact, model, signal, report_date, refit_interval_days)
+cache <- resolve_model_cache(con, artifact, model, signal, source, report_date, refit_interval_days)
 model_dir    <- cache$model_dir
 train_models <- cache$train_models
 
 delphirf_extra <- if (model == "delphirf") {
-  list(model_save_dir = model_dir, train_models = train_models)
+  # When using a cached model, pass the fitting run's date as training_end_date
+  # so generate_filename constructs the exact existing filename rather than the
+  # caching run's report_date (which no file will match).
+  fitting_date <- if (!train_models && grepl("^[0-9]{4}-[0-9]{2}-[0-9]{2}$", basename(model_dir))) {
+    basename(model_dir)
+  } else {
+    ""
+  }
+  list(model_save_dir = model_dir, train_models = train_models, training_end_date = fitting_date)
 } else {
   list()
 }
@@ -139,19 +147,26 @@ if (nrow(results) == 0) {
 }
 results$run_id <- artifact$run_id
 
-for (od in as.character(unique(results$origin_date))) {
-  DBI::dbExecute(con, sprintf(
-    "DELETE FROM %s.%s WHERE origin_date = '%s' AND target = '%s'",
-    artifact$schema, artifact$table, od, signal
-  ))
-}
-DBI::dbWriteTable(
-  con,
-  name      = DBI::Id(schema = artifact$schema, table = artifact$table),
-  value     = as.data.frame(results),
-  append    = TRUE,
-  overwrite = FALSE
-)
+DBI::dbBegin(con)
+tryCatch({
+  for (od in as.character(unique(results$origin_date))) {
+    DBI::dbExecute(con, sprintf(
+      "DELETE FROM %s.%s WHERE origin_date = '%s' AND target = '%s'",
+      artifact$schema, artifact$table, od, signal
+    ))
+  }
+  DBI::dbWriteTable(
+    con,
+    name      = DBI::Id(schema = artifact$schema, table = artifact$table),
+    value     = as.data.frame(results),
+    append    = TRUE,
+    overwrite = FALSE
+  )
+  DBI::dbCommit(con)
+}, error = function(err) {
+  DBI::dbRollback(con)
+  stop(err)
+})
 
 cat(sprintf(
   "Wrote %d rows for %d geos covering origin_dates [%s] [model=%s signal=%s artifact=%s]\n",
