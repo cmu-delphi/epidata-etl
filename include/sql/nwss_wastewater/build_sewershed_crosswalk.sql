@@ -9,15 +9,14 @@
 -- comma-separated list there), so unlike the static crosswalk pairs this
 -- mapping is not 1:1.
 
--- population_served is deliberately omitted -- it disagrees across
--- nwss_source (and occasionally across pcr_target within the same source),
--- so there's no single correct figure per sewershed to attach here.
+-- population_served is deliberately omitted. It disagrees across nwss_source,
+-- and occasionally across pcr_target within the same source, so there is no
+-- single correct figure per sewershed to attach here.
 
 DROP TABLE IF EXISTS geomap.nwss_sewershed_crosswalk;
 
 CREATE TABLE geomap.nwss_sewershed_crosswalk AS
 WITH
--- get the sewershed id's associated with a given state
 state_pairs AS (
     SELECT DISTINCT
         geo_value,
@@ -28,13 +27,12 @@ state_pairs AS (
     WHERE NOT is_deleted AND state_territory IS NOT NULL
 ),
 -- county_fips is a comma-separated list when a sewershed serves multiple
--- counties; '00000' is a placeholder FIPS the source uses for some entries
--- and is dropped. counties_served is NOT used for naming -- it's a
--- comma-separated list too, but not reliably in the same order as
--- county_fips (e.g. one DC-area sewershed lists "Fairfax, Prince Georges,
--- District Of Columbia, ..." against fips "24031, 11001, 51013, ..." --
--- 24031 is Montgomery County MD, not Fairfax). The crosswalk's own
--- county_name is used later instead.
+-- counties. '00000' is a placeholder FIPS the source uses for some entries and
+-- is dropped. counties_served is NOT used for naming. It is a comma-separated
+-- list too, but not reliably in the same order as county_fips. One DC-area
+-- sewershed lists "Fairfax, Prince Georges, District Of Columbia, ..." against
+-- fips "24031, 11001, 51013, ...", and 24031 is Montgomery County MD, not
+-- Fairfax. The crosswalk's own county_name is used later instead.
 county_base AS (
     SELECT DISTINCT geo_value, TRIM(fips) AS county_fips
     FROM nwss_versioned.aux_data, UNNEST(STRING_TO_ARRAY(county_fips, ',')) AS fips
@@ -47,7 +45,6 @@ county_pairs AS (
         cb.county_fips AS other_val,
         cn.to_val AS other_name
     FROM county_base cb
-    -- get the names from the pairs table
     LEFT JOIN {{ params.crosswalk_table_name }}_pairs cn
         ON cn.from_type = 'county' AND cn.to_type = 'county_name' AND cn.from_val = cb.county_fips
 ),
