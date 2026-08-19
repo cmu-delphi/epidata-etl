@@ -21,12 +21,6 @@ SCHEDULE = SCHEDULE_OVERRIDE or (None if _IS_LOCAL else "@continuous")
 # In local, point at the public github repo.
 OWNER = "cmu-delphi" if _IS_LOCAL else "PopHIVE"
 
-# legacy acquisition params
-# If "day", then the second report in a day will be treated as a patch. If
-# "week", then the second report in a week will be treated as a patch. If
-# "hour", then the second report in an hour will be treated as a patch. And so
-# on.
-
 # Github info
 GITHUB_PREFIX = "pophive_cosmos"
 REPO = "Ingest"
@@ -106,13 +100,6 @@ VERSIONING_SCHEMA = {
 # Ignore these files during backfill. These can either be temporary or permanent
 # workarounds. Try to annotate a quick reason why files are ignored.
 IGNORED_FILES = {
-    # ValueError: Error inserting into Postgres table: invalid input syntax for type date: "2023"
-    # CONTEXT:  COPY pull_data_20250811, line 52834, column time: "2023"
-    # InvalidDatetimeFormat: invalid input syntax for type date: "2023"
-    # CONTEXT:  COPY pull_data_20250811, line 52834, column time: "2023"
-    # Stays ignored: fails at S3->Postgres load on a malformed date, which the
-    # normalization dedup does not address.
+    # Malformed date ("2023" in the time column) breaks the S3->Postgres COPY.
     "pophive/20250811/pophive_cosmos_20250811T191622.csv.gz",
-    # Duplicate-value files (20260312/20260319/20260323) are no longer ignored:
-    # normalize_pophive_table.sql now dedups on the normalized key (keep-last).
 }
