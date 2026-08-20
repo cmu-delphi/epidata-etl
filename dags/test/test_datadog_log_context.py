@@ -20,6 +20,9 @@ def test_datadog_log_context():
     def probe_log_context():
         ctx = {k: v for k, v in os.environ.items() if k.startswith("AIRFLOW_CTX_")}
         logger = logging.getLogger("dd_probe")
+        plugins_dir = "/usr/local/airflow/plugins"
+        sitecustomize_path = f"{plugins_dir}/sitecustomize.py"
+        dd_context_path = f"{plugins_dir}/dd_airflow_log_context.py"
 
         logging.getLogger("dd_probe").warning(
             "af3-probe dag_id=%s run_id=%s task_id=%s try=%s factory=%s",
@@ -42,6 +45,30 @@ def test_datadog_log_context():
             "sitecustomize" in sys.modules,
             "dd_airflow_log_context" in sys.modules,
         )
+
+        logger.warning(
+            "af3-probe plugin_files sitecustomize_exists=%s dd_context_exists=%s",
+            os.path.exists(sitecustomize_path),
+            os.path.exists(dd_context_path),
+        )
+
+        try:
+            plugin_entries = sorted(os.listdir(plugins_dir))
+        except Exception as err:
+            plugin_entries = [f"ERROR: {type(err).__name__}: {err}"]
+        logger.warning("af3-probe plugins_dir_entries=%s", plugin_entries)
+
+        for module_name in ("sitecustomize", "dd_airflow_log_context"):
+            try:
+                __import__(module_name)
+                logger.warning("af3-probe import_attempt %s=ok", module_name)
+            except Exception as err:
+                logger.warning(
+                    "af3-probe import_attempt %s=error %s: %s",
+                    module_name,
+                    type(err).__name__,
+                    err,
+                )
 
     probe_log_context()
 
