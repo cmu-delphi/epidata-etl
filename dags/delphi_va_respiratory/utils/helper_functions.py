@@ -3,12 +3,24 @@
 import re
 from typing import List
 
+import pendulum
 from airflow.sdk.exceptions import AirflowFailException
 from airflow.providers.http.hooks.http import HttpHook
 
 from dags.common.asset.utils.helper_functions import get_http_content_hash
-from dags.common.core.constants import USER_AGENT
+from dags.common.core.constants import TIMESTAMP_FORMAT, TIMESTAMP_REGEX, USER_AGENT
 from dags.delphi_va_respiratory.utils.constants import HTTP_CONN_ID
+
+
+def upload_ts_from_s3_key(s3_key: str) -> str:
+    """The upload timestamp encoded in an S3 key, as a naive UTC string.
+
+    This is VA's issue date. The key's folder is the reference date instead (mirroring VA's own
+    per-reference-date file naming (see the S3 key construction in va_respiratory_asset.py).
+    """
+    return pendulum.from_format(
+        re.search(TIMESTAMP_REGEX, s3_key).group(0), TIMESTAMP_FORMAT, tz="UTC"
+    ).to_datetime_string()
 
 
 def scrape_csv_filename(raw_file_suffix, log) -> List[str]:

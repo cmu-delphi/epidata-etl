@@ -6,7 +6,7 @@ import hashlib
 import pendulum
 import structlog
 from airflow.providers.http.hooks.http import HttpHook
-from airflow.sdk import Label, Metadata, dag, task
+from airflow.sdk import Label, Metadata, Param, dag, task
 from airflow.sdk.bases.sensor import PokeReturnValue
 
 import dags.common.core.constants as GLOBAL_CONST
@@ -19,9 +19,27 @@ from dags.common.asset.utils.helper_functions import (
     get_s3_all_files_metadata,
     throttle_asset_event,
 )
-from dags.delphi_va_respiratory.utils.helper_functions import get_va_content_hash, scrape_csv_filename
+from dags.delphi_va_respiratory.utils.helper_functions import (
+    get_va_content_hash,
+    scrape_csv_filename,
+    upload_ts_from_s3_key,
+)
 
-DAG_PARAMS = GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS | GLOBAL_CONST.DAG_CONTROL_PARAMS
+# queue_throttle_assets defaults False, which leaves scheduled runs with no ordering enforcement at
+# all. VA needs it.
+DAG_PARAMS = (
+    GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS
+    | GLOBAL_CONST.DAG_CONTROL_PARAMS
+    | {
+        GLOBAL_CONST.QUEUE_THROTTLE_ASSETS_PARAM_KEY: Param(
+            True,
+            type="boolean",
+            description=(
+                "Enqueue each asset event and wait for capacity, so the downstream versioning ingests in upload order."
+            ),
+        )
+    }
+)
 
 
 @dag(
@@ -185,29 +203,35 @@ def va_respiratory_asset():
 
         return changed_files
 
-    @task(
-        outlets=[CONST.ASSET],
-        trigger_rule="none_failed_min_one_success",
-    )
-    def emit_asset_events(files: list[dict], **context):
+    @task(trigger_rule="none_failed_min_one_success")
+    def prepare_files(files: list[dict], **context) -> list[dict]:
+        """Filter, order, and flag changed files before per-file asset emission."""
         valid_files = [f for f in files if f]
-        if not valid_files:
-            return
-
-        valid_files.sort(key=lambda f: f["source_date"])
+        valid_files.sort(key=lambda f: upload_ts_from_s3_key(f["filename"]))
         apply_backfill_order_flags(valid_files, context)
-
         for file_dict in valid_files:
             file_dict["init_versioning_with_indices"] = False
-            merged_file = ensure_dag_params(file_dict, DAG_PARAMS, context)
-            throttle_asset_event(
-                context,
-                dag_id=CONST.PIPELINE_ID,
-                sources=["main"],
-                queue_key=merged_file["filename"],
-                report_ts_nominal=pendulum.from_format(merged_file["source_date"], "YYYYMMDD"),
-            )
-            yield Metadata(asset=CONST.ASSET, extra=merged_file)
+        return valid_files
+
+    @task(
+        outlets=[CONST.ASSET],
+        map_index_template="{{ file_dict['filename'] }}",
+        max_active_tis_per_dag=1,
+        trigger_rule="none_failed_min_one_success",
+    )
+    def emit_asset_events(file_dict, **context):
+        """Emit one asset event per file. Mapped (one task instance per file) so each event
+        lands in its own outlet accessor and triggers a separate va_respiratory run; a single
+        task yielding N events for the same asset would collapse them into one (extra last-wins)."""
+        merged_file = ensure_dag_params(file_dict, DAG_PARAMS, context)
+        throttle_asset_event(
+            context,
+            dag_id=CONST.PIPELINE_ID,
+            sources=["main"],
+            queue_key=merged_file["filename"],
+            report_ts_nominal=upload_ts_from_s3_key(merged_file["filename"]),
+        )
+        yield Metadata(asset=CONST.ASSET, extra=merged_file)
 
     branch = branch_on_run_type()
     sensor = check_if_updated()
@@ -215,7 +239,7 @@ def va_respiratory_asset():
 
     branch >> Label("scheduled") >> sensor >> files
     branch >> Label("manual") >> files
-    files >> emit_asset_events(files)
+    emit_asset_events.expand(file_dict=prepare_files(files))
 
 
 va_respiratory_asset()
