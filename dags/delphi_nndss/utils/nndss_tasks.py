@@ -121,7 +121,7 @@ def nndss_geomapping(
 ):  # pragma: no cover
     """Perform all geomapping operations in a single task."""
     logger = structlog.get_logger("airflow.task")
-    pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
+    pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
 
     # One staging table reused across the signal/geo loop (each iteration
     # drop-creates it, then merges it into the long table). Per-signal names
