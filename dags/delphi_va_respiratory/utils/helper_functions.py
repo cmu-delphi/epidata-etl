@@ -23,6 +23,25 @@ def upload_ts_from_s3_key(s3_key: str) -> str:
     ).to_datetime_string()
 
 
+def merge_files_by_type(files: List[dict]) -> List[dict]:
+    """Every file an asset run ingests merges into a single event spanning
+    its min..max reference date. The asset downloads a whole batch in one pass, so all its files are
+    the same issue
+    """
+    by_meta: dict[str, list[dict]] = {}
+    for f in files:
+        by_meta.setdefault(f["metadata"], []).append(f)
+    return [_bundle_event(group) for group in by_meta.values()]
+
+
+def _bundle_event(group: List[dict]) -> dict:
+    """Turn a group of files into one event."""
+    event = dict(max(group, key=lambda f: upload_ts_from_s3_key(f["filename"])))
+    event["source_date"] = max(f["source_date"] for f in group)
+    event["window_start_source_date"] = min(f["source_date"] for f in group)
+    return event
+
+
 def scrape_csv_filename(raw_file_suffix, log) -> List[str]:
     """
     Scrape CSV file paths from the VA Seasonal Disease Review webpage.

@@ -90,6 +90,10 @@ def va_respiratory():
             raise AirflowFailException("Expected 'source_date' in asset metadata.")
         # Reference date is the source file's YYYYMMDD, parsed to an ISO date string.
         time_value = datetime.strptime(source_date, "%Y%m%d").strftime("%Y-%m-%d")
+        # Earliest sibling of a merged same-issue event defaults to
+        # this file's own reference date for a plain single-file event.
+        window_start_source_date = asset_metadata.get("window_start_source_date", source_date)
+        window_start_time_value = datetime.strptime(window_start_source_date, "%Y%m%d").strftime("%Y-%m-%d")
         file_ts = re.search(r"(\d{8}T\d{6})", asset_metadata["filename"]).group(1).lower()
 
         overwrite_flag = asset_metadata.get("overwrite_flag", False) or CONST.RUNTIME_ENVIRONMENT == "local"
@@ -106,6 +110,7 @@ def va_respiratory():
             "file_ts": file_ts,
             "table_prefix": table_prefix,
             "time_value": time_value,
+            "window_start_time_value": window_start_time_value,
             "report_ts_nominal": report_ts_nominal,
             # Derived here because config[...] is an XComArg at DAG-definition time and cannot be sliced.
             "issue_date": report_ts_nominal[:10].replace("-", ""),
@@ -153,6 +158,7 @@ def va_respiratory():
         table_prefix=config["table_prefix"],
         normalized_table_name=config["normalized_table_name"],
         anchor_time_value=config["time_value"],
+        window_start_time_value=config["window_start_time_value"],
         as_of=config["report_ts_nominal"],
     )
 
@@ -181,7 +187,7 @@ def va_respiratory():
 
     trim = trim_to_publish_window(
         long_table_name=config["long_table_name"],
-        anchor_time_value=config["time_value"],
+        anchor_time_value=config["window_start_time_value"],
     )
 
     rate_ci = normalize_and_ci(

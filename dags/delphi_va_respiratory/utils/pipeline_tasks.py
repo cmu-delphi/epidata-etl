@@ -332,21 +332,22 @@ def take_7dav(delta_table_name: str, smoothed_table_name: str, long_table_name: 
     run_take_7dav(pg_hook, context, delta_table_name, smoothed_table_name, long_table_name, table_prefix)
 
 
-def run_trim_to_publish_window(pg_hook: PostgresHookDelphi, long_table_name: str, anchor_time_value: str) -> None:
+def run_trim_to_publish_window(pg_hook: PostgresHookDelphi, long_table_name: str, window_start_time_value: str) -> None:
     """Drop the warmup rows the staged window needed as smoothing inputs but does not publish.
 
     Their own smoothing windows are truncated, and republishing them would make each time_value
-    revise itself as the window slid past.
+    revise itself as the window slid past. window_start_time_value is the earliest reference date
+    the run covers (equal to the anchor for a single-file run, earlier for a merged same-issue run).
     """
     pg_hook.run(
         f"DELETE FROM {CONST.PIPELINE_ID}.{long_table_name} "
-        f"WHERE time_value < '{anchor_time_value}'::date - INTERVAL '{CONST.PUBLISH_WINDOW_DAYS} days';"
+        f"WHERE time_value < '{window_start_time_value}'::date - INTERVAL '{CONST.PUBLISH_WINDOW_DAYS} days';"
     )
 
 
 @task
 def trim_to_publish_window(long_table_name: str, anchor_time_value: str, **context):
-    """Task wrapper for :func:`run_trim_to_publish_window`."""
+    """Task wrapper for :func:`run_trim_to_publish_window`. anchor_time_value is the window start."""
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     run_trim_to_publish_window(pg_hook, long_table_name, anchor_time_value)
 
@@ -413,9 +414,14 @@ def run_normalize_one(
 
 
 def select_window_files(
-    files: list[S3FileMetadata], anchor_time_value: str, back: int, forward: int, as_of: str
+    files: list[S3FileMetadata],
+    anchor_time_value: str,
+    back: int,
+    forward: int,
+    as_of: str,
+    window_start_time_value: str | None = None,
 ) -> list[S3FileMetadata]:
-    """The newest upload per reference date in ``[anchor - back, anchor + forward]`` as of
+    """The newest upload per reference date in ``[window_start - back, anchor + forward]`` as of
     ``as_of``, date-ascending.
 
     Concurrent runs execute in no particular order (only the final versioning write is
@@ -424,7 +430,8 @@ def select_window_files(
     output depend on information from the future relative to its own issue time. ``as_of`` excludes it.
     """
     anchor = pendulum.parse(anchor_time_value)
-    lo, hi = anchor.subtract(days=back).date(), anchor.add(days=forward).date()
+    window_start = pendulum.parse(window_start_time_value) if window_start_time_value else anchor
+    lo, hi = window_start.subtract(days=back).date(), anchor.add(days=forward).date()
     cutoff = pendulum.parse(as_of, tz="UTC")
 
     latest: dict[str, S3FileMetadata] = {}
@@ -480,7 +487,12 @@ def run_stage_window(
 
 @task(pool="postgres_pool", retries=3, retry_delay=pendulum.duration(minutes=2))
 def stage_window(
-    table_prefix: str, normalized_table_name: str, anchor_time_value: str, as_of: str, **context
+    table_prefix: str,
+    normalized_table_name: str,
+    anchor_time_value: str,
+    as_of: str,
+    window_start_time_value: str | None = None,
+    **context,
 ) -> list[str]:
     """Stage the window of raw files this run derives from, and normalize them into one table."""
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
@@ -491,7 +503,9 @@ def stage_window(
         metadata_prefix=table_prefix,
         file_suffix=".csv.gz",
     )
-    window = select_window_files(files, anchor_time_value, CONST.WARMUP_DAYS, CONST.FORWARD_DAYS, as_of)
+    window = select_window_files(
+        files, anchor_time_value, CONST.WARMUP_DAYS, CONST.FORWARD_DAYS, as_of, window_start_time_value
+    )
     if not window:
         raise AirflowFailException(
             f"No {table_prefix} files in S3 for the window around {anchor_time_value}; "

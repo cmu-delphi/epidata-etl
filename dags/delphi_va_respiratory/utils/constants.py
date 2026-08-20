@@ -51,7 +51,7 @@ VACCINES = {"flu": "flu", "rsv": "rsv", "covid": "covid"}
 # neighbour's geometry, so the generator can't place them by spatial join. fips_va_facility instead
 # gives each its own campus counties (Long Beach -> LA + Orange and New York Harbor -> Manhattan +
 # Brooklyn), duplicated with whichever facilities already own them, so both publish at va_facility
-# grain and their cases add during aggregation. 
+# grain and their cases add during aggregation.
 # run_rate_and_ci uses it to subtract their shared-county enrollees back out of the aggregate
 # _geo_pop denominator. Lowercased to match the data.
 COLOCATED_FACILITIES = (

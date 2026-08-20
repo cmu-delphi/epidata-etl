@@ -21,6 +21,7 @@ from dags.common.asset.utils.helper_functions import (
 )
 from dags.delphi_va_respiratory.utils.helper_functions import (
     get_va_content_hash,
+    merge_files_by_type,
     scrape_csv_filename,
     upload_ts_from_s3_key,
 )
@@ -155,6 +156,10 @@ def va_respiratory_asset():
             for date_key in recent_by_date:
                 recent_by_date[date_key] = recent_by_date[date_key][-CONST.N_DEDUP_FILES :]
 
+            # One upload timestamp for every file of this data type ingested this run, so they
+            # share one report_ts_nominal .
+            timestamp_str = pendulum.now("UTC").format(GLOBAL_CONST.TIMESTAMP_FORMAT)
+
             # Walk each day in the lookback window
             current = cutoff
             while current <= today:
@@ -193,7 +198,6 @@ def va_respiratory_asset():
                     continue
 
                 # Upload to S3
-                timestamp_str = pendulum.now("UTC").format(GLOBAL_CONST.TIMESTAMP_FORMAT)
                 s3_key = f"{CONST.PIPELINE_ID}/{source_date_key}/{metadata}_{timestamp_str}.csv.gz"
                 s3_hook.load_bytes(gzipped_data, key=s3_key, bucket_name=GLOBAL_CONST.AWS_S3_BUCKET, replace=False)
                 log.info("Uploaded changed file to S3", s3_key=s3_key)
@@ -205,8 +209,8 @@ def va_respiratory_asset():
 
     @task(trigger_rule="none_failed_min_one_success")
     def prepare_files(files: list[dict], **context) -> list[dict]:
-        """Filter, order, and flag changed files before per-file asset emission."""
-        valid_files = [f for f in files if f]
+        """Filter, order, and flag changed files before per-issue asset emission."""
+        valid_files = merge_files_by_type([f for f in files if f])
         valid_files.sort(key=lambda f: upload_ts_from_s3_key(f["filename"]))
         apply_backfill_order_flags(valid_files, context)
         for file_dict in valid_files:
@@ -220,9 +224,7 @@ def va_respiratory_asset():
         trigger_rule="none_failed_min_one_success",
     )
     def emit_asset_events(file_dict, **context):
-        """Emit one asset event per file. Mapped (one task instance per file) so each event
-        lands in its own outlet accessor and triggers a separate va_respiratory run; a single
-        task yielding N events for the same asset would collapse them into one (extra last-wins)."""
+        """Emit one asset event per issue"""
         merged_file = ensure_dag_params(file_dict, DAG_PARAMS, context)
         throttle_asset_event(
             context,
