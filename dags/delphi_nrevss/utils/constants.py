@@ -16,7 +16,6 @@ SCHEDULE = SCHEDULE_OVERRIDE or (None if RUNTIME_ENVIRONMENT == "local" else "@c
 PIPELINE_ID = "nrevss"
 ASSET_NAME = f"{PIPELINE_ID}_{ASSET_SUFFIX}"
 ASSET = Asset(ASSET_NAME)
-DATASET_MAPPING = {"socrata": "rgnm-fkqb"}
 SOCRATA_PREFIX = "socrata"
 DATASET_MAPPING = {
     "socrata": "rgnm-fkqb",

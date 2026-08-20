@@ -19,7 +19,6 @@ SCHEDULE = SCHEDULE_OVERRIDE or (None if GLOBAL_CONST.RUNTIME_ENVIRONMENT == "lo
 
 # Required constants, commonly used in most dags
 PIPELINE_ID = "nickel"
-ASSET_NAME = f"{PIPELINE_ID}_asset"
 S3_FILEPREFIX = "pull_data"
 
 # Connection id unique to pipeline
