@@ -1,6 +1,6 @@
 # Claims ingest lookback + dedupe
 
-The regular asset DAG (`claims_data_asset`) scans the FTP for files dated
+The regular asset DAGs (`claims_data_<source>_asset`, one per source) scan the FTP for files dated
 within `lookback_days` (default 7) of the run and emits events only for
 deliveries not yet recorded in the versioning ledger. This makes late
 deliveries and missed runs self-heal without a manual backfill, replacing the

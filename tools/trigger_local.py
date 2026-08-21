@@ -99,9 +99,10 @@ PIPELINES: list[Pipeline] = [
             # logical_date implies -- [2025-05-11T02:00Z, 2025-05-12T02:00Z] --
             # cleanly excludes the neighboring days' extra deliveries).
             DagRun(
-                dag_id="claims_data_asset",
-                # outpatient disabled to halve regression runtime -- flip back to "both" to re-enable.
-                params=COMMON_PARAMS | {"source_filter": "inpatient_adm"},
+                dag_id="claims_data_inpatient_adm_asset",
+                # the inpatient-only DAG is used to halve regression runtime -- flip to
+                # claims_data_outpatient_ov_asset (or the backfill DAG's source_filter) to cover outpatient.
+                params=COMMON_PARAMS,
                 logical_date="2025-05-12T00:00:00Z",
             ),
         ],
