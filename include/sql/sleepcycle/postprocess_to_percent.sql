@@ -18,13 +18,21 @@
 -- the variance carries both the binomial sampling term and the noise term:
 --   Var(p) = p(1-p)/n + c ,   c = noise_var / n^2
 -- `noise_var` is the count-space variance of the numerator, PROPAGATED from the
--- DP step rather than recomputed here from a scale `b`: dp_noise emits
--- noise_var = 2*b^2 per county draw, geo-aggregation SUMs it (independent draws
--- -> variances add) and smoothing means it (variance of a mean over m present
--- days = sum(var)/m^2). Dividing the count-space variance by n^2 converts it to
--- proportion space, so c = noise_var / n^2 is the noise term. noise_var = 0 for
--- un-noised measures, leaving the plain Wilson interval. Solving the quadratic
--- in p gives, with n = denom_count:
+-- DP step rather than recomputed here from a scale `b`. It travels as a PLAIN
+-- MEASURE, `<num>_noise_var`, riding the same (time, geo) rows as its
+-- numerator, so every linear step in between carries it with no DP-specific
+-- plumbing:
+--   dp_noise    emits the measure with value 2*b^2 per county draw
+--   geomap      SUMs it grouped by measure -- independent draws, variances add
+--   smoothing   AVGs it like any other measure, giving SUM(var)/m over the m
+--               present days. The variance of the smoothed MEAN is
+--               SUM(var)/m^2, so this template divides the joined measure by m
+--               (the numerator's present_count_value, emitted by the smoother's
+--               emit_present_count). The raw path is m = 1: use it as-is.
+-- Dividing the count-space variance by n^2 converts it to proportion space, so
+-- c = noise_var / n^2 is the noise term. Un-noised measures have no
+-- `_noise_var` measure at all -- the LEFT JOIN coalesces to 0, leaving the
+-- plain Wilson interval. Solving the quadratic in p gives, with n = denom_count:
 --   center = ( prop + z^2/(2n) ) / ( 1 + z^2/n )
 --   margin = z * sqrt( prop*(1-prop)/n + z^2/(4n^2) + c*(1 + z^2/n) ) / (1 + z^2/n)
 --   ci_lower = clip(center - margin, 0, 1) ,  ci_upper = clip(center + margin, 0, 1)
@@ -33,7 +41,9 @@
 --
 -- Because the variance is propagated (summed across geo-agg, averaged across
 -- smoothing), the noise term is EXACT for both aggregated and smoothed
--- numerators. The one approximation is that n (denom_count, the un-noised
+-- numerators. The `_noise_var` measures are internal to this chain and never
+-- published: the INSERT below emits one explicit signal name per
+-- measure_denominators entry. The one approximation is that n (denom_count, the un-noised
 -- user_count) is treated as exact / public; the denominator's own variance is
 -- not folded in.
 --
@@ -46,6 +56,10 @@
 -- ('_7dav'). Rows with a NULL/<=0 denominator or a NULL numerator (e.g. a
 -- smoothed value below the min-days threshold) are dropped, not emitted as NULL.
 
+
+{# Smoothed invocations carry the smoother's per-row window size; the raw
+   table has no such column and needs none (m = 1). #}
+{% set m_expr = "n.present_count_value" if params.signal_suffix else "1.0" %}
 INSERT INTO {{ params.source }}.{{ params.long_table_name }}
     (signal, geo_type, geo_value, fill_method, time_value, value, ci_lower, ci_upper)
 {% for num, denom in params.measure_denominators.items() %}
@@ -80,15 +94,21 @@ FROM (
             n.geo_value,
             n.time_value,
             d.value AS denom_count,
-            -- Propagated numerator noise variance (SUMmed across geo-agg, averaged
-            -- across smoothing); COALESCE guards a NULL from an un-noised passthrough.
-            COALESCE(n.noise_var, 0.0) AS noise_var,
+            -- Propagated numerator noise variance (SUMmed across geo-agg, AVGed
+            -- across smoothing -> /m here for the variance of the mean).
+            -- COALESCE covers an un-noised measure, which emits no variance row.
+            COALESCE(nv.value / {{ m_expr }}, 0.0) AS noise_var,
             GREATEST(LEAST(n.value / d.value, 1.0), 0.0) AS prop
         FROM {{ params.source }}.{{ params.from_table_name }} n
         JOIN {{ params.source }}.{{ params.from_table_name }} d
             ON n.time_value = d.time_value
            AND n.geo_type  = d.geo_type
            AND n.geo_value = d.geo_value
+        LEFT JOIN {{ params.source }}.{{ params.from_table_name }} nv
+            ON nv.time_value = n.time_value
+           AND nv.geo_type  = n.geo_type
+           AND nv.geo_value = n.geo_value
+           AND nv.measure   = '{{ num }}_noise_var'
         WHERE n.measure = '{{ num }}'
             AND d.measure = '{{ denom }}'
             AND n.value IS NOT NULL

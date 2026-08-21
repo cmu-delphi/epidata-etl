@@ -410,6 +410,13 @@ def run_versioning_ingest(pg_hook, params, context, make_metadata_tables: bool =
     finally:
         setup_conn.close()
 
+    # next_pipeline_ts is non-NULL exactly when a later report_ts_nominal is already recorded
+    if next_pipeline_ts is not None:
+        logger.warning(
+            f"out-of-order ingest ({report_ts_nominal} < {next_pipeline_ts}): "
+            "new keys stay invisible to _latest until a later ingest restates them"
+        )
+
     merge_extra = {
         "is_latest": is_latest,
         "current_pipeline_id": current_pipeline_id,

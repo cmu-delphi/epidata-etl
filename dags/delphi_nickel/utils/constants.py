@@ -1,10 +1,12 @@
 """module used to hold constants used by nickel."""
 
 import os
+from fractions import Fraction
 
 from airflow.sdk import Asset
 
 from dags.common.core import constants as GLOBAL_CONST
+from dags.common.pipeline.utils.dp_noise import DpConfig
 
 # How often the sensor polls for new data
 POKE_INTERVAL_IN_MIN = 10
@@ -55,15 +57,8 @@ SOURCE_COLUMNS = {
     ("reference_date" if key == "time_value" else key): value for key, value in PROCESSED_DATA_COLUMNS.items()
 }
 
-# The raw two-letter encountertype codes are kept as-is in the extract for
-# archival purposes only ("TH", "ED", "AV", "IP", "OA", "IS", "OS", "IC",
-# "OT"). What we report on is the grouped encountertype the source query
-# already builds (see the `encountertype` CASE in
-# dags/delphi_nickel/queries/encounters_pos_lab_in_numer_age_groups_*.sql):
-# delphi_IP, delphi_OP (TH, AV, OA), delphi_ED (ED, OS). Not interested in
-# "IS" (Non-Acute Institutional Stay), "IC" (Institutional Professional
-# Consult), or "OT" (Other) — the source query never groups these into a
-# delphi_* bucket, so they're dropped at normalization.
+# Raw encountertype codes grouped into the published delphi_* buckets. See
+# docs/README.md § encountertype.
 ENCOUNTERTYPES_MAP = {
     "delphi_IP": "ip",
     "delphi_OP": "op",
@@ -88,6 +83,9 @@ LONG_TABLE_COLUMN_TYPES = {
     # that calc_percent_positive can compute percent positivity in a single
     # pass without a self-join.
     "denom": "DOUBLE PRECISION",
+    # Count-space DP noise variance; see docs/README.md § noise_var propagation
+    # into the CI.
+    "noise_var": "DOUBLE PRECISION",
 }
 
 # calc_percent_positive_task's output schema (percent positive `value` plus
@@ -119,31 +117,34 @@ VERSIONING_SCHEMA = {
 GEOS = ["state", "county", "msa", "hrr", "census_region", "census_division", "nation"]
 CROSSWALK_VERSION = 20200101
 
-# TODO
-# TEMPORARY (2026-07-24): oversized snapshots (~203M rows) are very slow to run.
-# Drop pre-cutoff history right after load so the
-# current run completes in a reasonable time; we will fill older reference_dates separately.
+# TODO TEMPORARY scaffolding -- see docs/README.md § Temporary scaffolding.
 REFERENCE_DATE_CUTOFF = "2025-01-01"
 
 # --- differential privacy -------------------------------------------------
-# Key columns that uniquely identify a row within a signal partition of the
-# long table. geo_values are distinct across geo_types for nickel (state
-# abbreviations, county codes, MSA codes, HRR codes, "US" don't overlap), so
-# geo_type is not required in the canonical key.
+# See docs/README.md § Differential privacy.
 DP_KEY_COLS = ["geo_value", "time_value", "age_group"]
 
-# Per-signal epsilon. Only signals listed here get noised; others (e.g.
-# denominator signals) pass through untouched.
-#
-# Each row is an encounter event (not a person-day), so count sensitivity Δ=1
-# per event.
-DP_NOISE_MEASURES: dict[str, float] = {
-    signal: 1.0 for signal in SIGNAL_ENCOUNTERTYPE_COLUMNS if signal not in SIGNAL_ENCOUNTERTYPE_COLUMNS.values()
-}
+# Numerator signals to noise (denominators pass through un-noised).
+NOISED_SIGNALS = [
+    signal for signal in SIGNAL_ENCOUNTERTYPE_COLUMNS if signal not in SIGNAL_ENCOUNTERTYPE_COLUMNS.values()
+]
 
-# Non-secret, per-source label. The effective PRF secret is
-# HMAC(DP_MASTER_SECRET_KEY, DP_SOURCE_KEY) -- structural domain separation from
-# every other source. Bump the trailing counter ("nickel-1" -> "-2") to
-# deliberately re-release this source: it re-randomizes every `u` for nickel
-# only (a release epoch), leaving the master and other sources untouched.
-DP_SOURCE_KEY = "nickel-1"
+# Time-varying DP config, keyed by source_time -- see docs/README.md
+# § Differential privacy.
+# TODO: epsilon is a PLACEHOLDER and is not agreed yet -- it disagrees with the
+# spec doc and ignores composition across signals/age strata. Do not release on
+# it. See docs/README.md § TODO: epsilon is not agreed yet.
+DP_CONFIGS = [
+    DpConfig(
+        valid_from="2000-01-01",
+        measure_epsilons={signal: Fraction(1, 3) for signal in NOISED_SIGNALS},
+        key_epoch=1,
+    ),
+]
+
+# Non-secret, per-source base label for the PRF source key.
+DP_SOURCE_KEY_BASE = "nickel"
+
+# Signals deliberately published WITHOUT DP noise (explicit allowlist, so an
+# omission from DP_CONFIGS still hard-fails in noise_long_table). Empty today.
+UNNOISED_MEASURES: set = set()

@@ -7,12 +7,30 @@ from airflow.sdk import Metadata, Param, dag, task
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_claims_data.utils.constants as CONST
 from dags.common.asset.utils.helper_functions import ensure_dag_params, throttle_asset_event
-from dags.delphi_claims_data.utils.claims_tasks import get_relevant_file_dicts
+from dags.delphi_claims_data.utils.claims_tasks import freshness_check, scan_ftp_files, select_new_files
 
 DAG_PARAMS = (
     GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS
     | GLOBAL_CONST.DAG_CONTROL_PARAMS
     | {
+        "lookback_days": Param(
+            default=7,
+            type="integer",
+            description="Scan FTP for files dated within this many days before the run. Combined with "
+            "skip_already_loaded, late deliveries and missed runs self-heal without a manual backfill.",
+        ),
+        "skip_already_loaded": Param(
+            default=True,
+            type="boolean",
+            description="Drop scanned files already recorded in versioning.pipeline_runs or in-flight in "
+            "run_queue before emitting asset events. Turn off to force re-emission.",
+        ),
+        "freshness_max_age_days": Param(
+            default=3,
+            type="integer",
+            description="freshness_check fails when a source has no FTP file newer than this many days. "
+            "Must be smaller than lookback_days to be meaningful.",
+        ),
         "time_window_days": Param(
             default=365,
             type="integer",
@@ -59,12 +77,14 @@ def claims_asset():
         for key, val in context.items():
             logger.debug(f"{key}: {val}")
         return (
-            context["logical_date"] - pendulum.duration(hours=22),
+            context["logical_date"] - pendulum.duration(days=context["params"]["lookback_days"]),
             context["logical_date"] + pendulum.duration(hours=2),
         )
 
     dates = data_date_range()
-    files = get_relevant_file_dicts(dates)
+    scanned = scan_ftp_files(dates)
+    freshness_check(scanned)
+    files = select_new_files(scanned)
 
     @task(
         outlets=[CONST.ASSET],

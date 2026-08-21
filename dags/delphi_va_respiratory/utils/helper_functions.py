@@ -3,12 +3,43 @@
 import re
 from typing import List
 
+import pendulum
 from airflow.sdk.exceptions import AirflowFailException
 from airflow.providers.http.hooks.http import HttpHook
 
 from dags.common.asset.utils.helper_functions import get_http_content_hash
-from dags.common.core.constants import USER_AGENT
+from dags.common.core.constants import TIMESTAMP_FORMAT, TIMESTAMP_REGEX, USER_AGENT
 from dags.delphi_va_respiratory.utils.constants import HTTP_CONN_ID
+
+
+def upload_ts_from_s3_key(s3_key: str) -> str:
+    """The upload timestamp encoded in an S3 key, as a naive UTC string.
+
+    This is VA's issue date. The key's folder is the reference date instead (mirroring VA's own
+    per-reference-date file naming (see the S3 key construction in va_respiratory_asset.py).
+    """
+    return pendulum.from_format(
+        re.search(TIMESTAMP_REGEX, s3_key).group(0), TIMESTAMP_FORMAT, tz="UTC"
+    ).to_datetime_string()
+
+
+def merge_files_by_type(files: List[dict]) -> List[dict]:
+    """Every file an asset run ingests merges into a single event spanning
+    its min..max reference date. The asset downloads a whole batch in one pass, so all its files are
+    the same issue
+    """
+    by_meta: dict[str, list[dict]] = {}
+    for f in files:
+        by_meta.setdefault(f["metadata"], []).append(f)
+    return [_bundle_event(group) for group in by_meta.values()]
+
+
+def _bundle_event(group: List[dict]) -> dict:
+    """Turn a group of files into one event."""
+    event = dict(max(group, key=lambda f: upload_ts_from_s3_key(f["filename"])))
+    event["source_date"] = max(f["source_date"] for f in group)
+    event["window_start_source_date"] = min(f["source_date"] for f in group)
+    return event
 
 
 def scrape_csv_filename(raw_file_suffix, log) -> List[str]:

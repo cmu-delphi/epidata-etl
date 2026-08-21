@@ -6,7 +6,7 @@ import hashlib
 import pendulum
 import structlog
 from airflow.providers.http.hooks.http import HttpHook
-from airflow.sdk import Label, Metadata, dag, task
+from airflow.sdk import Label, Metadata, Param, dag, task
 from airflow.sdk.bases.sensor import PokeReturnValue
 
 import dags.common.core.constants as GLOBAL_CONST
@@ -19,9 +19,28 @@ from dags.common.asset.utils.helper_functions import (
     get_s3_all_files_metadata,
     throttle_asset_event,
 )
-from dags.delphi_va_respiratory.utils.helper_functions import get_va_content_hash, scrape_csv_filename
+from dags.delphi_va_respiratory.utils.helper_functions import (
+    get_va_content_hash,
+    merge_files_by_type,
+    scrape_csv_filename,
+    upload_ts_from_s3_key,
+)
 
-DAG_PARAMS = GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS | GLOBAL_CONST.DAG_CONTROL_PARAMS
+# queue_throttle_assets defaults False, which leaves scheduled runs with no ordering enforcement at
+# all. VA needs it.
+DAG_PARAMS = (
+    GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS
+    | GLOBAL_CONST.DAG_CONTROL_PARAMS
+    | {
+        GLOBAL_CONST.QUEUE_THROTTLE_ASSETS_PARAM_KEY: Param(
+            True,
+            type="boolean",
+            description=(
+                "Enqueue each asset event and wait for capacity, so the downstream versioning ingests in upload order."
+            ),
+        )
+    }
+)
 
 
 @dag(
@@ -137,6 +156,10 @@ def va_respiratory_asset():
             for date_key in recent_by_date:
                 recent_by_date[date_key] = recent_by_date[date_key][-CONST.N_DEDUP_FILES :]
 
+            # One upload timestamp for every file of this data type ingested this run, so they
+            # share one report_ts_nominal .
+            timestamp_str = pendulum.now("UTC").format(GLOBAL_CONST.TIMESTAMP_FORMAT)
+
             # Walk each day in the lookback window
             current = cutoff
             while current <= today:
@@ -175,7 +198,6 @@ def va_respiratory_asset():
                     continue
 
                 # Upload to S3
-                timestamp_str = pendulum.now("UTC").format(GLOBAL_CONST.TIMESTAMP_FORMAT)
                 s3_key = f"{CONST.PIPELINE_ID}/{source_date_key}/{metadata}_{timestamp_str}.csv.gz"
                 s3_hook.load_bytes(gzipped_data, key=s3_key, bucket_name=GLOBAL_CONST.AWS_S3_BUCKET, replace=False)
                 log.info("Uploaded changed file to S3", s3_key=s3_key)
@@ -185,29 +207,33 @@ def va_respiratory_asset():
 
         return changed_files
 
-    @task(
-        outlets=[CONST.ASSET],
-        trigger_rule="none_failed_min_one_success",
-    )
-    def emit_asset_events(files: list[dict], **context):
-        valid_files = [f for f in files if f]
-        if not valid_files:
-            return
-
-        valid_files.sort(key=lambda f: f["source_date"])
+    @task(trigger_rule="none_failed_min_one_success")
+    def prepare_files(files: list[dict], **context) -> list[dict]:
+        """Filter, order, and flag changed files before per-issue asset emission."""
+        valid_files = merge_files_by_type([f for f in files if f])
+        valid_files.sort(key=lambda f: upload_ts_from_s3_key(f["filename"]))
         apply_backfill_order_flags(valid_files, context)
-
         for file_dict in valid_files:
             file_dict["init_versioning_with_indices"] = False
-            merged_file = ensure_dag_params(file_dict, DAG_PARAMS, context)
-            throttle_asset_event(
-                context,
-                dag_id=CONST.PIPELINE_ID,
-                sources=["main"],
-                queue_key=merged_file["filename"],
-                report_ts_nominal=pendulum.from_format(merged_file["source_date"], "YYYYMMDD"),
-            )
-            yield Metadata(asset=CONST.ASSET, extra=merged_file)
+        return valid_files
+
+    @task(
+        outlets=[CONST.ASSET],
+        map_index_template="{{ file_dict['filename'] }}",
+        max_active_tis_per_dag=1,
+        trigger_rule="none_failed_min_one_success",
+    )
+    def emit_asset_events(file_dict, **context):
+        """Emit one asset event per issue"""
+        merged_file = ensure_dag_params(file_dict, DAG_PARAMS, context)
+        throttle_asset_event(
+            context,
+            dag_id=CONST.PIPELINE_ID,
+            sources=["main"],
+            queue_key=merged_file["filename"],
+            report_ts_nominal=upload_ts_from_s3_key(merged_file["filename"]),
+        )
+        yield Metadata(asset=CONST.ASSET, extra=merged_file)
 
     branch = branch_on_run_type()
     sensor = check_if_updated()
@@ -215,7 +241,7 @@ def va_respiratory_asset():
 
     branch >> Label("scheduled") >> sensor >> files
     branch >> Label("manual") >> files
-    files >> emit_asset_events(files)
+    emit_asset_events.expand(file_dict=prepare_files(files))
 
 
 va_respiratory_asset()

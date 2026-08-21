@@ -5,20 +5,9 @@ DROP TABLE IF EXISTS {{ params.source }}.{{ params.to_table_name }};
 CREATE TABLE IF NOT EXISTS {{ params.source }}.{{ params.to_table_name }} AS
 SELECT * FROM {{ params.source }}.{{ params.from_table_name }};
 
--- 1. Zero-pad the zip codes. Zip always comes from `dim_npi_hcp_address` here (never
--- the `patient` table), so we're always dealing with genuine zip5s, never a
--- ZIP3-censored patient zip -- no need to worry about distinguishing the two here.
--- A genuine 5-digit zip starting with one or two zeros (Holtsville NY 00501/00544,
--- New England, mid-Atlantic, PR/VI) loses those leading zeros upstream, where it
--- round-trips through an int64 parquet column -- those land here as a 3- or
--- 4-character string and need left-padding to restore the true zip.
--- NB: if this table ever starts sourcing zip from the `patient` table again, those
--- would arrive pre-censored to 3 digits (real ZIP3, not a truncated zip5) and would
--- need to be filtered out instead, since Zip3 isn't currently supported by most of
--- our downstream systems -- previously this was done by right-padding to a
--- representative ZIP3-area code (RPAD(zip, 5, '0'), treating '123' as '12300') before
--- being dropped outright; length alone can't distinguish that case from the
--- double-leading-zero zip5 case handled below.
+-- 1. Zero-pad zip codes that lost leading zeros round-tripping through an
+-- int64 parquet column upstream. See dags/delphi_nickel/docs/README.md
+-- § Data quality.
 UPDATE {{ params.source }}.{{ params.to_table_name }}
 SET zip = LPAD(zip, 5, '0')
 WHERE LENGTH(zip) IN (3, 4);

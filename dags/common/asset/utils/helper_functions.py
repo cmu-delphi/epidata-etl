@@ -346,6 +346,8 @@ def apply_backfill_order_flags(
     source_key: str | None = None,
     date_key: str | None = None,
     finalize_indices: bool = True,
+    first_entry_full_scan: bool = True,
+    seen_months: dict | None = None,
 ) -> None:
     """Set position-dependent control flags for a backfill asset sequence.
 
@@ -368,6 +370,12 @@ def apply_backfill_order_flags(
         finalize_indices: Whether the last entry of each group should rebuild
             PK/FK/indexes. Set False when this run is one part of a larger,
             segmented backfill.
+        first_entry_full_scan: Whether each group's first entry always gets a
+            full-history scan (time_window_days=-1). The backfill default; set
+            False for regular runs seeded with ledger history.
+        seen_months: Optional {group key: {(year, month), ...}} of months already
+            ingested, pre-seeding the monthly_snapshots dedup (see
+            _apply_time_window).
     """
     if not result:
         return
@@ -385,9 +393,15 @@ def apply_backfill_order_flags(
         entry["build_metadata_tables"] = False
         entry["finalize_versioning_with_indices"] = False
 
-    for group in groups.values():
+    for group_key, group in groups.items():
         if date_key is not None:
-            _apply_time_window(group, date_key, context)
+            _apply_time_window(
+                group,
+                date_key,
+                context,
+                seen_months=(seen_months or {}).get(group_key),
+                first_entry_full_scan=first_entry_full_scan,
+            )
         group[-1]["build_metadata_tables"] = True
         group[-1]["finalize_versioning_with_indices"] = finalize_indices
 
@@ -516,13 +530,26 @@ def throttle_asset_event(
         time.sleep(context["params"]["delay_assets"])
 
 
-def _apply_time_window(group: list[dict], date_key: str, context: dict) -> None:
-    """Assign time_window_days to each entry in a single source group."""
+def _apply_time_window(
+    group: list[dict],
+    date_key: str,
+    context: dict,
+    seen_months: set[tuple[int, int]] | None = None,
+    first_entry_full_scan: bool = True,
+) -> None:
+    """Assign time_window_days to each entry in a single source group.
+
+    seen_months pre-seeds the monthly-snapshot dedup with (year, month) pairs
+    already ingested (e.g. from the versioning ledger), so a run's first file
+    isn't mistaken for the month's first drop. first_entry_full_scan=False
+    drops the unconditional full scan of the group's first entry (backfill
+    semantics) -- callers with ledger history don't need it.
+    """
     time_window_days = context["params"].get("time_window_days", -1)
     monthly_snapshots = context["params"].get("monthly_snapshots", False)
 
     if monthly_snapshots:
-        seen_months: set[tuple[int, int]] = set()
+        seen_months = set(seen_months) if seen_months else set()
         for entry in group:
             val = entry[date_key]
             if isinstance(val, str):
@@ -538,4 +565,5 @@ def _apply_time_window(group: list[dict], date_key: str, context: dict) -> None:
             entry["time_window_days"] = time_window_days
 
     # First entry always scans the full history regardless of monthly_snapshots.
-    group[0]["time_window_days"] = -1
+    if first_entry_full_scan:
+        group[0]["time_window_days"] = -1

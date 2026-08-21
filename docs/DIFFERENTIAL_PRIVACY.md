@@ -65,13 +65,22 @@ where it cannot bias an upstream sum. The full pipeline-shape rationale lives in
 the reference pipeline's README (`dags/delphi_sleepcycle/docs/README.md`
 "Count-space pipeline").
 
-**Exact CIs by variance propagation.** The DP step stamps each noised row with
-`noise_var = 2b²` (count-space Laplace variance; 0 for un-noised passthrough).
-Because the pipeline is linear, the variance composes exactly: geomap SUMs it
-(independent draws → variances add), smoothing emits `Σ var / m²` over the `m`
-present days, and the final Wilson interval folds in `c = noise_var / n²`.
-Un-noised measures get the plain Wilson interval automatically. The one
-remaining approximation: `n` is treated as exact (see Guarantees).
+**Exact CIs by variance propagation.** The DP step emits each noised measure's
+count-space Laplace variance `2b²` as a *plain measure row*,
+`<measure>_noise_var`, on the same (time, geo) keys as the numerator itself.
+Nothing downstream knows it is a variance: geomap sums it grouped by measure
+(independent draws → variances add) and the smoother averages it like any other
+series. That is sound precisely because every step between the DP node and the
+consumer is linear — the contract is "a `_noise_var` measure is valid while it
+rides the same rows as its numerator and only linear ops touch it". The
+post-process closes the chain: it divides the AVG-smoothed `Σ var / m` by `m`
+(the smoother's `present_count_value`) to get the variance of the smoothed
+mean, `Σ var / m²`, uses the raw path's value as-is (`m = 1`), and folds
+`c = noise_var / n²` into Wilson. Un-noised measures emit no variance row at
+all; the LEFT JOIN coalesces to 0 and they get the plain Wilson interval. The
+`_noise_var` measures never reach publication — post-process inserts an
+explicit signal list. The one remaining approximation: `n` is treated as exact
+(see Guarantees).
 
 ## Writing a new DP pipeline
 

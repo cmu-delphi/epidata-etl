@@ -4,7 +4,8 @@ Exercises include/sql/nickel/calculate_percent_positive.sql: the published
 value is the exact clipped proportion (no masking), the interval is the Wilson
 score interval at z = 1.645 (checked against an independent Python
 implementation), proportions are clipped to [0, 1] before the interval is
-computed, and denom <= 0 rows are dropped rather than published.
+computed, denom <= 0 rows are dropped rather than published, and a propagated
+DP noise variance widens the interval via the c = noise_var / n^2 term.
 """
 
 import math
@@ -32,14 +33,17 @@ PARAMS = {
 Z = 1.645
 
 
-def _wilson(p: float, n: float) -> tuple[float, float]:
-    """Independent Wilson score interval (percent scale) to check the SQL against."""
+def _wilson(p: float, n: float, noise_var: float = 0.0) -> tuple[float, float]:
+    """Independent noise-folded Wilson score interval (percent scale) to check
+    the SQL against. c = noise_var / n^2 is the propagated DP noise variance
+    converted to proportion space; 0 gives the plain Wilson interval."""
+    c = noise_var / n**2
     center = (p + Z**2 / (2 * n)) / (1 + Z**2 / n)
-    margin = Z * math.sqrt(p * (1 - p) / n + Z**2 / (4 * n**2)) / (1 + Z**2 / n)
+    margin = Z * math.sqrt(p * (1 - p) / n + Z**2 / (4 * n**2) + c * (1 + Z**2 / n)) / (1 + Z**2 / n)
     return max(center - margin, 0) * 100, min(center + margin, 1) * 100
 
 
-def _write_src(pg_hook, rows: list[tuple[str, float, float]]):
+def _write_src(pg_hook, rows: list[tuple[str, float, float]], noise_vars: list[float | None] | None = None):
     """rows: (geo_value, value, denom) on a fixed date/signal/age_group."""
     df = pl.DataFrame(
         {
@@ -51,6 +55,7 @@ def _write_src(pg_hook, rows: list[tuple[str, float, float]]):
             "time_value": [date(2025, 1, 1)] * len(rows),
             "value": [r[1] for r in rows],
             "denom": [r[2] for r in rows],
+            "noise_var": noise_vars if noise_vars is not None else [None] * len(rows),
         },
         strict=False,
     )
@@ -66,6 +71,7 @@ def _write_src(pg_hook, rows: list[tuple[str, float, float]]):
             "time_value": "date",
             "value": "float8",
             "denom": "float8",
+            "noise_var": "float8",
         },
         mode="drop-create",
     )
@@ -127,3 +133,21 @@ def test_proportion_clipped_before_interval(pg_hook_delphi):
     assert value == 0.0
     assert lo == 0.0
     assert hi == pytest.approx(_wilson(0.0, 10.0)[1])
+
+
+def test_noise_var_widens_interval(pg_hook_delphi):
+    """A propagated DP noise variance folds into the Wilson margin as
+    c = noise_var / n^2: same counts with noise_var > 0 must give a strictly
+    wider interval, matching the independent Python implementation. NULL
+    noise_var (un-noised passthrough) behaves as 0."""
+    _write_src(pg_hook_delphi, [("A", 5.0, 10.0), ("B", 5.0, 10.0)], noise_vars=[8.0, None])
+
+    run_sql_file(pg_hook_delphi, SQL, PARAMS)
+    out = _out_map(pg_hook_delphi)
+
+    _, noised_lo, noised_hi = out["A"]
+    _, plain_lo, plain_hi = out["B"]
+    exp_lo, exp_hi = _wilson(0.5, 10.0, noise_var=8.0)
+    assert noised_lo == pytest.approx(exp_lo)
+    assert noised_hi == pytest.approx(exp_hi)
+    assert noised_lo < plain_lo and plain_hi < noised_hi
