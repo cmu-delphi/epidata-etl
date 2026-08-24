@@ -202,15 +202,23 @@ def check_if_github_updated(
     return github_update_ts > latest_s3_file.delphi_ts
 
 
-def get_socrata_content_hash(dataset_id: str) -> str:  # pragma: no cover
-    """Download a Socrata dataset and return the MD5 of its gzip-compressed content.
+def get_socrata_content_hash(dataset_id: str, gzip_content: bool = True) -> str:  # pragma: no cover
+    """Download a Socrata dataset and return the MD5 of its content.
 
-    Uses mtime=0 and an empty gzip filename for deterministic output, matching how
-    load_from_socrata_to_s3 stores files (see _deterministic_gzip_writer).
+    With `gzip_content` the content is gzipped first, using mtime=0 and an empty
+    gzip filename for deterministic output, matching how load_from_socrata_to_s3
+    stores files (see _deterministic_gzip_writer). Without it the hash covers the
+    raw CSV stream, which is what parquet-stored objects carry as `raw-csv-md5`
+    metadata (see load_from_socrata_to_s3_parquet), since parquet bytes are not
+    reproducible across writer versions.
     """
     hook = SocrataHook()
     response = hook.get_data(dataset_id)
     md5 = hashlib.md5()
+    if not gzip_content:
+        for chunk in response.iter_content(chunk_size=1024 * 1024):
+            md5.update(chunk)
+        return md5.hexdigest()
     with tempfile.NamedTemporaryFile(delete=True) as tmp:
         with gzip.GzipFile(filename="", fileobj=tmp, mode="wb", mtime=0) as gzfile:
             for chunk in response.iter_content(chunk_size=1024 * 1024):
@@ -250,6 +258,18 @@ def get_s3_etag(aws_conn_id: str, s3_bucket: str, s3_key: str) -> str:  # pragma
     s3_hook = S3Hook(aws_conn_id=aws_conn_id)
     head = s3_hook.get_conn().head_object(Bucket=s3_bucket, Key=s3_key)
     return head["ETag"].strip('"')
+
+
+def get_s3_raw_csv_md5(aws_conn_id: str, s3_bucket: str, s3_key: str) -> str | None:
+    """Read the `raw-csv-md5` user metadata from an S3 object (None if absent or unreadable)."""
+    from airflow.providers.amazon.aws.hooks.s3 import S3Hook
+
+    try:
+        s3_object = S3Hook(aws_conn_id=aws_conn_id).get_key(s3_key, s3_bucket)
+        return s3_object.metadata.get("raw-csv-md5")
+    except Exception as e:
+        logger.warning("Failed to read S3 object metadata", s3_key=s3_key, error=str(e))
+        return None
 
 
 def check_if_s3_file_matches_hash(
@@ -315,19 +335,25 @@ def check_if_socrata_updated(
 
     logger.info("Metadata indicates update; verifying content hash", dataset_id=dataset_id)
     # NOTE: if this is overly slow or expensive, we can instead do this check in SocrataToS3Operator
+    is_parquet = latest_s3_file.filename.endswith(".parquet")
     try:
-        current_hash = get_socrata_content_hash(dataset_id)
+        current_hash = get_socrata_content_hash(dataset_id, gzip_content=not is_parquet)
     except requests.exceptions.RequestException as e:
         if is_transient_http_error(e):
             logger.warning("Transient Socrata API error; treating as no update", dataset_id=dataset_id, error=str(e))
             return False
         raise
-    if check_if_s3_file_matches_hash(aws_conn_id, s3_bucket, latest_s3_file.filename, current_hash):
+    if is_parquet:
+        # Parquet objects carry the raw CSV MD5 as metadata; a missing value
+        # (e.g. seeded historical files) just means "assume updated".
+        content_matches = get_s3_raw_csv_md5(aws_conn_id, s3_bucket, latest_s3_file.filename) == current_hash
+    else:
+        content_matches = check_if_s3_file_matches_hash(aws_conn_id, s3_bucket, latest_s3_file.filename, current_hash)
+    if content_matches:
         logger.info(
             "Content unchanged despite metadata update; Socrata propagation lag detected", dataset_id=dataset_id
         )
         return False
-
     return True
 
 

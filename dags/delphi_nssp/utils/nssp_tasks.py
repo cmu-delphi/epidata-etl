@@ -9,23 +9,9 @@ import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nssp.utils.constants as CONST
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.pipeline.operators.geomap_operator import run_geomap
-from dags.common.pipeline.utils.helper_functions import log_rows
+from dags.common.pipeline.utils.helper_functions import get_table_columns, log_rows
 
 logger = structlog.get_logger("nssp_tasks")
-
-
-def _get_table_columns(table_name: str, table_schema: str) -> list[str]:
-    """Get the list of column names for a given table.
-
-    Useful when raw files have inconsistent columns.
-    """
-    pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-    column_tuples = pg_hook.get_records(f"""
-    SELECT column_name FROM information_schema.columns
-    WHERE table_name = '{table_name}' AND
-          table_schema = '{table_schema}'
-    """)
-    return [column[0] for column in column_tuples]
 
 
 # Geos already present in the source data, just needing extraction (no crosswalk
@@ -98,7 +84,7 @@ def normalize_nssp_table(file_ts, load_table_prefix, table_name_normalized, **co
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     from_table_name = f"{load_table_prefix}_{file_ts}"
     # We need to know which columns are actually present in this raw table.
-    present_columns = _get_table_columns(from_table_name, CONST.PIPELINE_ID)
+    present_columns = get_table_columns(pg_hook, from_table_name, CONST.PIPELINE_ID)
     pg_hook.run_template(
         sql=Path("include/sql/nssp/normalize_nssp_table.sql"),
         params={

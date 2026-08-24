@@ -65,25 +65,68 @@ def _stream_to_gzip_tempfile(chunks: Iterable[bytes], gzip_content: bool = True)
         yield tmp.name
 
 
-def load_from_socrata_to_s3(aws_conn_id: str, socrata_conn_id: str, dataset_id: str, s3_bucket: str, s3_key: str):
-    """Memory-efficient loader from Socrata to S3 using streaming and gzip."""
+def _fetch_socrata_stream(socrata_conn_id: str, dataset_id: str):
+    """Open a streaming Socrata download, translating non-transient errors to hard failures."""
     import requests
-    from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 
     from dags.common.asset.hooks.socrata_hook import SocrataHook
     from dags.common.asset.utils.helper_functions import is_transient_http_error
 
-    hook = SocrataHook(socrata_conn_id)
     try:
-        r = hook.get_data(dataset_id)
+        return SocrataHook(socrata_conn_id).get_data(dataset_id)
     except requests.exceptions.RequestException as e:
         if is_transient_http_error(e):
             raise  # retryable; leave it to Airflow task retries
         raise AirflowFailException(f"Failed to download file from Socrata: {e}") from e
 
+
+def load_from_socrata_to_s3(aws_conn_id: str, socrata_conn_id: str, dataset_id: str, s3_bucket: str, s3_key: str):
+    """Memory-efficient loader from Socrata to S3 using streaming and gzip."""
+    from airflow.providers.amazon.aws.hooks.s3 import S3Hook
+
+    r = _fetch_socrata_stream(socrata_conn_id, dataset_id)
+
     with _stream_to_gzip_tempfile(r.iter_content(chunk_size=1024 * 1024)) as upload_path:
         s3_hook = S3Hook(aws_conn_id=aws_conn_id)
         s3_hook.load_file(filename=upload_path, key=s3_key, bucket_name=s3_bucket, replace=True)
+
+
+def load_from_socrata_to_s3_parquet(
+    aws_conn_id: str, socrata_conn_id: str, dataset_id: str, s3_bucket: str, s3_key: str
+):
+    """Download a Socrata dataset and store it as all-VARCHAR parquet in S3.
+
+    No type interpretation happens here: every column is kept as the raw string
+    Socrata served, matching the CSV path; normalize steps downstream own the
+    casting. The MD5 of the raw CSV stream is attached as S3 object metadata
+    (`raw-csv-md5`) so freshness checks can compare content without depending
+    on parquet writers being byte-deterministic across library versions (see
+    check_if_socrata_updated).
+    """
+    import hashlib
+    import tempfile
+
+    import duckdb
+    from airflow.providers.amazon.aws.hooks.s3 import S3Hook
+
+    r = _fetch_socrata_stream(socrata_conn_id, dataset_id)
+
+    md5 = hashlib.md5()
+    with tempfile.NamedTemporaryFile(suffix=".csv") as csv_tmp, tempfile.NamedTemporaryFile(
+        suffix=".parquet"
+    ) as parquet_tmp:
+        for chunk in r.iter_content(chunk_size=1024 * 1024):
+            md5.update(chunk)
+            csv_tmp.write(chunk)
+        csv_tmp.flush()
+        duckdb.execute(
+            f"COPY (SELECT * FROM read_csv('{csv_tmp.name}', all_varchar=true, header=true)) "
+            f"TO '{parquet_tmp.name}' (FORMAT parquet)"
+        )
+        # S3Hook.load_file has no metadata passthrough, so use the boto3 client.
+        S3Hook(aws_conn_id=aws_conn_id).get_conn().upload_file(
+            parquet_tmp.name, s3_bucket, s3_key, ExtraArgs={"Metadata": {"raw-csv-md5": md5.hexdigest()}}
+        )
 
 
 def load_from_bigquery_to_s3(aws_conn_id: str, gcp_conn_id: str, bigquery_sql: str, s3_bucket: str, s3_key: str):
