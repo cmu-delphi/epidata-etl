@@ -1,0 +1,47 @@
+-- Smoothed pct_positive for one (geo_res, age_label) combo, for geo levels
+-- with no parent to borrow from (nation/hhs/state) -- see
+-- insert_smoothed_signal_county.sql for the borrowing variant.
+--
+-- Ported from quartz_covidtest's data_tools.smoothed_positive_prop (no-parent
+-- branch): pool num_tests/num_positive over a trailing POOL_DAYS window, then
+-- apply the same Jeffreys correction as the raw signal. "Today"'s counts come
+-- from this run's own staging table; the rest of the window is read back from
+-- already-versioned history, since quartz data arrives one day at a time (see
+-- INDICATOR_ANALYSIS_SUMMARY.md's "why read from the versioned table" note).
+WITH today_counts AS (
+    SELECT geo_value, time_value, num_tests_{{ params.age_label }} AS num_tests, num_positive_{{ params.age_label }} AS num_positive
+    FROM {{ params.pipeline_id }}.{{ params.from_table_name }}
+),
+history_counts AS (
+    SELECT geo_value, time_value,
+        MAX(value) FILTER (WHERE signal = '{{ params.tests_signal }}') AS num_tests,
+        MAX(value) FILTER (WHERE signal = '{{ params.positive_signal }}') AS num_positive
+    FROM {{ params.pipeline_id }}_versioned.main_latest
+    WHERE geo_type = '{{ params.geo_res }}'
+      AND signal IN ('{{ params.tests_signal }}', '{{ params.positive_signal }}')
+      AND time_value >= (SELECT MIN(time_value) FROM today_counts) - INTERVAL '{{ params.pool_window_days }} days'
+      AND time_value < (SELECT MIN(time_value) FROM today_counts)
+    GROUP BY geo_value, time_value
+),
+combined AS (
+    SELECT geo_value, time_value, num_tests, num_positive FROM today_counts
+    UNION ALL
+    SELECT geo_value, time_value, num_tests, num_positive FROM history_counts
+),
+pooled AS (
+    SELECT geo_value, time_value,
+        SUM(num_tests) OVER w AS pooled_tests,
+        SUM(num_positive) OVER w AS pooled_positive
+    FROM combined
+    WINDOW w AS (PARTITION BY geo_value ORDER BY time_value ROWS BETWEEN {{ params.pool_window_days }} PRECEDING AND CURRENT ROW)
+)
+INSERT INTO {{ params.pipeline_id }}.{{ params.long_table_name }} (signal, geo_type, geo_value, fill_method, time_value, value)
+SELECT '{{ params.smoothed_signal }}', '{{ params.geo_res }}', pooled.geo_value, 'source', pooled.time_value,
+       100.0 * (pooled_positive + 0.5) / (pooled_tests + 1)
+FROM pooled
+-- only emit for the day(s) actually present in this run's own staging table --
+-- older days in the window were already (or will be) inserted by the runs
+-- that first saw them as "today".
+JOIN today_counts USING (geo_value, time_value)
+WHERE pooled_tests IS NOT NULL AND pooled_tests >= {{ params.min_obs }}
+ON CONFLICT (signal, geo_type, geo_value, fill_method, time_value) DO NOTHING;

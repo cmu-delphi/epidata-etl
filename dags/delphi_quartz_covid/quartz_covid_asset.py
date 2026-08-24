@@ -1,0 +1,153 @@
+"""Manage the datalake asset for quartz_covid.
+
+Unlike every other source in this repo, Quartz data doesn't arrive via any
+fetch this DAG performs itself: a private feed (historically IMAP email, now
+S3 per covidcast-indicators) is handled entirely outside Airflow, and an
+external process deposits raw daily CSVs into a separate "stash" bucket/
+connection (`quartz_stash`) under `quartz-sars/{YYYY_MM_DD_HH_MM}/*.csv`. All
+this DAG does is notice a new drop and re-home it into our own managed lake
+(`load_from_s3_to_s3`) -- from that point on it's a completely ordinary
+S3FileMetadata-tracked asset, versioned the same way as every other source.
+
+See INDICATOR_ANALYSIS_SUMMARY.md for why there's no live credential access
+to validate this against a real drop yet.
+"""
+
+import re
+from datetime import datetime
+
+import pendulum
+from airflow.sdk.exceptions import AirflowFailException
+from airflow.sdk import Label, Metadata, dag, task
+from airflow.sdk.bases.sensor import PokeReturnValue
+
+import dags.common.core.constants as GLOBAL_CONST
+import dags.delphi_quartz_covid.utils.constants as CONST
+from dags.common.asset.utils.data_loading import load_from_s3_to_s3
+from dags.common.asset.utils.helper_functions import (
+    S3FileMetadata,
+    ensure_dag_params,
+    get_s3_latest_file_metadata,
+    throttle_asset_event,
+)
+from dags.delphi_quartz_covid.utils.quartz_stash_client import build_lake_filename, find_new_stash_drop, get_stash_csv_key
+
+DAG_PARAMS = GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS | GLOBAL_CONST.DAG_CONTROL_PARAMS
+
+
+def _resolve_drop_folder(context) -> str:
+    return context["ti"].xcom_pull(task_ids="branch_on_run_type", key="drop_folder") or context["ti"].xcom_pull(
+        task_ids="check_for_updates", key="drop_folder"
+    )
+
+
+def _resolve_filename(context) -> str:
+    return context["ti"].xcom_pull(task_ids="pull_from_stash", key="filename") or context["ti"].xcom_pull(
+        task_ids="branch_on_run_type", key="filename"
+    )
+
+
+@dag(
+    start_date=datetime(2025, 4, 1),
+    dag_id=f"{CONST.PIPELINE_ID}_asset_ingestion",
+    tags=[
+        GLOBAL_CONST.TAG_REAL_INDICATOR,
+        GLOBAL_CONST.TAG_UNDER_CONSTRUCTION,
+        CONST.PIPELINE_ID,
+        f"{CONST.PIPELINE_ID}_asset",
+        GLOBAL_CONST.TAG_ASSET_GENERATOR,
+    ],
+    schedule=CONST.SCHEDULE,
+    max_active_runs=1,
+    params=DAG_PARAMS,
+)
+def quartz_covid_asset():
+    @task.branch
+    def branch_on_run_type(**context):
+        if re.search("manual", context["run_id"]):
+            drop = find_new_stash_drop(
+                CONST.STASH_AWS_CONN_ID, CONST.STASH_S3_BUCKET, GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET
+            )
+            if context["params"].get("force_download_new") or drop:
+                if drop is None:
+                    raise AirflowFailException("force_download_new was set, but no drops exist in the stash bucket.")
+                context["ti"].xcom_push(key="drop_folder", value=drop)
+                return "pull_from_stash"
+
+            latest_file = get_s3_latest_file_metadata(
+                GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID, metadata_prefix=CONST.LAKE_PREFIX
+            )
+            if latest_file is None:
+                raise AirflowFailException("No new stash drop, and nothing already copied into the lake to re-emit.")
+            # Nothing new; re-emit the latest already-copied file so
+            # downstream consumers can still be (re)triggered manually.
+            context["ti"].xcom_push(key="filename", value=latest_file.filename)
+            return "add_asset_metadata"
+
+        elif re.search("scheduled", context["run_id"]):
+            return "check_for_updates"
+
+        elif re.search("backfill", context["run_id"]):
+            raise AirflowFailException("Backfill should be run with quartz_covid_backfill_asset")
+
+    @task.sensor(
+        poke_interval=CONST.POKE_INTERVAL_IN_MIN * 60,
+        timeout=CONST.TIMEOUT_IN_DAYS * 24 * 60 * 60,
+        mode="reschedule",
+    )
+    def check_for_updates(**context):
+        drop = find_new_stash_drop(
+            CONST.STASH_AWS_CONN_ID, CONST.STASH_S3_BUCKET, GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET
+        )
+        if drop:
+            context["ti"].xcom_push(key="drop_folder", value=drop)
+            return PokeReturnValue(is_done=True)
+        return PokeReturnValue(is_done=False)
+
+    @task(trigger_rule="none_failed_min_one_success")
+    def pull_from_stash(**context):
+        drop_folder = _resolve_drop_folder(context)
+        source_key = get_stash_csv_key(CONST.STASH_AWS_CONN_ID, CONST.STASH_S3_BUCKET, drop_folder)
+        dest_key = build_lake_filename(drop_folder)
+        load_from_s3_to_s3(
+            source_aws_conn_id=CONST.STASH_AWS_CONN_ID,
+            dest_aws_conn_id=GLOBAL_CONST.AWS_CONN_ID,
+            source_bucket=CONST.STASH_S3_BUCKET,
+            source_key=source_key,
+            dest_bucket=GLOBAL_CONST.AWS_S3_BUCKET,
+            dest_key=dest_key,
+            gzip_content=True,
+        )
+        context["ti"].xcom_push(key="filename", value=dest_key)
+
+    @task(
+        outlets=[CONST.ASSET],
+        trigger_rule="none_failed_min_one_success",
+    )
+    def add_asset_metadata(**context):
+        filename = _resolve_filename(context)
+        file_dict = S3FileMetadata.from_s3_filename(filename).__dict__
+        merged_file = ensure_dag_params(file_dict, DAG_PARAMS, context)
+        throttle_asset_event(
+            context,
+            dag_id=CONST.PIPELINE_ID,
+            sources=["main"],
+            queue_key=merged_file["filename"],
+            report_ts_nominal=pendulum.from_format(merged_file["source_date"], "YYYYMMDD"),
+        )
+        yield Metadata(asset=CONST.ASSET, extra=merged_file)
+
+    branch = branch_on_run_type()
+    sensor = check_for_updates()
+    pulled = pull_from_stash()
+    asset_metadata = add_asset_metadata()
+
+    branch >> Label("scheduled") >> sensor >> pulled >> asset_metadata
+    branch >> Label("download") >> pulled >> asset_metadata
+    branch >> Label("use cached") >> asset_metadata
+
+
+quartz_covid_asset()
+
+if __name__ == "__main__":
+    quartz_covid_asset().test()

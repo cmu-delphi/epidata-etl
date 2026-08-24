@@ -286,6 +286,59 @@ def load_from_sftp_to_s3(
         logger.info("Loaded SFTP file to S3", **log_kwargs)
 
 
+def load_from_s3_to_s3(
+    source_aws_conn_id: str,
+    dest_aws_conn_id: str,
+    source_bucket: str,
+    source_key: str,
+    dest_bucket: str,
+    dest_key: str,
+    gzip_content: bool = False,
+):
+    """Copy an object from one S3-compatible bucket/connection to another.
+
+    For private sources where an external process (outside Airflow) deposits
+    raw files into a separate "stash" bucket/connection -- e.g. quartz, whose
+    data arrives via a private feed handled elsewhere and is stashed for
+    Airflow to pick up. This re-homes that file into our own managed lake
+    under our own naming convention, so everything downstream (S3FileMetadata,
+    versioning) works exactly like any other source, regardless of how
+    unusual the original delivery mechanism is.
+    """
+    import os
+    import tempfile
+
+    import structlog
+    from airflow.providers.amazon.aws.hooks.s3 import S3Hook
+
+    logger = structlog.get_logger("data_loading")
+
+    source_hook = S3Hook(aws_conn_id=source_aws_conn_id)
+    with tempfile.NamedTemporaryFile() as tmp:
+        source_hook.get_conn().download_file(source_bucket, source_key, tmp.name)
+        source_bytes = os.path.getsize(tmp.name)
+
+        if gzip_content:
+            with open(tmp.name, "rb") as raw:
+                chunks = iter(lambda: raw.read(1024 * 1024), b"")
+                with _stream_to_gzip_tempfile(chunks, gzip_content=True) as upload_path:
+                    S3Hook(aws_conn_id=dest_aws_conn_id).load_file(
+                        filename=upload_path, key=dest_key, bucket_name=dest_bucket, replace=True
+                    )
+        else:
+            S3Hook(aws_conn_id=dest_aws_conn_id).load_file(
+                filename=tmp.name, key=dest_key, bucket_name=dest_bucket, replace=True
+            )
+    logger.info(
+        "Copied S3 object between connections",
+        source_bucket=source_bucket,
+        source_key=source_key,
+        dest_bucket=dest_bucket,
+        dest_key=dest_key,
+        source_bytes=source_bytes,
+    )
+
+
 def load_list_iterator_to_s3_csv_gz(
     aws_conn_id: str, data: Iterator[list[Any]] | list[list[Any]], key: str, bucket: str
 ):

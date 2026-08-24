@@ -36,6 +36,7 @@ PIPELINE_IDS = [
     "nickel",
     "sleepcycle",
     "va_respiratory",
+    "quartz_covid",
 ]
 
 VERSION_TABLE_NAMES = ["main", "aux_data", "inpatient_adm", "outpatient_ov"]

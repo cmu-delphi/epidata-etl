@@ -1,94 +1,177 @@
-"""Ingest quartz data into postgres."""
+"""Quartz COVID-19 antigen test indicator pipeline.
 
-import os
+Normalizes the raw daily Instrument test-record export, bins age and derives
+positivity per row, aggregates to (zip, day, age_group) counts, geomaps those
+counts to nation/hhs/state/county, then computes both the Jeffreys-corrected
+raw percent-positive and a 7-day-pooled (with parent-state borrowing at
+county level) smoothed percent-positive -- all ported from covidcast-
+indicators' `quartz_covidtest` package. See INDICATOR_ANALYSIS_SUMMARY.md for
+the full design, what's deliberately out of scope for this first pass
+(msa/hrr, megacounties, flu), and why this couldn't be validated against real
+data.
+"""
 
-import pendulum
-import structlog
+import re
+from datetime import datetime
+from pathlib import Path
+
 from airflow.sdk.exceptions import AirflowFailException
-from airflow.providers.amazon.aws.hooks.s3 import S3Hook
-from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from airflow.sdk import dag, task
-from airflow.timetables.events import EventsTimetable
 
 import dags.common.core.constants as GLOBAL_CONST
+import dags.delphi_quartz_covid.utils.constants as CONST
+from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.pipeline.operators.s3_postgres_operator import S3ToPostgresOperator
-from dags.common.pipeline.utils.helper_functions import make_create_schema_task
-from dags.delphi_quartz_covid.utils.constants import ALL_SOURCE_COLUMNS
-
-DAG_ID = "quartz_covid"
-QUARTZ_STASH_S3_BUCKET = os.getenv("QUARTZ_STASH_S3_BUCKET", "localdev")
-RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT", "local")
-SCHEDULE_OVERRIDE = os.getenv("QUARTZ_COVID_ASSET_SCHEDULE", None)
-# Under construction: no automatic schedule outside local; local runs on a single fixed date.
-SCHEDULE = SCHEDULE_OVERRIDE or (
-    EventsTimetable(event_dates=[pendulum.from_format("2024-09-13T12:00:00", "YYYY-MM-DDTHH:mm:ss")])
-    if RUNTIME_ENVIRONMENT == "local"
-    else None
+from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
+from dags.common.pipeline.utils.crosswalk import resolve_crosswalk_table_task
+from dags.common.pipeline.utils.helper_functions import (
+    drop_temp_tables_by_pattern,
+    get_asset_metadata,
+    log_rows,
+    make_create_schema_task,
+    print_asset_metadata,
+    resolve_config_bundle,
+    run_sql,
 )
+from dags.delphi_quartz_covid.utils.quartz_covid_tasks import geomap_all_levels, insert_all_signals
 
 
 @dag(
-    dag_id=DAG_ID,
-    schedule=SCHEDULE,
-    start_date=pendulum.DateTime(2020, 5, 26),
+    dag_id=CONST.PIPELINE_ID,
+    schedule=CONST.ASSET,
+    start_date=datetime(2026, 2, 1),
+    render_template_as_native_obj=True,
     catchup=False,
-    tags=[
-        GLOBAL_CONST.TAG_REAL_INDICATOR,
-        GLOBAL_CONST.TAG_UNDER_CONSTRUCTION,
-        "quartz",
+    tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, GLOBAL_CONST.TAG_UNDER_CONSTRUCTION, CONST.PIPELINE_ID, GLOBAL_CONST.TAG_ASSET_CONSUMER],
+    template_searchpath=[
+        f"{GLOBAL_CONST.BASE_SQL_PATH}/quartz_covid",
+        f"{GLOBAL_CONST.BASE_SQL_PATH}/common",
+        f"{GLOBAL_CONST.BASE_SQL_PATH}/common/versioning",
     ],
-    template_searchpath=[f"{GLOBAL_CONST.BASE_SQL_PATH}/{DAG_ID}", f"{GLOBAL_CONST.BASE_SQL_PATH}/common"],
-    max_active_runs=1,
+    max_active_runs=1000,
 )
 def quartz_covid():
-    create_source_table = SQLExecuteQueryOperator(
-        task_id="create_source_table",
-        conn_id="postgres_default",
-        sql="create_and_overwrite_tables.sql",
+    @task(inlets=[CONST.ASSET], multiple_outputs=True)
+    def resolve_pipeline_config(**context):
+        """Extract all metadata from the asset event and compute derived table names."""
+        triggering_asset_events = context["triggering_asset_events"]
+        print_asset_metadata(triggering_asset_events, CONST.ASSET)
+        asset_metadata = get_asset_metadata(triggering_asset_events, CONST.ASSET)
+
+        source_date = asset_metadata.get("source_date")
+        if source_date is None:
+            raise AirflowFailException(
+                "Expected 'source_date' in asset metadata but it wasn't present. Check upstream asset events."
+            )
+        filename = asset_metadata.get("filename")
+        if filename is None:
+            raise AirflowFailException(
+                "Expected 'filename' in asset metadata but it wasn't present. Check upstream asset events."
+            )
+        file_ts = re.search(r"(\d{8}T\d{6})", filename).group(1).lower()
+
+        versioning_config = resolve_config_bundle(
+            GLOBAL_CONST.VERSIONING_CONFIG, triggering_asset_events, CONST.ASSET, context
+        )
+        return {
+            **{k: v for k, v in asset_metadata.items() if k not in versioning_config},
+            "file_ts": file_ts,
+            "pull_table_name": f"{CONST.PIPELINE_ID}_{file_ts}",
+            "norm_table_name": f"{CONST.PIPELINE_ID}_norm_{file_ts}",
+            "agg_table_name": f"{CONST.PIPELINE_ID}_agg_{file_ts}",
+            "geo_table_names": {geo: f"{CONST.PIPELINE_ID}_geo_{geo}_{file_ts}" for geo in CONST.GEO_LEVELS},
+            "long_table_name": f"{CONST.PIPELINE_ID}_long_{file_ts}",
+            "versioning_config": versioning_config,
+        }
+
+    config = resolve_pipeline_config()
+    create_schemas = make_create_schema_task(CONST.PIPELINE_ID)
+    crosswalk_table_name = resolve_crosswalk_table_task(version_id=CONST.CROSSWALK_VERSION)
+
+    create_long_table = run_sql.override(task_id="create_long_table")(
+        Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/common/create_and_overwrite_tables.sql"),
         params={
-            "table_name": "pull_data",
-            "columns": ALL_SOURCE_COLUMNS,
-            "source": DAG_ID,
+            "source": CONST.PIPELINE_ID,
+            "table_name": config["long_table_name"],
+            "columns": CONST.LONG_TABLE_COLUMNS,
             "overwrite": True,
+            "primary_keys": CONST.LONG_TABLE_PRIMARY_KEYS,
+        },
+    )
+
+    pull_quartz_covid_from_s3 = S3ToPostgresOperator(
+        task_id=f"pull_{CONST.PIPELINE_ID}_from_s3",
+        s3_bucket=GLOBAL_CONST.AWS_S3_BUCKET,
+        s3_key=config["filename"],
+        postgres_table_name=f"{CONST.PIPELINE_ID}.{config['pull_table_name']}",
+        schema_types=CONST.ALL_SOURCE_COLUMNS,
+        mode="drop-create",
+        postgres_conn_id=GLOBAL_CONST.PG_CONN_ID,
+        aws_conn_id=GLOBAL_CONST.AWS_CONN_ID,
+        trigger_rule="none_failed_min_one_success",
+    )
+
+    normalize_table = run_sql.override(task_id="normalize_table")(
+        Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/quartz_covid/normalize_table.sql"),
+        params={
+            "source": CONST.PIPELINE_ID,
+            "to_table_name": config["norm_table_name"],
+            "from_table_name": config["pull_table_name"],
+        },
+    )
+
+    aggregate_by_zip = run_sql.override(task_id="aggregate_by_zip")(
+        Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/quartz_covid/aggregate_by_zip.sql"),
+        params={
+            "source": CONST.PIPELINE_ID,
+            "to_table_name": config["agg_table_name"],
+            "from_table_name": config["norm_table_name"],
+            "age_groups": CONST.AGE_GROUPS,
         },
     )
 
     @task
-    def get_s3_key(**context):
-        # grab first csv given prefix
-        logger = structlog.get_logger("get_s3_key")
+    def log_load_rowcounts(pull_table_name, norm_table_name, agg_table_name, **context):
+        pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+        log_rows(pg_hook, CONST.PIPELINE_ID, pull_table_name, step="raw_loaded")
+        log_rows(pg_hook, CONST.PIPELINE_ID, norm_table_name, step="normalized")
+        log_rows(pg_hook, CONST.PIPELINE_ID, agg_table_name, step="aggregated_by_zip")
 
-        s3_hook = S3Hook(aws_conn_id="quartz_stash")
-        prefix = f"""quartz-sars/{context["ds"].replace("-", "_")}"""
-        keys = s3_hook.list_keys(bucket_name=QUARTZ_STASH_S3_BUCKET, prefix=prefix)
-        if keys:
-            if len(keys) == 1 and keys[0].endswith(".csv"):
-                logger.info("Found single CSV file: ", keys[0])
-                return keys[0]
-            else:
-                raise AirflowFailException(
-                    f"Unexpected files found in S3 bucket {QUARTZ_STASH_S3_BUCKET} and prefix {prefix}: {keys}"
-                )
-        else:
-            raise AirflowFailException(
-                f"No files found in the specified S3 bucket name {QUARTZ_STASH_S3_BUCKET} and prefix {prefix}."
-            )
-
-    s3_key = get_s3_key()
-
-    pull_data_from_file = S3ToPostgresOperator(
-        task_id=f"pull_{DAG_ID}_from_file",
-        aws_conn_id="quartz_stash",
-        postgres_conn_id="postgres_default",
-        s3_bucket=QUARTZ_STASH_S3_BUCKET,
-        s3_key=s3_key,
-        postgres_table_name=f"{DAG_ID}.pull_data_{'{{ ds_nodash }}'}",
-        schema_types=ALL_SOURCE_COLUMNS,
-        mode="drop-create",
+    log_counts = log_load_rowcounts(
+        pull_table_name=config["pull_table_name"],
+        norm_table_name=config["norm_table_name"],
+        agg_table_name=config["agg_table_name"],
     )
 
-    create_schemas = make_create_schema_task(DAG_ID, versioning_schema=None)
-    create_schemas >> create_source_table >> s3_key >> pull_data_from_file
+    geomapped = geomap_all_levels(
+        agg_table_name=config["agg_table_name"],
+        geo_table_names=config["geo_table_names"],
+        crosswalk_table_name=crosswalk_table_name,
+    )
+    signals_inserted = insert_all_signals(
+        geo_table_names=config["geo_table_names"],
+        long_table_name=config["long_table_name"],
+        crosswalk_table_name=crosswalk_table_name,
+    )
+
+    versioning_tasks = make_versioning_tasks(
+        PG_CONN_ID=GLOBAL_CONST.PG_CONN_ID,
+        DAG_ID=CONST.PIPELINE_ID,
+        schema=CONST.VERSIONING_SCHEMA,
+        source_table_name=config["long_table_name"],
+        report_ts_nominal=config["source_date"],
+        raw_file_name=config["filename"],
+        versioning_config=config["versioning_config"],
+    )
+
+    cleanup = drop_temp_tables_by_pattern(
+        CONST.PIPELINE_ID, GLOBAL_CONST.PG_CONN_ID, config["drop_temp_tables"], config["file_ts"]
+    )
+
+    config >> create_schemas >> [create_long_table, pull_quartz_covid_from_s3]
+    pull_quartz_covid_from_s3 >> normalize_table >> aggregate_by_zip >> log_counts
+    [create_long_table, log_counts] >> geomapped >> signals_inserted
+    signals_inserted >> versioning_tasks["before"] >> versioning_tasks["after"] >> cleanup
 
 
 quartz_covid()

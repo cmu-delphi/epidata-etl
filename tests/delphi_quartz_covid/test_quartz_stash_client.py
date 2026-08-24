@@ -1,0 +1,67 @@
+from unittest import mock
+
+import pendulum
+
+from dags.delphi_quartz_covid.utils.quartz_stash_client import (
+    _parse_drop_folder,
+    build_lake_filename,
+    find_new_stash_drop,
+    list_stash_drops,
+)
+
+
+def test_parse_drop_folder():
+    assert _parse_drop_folder("2026_08_14_11_43") == pendulum.datetime(2026, 8, 14, 11, 43, tz="UTC")
+
+
+def test_build_lake_filename_embeds_drop_timestamp():
+    filename = build_lake_filename("2026_08_14_11_43", pipeline_id="quartz_covid")
+    assert filename == "quartz_covid/20260814/pull_20260814T114300.csv.gz"
+
+
+@mock.patch("airflow.providers.amazon.aws.hooks.s3.S3Hook.list_prefixes")
+def test_list_stash_drops_sorts_chronologically(mock_list_prefixes):
+    mock_list_prefixes.return_value = [
+        "quartz-sars/2026_08_14_11_43/",
+        "quartz-sars/2025_12_01_09_00/",
+        "quartz-sars/2026_01_02_00_00/",
+    ]
+
+    drops = list_stash_drops("quartz_stash", "localdev")
+
+    assert drops == ["2025_12_01_09_00", "2026_01_02_00_00", "2026_08_14_11_43"]
+
+
+@mock.patch("dags.delphi_quartz_covid.utils.quartz_stash_client.get_s3_latest_file_metadata", return_value=None)
+@mock.patch("dags.delphi_quartz_covid.utils.quartz_stash_client.list_stash_drops")
+def test_find_new_stash_drop_no_lake_history(mock_list_drops, mock_latest):
+    mock_list_drops.return_value = ["2026_08_14_11_43"]
+
+    assert find_new_stash_drop("quartz_stash", "localdev", "aws_default", "localdev") == "2026_08_14_11_43"
+
+
+@mock.patch("dags.delphi_quartz_covid.utils.quartz_stash_client.list_stash_drops", return_value=[])
+def test_find_new_stash_drop_no_drops_at_all(mock_list_drops):
+    assert find_new_stash_drop("quartz_stash", "localdev", "aws_default", "localdev") is None
+
+
+@mock.patch("dags.delphi_quartz_covid.utils.quartz_stash_client.get_s3_latest_file_metadata")
+@mock.patch("dags.delphi_quartz_covid.utils.quartz_stash_client.list_stash_drops")
+def test_find_new_stash_drop_already_copied(mock_list_drops, mock_latest):
+    from dags.common.asset.utils.helper_functions import S3FileMetadata
+
+    mock_list_drops.return_value = ["2026_08_14_11_43"]
+    mock_latest.return_value = S3FileMetadata.from_s3_filename("quartz_covid/20260814/pull_20260814T114300.csv.gz")
+
+    assert find_new_stash_drop("quartz_stash", "localdev", "aws_default", "localdev") is None
+
+
+@mock.patch("dags.delphi_quartz_covid.utils.quartz_stash_client.get_s3_latest_file_metadata")
+@mock.patch("dags.delphi_quartz_covid.utils.quartz_stash_client.list_stash_drops")
+def test_find_new_stash_drop_finds_newer(mock_list_drops, mock_latest):
+    from dags.common.asset.utils.helper_functions import S3FileMetadata
+
+    mock_list_drops.return_value = ["2026_08_14_11_43", "2026_08_24_09_00"]
+    mock_latest.return_value = S3FileMetadata.from_s3_filename("quartz_covid/20260814/pull_20260814T114300.csv.gz")
+
+    assert find_new_stash_drop("quartz_stash", "localdev", "aws_default", "localdev") == "2026_08_24_09_00"
