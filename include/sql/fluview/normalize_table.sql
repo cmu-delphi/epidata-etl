@@ -10,7 +10,11 @@
 -- Geo mapping (RESEARCH §4): CDC REGION TYPE / REGION -> geo_type / geo_value.
 --   National        -> nation / us
 --   HHS Regions     -> hhs    / <region number>
---   Census Divisions-> census / <division number>   (geo_type name is a new call)
+--   Census Divisions-> census_division / <division number 1-9>
+--                     CDC sends division *names* ("New England"), not numbers, so
+--                     they are mapped explicitly below. geo_type/geo_value match
+--                     the repo-wide convention (geomap crosswalk, nssp, sleepcycle):
+--                     census_division holds the number, never the name.
 --   States          -> state  / <2-letter abbrev>, with New York split into
 --                       nyc (New York City) and nys (rest-of-NY) per the spec.
 --
@@ -28,15 +32,28 @@ SELECT
     CASE
         WHEN region_type ILIKE 'National%' THEN 'nation'
         WHEN region_type ILIKE 'HHS%'      THEN 'hhs'
-        WHEN region_type ILIKE 'Census%'   THEN 'census'
+        WHEN region_type ILIKE 'Census%'   THEN 'census_division'
         WHEN region_type ILIKE 'State%'    THEN 'state'
     END AS geo_type,
     CASE
         WHEN region_type ILIKE 'National%' THEN 'us'
         WHEN region_type ILIKE 'HHS%'      THEN substring(region FROM '[0-9]+')
-        WHEN region_type ILIKE 'Census%'   THEN COALESCE(
-                                                 substring(region FROM '[0-9]+'),
-                                                 lower(replace(region, ' ', '_')))
+        -- CDC delivers census divisions as names with no digits, so the numeric
+        -- substring never matches; map the nine names explicitly (numbers per
+        -- CDC metadata `censusregions[].regionnumber`). An unrecognized name
+        -- yields NULL rather than a silently-different geo_value.
+        WHEN region_type ILIKE 'Census%'   THEN CASE region
+            WHEN 'New England'        THEN '1'
+            WHEN 'Mid-Atlantic'       THEN '2'
+            WHEN 'East North Central' THEN '3'
+            WHEN 'West North Central' THEN '4'
+            WHEN 'South Atlantic'     THEN '5'
+            WHEN 'East South Central' THEN '6'
+            WHEN 'West South Central' THEN '7'
+            WHEN 'Mountain'           THEN '8'
+            WHEN 'Pacific'            THEN '9'
+            ELSE substring(region FROM '[0-9]+')
+        END
         WHEN region_type ILIKE 'State%'    THEN CASE region
             WHEN 'Alabama' THEN 'al' WHEN 'Alaska' THEN 'ak' WHEN 'Arizona' THEN 'az'
             WHEN 'Arkansas' THEN 'ar' WHEN 'California' THEN 'ca' WHEN 'Colorado' THEN 'co'

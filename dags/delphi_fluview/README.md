@@ -30,8 +30,8 @@ rare fallback, rather than a regular occurrence.
 import io, zipfile, csv, requests
 from collections import defaultdict
 
-METADATA_URL = "https://gis.cdc.gov/grasp/flu2/GetPhase02InitApp?appVersion=Public"
-DOWNLOAD_URL = "https://gis.cdc.gov/grasp/flu2/PostPhase02DataDownload"
+METADATA_URL = "https://gis.cdc.gov/flu2/GetPhase02InitApp?appVersion=Public"
+DOWNLOAD_URL = "https://gis.cdc.gov/flu2/PostPhase02DataDownload"
 HEADERS = {"User-Agent": "delphibot/1.0 (+https://delphi.cmu.edu/)"}
 
 data = requests.get(METADATA_URL, headers=HEADERS).json()
@@ -161,8 +161,13 @@ CDC `REGION TYPE`/`REGION` → `geo_type`/`geo_value` (see
 |-------------------|-----------|-----------------------------------|
 | National          | `nation`  | `us`                              |
 | HHS Regions       | `hhs`     | region number                     |
-| Census Divisions  | `census`  | division number                   |
+| Census Divisions  | `census_division` | division number `1`-`9`   |
 | States            | `state`   | 2-letter abbrev                   |
+
+CDC sends census divisions as *names* ("New England"), not numbers; the nine are
+mapped explicitly in `normalize_table.sql`. `census_division` + numeric geo_value
+matches the repo convention used by the geomap crosswalk, nssp and sleepcycle —
+the legacy epidata `cen1`..`cen9` codes correspond to divisions `1`..`9`.
 
 ### New York reconstruction
 
