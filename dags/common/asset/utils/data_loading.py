@@ -233,7 +233,10 @@ def fetch_fluview_metadata() -> dict:
     import requests
 
     resp = requests.get(
-        "https://gis.cdc.gov/grasp/flu2/GetPhase02InitApp?appVersion=Public",
+        # CDC moved the GRASP FluView API off the /grasp path prefix (mid-2026);
+        # the dashboard now calls /flu2/... at the site root. The old
+        # /grasp/flu2/... path 404s.
+        "https://gis.cdc.gov/flu2/GetPhase02InitApp?appVersion=Public",
         headers={"User-Agent": "delphibot/1.0 (+https://delphi.cmu.edu/)"},
     )
     resp.raise_for_status()
@@ -276,7 +279,7 @@ def fetch_fluview_zip(tier_id: int, location_ids: list[int], season_ids: list[in
         return {"ID": num, "Name": name if name else num}
 
     resp = requests.post(
-        "https://gis.cdc.gov/grasp/flu2/PostPhase02DataDownload",
+        "https://gis.cdc.gov/flu2/PostPhase02DataDownload",  # off /grasp since mid-2026; see fetch_fluview_metadata
         json={
             "AppVersion": "Public",
             "DatasourceDT": [entry(1, "ILINet"), entry(0, "WHO_NREVSS")],
