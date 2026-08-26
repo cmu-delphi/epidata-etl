@@ -12,11 +12,12 @@
 --   crosswalk_table_name -- resolved geomap crosswalk (for _geo_pop).
 
 INSERT INTO {{ params.source }}.{{ params.to_table_name }}
-    (signal, geo_type, geo_value, time_value, value)
+    (signal, geo_type, geo_value, fill_method, time_value, value)
 SELECT
     m.signal,
     n.geo_type,
     n.geo_value,
+    'source' AS fill_method,
     n.time_value,
     m.value
 FROM {{ params.source }}.{{ params.from_table_name }} n
