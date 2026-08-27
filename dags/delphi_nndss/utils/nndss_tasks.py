@@ -9,21 +9,7 @@ import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nndss.utils.constants as CONST
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.pipeline.operators.geomap_operator import run_geomap
-from dags.common.pipeline.utils.helper_functions import log_rows
-
-
-def _get_table_columns(table_name: str, table_schema: str) -> list[str]:  # pragma: no cover
-    """Get the list of column names for a given table.
-
-    Useful when raw files have inconsistent columns.
-    """
-    pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-    column_tuples = pg_hook.get_records(f"""
-    SELECT column_name FROM information_schema.columns
-    WHERE table_name = '{table_name}' AND
-          table_schema = '{table_schema}'
-    """)
-    return [column[0] for column in column_tuples]
+from dags.common.pipeline.utils.helper_functions import get_table_columns, log_rows
 
 
 def _extract_present_geo(
@@ -98,7 +84,7 @@ def normalize_nndss_table(from_table_name, to_table_name, **context):  # pragma:
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
 
     # Get columns present in the table
-    present_columns = _get_table_columns(from_table_name, CONST.PIPELINE_ID)
+    present_columns = get_table_columns(pg_hook, from_table_name, CONST.PIPELINE_ID)
 
     # Filter to only columns that are present
     value_columns = [old_name for old_name, _, _ in CONST.COLUMNS if old_name.startswith("m")]

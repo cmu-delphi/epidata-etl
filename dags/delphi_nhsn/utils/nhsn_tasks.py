@@ -10,31 +10,17 @@ import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nhsn.utils.constants as CONST
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.pipeline.operators.geomap_operator import run_geomap
-from dags.common.pipeline.utils.helper_functions import log_rows
-
-
-def _get_table_columns(table_name: str, table_schema: str) -> list[str]:
-    """Get the list of column names for a given table.
-
-    Useful when raw files have inconsistent columns.
-    """
-    pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-    column_tuples = pg_hook.get_records(f"""
-    SELECT column_name FROM information_schema.columns
-    WHERE table_name = '{table_name}' AND
-          table_schema = '{table_schema}'
-    """)
-    return [column[0] for column in column_tuples]
+from dags.common.pipeline.utils.helper_functions import get_table_columns, log_rows, log_signal_breakdown
 
 
 @task
 def normalize_nhsn_table(file_ts, load_table_prefix, table_name_normalized, **context) -> list[str]:
     """Convert from load table to normalized signal table in the database."""
     from_table_name = f"{load_table_prefix}_{file_ts}"
-    present_columns = _get_table_columns(from_table_name, CONST.PIPELINE_ID)
+    pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+    present_columns = get_table_columns(pg_hook, from_table_name, CONST.PIPELINE_ID)
 
     reduced_schema_map = [item for item in CONST.SCHEMA_MAP if item[0] in present_columns]
-    pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     pg_hook.run_template(
         sql=Path("include/sql/nhsn/normalize_nhsn_table.sql"),
         params={
@@ -103,11 +89,7 @@ def nhsn_geomapping(
     # counts can't be read from it afterwards. The long table's (geo_type,
     # signal) breakdown recovers the same information: one row group per merge.
     long_table = f"{load_table_prefix}_{CONST.LONG_TABLE_NAME}_{file_ts}"
-    for geo_type, signal, rows in pg_hook.get_records(
-        f"SELECT geo_type, signal, count(*) FROM {CONST.PIPELINE_ID}.{long_table} "
-        f"GROUP BY geo_type, signal ORDER BY geo_type, signal"
-    ):
-        logger.info("stage rowcount", step="geomapped", geo_type=geo_type, signal=signal, rows=rows)
+    log_signal_breakdown(pg_hook, CONST.PIPELINE_ID, long_table, step="geomapped")
     log_rows(pg_hook, CONST.PIPELINE_ID, long_table, step="long_total")
 
 

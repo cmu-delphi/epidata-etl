@@ -119,17 +119,17 @@ TIME_WINDOW_DAYS = PUBLISH_WINDOW_DAYS + WARMUP_DAYS
 # aggregation of already-noised counts is post-processing (no extra budget)
 # and averages the noise down.
 #
-# county and msa are small enough that adding DP noise can create
+# county, msa, state, and hrr are small enough that adding DP noise can create
 # impractical or misleading indicators, due to the low signal-to-noise ratio.
 # Compute them all here (for internal QA / future use) but withhold specific
 # geos from publication -- see CENSORED_GEOS and its use in
 # postprocess_to_percent.sql.
-CENSORED_GEOS = ["county", "msa"]
-UNCENSORED_GEOS = ["hrr", "state", "hhs", "census_region", "census_division", "nation"]
+CENSORED_GEOS = ["county", "msa", "hrr", "state"]
+UNCENSORED_GEOS = ["hhs", "census_region", "census_division", "nation"]
 GEOS = CENSORED_GEOS + UNCENSORED_GEOS
 EXTRACT_ONLY_GEOS = ["county"]
 
-KEEP_GEOS_LIST_PATH = files("dags.delphi_sleepcycle.utils") / "20260722_geo_keep_list.csv"
+KEEP_GEOS_LIST_PATH = files("dags.delphi_sleepcycle.utils") / "geo_keep_list.csv"
 
 # --- long table (post geomap) --------------------------------------------
 LONG_TABLE_PRIMARY_KEYS = ["signal", "geo_type", "geo_value", "fill_method", "time_value"]
@@ -172,12 +172,14 @@ VERSIONING_SCHEMA = {
 DP_CONFIGS = [
     DpConfig(
         valid_from="2000-01-01",
-        # epsilon_total / (n_measures * w) with epsilon_total=1, w=7: w-event DP
-        # over a 7-day window, uniform composition (spec "Privacy and censoring").
+        # epsilon_total / (n_measures * w) with epsilon_total=1, w=1
+        # The `w` factor is used for w-event DP (uniform composition approach -- see spec
+        # "Privacy and censoring"), which protects users over a `w`-day window.
+        # We are currently not using w-event DP, but it may be helpful in other data streams.
         # Exact rationals: the canonical-key token is the reduced p/q, so the
         # split stays exact. See dp_noise._epsilon_token.
-        measure_epsilons={"pct_cough_2_plus": Fraction(1, 14), "pct_cough_10_plus": Fraction(1, 14)},
-        key_epoch=1,
+        measure_epsilons={"pct_cough_2_plus": Fraction(1, 2), "pct_cough_10_plus": Fraction(1, 2)},
+        key_epoch=2,
     ),
 ]
 # Non-secret, per-source base label; the effective PRF secret is

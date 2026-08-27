@@ -324,7 +324,7 @@ def _resolve_source_filter(context) -> str | None:
     retry_delay=pendulum.duration(minutes=5),
     retry_exponential_backoff=False,
 )
-def scan_ftp_files(date_range: tuple[pendulum.DateTime, pendulum.DateTime], **context) -> list[dict]:
+def scan_ftp_files(date_range: tuple[pendulum.DateTime, pendulum.DateTime], source: str, **context) -> list[dict]:
     """Scan FTP for files in the regular DAG's lookback window.
 
     An empty result is a normal outcome (nothing delivered yet today); the
@@ -332,11 +332,11 @@ def scan_ftp_files(date_range: tuple[pendulum.DateTime, pendulum.DateTime], **co
     cover transient SFTP errors.
     """
     start_date, end_date = date_range
-    return _scan_ftp_files(start_date, end_date, _resolve_source_filter(context))
+    return _scan_ftp_files(start_date, end_date, source)
 
 
 @task
-def freshness_check(file_dicts: list[dict], **context):
+def freshness_check(file_dicts: list[dict], source: str, **context):
     """Fail when a source has no scanned FTP file newer than freshness_max_age_days.
 
     Alerting lives here so scan_ftp_files/select_new_files can treat "nothing
@@ -345,8 +345,7 @@ def freshness_check(file_dicts: list[dict], **context):
     window entirely is reported as stale.
     """
     max_age_days = context["params"]["freshness_max_age_days"]
-    source_filter = _resolve_source_filter(context)
-    expected_sources = [source_filter] if source_filter else ["inpatient_adm", "outpatient_ov"]
+    expected_sources = [source]
     cutoff = context["logical_date"] - pendulum.duration(days=max_age_days)
 
     newest: dict[str, pendulum.DateTime] = {}

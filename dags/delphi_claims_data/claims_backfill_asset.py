@@ -29,7 +29,7 @@ DAG_PARAMS = (
         "source_filter": Param(
             default="both",
             type="string",
-            enum=["both", "inpatient_adm", "outpatient_ov"],
+            enum=["both", *CONST.SOURCES],
             description="Only include files matching this source type. 'both' means include both inpatient and outpatient files.",
         ),
         "skip_already_loaded": Param(

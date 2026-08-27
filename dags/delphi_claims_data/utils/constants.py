@@ -79,10 +79,12 @@ SEARCHPATH = [
 ]
 
 
+SOURCES = ["inpatient_adm", "outpatient_ov"]
+
 # Signal names as they appear in the versioned long table (from censor_ratio_insert.sql).
 VERSIONED_SIGNALS = [
     f"claims_{source}_{suffix}"
-    for source in ["inpatient_adm", "outpatient_ov"]
+    for source in SOURCES
     for suffix in ["pct_claims_covid", "pct_claims_flu", "pct_ari_other"]
 ]
 

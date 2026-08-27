@@ -261,18 +261,17 @@ def test_freshness_check_flags_stale_and_missing_sources():
     logical_date = pendulum.datetime(2024, 1, 20, tz="UTC")
     context = {
         "logical_date": logical_date,
-        "params": {"freshness_max_age_days": 3, "source_filter": "both"},
+        "params": {"freshness_max_age_days": 3},
     }
 
-    fresh_in = _file_dict("inpatient_adm", pendulum.datetime(2024, 1, 19, tz="UTC"))
     stale_out = _file_dict("outpatient_ov", pendulum.datetime(2024, 1, 14, tz="UTC"))
 
     with pytest.raises(AirflowFailException, match="outpatient_ov"):
-        freshness_check_fn([fresh_in, stale_out], **context)
+        freshness_check_fn([stale_out], "outpatient_ov", **context)
 
     # Missing source is also stale.
     with pytest.raises(AirflowFailException, match="outpatient_ov"):
-        freshness_check_fn([fresh_in], **context)
+        freshness_check_fn([], "outpatient_ov", **context)
 
     fresh_out = _file_dict("outpatient_ov", pendulum.datetime(2024, 1, 18, tz="UTC"))
-    freshness_check_fn([fresh_in, fresh_out], **context)
+    freshness_check_fn([fresh_out], "outpatient_ov", **context)

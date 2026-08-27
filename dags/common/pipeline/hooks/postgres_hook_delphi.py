@@ -191,7 +191,8 @@ class PostgresHookDelphi(PostgresHook):
         )
         if mode in ("create", "drop-create") and schema_types is None:
             cols = [row[0] for row in duck.execute(f"DESCRIBE FROM read_parquet('{parquet_filepath}')").fetchall()]
-            cast_exprs = ", ".join(f"{col}::TEXT AS {col}" for col in cols)
+            # Quoted so reserved-word columns (e.g. nchs_mortality's "group") survive.
+            cast_exprs = ", ".join(f'"{col}"::TEXT AS "{col}"' for col in cols)
             duck.execute(f"CREATE TABLE pg.{postgres_table_name} AS SELECT {cast_exprs} FROM read_parquet('{parquet_filepath}')")
         else:
             duck.execute(f"INSERT INTO pg.{postgres_table_name} BY NAME FROM read_parquet('{parquet_filepath}')")
