@@ -12,6 +12,7 @@
 Manual trigger only — schedule=None.
 """
 
+import importlib
 from datetime import datetime
 from pathlib import Path
 
@@ -25,19 +26,24 @@ from dags.common.pipeline.task_groups.versioning import (
     grant_schema_permissions,
 )
 
-PIPELINE_IDS = [
-    "claims_data",
-    "nhsn",
-    "nndss",
-    "nssp",
-    "nwss",
-    "pophive",
-    "nrevss",
-    "rvdss",
-    "nickel",
-    "sleepcycle",
-    "va_respiratory",
-]
+def _discover_versioned_pipeline_ids() -> list[str]:
+    """Return PIPELINE_IDs for every delphi_* package that uses make_versioning_tasks."""
+    dags_dir = Path(__file__).parent
+    ids = []
+    for pipeline_dir in sorted(dags_dir.glob("delphi_*")):
+        if not pipeline_dir.is_dir():
+            continue
+        if not (pipeline_dir / "utils" / "constants.py").exists():
+            continue
+        if not any("make_versioning_tasks" in f.read_text() for f in pipeline_dir.rglob("*.py")):
+            continue
+        mod = importlib.import_module(f"dags.{pipeline_dir.name}.utils.constants")
+        if hasattr(mod, "PIPELINE_ID"):
+            ids.append(mod.PIPELINE_ID)
+    return ids
+
+
+PIPELINE_IDS = _discover_versioned_pipeline_ids()
 
 VERSION_TABLE_NAMES = ["main", "aux_data", "inpatient_adm", "outpatient_ov"]
 
