@@ -69,3 +69,9 @@ INCIDENCE_BASE = 100_000
 # Ignore these files during backfill. These can either be temporary or permanent
 # workarounds. Try to annotate a quick reason why files are ignored.
 IGNORED_FILES = set()
+
+# Historical version data from covidcast-indicators, covering 2020-12-06 through
+# 2024-12-15. Inserted directly into the versioned table when the backfill range
+# includes any date before HISTORICAL_CUTOFF.
+COVIDCAST_HISTORICAL_PARQUET_S3_KEY = f"{PIPELINE_ID}/covidcast_version_history.parquet"
+HISTORICAL_CUTOFF_DATE = "2024-12-16"
