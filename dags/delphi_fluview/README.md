@@ -172,13 +172,14 @@ the legacy epidata `cen1`..`cen9` codes correspond to divisions `1`..`9`.
 ### New York reconstruction
 
 CDC never emits a full New York row — it reports `New York` (NY **excluding**
-NYC → `nys`) and `New York City` (`nyc`) separately. Like the old epidata
+NYC → `ny_minus_nyc`) and `New York City` (`nyc`) separately. Like the old
+epidata
 pipeline, we synthesize a combined `ny` (`reconstruct_ny_*` task +
 `include/sql/fluview/reconstruct_ny.sql`), once per sheet against that sheet's
 own long table:
 
 - **Count signals** (num_ili, num_patients, providers, age buckets, clinical/
-  public specimen & positive counts) → **straight sum** of `nyc` + `nys`.
+  public specimen & positive counts) → **straight sum** of `nyc` + `ny_minus_nyc`.
 - **Rate signals** (`fluview_ilinet` `ili`; `fluview_clinical` `pct_positive`,
   `pct_positive_a`, `pct_positive_b`) → **recomputed as a pooled ratio**
   `scale * Σnumerator / Σdenominator`, i.e. combine the underlying
@@ -188,7 +189,7 @@ own long table:
   Every rate's numerator and denominator live in the same sheet, so no sheet
   needs to read another's table. `fluview_public` publishes only counts, so it
   has no rate reconstruction.
-- Both `nyc` **and** `nys` must contribute for a given `(signal, week)`, else that
-  `ny` cell is skipped (a partial sum would understate the state).
-- `ny` rows are tagged `fill_method = 'nyc_plus_nys'` to flag their derived
-  provenance (`nyc`/`nys` keep `'source'`).
+- Both `nyc` **and** `ny_minus_nyc` must contribute for a given `(signal, week)`,
+  else that `ny` cell is skipped (a partial sum would understate the state).
+- `ny` rows are tagged `fill_method = 'nyc_plus_ny_minus_nyc'` to flag their
+  derived provenance (`nyc`/`ny_minus_nyc` keep `'source'`).

@@ -184,9 +184,9 @@ def fluview():
                 context=context,
             )
 
-    # Reconstruct full New York ('ny') from the CDC-split 'nyc' + 'nys' parts:
+    # Reconstruct full New York ('ny') from the CDC-split 'nyc' + 'ny_minus_nyc' parts:
     # counts are summed, rates are recomputed as pooled ratios. Runs after that
-    # sheet's inserts so the nyc/nys rows it reads are already in the long table.
+    # sheet's inserts so the nyc/ny_minus_nyc rows it reads are already in the long table.
     # Every rate signal's numerator and denominator live in the same sheet, so
     # each sheet reconstructs NY from its own long table only.
     @task

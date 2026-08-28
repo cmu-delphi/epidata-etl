@@ -16,7 +16,7 @@
 --                     the repo-wide convention (geomap crosswalk, nssp, sleepcycle):
 --                     census_division holds the number, never the name.
 --   States          -> state  / <2-letter abbrev>, with New York split into
---                       nyc (New York City) and nys (rest-of-NY) per the spec.
+--                       nyc (New York City) and ny_minus_nyc (rest-of-NY) per the spec.
 --
 -- time_value: the epiweek's week-ending Saturday. MMWR week 1 always contains
 -- Jan 4, so the Saturday of MMWR week `w` of year `y` is the Saturday of the
@@ -77,10 +77,11 @@ SELECT
             WHEN 'Virgin Islands' THEN 'vi'
             WHEN 'Commonwealth of the Northern Mariana Islands' THEN 'mp'
             WHEN 'Guam' THEN 'gu'
-            -- New York is delivered split: NYC and rest-of-NY. Publish rest-of-NY
-            -- as 'nys' (spec); full 'ny' reconstruction is a downstream/backfill TODO.
+            -- New York is delivered split: NYC and rest-of-NY. Publish both as
+            -- 'nyc' / 'ny_minus_nyc'; combined 'ny' is reconstructed from the two
+            -- downstream (see reconstruct_ny.sql).
             WHEN 'New York City' THEN 'nyc'
-            WHEN 'New York' THEN 'nys'
+            WHEN 'New York' THEN 'ny_minus_nyc'
         END
     END AS geo_value,
     {% if params.time_mode == 'seasonal' -%}

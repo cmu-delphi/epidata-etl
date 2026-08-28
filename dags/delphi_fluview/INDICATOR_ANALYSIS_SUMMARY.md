@@ -224,15 +224,17 @@ Also create: none
 Need to recreate full NY state (currently split into NYC + rest of NY state)
 - suggest publishing rest of NY as "nys"
 	- TODO: will this cause issues with geomapping/geovalue verification?
-	- old epidata pipeline mirrored nyc and ny_minus_nyc, and then created combined NY state from the two, labelled as "ny"
+	- old epidata pipeline mirrored nyc and nys, and then created combined NY state from the two, labelled as "ny"
 - combine straight or in a weighted way?
-	- **DONE (2026-08, pipeline):** publish `nyc` and `nys`, and synthesize
+	- **DONE (2026-08, pipeline):** publish `nyc` and `ny_minus_nyc` (spelled out
+	  rather than `nys`, which reads like "New York State" when it means the
+	  opposite), and synthesize
 	  combined `ny` (reconstruct_ny task). Combine rule: **count** signals are
 	  straight-summed; **rate** signals (ili, clinical_pct_positive[_a|_b]) are
 	  recomputed as a **pooled ratio** (sum the underlying numerator/denominator
 	  counts and re-divide), so the denominator does the weighting rather than a
 	  naive average of two rates. Both parts required per (signal, week) or the
-	  ny cell is skipped. `ny` rows tagged `fill_method = 'nyc_plus_nys'`. wILI
+	  ny cell is skipped. `ny` rows tagged `fill_method = 'nyc_plus_ny_minus_nyc'`. wILI
 	  has no ny (dropped at state level). Geo-value verification against cast-api
 	  still open.
 

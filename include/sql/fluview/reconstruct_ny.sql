@@ -1,13 +1,13 @@
 -- Reconstruct a full New York ('ny') state row from the CDC-split parts,
--- 'nyc' (New York City) and 'nys' (rest-of-NY), reading back from the long table
--- after the per-sheet inserts have populated the nyc/nys rows.
+-- 'nyc' (New York City) and 'ny_minus_nyc' (rest-of-NY), reading back from the long table
+-- after the per-sheet inserts have populated the nyc/ny_minus_nyc rows.
 --
 -- Two modes:
 --   mode='sum'  : straight sum of count signals. Params: sum_signals (list).
 --   mode='rate' : pooled ratio for one rate signal. Params: signal,
 --                 numerators (list), denominator, scale.
 --
--- Both require nyc AND nys to contribute (n_geo = 2); a partial combine would
+-- Both require nyc AND ny_minus_nyc to contribute (n_geo = 2); a partial combine would
 -- understate the state, so those cells are skipped.
 --
 -- Common params: source, to_table_name (the long table), unique_cols, fill_method.
@@ -24,7 +24,7 @@ SELECT
     SUM(value) AS value
 FROM {{ params.source }}.{{ params.to_table_name }}
 WHERE geo_type = 'state'
-    AND geo_value IN ('nyc', 'nys')
+    AND geo_value IN ('nyc', 'ny_minus_nyc')
     AND signal IN ({% for s in params.sum_signals %}{% if not loop.first %}, {% endif %}'{{ s }}'{% endfor %})
 GROUP BY signal, time_value
 HAVING COUNT(DISTINCT geo_value) = 2
@@ -50,7 +50,7 @@ FROM (
         COUNT(DISTINCT geo_value) AS n_geo
     FROM {{ params.source }}.{{ params.to_table_name }}
     WHERE geo_type = 'state'
-        AND geo_value IN ('nyc', 'nys')
+        AND geo_value IN ('nyc', 'ny_minus_nyc')
         AND signal IN (
             {%- for s in params.numerators %}'{{ s }}', {% endfor -%}
             '{{ params.denominator }}'

@@ -188,9 +188,9 @@ VERSIONING_SCHEMA = {
 # New York reconstruction.
 #
 # CDC never emits a full New York row: it reports "New York" (== NY *excluding*
-# NYC, mapped to 'nys') and "New York City" ('nyc') separately. The old epidata
-# pipeline synthesized a combined 'ny' from the two. We do the same:
-#   - count signals  -> straight sum of the nyc + nys values;
+# NYC, mapped to 'ny_minus_nyc') and "New York City" ('nyc') separately. The old
+# epidata pipeline synthesized a combined 'ny' from the two. We do the same:
+#   - count signals  -> straight sum of the nyc + ny_minus_nyc values;
 #   - rate signals   -> recomputed as a pooled ratio from the summed
 #                       numerator/denominator (NOT an average of the two rates).
 # wILI is excluded (it isn't published at state level at all).
@@ -240,9 +240,10 @@ def _ny_sum_signals(signal_map: dict, rate_signals: dict) -> list[str]:
     ]
 
 
-# fill_method marking the reconstructed geo (nyc/nys keep 'source'). Follows the
-# project convention of flagging derived rows via fill_method (cf. nssp geomap).
-NY_FILL_METHOD = "nyc_plus_nys"
+# fill_method marking the reconstructed geo (nyc/ny_minus_nyc keep 'source').
+# Follows the project convention of flagging derived rows via fill_method
+# (cf. nssp geomap).
+NY_FILL_METHOD = "nyc_plus_ny_minus_nyc"
 
 # --------------------------------------------------------------------------- #
 # Sheet registry.
