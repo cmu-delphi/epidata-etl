@@ -25,6 +25,13 @@ S3_FILEPREFIX = "pull_data"
 # Connection id unique to pipeline
 SSH_CONN_ID = "nickel_default"
 SRC_PATH_PREFIX = "/to_cmu"
+SOURCE_TYPE = "encountertype_pathogens"
+
+# How many days back from "now" the check_for_updates sensor will scan for a
+# missed drop. Bounds the per-poke SFTP existence-check loop so a long-stale
+# S3 record (e.g. after an extended outage) can't turn every poke into months
+# of checks.
+MAX_LOOKBACK_DAYS = 14
 
 ASSET_NAME = f"{PIPELINE_ID}_{GLOBAL_CONST.ASSET_SUFFIX}"
 ASSET = Asset(ASSET_NAME)
