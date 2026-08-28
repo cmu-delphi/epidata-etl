@@ -230,7 +230,8 @@ Need to recreate full NY state (currently split into NYC + rest of NY state)
 	  rather than `nys`, which reads like "New York State" when it means the
 	  opposite), and synthesize
 	  combined `ny` (reconstruct_ny task). Combine rule: **count** signals are
-	  straight-summed; **rate** signals (ili, clinical_pct_positive[_a|_b]) are
+	  straight-summed; **rate** signals (`ili`; `fluview_resp_lab_clinical`
+	  `pct_positive[_a|_b]`) are
 	  recomputed as a **pooled ratio** (sum the underlying numerator/denominator
 	  counts and re-divide), so the denominator does the weighting rather than a
 	  naive average of two rates. Both parts required per (signal, week) or the
@@ -276,7 +277,15 @@ These can be set later, too.
 -->
 
 - TODO: Do we really want to call everything FluView? ILINet is the official name of some parts, but also includes data sourced from NREVSS. Split by original data source?
+	- **DONE (2026-08):** split by original data source. Three sources under the
+	  `fluview` prefix: `fluview_ilinet`, `fluview_resp_lab_clinical`,
+	  `fluview_resp_lab_ph`.
 - TODO: Maybe ask source folks what name they prefer (Roni to ask)
+	- **DONE (2026-08):** CDC came back asking for **`resp_lab`** for the public
+	  health & clinical lab flu data, *not* `nrevss` — "NREVSS" names the
+	  surveillance system and is used to designate lab data for many other
+	  pathogens. Variations on that root: `fluview_resp_lab` (umbrella),
+	  `fluview_resp_lab_clinical`, `fluview_resp_lab_ph`.
 
 ### Source and indicator names for API
 

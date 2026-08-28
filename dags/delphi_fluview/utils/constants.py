@@ -1,20 +1,26 @@
-"""Constants for the FluView (ILINet / WHO-NREVSS) S3 -> Postgres pipeline.
+"""Constants for the FluView (ILINet / respiratory lab) S3 -> Postgres pipeline.
 
 Design decisions live in ``dags/delphi_fluview/RESEARCH.md`` and the official
 spec ``INDICATOR_ANALYSIS_SUMMARY.md``. Key ones the code below encodes:
 
 - One long table *per CDC sheet*, all in the ``fluview_versioned`` schema:
-  ``ilinet`` / ``clinical`` / ``public``. Each is a separate cast-api source
-  (``fluview_ilinet`` / ``fluview_clinical`` / ``fluview_public``), the same
-  one-DAG-many-versioned-tables pattern claims_data uses (RESEARCH §0).
+  ``ilinet`` / ``resp_lab_clinical`` / ``resp_lab_ph``. Each is a separate
+  cast-api source (``fluview_ilinet`` / ``fluview_resp_lab_clinical`` /
+  ``fluview_resp_lab_ph``), the same one-DAG-many-versioned-tables pattern
+  claims_data uses (RESEARCH §0).
+- CDC labels the two lab sheets WHO/NREVSS, but asked us to publish them under
+  ``resp_lab`` instead: "NREVSS" names the surveillance system and is reused for
+  many other pathogens, so it is the wrong label for these flu-specific tables.
+  ``resp_lab`` is the umbrella term; ``resp_lab_clinical`` is the clinical-lab
+  sheet and ``resp_lab_ph`` the public-health-lab sheet.
 - Every table has the vanilla cast-api base shape
   ``(signal, geo_type, geo_value, fill_method, time_value, value)`` + report_time.
 - Everything else is folded into the ``signal`` name (Option A, RESEARCH §10): flu
   type/subtype and ILINet age buckets are part of the signal string, so there are
   no extra key columns. Signal names carry no sheet prefix -- the source name
   already says which sheet a signal came from.
-- The public sheet's *state* tier is seasonal (SEASON_DESCRIPTION) while every
-  other tier/sheet is weekly (YEAR, WEEK) -- RESEARCH §2/§11.
+- The resp_lab_ph sheet's *state* tier is seasonal (SEASON_DESCRIPTION) while
+  every other tier/sheet is weekly (YEAR, WEEK) -- RESEARCH §2/§11.
 """
 
 from airflow.sdk import Asset
@@ -24,11 +30,11 @@ PIPELINE_ID = "fluview"
 # The asset DAG (fluview_asset.py) emits one asset per sheet, each carrying
 # ``{"s3_keys": [<one key per geo tier>], "issue": <epiweek int>}``.
 ILINET_ASSET = Asset("fluview/ilinet")
-CLINICAL_ASSET = Asset("fluview/clinical")
-PUBLIC_ASSET = Asset("fluview/public")
+RESP_LAB_CLINICAL_ASSET = Asset("fluview/resp_lab_clinical")
+RESP_LAB_PH_ASSET = Asset("fluview/resp_lab_ph")
 
-# Substring identifying the state-tier S3 key. The public-labs state tier is
-# seasonal (different columns), so it is pulled/normalized separately.
+# Substring identifying the state-tier S3 key. The public-health-lab state tier
+# is seasonal (different columns), so it is pulled/normalized separately.
 STATE_TIER_MARKER = "_sta_"
 
 # --------------------------------------------------------------------------- #
@@ -60,7 +66,7 @@ ILINET_COLUMNS = [
 ]
 
 # ICL_NREVSS_Clinical_Labs.csv
-CLINICAL_COLUMNS = [
+RESP_LAB_CLINICAL_COLUMNS = [
     "region_type",
     "region",
     "year",
@@ -74,7 +80,7 @@ CLINICAL_COLUMNS = [
 ]
 
 # ICL_NREVSS_Public_Health_Labs.csv -- nat / hhs / cen (WEEKLY)
-PUBLIC_WEEKLY_COLUMNS = [
+RESP_LAB_PH_WEEKLY_COLUMNS = [
     "region_type",
     "region",
     "year",
@@ -92,7 +98,7 @@ PUBLIC_WEEKLY_COLUMNS = [
 
 # ICL_NREVSS_Public_Health_Labs.csv -- state (SEASONAL): one SEASON_DESCRIPTION
 # column replaces YEAR + WEEK, so one fewer column than the weekly form.
-PUBLIC_SEASONAL_COLUMNS = [
+RESP_LAB_PH_SEASONAL_COLUMNS = [
     "region_type",
     "region",
     "season",
@@ -114,9 +120,10 @@ PUBLIC_SEASONAL_COLUMNS = [
 # state values aren't comparable, so we don't publish or fall back to unweighted).
 #
 # Signal names are *not* prefixed with the sheet name: each sheet is published as
-# its own cast-api source (``fluview_ilinet`` / ``fluview_clinical`` /
-# ``fluview_public``), so the source already carries that information and a
-# ``clinical_pct_positive`` inside ``fluview_clinical`` would just stutter.
+# its own cast-api source (``fluview_ilinet`` / ``fluview_resp_lab_clinical`` /
+# ``fluview_resp_lab_ph``), so the source already carries that information and a
+# ``resp_lab_clinical_pct_positive`` inside ``fluview_resp_lab_clinical`` would
+# just stutter.
 # --------------------------------------------------------------------------- #
 
 ILINET_SIGNALS = {
@@ -137,7 +144,7 @@ ILINET_SIGNALS = {
     "age_65": {"signal": "num_ili_age_65"},
 }
 
-CLINICAL_SIGNALS = {
+RESP_LAB_CLINICAL_SIGNALS = {
     "total_specimens": {"signal": "total_specimens"},
     "total_a": {"signal": "positive_a"},
     "total_b": {"signal": "positive_b"},
@@ -146,8 +153,8 @@ CLINICAL_SIGNALS = {
     "pct_b": {"signal": "pct_positive_b"},
 }
 
-# Shared by both the weekly and seasonal public tables (same value columns).
-PUBLIC_SIGNALS = {
+# Shared by the weekly and seasonal public-health-lab tables (same value columns).
+RESP_LAB_PH_SIGNALS = {
     "total_specimens": {"signal": "total_specimens"},
     "a_h1n1_2009": {"signal": "positive_a_h1n1_2009"},
     "a_h3": {"signal": "positive_a_h3"},
@@ -207,7 +214,7 @@ VERSIONING_SCHEMA = {
 ILINET_NY_RATE_SIGNALS = {
     "ili": {"numerators": ["num_ili"], "denominator": "num_patients", "scale": 100},
 }
-CLINICAL_NY_RATE_SIGNALS = {
+RESP_LAB_CLINICAL_NY_RATE_SIGNALS = {
     "pct_positive": {
         "numerators": ["positive_a", "positive_b"],
         "denominator": "total_specimens",
@@ -224,8 +231,8 @@ CLINICAL_NY_RATE_SIGNALS = {
         "scale": 100,
     },
 }
-# The public-labs sheet publishes only specimen/positive counts -- all additive.
-PUBLIC_NY_RATE_SIGNALS: dict[str, dict] = {}
+# The public-health-lab sheet publishes only specimen/positive counts -- all additive.
+RESP_LAB_PH_NY_RATE_SIGNALS: dict[str, dict] = {}
 
 # wILI has no 'ny' value: it is not published at the state level at all.
 _NY_EXCLUDED_SIGNALS = {"wili"}
@@ -255,12 +262,12 @@ NY_FILL_METHOD = "nyc_plus_ny_minus_nyc"
 # points at:
 #
 #   fluview_ilinet   -> fluview_versioned.ilinet
-#   fluview_clinical -> fluview_versioned.clinical
-#   fluview_public   -> fluview_versioned.public
+#   fluview_resp_lab_clinical -> fluview_versioned.resp_lab_clinical
+#   fluview_resp_lab_ph       -> fluview_versioned.resp_lab_ph
 #
-# Splitting is not cosmetic: the public-labs *state* tier is seasonal, so its
-# time_value is always week 40. Keeping it in a shared table would drag the
-# coverage/time-range metadata of ILINet and clinical along with it.
+# Splitting is not cosmetic: the public-health-lab *state* tier is seasonal, so
+# its time_value is always week 40. Keeping it in a shared table would drag the
+# coverage/time-range metadata of ILINet and the clinical labs along with it.
 # --------------------------------------------------------------------------- #
 SHEETS = {
     "ilinet": {
@@ -270,18 +277,18 @@ SHEETS = {
         "ny_rate_signals": ILINET_NY_RATE_SIGNALS,
         "ny_sum_signals": _ny_sum_signals(ILINET_SIGNALS, ILINET_NY_RATE_SIGNALS),
     },
-    "clinical": {
-        "asset": CLINICAL_ASSET,
-        "version_table_name": "clinical",
-        "signals": CLINICAL_SIGNALS,
-        "ny_rate_signals": CLINICAL_NY_RATE_SIGNALS,
-        "ny_sum_signals": _ny_sum_signals(CLINICAL_SIGNALS, CLINICAL_NY_RATE_SIGNALS),
+    "resp_lab_clinical": {
+        "asset": RESP_LAB_CLINICAL_ASSET,
+        "version_table_name": "resp_lab_clinical",
+        "signals": RESP_LAB_CLINICAL_SIGNALS,
+        "ny_rate_signals": RESP_LAB_CLINICAL_NY_RATE_SIGNALS,
+        "ny_sum_signals": _ny_sum_signals(RESP_LAB_CLINICAL_SIGNALS, RESP_LAB_CLINICAL_NY_RATE_SIGNALS),
     },
-    "public": {
-        "asset": PUBLIC_ASSET,
-        "version_table_name": "public",
-        "signals": PUBLIC_SIGNALS,
-        "ny_rate_signals": PUBLIC_NY_RATE_SIGNALS,
-        "ny_sum_signals": _ny_sum_signals(PUBLIC_SIGNALS, PUBLIC_NY_RATE_SIGNALS),
+    "resp_lab_ph": {
+        "asset": RESP_LAB_PH_ASSET,
+        "version_table_name": "resp_lab_ph",
+        "signals": RESP_LAB_PH_SIGNALS,
+        "ny_rate_signals": RESP_LAB_PH_NY_RATE_SIGNALS,
+        "ny_sum_signals": _ny_sum_signals(RESP_LAB_PH_SIGNALS, RESP_LAB_PH_NY_RATE_SIGNALS),
     },
 }

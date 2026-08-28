@@ -318,8 +318,8 @@ def load_fluview_tier_to_s3(
     season_ids: list[int],
     s3_bucket: str,
     s3_key_ilinet: str,
-    s3_key_clinical: str,
-    s3_key_public: str,
+    s3_key_resp_lab_clinical: str,
+    s3_key_resp_lab_ph: str,
 ) -> None:
     """Download one FluView tier and store all 3 signal sheets to S3 as csv.gz.
 
@@ -329,8 +329,8 @@ def load_fluview_tier_to_s3(
     zip_bytes = fetch_fluview_zip(tier_id, location_ids, season_ids)
     for sheet_name, s3_key in [
         ("ILINet.csv", s3_key_ilinet),
-        ("ICL_NREVSS_Clinical_Labs.csv", s3_key_clinical),
-        ("ICL_NREVSS_Public_Health_Labs.csv", s3_key_public),
+        ("ICL_NREVSS_Clinical_Labs.csv", s3_key_resp_lab_clinical),
+        ("ICL_NREVSS_Public_Health_Labs.csv", s3_key_resp_lab_ph),
     ]:
         rows = extract_sheet_from_fluview_zip(zip_bytes, sheet_name)
         load_list_iterator_to_s3_csv_gz(aws_conn_id=aws_conn_id, data=rows, key=s3_key, bucket=s3_bucket)

@@ -1,9 +1,13 @@
 """Asset DAG for FluView (ILINet / WHO NREVSS) data from CDC.
 
-Produces three assets, one per signal:
-  - fluview/ilinet    (ILINet outpatient ILI surveillance)
-  - fluview/clinical  (WHO/NREVSS clinical lab test positivity)
-  - fluview/public    (WHO/NREVSS public health lab strain counts)
+Produces three assets, one per CDC sheet:
+  - fluview/ilinet             (ILINet outpatient ILI surveillance)
+  - fluview/resp_lab_clinical  (clinical lab test positivity)
+  - fluview/resp_lab_ph        (public health lab strain counts)
+
+CDC calls the two lab sheets WHO/NREVSS; per CDC's own request we publish them
+under the term "resp_lab" instead, since "NREVSS" names the surveillance system
+and is used for many other pathogens.
 
 All three signals come from the same CDC API call and update on the same
 weekly schedule. Each asset carries a list of S3 keys (one per geo tier:
@@ -42,8 +46,8 @@ TIERS = ["nat", "hhs", "cen", "sta"]
 )
 def fluview_asset():
     ilinet_asset = Asset("fluview/ilinet")
-    clinical_asset = Asset("fluview/clinical")
-    public_asset = Asset("fluview/public")
+    resp_lab_clinical_asset = Asset("fluview/resp_lab_clinical")
+    resp_lab_ph_asset = Asset("fluview/resp_lab_ph")
 
     @task.sensor(
         poke_interval=60 * 60,
@@ -74,8 +78,8 @@ def fluview_asset():
         season_ids = [metadata["season_id"] - 1, metadata["season_id"]]
         keys = {
             "ilinet": f"{PIPELINE_ID}/{date_str}/ilinet_{tier}_{timestamp}.csv.gz",
-            "clinical": f"{PIPELINE_ID}/{date_str}/clinical_{tier}_{timestamp}.csv.gz",
-            "public": f"{PIPELINE_ID}/{date_str}/public_{tier}_{timestamp}.csv.gz",
+            "resp_lab_clinical": f"{PIPELINE_ID}/{date_str}/resp_lab_clinical_{tier}_{timestamp}.csv.gz",
+            "resp_lab_ph": f"{PIPELINE_ID}/{date_str}/resp_lab_ph_{tier}_{timestamp}.csv.gz",
         }
         load_fluview_tier_to_s3(
             aws_conn_id=AWS_CONN_ID,
@@ -84,8 +88,8 @@ def fluview_asset():
             season_ids=season_ids,
             s3_bucket=AWS_S3_BUCKET,
             s3_key_ilinet=keys["ilinet"],
-            s3_key_clinical=keys["clinical"],
-            s3_key_public=keys["public"],
+            s3_key_resp_lab_clinical=keys["resp_lab_clinical"],
+            s3_key_resp_lab_ph=keys["resp_lab_ph"],
         )
         return keys
 
@@ -96,18 +100,18 @@ def fluview_asset():
             {"s3_keys": [r["ilinet"] for r in tier_results], "issue": metadata["issue"]},
         )
 
-    @task(outlets=[clinical_asset])
-    def emit_clinical_asset(tier_results: list[dict], metadata: dict):
+    @task(outlets=[resp_lab_clinical_asset])
+    def emit_resp_lab_clinical_asset(tier_results: list[dict], metadata: dict):
         yield Metadata(
-            clinical_asset,
-            {"s3_keys": [r["clinical"] for r in tier_results], "issue": metadata["issue"]},
+            resp_lab_clinical_asset,
+            {"s3_keys": [r["resp_lab_clinical"] for r in tier_results], "issue": metadata["issue"]},
         )
 
-    @task(outlets=[public_asset])
-    def emit_public_asset(tier_results: list[dict], metadata: dict):
+    @task(outlets=[resp_lab_ph_asset])
+    def emit_resp_lab_ph_asset(tier_results: list[dict], metadata: dict):
         yield Metadata(
-            public_asset,
-            {"s3_keys": [r["public"] for r in tier_results], "issue": metadata["issue"]},
+            resp_lab_ph_asset,
+            {"s3_keys": [r["resp_lab_ph"] for r in tier_results], "issue": metadata["issue"]},
         )
 
     @task
@@ -118,9 +122,9 @@ def fluview_asset():
     metadata = check_if_fluview_updated()
     tier_results = upload_tier.partial(metadata=metadata).expand(tier=TIERS)
     ilinet = emit_ilinet_asset(tier_results, metadata)
-    clinical = emit_clinical_asset(tier_results, metadata)
-    public = emit_public_asset(tier_results, metadata)
-    [ilinet, clinical, public] >> update_last_issue(metadata)
+    resp_lab_clinical = emit_resp_lab_clinical_asset(tier_results, metadata)
+    resp_lab_ph = emit_resp_lab_ph_asset(tier_results, metadata)
+    [ilinet, resp_lab_clinical, resp_lab_ph] >> update_last_issue(metadata)
 
 
 fluview_asset()

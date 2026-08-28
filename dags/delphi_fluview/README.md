@@ -81,8 +81,9 @@ for tier, (tier_id, location_ids) in tier_configs.items():
 ## Pipeline (`fluview` DAG)
 
 `fluview_asset.py` downloads the CDC zips and lands 12 objects in S3 (4 geo tiers
-× 3 sheets), emitting one asset per sheet (`fluview/ilinet`, `fluview/clinical`,
-`fluview/public`). The `fluview` pipeline DAG (`fluview_pipeline.py`) consumes all
+× 3 sheets), emitting one asset per sheet (`fluview/ilinet`,
+`fluview/resp_lab_clinical`, `fluview/resp_lab_ph`). The `fluview` pipeline DAG
+(`fluview_pipeline.py`) consumes all
 three and versions **each sheet into its own table**. Design rationale lives in
 `RESEARCH.md` (engineering companion) and `INDICATOR_ANALYSIS_SUMMARY.md`
 (the official spec). It follows the nrevss pipeline template.
@@ -98,11 +99,21 @@ versioned table in the shared `fluview_versioned` schema — the same
 one-DAG-many-versioned-tables pattern `claims_data` uses for
 `inpatient_adm` / `outpatient_ov`:
 
-| Sheet                                   | cast-api source    | Table                        |
-|-----------------------------------------|--------------------|------------------------------|
-| `ILINet.csv`                            | `fluview_ilinet`   | `fluview_versioned.ilinet`   |
-| `ICL_NREVSS_Clinical_Labs.csv`          | `fluview_clinical` | `fluview_versioned.clinical` |
-| `ICL_NREVSS_Public_Health_Labs.csv`     | `fluview_public`   | `fluview_versioned.public`   |
+| Sheet                               | cast-api source             | Table                                 |
+|-------------------------------------|-----------------------------|---------------------------------------|
+| `ILINet.csv`                        | `fluview_ilinet`            | `fluview_versioned.ilinet`            |
+| `ICL_NREVSS_Clinical_Labs.csv`      | `fluview_resp_lab_clinical` | `fluview_versioned.resp_lab_clinical` |
+| `ICL_NREVSS_Public_Health_Labs.csv` | `fluview_resp_lab_ph`       | `fluview_versioned.resp_lab_ph`       |
+
+#### Why `resp_lab` and not `nrevss`
+
+CDC asked us to publish the two lab sheets under the term **`resp_lab`** rather
+than `nrevss`: "NREVSS" names the surveillance system, and that name is used to
+designate lab data for many other pathogens, so it is the wrong label for these
+flu-specific tables. `fluview_resp_lab` is the umbrella term;
+`fluview_resp_lab_clinical` is the clinical-lab sheet and `fluview_resp_lab_ph`
+the public-health-lab sheet. The CDC file names still say `ICL_NREVSS_*` — that
+is the vendor's naming and we leave it alone.
 
 Why split rather than one `fluview_versioned.main`:
 
@@ -110,9 +121,9 @@ Why split rather than one `fluview_versioned.main`:
   (`SOURCE_TO_TABLE_NAME`), so three endpoints over one table would return
   identical results.
 - The metadata materialized views (`*_time_value`, `*_other_keys`, `*_latest`)
-  are per table. The public-labs **state** tier is seasonal, so its `time_value`
-  is always week 40; sharing a table would drag ILINet's and clinical's coverage
-  and time-range metadata down with it.
+  are per table. The public-health-lab **state** tier is seasonal, so its
+  `time_value` is always week 40; sharing a table would drag ILINet's and the
+  clinical labs' coverage and time-range metadata down with it.
 - The versioning queue keys on `(dag_id, version_table_name)`, so the three
   version independently.
 
@@ -125,14 +136,15 @@ atomic issue: they should succeed or fail together for a given issue.
   `(signal, geo_type, geo_value, fill_method, time_value, value)` + report_time.
   Flu type/subtype and ILINet age buckets are folded into the `signal` name
   ("Option A"), so there are **no extra key columns**. Signal vocabulary lives in
-  `utils/constants.py` (`ILINET_SIGNALS` / `CLINICAL_SIGNALS` / `PUBLIC_SIGNALS`).
+  `utils/constants.py` (`ILINET_SIGNALS` / `RESP_LAB_CLINICAL_SIGNALS` /
+  `RESP_LAB_PH_SIGNALS`).
 
 - **Signal names carry no sheet prefix.** The source name already says which
   sheet a signal came from, so clinical positivity is
-  `fluview_clinical` / `pct_positive`, not `clinical_pct_positive`. Note this
-  makes `total_specimens`, `positive_a` and `positive_b` appear in *both*
-  `fluview_clinical` and `fluview_public` — they are genuinely different
-  measurements (clinical labs vs. public-health labs) and the source
+  `fluview_resp_lab_clinical` / `pct_positive`, not `clinical_pct_positive`. Note
+  this makes `total_specimens`, `positive_a` and `positive_b` appear in *both*
+  `fluview_resp_lab_clinical` and `fluview_resp_lab_ph` — they are genuinely
+  different measurements (clinical labs vs. public-health labs) and the source
   disambiguates them.
 
 - **Pull can't use `S3ToPostgresOperator`.** The CDC CSVs keep a 1-line preamble
@@ -141,10 +153,10 @@ atomic issue: they should succeed or fail together for a given issue.
   rewrites the header to safe snake_case names, concatenates tiers, and COPYs to
   an all-TEXT staging table.
 
-- **Public-labs state tier is seasonal.** Its `SEASON_DESCRIPTION` replaces
+- **Public-health-lab state tier is seasonal.** Its `SEASON_DESCRIPTION` replaces
   `YEAR, WEEK`, so it's pulled and normalized separately (`time_mode='seasonal'`,
   `epiweek = week 40 of the season's start year`) from the weekly nat/hhs/cen
-  tiers. Both land in the same `public` long table.
+  tiers. Both land in the same `resp_lab_ph` long table.
 
 - **`time_value`** = the epiweek's week-ending Saturday, computed in SQL from the
   "MMWR week 1 contains Jan 4" identity.
@@ -178,16 +190,17 @@ pipeline, we synthesize a combined `ny` (`reconstruct_ny_*` task +
 `include/sql/fluview/reconstruct_ny.sql`), once per sheet against that sheet's
 own long table:
 
-- **Count signals** (num_ili, num_patients, providers, age buckets, clinical/
-  public specimen & positive counts) → **straight sum** of `nyc` + `ny_minus_nyc`.
-- **Rate signals** (`fluview_ilinet` `ili`; `fluview_clinical` `pct_positive`,
+- **Count signals** (num_ili, num_patients, providers, age buckets, resp-lab
+  specimen & positive counts) → **straight sum** of `nyc` + `ny_minus_nyc`.
+- **Rate signals** (`fluview_ilinet` `ili`; `fluview_resp_lab_clinical`
+  `pct_positive`,
   `pct_positive_a`, `pct_positive_b`) → **recomputed as a pooled ratio**
   `scale * Σnumerator / Σdenominator`, i.e. combine the underlying
   numerator/denominator counts and re-divide — **not** an average of the two
   rates. This resolves the spec's open "straight vs. weighted combine" question:
   the denominator (patients / specimens) provides the implicit weighting.
   Every rate's numerator and denominator live in the same sheet, so no sheet
-  needs to read another's table. `fluview_public` publishes only counts, so it
+  needs to read another's table. `fluview_resp_lab_ph` publishes only counts, so it
   has no rate reconstruction.
 - Both `nyc` **and** `ny_minus_nyc` must contribute for a given `(signal, week)`,
   else that `ny` cell is skipped (a partial sum would understate the state).
