@@ -39,6 +39,7 @@ EVAL_CONFIGS = [
             "smoothed_target": False,
             "gamma": 0.1,
             "lp_solver": "glpk",
+            "time_limit": 1800,
         },
     },
     {
@@ -53,6 +54,7 @@ EVAL_CONFIGS = [
             "smoothed_target": False,
             "gamma": 0.1,
             "lp_solver": "glpk",
+            "time_limit": 1800,
         },
     },
     {
@@ -67,6 +69,7 @@ EVAL_CONFIGS = [
             "smoothed_target": False,
             "gamma": 0.1,
             "lp_solver": "glpk",
+            "time_limit": 1800,
         },
     },
 ]

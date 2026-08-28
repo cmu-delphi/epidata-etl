@@ -18,6 +18,7 @@ logger = logging.getLogger("airflow.task")
 NOWCAST_R_IMAGE = os.getenv("NOWCAST_R_IMAGE", "registry:5000/nowcast_r:latest")
 NOWCAST_K8S_NAMESPACE = conf.get("kubernetes", "NAMESPACE", fallback="default")
 NOWCAST_K8S_IMAGE_PULL_SECRET_NAME = os.getenv("DELPHI_GHCR_IMAGE_PULL_SECRET_NAME", "")
+_NOWCAST_PARALLEL_CORES = int(os.getenv("NOWCAST_PARALLEL_CORES", "1") or "1")
 _LOCAL_MODEL_CACHE_BASE = "/nowcast-model-cache"
 
 DOW_TO_INT = {"Sun": 0, "Mon": 1, "Tue": 2, "Wed": 3, "Thu": 4, "Fri": 5, "Sat": 6}
@@ -127,10 +128,19 @@ def run_nowcast_container(
             "AWS_SECRET_ACCESS_KEY": os.getenv("AWS_SECRET_ACCESS_KEY", ""),
             "AWS_DEFAULT_REGION": os.getenv("AWS_DEFAULT_REGION", ""),
             "NOWCAST_REFIT_INTERVAL_DAYS": os.getenv("NOWCAST_REFIT_INTERVAL_DAYS", ""),
+            "NOWCAST_PARALLEL_CORES": os.getenv("NOWCAST_PARALLEL_CORES", ""),
         }.items()
         if val
     }
-    container_env = {**pg_env, **s3_env}
+    gurobi_env = {
+        key: val
+        for key, val in {
+            "GUROBI_TOKEN_SERVER": os.getenv("GUROBI_TOKEN_SERVER", ""),
+            "GUROBI_TOKEN_SERVER_PASSWORD": os.getenv("GUROBI_TOKEN_SERVER_PASSWORD", ""),
+        }.items()
+        if val
+    }
+    container_env = {**pg_env, **s3_env, **gurobi_env}
 
     if GLOBAL_CONST.RUNTIME_ENVIRONMENT == "local":
         import docker
@@ -225,6 +235,7 @@ def run_nowcast_container(
             },
         )
 
+        k8s_models = importlib.import_module("kubernetes.client.models")
         pod_op = KubernetesPodOperator(
             task_id=safe_task_id,
             name=safe_task_id,
@@ -237,6 +248,10 @@ def run_nowcast_container(
             get_logs=True,
             log_events_on_failure=True,
             image_pull_secrets=pull_secrets,
+            container_resources=k8s_models.V1ResourceRequirements(
+                requests={"cpu": str(_NOWCAST_PARALLEL_CORES)},
+                limits={"cpu": str(_NOWCAST_PARALLEL_CORES)},
+            ),
             labels={
                 "app.kubernetes.io/name": "epidata-etl",
                 "app.kubernetes.io/component": "nowcast",

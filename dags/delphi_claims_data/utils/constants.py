@@ -68,6 +68,7 @@ _NOWCAST_BASE = {
         "snap_output_to_preferred_dow": False,
         "ref_lag": 60,
         "lp_solver": "glpk",
+        "time_limit": 1800,
         "training_days": 189,
         "lag_pad": 0,
         "smoothed": True,

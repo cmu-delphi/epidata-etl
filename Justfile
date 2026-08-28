@@ -21,7 +21,8 @@ conn_file := ".airflow_connections.local.yaml"
 
 start-astro-all: start-registry touch-env
     just build-nowcast-image
-    astro dev start --env {{env_dir}}/{{env_file}}
+    astro dev stop 2>/dev/null || true
+    astro dev start --env {{env_dir}}/{{env_file}} --port 8085
     docker network connect delphi-etl-network registry 2>/dev/null || true
     just load-minio-test-data
     just load-airflow-connections
@@ -41,7 +42,7 @@ build-nowcast-image:
 
 # Start up Astronomer stack with local registry running and console logging.
 start-astro-all-debug: start-registry touch-env
-    astro dev start --env {{env_dir}}/{{env_file}} --verbosity debug
+    astro dev start --env {{env_dir}}/{{env_file}} --port 8085 --verbosity debug
 
 # Stop Astronomer stack, keep the local registry.
 stop-astro:
@@ -52,10 +53,12 @@ stop-astro-all: stop-registry
     astro dev stop
 
 # Remove Astronomer stack, remove the local registry.
+# WARNING: astro dev kill removes Docker volumes including Airflow metadata DB (DAG run history, task states).
+# ETL data in ./pgdata (bind mount) survives. Use stop-astro / start-astro-all to restart without data loss.
 kill-astro-all: kill-registry
     astro dev kill
 
-# Rebuild Astronomer stack
+# Rebuild Astronomer stack from scratch. DESTRUCTIVE: wipes Airflow metadata and all Docker volumes.
 respawn-astro-all: kill-astro-all
     docker volume prune -f
     just start-astro-all
@@ -100,7 +103,7 @@ respawn-astro-all-clear-postgres: respawn-astro-all
 start-astro-all-limits: start-registry touch-env
     mv docker-compose.override.yml docker-compose.override.orig.yml
     mv docker-compose.override-compose-limits.yml docker-compose.override.yml
-    -astro dev start --env {{env_dir}}/{{env_file}}
+    -astro dev start --env {{env_dir}}/{{env_file}} --port 8085
     mv docker-compose.override.yml docker-compose.override-compose-limits.yml
     mv docker-compose.override.orig.yml docker-compose.override.yml
 

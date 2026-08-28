@@ -1,11 +1,13 @@
--- Latest-version truth values for scoring, snapped back to the weekly anchor
--- day of week ({dow}, PostgreSQL DOW: Sun=0..Sat=6).
+-- Latest-version truth values for scoring.
+-- When snap_to_dow=True (weekly signals), target_end_date is snapped back to
+-- the weekly anchor {dow} (PostgreSQL DOW: Sun=0..Sat=6) so it matches the
+-- anchor the models stamp their predictions with.
+-- When snap_to_dow=False (daily signals), time_value is used as-is.
 --
--- Python-side .format() placeholders: versioned_schema, versioned_table, dow.
--- mod(DOW - {dow} + 7, 7) is the days since the most recent anchor day, so
--- subtracting it snaps each date back to that anchor (a no-op on the anchor).
+-- Python-side .format() placeholders: versioned_schema, versioned_table,
+--   dow, target_end_date_expr.
 SELECT signal AS target,
-       time_value::date - mod(EXTRACT(DOW FROM time_value::date)::int - {dow} + 7, 7) AS target_end_date,
+       {target_end_date_expr} AS target_end_date,
        geo_type,
        geo_value,
        MAX(value) AS true_value

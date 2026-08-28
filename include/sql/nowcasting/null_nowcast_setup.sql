@@ -4,21 +4,32 @@
 --
 -- Jinja variables: schema, versioned_schema, versioned_table,
 --                  dow (PostgreSQL DOW int, Sun=0..Sat=6),
---                  start_date, end_date (date strings, inclusive),
+--                  snap_to_dow (bool — True for weekly signals, False for daily),
 --                  lookback_days (int — limits target_end_date lookback per origin date).
+--
+-- Requires {{ schema }}.prediction_origin_dates_tmp and {{ schema }}.prediction_geo_types_tmp
+-- to exist (created by score_evaluation.py).
 
 DROP TABLE IF EXISTS {{ schema }}.origin_dates_tmp;
 CREATE TABLE {{ schema }}.origin_dates_tmp AS
-SELECT DISTINCT report_ts_nominal_start
+SELECT MIN(report_ts_nominal_start) AS report_ts_nominal_start
 FROM {{ versioned_schema }}.metadata_{{ versioned_table }}_all_versions
-WHERE report_ts_nominal_start BETWEEN '{{ start_date }}'::date AND '{{ end_date }}'::date;
+WHERE report_ts_nominal_start::date IN (
+    SELECT origin_date FROM {{ schema }}.prediction_origin_dates_tmp
+)
+GROUP BY report_ts_nominal_start::date;
 
 DROP TABLE IF EXISTS {{ schema }}.as_of_data_tmp;
 CREATE TABLE {{ schema }}.as_of_data_tmp AS
 SELECT v.signal AS target,
        r.report_ts_nominal_start::date AS origin_date,
+       {% if snap_to_dow %}
        v.time_value::date
-           - mod(EXTRACT(DOW FROM v.time_value::date)::int - {{ dow }} + 7, 7) AS target_end_date,
+           - mod(EXTRACT(DOW FROM v.time_value::date)::int - {{ dow }} + 7, 7)
+       {% else %}
+       v.time_value::date
+       {% endif %}
+           AS target_end_date,
        v.geo_type,
        v.geo_value,
        MAX(v.value) AS value
@@ -27,13 +38,22 @@ JOIN {{ schema }}.origin_dates_tmp r
   ON v.report_ts_nominal_start <= r.report_ts_nominal_start
  AND (v.report_ts_nominal_end IS NULL OR v.report_ts_nominal_end > r.report_ts_nominal_start)
 WHERE v.is_deleted = FALSE
-  AND v.time_value::date - mod(EXTRACT(DOW FROM v.time_value::date)::int - {{ dow }} + 7, 7)
+  AND v.geo_type IN (SELECT geo_type FROM {{ schema }}.prediction_geo_types_tmp)
+  AND {% if snap_to_dow %}
+      v.time_value::date - mod(EXTRACT(DOW FROM v.time_value::date)::int - {{ dow }} + 7, 7)
       >= (r.report_ts_nominal_start::date
           - mod(EXTRACT(DOW FROM r.report_ts_nominal_start::date)::int - {{ dow }} + 7, 7))
+      {% else %}
+      v.time_value::date >= r.report_ts_nominal_start::date
+      {% endif %}
          - INTERVAL '{{ lookback_days }} days'
 GROUP BY v.signal,
          r.report_ts_nominal_start,
+         {% if snap_to_dow %}
          v.time_value::date - mod(EXTRACT(DOW FROM v.time_value::date)::int - {{ dow }} + 7, 7),
+         {% else %}
+         v.time_value::date,
+         {% endif %}
          v.geo_type,
          v.geo_value;
 

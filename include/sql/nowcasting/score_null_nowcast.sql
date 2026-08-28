@@ -3,18 +3,21 @@
 --
 -- Jinja variables: schema, null_table, truth_table,
 --                  dow (PostgreSQL DOW int),
+--                  snap_to_dow (bool — True for weekly signals, False for daily),
 --                  min_horizon, max_horizon (ints),
 --                  missing_fill (SQL expression: either 0 or mr.value).
-
-TRUNCATE {{ schema }}.{{ null_table }};
 
 INSERT INTO {{ schema }}.{{ null_table }}
     (target, origin_date, target_end_date, horizon, geo_type, geo_value, null_wis, null_log_wis, null_data_available)
 WITH null_forecast AS (
     SELECT mr.target,
            mr.origin_date,
+           {% if snap_to_dow %}
            mr.origin_date + (gs.h * 7)
-               - mod(EXTRACT(DOW FROM (mr.origin_date + (gs.h * 7)))::int - {{ dow }} + 7, 7) AS target_end_date,
+               - mod(EXTRACT(DOW FROM (mr.origin_date + (gs.h * 7)))::int - {{ dow }} + 7, 7)
+           {% else %}
+           mr.origin_date + gs.h
+           {% endif %} AS target_end_date,
            gs.h AS horizon,
            mr.geo_type,
            mr.geo_value,
@@ -27,8 +30,12 @@ WITH null_forecast AS (
         AND ad.origin_date     = mr.origin_date
         AND ad.geo_type        = mr.geo_type
         AND ad.geo_value       = mr.geo_value
-        AND ad.target_end_date = mr.origin_date + (gs.h * 7)
-            - mod(EXTRACT(DOW FROM (mr.origin_date + (gs.h * 7)))::int - {{ dow }} + 7, 7)
+        AND ad.target_end_date = {% if snap_to_dow %}
+            mr.origin_date + (gs.h * 7)
+                - mod(EXTRACT(DOW FROM (mr.origin_date + (gs.h * 7)))::int - {{ dow }} + 7, 7)
+            {% else %}
+            mr.origin_date + gs.h
+            {% endif %}
 )
 SELECT nf.target,
        nf.origin_date,
@@ -44,4 +51,5 @@ JOIN {{ truth_table }} tt
   ON  tt.target          = nf.target
   AND tt.target_end_date = nf.target_end_date
   AND tt.geo_type        = nf.geo_type
-  AND tt.geo_value       = nf.geo_value;
+  AND tt.geo_value       = nf.geo_value
+ON CONFLICT (target, origin_date, target_end_date, geo_type, geo_value) DO NOTHING;

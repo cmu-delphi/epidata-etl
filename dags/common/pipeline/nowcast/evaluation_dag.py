@@ -31,6 +31,25 @@ def _simplify_vectors(value):
     return value
 
 
+def _get_completed_dates(hook, config: dict, base_params: dict, source: str) -> set[str]:
+    """Return all report dates that have a registry entry for *config*.
+
+    Checks train_data_end rather than prediction-table origin_date so that runs
+    that exited cleanly with 0 predictions (report date predates training history)
+    are not rescheduled on the next DAG run.  register_artifact writes the
+    registry row before the empty-result bail-out in run_nowcast.R, so the
+    registry is the authoritative record that a run occurred.
+    """
+    merged = _simplify_vectors({**config["params"], **base_params})
+    registry_params = json.dumps(merged)
+    rows = hook.get_records(
+        "SELECT DISTINCT train_data_end::text FROM nowcast_registry.model_artifacts"
+        " WHERE nowcaster = %s AND signal = %s AND source = %s AND params = %s::jsonb",
+        parameters=(config["model"], config["signal"], source, registry_params),
+    )
+    return {row[0] for row in rows}
+
+
 def _resolve_artifact_id(hook, config: dict, base_params: dict, source: str) -> str | None:
     """Return the registry artifact ID for *config*, or None if unregistered.
 
@@ -76,6 +95,8 @@ def make_nowcast_evaluation_dag(
     versioned_table: str,
     preferred_dow: str,
     lookback_days: int,
+    snap_to_dow: bool = True,
+    score_fill_forward: bool = True,
     geo_types: list[str] | None = None,
     exclude_geos: list[tuple[str, str]] | None = None,
     extra_tags: list[str] | None = None,
@@ -127,10 +148,20 @@ def make_nowcast_evaluation_dag(
         "exclusions": [],
     }
 
+    _target_end_date_expr = (
+        f"time_value::date - mod(EXTRACT(DOW FROM time_value::date)::int - {dow_int} + 7, 7)"
+        if snap_to_dow
+        else "time_value::date"
+    )
     _truth_query = (
         Path("include/sql/nowcasting/truth_query.sql")
         .read_text()
-        .format(versioned_schema=versioned_schema, versioned_table=versioned_table, dow=dow_int)
+        .format(
+            versioned_schema=versioned_schema,
+            versioned_table=versioned_table,
+            dow=dow_int,
+            target_end_date_expr=_target_end_date_expr,
+        )
     )
 
     if eval_dag_name is None:
@@ -188,32 +219,37 @@ def make_nowcast_evaluation_dag(
             caching_grid: list[dict] = []
 
             for nowcast_config in eval_configs:
-                artifact_id = _resolve_artifact_id(hook, nowcast_config, registry_base_params, _source)
-                existing_dates: set[str] = set()
-                if artifact_id:
-                    pred_table = f"{nowcast_config['model']}_{artifact_id}"
-                    existing = hook.get_records(
-                        f"SELECT DISTINCT origin_date::text FROM {nowcasts_schema}.{pred_table}",
-                    )
-                    existing_dates = {row[0] for row in existing}
-                # report_dates is already sorted ASC by the date_query ORDER BY clause
-                missing = [rd for rd in report_dates if rd[:10] not in existing_dates]
+                existing_dates = _get_completed_dates(hook, nowcast_config, registry_base_params, _source)
+                # Build the full intended schedule from report_dates, then filter
+                # out already-completed dates. Computing the schedule from the full
+                # date list (not just missing dates) keeps the fitting cadence
+                # deterministic across partial runs: a failed fitting date stays in
+                # the fitting list and gets refit, never silently demoted to caching.
+                full_fitting: list[str] = []
+                full_caching: list[str] = []
                 last_fit_date: date | None = None
-                n_new_fits = 0
-                n_cached = 0
-                for rd in missing:
+                for rd in report_dates:
                     dd = date.fromisoformat(rd[:10])
                     if last_fit_date is None or (dd - last_fit_date).days > refit_interval_days:
-                        fitting_grid.append({"nowcast_config": nowcast_config, "report_ts_nominal": rd})
+                        full_fitting.append(rd)
                         last_fit_date = dd
-                        n_new_fits += 1
                     else:
+                        full_caching.append(rd)
+                n_new_fits = 0
+                n_cached = 0
+                for rd in full_fitting:
+                    if rd[:10] not in existing_dates:
+                        fitting_grid.append({"nowcast_config": nowcast_config, "report_ts_nominal": rd})
+                        n_new_fits += 1
+                for rd in full_caching:
+                    if rd[:10] not in existing_dates:
                         caching_grid.append({"nowcast_config": nowcast_config, "report_ts_nominal": rd})
                         n_cached += 1
+                n_done = sum(1 for rd in report_dates if rd[:10] in existing_dates)
                 print(
                     f"{nowcast_config['model']}__{nowcast_config['signal']}: "
                     f"{len(report_dates)} total dates | "
-                    f"{len(report_dates) - len(missing)} already done | "
+                    f"{n_done} already done | "
                     f"{n_new_fits} new fit runs | "
                     f"{n_cached} new cached runs"
                 )
@@ -274,15 +310,25 @@ def make_nowcast_evaluation_dag(
             for spec in run_specs:
                 rd = spec["report_ts_nominal"][:10]
                 cfg = spec["nowcast_config"]
-                # if s3_model_uri is an actual
-                hook.run(
-                    "DELETE FROM nowcast_registry.model_artifacts"
-                    " WHERE nowcaster = %s AND signal = %s AND source = %s"
-                    " AND train_data_end = %s"
-                    " AND (s3_model_uri IS NULL OR s3_model_uri ~ '^[0-9]+$')",
-                    parameters=(cfg["model"], cfg["signal"], _source, rd),
-                )
-                log.info("Deleted orphaned registry row: %s %s %s", cfg["model"], cfg["signal"], rd)
+                try:
+                    hook.run(
+                        "DELETE FROM nowcast_registry.model_artifacts"
+                        " WHERE nowcaster = %s AND signal = %s AND source = %s"
+                        " AND train_data_end = %s"
+                        " AND (s3_model_uri IS NULL OR s3_model_uri ~ '^[0-9]+$')",
+                        parameters=(cfg["model"], cfg["signal"], _source, rd),
+                    )
+                    log.info("Deleted orphaned registry row: %s %s %s", cfg["model"], cfg["signal"], rd)
+                except Exception as exc:
+                    if "ForeignKeyViolation" in type(exc).__name__ or "ForeignKeyViolation" in str(exc):
+                        log.warning(
+                            "Skipping registry cleanup for %s %s %s: predictions already exist (FK constraint)",
+                            cfg["model"],
+                            cfg["signal"],
+                            rd,
+                        )
+                    else:
+                        raise
 
             if os.environ.get("RUNTIME_ENVIRONMENT") == "local":
                 try:
@@ -354,9 +400,10 @@ def make_nowcast_evaluation_dag(
             task_id="run_nowcast_caching",
             map_index_template=_map_index_template,
             on_failure_callback=_on_run_failure,
+            trigger_rule="all_done",
         )(_run_batch)
 
-        @task(trigger_rule="none_failed_min_one_success")
+        @task(trigger_rule="all_done")
         def score(**context):
             """Score model predictions and the null nowcast, then compute rel_wis."""
             from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
@@ -380,9 +427,12 @@ def make_nowcast_evaluation_dag(
                 versioned_schema=versioned_schema,
                 versioned_table=versioned_table,
                 dow=dow_int,
+                snap_to_dow=snap_to_dow,
+                score_fill_forward=score_fill_forward,
                 start_date=start_date,
                 end_date=end_date,
                 lookback_days=lookback_days,
+                geo_types=_geo_types,
                 artifacts=artifacts,
                 truth_query=_truth_query,
             )
@@ -405,7 +455,7 @@ def make_nowcast_evaluation_dag(
 
             hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
             active_configs = [cfg for cfg in eval_configs if not signal_filter or cfg["signal"] in signal_filter]
-            annotated_configs = _annotate_artifact_ids(hook, active_configs, registry_base_params, pipeline_id)
+            annotated_configs = _annotate_artifact_ids(hook, active_configs, registry_base_params, _source)
             artifacts = [
                 (cfg["model"], cfg["artifact_id"]) for cfg in annotated_configs if cfg["artifact_id"] is not None
             ]
@@ -481,6 +531,7 @@ def make_nowcast_evaluation_dag(
                         "NOWCAST_CONTEXT_PARQUET": str(context_path),
                         "NOWCAST_COVERAGE_PARQUET": str(coverage_path),
                         "NOWCAST_PIPELINE_ID": pipeline_id,
+                        "NOWCAST_SNAP_TO_DOW": "true" if snap_to_dow else "false",
                         "NOWCAST_EVAL_CONFIGS": json.dumps(annotated_configs),
                         "NOWCAST_GENERATED_AT": _generated_at,
                         "NOWCAST_EXCLUDE_GEOS": json.dumps(list(exclude_geos or [])),

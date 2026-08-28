@@ -125,6 +125,14 @@ delphirf_extra <- if (model == "delphirf") {
   list()
 }
 
+# Disconnect before model fitting: mclapply forks the process, and forked
+# children inherit the open Postgres socket. When children exit, R's GC runs
+# the RPostgres finalizer on the inherited connection, closing the shared
+# socket and leaving the parent blocked on a dead connection.
+on.exit(NULL)
+DBI::dbDisconnect(con)
+rm(con)
+
 results <- do.call(model_fn, c(
   list(
     data = raw_data, report_date = report_date, start_date = start_date,
@@ -147,6 +155,8 @@ if (nrow(results) == 0) {
 }
 results$run_id <- artifact$run_id
 
+con <- pg_connect()
+on.exit(DBI::dbDisconnect(con))
 DBI::dbBegin(con)
 tryCatch({
   for (od in as.character(unique(results$origin_date))) {

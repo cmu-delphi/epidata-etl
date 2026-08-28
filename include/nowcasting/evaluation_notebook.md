@@ -28,6 +28,7 @@ from common.pipeline.nowcast.evaluation import (
 ```{.marimo hide_code="true"}
 PIPELINE_ID = os.getenv("NOWCAST_PIPELINE_ID", "nhsn")
 GEO_TYPE = os.getenv("NOWCAST_GEO_TYPE", "state")
+SNAP_TO_DOW = os.getenv("NOWCAST_SNAP_TO_DOW", "true").lower() != "false"
 VERSIONING_PATH = os.getenv("NOWCAST_VERSIONING_PARQUET")
 EVAL_CONFIGS = json.loads(os.getenv("NOWCAST_EVAL_CONFIGS", "[]"))
 GENERATED_AT = os.getenv("NOWCAST_GENERATED_AT", "")
@@ -259,7 +260,8 @@ _CROSS_METRICS = [
 
 
 
-validate_null_data_available(scores)
+if SNAP_TO_DOW:
+    validate_null_data_available(scores)
 
 
 def _cross_lag_chart(metric, ylabel, log_scale, baseline_y, stat="mean"):
