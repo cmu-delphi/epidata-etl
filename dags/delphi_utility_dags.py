@@ -26,7 +26,6 @@ from dags.common.pipeline.task_groups.versioning import (
     grant_schema_permissions,
 )
 
-
 def _discover_versioned_pipeline_ids() -> list[str]:
     """Return PIPELINE_IDs for every delphi_* package that uses make_versioning_tasks."""
     dags_dir = Path(__file__).parent
