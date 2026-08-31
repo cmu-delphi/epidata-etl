@@ -81,7 +81,7 @@ def nchs_mortality():
             GLOBAL_CONST.VERSIONING_CONFIG, triggering_asset_events, CONST.ASSET, context
         )
         # Asset metadata takes priority; fall back to DAG param for manual triggers.
-        from_v4 = asset_metadata.get("from_v4", context["params"].get("from_v4", False))
+        from_v4 = asset_metadata.get("from_v4", False)
         return {
             **{k: v for k, v in asset_metadata.items() if k not in versioning_config},
             "file_ts": file_ts,
