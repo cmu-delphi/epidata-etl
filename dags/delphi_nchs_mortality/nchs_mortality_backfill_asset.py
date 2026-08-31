@@ -83,9 +83,9 @@ def nchs_mortality_backfill_dag():
     )
     def create_asset_events(file_dict, **context):
         file_dict["init_versioning_with_indices"] = False
-        # Files with metadata prefix "nchs" were produced by fetch-split and
-        # already have the long-table schema; pipeline should skip normalize/build_long.
-        file_dict["pre_processed"] = file_dict.get("metadata") == "nchs_preproc"
+        # Files with metadata prefix "nchs_from_v4" came from the v4 epidata DB
+        # via fetch-split and already have the long-table schema.
+        file_dict["from_v4"] = file_dict.get("metadata") == "nchs_from_v4"
         merged_file = ensure_dag_params(file_dict, DAG_PARAMS, context)
         throttle_asset_event(
             context,

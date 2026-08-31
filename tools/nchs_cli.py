@@ -11,7 +11,7 @@
 
 Downloads all published versions of NCHS mortality signals from the production
 epidata MySQL database (epimetric_full) and writes one parquet per issue date,
-ready for ingestion via the nchs_mortality pipeline's pre-processed path.
+ready for ingestion via the nchs_mortality pipeline's from-v4 path.
 
 Requires env vars: EPIDATA_PROD_HOST, EPIDATA_PROD_PORT, EPIDATA_PROD_USER,
 EPIDATA_PROD_PASSWORD.
@@ -287,7 +287,7 @@ def fetch_split(
             .with_columns(pl.lit("source").alias("fill_method"))
             .select(["signal", "geo_type", "geo_value", "fill_method", "time_value", "value"])
         )
-        out_path = folder / f"nchs_preproc_{date_str}T000000.parquet"
+        out_path = folder / f"nchs_from_v4_{date_str}T000000.parquet"
         chunk.write_parquet(out_path)
         print(f"  {date_str}: {len(chunk):,} rows → {out_path}", flush=True)
 

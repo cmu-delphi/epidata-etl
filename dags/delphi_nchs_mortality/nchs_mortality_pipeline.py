@@ -23,14 +23,15 @@ from dags.common.pipeline.utils.helper_functions import (
 from dags.delphi_nchs_mortality.utils.nchs_mortality_tasks import build_long_table, normalize_nchs_mortality_table
 
 _EXTRA_PARAMS = {
-    "pre_processed": Param(
+    "from_v4": Param(
         default=False,
         type="boolean",
         description=(
-            "When True, the S3 file already has the long-table schema "
-            "(signal, geo_type, geo_value, fill_method, time_value, value) and is "
-            "loaded directly into the long table, bypassing normalize and build_long. "
-            "Set automatically via asset metadata for files produced by fetch-split (nchs_preproc_ prefix)."
+            "When True, the S3 file came from the v4 epidata DB via fetch-split "
+            "and already has the long-table schema "
+            "(signal, geo_type, geo_value, fill_method, time_value, value). "
+            "Loaded directly into the long table, bypassing normalize and build_long. "
+            "Set automatically via asset metadata for files with the nchs_from_v4_ prefix."
         ),
     ),
 }
@@ -80,7 +81,7 @@ def nchs_mortality():
             GLOBAL_CONST.VERSIONING_CONFIG, triggering_asset_events, CONST.ASSET, context
         )
         # Asset metadata takes priority; fall back to DAG param for manual triggers.
-        pre_processed = asset_metadata.get("pre_processed", context["params"].get("pre_processed", False))
+        from_v4 = asset_metadata.get("from_v4", context["params"].get("from_v4", False))
         return {
             **{k: v for k, v in asset_metadata.items() if k not in versioning_config},
             "file_ts": file_ts,
@@ -90,7 +91,7 @@ def nchs_mortality():
             "long_table_name": f"{table_prefix}_{CONST.LONG_TABLE_NAME}_{file_ts}",
             "temp_table_pattern": f"{table_prefix}%{file_ts}",
             "versioning_config": versioning_config,
-            "pre_processed": pre_processed,
+            "from_v4": from_v4,
         }
 
     config = resolve_pipeline_config()
@@ -110,10 +111,10 @@ def nchs_mortality():
     )
 
     @task.branch
-    def branch_on_processing_mode(pre_processed: bool) -> str:
-        return "load_preproc_from_s3" if pre_processed else "pull_nchs_mortality_from_s3"
+    def branch_on_processing_mode(from_v4: bool) -> str:
+        return "load_from_v4" if from_v4 else "pull_nchs_mortality_from_s3"
 
-    branch = branch_on_processing_mode(config["pre_processed"])
+    branch = branch_on_processing_mode(config["from_v4"])
 
     pull_nchs_mortality_from_s3 = S3ToPostgresOperator(
         task_id="pull_nchs_mortality_from_s3",
@@ -126,9 +127,9 @@ def nchs_mortality():
         mode="drop-create",
     )
 
-    # Pre-processed path: file already has long-table schema, load directly.
-    load_preproc_from_s3 = S3ToPostgresOperator(
-        task_id="load_preproc_from_s3",
+    # v4 path: file came from the old epidata DB and already has the long-table schema.
+    load_from_v4 = S3ToPostgresOperator(
+        task_id="load_from_v4",
         aws_conn_id=GLOBAL_CONST.AWS_CONN_ID,
         postgres_conn_id=GLOBAL_CONST.PG_CONN_ID,
         s3_bucket=GLOBAL_CONST.AWS_S3_BUCKET,
@@ -171,11 +172,11 @@ def nchs_mortality():
     config >> create_schemas
     create_schemas >> branch
     branch >> pull_nchs_mortality_from_s3 >> normalize_task >> build_long_task
-    branch >> load_preproc_from_s3
+    branch >> load_from_v4
     create_schemas >> create_long_table
     create_long_table >> build_long_task
-    create_long_table >> load_preproc_from_s3
-    [build_long_task, load_preproc_from_s3] >> converge
+    create_long_table >> load_from_v4
+    [build_long_task, load_from_v4] >> converge
     converge >> versioning_tasks["before"]
     versioning_tasks["after"] >> cleanup
 
