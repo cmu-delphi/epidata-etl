@@ -4,7 +4,7 @@ import re
 from datetime import datetime
 from pathlib import Path
 
-from airflow.sdk import Param, dag, task
+from airflow.sdk import dag, task
 from airflow.task.trigger_rule import TriggerRule
 
 import dags.common.core.constants as GLOBAL_CONST
@@ -20,21 +20,10 @@ from dags.common.pipeline.utils.helper_functions import (
     resolve_config_bundle,
     run_sql,
 )
-from dags.delphi_nchs_mortality.utils.nchs_mortality_tasks import build_long_table, normalize_nchs_mortality_table
-
-_EXTRA_PARAMS = {
-    "from_v4": Param(
-        default=False,
-        type="boolean",
-        description=(
-            "When True, the S3 file came from the v4 epidata DB via fetch-split "
-            "and already has the long-table schema "
-            "(signal, geo_type, geo_value, fill_method, time_value, value). "
-            "Loaded directly into the long table, bypassing normalize and build_long. "
-            "Set automatically via asset metadata for files with the nchs_from_v4_ prefix."
-        ),
-    ),
-}
+from dags.delphi_nchs_mortality.utils.nchs_mortality_tasks import (
+    build_long_table,
+    normalize_nchs_mortality_table,
+)
 
 
 @dag(
@@ -54,7 +43,6 @@ _EXTRA_PARAMS = {
     # Same reasoning as NHSN: keep a slot always open for the next asset
     # event, see helper_functions.get_asset_metadata's note on issue #56750.
     max_active_runs=1000,
-    params=_EXTRA_PARAMS,
 )
 def nchs_mortality():
     @task(inlets=[CONST.ASSET], multiple_outputs=True)
@@ -169,15 +157,16 @@ def nchs_mortality():
     # No geomapping and no AcquisitionOperator here (unlike NHSN): the data is
     # already state/nation resolution, and this pipeline doesn't feed legacy
     # Acquisition.
-    config >> create_schemas
-    create_schemas >> branch
-    branch >> pull_nchs_mortality_from_s3 >> normalize_task >> build_long_task
-    branch >> load_from_v4
-    create_schemas >> create_long_table
-    create_long_table >> build_long_task
-    create_long_table >> load_from_v4
-    [build_long_task, load_from_v4] >> converge
-    converge >> versioning_tasks["before"]
+    config >> create_schemas >> create_long_table >> branch
+    (
+        branch
+        >> pull_nchs_mortality_from_s3
+        >> normalize_task
+        >> build_long_task
+        >> converge
+        >> versioning_tasks["before"]
+    )
+    branch >> load_from_v4 >> converge >> versioning_tasks["before"]
     versioning_tasks["after"] >> cleanup
 
 
