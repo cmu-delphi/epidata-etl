@@ -4,7 +4,8 @@ import re
 from datetime import datetime
 from pathlib import Path
 
-from airflow.sdk import dag, task
+from airflow.sdk import Param, dag, task
+from airflow.task.trigger_rule import TriggerRule
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nchs_mortality.utils.constants as CONST
@@ -20,6 +21,19 @@ from dags.common.pipeline.utils.helper_functions import (
     run_sql,
 )
 from dags.delphi_nchs_mortality.utils.nchs_mortality_tasks import build_long_table, normalize_nchs_mortality_table
+
+_EXTRA_PARAMS = {
+    "pre_processed": Param(
+        default=False,
+        type="boolean",
+        description=(
+            "When True, the S3 file already has the long-table schema "
+            "(signal, geo_type, geo_value, fill_method, time_value, value) and is "
+            "loaded directly into the long table, bypassing normalize and build_long. "
+            "Set automatically via asset metadata for files produced by fetch-split (nchs_preproc_ prefix)."
+        ),
+    ),
+}
 
 
 @dag(
@@ -39,6 +53,7 @@ from dags.delphi_nchs_mortality.utils.nchs_mortality_tasks import build_long_tab
     # Same reasoning as NHSN: keep a slot always open for the next asset
     # event, see helper_functions.get_asset_metadata's note on issue #56750.
     max_active_runs=1000,
+    params=_EXTRA_PARAMS,
 )
 def nchs_mortality():
     @task(inlets=[CONST.ASSET], multiple_outputs=True)
@@ -64,6 +79,8 @@ def nchs_mortality():
         versioning_config = resolve_config_bundle(
             GLOBAL_CONST.VERSIONING_CONFIG, triggering_asset_events, CONST.ASSET, context
         )
+        # Asset metadata takes priority; fall back to DAG param for manual triggers.
+        pre_processed = asset_metadata.get("pre_processed", context["params"].get("pre_processed", False))
         return {
             **{k: v for k, v in asset_metadata.items() if k not in versioning_config},
             "file_ts": file_ts,
@@ -73,6 +90,7 @@ def nchs_mortality():
             "long_table_name": f"{table_prefix}_{CONST.LONG_TABLE_NAME}_{file_ts}",
             "temp_table_pattern": f"{table_prefix}%{file_ts}",
             "versioning_config": versioning_config,
+            "pre_processed": pre_processed,
         }
 
     config = resolve_pipeline_config()
@@ -91,6 +109,12 @@ def nchs_mortality():
         postgres_conn_id=GLOBAL_CONST.PG_CONN_ID,
     )
 
+    @task.branch
+    def branch_on_processing_mode(pre_processed: bool) -> str:
+        return "load_preproc_from_s3" if pre_processed else "pull_nchs_mortality_from_s3"
+
+    branch = branch_on_processing_mode(config["pre_processed"])
+
     pull_nchs_mortality_from_s3 = S3ToPostgresOperator(
         task_id="pull_nchs_mortality_from_s3",
         aws_conn_id=GLOBAL_CONST.AWS_CONN_ID,
@@ -100,7 +124,18 @@ def nchs_mortality():
         postgres_table_name=f"{CONST.PIPELINE_ID}.{config['load_table_name']}",
         schema_types=None,
         mode="drop-create",
-        trigger_rule="none_failed_min_one_success",
+    )
+
+    # Pre-processed path: file already has long-table schema, load directly.
+    load_preproc_from_s3 = S3ToPostgresOperator(
+        task_id="load_preproc_from_s3",
+        aws_conn_id=GLOBAL_CONST.AWS_CONN_ID,
+        postgres_conn_id=GLOBAL_CONST.PG_CONN_ID,
+        s3_bucket=GLOBAL_CONST.AWS_S3_BUCKET,
+        s3_key=config["filename"],
+        postgres_table_name=f"{CONST.PIPELINE_ID}.{config['long_table_name']}",
+        schema_types=CONST.LONG_TABLE_COLUMN_TYPES,
+        mode="append",
     )
 
     crosswalk_table_name = resolve_crosswalk_table_task(version_id=CONST.CROSSWALK_VERSION)
@@ -108,6 +143,12 @@ def nchs_mortality():
         config["load_table_name"], config["normalized_table_name"], crosswalk_table_name
     )
     build_long_task = build_long_table(config["normalized_table_name"], config["long_table_name"], crosswalk_table_name)
+
+    @task(trigger_rule=TriggerRule.NONE_FAILED_MIN_ONE_SUCCESS)
+    def long_table_ready():
+        """Convergence point: long table is populated via either processing path."""
+
+    converge = long_table_ready()
 
     versioning_tasks = make_versioning_tasks(
         GLOBAL_CONST.PG_CONN_ID,
@@ -128,9 +169,14 @@ def nchs_mortality():
     # already state/nation resolution, and this pipeline doesn't feed legacy
     # Acquisition.
     config >> create_schemas
-    create_schemas >> create_long_table >> build_long_task
-    create_schemas >> pull_nchs_mortality_from_s3 >> normalize_task >> build_long_task
-    build_long_task >> versioning_tasks["before"]
+    create_schemas >> branch
+    branch >> pull_nchs_mortality_from_s3 >> normalize_task >> build_long_task
+    branch >> load_preproc_from_s3
+    create_schemas >> create_long_table
+    create_long_table >> build_long_task
+    create_long_table >> load_preproc_from_s3
+    [build_long_task, load_preproc_from_s3] >> converge
+    converge >> versioning_tasks["before"]
     versioning_tasks["after"] >> cleanup
 
 

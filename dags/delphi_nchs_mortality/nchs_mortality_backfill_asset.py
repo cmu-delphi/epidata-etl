@@ -83,6 +83,9 @@ def nchs_mortality_backfill_dag():
     )
     def create_asset_events(file_dict, **context):
         file_dict["init_versioning_with_indices"] = False
+        # Files with metadata prefix "nchs" were produced by fetch-split and
+        # already have the long-table schema; pipeline should skip normalize/build_long.
+        file_dict["pre_processed"] = file_dict.get("metadata") == "nchs_preproc"
         merged_file = ensure_dag_params(file_dict, DAG_PARAMS, context)
         throttle_asset_event(
             context,
@@ -93,188 +96,11 @@ def nchs_mortality_backfill_dag():
         )
         yield Metadata(CONST.ASSET, extra=merged_file)
 
-    @task
-    def insert_covidcast_historical_data(**context):
-        """Insert pre-processed covidcast-indicators version history directly into
-        nchs_mortality_versioned.main, bypassing normal pipeline processing.
-
-        Runs only when the backfill start_date is before HISTORICAL_CUTOFF_DATE
-        (2024-12-16). Assumes schemas and versioning tables already exist (created
-        by the asset events that precede this task).
-
-        Expected parquet columns:
-            issue      : Date — Friday of the epiweek (publication date);
-                         mapped to report_ts_nominal_start.
-            time_value : Date — Saturday of the observation week.
-            signal     : text
-            geo_type   : text
-            geo_value  : text
-            value      : float
-        """
-        import polars as pl
-        from airflow.providers.amazon.aws.hooks.s3 import S3Hook
-
-        from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
-        from dags.common.pipeline.utils.s3 import scan_parquet_from_s3
-
-        logger = logging.getLogger("nchs_mortality_backfill_dag.insert_covidcast_historical_data")
-
-        start_date = pendulum.from_format(context["params"]["start_date"], "YYYY-MM-DD")
-        cutoff = pendulum.from_format(CONST.HISTORICAL_CUTOFF_DATE, "YYYY-MM-DD")
-        if start_date >= cutoff:
-            logger.info(
-                "Skipping historical import: start_date %s is on or after HISTORICAL_CUTOFF_DATE %s",
-                start_date,
-                CONST.HISTORICAL_CUTOFF_DATE,
-            )
-            return
-
-        pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-        s3_hook = S3Hook(aws_conn_id=GLOBAL_CONST.AWS_CONN_ID)
-        versioned_schema = f"{CONST.PIPELINE_ID}_versioned"
-
-        # Parquet is pre-transformed by tools/nchs_cli.py transform:
-        # report_ts_nominal_start, report_ts_nominal_end, signal, geo_type,
-        # geo_value, fill_method, time_value, value — all types already correct.
-        df = scan_parquet_from_s3(
-            s3_hook, GLOBAL_CONST.AWS_S3_BUCKET, CONST.COVIDCAST_HISTORICAL_PARQUET_S3_KEY
-        ).collect()
-        logger.info("Loaded parquet: %d rows, columns=%s", len(df), df.columns)
-
-        report_ts_actual = pendulum.now(tz="UTC").to_datetime_string()
-
-        conn = pg_hook.get_conn()
-        try:
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    INSERT INTO versioning.pipeline_runs (
-                        report_ts_nominal, report_ts_actual, dag_name,
-                        version_table_name, dag_run_id, raw_file_name, comments
-                    ) VALUES (%s::timestamp, %s::timestamp, %s, %s, %s, %s, %s)
-                    RETURNING pipeline_run_id
-                    """,
-                    (
-                        str(df["report_ts_nominal_start"].max()),
-                        report_ts_actual,
-                        CONST.PIPELINE_ID,
-                        "main",
-                        context["run_id"],
-                        CONST.COVIDCAST_HISTORICAL_PARQUET_S3_KEY,
-                        "Historical import from covidcast-indicators version history",
-                    ),
-                )
-                pipeline_run_id = cur.fetchone()[0]
-            conn.commit()
-        except Exception:
-            conn.rollback()
-            raise
-        finally:
-            conn.close()
-
-        _VERSIONED_COLUMNS = ", ".join(
-            [
-                "report_ts_nominal_start",
-                "report_ts_nominal_end",
-                "signal",
-                "geo_type",
-                "geo_value",
-                "fill_method",
-                "time_value",
-                "value",
-                "pipeline_run_id",
-                "report_ts_actual",
-                "is_deleted",
-                "comments",
-            ]
-        )
-
-        df = df.with_columns(
-            [
-                pl.lit(pipeline_run_id).alias("pipeline_run_id"),
-                pl.lit(report_ts_actual).str.to_datetime("%Y-%m-%d %H:%M:%S").alias("report_ts_actual"),
-                pl.lit(False).alias("is_deleted"),
-                pl.lit("").alias("comments"),
-            ]
-        ).select(
-            [
-                "report_ts_nominal_start",
-                "report_ts_nominal_end",
-                "signal",
-                "geo_type",
-                "geo_value",
-                "fill_method",
-                "time_value",
-                "value",
-                "pipeline_run_id",
-                "report_ts_actual",
-                "is_deleted",
-                "comments",
-            ]
-        )
-
-        staging_table = f"{CONST.PIPELINE_ID}.covidcast_historical_staging"
-        staging_schema_types = {
-            "report_ts_nominal_start": "TIMESTAMP",
-            "report_ts_nominal_end": "TIMESTAMP",
-            **CONST.LONG_TABLE_COLUMN_TYPES,
-            "pipeline_run_id": "INT",
-            "report_ts_actual": "TIMESTAMP",
-            "is_deleted": "BOOLEAN",
-            "comments": "TEXT",
-        }
-
-        try:
-            pg_hook.write_polars_df_to_postgres(
-                df=df,
-                postgres_table_name=staging_table,
-                schema_types=staging_schema_types,
-                mode="drop-create",
-            )
-            pg_hook.run(f"""
-                INSERT INTO {versioned_schema}.main ({_VERSIONED_COLUMNS})
-                SELECT {_VERSIONED_COLUMNS} FROM {staging_table}
-            """)
-            logger.info("Historical import complete: pipeline_run_id=%s, rows=%d", pipeline_run_id, len(df))
-        finally:
-            pg_hook.run(f"DROP TABLE IF EXISTS {staging_table}")
-
-    @task.sensor(poke_interval=60, timeout=24 * 60 * 60, mode="reschedule")
-    def wait_for_queue_drain():
-        """Wait until all triggered nchs_mortality pipeline runs have finished.
-
-        Polls versioning.run_queue until no entries remain for this pipeline.
-        Entries are removed on run completion, so an empty queue means all
-        triggered runs are done.
-        """
-        from airflow.sdk.bases.sensor import PokeReturnValue
-
-        from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
-
-        pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-        table_exists = pg_hook.get_first("""
-            SELECT 1 FROM information_schema.tables
-            WHERE table_schema = 'versioning' AND table_name = 'run_queue'
-        """)
-        if not table_exists:
-            return PokeReturnValue(is_done=True)
-        pending = pg_hook.get_first(
-            """
-            SELECT 1 FROM versioning.run_queue
-            WHERE dag_id = %s AND source = 'main'
-              AND created_at > NOW() - INTERVAL '24 hours'
-            LIMIT 1
-            """,
-            parameters=(CONST.PIPELINE_ID,),
-        )
-        return PokeReturnValue(is_done=pending is None)
-
     # Due to luck, the Assets will be generated in the order of the input list,
     # but Airflow doesn't guarantee this. It might change in the future. I don't
     # know a way to future proof this. We'll just have to hope that doesn't
     # happen.
-    asset_events = create_asset_events.expand(file_dict=get_files_list())
-    asset_events >> wait_for_queue_drain() >> insert_covidcast_historical_data()
+    create_asset_events.expand(file_dict=get_files_list())
 
 
 nchs_mortality_backfill_dag()

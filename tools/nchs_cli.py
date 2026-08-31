@@ -10,26 +10,19 @@
 """NCHS Mortality version history downloader (direct MySQL pull).
 
 Downloads all published versions of NCHS mortality signals from the production
-epidata MySQL database (epimetric_full) and produces a parquet file ready for
-direct ingestion into the versioning table.
+epidata MySQL database (epimetric_full) and writes one parquet per issue date,
+ready for ingestion via the nchs_mortality pipeline's pre-processed path.
 
 Requires env vars: EPIDATA_PROD_HOST, EPIDATA_PROD_PORT, EPIDATA_PROD_USER,
 EPIDATA_PROD_PASSWORD.
 
-Two-step process:
-  fetch      → raw download (issue/time_value as Date, original column names)
-  transform  → rename/reshape into versioning-table schema (re-runnable on raw)
-  upload     → push transformed parquet to S3
-
-See README.md for context on why this exists.
-
 Usage:
     uv run tools/nchs_cli.py check-source        # inspect available sources/signals
-    uv run tools/nchs_cli.py fetch
-    uv run tools/nchs_cli.py transform           # re-runnable without re-fetching
-    uv run tools/nchs_cli.py upload local --no-dry-run
-    uv run tools/nchs_cli.py upload development --no-dry-run
-    uv run tools/nchs_cli.py upload production --no-dry-run
+    uv run tools/nchs_cli.py fetch               # raw download to nchs_raw_data/
+    uv run tools/nchs_cli.py fetch-split         # split by issue date into organized_data/
+    uv run tools/nchs_cli.py upload-split local --no-dry-run
+    uv run tools/nchs_cli.py upload-split development --no-dry-run
+    uv run tools/nchs_cli.py upload-split production --no-dry-run
 """
 
 import os
@@ -61,11 +54,14 @@ GEO_TYPES = ["state", "nation"]
 TIME_START = 202049
 TIME_END = 202450
 
+# First S3 file date after historical data ends; caps open-ended versioning rows.
+HISTORICAL_CUTOFF_DATE = "2024-12-16"
+
 OUTPUT_DIR = Path("tools/nchs_raw_data")
 RAW_PARQUET_PATH = OUTPUT_DIR / "covidcast_version_history_raw.parquet"
-PARQUET_PATH = OUTPUT_DIR / "covidcast_version_history.parquet"
+ORGANIZED_DIR = OUTPUT_DIR / "organized_data"
 
-S3_KEY = "nchs_mortality/covidcast_version_history.parquet"
+S3_NCHS_PREFIX = "nchs_mortality/"
 S3_BUCKETS = {
     "development": "delphi-forecasting-s3-development",
     "production": "delphi-forecasting-s3-production",
@@ -143,27 +139,12 @@ def check_source(
         print(rows.to_string())
 
 
-@app.command()
-def fetch(
-    output: Path = RAW_PARQUET_PATH,
-    time_start: int = TIME_START,
-    time_end: int = TIME_END,
-    run_transform: bool = True,
-    from_parquet: Path = typer.Option(
-        None, help="Use a local nchs_mortality_full parquet instead of pulling from MySQL."
-    ),
-):
-    """Fetch all versions of all NCHS signals from the production epidata MySQL DB.
-
-    Pulls from epimetric_full, filters server-side by signal_key_id (same
-    technique as legacy_data/copy_nchs_mortality.py) to avoid scanning the
-    full fact table. Saves issue and time_value as Date (Friday and Saturday
-    of the epiweek respectively). Calls transform automatically unless
-    --no-run-transform is passed.
-
-    Pass --from-parquet to skip the DB entirely and use a local
-    nchs_mortality_full snapshot (as produced by copy_nchs_mortality.py).
-    """
+def _fetch_raw(
+    time_start: int,
+    time_end: int,
+    from_parquet: Path | None,
+) -> pl.DataFrame:
+    """Pull all NCHS version rows and return them with Date-typed issue/time_value."""
     if from_parquet is not None:
         if not from_parquet.exists():
             print(f"Error: {from_parquet} not found.")
@@ -227,7 +208,7 @@ def fetch(
 
         result = pl.from_arrow(conn.sql("SELECT * FROM nchs_flat").arrow())
 
-    # Step 5: convert YYYYWW epiweek integers to dates.
+    # Convert YYYYWW epiweek integers to dates.
     result = result.cast({"issue": pl.Utf8, "time_value": pl.Utf8}).with_columns(
         [
             pl.col("issue").map_elements(lambda ww: _epiweek_to_date(ww, 5), return_dtype=pl.Date),
@@ -239,83 +220,98 @@ def fetch(
     print(f"Signals: {sorted(result['signal'].unique().to_list())}")
     print(f"Issue range: {result['issue'].min()} – {result['issue'].max()}")
     print(f"Schema: {result.schema}")
+    return result
+
+
+@app.command()
+def fetch(
+    output: Path = RAW_PARQUET_PATH,
+    time_start: int = TIME_START,
+    time_end: int = TIME_END,
+    from_parquet: Path = typer.Option(
+        None, help="Use a local nchs_mortality_full parquet instead of pulling from MySQL."
+    ),
+):
+    """Fetch all versions of all NCHS signals from the production epidata MySQL DB.
+
+    Pulls from epimetric_full, filters server-side by signal_key_id (same
+    technique as legacy_data/copy_nchs_mortality.py) to avoid scanning the
+    full fact table. Saves issue and time_value as Date (Friday and Saturday
+    of the epiweek respectively).
+
+    Pass --from-parquet to skip the DB entirely and use a local
+    nchs_mortality_full snapshot (as produced by copy_nchs_mortality.py).
+    """
+    result = _fetch_raw(time_start, time_end, from_parquet)
 
     output.parent.mkdir(parents=True, exist_ok=True)
     result.write_parquet(output)
     print(f"Raw parquet written to {output}")
 
-    if run_transform:
-        transform(raw=output)
-
 
 @app.command()
-def transform(
-    raw: Path = RAW_PARQUET_PATH,
-    output: Path = PARQUET_PATH,
+def fetch_split(
+    output_dir: Path = ORGANIZED_DIR,
+    time_start: int = TIME_START,
+    time_end: int = TIME_END,
+    from_parquet: Path = typer.Option(
+        None, help="Use a local nchs_mortality_full parquet instead of pulling from MySQL."
+    ),
 ):
-    """Reshape the raw download into the versioning-table schema.
+    """Fetch NCHS data and write one parquet per issue date into organized_data/.
 
-    Renames issue → report_ts_nominal_start, computes report_ts_nominal_end
-    (next issue per series, NULL for latest), and adds fill_method='source'.
-    Re-runnable on the saved raw parquet without re-fetching.
+    Mirrors the NHSN folder layout: organized_data/YYYYMMDD/nchs_YYYYMMDDTHHMMSS.parquet,
+    where the timestamp is the issue (publication) date at midnight. Each file
+    contains only the rows published on that date.
+
+    Pass --from-parquet to skip the DB pull and use a local snapshot.
     """
-    if not raw.exists():
-        print(f"Error: raw parquet not found at {raw}. Run `fetch` first.")
-        raise typer.Exit(1)
+    from datetime import date
 
-    df = pl.read_parquet(raw)
+    result = _fetch_raw(time_start, time_end, from_parquet)
 
-    result = (
-        df.with_columns(pl.col("issue").cast(pl.Datetime).alias("report_ts_nominal_start"))
-        .with_columns(
-            pl.col("report_ts_nominal_start")
-            .shift(-1)
-            .over(
-                ["signal", "geo_type", "geo_value", "time_value"],
-                order_by="report_ts_nominal_start",
-            )
-            .alias("report_ts_nominal_end")
+    cutoff = date.fromisoformat(HISTORICAL_CUTOFF_DATE)
+    result = result.filter(pl.col("issue") < cutoff)
+
+    issues = result["issue"].unique().sort().to_list()
+    print(f"\nWriting {len(issues)} issue-date folders to {output_dir} (issue < {cutoff})")
+
+    for issue_date in issues:
+        date_str = issue_date.strftime("%Y%m%d")
+        folder = output_dir / date_str
+        folder.mkdir(parents=True, exist_ok=True)
+
+        chunk = (
+            result.filter(pl.col("issue") == issue_date)
+            .drop("issue")
+            .with_columns(pl.lit("source").alias("fill_method"))
+            .select(["signal", "geo_type", "geo_value", "fill_method", "time_value", "value"])
         )
-        .with_columns(pl.lit("source").alias("fill_method"))
-        .select(
-            [
-                "report_ts_nominal_start",
-                "report_ts_nominal_end",
-                "signal",
-                "geo_type",
-                "geo_value",
-                "fill_method",
-                "time_value",
-                "value",
-            ]
-        )
-    )
+        out_path = folder / f"nchs_preproc_{date_str}T000000.parquet"
+        chunk.write_parquet(out_path)
+        print(f"  {date_str}: {len(chunk):,} rows → {out_path}", flush=True)
 
-    print(f"Rows: {len(result):,}")
-    print(f"Schema: {result.schema}")
-    print(
-        f"report_ts_nominal_start range: {result['report_ts_nominal_start'].min()} – {result['report_ts_nominal_start'].max()}"
-    )
-
-    output.parent.mkdir(parents=True, exist_ok=True)
-    result.write_parquet(output)
-    print(f"Transformed parquet written to {output}")
+    print("\nDone.")
 
 
 @app.command()
-def upload(
+def upload_split(
     target: str = typer.Argument(help="Target: 'development', 'production', 'local', or 'both'"),
-    parquet: Path = PARQUET_PATH,
+    data_dir: Path = ORGANIZED_DIR,
     dry_run: bool = True,
 ):
-    """Upload the transformed parquet to the target S3 bucket under the nchs_mortality/ prefix."""
+    """Sync organized_data/ to the nchs_mortality/ S3 prefix (mirrors NHSN upload pattern).
+
+    Uses aws s3 sync so only new/changed files are transferred.
+    Defaults to dry-run; pass --no-dry-run to apply.
+    """
     valid = [*S3_BUCKETS.keys(), "both", "local"]
     if target not in valid:
         print(f"Error: unknown target '{target}'. Valid: {', '.join(valid)}")
         raise typer.Exit(1)
 
-    if not parquet.exists():
-        print(f"Error: parquet not found at {parquet}. Run `fetch` (or `transform`) first.")
+    if not data_dir.exists():
+        print(f"Error: data directory not found: {data_dir}. Run `fetch-split` first.")
         raise typer.Exit(1)
 
     minio_vars = {
@@ -332,17 +328,18 @@ def upload(
     for env_name in targets:
         bucket = S3_LOCAL_BUCKET if env_name == "local" else S3_BUCKETS[env_name]
         target_env = os.environ.copy() if env_name == "local" else aws_env
-        dest = f"s3://{bucket}/{S3_KEY}"
+        remote = f"s3://{bucket}/{S3_NCHS_PREFIX}"
+        sync_cmd = ["aws", "s3", "sync", str(data_dir) + "/", remote]
 
         print(f"\n{'=' * 60}")
         print(f"Target: {env_name} ({bucket})")
-        cmd = ["aws", "s3", "cp", str(parquet), dest]
 
         if dry_run:
-            print(f"  Dry run: would upload {parquet} -> {dest}")
+            print(f"  Dry run: would sync {data_dir}/ -> {remote}")
+            subprocess.run(sync_cmd + ["--dryrun"], check=True, env=target_env)
         else:
-            print(f"  Uploading {parquet} -> {dest}")
-            subprocess.run(cmd, check=True, env=target_env)
+            print(f"  Syncing {data_dir}/ -> {remote}")
+            subprocess.run(sync_cmd, check=True, env=target_env)
 
     print("\nDone.")
 
