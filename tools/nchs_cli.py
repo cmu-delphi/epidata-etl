@@ -276,13 +276,19 @@ def fetch_split(
     issues = result["issue"].unique().sort().to_list()
     print(f"\nWriting {len(issues)} issue-date folders to {output_dir} (issue < {cutoff})")
 
+    result_sorted = result.sort(["signal", "geo_type", "geo_value", "time_value", "issue"])
+
     for issue_date in issues:
         date_str = issue_date.strftime("%Y%m%d")
         folder = output_dir / date_str
         folder.mkdir(parents=True, exist_ok=True)
 
+        # As-of snapshot: for each (signal, geo_type, geo_value, time_value),
+        # the most recently published value where issue <= issue_date.
         chunk = (
-            result.filter(pl.col("issue") == issue_date)
+            result_sorted.filter(pl.col("issue") <= issue_date)
+            .group_by(["signal", "geo_type", "geo_value", "time_value"])
+            .last()
             .drop("issue")
             .with_columns(pl.lit("source").alias("fill_method"))
             .select(["signal", "geo_type", "geo_value", "fill_method", "time_value", "value"])
