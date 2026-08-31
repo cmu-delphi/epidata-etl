@@ -4,8 +4,8 @@ import re
 from typing import List
 
 import pendulum
-from airflow.sdk.exceptions import AirflowFailException
 from airflow.providers.http.hooks.http import HttpHook
+from airflow.sdk.exceptions import AirflowFailException
 
 from dags.common.asset.utils.helper_functions import get_http_content_hash
 from dags.common.core.constants import TIMESTAMP_FORMAT, TIMESTAMP_REGEX, USER_AGENT

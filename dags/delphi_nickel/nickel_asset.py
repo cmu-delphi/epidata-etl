@@ -5,9 +5,9 @@ from datetime import datetime
 
 import pendulum
 import structlog
-from airflow.sdk.exceptions import AirflowFailException
 from airflow.providers.sftp.hooks.sftp import SFTPHook
 from airflow.sdk import Label, Metadata, Param, PokeReturnValue, dag, task
+from airflow.sdk.exceptions import AirflowFailException
 
 import dags.delphi_nickel.utils.constants as CONST
 from dags.common.asset.operators.sftp_to_s3_operator import SFTPToS3Operator

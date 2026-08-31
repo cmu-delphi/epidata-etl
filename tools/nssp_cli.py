@@ -185,7 +185,7 @@ def fetch_github():
     csv_files = [f for f in downloaded_files if f.suffix == ".csv"]
     parquet_files = [f for f in downloaded_files if f.suffix == ".parquet"]
 
-    print(f"\nSummary:")
+    print("\nSummary:")
     print(f"  CSV files: {len(csv_files)}")
     print(f"  Parquet files: {len(parquet_files)}")
     print(f"  Total: {len(downloaded_files)}")
@@ -617,7 +617,7 @@ def plot_row_counts(file_metadata: dict):
     print(f"Row count plot saved to {output_path}")
 
     # Print summary statistics
-    print(f"\nRow Count Summary:")
+    print("\nRow Count Summary:")
     print(f"  Min: {min(row_counts):,}")
     print(f"  Max: {max(row_counts):,}")
     print(f"  Mean: {sum(row_counts) / len(row_counts):,.0f}")
