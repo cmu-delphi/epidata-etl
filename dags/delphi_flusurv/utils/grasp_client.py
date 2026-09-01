@@ -62,9 +62,36 @@ def delta_epiweeks(epiweek_a: int, epiweek_b: int) -> int:
     return (_to_week(epiweek_b).startdate() - _to_week(epiweek_a).startdate()).days // 7
 
 
-def _parse_loaddatetime(loaddatetime: str) -> date:
+def parse_loaddatetime(loaddatetime: str) -> date:
     """Parse GRASP's `loaddatetime` field, e.g. "Aug 26, 2023"."""
     return datetime.strptime(loaddatetime, "%b %d, %Y").date()
+
+
+def validate_mmwr_table(mmwr_rows: list[dict[str, Any]]) -> None:
+    """Check the hardcoded mmwrid offset against GRASP metadata's own `mmwr` table.
+
+    Each row pairs an mmwrid with the epiweek (`yearweek`) and date (`weekend`)
+    CDC says it corresponds to. The `mmwr` table doesn't reach back to
+    `_REFERENCE_MMWRID`, so it can't replace the hardcoded offset -- but every
+    row it does have should agree with it. A mismatch means every derived
+    time_value is wrong, so raise immediately rather than silently mis-dating data.
+    """
+    for row in mmwr_rows:
+        mmwrid = row["mmwrid"]
+        expected_epiweek = row["yearweek"]
+        epiweek = mmwrid_to_epiweek(mmwrid)
+        if epiweek != expected_epiweek:
+            raise ValueError(
+                f"mmwrid_to_epiweek({mmwrid}) = {epiweek}, but GRASP's mmwr table says {expected_epiweek}. "
+                "The hardcoded _REFERENCE_MMWRID/_REFERENCE_WEEK offset is wrong."
+            )
+        expected_date = date.fromisoformat(row["weekend"])
+        time_value = epiweek_to_time_value(expected_epiweek)
+        if time_value != expected_date:
+            raise ValueError(
+                f"epiweek_to_time_value({expected_epiweek}) = {time_value}, but GRASP's mmwr table says "
+                f"weekend={expected_date} for mmwrid {mmwrid}. The hardcoded offset is wrong."
+            )
 
 
 def groupid_to_signal(ageid: int, sexid: int, raceid: int, fluid: int) -> str | None:
@@ -187,16 +214,27 @@ def _fetch_location_rows(
     return rows
 
 
-def fetch_flat_rows(hook: GraspHook, max_age_weeks: int = CONST.DEFAULT_MAX_AGE_WEEKS) -> Iterator[dict[str, Any]]:
+def fetch_flat_rows(
+    hook: GraspHook,
+    max_age_weeks: int = CONST.DEFAULT_MAX_AGE_WEEKS,
+    metadata: dict[str, Any] | None = None,
+) -> Iterator[dict[str, Any]]:
     """Fetch every FluSurv-NET catchment and yield one flat dict row per (location, epiweek).
 
     Every yielded row has exactly the keys in `CONST.CSV_COLUMNS`, in that
     order, with `None` for any signal not reported for that location+epiweek
     -- this fixed shape is required by `load_dict_iterator_to_s3_csv_gz`,
     which derives the CSV header from the first row.
+
+    `metadata` lets a caller that already fetched GRASP's metadata (e.g. to
+    decide the S3 filename before pulling data) pass it in rather than
+    triggering a second POST; otherwise it's fetched here.
     """
-    metadata = hook.get_metadata()
-    issue = date_to_epiweek(_parse_loaddatetime(metadata["loaddatetime"]))
+    if metadata is None:
+        metadata = hook.get_metadata()
+    if "mmwr" in metadata:
+        validate_mmwr_table(metadata["mmwr"])
+    issue = date_to_epiweek(parse_loaddatetime(metadata["loaddatetime"]))
     id_to_season = {season["seasonid"]: season["label"].strip() for season in metadata["seasons"]}
     season_ids = _select_season_ids(metadata["seasons"], issue, max_age_weeks)
     locations = _parse_catchments(metadata["catchments"])

@@ -14,7 +14,7 @@ from datetime import datetime
 
 import pendulum
 from airflow.sdk.exceptions import AirflowFailException
-from airflow.sdk import Label, Metadata, dag, task
+from airflow.sdk import Label, Metadata, Param, dag, task
 from airflow.sdk.bases.sensor import PokeReturnValue
 
 import dags.common.core.constants as GLOBAL_CONST
@@ -29,16 +29,29 @@ from dags.common.asset.utils.helper_functions import (
     make_asset_result,
     throttle_asset_event,
 )
-from dags.delphi_flusurv.utils.grasp_client import fetch_flat_rows
+from dags.delphi_flusurv.utils.grasp_client import parse_loaddatetime, fetch_flat_rows
 
-DAG_PARAMS = GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS | GLOBAL_CONST.DAG_CONTROL_PARAMS
+DAG_PARAMS = (
+    GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS
+    | GLOBAL_CONST.DAG_CONTROL_PARAMS
+    | {
+        "max_age_weeks": Param(
+            default=CONST.DEFAULT_MAX_AGE_WEEKS,
+            type="integer",
+            description="How many weeks of history (relative to GRASP's current issue) to fetch per catchment. "
+            "Set to a large value (e.g. 10000) for a manual full-history run.",
+        ),
+    }
+)
 
 
 def _resolve_filename(context) -> str:
-    """The S3 key decided by whichever upstream branch ran: `branch_on_run_type`
-    (manual runs) or `check_for_updates` (scheduled runs)."""
-    return context["ti"].xcom_pull(task_ids="branch_on_run_type", key="filename") or context["ti"].xcom_pull(
-        task_ids="check_for_updates", key="filename"
+    """The S3 key decided by whichever upstream branch ran: `pull_from_api`
+    (a fresh fetch, which derives the filename from GRASP's loaddatetime) wins
+    when present; otherwise falls back to `branch_on_run_type`'s cached-file
+    branch (manual runs reusing the latest S3 file)."""
+    return context["ti"].xcom_pull(task_ids="pull_from_api", key="filename") or context["ti"].xcom_pull(
+        task_ids="branch_on_run_type", key="filename"
     )
 
 
@@ -66,8 +79,6 @@ def flusurv_asset():
                 metadata_prefix=CONST.GRASP_PREFIX,
             )
             if context["params"].get("force_download_new") or not latest_file:
-                result = make_asset_result(CONST.PIPELINE_ID, CONST.GRASP_PREFIX)
-                context["ti"].xcom_push(key="filename", value=result["filename"])
                 return "pull_from_api"
             else:
                 context["ti"].xcom_push(key="filename", value=latest_file.filename)
@@ -91,8 +102,6 @@ def flusurv_asset():
             CONST.PIPELINE_ID,
             CONST.GRASP_PREFIX,
         ):
-            result = make_asset_result(CONST.PIPELINE_ID, CONST.GRASP_PREFIX)
-            context["ti"].xcom_push(key="filename", value=result["filename"])
             return PokeReturnValue(is_done=True)
         return PokeReturnValue(is_done=False)
 
@@ -100,12 +109,20 @@ def flusurv_asset():
     def pull_from_api(**context):
         """Fetch every catchment from GRASP and land one flat CSV in S3.
 
-        Live/scheduled runs only ask for `DEFAULT_MAX_AGE_WEEKS` of history per
-        catchment (current-plus-recent season) to keep routine polls cheap;
-        `flusurv_backfill_asset` requests the full history instead.
+        The filename is only decided here, after the metadata call: GRASP's
+        `loaddatetime` becomes the S3 key's source_date, so the sensor/branch
+        upstream no longer picks a filename for a fresh fetch. `max_age_weeks`
+        defaults to `DEFAULT_MAX_AGE_WEEKS` (current-plus-recent season, to keep
+        routine polls cheap) but a manual run can override it via the DAG param
+        (e.g. a large value for a one-off full-history pull).
         """
-        filename = _resolve_filename(context)
-        rows = fetch_flat_rows(GraspHook(), max_age_weeks=CONST.DEFAULT_MAX_AGE_WEEKS)
+        hook = GraspHook()
+        metadata = hook.get_metadata()
+        source_date = parse_loaddatetime(metadata["loaddatetime"]).strftime("%Y%m%d")
+        filename = make_asset_result(CONST.PIPELINE_ID, CONST.GRASP_PREFIX, source_date=source_date)["filename"]
+        context["ti"].xcom_push(key="filename", value=filename)
+
+        rows = fetch_flat_rows(hook, max_age_weeks=context["params"]["max_age_weeks"], metadata=metadata)
         load_dict_iterator_to_s3_csv_gz(GLOBAL_CONST.AWS_CONN_ID, rows, key=filename, bucket=GLOBAL_CONST.AWS_S3_BUCKET)
 
     @task(

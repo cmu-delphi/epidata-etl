@@ -30,12 +30,11 @@ ASSET_NAME = f"{PIPELINE_ID}_{ASSET_SUFFIX}"
 ASSET = Asset(ASSET_NAME)
 GRASP_PREFIX = "grasp"
 
-# How many weeks of history (relative to GRASP's current issue) the live/scheduled
+# How many weeks of history (relative to GRASP's current issue) the scheduled
 # asset fetches per catchment, to keep routine polls cheap. Mirrors
-# delphi-epidata's MAX_AGE_TO_CONSIDER_WEEKS default: recent-plus-current season only.
+# delphi-epidata's MAX_AGE_TO_CONSIDER_WEEKS; a manual run can override it via
+# the `max_age_weeks` DAG param.
 DEFAULT_MAX_AGE_WEEKS = 52
-# Large enough to include every season back to FluSurv-NET's earliest data (2003w40).
-FULL_HISTORY_MAX_AGE_WEEKS = 10_000
 
 # ============================================================================
 # Strata definitions (ported from delphi-epidata's flusurv constants.py)

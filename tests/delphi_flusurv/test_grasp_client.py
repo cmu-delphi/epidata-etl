@@ -1,6 +1,8 @@
 from datetime import date
 from unittest import mock
 
+import pytest
+
 import dags.delphi_flusurv.utils.constants as CONST
 from dags.delphi_flusurv.utils.grasp_client import (
     date_to_epiweek,
@@ -9,6 +11,7 @@ from dags.delphi_flusurv.utils.grasp_client import (
     fetch_flat_rows,
     groupid_to_signal,
     mmwrid_to_epiweek,
+    validate_mmwr_table,
 )
 
 
@@ -160,3 +163,45 @@ def test_fetch_flat_rows_keeps_first_of_differing_duplicate_rates():
 
     assert len(rows) == 1
     assert rows[0]["rate_overall"] == 4.3
+
+
+def test_fetch_flat_rows_uses_prefetched_metadata_without_refetching():
+    hook = mock.MagicMock()
+    hook.get_metadata.side_effect = AssertionError("should not call get_metadata when metadata is passed in")
+    hook.get_location_data.return_value = _location_response([])
+
+    rows = list(fetch_flat_rows(hook, max_age_weeks=52, metadata=METADATA))
+
+    hook.get_metadata.assert_not_called()
+    assert rows == []
+
+
+MMWR_TABLE = [
+    {"mmwrid": 2493, "weekend": "2009-10-10", "weeknumber": 40, "weekstart": "2009-10-04", "year": 2009, "yearweek": 200940},
+    {"mmwrid": 2494, "weekend": "2009-10-17", "weeknumber": 41, "weekstart": "2009-10-11", "year": 2009, "yearweek": 200941},
+]
+
+
+def test_validate_mmwr_table_passes_for_consistent_rows():
+    validate_mmwr_table(MMWR_TABLE)  # should not raise
+
+
+def test_validate_mmwr_table_raises_on_epiweek_mismatch():
+    bad_table = [{**MMWR_TABLE[0], "yearweek": 200999}]
+    with pytest.raises(ValueError, match="mmwrid_to_epiweek"):
+        validate_mmwr_table(bad_table)
+
+
+def test_validate_mmwr_table_raises_on_weekend_mismatch():
+    bad_table = [{**MMWR_TABLE[0], "weekend": "2009-10-11"}]
+    with pytest.raises(ValueError, match="epiweek_to_time_value"):
+        validate_mmwr_table(bad_table)
+
+
+def test_fetch_flat_rows_validates_mmwr_table_when_present():
+    hook = mock.MagicMock()
+    metadata_with_bad_mmwr = {**METADATA, "mmwr": [{**MMWR_TABLE[0], "yearweek": 200999}]}
+    hook.get_metadata.return_value = metadata_with_bad_mmwr
+
+    with pytest.raises(ValueError, match="mmwrid_to_epiweek"):
+        list(fetch_flat_rows(hook, max_age_weeks=52))

@@ -164,6 +164,7 @@ def check_if_github_updated(
     # Get the metadata update time from Github.
     http_hook = HttpHook(http_conn_id=github_conn_id, method="GET")
     logger.info("Checking GitHub API for updates", github_endpoint=resource_url)
+
     @retry_transient_http
     def _fetch_commits() -> requests.Response:
         # check_response=False: HttpHook would raise AirflowException, losing the status code.
@@ -376,8 +377,11 @@ def check_if_grasp_updated(
     grasp_prefix: str,
     file_suffix: str = "*",
 ):  # pragma: no cover
-    """Compare GRASP's own last-update date against our last successful ingest.
+    """Compare GRASP's own last-update date against the source_date of our last ingest.
 
+    Both sides are CDC's own report clock (`loaddatetime` vs. the S3 key's
+    source_date), not our fetch time -- delphi_ts records when *we* pulled the
+    data, which lags loaddatetime by however long the sensor took to notice.
     Unlike Socrata, GRASP has no documented metadata/content propagation lag,
     and there's no cheap way to hash-verify "new" content without doing the
     same multi-location pull this check exists to avoid -- so, unlike
@@ -390,7 +394,8 @@ def check_if_grasp_updated(
     if not latest_s3_file:
         logger.info("No S3 files found in archive. Assuming API is updated.")
         return True
-    logger.info("Latest S3 file timestamp: ", ts=latest_s3_file.delphi_ts)
+    latest_source_date = pendulum.from_format(latest_s3_file.source_date, "YYYYMMDD", tz="UTC")
+    logger.info("Latest S3 file source_date: ", source_date=latest_source_date)
     try:
         latest_api_timestamp = get_updates_grasp()
     except requests.exceptions.RequestException as e:
@@ -399,14 +404,19 @@ def check_if_grasp_updated(
             return False
         raise
     logger.info("Latest API update timestamp: ", ts=latest_api_timestamp)
-    return latest_api_timestamp > latest_s3_file.delphi_ts
+    return latest_api_timestamp > latest_source_date
 
 
-def make_asset_result(pipeline_id, file_prefix, file_ext=".csv.gz") -> Dict[str, str]:
+def make_asset_result(pipeline_id, file_prefix, file_ext=".csv.gz", source_date: str | None = None) -> Dict[str, str]:
+    """Build the S3 key for a freshly fetched file.
+
+    `source_date` (YYYYMMDD) becomes the directory segment when the source
+    exposes its own report date (e.g. GRASP's loaddatetime); otherwise it
+    defaults to today, same as delphi_ts's date.
+    """
     now = pendulum.now()
-    filename = (
-        f"{pipeline_id}/{now.format('YYYYMMDD')}/{file_prefix}_{now.format(GLOBAL_CONST.TIMESTAMP_FORMAT)}{file_ext}"
-    )
+    date_segment = source_date or now.format("YYYYMMDD")
+    filename = f"{pipeline_id}/{date_segment}/{file_prefix}_{now.format(GLOBAL_CONST.TIMESTAMP_FORMAT)}{file_ext}"
     result_dict = {"filename": filename}
     return result_dict
 
