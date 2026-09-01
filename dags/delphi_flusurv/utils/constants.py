@@ -142,28 +142,63 @@ ID_TO_LABEL_MAP = {
 # aggregates (`area` == "Entire Network") or NY sub-state sites. Full list of
 # codes: delphi-epidata's labels/flusurv_locations.txt.
 #
-# US state full name -> USPS 2-letter code, for the subset of states GRASP has
-# ever reported (built by hand rather than pulled from a GeoMapper crosswalk,
-# since asset-ingestion tasks don't have Postgres/crosswalk-table access, and
-# this is a small, closed, rarely-changing list).
+# US state full name -> USPS 2-letter code, for every state plus DC (built by
+# hand rather than pulled from a GeoMapper crosswalk, since asset-ingestion
+# tasks don't have Postgres/crosswalk-table access). Covering all states, not
+# just the ones GRASP reports today, means a newly added catchment (as North
+# Carolina was in 2023-24) is ingested rather than silently skipped.
 STATE_NAME_TO_ABBR = {
+    "Alabama": "AL",
+    "Alaska": "AK",
+    "Arizona": "AZ",
+    "Arkansas": "AR",
     "California": "CA",
     "Colorado": "CO",
     "Connecticut": "CT",
+    "Delaware": "DE",
+    "District of Columbia": "DC",
+    "Florida": "FL",
     "Georgia": "GA",
+    "Hawaii": "HI",
     "Idaho": "ID",
+    "Illinois": "IL",
+    "Indiana": "IN",
     "Iowa": "IA",
+    "Kansas": "KS",
+    "Kentucky": "KY",
+    "Louisiana": "LA",
+    "Maine": "ME",
     "Maryland": "MD",
+    "Massachusetts": "MA",
     "Michigan": "MI",
     "Minnesota": "MN",
+    "Mississippi": "MS",
+    "Missouri": "MO",
+    "Montana": "MT",
+    "Nebraska": "NE",
+    "Nevada": "NV",
+    "New Hampshire": "NH",
+    "New Jersey": "NJ",
     "New Mexico": "NM",
+    "New York": "NY",
+    "North Carolina": "NC",
+    "North Dakota": "ND",
     "Ohio": "OH",
     "Oklahoma": "OK",
     "Oregon": "OR",
+    "Pennsylvania": "PA",
     "Rhode Island": "RI",
+    "South Carolina": "SC",
     "South Dakota": "SD",
     "Tennessee": "TN",
+    "Texas": "TX",
     "Utah": "UT",
+    "Vermont": "VT",
+    "Virginia": "VA",
+    "Washington": "WA",
+    "West Virginia": "WV",
+    "Wisconsin": "WI",
+    "Wyoming": "WY",
 }
 # `area` values that don't correspond to a whole state.
 MAP_NONSTANDARD_NAMES = {
