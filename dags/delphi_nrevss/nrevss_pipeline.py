@@ -4,8 +4,8 @@ import re
 from datetime import datetime
 from pathlib import Path
 
-from airflow.sdk.exceptions import AirflowFailException
 from airflow.sdk import dag, task, task_group
+from airflow.sdk.exceptions import AirflowFailException
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nrevss.utils.constants as CONST

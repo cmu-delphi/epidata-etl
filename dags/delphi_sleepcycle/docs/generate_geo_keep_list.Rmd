@@ -1,17 +1,32 @@
 ---
-title: "Set county threshold for keeping/censoring"
+title: "Set threshold for keeping/censoring geos in sleepcycle"
 output: html_document
-date: "2026-07-24"
+date: "2026-08-26"
 ---
 
 ```{r setup, include=FALSE}
-knitr::opts_chunk$set(echo = TRUE)
+knitr::opts_chunk$set(echo = FALSE)
 
 suppressPackageStartupMessages({
   library("readr")
   library("ggplot2")
   library("dplyr")
+  library("epidatr")
+  library("epiprocess")
 })
+
+# For a given geotype, what field in the geomap table do we want to end up at?
+# This map is output geotype: geomap table field name
+map_county_othergeo <- c(
+  "hrr" = "hrr19",
+  "msa" = "cbsa20",
+  "state" = "stab"
+)
+
+# Supports state, hrr, msa, county
+set_geotype <- "state"
+
+# Sys.setenv("DELPHI_API_KEY" = "")
 ```
 
 ```{r read_geomap}
@@ -31,18 +46,13 @@ df_geomap <- read_csv(fname_geomap, col_types = cols(
   ZIPName = col_character(),
   HSAName = col_character(),
   HRRName = col_character(),
-  pop20 = col_character(),
+  pop20 = col_double(),
   afact = col_character()
 ))
 ```
 
 ```{r read_data}
-# extract of processed, noised county-level data from the version table in our DB, using query:
-# \COPY (select * from sleepcycle_versioned.main where geo_type = 'county' and time_value > '2026-01-01') TO '20260722_sleepcycle_county.csv' (format CSV, HEADER);
-# run with:
-# psql "host=... port=... dbname=... user=... password=..." -af query.sql
-fname_pipeline <- "20260729_sleepcycle_county.csv"
-# extract of avg sample size (`user_count`) per county from the source, using query:
+# extract of avg sample size (`user_count`) per county per day from the source, using query:
 #     SELECT
 #       county_geoid as geo_value,
 #       avg(user_count) as n
@@ -50,27 +60,42 @@ fname_pipeline <- "20260729_sleepcycle_county.csv"
 #     WHERE date > "2025-07-22"
 #     group by county_geoid;
 fname_raw_n <- "20260729_sleepcycle_source_avg_n_since_202507_by_county.csv"
+df_n_raw <- read_csv(fname_raw_n, show_col_types = FALSE)
 
-df_pipeline <- read_csv(fname_pipeline, show_col_types = FALSE) %>% 
-  # Only keep latest value for each time_value-geo combo, we don't care about versioning here
-  # Only looking at the raw signal.
-  # NOTE: we may want to generate separate keep lists for daily signals vs 7dav signals (or weekly signals), since 7dav signals have larger sample sizes and can thus be reported for smaller locations.
-  filter(is.na(report_ts_nominal_end), signal == "pct_cough_2_plus") %>% 
-  select(geo_value, time_value, value)
-df_n <- read_csv(fname_raw_n, show_col_types = FALSE)
+signals_raw <- c("pct_cough_2_plus" = "pct_cough_2_plus", "pct_cough_10_plus" = "pct_cough_10_plus")
+signals_7dav <- c("pct_cough_2_plus_7dav" = "pct_cough_2_plus_7dav", "pct_cough_10_plus_7dav" = "pct_cough_10_plus_7dav")
+signals_2 <- c("pct_cough_2_plus" = "pct_cough_2_plus", "pct_cough_2_plus_7dav" = "pct_cough_2_plus_7dav")
+signals_10 <- c("pct_cough_10_plus" = "pct_cough_10_plus", "pct_cough_10_plus_7dav" = "pct_cough_10_plus_7dav")
+
+signals <- c(signals_7dav)
+df_pipeline_raw <- lapply(signals, function(signal) {
+  # Using archive here since `epidata_snapshot` is not getting the full latest data for me.
+  dd <- epidata_archive("sleepcycle", signal, set_geotype, fetch_args = fetch_args_list(base_url = "https://development.delphi.cmu.edu/epidata/v5/")) |>
+    mutate(across(starts_with("ci"), as.numeric)) |>
+    rename(time_value = reference_time)
+  
+  dd |>
+    group_by(signal, geo_type, geo_value, fill_method, time_value) |> 
+    filter(report_time == max(report_time))
+})
 ```
 
-```{r calc_corrs}
-# Compute 1-day-lagged autocorrelation for each location by itself.
-# NOTE: If computing autocorrelation for 7-day avg signal, set `lag_step` to 7.
-# 7-day avg signals naturally have high correlation between adjacent values.
-corr_filler <- 1.05
+```{r filter to geotype}
+df_pipeline <- df_pipeline_raw |>
+  bind_rows() |> 
+  filter(geo_type == set_geotype)
+```
 
-lag_step <- 1
-df_corrs <- df_pipeline %>%
+
+```{r calc_corrs}
+# Compute 7-day-lagged autocorrelation for each location by itself.
+corr_filler <- 1.05
+lag_step <- 7
+
+df_corrs_raw <- df_pipeline %>%
   mutate(lag_time = time_value - lag_step) %>% 
   arrange(time_value) %>% 
-  group_by(geo_value) %>% 
+  group_by(geo_value, signal) %>% 
   group_split() %>% 
   lapply(function(df) {
     df <- df %>% 
@@ -80,6 +105,7 @@ df_corrs <- df_pipeline %>%
     if (is.na(corr_tmp)) {corr_tmp <- corr_filler}
     data.frame(
       geo_value = df$geo_value[1],
+      signal = df$signal[1],
       # Use only complete cases to compute the correlation.
       # Only if a given location has NO complete cases is the correlation reported as NA.
       corr = corr_tmp
@@ -87,108 +113,196 @@ df_corrs <- df_pipeline %>%
   }) %>% 
   bind_rows
 
+
+df_n <- df_n_raw
+
+## Geomapping if `set_geotype` is not set to `county`
+# All geotypes are composed of counties except for hrr. Do proportional
+# attribution to be correct for hrr
+if (set_geotype != "county") {
+  outcol <- map_county_othergeo[[set_geotype]]
+  tmp_geomap <- df_geomap |> 
+    select(county, out = !!outcol, pop20) |> 
+    mutate(out = tolower(out), pop20 = as.numeric(pop20)) |> 
+    group_by(county, out) |> 
+    summarize(pop = sum(pop20)) |> 
+    ungroup()
+  tmp_geomap <- tmp_geomap |>
+    group_by(county) |> 
+    mutate(pop_total = sum(pop)) |> 
+    ungroup() |> 
+    mutate(pop_pct = pop / pop_total)
+  
+  # State info is missing territories, which sleepcycle data actually reports
+  if (set_geotype == "state") {
+    tmp_geomap <- bind_rows(
+      tmp_geomap,
+      tribble(
+        ~county, ~out,
+        "60010", "as",
+        "60020", "as",
+        "60030", "as",
+        "60040", "as",
+        "60050", "as",
+        "66010", "gu",
+        "69085", "mp",
+        "69100", "mp",
+        "69110", "mp",
+        "69120", "mp",
+        "78010", "vi",
+        "78020", "vi",
+        "78030", "vi",
+        "02261", "ak", # deleted recently?
+      )
+    )
+  }
+  
+  df_n <- df_n_raw %>% 
+    left_join(tmp_geomap, by = join_by(geo_value == county)) %>%
+    # Here's where we do proportional attribution
+    mutate(n_part = n * pop_pct) |> 
+    group_by(out) %>% 
+    summarize(n = sum(n_part)) |> 
+    rename(geo_value = out) |> 
+    filter(!is.na(geo_value))
+  
+  if (set_geotype == "msa") {
+    df_n <- df_n |> 
+      filter(geo_value != "99999", !is.na(geo_value))
+  }
+}
+
+df_n <- df_n |> arrange(desc(n))
+
 # Join avg sample size on as new column
-df_corrs <- df_corrs %>% 
-  # This can introduce some NA correlations if the sample size table includes geos that are not in the pipeline data
-  full_join(df_n, by = join_by(geo_value == geo_value))
+df_corrs <- df_n %>%
+  # Doing a `right_join` so we keep the nicer tbl_df format from `df_n` and
+  # DON'T introduce NA correlations if the sample size table includes geos that are not in the pipeline data
+  right_join(
+    df_corrs_raw, by = join_by(
+      geo_value == geo_value
+    )
+  ) |> 
+  filter(!is.na(geo_value))
 ```
 
-```{r plot with threshold line, warning = FALSE}
-# Add a line separating locations that by eye look okay to publish from those where the correlation is too low.
-# original line based on data with epsilon = 1 noise
-ep_1_threshold_logn <- function(corr) {-4 * corr + 4.5}
-# new line with epsilon = 1/7 or 1/14 noise (just guessing at how much extra intercept we need)
-ep_high_threshold_logn <- function(corr) {-4 * corr + 5.7}
 
-x_range = seq(-0.25, 0.7, 0.05)
-df_line = data.frame(
-  corr = x_range,
-  # original line with epsilon = 1 noise
-  logn_ep1 = ep_1_threshold_logn(x_range),
-  # high-noise line
-  logn = ep_high_threshold_logn(x_range)
-)
-
-# avg daily sample size vs 1-day autocorrelation.
+```{r corr vs n, warning = FALSE}
+# avg **daily** sample size vs autocorrelation.
 # Each point is a single location.
-ggplot(df_corrs, aes(x = corr, y = log(n))) +
-  geom_point() +
-  geom_line(data = df_line, mapping = aes(x = corr, y = logn_ep1), color = "blue") +
-  geom_line(data = df_line, mapping = aes(x = corr, y = logn), color = "red")
+
+for (select_signal in signals_7dav) {
+  print(
+    ggplot(df_corrs |> filter(signal == select_signal), aes(x = corr, y = n)) +
+      geom_point(shape = "o") +
+      scale_y_log10() +
+      ggtitle(select_signal)
+  )
+}
 ```
 
-```{r export_counties}
-# Set by eye, based on avg sample size county threshold line approximately corresponds to.
-n_thresh_county <- 150
+```{r plot subset of keys, warning=FALSE}
+set.seed(0)
 
-# Select counties to report if fall above (by-eye) cutoff line
-df_corrs <- df_corrs %>% 
-  mutate(keep = log(n) > ep_high_threshold_logn(corr) | (corr == corr_filler & n > n_thresh_county))
+tmp_corrs <- df_corrs |> 
+  filter(signal == "pct_cough_2_plus_7dav")
 
-ggplot(df_corrs, aes(x = corr, y = n, color = keep)) +
-  geom_point() +
+# Select a random 4% of keys, preferring larger sample sizes
+probs <- log(tmp_corrs$n, base = 1.1)
+# Replace values below 0 with 0
+probs[probs < 0] <- 0
+index <- sample(nrow(tmp_corrs), size = max(ceiling(nrow(tmp_corrs) * 0.040), 10), prob = probs)
+
+signal_group_indices <- tmp_corrs[index,] |> 
+  arrange(desc(n)) |> 
+  arrange(signal) |> 
+  select(signal, geo_value, n, corr)
+
+key_group_indices <- signal_group_indices |> 
+  select(-signal, -corr) |> 
+  distinct()
+
+for (i in seq_len(nrow(key_group_indices))) {
+  key_group <- key_group_indices[i,]
+  tmp_df <- df_pipeline |> filter(
+    geo_value == key_group$geo_value[[1L]],
+    signal %in% signals_7dav
+  )
+  
+  group_info <- signal_group_indices |> 
+    filter(
+      geo_value == key_group$geo_value[[1L]],
+      signal %in% signals_7dav
+    )
+  by_signal <- paste0(
+    "\n",
+    purrr::map_chr(seq_len(nrow(group_info)), function(i) {
+      tmp_group_info <- group_info[i, ]
+      paste0(tmp_group_info$signal, ": corr ", round(tmp_group_info$corr, 3))
+    }) |> paste0(collapse = ", ")
+  )
+  
+  plottitle <- paste(group_info$geo_value[[1L]], "n:", paste(round(group_info$n[[1L]], 0), by_signal, sep = ", "))
+  
+  print(
+    ggplot(tmp_df, aes(x = time_value, color = signal)) +
+      geom_ribbon(aes(ymin = ci_lower, ymax = ci_upper, fill = signal), alpha = 0.4, color = NA) +
+      geom_line(aes(y = value), linewidth = 0.3) +
+      geom_point(aes(y = value), shape = "o", size = 0.7) +
+      ggtitle(plottitle) +
+      scale_y_continuous(limits = c(0, 40)) +
+      theme(legend.position = "bottom")
+  )
+}
+```
+
+
+```{r export single geotype keep list}
+corr_thresh <- 0.5
+
+# Select geos to report if fall above correlation threshold
+df_keep <- df_corrs %>% 
+  filter(signal == "pct_cough_2_plus_7dav") |> 
+  mutate(keep = corr > corr_thresh)
+
+ggplot(df_keep, aes(x = corr, y = n, color = keep)) +
+  geom_point(shape = "o") +
   scale_y_log10()
 
-# Create county export df
-export_county <- df_corrs %>%
+# Create export df
+export_geos <- df_keep %>%
   filter(keep == 1) %>% 
-  mutate(geo_type = "county") %>% 
+  mutate(geo_type = set_geotype) %>% 
   select(geo_type, geo_value)
-nrow(export_county)
-```
+nrow(export_geos)
 
-```{r export_other_geos}
-# For non-county geotypes that are smaller than states (hrr, msa), keep if avg_n > ~200
-# It's useful to report the full set of states, so keep all of them.
-# And geotypes larger than states have sufficient sample size that noised indicator is always useful.
-
-# Set by eye, based on avg sample size county threshold line approximately corresponds to.
-# Raise the level a little since aggregating from noised county level adds a little bit of extra noise per capita.
-n_thresh <- 200
-
-# Geomap county avg sample sizes to msa level
-df_msa <- df_n %>% 
-  left_join(df_geomap, by = join_by(geo_value == county)) %>%
-  group_by(cbsa20) %>% 
-  summarize(n = sum(n)) %>% 
-  filter(cbsa20 != "99999", !is.na(cbsa20))
-
-ggplot(df_msa, aes(x = n)) +
-  geom_histogram() +
-  scale_x_log10() +
-  geom_vline(xintercept = n_thresh, color = "red")
-
-# How many are we dropping?
-df_msa %>%
-  filter(n < n_thresh) %>%
-  nrow
-
-export_msa <- df_msa %>%
-  filter(n > n_thresh) %>% 
-  mutate(geo_type = "msa", geo_value = cbsa20) %>% 
-  select(geo_type, geo_value)
-
-# Geomap county avg sample sizes to hrr level
-df_hrr <- df_n %>% 
-  left_join(df_geomap, by = join_by(geo_value == county)) %>%
-  group_by(hrr19) %>% 
-  summarize(n = sum(n))
-
-ggplot(df_hrr, aes(x = n)) +
-  geom_histogram() +
-  scale_x_log10() +
-  geom_vline(xintercept = n_thresh, color = "red")
-
-# Doesn't drop any, so can keep all
-df_hrr %>%
-  filter(n < n_thresh) %>%
-  nrow
-```
-
-```{r save_export_lists_to_file}
 write_csv(
-  bind_rows(export_msa, export_county),
-  file = "../utils/20260722_geo_keep_list.csv",
+  export_geos,
+  file = glue::glue("../utils/{Sys.Date()}_{set_geotype}_keep_list.csv"),
+  quote = "needed"
+)
+```
+
+
+```{r combine geotype lists into one file, eval = FALSE}
+fnames <- c(
+  glue::glue("../utils/{Sys.Date()}_msa_keep_list.csv"),
+  glue::glue("../utils/{Sys.Date()}_county_keep_list.csv"),
+  glue::glue("../utils/{Sys.Date()}_state_keep_list.csv"),
+  glue::glue("../utils/{Sys.Date()}_hrr_keep_list.csv")
+)
+
+all_geos <- lapply(
+  fnames, read_csv,
+  col_types = cols(
+    geo_type = col_character(),
+    geo_value = col_character()
+  )
+) |> bind_rows()
+
+write_csv(
+  all_geos,
+  file = "../utils/geo_keep_list.csv",
   quote = "needed"
 )
 ```

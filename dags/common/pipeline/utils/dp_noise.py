@@ -386,6 +386,15 @@ SELECT
             f"none of the configured measures {sorted(measure_epsilons)} "
             f"were found in {from_table}; the release would ship completely un-noised"
         )
+    # A measure must not be listed in both `measure_epsilons` keys and
+    # `passthrough_measures`. It will cause a duplicate key error
+    # downstream.
+    duplicate_measures = [k for k in measure_epsilons.keys() if k in passthrough_measures]
+    if duplicate_measures:
+        raise ValueError(
+            f"measures {sorted(duplicate_measures)} were listed to be both noised and "
+            f"unnoised; this would duplicate the measures and cause a key collision dowstream"
+        )
     if separator_rows:
         raise ValueError(
             f"{separator_rows} rows in {from_table} have an identity field containing "

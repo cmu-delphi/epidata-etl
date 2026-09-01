@@ -191,3 +191,7 @@ USER_AGENT = f"Mozilla/5.0 (compatible; delphibot/1.0; +{DELPHI_URL})"
 
 # used to throttle dags for versioning for both asset and pipeline dags
 STALE_QUEUE_ENTRY_HOURS = 24
+
+# Base delay before each asset event, to stop Airflow coalescing consecutive
+# events into one DAG run. See https://github.com/apache/airflow/issues/54659.
+ASSET_EVENT_BASE_DELAY_SECONDS = 20
