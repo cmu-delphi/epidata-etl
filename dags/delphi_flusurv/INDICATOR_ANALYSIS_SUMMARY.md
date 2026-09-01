@@ -77,7 +77,8 @@ How often are revisions made?
 - **Temporal anchor:** `time_value` = the Saturday ending the epiweek (computed from GRASP's `mmwrid` via the `epiweeks` package; matches NHSN's own Saturday-anchoring convention).
 - **Publication cadence:** Weekly, per CDC's `loaddatetime`.
 - **Coverage start:** 2003w40 (GRASP's earliest reported week).
-- **Revisions:** GRASP only exposes its *current* best-known values -- there's no API for "what did this look like as of an earlier issue." Our own re-ingest history becomes the issue/lag record going forward (via the versioning system's `report_ts_nominal`), the same way delphi-epidata's own `flusurv` MySQL table only starts accumulating issues from whenever it started being scraped.
+- **Revisions:** GRASP only exposes its *current* best-known values -- there's no API for "what did this look like as of an earlier issue." Our own ingest history is the version record. `report_ts_nominal` is CDC's `loaddatetime` (the S3 key's `source_date`); the fetch time is kept separately in the key's `delphi_ts`. This differs from delphi-epidata, whose `issue` was the *epiweek* of `loaddatetime` and whose `release_date` was Delphi's fetch date. History before the cutover comes from replaying the legacy table, where `source_date` is the legacy `release_date` (the closest proxy available), so pre-cutover versions are stamped a few days later than CDC's load date. See `FLUSURV.md` for the replay details.
+- **Revision volume (from the legacy record):** about 7% of re-issued cells change value (14% for `rate_overall`); the rest are identical re-publications that versioning compresses away. Strata are revised retroactively: the Nov 2025 bulk load shifted ~40% of pre-2022 cells by small amounts, and the 2024-25 season moved ~3-6% downward across all strata in mid-2026, consistent with population-denominator updates.
 
 ### Geolevels and geoaggregation
 <!--
@@ -86,13 +87,15 @@ What additional geos do we want to publish?
 Do any need new geotypes supported in the geomapper?
 -->
 
-GRASP reports 22 catchments (see delphi-epidata's `labels/flusurv_locations.txt`):
+GRASP reports 23 catchments (22 in delphi-epidata's `labels/flusurv_locations.txt`, plus North Carolina, which joined in 2023-24):
 
-- **17 real US states** (sentinel catchments, not full-state population coverage): CA, CO, CT, GA, IA, ID, MD, MI, MN, NM, OH, OK, OR, RI, SD, TN, UT.
+- **18 real US states** (sentinel catchments, not full-state population coverage): CA, CO, CT, GA, IA, ID, MD, MI, MN, NC, NM, OH, OK, OR, RI, SD, TN, UT. Several are historical only: ID, OK and SD end in 2011, RI in 2013, IA is intermittent (last data 2022), and OH has no data after 2025w17. We carry every site's history as-is.
 - **2 NY sub-state sites:** `NY_albany`, `NY_rochester`.
-- **3 network-wide aggregates:** `network_all`, `network_eip`, `network_ihsp` (CDC-computed rollups across the whole FluSurv-NET / EIP / IHSP networks respectively).
+- **3 network-wide aggregates:** `network_all`, `network_eip`, `network_ihsp` (CDC-computed rollups across the whole FluSurv-NET / EIP / IHSP networks respectively). **Their membership changes over time** as sites join and leave (roughly 10 sites in 2003-04, 17-18 from 2010-11, NC added 2023-24, OH gone from 2025-26). Because these are per-100k rates over the covered population rather than summed counts, a site leaving changes *what population is represented* but does not mechanically shift the level. We publish them unchanged; consumers should read CDC's methods page for the site roster by season.
 
-**Decision:** the 17 real states get `geo_type='state'` (joinable with other state-level indicators via the normal 2-letter code), everything else gets a new custom `geo_type='flusurv_site'`. We deliberately do **not** run these through the standard geo crosswalk (`run_geomap`) to produce `hhs`/`census_region`/`census_division`/`nation` rollups: these are non-representative sentinel catchments, not full-population samples, so a population-weighted aggregate across them would imply a level of national coverage the data doesn't have. This matches delphi-epidata's own behavior (it serves `location` as a single flat field with no derived aggregates).
+The `state` map in `utils/constants.py` covers every US state, not just the ones GRASP reports today, so a newly added catchment is ingested rather than skipped.
+
+**Decision:** the real states get `geo_type='state'` (joinable with other state-level indicators via the normal 2-letter code), everything else gets a new custom `geo_type='flusurv_site'`. We deliberately do **not** run these through the standard geo crosswalk (`run_geomap`) to produce `hhs`/`census_region`/`census_division`/`nation` rollups: these are non-representative sentinel catchments, not full-population samples, so a population-weighted aggregate across them would imply a level of national coverage the data doesn't have. This matches delphi-epidata's own behavior (it serves `location` as a single flat field with no derived aggregates).
 
 ### Privacy and censoring
 <!--
@@ -123,23 +126,25 @@ However, it's possible that sample size in a region is so tiny or known to be so
 
 #### Asset pipeline (`flusurv_asset_ingestion`)
 
-1. **Check for updates** (`check_for_updates`): a single metadata POST; compares GRASP's `loaddatetime` against our last S3 upload.
-2. **Pull** (`pull_from_api`): metadata POST + one data POST per catchment (~22 calls), flattened into one row per `(location, epiweek)`, uploaded as a single gzipped CSV. Live/scheduled runs request only `DEFAULT_MAX_AGE_WEEKS` (52) of history per catchment to keep routine polls cheap.
+1. **Check for updates** (`check_for_updates`): a single metadata POST; compares GRASP's `loaddatetime` against the `source_date` of our latest S3 file.
+2. **Pull** (`pull_from_api`): metadata POST + one data POST per catchment (~23 calls), flattened into one row per `(location, epiweek)`, uploaded as a single gzipped CSV keyed `flusurv/{loaddatetime}/grasp_{fetch_ts}.csv.gz`. Scheduled runs request `DEFAULT_MAX_AGE_WEEKS` (52) of history per catchment, which selects the current and previous season; the `max_age_weeks` DAG param overrides this for a manual full-history pull. The hardcoded `mmwrid` offset is validated against the metadata's own `mmwr` table on every pull and the task fails on any mismatch.
 3. **Emit asset event** (`add_asset_metadata`).
+
+Observations for strata we don't map (e.g. the influenza A subtypes, see the TODO in `FLUSURV.md`) are logged and skipped, as in delphi-epidata.
 
 #### Pipeline (`flusurv`)
 
 1. **Pull** (`pull_flusurv_from_s3`): raw CSV into a staging table.
 2. **Normalize** (`normalize_flusurv_table`): cast columns, derive `geo_type`/`geo_value` from `location` (state-code allowlist vs. `flusurv_site`).
-3. **Insert signals** (`process_signal_tasks`): fan out across all 28 `rate_*` columns; unpivot into the long table.
+3. **Insert signals** (`process_signal_tasks`): fan out across all 28 `rate_*` columns; unpivot into the long table. NULL cells are not inserted, so a stratum absent from one pull never overwrites or closes an earlier value (versioning deletes are disabled). Rows where every rate is NULL (future weeks of the in-progress season) therefore contribute nothing.
 4. **Version** (`make_versioning_tasks`).
 5. **Cleanup**: drop temp staging tables.
 
-No smoothing, no geoaggregation step -- see above.
+No smoothing, no geoaggregation step -- see above. `time_window_days` is left at its default (-1): the previous-season refresh in each pull carries real revisions, so we do not imitate delphi-epidata's 52-week lag cutoff.
 
-#### Backfill (`flusurv_backfill_asset`) -- deliberately different shape from nrevss/nhsn
+#### Backfill (`flusurv_backfill_asset`)
 
-nrevss/nhsn's backfill DAGs replay historical files *already archived in S3*, one asset event per archived snapshot. That doesn't apply here: GRASP has no historical-snapshot archive to replay, only a live "current state" API. So `flusurv_backfill_asset` does a **single** asset event covering the full history (all seasons since 2003w40, bounded by the required `start_date`/`end_date` params), tagged with today's date as the nominal report timestamp -- the only "issue" the live API can tell us. Run it once to seed a fresh install; the regular asset DAG then keeps the recent-history window current going forward.
+Same shape as nrevss/nhsn/nchs_mortality: replays files already archived in S3 under `flusurv/`, one asset event per file in `source_date` order. The archive is seeded from the legacy `epidata.flusurv` table by `tools/legacy_data/flusurv_to_pseudo_raw.py` (one file per legacy issue through 2026w32) and grows with every live pull thereafter. GRASP itself has no snapshot history to replay.
 
 ### Indicator sets (default is 1 source-pathogen combo = 1 set)
 <!--

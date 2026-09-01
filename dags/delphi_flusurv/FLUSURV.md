@@ -104,3 +104,86 @@ Versions per (location, epiweek): median 3 overall, ~28 for the current
 season — every in-season week is re-issued weekly for about a year, then
 freezes. Pre-2012 epiweeks have only 1-2 versions (whatever post-2012 pulls
 captured).
+
+## Schema drift triage (2026-09-01)
+
+What the legacy record shows, sorted by whether it needs action.
+
+**Already absorbed, nothing to do.** The ageid 6 → 0 remap and the id-to-column
+mapping are baked into the legacy column names; the 2023 API format break
+leaves no trace in stored data; `season` is NULL on every pre-2025 row and is
+dropped at normalize anyway.
+
+**CDC's doing, documentation only.**
+
+- Strata arrive over time. `rate_age_5..7` (65-74, 75-84, 85+) start at issue
+  201912. Every newer age, race, sex and flu-type column starts at issue 202538
+  (the Nov 2025 bulk load), written retroactively back to 2005w40 or 2009w40.
+- The `network_*` aggregates are computed by CDC over a changing site roster
+  (see the geo section of INDICATOR_ANALYSIS_SUMMARY.md). Not our aggregation,
+  so nothing to drop; published as-is.
+- Revisions: ~7% of re-issued cells change value (14% for `rate_overall`). The
+  202538 load revised ~40% of pre-2022 cells by 0.02-0.46 per 100k; the 2024-25
+  season shifted ~3-6% downward across all strata per site in mid-2026. Both
+  look like population-denominator updates.
+
+**Legacy artifacts handled in the replay script.**
+
+- Location `all`: 31 rows from one 2019 issue, not a catchment. Dropped.
+- Issues 201017 and 201117 are a 2017-02-07 re-fetch mislabelled by the 2017
+  rewrite; they fold into one file by release date.
+- `rate_overall` is NULL in issue 202538 for 12 sites over 2003w40-2009w17 while
+  the age columns are present. Legacy's "latest issue" therefore shows NULL
+  there; the new table keeps the 2017-era value because NULL cells are never
+  inserted. Expected divergence in any legacy-vs-new comparison.
+- ~5.5k rows in 2025-26 issues have every rate NULL (future weeks of the
+  in-progress season). Filtered out.
+
+## Legacy replay
+
+`tools/legacy_data/flusurv_to_pseudo_raw.py` turns `epidata.flusurv` (DuckDB
+copy in `tools/legacy_data/data/duckfile.db`) into one gzipped CSV per legacy
+issue, shaped exactly like a live asset file, under
+`_local/bucket_merge/flusurv/{YYYYMMDD}/grasp_{YYYYMMDD}T000000.csv.gz`:
+
+- `source_date` = MIN(`release_date`) of the issue (Delphi's fetch date, the
+  closest proxy for CDC's load date, which legacy did not store). Issues that
+  share a `source_date` fold into one file, highest issue winning collisions.
+- Cutover: issues through 202632 (the last legacy pull, 2026-08-14) are replayed; the live asset takes over after.
+- 421 files, 239,533 rows, 2012-11-02 .. 2026-08-14.
+
+Upload with `uv run tools/etl_utils.py s3-sync _local/bucket_merge/flusurv
+<profile>:flusurv/ --no-dry-run`, then run `flusurv_backfill_asset` over the
+date range.
+
+## First live run vs legacy (2026-09-01)
+
+The first local asset → pipeline run (window 2024-10-05 .. 2026-08-22, 35,276
+rows) was diffed cell-by-cell against legacy's latest value per cell: 82% equal,
+and every difference explained. North Carolina was missing because the state
+map only listed historical catchments (fixed: it now covers every state). The
+rest were CDC revisions between legacy's Aug 14 fetch and the Aug 28 load, plus
+two new weeks.
+
+## Replay verification (2026-09-01, local stack)
+
+All 421 files replayed through `flusurv_backfill_asset` in source_date order and
+the result was checked against the legacy table three ways. Every check was
+exact:
+
+| Check | Legacy | New |
+|---|---|---|
+| Current value per (signal, site, week) | 290,524 cells | 290,524 equal, 0 differ, 0 extra either side |
+| Version rows (cells whose value differs from the cell's previous value) | 443,851 | 443,851 |
+| As-of: each legacy (issue, cell) value equals the new value as of that issue's source_date | 2,120,666 | 2,120,666 equal, 0 missing, 0 mismatch |
+
+Nine legacy issues produced no version rows because CDC republished unchanged
+data those weeks (late Nov 2013, Dec 2015); the legacy record agrees they
+carried zero new or changed cells.
+
+## TODO
+
+- Add `rate_flu_a_h1n1pdm09` and `rate_flu_a_h3n2`: GRASP now publishes
+  Flutype valueids 81 (A(H1N1)pdm09) and 83 (A(H3N2)), ~510 observations each
+  per pull. Both the legacy client and this pipeline currently log and skip
+  them.
