@@ -13,9 +13,9 @@ import re
 from datetime import datetime
 
 import pendulum
-from airflow.sdk.exceptions import AirflowFailException
 from airflow.sdk import Label, Metadata, Param, dag, task
 from airflow.sdk.bases.sensor import PokeReturnValue
+from airflow.sdk.exceptions import AirflowFailException
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_flusurv.utils.constants as CONST
@@ -29,7 +29,7 @@ from dags.common.asset.utils.helper_functions import (
     make_asset_result,
     throttle_asset_event,
 )
-from dags.delphi_flusurv.utils.grasp_client import parse_loaddatetime, fetch_flat_rows
+from dags.delphi_flusurv.utils.grasp_client import fetch_flat_rows, parse_loaddatetime
 
 DAG_PARAMS = (
     GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS

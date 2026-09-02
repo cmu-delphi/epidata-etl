@@ -112,9 +112,10 @@ def load_from_socrata_to_s3_parquet(
     r = _fetch_socrata_stream(socrata_conn_id, dataset_id)
 
     md5 = hashlib.md5()
-    with tempfile.NamedTemporaryFile(suffix=".csv") as csv_tmp, tempfile.NamedTemporaryFile(
-        suffix=".parquet"
-    ) as parquet_tmp:
+    with (
+        tempfile.NamedTemporaryFile(suffix=".csv") as csv_tmp,
+        tempfile.NamedTemporaryFile(suffix=".parquet") as parquet_tmp,
+    ):
         for chunk in r.iter_content(chunk_size=1024 * 1024):
             md5.update(chunk)
             csv_tmp.write(chunk)

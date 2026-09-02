@@ -105,8 +105,7 @@ def shrink_melted_table(melted_table_name, report_date, time_window_days, **cont
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     log_rows(pg_hook, CONST.PIPELINE_ID, melted_table_name, step="melted")
     pg_hook.run(
-        f"DELETE FROM {CONST.PIPELINE_ID}.{melted_table_name} "
-        f"WHERE time_value < %s::date - make_interval(days => %s);",
+        f"DELETE FROM {CONST.PIPELINE_ID}.{melted_table_name} WHERE time_value < %s::date - make_interval(days => %s);",
         parameters=(report_date.format("YYYY-MM-DD"), time_window_days + CONST.WARMUP_DAYS),
     )
     log_rows(pg_hook, CONST.PIPELINE_ID, melted_table_name, step="melted_shrunk")
