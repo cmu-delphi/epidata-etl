@@ -77,6 +77,7 @@ SELECT
             WHEN 'Virgin Islands' THEN 'vi'
             WHEN 'Commonwealth of the Northern Mariana Islands' THEN 'mp'
             WHEN 'Guam' THEN 'gu'
+            WHEN 'American Samoa' THEN 'as'
             -- New York is delivered split: NYC and rest-of-NY. Publish both as
             -- 'nyc' / 'ny_minus_nyc'; combined 'ny' is reconstructed from the two
             -- downstream (see reconstruct_ny.sql).
