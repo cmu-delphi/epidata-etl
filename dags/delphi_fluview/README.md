@@ -1,5 +1,7 @@
 # Fluview Data Investigation
 
+Migration facts, legacy replay and deferred ideas live in `FLUVIEW.md`.
+
 - Original pipeline source [here](https://github.com/cmu-delphi/delphi-epidata/tree/dev/src/acquisition/fluview).
 
 ## Source
