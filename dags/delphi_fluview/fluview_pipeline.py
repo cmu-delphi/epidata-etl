@@ -17,8 +17,12 @@ Shape notes:
   in one DAG because they come from one CDC download and are one atomic issue --
   but they version independently (the versioning queue keys on
   ``(dag_id, version_table_name)``).
+- **pull, normalize, reconstruct_ny and melt are each one task** that loops over
+  the ``SHEETS`` registry, rather than one task per sheet; only versioning stays
+  a task group per sheet, since its shared queue sensor is keyed on the version
+  table and the three tables must keep versioning independently.
 - The FluView S3 CSVs carry a preamble + CDC header with unsafe column names, so
-  pulling is done by ``utils.fluview_tasks.load_sheet_to_pg`` rather than
+  pulling is done by ``utils.fluview_tasks.load_sheets_to_pg`` rather than
   ``S3ToPostgresOperator`` (see that module's docstring).
 - The public-health-lab *state* geo tier is seasonal (different columns) while the
   nat/hhs/cen geo tiers are weekly; both land in one ``resp_lab_ph`` raw table
@@ -38,6 +42,7 @@ from airflow.sdk import dag, task
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_fluview.utils.constants as CONST
+from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
 from dags.common.pipeline.utils.helper_functions import (
     drop_temp_tables_by_pattern,
@@ -45,9 +50,8 @@ from dags.common.pipeline.utils.helper_functions import (
     make_create_schema_task,
     print_asset_metadata,
     resolve_config_bundle,
-    run_sql,
 )
-from dags.delphi_fluview.utils.fluview_tasks import load_sheet_to_pg
+from dags.delphi_fluview.utils.fluview_tasks import load_sheets_to_pg
 
 
 @dag(
@@ -122,66 +126,81 @@ def fluview():
     create_schemas = make_create_schema_task(CONST.PIPELINE_ID)
 
     @task
-    def pull_sheet(s3_keys, columns, table_name):
+    def pull(config: dict):
         # An empty key list still creates an empty (header-only) raw table, so
-        # this sheet's branch runs to completion with zero rows.
-        return load_sheet_to_pg(
-            s3_keys=s3_keys,
-            columns=columns,
-            postgres_table_name=f"{CONST.PIPELINE_ID}.{table_name}",
+        # that sheet's branch runs to completion with zero rows.
+        return load_sheets_to_pg(
+            sheet_keys={s: config[f"{s}_keys"] for s in CONST.SHEETS},
+            raw_tables={s: f"{CONST.PIPELINE_ID}.{config[f'raw_{s}']}" for s in CONST.SHEETS},
             s3_bucket=GLOBAL_CONST.AWS_S3_BUCKET,
             aws_conn_id=GLOBAL_CONST.AWS_CONN_ID,
             postgres_conn_id=GLOBAL_CONST.PG_CONN_ID,
         )
 
-    def normalize(task_id, from_table, to_table, value_columns):
-        return run_sql.override(task_id=task_id)(
-            Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/fluview/normalize_table.sql"),
-            params={
-                "source": CONST.PIPELINE_ID,
-                "from_table_name": from_table,
-                "to_table_name": to_table,
-                "value_columns": value_columns,
-            },
-        )
+    def _run_for_each_sheet(sql_file: str, params_for, context):
+        """Render one SQL file once per sheet against Postgres."""
+        pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+        for sheet, spec in CONST.SHEETS.items():
+            pg_hook.run_template(
+                sql=Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/fluview/{sql_file}"),
+                params={"source": CONST.PIPELINE_ID, **params_for(sheet, spec)},
+                context=context,
+            )
 
-    # Melts a sheet's normalized wide table (including any reconstructed ny rows)
-    # straight into its long table -- one CREATE TABLE AS, no separate create step.
-    def melt_to_long(task_id, norm_table, long_table, signals):
-        return run_sql.override(task_id=task_id)(
-            Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/fluview/melt_to_long.sql"),
-            params={
-                "source": CONST.PIPELINE_ID,
-                "from_table_name": norm_table,
-                "to_table_name": long_table,
-                "signals": signals,
+    @task
+    def normalize(config: dict, **context):
+        _run_for_each_sheet(
+            "normalize_table.sql",
+            lambda s, spec: {
+                "from_table_name": config[f"raw_{s}"],
+                "to_table_name": config[f"norm_{s}"],
+                "value_columns": list(spec["signals"]),
             },
+            context,
         )
 
     # Reconstruct full New York ('ny') from the CDC-split 'nyc' + 'ny_minus_nyc' parts,
-    # directly on the normalized wide table: most columns are summed, rate columns
-    # are recomputed as pooled ratios. Runs before the melt so the ny rows it adds
-    # get carried into the long table like any other row. Every rate column's
-    # numerator and denominator live in the same sheet, so each sheet reconstructs
-    # NY from its own normalized table only.
-    def reconstruct_ny(task_id, norm_table, sheet_spec):
-        return run_sql.override(task_id=task_id)(
-            Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/fluview/reconstruct_ny.sql"),
-            params={
-                "source": CONST.PIPELINE_ID,
-                "table_name": norm_table,
+    # directly on each sheet's normalized wide table: most columns are summed, rate
+    # columns are recomputed as pooled ratios. Runs before the melt so the ny rows
+    # it adds get carried into the long table like any other row.
+    @task
+    def reconstruct_ny(config: dict, **context):
+        _run_for_each_sheet(
+            "reconstruct_ny.sql",
+            lambda s, spec: {
+                "table_name": config[f"norm_{s}"],
                 "fill_method": CONST.NY_FILL_METHOD,
-                "sum_columns": sheet_spec["ny_sum_columns"],
-                "rate_columns": sheet_spec["ny_rate_columns"],
-                "null_columns": sheet_spec["ny_null_columns"],
+                "sum_columns": spec["ny_sum_columns"],
+                "rate_columns": spec["ny_rate_columns"],
+                "null_columns": spec["ny_null_columns"],
             },
+            context,
+        )
+
+    # Melts each sheet's normalized wide table (including any reconstructed ny
+    # rows) straight into its long table -- one CREATE TABLE AS per sheet, no
+    # separate create step.
+    @task
+    def melt_to_long(config: dict, **context):
+        _run_for_each_sheet(
+            "melt_to_long.sql",
+            lambda s, spec: {
+                "from_table_name": config[f"norm_{s}"],
+                "to_table_name": config[f"long_{s}"],
+                "signals": spec["signals"],
+            },
+            context,
         )
 
     cleanup = drop_temp_tables_by_pattern(
         CONST.PIPELINE_ID, GLOBAL_CONST.PG_CONN_ID, config["drop_temp_tables"], config["file_ts"]
     )
 
-    config >> create_schemas
+    pulled = pull(config)
+    normed = normalize(config)
+    ny = reconstruct_ny(config)
+    melted = melt_to_long(config)
+    config >> create_schemas >> pulled >> normed >> ny >> melted
 
     # Each sheet gets its own versioned table in the shared fluview_versioned
     # schema (fluview_versioned.{ilinet,resp_lab_clinical,resp_lab_ph}), which is
@@ -189,12 +208,6 @@ def fluview():
     # fluview_resp_lab_ph point at. The versioning queue keys on
     # (dag_id, version_table_name), so the three version independently.
     for sheet, spec in CONST.SHEETS.items():
-        pull = pull_sheet.override(task_id=f"pull_{sheet}")(
-            config[f"{sheet}_keys"], spec["columns"], config[f"raw_{sheet}"]
-        )
-        norm = normalize(f"normalize_{sheet}", config[f"raw_{sheet}"], config[f"norm_{sheet}"], list(spec["signals"]))
-        ny = reconstruct_ny(f"reconstruct_ny_{sheet}", config[f"norm_{sheet}"], spec)
-        melt = melt_to_long(f"melt_{sheet}", config[f"norm_{sheet}"], config[f"long_{sheet}"], spec["signals"])
         versioning = make_versioning_tasks.override(group_id=f"{sheet}_versioning")(
             PG_CONN_ID=GLOBAL_CONST.PG_CONN_ID,
             DAG_ID=CONST.PIPELINE_ID,
@@ -205,9 +218,7 @@ def fluview():
             version_table_name=spec["version_table_name"],
             versioning_config=config["versioning_config"],
         )
-
-        create_schemas >> pull
-        pull >> norm >> ny >> melt >> versioning["before"]
+        melted >> versioning["before"]
         versioning["after"] >> cleanup
 
 

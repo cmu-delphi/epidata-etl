@@ -49,43 +49,13 @@ def _read_gz_key(s3_hook, bucket: str, key: str) -> str:
     return gzip.decompress(raw).decode("utf-8")
 
 
-def load_sheet_to_pg(
-    s3_keys: list[str],
-    columns: list[str],
-    postgres_table_name: str,
-    s3_bucket: str,
-    aws_conn_id: str,
-    postgres_conn_id: str,
-) -> int:
-    """Load one FluView sheet (across geo tiers) into a raw Postgres staging table.
-
-    Every key's CDC header is read independently and mapped onto ``columns``
-    (the seasonal state geo tier and the weekly nat/hhs/cen geo tiers are still
-    loaded via separate calls, since they land in different raw tables). An empty
-    ``s3_keys`` still produces a header-only table. Returns the number of data
-    rows written.
-
-    Each source file is ``preamble line`` + ``CDC header line`` + data rows;
-    ``reshape_sheet`` drops the preamble and lays the data rows out in
-    ``columns`` order.
-    """
-    from airflow.providers.amazon.aws.hooks.s3 import S3Hook
-
-    s3_hook = S3Hook(aws_conn_id=aws_conn_id)
-
+def _write_raw_table(pg_hook: PostgresHookDelphi, postgres_table_name: str, columns: list[str], rows: list[list[str]]) -> int:
+    """Write one sheet's already-reshaped rows into a raw all-TEXT staging table."""
     out_buf = io.StringIO()
     writer = csv.writer(out_buf)
     writer.writerow(columns)
-    n_data = 0
-    for key in s3_keys:
-        text = _read_gz_key(s3_hook, s3_bucket, key)
-        data_rows = reshape_sheet(text, columns)
-        logger.info("read fluview sheet", key=key, data_rows=len(data_rows))
-        writer.writerows(data_rows)
-        n_data += len(data_rows)
-
+    writer.writerows(rows)
     out_buf.seek(0)
-    pg_hook = PostgresHookDelphi(postgres_conn_id=postgres_conn_id)
     # schema_types=None -> table is created with all-TEXT columns; normalize SQL
     # does the typed casting (with 'X'/'' -> NULL).
     pg_hook.write_csv_text_to_postgres(
@@ -94,5 +64,39 @@ def load_sheet_to_pg(
         schema_types=None,
         mode="drop-create",
     )
-    logger.info("loaded fluview sheet to pg", table=postgres_table_name, rows=n_data)
-    return n_data
+    logger.info("loaded fluview sheet to pg", table=postgres_table_name, rows=len(rows))
+    return len(rows)
+
+
+def load_sheets_to_pg(
+    sheet_keys: dict[str, list[str]],
+    raw_tables: dict[str, str],
+    s3_bucket: str,
+    aws_conn_id: str,
+    postgres_conn_id: str,
+) -> dict[str, int]:
+    """Load every sheet's geo-tier files into its raw table. Returns data rows per sheet.
+
+    Every key's CDC header is read independently and mapped onto its sheet's
+    columns (the seasonal state geo tier and the weekly nat/hhs/cen geo tiers
+    are still loaded via separate keys, since they land in different raw
+    tables). An empty key list still produces a header-only table.
+
+    Each source file is ``preamble line`` + ``CDC header line`` + data rows;
+    ``reshape_sheet`` drops the preamble and lays the data rows out in the
+    raw table's column order.
+    """
+    from airflow.providers.amazon.aws.hooks.s3 import S3Hook
+
+    s3_hook = S3Hook(aws_conn_id=aws_conn_id)
+    pg_hook = PostgresHookDelphi(postgres_conn_id=postgres_conn_id)
+    counts = {}
+    for sheet, spec in CONST.SHEETS.items():
+        rows = []
+        for key in sheet_keys[sheet]:
+            text = _read_gz_key(s3_hook, s3_bucket, key)
+            data_rows = reshape_sheet(text, spec["columns"])
+            logger.info("read fluview sheet", key=key, sheet=sheet, data_rows=len(data_rows))
+            rows.extend(data_rows)
+        counts[sheet] = _write_raw_table(pg_hook, raw_tables[sheet], spec["columns"], rows)
+    return counts

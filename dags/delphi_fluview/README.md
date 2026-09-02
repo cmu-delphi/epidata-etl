@@ -25,8 +25,8 @@ geo tier, and writes each of the zip's three sheets to S3 as
 asset per sheet (`fluview/ilinet`, `fluview/resp_lab_clinical`,
 `fluview/resp_lab_ph`) carries the four geo-tier keys.
 
-`fluview_pipeline.py` fires when all three assets have been emitted for a pull and
-runs the same chain for every sheet, driven by the `SHEETS` registry in
+`fluview_pipeline.py` fires when all three assets have been emitted for a pull.
+Each step below is one task that loops over the `SHEETS` registry in
 `utils/constants.py`:
 
     pull -> normalize -> reconstruct_ny -> melt -> versioning
