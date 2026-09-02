@@ -38,7 +38,6 @@ from airflow.sdk import dag, task
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_fluview.utils.constants as CONST
-from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
 from dags.common.pipeline.utils.helper_functions import (
     drop_temp_tables_by_pattern,
@@ -122,19 +121,6 @@ def fluview():
     config = resolve_pipeline_config()
     create_schemas = make_create_schema_task(CONST.PIPELINE_ID)
 
-    def make_create_long_table(sheet: str, table_name):
-        """Create one long staging table for a sheet (one per published source)."""
-        return run_sql.override(task_id=f"create_long_table_{sheet}")(
-            Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/common/create_and_overwrite_tables.sql"),
-            params={
-                "source": CONST.PIPELINE_ID,
-                "table_name": table_name,
-                "columns": CONST.LONG_TABLE_COLUMNS,
-                "overwrite": True,
-                "primary_keys": CONST.LONG_TABLE_PRIMARY_KEYS,
-            },
-        )
-
     @task
     def pull_sheet(s3_keys, columns, table_name):
         # An empty key list still creates an empty (header-only) raw table, so
@@ -159,26 +145,18 @@ def fluview():
             },
         )
 
-    # One insert task per sheet, each unpivoting its signal columns into that
-    # sheet's long table. (We don't dynamically-map here because the source table
-    # names are XCom values, which Airflow won't let you map over with custom keys.)
-    @task
-    def insert_source_signals(from_table_name, long_table_name, signal_map, **context):
-        pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-        for value_column, spec in signal_map.items():
-            pg_hook.run_template(
-                sql=Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/fluview/insert_signal.sql"),
-                params={
-                    "source": CONST.PIPELINE_ID,
-                    "to_table_name": long_table_name,
-                    "from_table_name": from_table_name,
-                    "value_column": value_column,
-                    "signal": spec["signal"],
-                    "where_extra": spec.get("where_extra"),
-                    "unique_cols": list(CONST.LONG_TABLE_PRIMARY_KEYS.keys()),
-                },
-                context=context,
-            )
+    # Melts a sheet's normalized wide table (including any reconstructed ny rows)
+    # straight into its long table -- one CREATE TABLE AS, no separate create step.
+    def melt_to_long(task_id, norm_table, long_table, signals):
+        return run_sql.override(task_id=task_id)(
+            Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/fluview/melt_to_long.sql"),
+            params={
+                "source": CONST.PIPELINE_ID,
+                "from_table_name": norm_table,
+                "to_table_name": long_table,
+                "signals": signals,
+            },
+        )
 
     # Reconstruct full New York ('ny') from the CDC-split 'nyc' + 'ny_minus_nyc' parts,
     # directly on the normalized wide table: most columns are summed, rate columns
@@ -211,15 +189,12 @@ def fluview():
     # fluview_resp_lab_ph point at. The versioning queue keys on
     # (dag_id, version_table_name), so the three version independently.
     for sheet, spec in CONST.SHEETS.items():
-        create_long = make_create_long_table(sheet, config[f"long_{sheet}"])
         pull = pull_sheet.override(task_id=f"pull_{sheet}")(
             config[f"{sheet}_keys"], spec["columns"], config[f"raw_{sheet}"]
         )
         norm = normalize(f"normalize_{sheet}", config[f"raw_{sheet}"], config[f"norm_{sheet}"], list(spec["signals"]))
-        insert = insert_source_signals.override(task_id=f"insert_{sheet}")(
-            config[f"norm_{sheet}"], config[f"long_{sheet}"], spec["signals"]
-        )
         ny = reconstruct_ny(f"reconstruct_ny_{sheet}", config[f"norm_{sheet}"], spec)
+        melt = melt_to_long(f"melt_{sheet}", config[f"norm_{sheet}"], config[f"long_{sheet}"], spec["signals"])
         versioning = make_versioning_tasks.override(group_id=f"{sheet}_versioning")(
             PG_CONN_ID=GLOBAL_CONST.PG_CONN_ID,
             DAG_ID=CONST.PIPELINE_ID,
@@ -231,9 +206,8 @@ def fluview():
             versioning_config=config["versioning_config"],
         )
 
-        create_schemas >> [create_long, pull]
-        pull >> norm >> ny >> insert
-        create_long >> insert >> versioning["before"]
+        create_schemas >> pull
+        pull >> norm >> ny >> melt >> versioning["before"]
         versioning["after"] >> cleanup
 
 

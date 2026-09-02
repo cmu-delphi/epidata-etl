@@ -143,9 +143,10 @@ RESP_LAB_PH_COLUMNS = [
 
 # --------------------------------------------------------------------------- #
 # Signal vocabulary (RESEARCH §10.1). Each entry maps a raw column to the
-# published ``signal`` name. ``where_extra`` is an optional SQL predicate added
-# to that signal's INSERT (used to drop state-level weighted ILI per the spec:
-# state values aren't comparable, so we don't publish or fall back to unweighted).
+# published ``signal`` name. ``exclude_geo_types`` is an optional list of geo
+# types to null the column out for before melting (used to drop state-level
+# weighted ILI per the spec: state values aren't comparable, so we don't
+# publish or fall back to unweighted).
 #
 # Signal names are *not* prefixed with the sheet name: each sheet is published as
 # its own cast-api source (``fluview_ilinet`` / ``fluview_resp_lab_clinical`` /
@@ -157,7 +158,7 @@ RESP_LAB_PH_COLUMNS = [
 ILINET_SIGNALS = {
     # % weighted ILI is systematically suppressed at the state level and the
     # spec says state values aren't comparable -- drop them rather than fall back.
-    "pct_weighted_ili": {"signal": "wili", "where_extra": "geo_type <> 'state'"},
+    "pct_weighted_ili": {"signal": "wili", "exclude_geo_types": ["state"]},
     "pct_unweighted_ili": {"signal": "ili"},
     "ilitotal": {"signal": "num_ili"},
     "num_providers": {"signal": "num_providers"},
