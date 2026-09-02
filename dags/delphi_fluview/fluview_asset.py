@@ -51,7 +51,8 @@ def fluview_asset():
 
     @task.sensor(
         poke_interval=60 * 60,
-        timeout=24 * 60 * 60,
+        # CDC publishes weekly; a late release must not fail the run before the next cycle.
+        timeout=7 * 24 * 60 * 60,
         mode="reschedule",
     )
     def check_if_fluview_updated() -> PokeReturnValue:
