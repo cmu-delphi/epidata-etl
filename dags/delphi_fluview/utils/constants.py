@@ -20,7 +20,10 @@ spec ``INDICATOR_ANALYSIS_SUMMARY.md``. Key ones the code below encodes:
   no extra key columns. Signal names carry no sheet prefix -- the source name
   already says which sheet a signal came from.
 - The resp_lab_ph sheet's *state* tier is seasonal (SEASON_DESCRIPTION) while
-  every other tier/sheet is weekly (YEAR, WEEK) -- RESEARCH §2/§11.
+  every other tier/sheet is weekly (YEAR, WEEK) -- RESEARCH §2/§11. Every raw
+  table carries all three time columns (year, week, season); a sheet/tier that
+  doesn't use one just loads it as an empty string, so one raw table and one
+  normalize step cover both time shapes.
 """
 
 import re
@@ -34,10 +37,6 @@ PIPELINE_ID = "fluview"
 ILINET_ASSET = Asset("fluview/ilinet")
 RESP_LAB_CLINICAL_ASSET = Asset("fluview/resp_lab_clinical")
 RESP_LAB_PH_ASSET = Asset("fluview/resp_lab_ph")
-
-# Substring identifying the state-tier S3 key. The public-health-lab state tier
-# is seasonal (different columns), so it is pulled/normalized separately.
-STATE_TIER_MARKER = "_sta_"
 
 # CDC header text -> raw-table column name. One dict covers all three sheets; names
 # never collide across sheets. A header name missing here fails the pull loudly.
@@ -85,16 +84,19 @@ IGNORED_FILES: set[str] = set()
 # name through CDC_TO_RAW_COLUMN, so list order here no longer needs to match
 # the CDC header order -- these lists just define which columns the raw table
 # has. A given file may carry only a subset of them: e.g. a_h5 is absent from
-# public-health-lab sheets before issue 202431, and is loaded as an empty
-# (NULL after normalize) column.
+# public-health-lab sheets before issue 202431, and every sheet carries all
+# three time columns (year, week, season) even though only one time shape
+# ever has real values -- reshape_sheet loads the rest as empty strings.
 # --------------------------------------------------------------------------- #
+
+# Every raw column list has this shape.
+TIME_COLUMNS = ["year", "week", "season"]
 
 # ILINet.csv
 ILINET_COLUMNS = [
     "region_type",
     "region",
-    "year",
-    "week",
+    *TIME_COLUMNS,
     "pct_weighted_ili",
     "pct_unweighted_ili",
     "age_0_4",
@@ -112,8 +114,7 @@ ILINET_COLUMNS = [
 RESP_LAB_CLINICAL_COLUMNS = [
     "region_type",
     "region",
-    "year",
-    "week",
+    *TIME_COLUMNS,
     "total_specimens",
     "total_a",
     "total_b",
@@ -122,29 +123,13 @@ RESP_LAB_CLINICAL_COLUMNS = [
     "pct_b",
 ]
 
-# ICL_NREVSS_Public_Health_Labs.csv -- nat / hhs / cen (WEEKLY)
-RESP_LAB_PH_WEEKLY_COLUMNS = [
+# ICL_NREVSS_Public_Health_Labs.csv -- nat/hhs/cen tiers are weekly (YEAR, WEEK);
+# the state tier is seasonal (SEASON_DESCRIPTION) instead. Both land in one raw
+# table: a weekly row's season is empty and a seasonal row's year/week are empty.
+RESP_LAB_PH_COLUMNS = [
     "region_type",
     "region",
-    "year",
-    "week",
-    "total_specimens",
-    "a_h1n1_2009",
-    "a_h3",
-    "a_no_subtype",
-    "b",
-    "b_vic",
-    "b_yam",
-    "h3n2v",
-    "a_h5",
-]
-
-# ICL_NREVSS_Public_Health_Labs.csv -- state (SEASONAL): one SEASON_DESCRIPTION
-# column replaces YEAR + WEEK, so one fewer column than the weekly form.
-RESP_LAB_PH_SEASONAL_COLUMNS = [
-    "region_type",
-    "region",
-    "season",
+    *TIME_COLUMNS,
     "total_specimens",
     "a_h1n1_2009",
     "a_h3",

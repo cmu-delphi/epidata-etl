@@ -20,9 +20,9 @@ Shape notes:
 - The FluView S3 CSVs carry a preamble + CDC header with unsafe column names, so
   pulling is done by ``utils.fluview_tasks.load_sheet_to_pg`` rather than
   ``S3ToPostgresOperator`` (see that module's docstring).
-- The public-health-lab *state* tier is seasonal (different columns), so it is
-  pulled and normalized separately from the weekly (nat/hhs/cen) tiers -- both
-  land in the same ``resp_lab_ph`` long table.
+- The public-health-lab *state* tier is seasonal (different columns) while the
+  nat/hhs/cen tiers are weekly; both land in one ``resp_lab_ph`` raw table
+  (``normalize_table.sql`` picks the time shape per row) and one long table.
 - Lab sheets (resp_lab_clinical / resp_lab_ph) only exist from issue 201839
   onward; older issues emit those two assets with an empty ``s3_keys``, and
   the pipeline runs their branches to completion with zero rows.
@@ -92,10 +92,6 @@ def fluview():
         resp_lab_clinical_keys = resp_lab_clinical_meta.get("s3_keys") or []
         resp_lab_ph_keys = resp_lab_ph_meta.get("s3_keys") or []
 
-        # The public-health-lab state tier is seasonal (different columns) -> pull separately.
-        resp_lab_ph_seasonal_keys = [k for k in resp_lab_ph_keys if CONST.STATE_TIER_MARKER in k]
-        resp_lab_ph_weekly_keys = [k for k in resp_lab_ph_keys if CONST.STATE_TIER_MARKER not in k]
-
         # Table-name prefix + report timestamp from the first key's embedded ts
         # (fluview/<date>/<sheet>_<tier>_<YYYYMMDDTHHMMSS>.csv.gz).
         ts_match = re.search(r"(\d{8}T\d{6})", ilinet_keys[0])
@@ -113,19 +109,16 @@ def fluview():
             "raw_file_name": ilinet_keys[0],
             "ilinet_keys": ilinet_keys,
             "resp_lab_clinical_keys": resp_lab_clinical_keys,
-            "resp_lab_ph_weekly_keys": resp_lab_ph_weekly_keys,
-            "resp_lab_ph_seasonal_keys": resp_lab_ph_seasonal_keys,
+            "resp_lab_ph_keys": resp_lab_ph_keys,
             "long_ilinet": f"ilinet_long_{file_ts}",
             "long_resp_lab_clinical": f"resp_lab_clinical_long_{file_ts}",
             "long_resp_lab_ph": f"resp_lab_ph_long_{file_ts}",
             "raw_ilinet": f"ilinet_raw_{file_ts}",
             "raw_resp_lab_clinical": f"resp_lab_clinical_raw_{file_ts}",
-            "raw_resp_lab_ph_weekly": f"resp_lab_ph_weekly_raw_{file_ts}",
-            "raw_resp_lab_ph_seasonal": f"resp_lab_ph_seasonal_raw_{file_ts}",
+            "raw_resp_lab_ph": f"resp_lab_ph_raw_{file_ts}",
             "norm_ilinet": f"ilinet_norm_{file_ts}",
             "norm_resp_lab_clinical": f"resp_lab_clinical_norm_{file_ts}",
-            "norm_resp_lab_ph_weekly": f"resp_lab_ph_weekly_norm_{file_ts}",
-            "norm_resp_lab_ph_seasonal": f"resp_lab_ph_seasonal_norm_{file_ts}",
+            "norm_resp_lab_ph": f"resp_lab_ph_norm_{file_ts}",
             "drop_temp_tables": context["params"]["drop_temp_tables"],
             "versioning_config": versioning_config,
         }
@@ -159,7 +152,7 @@ def fluview():
             postgres_conn_id=GLOBAL_CONST.PG_CONN_ID,
         )
 
-    def normalize(task_id, from_table, to_table, value_columns, time_mode):
+    def normalize(task_id, from_table, to_table, value_columns):
         return run_sql.override(task_id=task_id)(
             Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/fluview/normalize_table.sql"),
             params={
@@ -167,7 +160,6 @@ def fluview():
                 "from_table_name": from_table,
                 "to_table_name": to_table,
                 "value_columns": value_columns,
-                "time_mode": time_mode,
             },
         )
 
@@ -243,7 +235,6 @@ def fluview():
         config["raw_ilinet"],
         config["norm_ilinet"],
         list(CONST.ILINET_SIGNALS.keys()),
-        "weekly",
     )
     insert_ilinet = insert_source_signals.override(task_id="insert_ilinet")(
         config["norm_ilinet"], long_tables["ilinet"], CONST.ILINET_SIGNALS
@@ -258,47 +249,31 @@ def fluview():
         config["raw_resp_lab_clinical"],
         config["norm_resp_lab_clinical"],
         list(CONST.RESP_LAB_CLINICAL_SIGNALS.keys()),
-        "weekly",
     )
     insert_resp_lab_clinical = insert_source_signals.override(task_id="insert_resp_lab_clinical")(
         config["norm_resp_lab_clinical"], long_tables["resp_lab_clinical"], CONST.RESP_LAB_CLINICAL_SIGNALS
     )
 
-    # --- Respiratory labs: public health (weekly: nat/hhs/cen) ------------
-    pull_resp_lab_ph_weekly = pull_sheet.override(task_id="pull_resp_lab_ph_weekly")(
-        config["resp_lab_ph_weekly_keys"], CONST.RESP_LAB_PH_WEEKLY_COLUMNS, config["raw_resp_lab_ph_weekly"]
+    # --- Respiratory labs: public health (nat/hhs/cen weekly + state seasonal) ---
+    # Both time shapes land in one raw/norm table; normalize_table.sql picks the
+    # per-row time expression from whichever of year/week vs season is populated.
+    pull_resp_lab_ph = pull_sheet.override(task_id="pull_resp_lab_ph")(
+        config["resp_lab_ph_keys"], CONST.RESP_LAB_PH_COLUMNS, config["raw_resp_lab_ph"]
     )
-    norm_resp_lab_ph_weekly = normalize(
-        "normalize_resp_lab_ph_weekly",
-        config["raw_resp_lab_ph_weekly"],
-        config["norm_resp_lab_ph_weekly"],
+    norm_resp_lab_ph = normalize(
+        "normalize_resp_lab_ph",
+        config["raw_resp_lab_ph"],
+        config["norm_resp_lab_ph"],
         list(CONST.RESP_LAB_PH_SIGNALS.keys()),
-        "weekly",
     )
-    insert_resp_lab_ph_weekly = insert_source_signals.override(task_id="insert_resp_lab_ph_weekly")(
-        config["norm_resp_lab_ph_weekly"], long_tables["resp_lab_ph"], CONST.RESP_LAB_PH_SIGNALS
-    )
-
-    # --- Respiratory labs: public health (seasonal: state) ----------------
-    # Same sheet, same long table -- only the time columns differ.
-    pull_resp_lab_ph_seasonal = pull_sheet.override(task_id="pull_resp_lab_ph_seasonal")(
-        config["resp_lab_ph_seasonal_keys"], CONST.RESP_LAB_PH_SEASONAL_COLUMNS, config["raw_resp_lab_ph_seasonal"]
-    )
-    norm_resp_lab_ph_seasonal = normalize(
-        "normalize_resp_lab_ph_seasonal",
-        config["raw_resp_lab_ph_seasonal"],
-        config["norm_resp_lab_ph_seasonal"],
-        list(CONST.RESP_LAB_PH_SIGNALS.keys()),
-        "seasonal",
-    )
-    insert_resp_lab_ph_seasonal = insert_source_signals.override(task_id="insert_resp_lab_ph_seasonal")(
-        config["norm_resp_lab_ph_seasonal"], long_tables["resp_lab_ph"], CONST.RESP_LAB_PH_SIGNALS
+    insert_resp_lab_ph = insert_source_signals.override(task_id="insert_resp_lab_ph")(
+        config["norm_resp_lab_ph"], long_tables["resp_lab_ph"], CONST.RESP_LAB_PH_SIGNALS
     )
 
     sheet_inserts = {
         "ilinet": [insert_ilinet],
         "resp_lab_clinical": [insert_resp_lab_clinical],
-        "resp_lab_ph": [insert_resp_lab_ph_weekly, insert_resp_lab_ph_seasonal],
+        "resp_lab_ph": [insert_resp_lab_ph],
     }
 
     # Each sheet gets its own versioned table in the shared fluview_versioned
@@ -335,14 +310,12 @@ def fluview():
             *create_long_tables.values(),
             pull_ilinet,
             pull_resp_lab_clinical,
-            pull_resp_lab_ph_weekly,
-            pull_resp_lab_ph_seasonal,
+            pull_resp_lab_ph,
         ]
     )
     pull_ilinet >> norm_ilinet >> insert_ilinet
     pull_resp_lab_clinical >> norm_resp_lab_clinical >> insert_resp_lab_clinical
-    pull_resp_lab_ph_weekly >> norm_resp_lab_ph_weekly >> insert_resp_lab_ph_weekly
-    pull_resp_lab_ph_seasonal >> norm_resp_lab_ph_seasonal >> insert_resp_lab_ph_seasonal
+    pull_resp_lab_ph >> norm_resp_lab_ph >> insert_resp_lab_ph
 
     for sheet, inserts in sheet_inserts.items():
         create_long_tables[sheet] >> inserts

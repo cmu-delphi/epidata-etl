@@ -5,7 +5,6 @@
 --   from_table_name raw all-TEXT staging table
 --   to_table_name   normalized output table
 --   value_columns   list of raw columns to cast to DOUBLE PRECISION ('X'/'' -> NULL)
---   time_mode       'weekly' (uses year + week) or 'seasonal' (uses season)
 --
 -- Geo mapping (RESEARCH §4): CDC REGION TYPE / REGION -> geo_type / geo_value.
 --   National        -> nation / us
@@ -20,8 +19,9 @@
 --
 -- time_value: the epiweek's week-ending Saturday. MMWR week 1 always contains
 -- Jan 4, so the Saturday of MMWR week `w` of year `y` is the Saturday of the
--- week containing Jan 4, plus (w-1) weeks. Seasonal rows use week 40 of the
--- season's starting year ("Season 2024-25" -> 202440), matching the old pipeline.
+-- week containing Jan 4, plus (w-1) weeks. Seasonal rows (season non-empty)
+-- use week 40 of the season's starting year ("Season 2024-25" -> 202440),
+-- matching the old pipeline; weekly rows use year + week instead.
 
 DROP TABLE IF EXISTS {{ params.source }}.{{ params.to_table_name }};
 CREATE TABLE {{ params.source }}.{{ params.to_table_name }} AS
@@ -85,17 +85,16 @@ SELECT
             WHEN 'New York' THEN 'ny_minus_nyc'
         END
     END AS geo_value,
-    {% if params.time_mode == 'seasonal' -%}
-    (
-        make_date(CAST(substring(season FROM '[0-9]{4}') AS INT), 1, 4)
-        + (6 - EXTRACT(DOW FROM make_date(CAST(substring(season FROM '[0-9]{4}') AS INT), 1, 4)))::int
-        + (40 - 1) * 7
-    )::date AS time_value
-    {%- else -%}
-    (
-        make_date(CAST(year AS INT), 1, 4)
-        + (6 - EXTRACT(DOW FROM make_date(CAST(year AS INT), 1, 4)))::int
-        + (CAST(week AS INT) - 1) * 7
-    )::date AS time_value
-    {%- endif %}
+    CASE
+        WHEN NULLIF(season, '') IS NOT NULL THEN (
+            make_date(CAST(substring(season FROM '[0-9]{4}') AS INT), 1, 4)
+            + (6 - EXTRACT(DOW FROM make_date(CAST(substring(season FROM '[0-9]{4}') AS INT), 1, 4)))::int
+            + (40 - 1) * 7
+        )::date
+        ELSE (
+            make_date(CAST(year AS INT), 1, 4)
+            + (6 - EXTRACT(DOW FROM make_date(CAST(year AS INT), 1, 4)))::int
+            + (CAST(week AS INT) - 1) * 7
+        )::date
+    END AS time_value
 FROM {{ params.source }}.{{ params.from_table_name }};
