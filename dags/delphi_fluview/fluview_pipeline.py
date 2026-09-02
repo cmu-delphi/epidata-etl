@@ -1,37 +1,11 @@
-"""FluView (ILINet / respiratory lab) S3 -> Postgres pipeline.
+"""FluView S3 -> Postgres pipeline.
 
-Fires on the single ``fluview/pull`` asset emitted by ``fluview_asset.py``,
-which carries one CDC zip key per geo tier. The pull step unzips each geo
-tier's zip and reshapes its sheets into raw tables, then the pipeline melts
-each sheet into long ``(signal, geo_type, geo_value, fill_method, time_value,
-value)`` rows and versions each sheet into its own table in the
-``fluview_versioned`` schema. ``README.md`` explains the flow and
-``INDICATOR_ANALYSIS_SUMMARY.md`` records the design decisions.
-
-Shape notes:
-- **One versioned table per sheet**, each published as its own cast-api source:
-  ``fluview_ilinet`` -> ``fluview_versioned.ilinet``,
-  ``fluview_resp_lab_clinical`` -> ``fluview_versioned.resp_lab_clinical``,
-  ``fluview_resp_lab_ph`` -> ``fluview_versioned.resp_lab_ph``. (CDC calls the two
-  lab sheets WHO/NREVSS; ``resp_lab`` is the term CDC asked us to publish under.)
-  Same one-DAG-many-versioned-tables pattern as claims_data. The three sheets stay
-  in one DAG because they come from one CDC download and are one atomic issue --
-  but they version independently (the versioning queue keys on
-  ``(dag_id, version_table_name)``).
-- **pull, normalize, reconstruct_ny and melt are each one task** that loops over
-  the ``SHEETS`` registry, rather than one task per sheet; only versioning stays
-  a task group per sheet, since its shared queue sensor is keyed on the version
-  table and the three tables must keep versioning independently.
-- S3 holds each geo tier's CDC zip unchanged; the sheet CSVs inside carry a
-  preamble + CDC header with unsafe column names, so pulling is done by
-  ``utils.fluview_tasks.load_sheets_to_pg`` rather than ``S3ToPostgresOperator``
-  (see that module's docstring).
-- The public-health-lab *state* geo tier is seasonal (different columns) while the
-  nat/hhs/cen geo tiers are weekly; both land in one ``resp_lab_ph`` raw table
-  (``normalize_table.sql`` picks the time shape per row) and one long table.
-- Lab sheets (resp_lab_clinical / resp_lab_ph) only exist from issue 201839
-  onward; older issues' zips lack those members, and the pipeline runs their
-  branches to completion with zero rows.
+Fires on the ``fluview/pull`` asset, which carries one CDC zip key per geo
+tier. pull, normalize, reconstruct_ny and melt_to_long are one task each,
+looping over the ``SHEETS`` registry; then one versioning task group per sheet
+writes ``fluview_versioned.{ilinet,resp_lab_clinical,resp_lab_ph}``. See
+``README.md`` ("Pipeline DAG") for each step and
+``INDICATOR_ANALYSIS_SUMMARY.md`` for the design decisions.
 """
 
 import re
@@ -74,11 +48,10 @@ from dags.delphi_fluview.utils.fluview_tasks import load_sheets_to_pg
 def fluview():
     @task(inlets=[CONST.PULL_ASSET], multiple_outputs=True)
     def resolve_pipeline_config(**context):
-        """Pull the pull event's zip keys and derive per-sheet table names.
+        """Read the pull event's zip keys and derive per-sheet table names.
 
-        Returns a flat dict (``f"raw_{sheet}"``, ``f"norm_{sheet}"``,
-        ``f"long_{sheet}"``) rather than nested per-sheet dicts, since nested
-        XComArg indexing isn't supported.
+        Returns a flat dict (``raw_<sheet>``, ``norm_<sheet>``, ``long_<sheet>``)
+        because nested XComArg indexing is not supported.
         """
         events = context["triggering_asset_events"]
         print_asset_metadata(events, CONST.PULL_ASSET)
@@ -89,8 +62,7 @@ def fluview():
                 "Expected non-empty 's3_keys' on the fluview pull asset. Check upstream asset events."
             )
 
-        # Table-name prefix + report timestamp from the first key's embedded ts
-        # (fluview/<date>/<tier>_<YYYYMMDDTHHMMSS>.zip).
+        # The four zips share one timestamp; parse it from the first key.
         ts_match = re.search(r"(\d{8}T\d{6})", s3_keys[0])
         if ts_match is None:
             raise AirflowFailException(f"Could not parse a timestamp from key: {s3_keys[0]!r}")
@@ -118,9 +90,8 @@ def fluview():
 
     @task
     def pull(config: dict):
-        # A zip lacking a sheet's member (e.g. an old issue with no lab data)
-        # still creates an empty (header-only) raw table for that sheet, so
-        # its branch runs to completion with zero rows.
+        # A sheet missing from every zip (old issues have no lab sheets) still
+        # gets a header-only raw table, so its versioning runs with zero rows.
         return load_sheets_to_pg(
             s3_keys=config["s3_keys"],
             raw_tables={s: f"{CONST.PIPELINE_ID}.{config[f'raw_{s}']}" for s in CONST.SHEETS},
@@ -151,10 +122,8 @@ def fluview():
             context,
         )
 
-    # Reconstruct full New York ('ny') from the CDC-split 'nyc' + 'ny_minus_nyc' parts,
-    # directly on each sheet's normalized wide table: most columns are summed, rate
-    # columns are recomputed as pooled ratios. Runs before the melt so the ny rows
-    # it adds get carried into the long table like any other row.
+    # Insert 'ny' rows built from 'nyc' + 'ny_minus_nyc' into each normalized
+    # table. See README "reconstruct_ny" for the combine rule.
     @task
     def reconstruct_ny(config: dict, **context):
         _run_for_each_sheet(
@@ -169,9 +138,7 @@ def fluview():
             context,
         )
 
-    # Melts each sheet's normalized wide table (including any reconstructed ny
-    # rows) straight into its long table -- one CREATE TABLE AS per sheet, no
-    # separate create step.
+    # One CREATE TABLE AS per sheet, from the normalized table to the long table.
     @task
     def melt_to_long(config: dict, **context):
         _run_for_each_sheet(
@@ -194,11 +161,8 @@ def fluview():
     melted = melt_to_long(config)
     config >> create_schemas >> pulled >> normed >> ny >> melted
 
-    # Each sheet gets its own versioned table in the shared fluview_versioned
-    # schema (fluview_versioned.{ilinet,resp_lab_clinical,resp_lab_ph}), which is
-    # what the cast-api sources fluview_ilinet / fluview_resp_lab_clinical /
-    # fluview_resp_lab_ph point at. The versioning queue keys on
-    # (dag_id, version_table_name), so the three version independently.
+    # One versioned table per sheet. The queue keys on (dag_id, version_table_name),
+    # so the three tables version independently. See README "Three tables, one DAG".
     for sheet, spec in CONST.SHEETS.items():
         versioning = make_versioning_tasks.override(group_id=f"{sheet}_versioning")(
             PG_CONN_ID=GLOBAL_CONST.PG_CONN_ID,

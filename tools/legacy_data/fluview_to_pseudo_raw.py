@@ -5,14 +5,14 @@
 #     "typer>=0.12",
 # ]
 # ///
-"""Convert the legacy `epidata.fluview` table into pseudo-raw zips.
+"""Build pseudo-raw zips for issues at or before 201739 from the legacy `fluview` table.
 
-Each output file mimics the zip `fluview_asset.py` would have uploaded to S3 for
-one pre-201740 issue, with `ILINet.csv` as its only member (preamble line, CDC
-header, one row per legacy row), so `fluview_backfill_asset.py` can replay it.
-FluView only went through Airflow starting with issue 201740; older issues live
-solely in the legacy `fluview` table, split by geo tier (`nat` / `hhs` / `cen`)
-the same way the live pipeline splits them.
+Issues before 201740 exist only as legacy table rows (national, HHS and census
+geo tiers). Each output zip stands in for the one `fluview_asset.py` would have
+stored for that issue and geo tier, with `ILINet.csv` as its only member
+(preamble line, CDC header, one row per legacy row), so
+`fluview_backfill_asset.py` can replay it. `source_date` is the issue's earliest
+legacy `release_date`. See dags/delphi_fluview/README.md ("Legacy replay").
 """
 
 import csv
@@ -52,7 +52,7 @@ app = typer.Typer(add_completion=False)
 
 
 def region_to_tier_and_cdc(region: str) -> tuple[str, str, str]:
-    """Map a legacy region string to (tier, REGION TYPE, REGION)."""
+    """Map a legacy region string to (geo tier, REGION TYPE, REGION)."""
     if region == "nat":
         return "nat", "National", "X"
     if region.startswith("hhs"):
@@ -70,7 +70,7 @@ def null_to_x(value) -> str:
 
 
 def row_to_cdc(row: dict) -> list[str]:
-    """Legacy row dict -> one CDC-ordered ILINet row, NULL -> 'X'."""
+    """Legacy row dict -> one ILINet row in CDC header order; NULL becomes 'X'."""
     tier, region_type, region = region_to_tier_and_cdc(row["region"])
     year, week = divmod(row["epiweek"], 100)
     return [
@@ -148,8 +148,7 @@ def main(
         tier, _, _ = region_to_tier_and_cdc(row["region"])
         groups.setdefault((issue, tier), []).append(row_to_cdc(row))
 
-    # Two issues mapping to the same source_date would collide on the output
-    # filename and silently overwrite each other -- fail loudly instead.
+    # Two issues with one source_date would share an output filename; fail instead.
     source_date_to_issues: dict[str, set[int]] = {}
     for issue, stamp in issue_to_source_date.items():
         source_date_to_issues.setdefault(stamp, set()).add(issue)

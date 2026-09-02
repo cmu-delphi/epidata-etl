@@ -1,29 +1,22 @@
--- Normalize one raw FluView sheet into typed value columns + cast-api geo/time.
+-- Normalize one raw sheet: typed value columns, geo_type/geo_value, time_value,
+-- fill_method = 'source'. See dags/delphi_fluview/README.md ("normalize",
+-- "Geo mapping").
 --
 -- Params:
 --   source          schema (== pipeline id, "fluview")
---   from_table_name raw all-TEXT staging table
---   to_table_name   normalized output table
---   value_columns   list of raw columns to cast to DOUBLE PRECISION ('X'/'' -> NULL)
+--   from_table_name raw all-TEXT table
+--   to_table_name   normalized table
+--   value_columns   raw columns cast to DOUBLE PRECISION ('X' and '' -> NULL)
 --
--- Output also carries a constant fill_method = 'source'; reconstruct_ny.sql later
--- inserts New York rows into this same table with a different fill_method.
--- Geo mapping: CDC REGION TYPE / REGION -> geo_type / geo_value.
---   National        -> nation / us
---   HHS Regions     -> hhs    / <region number>
---   Census Divisions-> census_division / <division number 1-9>
---                     CDC sends division *names* ("New England"), not numbers, so
---                     they are mapped explicitly below. geo_type/geo_value match
---                     the repo-wide convention (geomap crosswalk, nssp, sleepcycle):
---                     census_division holds the number, never the name.
---   States          -> state  / <2-letter abbrev>, with New York split into
---                       nyc (New York City) and ny_minus_nyc (rest-of-NY) per the spec.
+-- Geo: National -> nation/us; HHS Regions -> hhs/<number>; Census Regions ->
+-- census_division/<1-9> (CDC sends names, mapped below; a bare number also
+-- works); States -> state/<abbrev>, with New York City -> nyc and New York ->
+-- ny_minus_nyc. reconstruct_ny.sql adds ny rows to this table afterwards.
 --
--- time_value: the epiweek's week-ending Saturday. MMWR week 1 always contains
--- Jan 4, so the Saturday of MMWR week `w` of year `y` is the Saturday of the
--- week containing Jan 4, plus (w-1) weeks. Seasonal rows (season non-empty)
--- use week 40 of the season's starting year ("Season 2024-25" -> 202440),
--- matching the old pipeline; weekly rows use year + week instead.
+-- time_value is the epiweek's week-ending Saturday. MMWR week 1 contains Jan 4,
+-- so week w is the Saturday of the week containing Jan 4 plus (w-1) weeks.
+-- Rows with a season use week 40 of the season's starting year; other rows use
+-- year and week.
 
 DROP TABLE IF EXISTS {{ params.source }}.{{ params.to_table_name }};
 CREATE TABLE {{ params.source }}.{{ params.to_table_name }} AS
@@ -41,10 +34,8 @@ SELECT
     CASE
         WHEN region_type ILIKE 'National%' THEN 'us'
         WHEN region_type ILIKE 'HHS%'      THEN substring(region FROM '[0-9]+')
-        -- CDC delivers census divisions as names with no digits, so the numeric
-        -- substring never matches; map the nine names explicitly (numbers per
-        -- CDC metadata `censusregions[].regionnumber`). An unrecognized name
-        -- yields NULL rather than a silently-different geo_value.
+        -- Division numbers follow CDC metadata censusregions[].regionnumber.
+        -- An unrecognized name yields NULL.
         WHEN region_type ILIKE 'Census%'   THEN CASE region
             WHEN 'New England'        THEN '1'
             WHEN 'Mid-Atlantic'       THEN '2'
@@ -81,9 +72,7 @@ SELECT
             WHEN 'Commonwealth of the Northern Mariana Islands' THEN 'mp'
             WHEN 'Guam' THEN 'gu'
             WHEN 'American Samoa' THEN 'as'
-            -- New York is delivered split: NYC and rest-of-NY. Publish both as
-            -- 'nyc' / 'ny_minus_nyc'; combined 'ny' is reconstructed from the two
-            -- downstream (see reconstruct_ny.sql).
+            -- CDC's "New York" excludes NYC; reconstruct_ny.sql builds full 'ny'.
             WHEN 'New York City' THEN 'nyc'
             WHEN 'New York' THEN 'ny_minus_nyc'
         END

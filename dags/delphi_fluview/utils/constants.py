@@ -1,29 +1,9 @@
-"""Constants for the FluView (ILINet / respiratory lab) S3 -> Postgres pipeline.
+"""Constants for the FluView pipeline.
 
-Design decisions live in ``INDICATOR_ANALYSIS_SUMMARY.md``; ``README.md`` explains
-the pipeline. Key ones the code below encodes:
-
-- One long table *per CDC sheet*, all in the ``fluview_versioned`` schema:
-  ``ilinet`` / ``resp_lab_clinical`` / ``resp_lab_ph``. Each is a separate
-  cast-api source (``fluview_ilinet`` / ``fluview_resp_lab_clinical`` /
-  ``fluview_resp_lab_ph``), the same one-DAG-many-versioned-tables pattern
-  claims_data uses.
-- CDC labels the two lab sheets WHO/NREVSS, but asked us to publish them under
-  ``resp_lab`` instead: "NREVSS" names the surveillance system and is reused for
-  many other pathogens, so it is the wrong label for these flu-specific tables.
-  ``resp_lab`` is the umbrella term; ``resp_lab_clinical`` is the clinical-lab
-  sheet and ``resp_lab_ph`` the public-health-lab sheet.
-- Every table has the vanilla cast-api base shape
-  ``(signal, geo_type, geo_value, fill_method, time_value, value)`` + report_time.
-- Everything else is folded into the ``signal`` name (Option A): flu
-  type/subtype and ILINet age buckets are part of the signal string, so there are
-  no extra key columns. Signal names carry no sheet prefix -- the source name
-  already says which sheet a signal came from.
-- The resp_lab_ph sheet's *state* geo tier is seasonal (SEASON_DESCRIPTION) while
-  every other geo tier/sheet is weekly (YEAR, WEEK). Every raw
-  table carries all three time columns (year, week, season); a sheet/geo tier
-  that doesn't use one just loads it as an empty string, so one raw table and
-  one normalize step cover both time shapes.
+Holds the CDC header mapping, the raw column lists, the signal vocabulary,
+the New York reconstruction rules and the ``SHEETS`` registry the pipeline
+loops over. ``README.md`` explains the pipeline and defines the terms;
+``INDICATOR_ANALYSIS_SUMMARY.md`` records the naming and geo decisions.
 """
 
 import re
@@ -39,7 +19,7 @@ PULL_ASSET = Asset("fluview/pull")
 GEO_TIERS = ("nat", "hhs", "cen", "sta")
 
 # CDC header text -> raw-table column name. One dict covers all three sheets; names
-# never collide across sheets. A header name missing here fails the pull loudly.
+# never collide across sheets. A header name missing here fails the pull.
 CDC_TO_RAW_COLUMN = {
     "REGION TYPE": "region_type",
     "REGION": "region",
@@ -77,8 +57,8 @@ CDC_TO_RAW_COLUMN = {
 S3_KEY_METADATA_RE = re.compile(r"^(nat|hhs|cen|sta)(?:_(\d{6}))?$")
 IGNORED_FILES: set[str] = set()
 
-# Zip member name -> sheet, matched by suffix because CDC renamed WHO_NREVSS_* to
-# ICL_NREVSS_* in 2026.
+# Zip member name -> sheet, matched by suffix: lab members are WHO_NREVSS_* before
+# 2026 and ICL_NREVSS_* after.
 SHEET_MEMBER_SUFFIXES = {
     "ILINet.csv": "ilinet",
     "NREVSS_Clinical_Labs.csv": "resp_lab_clinical",
@@ -86,18 +66,13 @@ SHEET_MEMBER_SUFFIXES = {
 }
 
 # --------------------------------------------------------------------------- #
-# Raw-table column names (safe snake_case).
-#
-# The pull step reads the CDC header off line 2 of each sheet and maps every
-# name through CDC_TO_RAW_COLUMN, so list order here no longer needs to match
-# the CDC header order -- these lists just define which columns the raw table
-# has. A given file may carry only a subset of them: e.g. a_h5 is absent from
-# public-health-lab sheets before issue 202431, and every sheet carries all
-# three time columns (year, week, season) even though only one time shape
-# ever has real values -- reshape_sheet loads the rest as empty strings.
+# Raw-table column lists (safe snake_case). Order is the raw table's column
+# order, not the CDC header order; the pull maps header names through
+# CDC_TO_RAW_COLUMN. A file may carry a subset (a_h5 is absent before issue
+# 202431); missing columns load as empty strings.
 # --------------------------------------------------------------------------- #
 
-# Every raw column list has this shape.
+# Every raw table has all three so weekly and seasonal rows share one table.
 TIME_COLUMNS = ["year", "week", "season"]
 
 # ILINet.csv
@@ -118,7 +93,7 @@ ILINET_COLUMNS = [
     "total_patients",
 ]
 
-# ICL_NREVSS_Clinical_Labs.csv
+# *NREVSS_Clinical_Labs.csv
 RESP_LAB_CLINICAL_COLUMNS = [
     "region_type",
     "region",
@@ -131,9 +106,8 @@ RESP_LAB_CLINICAL_COLUMNS = [
     "pct_b",
 ]
 
-# ICL_NREVSS_Public_Health_Labs.csv -- nat/hhs/cen geo tiers are weekly (YEAR, WEEK);
-# the state geo tier is seasonal (SEASON_DESCRIPTION) instead. Both land in one raw
-# table: a weekly row's season is empty and a seasonal row's year/week are empty.
+# *NREVSS_Public_Health_Labs.csv. The nat/hhs/cen geo tiers are weekly (YEAR, WEEK);
+# the state geo tier is seasonal (SEASON_DESCRIPTION). Both land in one raw table.
 RESP_LAB_PH_COLUMNS = [
     "region_type",
     "region",
@@ -150,29 +124,20 @@ RESP_LAB_PH_COLUMNS = [
 ]
 
 # --------------------------------------------------------------------------- #
-# Signal vocabulary. Each entry maps a raw column to the
-# published ``signal`` name. ``exclude_geo_types`` is an optional list of geo
-# types to null the column out for before melting (used to drop state-level
-# weighted ILI per the spec: state values aren't comparable, so we don't
-# publish or fall back to unweighted).
-#
-# Signal names are *not* prefixed with the sheet name: each sheet is published as
-# its own cast-api source (``fluview_ilinet`` / ``fluview_resp_lab_clinical`` /
-# ``fluview_resp_lab_ph``), so the source already carries that information and a
-# ``resp_lab_clinical_pct_positive`` inside ``fluview_resp_lab_clinical`` would
-# just stutter.
+# Signal vocabulary: raw column -> published ``signal`` name. ``exclude_geo_types``
+# nulls the column for those geo types before the melt. Signal names carry no
+# sheet prefix because each sheet is its own cast-api source (README "Three
+# tables, one DAG").
 # --------------------------------------------------------------------------- #
 
 ILINET_SIGNALS = {
-    # % weighted ILI is systematically suppressed at the state level and the
-    # spec says state values aren't comparable -- drop them rather than fall back.
+    # State-level weighted ILI is suppressed by CDC and not comparable; drop it.
     "pct_weighted_ili": {"signal": "wili", "exclude_geo_types": ["state"]},
     "pct_unweighted_ili": {"signal": "ili"},
     "ilitotal": {"signal": "num_ili"},
     "num_providers": {"signal": "num_providers"},
     "total_patients": {"signal": "num_patients"},
-    # Age-split ILI numerators. DB naming follows the age *range*, not the CSV
-    # column order. age_25_64 is the intentionally overlapping bucket.
+    # Age-split ILI numerators, named by age range. age_25_64 overlaps on purpose.
     "age_0_4": {"signal": "num_ili_age_0_4"},
     "age_5_24": {"signal": "num_ili_age_5_24"},
     "age_25_64": {"signal": "num_ili_age_25_64"},
@@ -190,12 +155,12 @@ RESP_LAB_CLINICAL_SIGNALS = {
     "pct_b": {"signal": "pct_positive_b"},
 }
 
-# Shared by the weekly and seasonal public-health-lab tables (same value columns).
+# The weekly and seasonal geo tiers share these value columns.
 RESP_LAB_PH_SIGNALS = {
     "total_specimens": {"signal": "total_specimens"},
     "a_h1n1_2009": {"signal": "positive_a_h1n1_2009"},
     "a_h3": {"signal": "positive_a_h3"},
-    "a_h5": {"signal": "positive_a_h5"},  # new since the old pipeline
+    "a_h5": {"signal": "positive_a_h5"},  # not captured by the legacy pipeline
     "a_no_subtype": {"signal": "positive_a_no_subtype"},
     "h3n2v": {"signal": "positive_a_h3n2v"},
     "b": {"signal": "positive_b"},
@@ -204,8 +169,7 @@ RESP_LAB_PH_SIGNALS = {
 }
 
 # --------------------------------------------------------------------------- #
-# Long table + versioning schema (identical shape to nrevss, and identical for
-# all three sheets).
+# Long table and versioning schema, identical for all three sheets.
 # --------------------------------------------------------------------------- #
 LONG_TABLE_PRIMARY_KEYS = {
     "signal": "TEXT",
@@ -223,37 +187,23 @@ VERSIONING_SCHEMA = {
     "column_types": LONG_TABLE_COLUMNS,
     "primary_keys": list(LONG_TABLE_PRIMARY_KEYS.keys()),
     "value_columns": ["value"],
-    # No extra key columns (Option A), so the base key set is the metadata key set.
+    # Flu subtype and age bucket are folded into the signal name, so no extra keys.
     "metadata_keys": ["signal", "fill_method", "geo_type", "geo_value"],
     "partition_values": None,
 }
 
 # --------------------------------------------------------------------------- #
-# New York reconstruction.
-#
-# CDC never emits a full New York row: it reports "New York" (== NY *excluding*
-# NYC, mapped to 'ny_minus_nyc') and "New York City" ('nyc') separately. The old
-# epidata pipeline synthesized a combined 'ny' from the two. We do the same, now
-# directly on the normalized wide table (raw-column terms, before the melt):
-#   - most columns  -> straight sum of the nyc + ny_minus_nyc values;
-#   - rate columns  -> recomputed as a pooled ratio from the summed
-#                      numerator/denominator (NOT an average of the two rates);
-#   - null columns  -> not reconstructed for ny at all (e.g. wILI, which isn't
-#                      published at the state level in the first place).
-#
-# Both parts must be present for a given (column, week) or that ny cell is
-# skipped -- a partial sum would understate the state.
-#
-# Each sheet reconstructs NY from its *own* normalized table; every rate
-# column's numerator and denominator live in the same sheet, so no cross-sheet
-# read is needed and the three tables stay independent.
+# New York reconstruction. CDC reports 'nyc' and 'ny_minus_nyc' but no full
+# 'ny'; reconstruct_ny.sql builds one per week on each normalized table. Sum
+# columns are added, rate columns are pooled ratios, null columns get no ny
+# value. See README "reconstruct_ny".
 # --------------------------------------------------------------------------- #
 
 # raw column -> pooled ratio: scale * SUM(numerators) / SUM(denominator)
 ILINET_NY_RATE_COLUMNS = {
     "pct_unweighted_ili": {"numerators": ["ilitotal"], "denominator": "total_patients", "scale": 100},
 }
-# wILI is systematically suppressed at the state level -- no ny value either.
+# Weighted ILI is not published at state level, so ny gets none either.
 ILINET_NY_NULL_COLUMNS = ["pct_weighted_ili"]
 
 RESP_LAB_CLINICAL_NY_RATE_COLUMNS = {
@@ -263,37 +213,23 @@ RESP_LAB_CLINICAL_NY_RATE_COLUMNS = {
 }
 RESP_LAB_CLINICAL_NY_NULL_COLUMNS: list[str] = []
 
-# The public-health-lab sheet publishes only specimen/positive counts -- all additive.
+# The public health lab sheet has only counts, all additive.
 RESP_LAB_PH_NY_RATE_COLUMNS: dict[str, dict] = {}
 RESP_LAB_PH_NY_NULL_COLUMNS: list[str] = []
 
 
 def _ny_sum_columns(columns: list[str], rate_columns: dict, null_columns: list[str]) -> list[str]:
-    """Every value column that isn't a rate or excluded -> straight-summed for ny."""
+    """Value columns that are neither rate nor null columns; summed for ny."""
     return [c for c in columns if c not in rate_columns and c not in null_columns]
 
 
-# fill_method marking the reconstructed geo (nyc/ny_minus_nyc keep 'source').
-# Follows the project convention of flagging derived rows via fill_method
-# (cf. nssp geomap).
+# fill_method on reconstructed ny rows; nyc and ny_minus_nyc keep 'source'.
 NY_FILL_METHOD = "nyc_plus_ny_minus_nyc"
 
 # --------------------------------------------------------------------------- #
-# Sheet registry.
-#
-# One CDC download feeds three sheets, and each sheet is published as its own
-# cast-api source backed by its own versioned table in the shared
-# ``fluview_versioned`` schema (same pattern as claims_data's inpatient_adm /
-# outpatient_ov). ``version_table_name`` is what cast-api's SOURCE_TO_TABLE_NAME
-# points at:
-#
-#   fluview_ilinet   -> fluview_versioned.ilinet
-#   fluview_resp_lab_clinical -> fluview_versioned.resp_lab_clinical
-#   fluview_resp_lab_ph       -> fluview_versioned.resp_lab_ph
-#
-# Splitting is not cosmetic: the public-health-lab *state* geo tier is seasonal, so
-# its time_value is always week 40. Keeping it in a shared table would drag the
-# coverage/time-range metadata of ILINet and the clinical labs along with it.
+# Sheet registry. The pipeline tasks loop over it; each sheet is versioned into
+# fluview_versioned.<version_table_name>, which its cast-api source reads. See
+# README "Three tables, one DAG" for why the sheets are kept apart.
 # --------------------------------------------------------------------------- #
 SHEETS = {
     "ilinet": {

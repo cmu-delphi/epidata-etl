@@ -1,23 +1,10 @@
-"""Pull helper for the FluView pipeline.
+"""Pull step for the FluView pipeline.
 
-Why this isn't ``S3ToPostgresOperator`` (like nrevss): the FluView data isn't
-COPY-ready. Three problems the standard operator can't handle:
-
-1. S3 holds CDC's zip verbatim, one per geo tier, so the sheets have to be
-   unzipped first.
-2. Each sheet keeps CDC's 1-line human preamble *before* the real header row,
-   so the operator would read the preamble as the header.
-3. The CDC header names have spaces / ``%`` / parentheses (e.g. ``AGE 0-4``,
-   ``A (2009 H1N1)``) which are not valid Postgres identifiers.
-
-This helper downloads each geo tier's zip from S3 once, picks out the sheet
-members by suffix (CDC renamed ``WHO_NREVSS_*`` to ``ICL_NREVSS_*`` in 2026),
-drops the preamble, reads the real CDC header off line 2 and maps each name
-through ``constants.CDC_TO_RAW_COLUMN`` to lay the data rows out in the raw
-table's column order (an unmapped CDC name fails loudly; a column the file
-doesn't carry loads as empty, i.e. NULL after normalize). A zip lacking a
-sheet's member (e.g. an old issue with no lab data) contributes nothing to
-that sheet, so old issues still produce a header-only raw table for it.
+Reads each geo tier's zip from S3, picks the sheet members by suffix, drops
+CDC's preamble line, maps the header through ``CDC_TO_RAW_COLUMN`` and writes
+each sheet's rows to its raw table. The stock ``S3ToPostgresOperator`` cannot
+do this: the files are zipped, carry a preamble before the header, and the
+header names are not valid Postgres identifiers. See ``README.md`` ("pull").
 """
 
 import csv
@@ -34,7 +21,10 @@ logger = structlog.get_logger("fluview")
 
 
 def reshape_sheet(text: str, columns: list[str]) -> list[list[str]]:
-    """Lay one CDC sheet's data rows out in ``columns`` order, padding absent columns with ''."""
+    """Lay one sheet's data rows out in ``columns`` order, padding absent columns with ''.
+
+    Line 1 is CDC's preamble, line 2 the header. An unknown header name fails the pull.
+    """
     rows = [r for r in csv.reader(io.StringIO(text)) if r]
     if len(rows) < 2:
         return []
@@ -64,8 +54,7 @@ def _write_raw_table(pg_hook: PostgresHookDelphi, postgres_table_name: str, colu
     writer.writerow(columns)
     writer.writerows(rows)
     out_buf.seek(0)
-    # schema_types=None -> table is created with all-TEXT columns; normalize SQL
-    # does the typed casting (with 'X'/'' -> NULL).
+    # All-TEXT columns; normalize_table.sql casts and turns 'X'/'' into NULL.
     pg_hook.write_csv_text_to_postgres(
         out_buf,
         postgres_table_name,
@@ -85,9 +74,8 @@ def load_sheets_to_pg(
 ) -> dict[str, int]:
     """Unzip every geo tier's zip and load each sheet's rows into its raw table.
 
-    ``s3_keys`` is one zip key per geo tier. Each zip is read from S3 once and
-    its recognised sheet members are reshaped into their raw table's column
-    order; a zip lacking a sheet's member contributes nothing to that sheet.
+    ``s3_keys`` is one zip key per geo tier. A zip lacking a sheet's member
+    contributes nothing to that sheet, so the raw table may be header-only.
     Returns the number of data rows written per sheet.
     """
     from airflow.providers.amazon.aws.hooks.s3 import S3Hook

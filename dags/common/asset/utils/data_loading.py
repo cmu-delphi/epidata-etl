@@ -288,20 +288,18 @@ def load_from_sftp_to_s3(
 
 
 def fetch_fluview_metadata() -> dict:
-    """Fetch current issue, season, and location IDs from CDC FluView.
+    """Fetch the current issue, season and location IDs from CDC FluView metadata.
 
     Returns a dict with:
-      - issue: current epiweek as int (e.g. 202540)
+      - issue: current issue (epiweek) as int, e.g. 202540
       - season_id: current season ID as int
-      - tier_ids: dict mapping geo tier name ("nat","hhs","cen","sta") to CDC region type ID
-      - location_ids: dict mapping geo tier name to sorted list of CDC location IDs
+      - tier_ids: geo tier ("nat", "hhs", "cen", "sta") -> CDC region type ID
+      - location_ids: geo tier -> sorted list of CDC location IDs
     """
     import requests
 
     resp = requests.get(
-        # CDC moved the GRASP FluView API off the /grasp path prefix (mid-2026);
-        # the dashboard now calls /flu2/... at the site root. The old
-        # /grasp/flu2/... path 404s.
+        # The dashboard's API lives at /flu2/ on the site root; /grasp/flu2/ 404s.
         "https://gis.cdc.gov/flu2/GetPhase02InitApp?appVersion=Public",
         headers={"User-Agent": "delphibot/1.0 (+https://delphi.cmu.edu/)"},
     )
@@ -333,11 +331,10 @@ def fetch_fluview_metadata() -> dict:
 
 
 def fetch_fluview_zip(tier_id: int, location_ids: list[int], season_ids: list[int]) -> bytes:
-    """POST to CDC FluView and return raw zip bytes for one geo tier.
+    """POST to CDC FluView and return one geo tier's zip bytes.
 
-    Measured zip sizes across 2 seasons (2025-03):
-      nat: ~0.01 MB, hhs: ~0.05 MB, cen: ~0.04 MB, sta: ~0.10 MB
-    Total across all 4 geo tiers: ~0.20 MB compressed. Safe to hold in memory.
+    A two-season zip is 0.01 to 0.10 MB per geo tier, about 0.2 MB per pull,
+    so it is held in memory.
     """
     import requests
 
@@ -345,7 +342,7 @@ def fetch_fluview_zip(tier_id: int, location_ids: list[int], season_ids: list[in
         return {"ID": num, "Name": name if name else num}
 
     resp = requests.post(
-        "https://gis.cdc.gov/flu2/PostPhase02DataDownload",  # off /grasp since mid-2026; see fetch_fluview_metadata
+        "https://gis.cdc.gov/flu2/PostPhase02DataDownload",
         json={
             "AppVersion": "Public",
             "DatasourceDT": [entry(1, "ILINet"), entry(0, "WHO_NREVSS")],

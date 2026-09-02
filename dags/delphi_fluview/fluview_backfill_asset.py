@@ -1,18 +1,11 @@
 """Backfill asset DAG for FluView.
 
-The archive this DAG replays comes from two sources, both uploaded under the
-live ``fluview/`` S3 prefix: `tools/legacy_data/fluview_archive_to_raw.py`
-copies the raw CDC zip archive for issues >= 201740, and
-`tools/legacy_data/fluview_to_pseudo_raw.py` synthesizes ILINet-only zips
-for older issues from the legacy epidata DB. Both write the same
-``fluview/<YYYYMMDD>/<tier>[_<issue>]_<YYYYMMDDTHHMMSS>.zip`` layout the live
-``fluview_asset_ingestion`` DAG uses, with the issue folded into the replay
-filenames so pulls can be ordered and grouped unambiguously.
-
-The pipeline (`fluview_pipeline.py`) is triggered once per pull, not once per
-geo tier, so this DAG groups zips by ``(source_date, delphi_ts)`` and emits
-one ``fluview/pull`` event per pull, carrying all four geo-tier keys -- the
-same way `fluview_asset.py` does for live pulls.
+Lists the zips under the ``fluview/`` S3 prefix, groups them by pull
+``(source_date, timestamp)`` and emits one ``fluview/pull`` event per pull
+carrying the four geo-tier keys, the same payload ``fluview_asset.py`` emits.
+The zips come from the two replay tools in ``tools/legacy_data/``; replay
+files carry the issue in the name (``<tier>_<issue>_<ts>.zip``). See
+``README.md`` ("Legacy replay").
 """
 
 import logging
@@ -61,16 +54,14 @@ def fluview_backfill_asset():
         ]
         s3_files = [f for f in s3_files if f.filename not in CONST.IGNORED_FILES]
 
-        # Group every zip belonging to one CDC pull -- (source_date, delphi_ts) --
-        # into a single entry, since the pipeline consumes all four geo tiers together.
+        # One entry per pull: the pipeline consumes all four geo tiers together.
         groups: dict[tuple, dict] = {}
         for f in s3_files:
             match = CONST.S3_KEY_METADATA_RE.match(f.metadata)
             if match is None:
                 logger.warning(f"Skipping file with unrecognized metadata: filename={f.filename!r}")
                 continue
-            # The regex still tolerates a trailing _<issue> suffix on replay filenames
-            # (unused here now); the asset payload no longer carries "issue" at all.
+            # Replay filenames carry an issue suffix; it is not needed for grouping.
             tier, _issue_str = match.groups()
             key = (f.source_date, f.delphi_ts)
             entry = groups.setdefault(

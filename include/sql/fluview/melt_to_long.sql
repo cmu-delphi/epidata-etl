@@ -1,16 +1,15 @@
--- Melt one normalized FluView sheet straight into its long table, replacing
--- the staging long table outright (CREATE TABLE AS, no separate create step).
+-- Melt one sheet's normalized table into its long table (CREATE TABLE AS).
+-- See dags/delphi_fluview/README.md ("melt_to_long").
 --
 -- Params:
 --   source          schema (== pipeline id, "fluview")
---   from_table_name normalized wide table (including any reconstructed ny rows)
---   to_table_name   long table this sheet publishes from
---   signals         {raw_column: {signal, exclude_geo_types?}} -- exclude_geo_types
---                   nulls the column out for those geo types before melting (used to
---                   drop state-level weighted ILI: state values aren't comparable,
---                   so we don't publish or fall back to unweighted)
+--   from_table_name normalized table, including reconstructed ny rows
+--   to_table_name   long table
+--   signals         {raw_column: {signal, exclude_geo_types?}}; exclude_geo_types
+--                   nulls the column for those geo types before melting (drops
+--                   state-level weighted ILI)
 --
--- Rows are emitted only where the melted value, geo, and time are all resolvable.
+-- Rows with a NULL value, geo or time are dropped.
 
 DROP TABLE IF EXISTS {{ params.source }}.{{ params.to_table_name }};
 CREATE TABLE {{ params.source }}.{{ params.to_table_name }} AS

@@ -1,18 +1,10 @@
-"""Asset DAG for FluView (ILINet / WHO NREVSS) data from CDC.
+"""Asset DAG for FluView data from CDC.
 
-Downloads one CDC zip per geo tier (nat, hhs, cen, sta) and stores each
-unchanged in S3, then emits a single asset, `fluview/pull`, carrying the four
-S3 keys. Each zip holds three sheets: ILINet outpatient ILI surveillance and
-two respiratory lab sheets CDC calls WHO/NREVSS but asked us to publish under
-the term "resp_lab" instead, since "NREVSS" names the surveillance system and
-is used for many other pathogens.
-
-All four geo tiers come from the same CDC API call and update on the same
-weekly schedule.
-
-The update check compares the current CDC epiweek issue against the
-Airflow Variable `fluview_last_issue`. The variable is updated only after
-the pull asset has been emitted successfully.
+Polls CDC until the current issue passes the Airflow Variable
+``fluview_last_issue``, downloads one zip per geo tier (nat, hhs, cen, sta),
+stores each unchanged in S3 and emits one ``fluview/pull`` asset carrying the
+four keys. Each zip holds three sheets. See ``README.md`` ("Asset DAG") for
+the S3 layout and the terms used here.
 """
 
 import os
@@ -49,12 +41,11 @@ def fluview_asset():
         mode="reschedule",
     )
     def check_if_fluview_updated() -> PokeReturnValue:
-        """Poll CDC until the current issue advances past the last downloaded one.
+        """Poll CDC until the current issue is past the last downloaded one.
 
-        Returns the full metadata dict as xcom_value so downstream tasks
-        don't need to re-fetch it. Stamps a single ``pull_ts`` here so every
-        geo tier's ``upload_tier`` call shares one timestamp, rather than each
-        computing its own and risking a UTC date rollover between them.
+        Returns the metadata dict as the xcom value so downstream tasks need not
+        re-fetch it. Stamps one ``pull_ts`` so every geo tier's zip shares a
+        timestamp and date.
         """
         metadata = fetch_fluview_metadata()
         metadata["pull_ts"] = pendulum.now("UTC").format(GLOBAL_CONST.TIMESTAMP_FORMAT)
@@ -66,11 +57,9 @@ def fluview_asset():
 
     @task
     def upload_tier(tier: str, metadata: dict) -> str:
-        """Download one geo tier's zip and upload it to S3 unchanged.
+        """Download one geo tier's zip for the current and prior season and store it in S3 unchanged.
 
-        Uses the shared ``metadata["pull_ts"]`` timestamp (stamped once in
-        ``check_if_fluview_updated``) so all geo tiers land under the same
-        timestamp and date. Returns the S3 key the zip was stored under.
+        Returns the S3 key.
         """
         timestamp = metadata["pull_ts"]
         date_str = timestamp[:8]

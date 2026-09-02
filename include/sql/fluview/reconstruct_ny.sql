@@ -1,19 +1,17 @@
--- Reconstruct a full New York ('ny') state row from the CDC-split parts,
--- 'nyc' (New York City) and 'ny_minus_nyc' (rest-of-NY), on the normalized
--- wide table (before the melt to long format).
+-- Insert a full New York ('ny') row per week into the normalized table, built
+-- from 'nyc' and 'ny_minus_nyc'. See dags/delphi_fluview/README.md
+-- ("reconstruct_ny").
 --
 -- Params:
---   source, table_name  the normalized table (schema-qualified via source)
---   fill_method          fill_method to stamp on the reconstructed rows
---   sum_columns          value columns summed straight across nyc + ny_minus_nyc
---   rate_columns         {column: {numerators, denominator, scale}} -- recomputed
---                         as a pooled ratio: scale * SUM(numerators) / SUM(denominator)
---   null_columns         value columns that have no ny value at all (e.g. wILI,
---                         which isn't published at the state level in the first place)
+--   source, table_name  the normalized table
+--   fill_method          stamped on the ny rows
+--   sum_columns          summed across the two parts
+--   rate_columns         {column: {numerators, denominator, scale}}, recomputed as
+--                        scale * SUM(numerators) / SUM(denominator)
+--   null_columns         left NULL for ny
 --
--- Both nyc and ny_minus_nyc must have a row for the time_value (HAVING COUNT(*) = 2),
--- and a given column is only reconstructed when both rows have a non-null value for
--- it (the per-column COUNT(...) = 2 guards) -- a partial sum would understate the state.
+-- A week needs both parts (HAVING COUNT(*) = 2); a column is filled only when both
+-- parts have a value (COUNT(col) = 2); a rate also needs SUM(denominator) > 0.
 
 {%- set value_columns = params.sum_columns + (params.rate_columns.keys() | list) + params.null_columns %}
 INSERT INTO {{ params.source }}.{{ params.table_name }}
