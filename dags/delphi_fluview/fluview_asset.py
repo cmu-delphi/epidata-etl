@@ -51,16 +51,19 @@ def fluview_asset():
 
     @task.sensor(
         poke_interval=60 * 60,
-        timeout=24 * 60 * 60,#???
+        timeout=24 * 60 * 60,
         mode="reschedule",
     )
     def check_if_fluview_updated() -> PokeReturnValue:
         """Poll CDC until the current issue advances past the last downloaded one.
 
         Returns the full metadata dict as xcom_value so downstream tasks
-        don't need to re-fetch it.
+        don't need to re-fetch it. Stamps a single ``pull_ts`` here so every
+        tier's ``upload_tier`` call shares one timestamp, rather than each
+        computing its own and risking a UTC date rollover between them.
         """
         metadata = fetch_fluview_metadata()
+        metadata["pull_ts"] = pendulum.now("UTC").format(GLOBAL_CONST.TIMESTAMP_FORMAT)
         last_issue = int(Variable.get("fluview_last_issue", default_var=0))
         return PokeReturnValue(
             is_done=metadata["issue"] > last_issue,
@@ -71,10 +74,12 @@ def fluview_asset():
     def upload_tier(tier: str, metadata: dict) -> dict[str, str]:
         """Download the zip for one geo tier and upload all 3 signal sheets to S3.
 
-        Returns a dict mapping signal name to S3 key.
+        Uses the shared ``metadata["pull_ts"]`` timestamp (stamped once in
+        ``check_if_fluview_updated``) so all tiers land under the same
+        timestamp and date. Returns a dict mapping signal name to S3 key.
         """
-        timestamp = pendulum.now("UTC").format(GLOBAL_CONST.TIMESTAMP_FORMAT)
-        date_str = pendulum.now("UTC").format("YYYYMMDD")
+        timestamp = metadata["pull_ts"]
+        date_str = timestamp[:8]
         season_ids = [metadata["season_id"] - 1, metadata["season_id"]]
         keys = {
             "ilinet": f"{PIPELINE_ID}/{date_str}/ilinet_{tier}_{timestamp}.csv.gz",
