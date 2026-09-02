@@ -191,25 +191,39 @@ check whether cast-api validates `geo_value` against a list that lacks `as` and 
 - Replay policy is last pull per issue. Replaying repeated pulls would add versions and
   `pipeline_runs` rows without changing the final state, and was judged not worth the
   run count for now.
-- Storing the geo-tier zips as-is was deferred (see below) to limit the number of concurrent
-  refactors.
+- S3 stores CDC's geo-tier zips verbatim; the pipeline owns every transformation. This
+  matches the rest of the repo and gives the live feed, the legacy archive and the
+  pre-2017 pseudo-raw files one artifact type. The COPY-ready alternative (reshape in the
+  asset step so the stock `S3ToPostgresOperator` can load) was rejected because it makes
+  S3 hold derived files and pushes reshaping into the replay tools. Not yet implemented;
+  the plan is below.
 - The work is a stack of small atomic commits so each piece can be moved or shelved on
   its own.
+
+## Zip storage plan
+
+The asset DAG writes each geo tier's zip to `fluview/<YYYYMMDD>/<tier>_<ts>.zip` and one
+asset, `fluview/pull`, carries the four keys; the three sheet assets go away because every
+sheet would carry the same list. The pull step opens each zip, picks the sheet member by
+name suffix (lab members are `WHO_NREVSS_*` before 2026 and `ICL_NREVSS_*` after) and runs
+the existing header-driven reshape. A zip without a lab member yields the header-only raw
+table that old issues already produce. With one asset there is no reason for a task per
+sheet: pull, normalize, reconstruct_ny and melt each become one task that loops over the
+`SHEETS` registry, so the DAG has four transform tasks instead of twelve and the config
+task carries one key list instead of three. Versioning stays one task group per sheet,
+because the shared group holds its own queue sensor keyed on the version table and the
+three tables must keep versioning independently. The backfill DAG groups four zips per
+pull instead of twelve CSVs and no longer needs the national ILINet file as a
+representative name.
+`fluview_archive_to_raw.py` stops unzipping: it keeps the last complete pull per issue,
+renames each zip into the live layout with the issue folded in, and uploads.
+`fluview_to_pseudo_raw.py` wraps each rebuilt CSV in a zip whose only member is
+`ILINet.csv`. Tests cover only `reshape_sheet`, so no fixtures change.
 
 ## Deferred ideas
 
 Recorded so they are not lost. None is needed for the migration.
 
-- **Store the geo-tier zips as-is.** The asset DAG could write CDC's four zips to S3 instead
-  of splitting them into twelve gzipped CSVs. The live feed, the legacy archive and the
-  pseudo-raw files would then share one artifact type, the backfill DAG would become
-  "list zips, emit one event per issue", and the unzip would live in the pull step. It
-  also removes per-geo-tier timestamps by construction. Cost: an asset and pipeline refactor
-  plus a zip-shaped converter for the pre-2017 tail.
-- **COPY-ready S3 files.** The opposite direction: reshape to snake_case and concatenate
-  geo tiers in the asset step, so the pipeline can use the stock `S3ToPostgresOperator` and
-  `utils/fluview_tasks.py` disappears. Cost: S3 stops holding vendor-verbatim files and
-  the replay tools must reshape. Decide before the production seed.
 - **One DAG run per sheet.** The three sheets already version independently, so the only
   coupling is the shared run and the config task. Splitting would let a lab header change
   fail only the lab delivery while ILINet, the flagship, still lands. Header-driven
