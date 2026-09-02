@@ -89,12 +89,12 @@ SELECT
         make_date(CAST(substring(season FROM '[0-9]{4}') AS INT), 1, 4)
         + (6 - EXTRACT(DOW FROM make_date(CAST(substring(season FROM '[0-9]{4}') AS INT), 1, 4)))::int
         + (40 - 1) * 7
-    )::timestamp AS time_value
+    )::date AS time_value
     {%- else -%}
     (
         make_date(CAST(year AS INT), 1, 4)
         + (6 - EXTRACT(DOW FROM make_date(CAST(year AS INT), 1, 4)))::int
         + (CAST(week AS INT) - 1) * 7
-    )::timestamp AS time_value
+    )::date AS time_value
     {%- endif %}
 FROM {{ params.source }}.{{ params.from_table_name }};
