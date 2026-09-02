@@ -23,6 +23,9 @@ Shape notes:
 - The public-health-lab *state* tier is seasonal (different columns), so it is
   pulled and normalized separately from the weekly (nat/hhs/cen) tiers -- both
   land in the same ``resp_lab_ph`` long table.
+- Lab sheets (resp_lab_clinical / resp_lab_ph) only exist from issue 201839
+  onward; older issues emit those two assets with an empty ``s3_keys``, and
+  the pipeline runs their branches to completion with zero rows.
 """
 
 import re
@@ -80,12 +83,14 @@ def fluview():
         resp_lab_ph_meta = get_asset_metadata(events, CONST.RESP_LAB_PH_ASSET)
 
         ilinet_keys = ilinet_meta.get("s3_keys")
-        resp_lab_clinical_keys = resp_lab_clinical_meta.get("s3_keys")
-        resp_lab_ph_keys = resp_lab_ph_meta.get("s3_keys")
-        if not (ilinet_keys and resp_lab_clinical_keys and resp_lab_ph_keys):
+        if not ilinet_keys:
             raise AirflowFailException(
-                "Expected non-empty 's3_keys' on all three fluview assets. Check upstream asset events."
+                "Expected non-empty 's3_keys' on the fluview ilinet asset. Check upstream asset events."
             )
+        # Lab sheets only exist from issue 201839 onward; older issues emit these
+        # two assets with an empty s3_keys, which pull_sheet handles as zero rows.
+        resp_lab_clinical_keys = resp_lab_clinical_meta.get("s3_keys") or []
+        resp_lab_ph_keys = resp_lab_ph_meta.get("s3_keys") or []
 
         # The public-health-lab state tier is seasonal (different columns) -> pull separately.
         resp_lab_ph_seasonal_keys = [k for k in resp_lab_ph_keys if CONST.STATE_TIER_MARKER in k]
@@ -143,8 +148,8 @@ def fluview():
 
     @task
     def pull_sheet(s3_keys, columns, table_name):
-        if not s3_keys:
-            return 0
+        # An empty key list still creates an empty (header-only) raw table, so
+        # this sheet's branch runs to completion with zero rows.
         return load_sheet_to_pg(
             s3_keys=s3_keys,
             columns=columns,
