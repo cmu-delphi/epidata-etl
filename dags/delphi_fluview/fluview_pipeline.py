@@ -73,24 +73,27 @@ def fluview():
         multiple_outputs=True,
     )
     def resolve_pipeline_config(**context):
-        """Pull the per-sheet S3 keys + issue from the three asset events."""
+        """Pull the per-sheet S3 keys from the three asset events.
+
+        Returns a flat dict keyed by sheet name (``f"{sheet}_keys"``,
+        ``f"raw_{sheet}"``, ``f"norm_{sheet}"``, ``f"long_{sheet}"``) rather than
+        nested per-sheet dicts, since nested XComArg indexing isn't supported.
+        """
         events = context["triggering_asset_events"]
-        for asset in (CONST.ILINET_ASSET, CONST.RESP_LAB_CLINICAL_ASSET, CONST.RESP_LAB_PH_ASSET):
-            print_asset_metadata(events, asset)
+        for spec in CONST.SHEETS.values():
+            print_asset_metadata(events, spec["asset"])
 
-        ilinet_meta = get_asset_metadata(events, CONST.ILINET_ASSET)
-        resp_lab_clinical_meta = get_asset_metadata(events, CONST.RESP_LAB_CLINICAL_ASSET)
-        resp_lab_ph_meta = get_asset_metadata(events, CONST.RESP_LAB_PH_ASSET)
-
-        ilinet_keys = ilinet_meta.get("s3_keys")
-        if not ilinet_keys:
+        sheet_keys = {
+            sheet: get_asset_metadata(events, spec["asset"]).get("s3_keys") for sheet, spec in CONST.SHEETS.items()
+        }
+        if not sheet_keys["ilinet"]:
             raise AirflowFailException(
                 "Expected non-empty 's3_keys' on the fluview ilinet asset. Check upstream asset events."
             )
-        # Lab sheets only exist from issue 201839 onward; older issues emit these
+        # Lab sheets only exist from issue 201839 onward; older issues emit those
         # two assets with an empty s3_keys, which pull_sheet handles as zero rows.
-        resp_lab_clinical_keys = resp_lab_clinical_meta.get("s3_keys") or []
-        resp_lab_ph_keys = resp_lab_ph_meta.get("s3_keys") or []
+        sheet_keys = {sheet: keys or [] for sheet, keys in sheet_keys.items()}
+        ilinet_keys = sheet_keys["ilinet"]
 
         # Table-name prefix + report timestamp from the first key's embedded ts
         # (fluview/<date>/<sheet>_<tier>_<YYYYMMDDTHHMMSS>.csv.gz).
@@ -102,26 +105,19 @@ def fluview():
 
         versioning_config = resolve_config_bundle(GLOBAL_CONST.VERSIONING_CONFIG, events, CONST.ILINET_ASSET, context)
 
-        return {
-            "issue": ilinet_meta.get("issue"),
+        config = {
             "file_ts": file_ts,
             "report_ts_nominal": report_ts_nominal,
             "raw_file_name": ilinet_keys[0],
-            "ilinet_keys": ilinet_keys,
-            "resp_lab_clinical_keys": resp_lab_clinical_keys,
-            "resp_lab_ph_keys": resp_lab_ph_keys,
-            "long_ilinet": f"ilinet_long_{file_ts}",
-            "long_resp_lab_clinical": f"resp_lab_clinical_long_{file_ts}",
-            "long_resp_lab_ph": f"resp_lab_ph_long_{file_ts}",
-            "raw_ilinet": f"ilinet_raw_{file_ts}",
-            "raw_resp_lab_clinical": f"resp_lab_clinical_raw_{file_ts}",
-            "raw_resp_lab_ph": f"resp_lab_ph_raw_{file_ts}",
-            "norm_ilinet": f"ilinet_norm_{file_ts}",
-            "norm_resp_lab_clinical": f"resp_lab_clinical_norm_{file_ts}",
-            "norm_resp_lab_ph": f"resp_lab_ph_norm_{file_ts}",
             "drop_temp_tables": context["params"]["drop_temp_tables"],
             "versioning_config": versioning_config,
         }
+        for sheet in CONST.SHEETS:
+            config[f"{sheet}_keys"] = sheet_keys[sheet]
+            config[f"raw_{sheet}"] = f"{sheet}_raw_{file_ts}"
+            config[f"norm_{sheet}"] = f"{sheet}_norm_{file_ts}"
+            config[f"long_{sheet}"] = f"{sheet}_long_{file_ts}"
+        return config
 
     config = resolve_pipeline_config()
     create_schemas = make_create_schema_task(CONST.PIPELINE_ID)
@@ -219,108 +215,44 @@ def fluview():
                 context=context,
             )
 
-    long_tables = {
-        "ilinet": config["long_ilinet"],
-        "resp_lab_clinical": config["long_resp_lab_clinical"],
-        "resp_lab_ph": config["long_resp_lab_ph"],
-    }
-    create_long_tables = {sheet: make_create_long_table(sheet, table) for sheet, table in long_tables.items()}
-
-    # --- ILINet -----------------------------------------------------------
-    pull_ilinet = pull_sheet.override(task_id="pull_ilinet")(
-        config["ilinet_keys"], CONST.ILINET_COLUMNS, config["raw_ilinet"]
-    )
-    norm_ilinet = normalize(
-        "normalize_ilinet",
-        config["raw_ilinet"],
-        config["norm_ilinet"],
-        list(CONST.ILINET_SIGNALS.keys()),
-    )
-    insert_ilinet = insert_source_signals.override(task_id="insert_ilinet")(
-        config["norm_ilinet"], long_tables["ilinet"], CONST.ILINET_SIGNALS
-    )
-
-    # --- Respiratory labs: clinical ---------------------------------------
-    pull_resp_lab_clinical = pull_sheet.override(task_id="pull_resp_lab_clinical")(
-        config["resp_lab_clinical_keys"], CONST.RESP_LAB_CLINICAL_COLUMNS, config["raw_resp_lab_clinical"]
-    )
-    norm_resp_lab_clinical = normalize(
-        "normalize_resp_lab_clinical",
-        config["raw_resp_lab_clinical"],
-        config["norm_resp_lab_clinical"],
-        list(CONST.RESP_LAB_CLINICAL_SIGNALS.keys()),
-    )
-    insert_resp_lab_clinical = insert_source_signals.override(task_id="insert_resp_lab_clinical")(
-        config["norm_resp_lab_clinical"], long_tables["resp_lab_clinical"], CONST.RESP_LAB_CLINICAL_SIGNALS
-    )
-
-    # --- Respiratory labs: public health (nat/hhs/cen weekly + state seasonal) ---
-    # Both time shapes land in one raw/norm table; normalize_table.sql picks the
-    # per-row time expression from whichever of year/week vs season is populated.
-    pull_resp_lab_ph = pull_sheet.override(task_id="pull_resp_lab_ph")(
-        config["resp_lab_ph_keys"], CONST.RESP_LAB_PH_COLUMNS, config["raw_resp_lab_ph"]
-    )
-    norm_resp_lab_ph = normalize(
-        "normalize_resp_lab_ph",
-        config["raw_resp_lab_ph"],
-        config["norm_resp_lab_ph"],
-        list(CONST.RESP_LAB_PH_SIGNALS.keys()),
-    )
-    insert_resp_lab_ph = insert_source_signals.override(task_id="insert_resp_lab_ph")(
-        config["norm_resp_lab_ph"], long_tables["resp_lab_ph"], CONST.RESP_LAB_PH_SIGNALS
-    )
-
-    sheet_inserts = {
-        "ilinet": [insert_ilinet],
-        "resp_lab_clinical": [insert_resp_lab_clinical],
-        "resp_lab_ph": [insert_resp_lab_ph],
-    }
-
-    # Each sheet gets its own versioned table in the shared fluview_versioned
-    # schema (fluview_versioned.{ilinet,resp_lab_clinical,resp_lab_ph}), which is
-    # what the cast-api sources fluview_ilinet / fluview_resp_lab_clinical /
-    # fluview_resp_lab_ph point at.
-    # The versioning queue keys on (dag_id, version_table_name), so the three
-    # version independently of each other.
-    ny_tasks = {}
-    versioning_tasks = {}
-    for sheet, sheet_spec in CONST.SHEETS.items():
-        ny_tasks[sheet] = reconstruct_ny.override(task_id=f"reconstruct_ny_{sheet}")(
-            long_tables[sheet], sheet_spec["ny_sum_signals"], sheet_spec["ny_rate_signals"]
-        )
-        versioning_tasks[sheet] = make_versioning_tasks.override(group_id=f"{sheet}_versioning")(
-            PG_CONN_ID=GLOBAL_CONST.PG_CONN_ID,
-            DAG_ID=CONST.PIPELINE_ID,
-            schema=CONST.VERSIONING_SCHEMA,
-            source_table_name=long_tables[sheet],
-            report_ts_nominal=config["report_ts_nominal"],
-            raw_file_name=config["raw_file_name"],
-            version_table_name=sheet_spec["version_table_name"],
-            versioning_config=config["versioning_config"],
-        )
-
     cleanup = drop_temp_tables_by_pattern(
         CONST.PIPELINE_ID, GLOBAL_CONST.PG_CONN_ID, config["drop_temp_tables"], config["file_ts"]
     )
 
-    (
-        config
-        >> create_schemas
-        >> [
-            *create_long_tables.values(),
-            pull_ilinet,
-            pull_resp_lab_clinical,
-            pull_resp_lab_ph,
-        ]
-    )
-    pull_ilinet >> norm_ilinet >> insert_ilinet
-    pull_resp_lab_clinical >> norm_resp_lab_clinical >> insert_resp_lab_clinical
-    pull_resp_lab_ph >> norm_resp_lab_ph >> insert_resp_lab_ph
+    config >> create_schemas
 
-    for sheet, inserts in sheet_inserts.items():
-        create_long_tables[sheet] >> inserts
-        inserts >> ny_tasks[sheet] >> versioning_tasks[sheet]["before"]
-        versioning_tasks[sheet]["after"] >> cleanup
+    # Each sheet gets its own versioned table in the shared fluview_versioned
+    # schema (fluview_versioned.{ilinet,resp_lab_clinical,resp_lab_ph}), which is
+    # what the cast-api sources fluview_ilinet / fluview_resp_lab_clinical /
+    # fluview_resp_lab_ph point at. The versioning queue keys on
+    # (dag_id, version_table_name), so the three version independently.
+    for sheet, spec in CONST.SHEETS.items():
+        create_long = make_create_long_table(sheet, config[f"long_{sheet}"])
+        pull = pull_sheet.override(task_id=f"pull_{sheet}")(
+            config[f"{sheet}_keys"], spec["columns"], config[f"raw_{sheet}"]
+        )
+        norm = normalize(f"normalize_{sheet}", config[f"raw_{sheet}"], config[f"norm_{sheet}"], list(spec["signals"]))
+        insert = insert_source_signals.override(task_id=f"insert_{sheet}")(
+            config[f"norm_{sheet}"], config[f"long_{sheet}"], spec["signals"]
+        )
+        ny = reconstruct_ny.override(task_id=f"reconstruct_ny_{sheet}")(
+            config[f"long_{sheet}"], spec["ny_sum_signals"], spec["ny_rate_signals"]
+        )
+        versioning = make_versioning_tasks.override(group_id=f"{sheet}_versioning")(
+            PG_CONN_ID=GLOBAL_CONST.PG_CONN_ID,
+            DAG_ID=CONST.PIPELINE_ID,
+            schema=CONST.VERSIONING_SCHEMA,
+            source_table_name=config[f"long_{sheet}"],
+            report_ts_nominal=config["report_ts_nominal"],
+            raw_file_name=config["raw_file_name"],
+            version_table_name=spec["version_table_name"],
+            versioning_config=config["versioning_config"],
+        )
+
+        create_schemas >> [create_long, pull]
+        pull >> norm >> insert
+        create_long >> insert >> ny >> versioning["before"]
+        versioning["after"] >> cleanup
 
 
 fluview()

@@ -301,6 +301,7 @@ SHEETS = {
     "ilinet": {
         "asset": ILINET_ASSET,
         "version_table_name": "ilinet",
+        "columns": ILINET_COLUMNS,
         "signals": ILINET_SIGNALS,
         "ny_rate_signals": ILINET_NY_RATE_SIGNALS,
         "ny_sum_signals": _ny_sum_signals(ILINET_SIGNALS, ILINET_NY_RATE_SIGNALS),
@@ -308,6 +309,7 @@ SHEETS = {
     "resp_lab_clinical": {
         "asset": RESP_LAB_CLINICAL_ASSET,
         "version_table_name": "resp_lab_clinical",
+        "columns": RESP_LAB_CLINICAL_COLUMNS,
         "signals": RESP_LAB_CLINICAL_SIGNALS,
         "ny_rate_signals": RESP_LAB_CLINICAL_NY_RATE_SIGNALS,
         "ny_sum_signals": _ny_sum_signals(RESP_LAB_CLINICAL_SIGNALS, RESP_LAB_CLINICAL_NY_RATE_SIGNALS),
@@ -315,6 +317,7 @@ SHEETS = {
     "resp_lab_ph": {
         "asset": RESP_LAB_PH_ASSET,
         "version_table_name": "resp_lab_ph",
+        "columns": RESP_LAB_PH_COLUMNS,
         "signals": RESP_LAB_PH_SIGNALS,
         "ny_rate_signals": RESP_LAB_PH_NY_RATE_SIGNALS,
         "ny_sum_signals": _ny_sum_signals(RESP_LAB_PH_SIGNALS, RESP_LAB_PH_NY_RATE_SIGNALS),
