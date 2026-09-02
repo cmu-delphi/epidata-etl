@@ -359,48 +359,14 @@ def fetch_fluview_zip(tier_id: int, location_ids: list[int], season_ids: list[in
     return resp.content
 
 
-def extract_sheet_from_fluview_zip(zip_bytes: bytes, sheet_name: str) -> Iterator[list[str]]:
-    """Yield CSV rows from a named sheet inside a FluView zip.
-
-    Measured uncompressed sheet sizes across 2 seasons (2025-03):
-                              nat     hhs     cen     sta
-      ILINet.csv:            6 KB    60 KB   61 KB  235 KB
-      Clinical labs:         5 KB    47 KB   48 KB  174 KB
-      Public health labs:    4 KB    37 KB   39 KB    7 KB
-    Total uncompressed across all geo tiers and sheets: ~723 KB. Safe to hold in memory.
-    """
-    import io
-    import zipfile
-
-    with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
-        with zf.open(sheet_name) as f:
-            yield from csv.reader(io.StringIO(f.read().decode("utf-8")))
-
-
-def load_fluview_tier_to_s3(
-    aws_conn_id: str,
-    tier_id: int,
-    location_ids: list[int],
-    season_ids: list[int],
-    s3_bucket: str,
-    s3_keys: dict[str, str],
+def load_fluview_zip_to_s3(
+    aws_conn_id: str, tier_id: int, location_ids: list[int], season_ids: list[int], s3_bucket: str, s3_key: str
 ) -> None:
-    """Download one FluView geo tier and store all 3 signal sheets to S3 as csv.gz.
+    """Download one geo tier's CDC zip and store it in S3 unchanged."""
+    from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 
-    ``s3_keys`` maps sheet name (ilinet / resp_lab_clinical / resp_lab_ph) to the
-    S3 key to store that sheet under. Downloads the zip once and extracts each
-    sheet to avoid redundant HTTP requests. All data fits comfortably in memory
-    (~0.20 MB compressed total across all 4 geo tiers).
-    """
-    sheet_names = {
-        "ilinet": "ILINet.csv",
-        "resp_lab_clinical": "ICL_NREVSS_Clinical_Labs.csv",
-        "resp_lab_ph": "ICL_NREVSS_Public_Health_Labs.csv",
-    }
     zip_bytes = fetch_fluview_zip(tier_id, location_ids, season_ids)
-    for sheet, s3_key in s3_keys.items():
-        rows = extract_sheet_from_fluview_zip(zip_bytes, sheet_names[sheet])
-        load_list_iterator_to_s3_csv_gz(aws_conn_id=aws_conn_id, data=rows, key=s3_key, bucket=s3_bucket)
+    S3Hook(aws_conn_id=aws_conn_id).load_bytes(zip_bytes, key=s3_key, bucket_name=s3_bucket, replace=True)
 
 
 def load_list_iterator_to_s3_csv_gz(

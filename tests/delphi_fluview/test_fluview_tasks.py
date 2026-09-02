@@ -1,8 +1,11 @@
+import io
+import zipfile
+
 import pytest
 from airflow.sdk.exceptions import AirflowFailException
 
 from dags.delphi_fluview.utils.constants import RESP_LAB_PH_COLUMNS
-from dags.delphi_fluview.utils.fluview_tasks import reshape_sheet
+from dags.delphi_fluview.utils.fluview_tasks import read_zip_sheets, reshape_sheet
 
 
 def test_reshape_sheet_maps_header_and_pads_absent_columns():
@@ -28,3 +31,15 @@ def test_reshape_sheet_raises_on_unknown_column():
     text = "preamble\nREGION TYPE,REGION,NOT A REAL COLUMN\nNational,National,1\n"
     with pytest.raises(AirflowFailException):
         reshape_sheet(text, RESP_LAB_PH_COLUMNS)
+
+
+def test_read_zip_sheets_maps_members_by_suffix_and_ignores_unrecognized():
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("ILINet.csv", "ilinet content")
+        zf.writestr("WHO_NREVSS_Clinical_Labs.csv", "clinical content")
+        zf.writestr("readme.txt", "not a sheet")
+
+    sheets = read_zip_sheets(buf.getvalue())
+
+    assert sheets == {"ilinet": "ilinet content", "resp_lab_clinical": "clinical content"}

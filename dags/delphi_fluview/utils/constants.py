@@ -32,11 +32,11 @@ from airflow.sdk import Asset
 
 PIPELINE_ID = "fluview"
 
-# The asset DAG (fluview_asset.py) emits one asset per sheet, each carrying
-# ``{"s3_keys": [<one key per geo tier>], "issue": <epiweek int>}``.
-ILINET_ASSET = Asset("fluview/ilinet")
-RESP_LAB_CLINICAL_ASSET = Asset("fluview/resp_lab_clinical")
-RESP_LAB_PH_ASSET = Asset("fluview/resp_lab_ph")
+# The asset DAG (fluview_asset.py) emits one event carrying
+# ``{"s3_keys": [<one zip key per geo tier>]}``.
+PULL_ASSET = Asset("fluview/pull")
+
+GEO_TIERS = ("nat", "hhs", "cen", "sta")
 
 # CDC header text -> raw-table column name. One dict covers all three sheets; names
 # never collide across sheets. A header name missing here fails the pull loudly.
@@ -74,8 +74,16 @@ CDC_TO_RAW_COLUMN = {
 }
 
 # Replay files carry the issue in the name; live files do not.
-S3_KEY_METADATA_RE = re.compile(r"^(ilinet|resp_lab_clinical|resp_lab_ph)_(nat|hhs|cen|sta)(?:_(\d{6}))?$")
+S3_KEY_METADATA_RE = re.compile(r"^(nat|hhs|cen|sta)(?:_(\d{6}))?$")
 IGNORED_FILES: set[str] = set()
+
+# Zip member name -> sheet, matched by suffix because CDC renamed WHO_NREVSS_* to
+# ICL_NREVSS_* in 2026.
+SHEET_MEMBER_SUFFIXES = {
+    "ILINet.csv": "ilinet",
+    "NREVSS_Clinical_Labs.csv": "resp_lab_clinical",
+    "NREVSS_Public_Health_Labs.csv": "resp_lab_ph",
+}
 
 # --------------------------------------------------------------------------- #
 # Raw-table column names (safe snake_case).
@@ -289,7 +297,6 @@ NY_FILL_METHOD = "nyc_plus_ny_minus_nyc"
 # --------------------------------------------------------------------------- #
 SHEETS = {
     "ilinet": {
-        "asset": ILINET_ASSET,
         "version_table_name": "ilinet",
         "columns": ILINET_COLUMNS,
         "signals": ILINET_SIGNALS,
@@ -298,7 +305,6 @@ SHEETS = {
         "ny_sum_columns": _ny_sum_columns(list(ILINET_SIGNALS), ILINET_NY_RATE_COLUMNS, ILINET_NY_NULL_COLUMNS),
     },
     "resp_lab_clinical": {
-        "asset": RESP_LAB_CLINICAL_ASSET,
         "version_table_name": "resp_lab_clinical",
         "columns": RESP_LAB_CLINICAL_COLUMNS,
         "signals": RESP_LAB_CLINICAL_SIGNALS,
@@ -309,7 +315,6 @@ SHEETS = {
         ),
     },
     "resp_lab_ph": {
-        "asset": RESP_LAB_PH_ASSET,
         "version_table_name": "resp_lab_ph",
         "columns": RESP_LAB_PH_COLUMNS,
         "signals": RESP_LAB_PH_SIGNALS,

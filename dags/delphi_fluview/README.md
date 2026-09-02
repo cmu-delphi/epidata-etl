@@ -16,27 +16,27 @@ says so rather than repeating the argument.
 Two words recur below. A **geo tier** is one of CDC's four geographic levels,
 `nat`, `hhs`, `cen` and `sta`; CDC serves one zip per geo tier. A **sheet** is
 one of the three CSVs inside each zip, `ilinet`, `resp_lab_clinical` and
-`resp_lab_ph`. A pull is therefore four zips and twelve sheet files.
+`resp_lab_ph`. A pull is therefore four zips holding twelve sheets.
 
 `fluview_asset.py` polls the CDC metadata endpoint weekly until the current issue
 advances past the Airflow Variable `fluview_last_issue`, downloads one zip per
-geo tier, and writes each of the zip's three sheets to S3 as
-`fluview/<YYYYMMDD>/<sheet>_<tier>_<YYYYMMDDTHHMMSS>.csv.gz`, verbatim. One
-asset per sheet (`fluview/ilinet`, `fluview/resp_lab_clinical`,
-`fluview/resp_lab_ph`) carries the four geo-tier keys.
+geo tier, and writes each geo tier's zip to S3 unchanged as
+`fluview/<YYYYMMDD>/<tier>_<YYYYMMDDTHHMMSS>.zip`. One asset, `fluview/pull`,
+carries the four geo-tier keys.
 
-`fluview_pipeline.py` fires when all three assets have been emitted for a pull.
+`fluview_pipeline.py` fires when the pull asset has been emitted.
 Each step below is one task that loops over the `SHEETS` registry in
 `utils/constants.py`:
 
     pull -> normalize -> reconstruct_ny -> melt -> versioning
 
-- **pull** (`utils/fluview_tasks.py`) streams the geo-tier files, drops CDC's one-line
-  preamble, reads the CDC header on line 2, maps each name through
-  `CDC_TO_RAW_COLUMN` and lays the rows out in the raw table's column order. A
-  column the file lacks loads as empty; an unknown CDC name fails the pull, which
-  is wanted when CDC adds a column. This is why the stock `S3ToPostgresOperator`
-  is not used. An empty key list still creates a header-only raw table, so sheets
+- **pull** (`utils/fluview_tasks.py`) opens each geo tier's zip, picks each
+  sheet's member by name suffix, drops CDC's one-line preamble, reads the CDC
+  header on line 2, maps each name through `CDC_TO_RAW_COLUMN` and lays the
+  rows out in the raw table's column order. A column the file lacks loads as
+  empty; an unknown CDC name fails the pull, which is wanted when CDC adds a
+  column. This is why the stock `S3ToPostgresOperator` is not used. A zip
+  lacking a sheet's member still creates a header-only raw table, so sheets
   that do not exist for old issues run to completion with zero rows.
 - **normalize** (`normalize_table.sql`) casts value columns to doubles (`X` and
   empty become NULL), maps `REGION TYPE`/`REGION` to `geo_type`/`geo_value` (table

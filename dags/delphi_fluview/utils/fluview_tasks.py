@@ -1,24 +1,28 @@
 """Pull helper for the FluView pipeline.
 
-Why this isn't ``S3ToPostgresOperator`` (like nrevss): the FluView S3 CSVs are
-not COPY-ready. Two problems the standard operator can't handle:
+Why this isn't ``S3ToPostgresOperator`` (like nrevss): the FluView data isn't
+COPY-ready. Three problems the standard operator can't handle:
 
-1. Each sheet keeps CDC's 1-line human preamble *before* the real header row
-   , so the operator would read the preamble as the header.
-2. The CDC header names have spaces / ``%`` / parentheses (e.g. ``AGE 0-4``,
+1. S3 holds CDC's zip verbatim, one per geo tier, so the sheets have to be
+   unzipped first.
+2. Each sheet keeps CDC's 1-line human preamble *before* the real header row,
+   so the operator would read the preamble as the header.
+3. The CDC header names have spaces / ``%`` / parentheses (e.g. ``AGE 0-4``,
    ``A (2009 H1N1)``) which are not valid Postgres identifiers.
 
-This helper streams each geo tier's ``.csv.gz`` from S3, drops the preamble, reads
-the real CDC header off line 2 and maps each name through
-``constants.CDC_TO_RAW_COLUMN`` to lay the data rows out in the raw table's
-column order (an unmapped CDC name fails loudly; a column the file doesn't
-carry loads as empty, i.e. NULL after normalize), concatenates the geo tiers, and
-COPYs the result into one raw all-TEXT staging table via the shared hook.
+This helper downloads each geo tier's zip from S3 once, picks out the sheet
+members by suffix (CDC renamed ``WHO_NREVSS_*`` to ``ICL_NREVSS_*`` in 2026),
+drops the preamble, reads the real CDC header off line 2 and maps each name
+through ``constants.CDC_TO_RAW_COLUMN`` to lay the data rows out in the raw
+table's column order (an unmapped CDC name fails loudly; a column the file
+doesn't carry loads as empty, i.e. NULL after normalize). A zip lacking a
+sheet's member (e.g. an old issue with no lab data) contributes nothing to
+that sheet, so old issues still produce a header-only raw table for it.
 """
 
 import csv
-import gzip
 import io
+import zipfile
 
 import structlog
 from airflow.sdk.exceptions import AirflowFailException
@@ -42,11 +46,15 @@ def reshape_sheet(text: str, columns: list[str]) -> list[list[str]]:
     return [[row[i] if i is not None and i < len(row) else "" for i in positions] for row in rows[2:]]
 
 
-def _read_gz_key(s3_hook, bucket: str, key: str) -> str:
-    """Download an S3 ``.csv.gz`` object and return its decoded text."""
-    obj = s3_hook.get_key(key=key, bucket_name=bucket)
-    raw = obj.get()["Body"].read()
-    return gzip.decompress(raw).decode("utf-8")
+def sheet_for_member(name: str) -> str | None:
+    """Map a zip member name to its sheet, or None for members we do not load."""
+    return next((sheet for suffix, sheet in CONST.SHEET_MEMBER_SUFFIXES.items() if name.endswith(suffix)), None)
+
+
+def read_zip_sheets(zip_bytes: bytes) -> dict[str, str]:
+    """Return the decoded text of every recognised sheet in one geo tier's zip."""
+    with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
+        return {sheet_for_member(n): zf.read(n).decode("utf-8") for n in zf.namelist() if sheet_for_member(n)}
 
 
 def _write_raw_table(pg_hook: PostgresHookDelphi, postgres_table_name: str, columns: list[str], rows: list[list[str]]) -> int:
@@ -69,34 +77,36 @@ def _write_raw_table(pg_hook: PostgresHookDelphi, postgres_table_name: str, colu
 
 
 def load_sheets_to_pg(
-    sheet_keys: dict[str, list[str]],
+    s3_keys: list[str],
     raw_tables: dict[str, str],
     s3_bucket: str,
     aws_conn_id: str,
     postgres_conn_id: str,
 ) -> dict[str, int]:
-    """Load every sheet's geo-tier files into its raw table. Returns data rows per sheet.
+    """Unzip every geo tier's zip and load each sheet's rows into its raw table.
 
-    Every key's CDC header is read independently and mapped onto its sheet's
-    columns (the seasonal state geo tier and the weekly nat/hhs/cen geo tiers
-    are still loaded via separate keys, since they land in different raw
-    tables). An empty key list still produces a header-only table.
-
-    Each source file is ``preamble line`` + ``CDC header line`` + data rows;
-    ``reshape_sheet`` drops the preamble and lays the data rows out in the
-    raw table's column order.
+    ``s3_keys`` is one zip key per geo tier. Each zip is read from S3 once and
+    its recognised sheet members are reshaped into their raw table's column
+    order; a zip lacking a sheet's member contributes nothing to that sheet.
+    Returns the number of data rows written per sheet.
     """
     from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 
     s3_hook = S3Hook(aws_conn_id=aws_conn_id)
     pg_hook = PostgresHookDelphi(postgres_conn_id=postgres_conn_id)
+
+    sheet_texts: dict[str, list[str]] = {sheet: [] for sheet in CONST.SHEETS}
+    for key in s3_keys:
+        zip_bytes = s3_hook.get_key(key=key, bucket_name=s3_bucket).get()["Body"].read()
+        for sheet, text in read_zip_sheets(zip_bytes).items():
+            sheet_texts[sheet].append(text)
+
     counts = {}
     for sheet, spec in CONST.SHEETS.items():
         rows = []
-        for key in sheet_keys[sheet]:
-            text = _read_gz_key(s3_hook, s3_bucket, key)
+        for text in sheet_texts[sheet]:
             data_rows = reshape_sheet(text, spec["columns"])
-            logger.info("read fluview sheet", key=key, sheet=sheet, data_rows=len(data_rows))
+            logger.info("read fluview sheet", sheet=sheet, data_rows=len(data_rows))
             rows.extend(data_rows)
         counts[sheet] = _write_raw_table(pg_hook, raw_tables[sheet], spec["columns"], rows)
     return counts

@@ -1,21 +1,18 @@
 """Asset DAG for FluView (ILINet / WHO NREVSS) data from CDC.
 
-Produces three assets, one per CDC sheet:
-  - fluview/ilinet             (ILINet outpatient ILI surveillance)
-  - fluview/resp_lab_clinical  (clinical lab test positivity)
-  - fluview/resp_lab_ph        (public health lab strain counts)
+Downloads one CDC zip per geo tier (nat, hhs, cen, sta) and stores each
+unchanged in S3, then emits a single asset, `fluview/pull`, carrying the four
+S3 keys. Each zip holds three sheets: ILINet outpatient ILI surveillance and
+two respiratory lab sheets CDC calls WHO/NREVSS but asked us to publish under
+the term "resp_lab" instead, since "NREVSS" names the surveillance system and
+is used for many other pathogens.
 
-CDC calls the two lab sheets WHO/NREVSS; per CDC's own request we publish them
-under the term "resp_lab" instead, since "NREVSS" names the surveillance system
-and is used for many other pathogens.
-
-All three signals come from the same CDC API call and update on the same
-weekly schedule. Each asset carries a list of S3 keys (one per geo tier:
-nat, hhs, cen, sta) so downstream pipeline DAGs know what to read.
+All four geo tiers come from the same CDC API call and update on the same
+weekly schedule.
 
 The update check compares the current CDC epiweek issue against the
 Airflow Variable `fluview_last_issue`. The variable is updated only after
-all three assets have been emitted successfully.
+the pull asset has been emitted successfully.
 """
 
 import os
@@ -28,12 +25,11 @@ from airflow.sdk.bases.sensor import PokeReturnValue
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_fluview.utils.constants as CONST
-from dags.common.asset.utils.data_loading import fetch_fluview_metadata, load_fluview_tier_to_s3
+from dags.common.asset.utils.data_loading import fetch_fluview_metadata, load_fluview_zip_to_s3
 
 AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET", "localdev")
 AWS_CONN_ID = GLOBAL_CONST.AWS_CONN_ID
 PIPELINE_ID = "fluview"
-TIERS = ["nat", "hhs", "cen", "sta"]
 
 
 @dag(
@@ -69,32 +65,30 @@ def fluview_asset():
         )
 
     @task
-    def upload_tier(tier: str, metadata: dict) -> dict[str, str]:
-        """Download the zip for one geo tier and upload all 3 signal sheets to S3.
+    def upload_tier(tier: str, metadata: dict) -> str:
+        """Download one geo tier's zip and upload it to S3 unchanged.
 
         Uses the shared ``metadata["pull_ts"]`` timestamp (stamped once in
         ``check_if_fluview_updated``) so all geo tiers land under the same
-        timestamp and date. Returns a dict mapping sheet name to S3 key.
+        timestamp and date. Returns the S3 key the zip was stored under.
         """
         timestamp = metadata["pull_ts"]
         date_str = timestamp[:8]
         season_ids = [metadata["season_id"] - 1, metadata["season_id"]]
-        keys = {sheet: f"{PIPELINE_ID}/{date_str}/{sheet}_{tier}_{timestamp}.csv.gz" for sheet in CONST.SHEETS}
-        load_fluview_tier_to_s3(
+        s3_key = f"{PIPELINE_ID}/{date_str}/{tier}_{timestamp}.zip"
+        load_fluview_zip_to_s3(
             aws_conn_id=AWS_CONN_ID,
             tier_id=metadata["tier_ids"][tier],
             location_ids=metadata["location_ids"][tier],
             season_ids=season_ids,
             s3_bucket=AWS_S3_BUCKET,
-            s3_keys=keys,
+            s3_key=s3_key,
         )
-        return keys
+        return s3_key
 
-    @task(outlets=[spec["asset"] for spec in CONST.SHEETS.values()])
-    def emit_sheet_assets(tier_results: list[dict[str, str]]):
-        """Emit one asset event per sheet, each carrying its per-geo-tier S3 keys."""
-        for sheet, spec in CONST.SHEETS.items():
-            yield Metadata(spec["asset"], {"s3_keys": [r[sheet] for r in tier_results]})
+    @task(outlets=[CONST.PULL_ASSET])
+    def emit_pull_asset(s3_keys: list[str]):
+        yield Metadata(CONST.PULL_ASSET, {"s3_keys": list(s3_keys)})
 
     @task
     def update_last_issue(metadata: dict):
@@ -102,8 +96,8 @@ def fluview_asset():
         Variable.set("fluview_last_issue", str(metadata["issue"]))
 
     metadata = check_if_fluview_updated()
-    tier_results = upload_tier.partial(metadata=metadata).expand(tier=TIERS)
-    emit_sheet_assets(tier_results) >> update_last_issue(metadata)
+    s3_keys = upload_tier.partial(metadata=metadata).expand(tier=list(CONST.GEO_TIERS))
+    emit_pull_asset(s3_keys) >> update_last_issue(metadata)
 
 
 fluview_asset()
