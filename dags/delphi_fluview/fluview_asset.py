@@ -23,10 +23,11 @@ from datetime import datetime
 
 import pendulum
 from airflow.models import Variable
-from airflow.sdk import Asset, Metadata, dag, task
+from airflow.sdk import Metadata, dag, task
 from airflow.sdk.bases.sensor import PokeReturnValue
 
 import dags.common.core.constants as GLOBAL_CONST
+import dags.delphi_fluview.utils.constants as CONST
 from dags.common.asset.utils.data_loading import fetch_fluview_metadata, load_fluview_tier_to_s3
 
 AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET", "localdev")
@@ -45,10 +46,6 @@ TIERS = ["nat", "hhs", "cen", "sta"]
     max_active_runs=1,
 )
 def fluview_asset():
-    ilinet_asset = Asset("fluview/ilinet")
-    resp_lab_clinical_asset = Asset("fluview/resp_lab_clinical")
-    resp_lab_ph_asset = Asset("fluview/resp_lab_ph")
-
     @task.sensor(
         poke_interval=60 * 60,
         # CDC publishes weekly; a late release must not fail the run before the next cycle.
@@ -77,48 +74,27 @@ def fluview_asset():
 
         Uses the shared ``metadata["pull_ts"]`` timestamp (stamped once in
         ``check_if_fluview_updated``) so all tiers land under the same
-        timestamp and date. Returns a dict mapping signal name to S3 key.
+        timestamp and date. Returns a dict mapping sheet name to S3 key.
         """
         timestamp = metadata["pull_ts"]
         date_str = timestamp[:8]
         season_ids = [metadata["season_id"] - 1, metadata["season_id"]]
-        keys = {
-            "ilinet": f"{PIPELINE_ID}/{date_str}/ilinet_{tier}_{timestamp}.csv.gz",
-            "resp_lab_clinical": f"{PIPELINE_ID}/{date_str}/resp_lab_clinical_{tier}_{timestamp}.csv.gz",
-            "resp_lab_ph": f"{PIPELINE_ID}/{date_str}/resp_lab_ph_{tier}_{timestamp}.csv.gz",
-        }
+        keys = {sheet: f"{PIPELINE_ID}/{date_str}/{sheet}_{tier}_{timestamp}.csv.gz" for sheet in CONST.SHEETS}
         load_fluview_tier_to_s3(
             aws_conn_id=AWS_CONN_ID,
             tier_id=metadata["tier_ids"][tier],
             location_ids=metadata["location_ids"][tier],
             season_ids=season_ids,
             s3_bucket=AWS_S3_BUCKET,
-            s3_key_ilinet=keys["ilinet"],
-            s3_key_resp_lab_clinical=keys["resp_lab_clinical"],
-            s3_key_resp_lab_ph=keys["resp_lab_ph"],
+            s3_keys=keys,
         )
         return keys
 
-    @task(outlets=[ilinet_asset])
-    def emit_ilinet_asset(tier_results: list[dict], metadata: dict):
-        yield Metadata(
-            ilinet_asset,
-            {"s3_keys": [r["ilinet"] for r in tier_results], "issue": metadata["issue"]},
-        )
-
-    @task(outlets=[resp_lab_clinical_asset])
-    def emit_resp_lab_clinical_asset(tier_results: list[dict], metadata: dict):
-        yield Metadata(
-            resp_lab_clinical_asset,
-            {"s3_keys": [r["resp_lab_clinical"] for r in tier_results], "issue": metadata["issue"]},
-        )
-
-    @task(outlets=[resp_lab_ph_asset])
-    def emit_resp_lab_ph_asset(tier_results: list[dict], metadata: dict):
-        yield Metadata(
-            resp_lab_ph_asset,
-            {"s3_keys": [r["resp_lab_ph"] for r in tier_results], "issue": metadata["issue"]},
-        )
+    @task(outlets=[spec["asset"] for spec in CONST.SHEETS.values()])
+    def emit_sheet_assets(tier_results: list[dict[str, str]]):
+        """Emit one asset event per sheet, each carrying its per-tier S3 keys."""
+        for sheet, spec in CONST.SHEETS.items():
+            yield Metadata(spec["asset"], {"s3_keys": [r[sheet] for r in tier_results]})
 
     @task
     def update_last_issue(metadata: dict):
@@ -127,10 +103,7 @@ def fluview_asset():
 
     metadata = check_if_fluview_updated()
     tier_results = upload_tier.partial(metadata=metadata).expand(tier=TIERS)
-    ilinet = emit_ilinet_asset(tier_results, metadata)
-    resp_lab_clinical = emit_resp_lab_clinical_asset(tier_results, metadata)
-    resp_lab_ph = emit_resp_lab_ph_asset(tier_results, metadata)
-    [ilinet, resp_lab_clinical, resp_lab_ph] >> update_last_issue(metadata)
+    emit_sheet_assets(tier_results) >> update_last_issue(metadata)
 
 
 fluview_asset()

@@ -112,9 +112,10 @@ def load_from_socrata_to_s3_parquet(
     r = _fetch_socrata_stream(socrata_conn_id, dataset_id)
 
     md5 = hashlib.md5()
-    with tempfile.NamedTemporaryFile(suffix=".csv") as csv_tmp, tempfile.NamedTemporaryFile(
-        suffix=".parquet"
-    ) as parquet_tmp:
+    with (
+        tempfile.NamedTemporaryFile(suffix=".csv") as csv_tmp,
+        tempfile.NamedTemporaryFile(suffix=".parquet") as parquet_tmp,
+    ):
         for chunk in r.iter_content(chunk_size=1024 * 1024):
             md5.update(chunk)
             csv_tmp.write(chunk)
@@ -382,22 +383,23 @@ def load_fluview_tier_to_s3(
     location_ids: list[int],
     season_ids: list[int],
     s3_bucket: str,
-    s3_key_ilinet: str,
-    s3_key_resp_lab_clinical: str,
-    s3_key_resp_lab_ph: str,
+    s3_keys: dict[str, str],
 ) -> None:
     """Download one FluView tier and store all 3 signal sheets to S3 as csv.gz.
 
-    Downloads the zip once and extracts each sheet to avoid redundant HTTP requests.
-    All data fits comfortably in memory (~0.20 MB compressed total across all 4 tiers).
+    ``s3_keys`` maps sheet name (ilinet / resp_lab_clinical / resp_lab_ph) to the
+    S3 key to store that sheet under. Downloads the zip once and extracts each
+    sheet to avoid redundant HTTP requests. All data fits comfortably in memory
+    (~0.20 MB compressed total across all 4 tiers).
     """
+    sheet_names = {
+        "ilinet": "ILINet.csv",
+        "resp_lab_clinical": "ICL_NREVSS_Clinical_Labs.csv",
+        "resp_lab_ph": "ICL_NREVSS_Public_Health_Labs.csv",
+    }
     zip_bytes = fetch_fluview_zip(tier_id, location_ids, season_ids)
-    for sheet_name, s3_key in [
-        ("ILINet.csv", s3_key_ilinet),
-        ("ICL_NREVSS_Clinical_Labs.csv", s3_key_resp_lab_clinical),
-        ("ICL_NREVSS_Public_Health_Labs.csv", s3_key_resp_lab_ph),
-    ]:
-        rows = extract_sheet_from_fluview_zip(zip_bytes, sheet_name)
+    for sheet, s3_key in s3_keys.items():
+        rows = extract_sheet_from_fluview_zip(zip_bytes, sheet_names[sheet])
         load_list_iterator_to_s3_csv_gz(aws_conn_id=aws_conn_id, data=rows, key=s3_key, bucket=s3_bucket)
 
 

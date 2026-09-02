@@ -57,9 +57,7 @@ def fluview_backfill_asset():
 
         s3_files = get_s3_all_files_metadata(GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID)
         s3_files = [
-            f
-            for f in s3_files
-            if start_date <= pendulum.from_format(f.source_date, "YYYYMMDD", tz="UTC") <= end_date
+            f for f in s3_files if start_date <= pendulum.from_format(f.source_date, "YYYYMMDD", tz="UTC") <= end_date
         ]
         s3_files = [f for f in s3_files if f.filename not in CONST.IGNORED_FILES]
 
@@ -71,14 +69,15 @@ def fluview_backfill_asset():
             if match is None:
                 logger.warning(f"Skipping file with unrecognized metadata: filename={f.filename!r}")
                 continue
-            sheet, tier, issue_str = match.groups()
+            # The regex still tolerates a trailing _<issue> suffix on replay filenames
+            # (unused here now); the asset payload no longer carries "issue" at all.
+            sheet, tier, _issue_str = match.groups()
             key = (f.source_date, f.delphi_ts)
             entry = groups.setdefault(
                 key,
                 {
                     "source_date": f.source_date,
                     "delphi_ts": f.delphi_ts,
-                    "issue": int(issue_str) if issue_str else None,
                     "ilinet_keys": [],
                     "resp_lab_clinical_keys": [],
                     "resp_lab_ph_keys": [],
@@ -125,7 +124,7 @@ def fluview_backfill_asset():
             report_ts_nominal=pendulum.parse(file_dict["delphi_ts"]),
         )
         # All three sheet events carry the same merged params: the pipeline reads
-        # its versioning params off the ilinet event, and s3_keys/issue from each.
+        # its versioning params off the ilinet event, and s3_keys from each.
         for sheet, asset in (
             ("ilinet", CONST.ILINET_ASSET),
             ("resp_lab_clinical", CONST.RESP_LAB_CLINICAL_ASSET),
