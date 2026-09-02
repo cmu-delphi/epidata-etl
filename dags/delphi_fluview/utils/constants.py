@@ -23,6 +23,8 @@ spec ``INDICATOR_ANALYSIS_SUMMARY.md``. Key ones the code below encodes:
   every other tier/sheet is weekly (YEAR, WEEK) -- RESEARCH §2/§11.
 """
 
+import re
+
 from airflow.sdk import Asset
 
 PIPELINE_ID = "fluview"
@@ -71,6 +73,10 @@ CDC_TO_RAW_COLUMN = {
     "H3N2v": "h3n2v",
     "A (H5)": "a_h5",
 }
+
+# Replay files carry the issue in the name; live files do not.
+S3_KEY_METADATA_RE = re.compile(r"^(ilinet|resp_lab_clinical|resp_lab_ph)_(nat|hhs|cen|sta)(?:_(\d{6}))?$")
+IGNORED_FILES: set[str] = set()
 
 # --------------------------------------------------------------------------- #
 # Raw-table column names (safe snake_case).
