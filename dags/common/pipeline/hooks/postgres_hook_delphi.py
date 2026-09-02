@@ -285,8 +285,16 @@ class PostgresHookDelphi(PostgresHook):
         if "." not in postgres_table_name:
             raise ValueError("postgres_table_name must include the schema name (e.g. 'schema.table')")
 
-        # Get the header from the CSV reader.
-        header = [col.strip() for col in csv_reader.readline().split(",")]
+        # Get the header from the CSV reader. Real-world exports sometimes
+        # prepend a UTF-8 BOM (U+FEFF) to the first line -- confirmed
+        # directly on Quartz's raw drops -- which would otherwise attach
+        # itself to the first column's parsed name here, breaking any
+        # ALTER/schema_types reference to that column by its clean name.
+        # Only this parsed `header` needs the strip: the raw bytes streamed
+        # to COPY below still contain the BOM, but Postgres's own `HEADER`
+        # option skips that literal line entirely, so it's harmless there.
+        first_line = csv_reader.readline().lstrip("\ufeff")
+        header = [col.strip() for col in first_line.split(",")]
         csv_reader.seek(0)
         # The common COPY command, using the header from the CSV. FORCE_NULL
         # loads quoted empty strings ("") as NULL: some sources quote their

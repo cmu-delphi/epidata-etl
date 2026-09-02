@@ -57,7 +57,7 @@ def quartz_flu():
     def get_s3_key(**context):
         # grab first csv given prefix
         logger = structlog.get_logger("get_s3_key")
-        s3_hook = S3Hook(aws_conn_id="quartz_stash")
+        s3_hook = S3Hook(aws_conn_id="quartz_default")
         prefix = f"""quartz-flu/{context["ds"].replace("-", "_")}"""
         keys = s3_hook.list_keys(bucket_name=QUARTZ_STASH_S3_BUCKET, prefix=prefix)
         if keys:
@@ -77,7 +77,7 @@ def quartz_flu():
 
     pull_data_from_file = S3ToPostgresOperator(
         task_id=f"pull_{DAG_ID}_from_file",
-        aws_conn_id="quartz_stash",
+        aws_conn_id="quartz_default",
         postgres_conn_id="postgres_default",
         s3_bucket=QUARTZ_STASH_S3_BUCKET,
         s3_key=s3_key,

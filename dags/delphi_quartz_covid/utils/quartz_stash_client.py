@@ -1,4 +1,4 @@
-"""Helpers for watching the `quartz_stash` S3 bucket for new raw drops.
+"""Helpers for watching the `quartz_default` connection's S3 bucket for new raw drops.
 
 Quartz data arrives via a private feed (historically IMAP email, now S3 per
 covidcast-indicators) handled entirely outside this repo -- some external
@@ -7,30 +7,66 @@ process deposits one CSV per day under
 helpers detect new drops and copy them into our own managed lake (via
 `load_from_s3_to_s3`), after which everything downstream works exactly like
 any other source's `S3FileMetadata`/versioning conventions.
+
+Confirmed directly against the real bucket (2026-09-02): every folder since
+2020-12-10 matches the `YYYY_MM_DD_HH_MM` shape above, but the bucket also
+carries ~200 legacy `YYYY_MM_DD`-only folders from 2020-05-26 through
+2020-12-09 (an initial bulk historical load, one CSV per folder but each
+covering a multi-week *date range*, not a single day) plus a stray
+`backdate/` folder with no date in its name at all. Neither shape is a
+per-drop timestamp this pipeline understands, so `list_stash_drops` skips
+them (see below) rather than crashing on them. Replaying the legacy range
+files is a separate, unimplemented piece of work -- see
+INDICATOR_ANALYSIS_SUMMARY.md.
 """
 
 from __future__ import annotations
 
 import pendulum
+import structlog
 
 import dags.delphi_quartz_covid.utils.constants as CONST
 from dags.common.asset.utils.helper_functions import get_s3_latest_file_metadata
 from dags.common.core.constants import TIMESTAMP_FORMAT
 
+logger = structlog.get_logger("airflow.task")
+
 
 def _parse_drop_folder(folder_name: str) -> pendulum.DateTime:
-    """Parse a stash drop folder name like "2026_08_14_11_43" into a UTC datetime."""
+    """Parse a live per-drop folder name like "2026_08_14_11_43" into a UTC datetime.
+
+    Raises ValueError on anything else (legacy date-only folders, `backdate/`,
+    etc.) -- callers that walk every folder in the bucket (`list_stash_drops`)
+    must filter first; this stays strict for callers (`build_lake_filename`,
+    `find_new_stash_drop`) that only ever see already-validated folder names.
+    """
     return pendulum.from_format(folder_name, "YYYY_MM_DD_HH_mm", tz="UTC")
 
 
 def list_stash_drops(stash_aws_conn_id: str, stash_bucket: str, stash_prefix: str = CONST.STASH_PREFIX) -> list[str]:
-    """Return every drop-folder name under `{stash_prefix}/`, sorted chronologically."""
+    """Return every live-format drop-folder name under `{stash_prefix}/`, sorted chronologically.
+
+    Folders that aren't a live per-drop timestamp (legacy date-only folders,
+    `backdate/`, or anything else unexpected) are skipped with a logged
+    warning rather than raising -- see the module docstring.
+    """
     from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 
     s3_hook = S3Hook(aws_conn_id=stash_aws_conn_id)
     prefixes = s3_hook.list_prefixes(bucket_name=stash_bucket, prefix=f"{stash_prefix}/", delimiter="/") or []
     folders = [p.rstrip("/").rsplit("/", 1)[-1] for p in prefixes]
-    return sorted(folders, key=_parse_drop_folder)
+
+    parsed = []
+    skipped = []
+    for folder in folders:
+        try:
+            parsed.append((folder, _parse_drop_folder(folder)))
+        except ValueError:
+            skipped.append(folder)
+    if skipped:
+        logger.warning("Skipping stash folders that aren't live per-drop timestamps", skipped=skipped)
+
+    return [folder for folder, _ts in sorted(parsed, key=lambda pair: pair[1])]
 
 
 def get_stash_csv_key(

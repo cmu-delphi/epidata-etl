@@ -3,7 +3,7 @@
 Quartz Corp privately delivers daily CSV exports of "Instrument" point-of-care
 SARS-CoV-2 antigen test results to Delphi. There is no live credential access
 to that private feed in this repo: raw files are expected to already be
-staged in a separate "stash" S3 bucket/connection (`quartz_stash`) by a
+staged in a separate "stash" S3 bucket/connection (`quartz_default`) by a
 process outside Airflow -- see INDICATOR_ANALYSIS_SUMMARY.md for the full
 picture (including why this differs from every other pipeline in this repo).
 
@@ -26,10 +26,29 @@ ASSET = Asset(ASSET_NAME)
 # Where the external (non-Airflow) process deposits raw daily exports. Distinct
 # from the main data lake (GLOBAL_CONST.AWS_S3_BUCKET/AWS_CONN_ID) -- this is
 # effectively a mailbox we copy out of, not our own managed storage.
-STASH_AWS_CONN_ID = "quartz_stash"
-STASH_S3_BUCKET = os.getenv("QUARTZ_STASH_S3_BUCKET", "localdev")
+STASH_AWS_CONN_ID = "quartz_default"
 STASH_PREFIX = "quartz-sars"
 LAKE_PREFIX = "pull"
+
+
+def get_stash_bucket() -> str:
+    """Bucket name for the `quartz_default` connection.
+
+    Read from the connection's own `extra.bucket_name` -- same place
+    `endpoint_url` already lives for local MinIO -- so the real bucket travels
+    with the real credentials in `.airflow_connections.local.yaml`/the Airflow
+    UI, with nothing bucket-related needed in `.env`. Falls back to the
+    QUARTZ_STASH_S3_BUCKET env var (still read directly by the unrelated
+    delphi_quartz_flu skeleton) for back-compat, then "localdev".
+
+    Deliberately lazy (called from within task functions, not at DAG-parse
+    time) -- fetching a connection hits the metadata DB, which every other
+    lookup in this module avoids doing at import time.
+    """
+    from airflow.hooks.base import BaseHook
+
+    extra = BaseHook.get_connection(STASH_AWS_CONN_ID).extra_dejson
+    return extra.get("bucket_name") or os.getenv("QUARTZ_STASH_S3_BUCKET", "localdev")
 
 POKE_INTERVAL_IN_MIN = 30
 TIMEOUT_IN_DAYS = 10

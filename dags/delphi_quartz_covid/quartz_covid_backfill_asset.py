@@ -1,6 +1,6 @@
 """Backfill asset DAG for quartz_covid.
 
-Enumerates every drop already sitting in the `quartz_stash` bucket within a
+Enumerates every drop already sitting in the `quartz_default` connection's bucket within a
 date range (e.g. historical drops that predate when live ingestion started),
 copies each into our own managed lake, and emits one asset event per drop --
 the same "one event per historical snapshot" shape as nrevss/nhsn's
@@ -52,7 +52,8 @@ def quartz_covid_backfill_asset():
         start_date = pendulum.from_format(context["params"]["start_date"], "YYYY-MM-DD", tz="UTC")
         end_date = pendulum.from_format(context["params"]["end_date"], "YYYY-MM-DD", tz="UTC")
 
-        drops = list_stash_drops(CONST.STASH_AWS_CONN_ID, CONST.STASH_S3_BUCKET)
+        stash_bucket = CONST.get_stash_bucket()
+        drops = list_stash_drops(CONST.STASH_AWS_CONN_ID, stash_bucket)
         drops = [d for d in drops if d not in CONST.IGNORED_FILES]
 
         result = []
@@ -61,11 +62,11 @@ def quartz_covid_backfill_asset():
             source_date = pendulum.from_format(filename.split("/")[1], "YYYYMMDD", tz="UTC")
             if not (start_date <= source_date <= end_date):
                 continue
-            source_key = get_stash_csv_key(CONST.STASH_AWS_CONN_ID, CONST.STASH_S3_BUCKET, drop_folder)
+            source_key = get_stash_csv_key(CONST.STASH_AWS_CONN_ID, stash_bucket, drop_folder)
             load_from_s3_to_s3(
                 source_aws_conn_id=CONST.STASH_AWS_CONN_ID,
                 dest_aws_conn_id=GLOBAL_CONST.AWS_CONN_ID,
-                source_bucket=CONST.STASH_S3_BUCKET,
+                source_bucket=stash_bucket,
                 source_key=source_key,
                 dest_bucket=GLOBAL_CONST.AWS_S3_BUCKET,
                 dest_key=filename,

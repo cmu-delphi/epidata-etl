@@ -27,9 +27,27 @@ def test_list_stash_drops_sorts_chronologically(mock_list_prefixes):
         "quartz-sars/2026_01_02_00_00/",
     ]
 
-    drops = list_stash_drops("quartz_stash", "localdev")
+    drops = list_stash_drops("quartz_default", "localdev")
 
     assert drops == ["2025_12_01_09_00", "2026_01_02_00_00", "2026_08_14_11_43"]
+
+
+@mock.patch("airflow.providers.amazon.aws.hooks.s3.S3Hook.list_prefixes")
+def test_list_stash_drops_skips_non_live_format_folders(mock_list_prefixes):
+    # Confirmed directly against the real bucket: it also holds ~200 legacy
+    # `YYYY_MM_DD`-only folders (a 2020 bulk historical load) and a `backdate/`
+    # folder with no date at all -- neither is a live per-drop timestamp, so
+    # both must be skipped rather than crashing the whole listing.
+    mock_list_prefixes.return_value = [
+        "quartz-sars/2020_05_26/",
+        "quartz-sars/backdate/",
+        "quartz-sars/2025_12_01_09_00/",
+        "quartz-sars/2026_08_14_11_43/",
+    ]
+
+    drops = list_stash_drops("quartz_default", "localdev")
+
+    assert drops == ["2025_12_01_09_00", "2026_08_14_11_43"]
 
 
 @mock.patch("dags.delphi_quartz_covid.utils.quartz_stash_client.get_s3_latest_file_metadata", return_value=None)
@@ -37,12 +55,12 @@ def test_list_stash_drops_sorts_chronologically(mock_list_prefixes):
 def test_find_new_stash_drop_no_lake_history(mock_list_drops, mock_latest):
     mock_list_drops.return_value = ["2026_08_14_11_43"]
 
-    assert find_new_stash_drop("quartz_stash", "localdev", "aws_default", "localdev") == "2026_08_14_11_43"
+    assert find_new_stash_drop("quartz_default", "localdev", "aws_default", "localdev") == "2026_08_14_11_43"
 
 
 @mock.patch("dags.delphi_quartz_covid.utils.quartz_stash_client.list_stash_drops", return_value=[])
 def test_find_new_stash_drop_no_drops_at_all(mock_list_drops):
-    assert find_new_stash_drop("quartz_stash", "localdev", "aws_default", "localdev") is None
+    assert find_new_stash_drop("quartz_default", "localdev", "aws_default", "localdev") is None
 
 
 @mock.patch("dags.delphi_quartz_covid.utils.quartz_stash_client.get_s3_latest_file_metadata")
@@ -53,7 +71,7 @@ def test_find_new_stash_drop_already_copied(mock_list_drops, mock_latest):
     mock_list_drops.return_value = ["2026_08_14_11_43"]
     mock_latest.return_value = S3FileMetadata.from_s3_filename("quartz_covid/20260814/pull_20260814T114300.csv.gz")
 
-    assert find_new_stash_drop("quartz_stash", "localdev", "aws_default", "localdev") is None
+    assert find_new_stash_drop("quartz_default", "localdev", "aws_default", "localdev") is None
 
 
 @mock.patch("dags.delphi_quartz_covid.utils.quartz_stash_client.get_s3_latest_file_metadata")
@@ -64,4 +82,4 @@ def test_find_new_stash_drop_finds_newer(mock_list_drops, mock_latest):
     mock_list_drops.return_value = ["2026_08_14_11_43", "2026_08_24_09_00"]
     mock_latest.return_value = S3FileMetadata.from_s3_filename("quartz_covid/20260814/pull_20260814T114300.csv.gz")
 
-    assert find_new_stash_drop("quartz_stash", "localdev", "aws_default", "localdev") == "2026_08_24_09_00"
+    assert find_new_stash_drop("quartz_default", "localdev", "aws_default", "localdev") == "2026_08_24_09_00"

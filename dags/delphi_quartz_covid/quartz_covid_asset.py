@@ -4,7 +4,7 @@ Unlike every other source in this repo, Quartz data doesn't arrive via any
 fetch this DAG performs itself: a private feed (historically IMAP email, now
 S3 per covidcast-indicators) is handled entirely outside Airflow, and an
 external process deposits raw daily CSVs into a separate "stash" bucket/
-connection (`quartz_stash`) under `quartz-sars/{YYYY_MM_DD_HH_MM}/*.csv`. All
+connection (`quartz_default`) under `quartz-sars/{YYYY_MM_DD_HH_MM}/*.csv`. All
 this DAG does is notice a new drop and re-home it into our own managed lake
 (`load_from_s3_to_s3`) -- from that point on it's a completely ordinary
 S3FileMetadata-tracked asset, versioned the same way as every other source.
@@ -66,7 +66,7 @@ def quartz_covid_asset():
     def branch_on_run_type(**context):
         if re.search("manual", context["run_id"]):
             drop = find_new_stash_drop(
-                CONST.STASH_AWS_CONN_ID, CONST.STASH_S3_BUCKET, GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET
+                CONST.STASH_AWS_CONN_ID, CONST.get_stash_bucket(), GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET
             )
             if context["params"].get("force_download_new") or drop:
                 if drop is None:
@@ -97,7 +97,7 @@ def quartz_covid_asset():
     )
     def check_for_updates(**context):
         drop = find_new_stash_drop(
-            CONST.STASH_AWS_CONN_ID, CONST.STASH_S3_BUCKET, GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET
+            CONST.STASH_AWS_CONN_ID, CONST.get_stash_bucket(), GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET
         )
         if drop:
             context["ti"].xcom_push(key="drop_folder", value=drop)
@@ -107,12 +107,13 @@ def quartz_covid_asset():
     @task(trigger_rule="none_failed_min_one_success")
     def pull_from_stash(**context):
         drop_folder = _resolve_drop_folder(context)
-        source_key = get_stash_csv_key(CONST.STASH_AWS_CONN_ID, CONST.STASH_S3_BUCKET, drop_folder)
+        stash_bucket = CONST.get_stash_bucket()
+        source_key = get_stash_csv_key(CONST.STASH_AWS_CONN_ID, stash_bucket, drop_folder)
         dest_key = build_lake_filename(drop_folder)
         load_from_s3_to_s3(
             source_aws_conn_id=CONST.STASH_AWS_CONN_ID,
             dest_aws_conn_id=GLOBAL_CONST.AWS_CONN_ID,
-            source_bucket=CONST.STASH_S3_BUCKET,
+            source_bucket=stash_bucket,
             source_key=source_key,
             dest_bucket=GLOBAL_CONST.AWS_S3_BUCKET,
             dest_key=dest_key,
