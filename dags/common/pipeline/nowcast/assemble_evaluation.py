@@ -428,6 +428,7 @@ def assemble_evaluation_data(
     versioned_schema: str,
     versioned_table: str,
     dow_int: int,
+    snap_to_dow: bool = True,
     start_date: str,
     end_date: str,
     artifacts: list[tuple[str, str]],
@@ -588,30 +589,39 @@ def assemble_evaluation_data(
         all_geo_values = pair_scores["geo_value"].unique().to_list()
         origin_max = pair_scores["origin_date"].max()
         origin_min = pair_scores["origin_date"].min()
-        versioned_rows = hook.get_records(
-            f"""
-            SELECT signal AS target,
-                   (time_value::date
-                    - mod(EXTRACT(DOW FROM time_value::date)::int - %s + 7, 7)
-                   )::date                          AS target_end_date,
-                   geo_type, geo_value, value,
-                   report_ts_nominal_start::date    AS rts
-            FROM {versioned_schema}.{versioned_table}
-            WHERE geo_value  = ANY(%s)
-              AND is_deleted = FALSE
-              AND report_ts_nominal_start <= %s
-              AND (time_value::date
-                   - mod(EXTRACT(DOW FROM time_value::date)::int - %s + 7, 7)
-                  ) BETWEEN %s AND %s
-            """,
-            parameters=(
+        if snap_to_dow:
+            _ted_expr = "(time_value::date - mod(EXTRACT(DOW FROM time_value::date)::int - %s + 7, 7))::date"
+            _where_expr = "(time_value::date - mod(EXTRACT(DOW FROM time_value::date)::int - %s + 7, 7))"
+            _params = (
                 dow_int,
                 all_geo_values,
                 str(origin_max),
                 dow_int,
                 str(origin_min - timedelta(weeks=28)),
                 str(origin_max + timedelta(weeks=10)),
-            ),
+            )
+        else:
+            _ted_expr = "time_value::date"
+            _where_expr = "time_value::date"
+            _params = (
+                all_geo_values,
+                str(origin_max),
+                str(origin_min - timedelta(weeks=28)),
+                str(origin_max + timedelta(weeks=10)),
+            )
+        versioned_rows = hook.get_records(
+            f"""
+            SELECT signal AS target,
+                   {_ted_expr}                          AS target_end_date,
+                   geo_type, geo_value, value,
+                   report_ts_nominal_start::date        AS rts
+            FROM {versioned_schema}.{versioned_table}
+            WHERE geo_value  = ANY(%s)
+              AND is_deleted = FALSE
+              AND report_ts_nominal_start <= %s
+              AND {_where_expr} BETWEEN %s AND %s
+            """,
+            parameters=_params,
         )
         if versioned_rows:
             versioned_df = pl.DataFrame(versioned_rows, schema=_VERSIONED_SCHEMA, orient="row")

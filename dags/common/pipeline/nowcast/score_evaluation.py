@@ -171,18 +171,38 @@ def score_nowcast_evaluation(
     min_horizon, max_horizon = compute_horizon_bounds(per_model_bounds)
     log.info("Null nowcast horizon range: [%d, %d]", min_horizon, max_horizon)
 
+    # Derive the eval targets from the model score tables so the null skip
+    # condition only considers dates scored for *these* signals. Without this
+    # filter, null_scores rows for other signal groups (e.g. NHSN) would mark
+    # the outpatient origin_dates as already-done and skip them.
+    eval_targets: list[str] = []
+    if valid_artifacts:
+        nowcaster0, artifact_id0 = valid_artifacts[0]
+        rows = hook.get_records(
+            f"SELECT DISTINCT target FROM {nowcasts_schema}.{nowcaster0}_{artifact_id0}_scores"
+            f" WHERE origin_date BETWEEN %(start_date)s AND %(end_date)s",
+            parameters=date_params,
+        )
+        eval_targets = [row[0] for row in rows]
+
     # Per-date incremental skip: remove origin_dates already scored in all null tables.
+    # Filter by eval_targets so rows from unrelated signals don't ghost-skip this eval.
+    # Use INTERSECT rather than JOIN to avoid cross-product explosion on the wide PK.
+    target_clause = (
+        " AND target = ANY(ARRAY[{}]::text[])".format(", ".join(f"'{t}'" for t in eval_targets)) if eval_targets else ""
+    )
     if score_fill_forward:
         skip_condition = (
-            f"SELECT ns.origin_date"
-            f" FROM {nowcasts_schema}.null_scores ns"
-            f" JOIN {nowcasts_schema}.null_fill_forward_scores nffs USING (origin_date)"
-            f" WHERE ns.origin_date IN (SELECT origin_date FROM {origin_dates_tmp})"
+            f"SELECT DISTINCT origin_date FROM {nowcasts_schema}.null_scores"
+            f" WHERE origin_date IN (SELECT origin_date FROM {origin_dates_tmp}){target_clause}"
+            f" INTERSECT"
+            f" SELECT DISTINCT origin_date FROM {nowcasts_schema}.null_fill_forward_scores"
+            f" WHERE origin_date IN (SELECT origin_date FROM {origin_dates_tmp}){target_clause}"
         )
     else:
         skip_condition = (
-            f"SELECT origin_date FROM {nowcasts_schema}.null_scores"
-            f" WHERE origin_date IN (SELECT origin_date FROM {origin_dates_tmp})"
+            f"SELECT DISTINCT origin_date FROM {nowcasts_schema}.null_scores"
+            f" WHERE origin_date IN (SELECT origin_date FROM {origin_dates_tmp}){target_clause}"
         )
     hook.run(f"DELETE FROM {origin_dates_tmp} WHERE origin_date IN ({skip_condition})")
 

@@ -268,7 +268,7 @@ def _cross_lag_chart(metric, ylabel, log_scale, baseline_y, stat="mean"):
     data = compute_cross_lag_data(scores, metric, GEO_TYPE, _model_config_lookup, NULL_NOWCASTERS, stat=stat)
     _sel = alt.selection_point(fields=["model"], bind="legend", toggle=True)
     y_enc = alt.Y("val:Q", title=ylabel, scale=alt.Scale(type="log", nice=False) if log_scale else alt.Undefined)
-    x_enc = alt.X("lag:Q", title="Lag (weeks)")
+    x_enc = alt.X("lag:Q", title="Lag (weeks)" if SNAP_TO_DOW else "Lag (days)")
     _tooltip = [
         alt.Tooltip("model:N", title="Model"),
         alt.Tooltip("lag:Q", title="Lag"),

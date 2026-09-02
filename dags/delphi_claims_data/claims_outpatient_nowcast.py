@@ -52,6 +52,7 @@ claims_data_outpatient_nowcast_evaluation = make_nowcast_evaluation_dag(
     notebook_path="include/nowcasting/evaluation_notebook.md",
     versioned_table="outpatient_ov",
     preferred_dow="Wed",
+    snap_to_dow=False,
     lookback_days=_CLAIMS_LOOKBACK_DAYS,
     geo_types=_CLAIMS_GEO_TYPES,
     exclude_geos=_CLAIMS_EXCLUDE_GEOS,

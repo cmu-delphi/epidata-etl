@@ -171,10 +171,16 @@ def render(
                 }
             )
         )
+        _target_end_date_expr = f"time_value::date - mod(EXTRACT(DOW FROM time_value::date)::int - {dow_int} + 7, 7)"
         truth_query = (
             Path("include/sql/nowcasting/truth_query.sql")
             .read_text()
-            .format(versioned_schema=versioned_schema, versioned_table=versioned_table, dow=dow_int)
+            .format(
+                versioned_schema=versioned_schema,
+                versioned_table=versioned_table,
+                dow=dow_int,
+                target_end_date_expr=_target_end_date_expr,
+            )
         )
 
         typer.echo(f"Assembling data for {pipeline} {start_date}–{end_date} ({preferred_dow})")

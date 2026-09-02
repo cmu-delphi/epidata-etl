@@ -479,6 +479,7 @@ def make_nowcast_evaluation_dag(
                 versioned_schema=versioned_schema,
                 versioned_table=versioned_table,
                 dow_int=dow_int,
+                snap_to_dow=snap_to_dow,
                 start_date=start_date,
                 end_date=end_date,
                 artifacts=artifacts,
