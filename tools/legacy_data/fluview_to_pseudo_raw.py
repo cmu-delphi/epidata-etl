@@ -47,18 +47,6 @@ CDC_HEADER = [
     "TOTAL PATIENTS",
 ]
 
-CENSUS_REGION_NAMES = {
-    1: "New England",
-    2: "Mid-Atlantic",
-    3: "East North Central",
-    4: "West North Central",
-    5: "South Atlantic",
-    6: "East South Central",
-    7: "West South Central",
-    8: "Mountain",
-    9: "Pacific",
-}
-
 app = typer.Typer(add_completion=False)
 
 
@@ -71,7 +59,8 @@ def region_to_tier_and_cdc(region: str) -> tuple[str, str, str]:
         return "hhs", "HHS Regions", f"Region {num}"
     if region.startswith("cen"):
         num = int(region.removeprefix("cen"))
-        return "cen", "Census Regions", CENSUS_REGION_NAMES[num]
+        # Live CDC sheets carry division names; normalize_table.sql also accepts the number.
+        return "cen", "Census Regions", str(num)
     raise ValueError(f"Unrecognized legacy region: {region!r}")
 
 
