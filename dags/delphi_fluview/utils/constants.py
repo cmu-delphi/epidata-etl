@@ -37,13 +37,50 @@ RESP_LAB_PH_ASSET = Asset("fluview/resp_lab_ph")
 # is seasonal (different columns), so it is pulled/normalized separately.
 STATE_TIER_MARKER = "_sta_"
 
+# CDC header text -> raw-table column name. One dict covers all three sheets; names
+# never collide across sheets. A header name missing here fails the pull loudly.
+CDC_TO_RAW_COLUMN = {
+    "REGION TYPE": "region_type",
+    "REGION": "region",
+    "YEAR": "year",
+    "WEEK": "week",
+    "SEASON_DESCRIPTION": "season",
+    "% WEIGHTED ILI": "pct_weighted_ili",
+    "%UNWEIGHTED ILI": "pct_unweighted_ili",
+    "AGE 0-4": "age_0_4",
+    "AGE 25-49": "age_25_49",
+    "AGE 25-64": "age_25_64",
+    "AGE 5-24": "age_5_24",
+    "AGE 50-64": "age_50_64",
+    "AGE 65": "age_65",
+    "ILITOTAL": "ilitotal",
+    "NUM. OF PROVIDERS": "num_providers",
+    "TOTAL PATIENTS": "total_patients",
+    "TOTAL SPECIMENS": "total_specimens",
+    "TOTAL A": "total_a",
+    "TOTAL B": "total_b",
+    "PERCENT POSITIVE": "pct_positive",
+    "PERCENT A": "pct_a",
+    "PERCENT B": "pct_b",
+    "A (2009 H1N1)": "a_h1n1_2009",
+    "A (H3)": "a_h3",
+    "A (Subtyping not Performed)": "a_no_subtype",
+    "B": "b",
+    "BVic": "b_vic",
+    "BYam": "b_yam",
+    "H3N2v": "h3n2v",
+    "A (H5)": "a_h5",
+}
+
 # --------------------------------------------------------------------------- #
-# Raw-table column names (safe snake_case) in CDC column order.
+# Raw-table column names (safe snake_case).
 #
-# The pull step rewrites the CDC header (which has spaces / % / parens that are
-# not valid Postgres identifiers) to these names before COPY, so normalize SQL
-# can reference clean columns. Order MUST match the live CDC header
-# (verified 2026-07, issue 202629 -- RESEARCH §11).
+# The pull step reads the CDC header off line 2 of each sheet and maps every
+# name through CDC_TO_RAW_COLUMN, so list order here no longer needs to match
+# the CDC header order -- these lists just define which columns the raw table
+# has. A given file may carry only a subset of them: e.g. a_h5 is absent from
+# public-health-lab sheets before issue 202431, and is loaded as an empty
+# (NULL after normalize) column.
 # --------------------------------------------------------------------------- #
 
 # ILINet.csv
