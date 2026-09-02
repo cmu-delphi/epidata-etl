@@ -1,4 +1,4 @@
-"""Nowcast configurations tested by the claims_data_nowcast_evaluation DAG.
+"""Nowcast configurations tested by the claims_data_outpatient_nowcast_evaluation DAG.
 
 Kept separate from NOWCAST_CONFIGS in constants.py so candidate models can be
 added and iterated on without touching the production nowcast DAG.  See

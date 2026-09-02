@@ -45,7 +45,7 @@ claims_data_nowcast = make_nowcast_dag(
     source="outpatient_ov",
 )
 
-claims_data_nowcast_evaluation = make_nowcast_evaluation_dag(
+claims_data_outpatient_nowcast_evaluation = make_nowcast_evaluation_dag(
     CONST.PIPELINE_ID,
     EVAL_CONFIGS,
     _DATE_QUERY,
@@ -56,5 +56,6 @@ claims_data_nowcast_evaluation = make_nowcast_evaluation_dag(
     geo_types=_CLAIMS_GEO_TYPES,
     exclude_geos=_CLAIMS_EXCLUDE_GEOS,
     extra_tags=[GLOBAL_CONST.TAG_NOWCAST],
+    eval_dag_name=f"{CONST.PIPELINE_ID}_outpatient_nowcast_evaluation",
     source="outpatient_ov",
 )
