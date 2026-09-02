@@ -173,7 +173,7 @@ issue):
   layout with the issue folded into the name, no unpacking. By default it keeps the last
   pull per issue that has all four geo tiers, which reproduces legacy's final state with
   about one fifteenth of the runs. `--all-pulls` replays every pull as its own version.
-- `tools/legacy_data/fluview_to_pseudo_raw.py` rebuilds ILINet sheets for issues before
+- `tools/legacy_data/fluview_to_pseudo_raw.py` writes ILINet-only zips for issues before
   201740 from the legacy table, national, HHS and census geo tiers only. `source_date` is the
   issue's earliest legacy `release_date`. Census divisions are written as numbers.
 

@@ -5,18 +5,19 @@
 #     "typer>=0.12",
 # ]
 # ///
-"""Convert the legacy `epidata.fluview` table into pseudo-raw gzipped CSVs.
+"""Convert the legacy `epidata.fluview` table into pseudo-raw zips.
 
-Each output file mimics the CDC ILINet sheet exactly as `fluview_asset.py` would
-have uploaded it to S3 for one pre-201740 issue (preamble line, CDC header, one
-row per legacy row), so `fluview_backfill_asset.py` can replay it. FluView only
-went through Airflow starting with issue 201740; older issues live solely in the
-legacy `fluview` table, split by geo tier (`nat` / `hhs` / `cen`) the same way
-the live pipeline splits them.
+Each output file mimics the zip `fluview_asset.py` would have uploaded to S3 for
+one pre-201740 issue, with `ILINet.csv` as its only member (preamble line, CDC
+header, one row per legacy row), so `fluview_backfill_asset.py` can replay it.
+FluView only went through Airflow starting with issue 201740; older issues live
+solely in the legacy `fluview` table, split by geo tier (`nat` / `hhs` / `cen`)
+the same way the live pipeline splits them.
 """
 
 import csv
-import gzip
+import io
+import zipfile
 from pathlib import Path
 
 import duckdb
@@ -103,13 +104,22 @@ def build_query(max_issue: int) -> str:
     """
 
 
-def write_csv_gz(path: Path, rows: list[list[str]]) -> None:
+def write_zip(path: Path, rows: list[list[str]]) -> None:
+    """Write one geo tier's pseudo-raw zip whose only member is ILINet.csv."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    with gzip.open(path, "wt", newline="") as f:
-        writer = csv.writer(f)
-        writer.writerow([PREAMBLE])
-        writer.writerow(CDC_HEADER)
-        writer.writerows(rows)
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow([PREAMBLE])
+    writer.writerow(CDC_HEADER)
+    writer.writerows(rows)
+    with zipfile.ZipFile(path, "w") as zf:
+        # Fixed date_time keeps the output byte-stable across runs; an explicit
+        # ZipInfo ignores the ZipFile-level compression default, so it's passed here too.
+        zf.writestr(
+            zipfile.ZipInfo("ILINet.csv", date_time=(1980, 1, 1, 0, 0, 0)),
+            buf.getvalue(),
+            compress_type=zipfile.ZIP_DEFLATED,
+        )
 
 
 @app.command()
@@ -152,22 +162,22 @@ def main(
     file_plans = []
     for (issue, tier), rows in sorted(groups.items()):
         stamp = issue_to_source_date[issue]
-        path = out_dir / "fluview" / stamp / f"ilinet_{tier}_{issue}_{stamp}T000000.csv.gz"
+        path = out_dir / "fluview" / stamp / f"{tier}_{issue}_{stamp}T000000.zip"
         file_plans.append((path, rows))
 
     if dry_run:
-        typer.echo(f"Would write {len(file_plans)} files:")
+        typer.echo(f"Would write {len(file_plans)} zips:")
         for path, rows in file_plans:
             typer.echo(f"  {path}  ({len(rows)} rows)")
     else:
         for path, rows in file_plans:
-            write_csv_gz(path, rows)
-        typer.echo(f"Wrote {len(file_plans)} files under {out_dir}")
+            write_zip(path, rows)
+        typer.echo(f"Wrote {len(file_plans)} zips under {out_dir}")
 
     issues = sorted(issue_to_source_date)
     source_dates = sorted(issue_to_source_date.values())
     typer.echo("--- summary ---")
-    typer.echo(f"files: {len(file_plans)}")
+    typer.echo(f"zips: {len(file_plans)}")
     typer.echo(f"total rows: {sum(len(rows) for _, rows in file_plans)}")
     if issues:
         typer.echo(f"issue range: {issues[0]} .. {issues[-1]} ({len(issues)} issues)")
