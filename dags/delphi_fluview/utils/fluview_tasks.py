@@ -4,7 +4,7 @@ Why this isn't ``S3ToPostgresOperator`` (like nrevss): the FluView S3 CSVs are
 not COPY-ready. Two problems the standard operator can't handle:
 
 1. Each sheet keeps CDC's 1-line human preamble *before* the real header row
-   (RESEARCH §7), so the operator would read the preamble as the header.
+   , so the operator would read the preamble as the header.
 2. The CDC header names have spaces / ``%`` / parentheses (e.g. ``AGE 0-4``,
    ``A (2009 H1N1)``) which are not valid Postgres identifiers.
 

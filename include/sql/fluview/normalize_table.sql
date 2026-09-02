@@ -8,7 +8,7 @@
 --
 -- Output also carries a constant fill_method = 'source'; reconstruct_ny.sql later
 -- inserts New York rows into this same table with a different fill_method.
--- Geo mapping (RESEARCH §4): CDC REGION TYPE / REGION -> geo_type / geo_value.
+-- Geo mapping: CDC REGION TYPE / REGION -> geo_type / geo_value.
 --   National        -> nation / us
 --   HHS Regions     -> hhs    / <region number>
 --   Census Divisions-> census_division / <division number 1-9>

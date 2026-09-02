@@ -4,8 +4,8 @@ Consumes the three assets emitted by ``fluview_asset.py`` (ilinet /
 resp_lab_clinical / resp_lab_ph), reshapes each CDC sheet into long
 ``(signal, geo_type, geo_value,
 fill_method, time_value, value)`` rows, and versions each sheet into its own
-table in the ``fluview_versioned`` schema. Follows the nrevss pipeline template;
-see ``dags/delphi_fluview/RESEARCH.md`` for the design rationale.
+table in the ``fluview_versioned`` schema. ``README.md`` explains the flow and
+``INDICATOR_ANALYSIS_SUMMARY.md`` records the design decisions.
 
 Shape notes:
 - **One versioned table per sheet**, each published as its own cast-api source:

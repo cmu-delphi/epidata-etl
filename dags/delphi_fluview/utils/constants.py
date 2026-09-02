@@ -1,13 +1,13 @@
 """Constants for the FluView (ILINet / respiratory lab) S3 -> Postgres pipeline.
 
-Design decisions live in ``dags/delphi_fluview/RESEARCH.md`` and the official
-spec ``INDICATOR_ANALYSIS_SUMMARY.md``. Key ones the code below encodes:
+Design decisions live in ``INDICATOR_ANALYSIS_SUMMARY.md``; ``README.md`` explains
+the pipeline. Key ones the code below encodes:
 
 - One long table *per CDC sheet*, all in the ``fluview_versioned`` schema:
   ``ilinet`` / ``resp_lab_clinical`` / ``resp_lab_ph``. Each is a separate
   cast-api source (``fluview_ilinet`` / ``fluview_resp_lab_clinical`` /
   ``fluview_resp_lab_ph``), the same one-DAG-many-versioned-tables pattern
-  claims_data uses (RESEARCH §0).
+  claims_data uses.
 - CDC labels the two lab sheets WHO/NREVSS, but asked us to publish them under
   ``resp_lab`` instead: "NREVSS" names the surveillance system and is reused for
   many other pathogens, so it is the wrong label for these flu-specific tables.
@@ -15,12 +15,12 @@ spec ``INDICATOR_ANALYSIS_SUMMARY.md``. Key ones the code below encodes:
   sheet and ``resp_lab_ph`` the public-health-lab sheet.
 - Every table has the vanilla cast-api base shape
   ``(signal, geo_type, geo_value, fill_method, time_value, value)`` + report_time.
-- Everything else is folded into the ``signal`` name (Option A, RESEARCH §10): flu
+- Everything else is folded into the ``signal`` name (Option A): flu
   type/subtype and ILINet age buckets are part of the signal string, so there are
   no extra key columns. Signal names carry no sheet prefix -- the source name
   already says which sheet a signal came from.
 - The resp_lab_ph sheet's *state* tier is seasonal (SEASON_DESCRIPTION) while
-  every other tier/sheet is weekly (YEAR, WEEK) -- RESEARCH §2/§11. Every raw
+  every other tier/sheet is weekly (YEAR, WEEK). Every raw
   table carries all three time columns (year, week, season); a sheet/tier that
   doesn't use one just loads it as an empty string, so one raw table and one
   normalize step cover both time shapes.
@@ -142,7 +142,7 @@ RESP_LAB_PH_COLUMNS = [
 ]
 
 # --------------------------------------------------------------------------- #
-# Signal vocabulary (RESEARCH §10.1). Each entry maps a raw column to the
+# Signal vocabulary. Each entry maps a raw column to the
 # published ``signal`` name. ``exclude_geo_types`` is an optional list of geo
 # types to null the column out for before melting (used to drop state-level
 # weighted ILI per the spec: state values aren't comparable, so we don't
@@ -164,7 +164,7 @@ ILINET_SIGNALS = {
     "num_providers": {"signal": "num_providers"},
     "total_patients": {"signal": "num_patients"},
     # Age-split ILI numerators. DB naming follows the age *range*, not the CSV
-    # column order (RESEARCH §11). age_25_64 is the intentionally overlapping bucket.
+    # column order. age_25_64 is the intentionally overlapping bucket.
     "age_0_4": {"signal": "num_ili_age_0_4"},
     "age_5_24": {"signal": "num_ili_age_5_24"},
     "age_25_64": {"signal": "num_ili_age_25_64"},

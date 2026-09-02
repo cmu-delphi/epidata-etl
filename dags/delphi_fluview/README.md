@@ -1,105 +1,64 @@
-# Fluview Data Investigation
+# FluView
 
-Migration facts, legacy replay and deferred ideas live in `FLUVIEW.md`.
+Port of the legacy `delphi-epidata/src/acquisition/fluview` acquisition to this
+Airflow project. This file explains how the pipeline works and records what we
+learned about the source and the legacy data during the migration. The design
+decisions themselves (what to publish, naming, geo handling) live in
+`INDICATOR_ANALYSIS_SUMMARY.md`; where a section below implements one of them it
+says so rather than repeating the argument.
 
-- Original pipeline source [here](https://github.com/cmu-delphi/delphi-epidata/tree/dev/src/acquisition/fluview).
+- Legacy source: [delphi-epidata/src/acquisition/fluview](https://github.com/cmu-delphi/delphi-epidata/tree/dev/src/acquisition/fluview).
+- Upstream: the CDC FluView dashboard's internal API. See "Data access" in the
+  analysis summary for the endpoints and what they return.
 
-## Source
+## Pipeline
 
-The data comes from a public CDC API. There is a metadata endpoint, which
-describes the geography mappings, the current season, and the available data
-tiers. There is a data download endpoint, which accepts a JSON payload
-describing the desired data and returns a zip file containing csvs for each
-signal sheet. Each zip file is about 200KB and ~723KB uncompressed.
+`fluview_asset.py` polls the CDC metadata endpoint weekly until the current issue
+advances past the Airflow Variable `fluview_last_issue`, downloads one zip per geo
+tier (`nat`, `hhs`, `cen`, `sta`), and writes each of the zip's three sheets to S3
+as `fluview/<YYYYMMDD>/<sheet>_<tier>_<YYYYMMDDTHHMMSS>.csv.gz`, verbatim. One
+asset per sheet (`fluview/ilinet`, `fluview/resp_lab_clinical`,
+`fluview/resp_lab_ph`) carries the four tier keys.
 
-## Data Suppression Investigation
+`fluview_pipeline.py` fires when all three assets have been emitted for a pull and
+runs the same chain for every sheet, driven by the `SHEETS` registry in
+`utils/constants.py`:
 
-From the most recent data download (2026-03-05), we see that wILI data is just
-never reported for state level data. The script below reports
+    pull -> normalize -> reconstruct_ny -> melt -> versioning
 
-```
-nat: 0/73 wILI suppressed (0.0%)
-hhs: 0/730 wILI suppressed (0.0%)
-cen: 0/657 wILI suppressed (0.0%)
-sta: 3773/3774 wILI suppressed (100.0%)
-```
+- **pull** (`utils/fluview_tasks.py`) streams the tier files, drops CDC's one-line
+  preamble, reads the CDC header on line 2, maps each name through
+  `CDC_TO_RAW_COLUMN` and lays the rows out in the raw table's column order. A
+  column the file lacks loads as empty; an unknown CDC name fails the pull, which
+  is wanted when CDC adds a column. This is why the stock `S3ToPostgresOperator`
+  is not used. An empty key list still creates a header-only raw table, so sheets
+  that do not exist for old issues run to completion with zero rows.
+- **normalize** (`normalize_table.sql`) casts value columns to doubles (`X` and
+  empty become NULL), maps `REGION TYPE`/`REGION` to `geo_type`/`geo_value` (table
+  below), and computes `time_value` as the epiweek's week-ending Saturday. Rows
+  with a non-empty `SEASON_DESCRIPTION` (the public-health-lab state tier) use week
+  40 of the season's starting year; all other rows use `YEAR` and `WEEK`. Every
+  raw table has all three time columns so the two tiers share one table.
+- **reconstruct_ny** (`reconstruct_ny.sql`) inserts a synthetic `ny` row per week
+  into the normalized table from `nyc` and `ny_minus_nyc`, implementing the combine
+  rule in the analysis summary: count columns are summed, rate columns are
+  recomputed as pooled ratios from the summed numerators and denominator, and a
+  column is only filled when both parts have a value. `ny` rows carry
+  `fill_method = 'nyc_plus_ny_minus_nyc'`; everything else is `'source'`.
+- **melt** (`melt_to_long.sql`) unpivots the value columns into
+  `(signal, geo_type, geo_value, fill_method, time_value, value)` with one
+  VALUES-lateral scan, renaming columns to published signal names and dropping
+  NULLs. `exclude_geo_types` on a signal nulls it for those geo types first; it is
+  how state-level weighted ILI is dropped.
+- **versioning** runs the shared SCD2 task group once per sheet into
+  `fluview_versioned.{ilinet,resp_lab_clinical,resp_lab_ph}`. The queue keys on
+  `(dag_id, version_table_name)`, so the three tables version independently even
+  though they share a run.
 
-The original pipeline was designed to handle this, by filling wILI with ILI
-values when an X is encountered. A little strange though, that it frames it as a
-rare fallback, rather than a regular occurrence.
+### Three tables, one DAG
 
-```py
-import io, zipfile, csv, requests
-from collections import defaultdict
-
-METADATA_URL = "https://gis.cdc.gov/flu2/GetPhase02InitApp?appVersion=Public"
-DOWNLOAD_URL = "https://gis.cdc.gov/flu2/PostPhase02DataDownload"
-HEADERS = {"User-Agent": "delphibot/1.0 (+https://delphi.cmu.edu/)"}
-
-data = requests.get(METADATA_URL, headers=HEADERS).json()
-
-def get_tier_id(name):
-    for row in data["regiontypes"]:
-        if row["description"] == name:
-            return row["regiontypeid"]
-
-season_id = int(data["mmwr"][-1]["seasonid"])
-season_ids = [season_id - 1, season_id]
-
-tier_configs = {
-    "nat": (get_tier_id("National"), [0]),
-    "hhs": (get_tier_id("HHS Regions"), sorted(set(r["hhsregionid"] for r in data["hhsregion"]))),
-    "cen": (get_tier_id("Census Divisions"), sorted(set(r["censusregionid"] for r in data["censusregions"]))),
-    "sta": (get_tier_id("State"), sorted(set(r["stateid"] for r in data["states"]))),
-}
-
-def entry(num, name=None):
-    return {"ID": num, "Name": name if name else num}
-
-for tier, (tier_id, location_ids) in tier_configs.items():
-    resp = requests.post(DOWNLOAD_URL, json={
-        "AppVersion": "Public",
-        "DatasourceDT": [entry(1, "ILINet"), entry(0, "WHO_NREVSS")],
-        "RegionTypeId": tier_id,
-        "SubRegionsDT": [entry(loc) for loc in location_ids],
-        "SeasonsDT": [entry(s) for s in season_ids],
-    }, headers=HEADERS)
-
-    total = wili_x = 0
-    with zipfile.ZipFile(io.BytesIO(resp.content)) as zf:
-        with zf.open("ILINet.csv") as f:
-            for row in csv.reader(io.StringIO(f.read().decode("utf-8"))):
-                if len(row) < 6 or row[0] == "REGION TYPE":
-                    continue
-                if row[5] == "X":
-                    continue
-                total += 1
-                if row[4] == "X":
-                    wili_x += 1
-
-    print(f"{tier}: {wili_x}/{total} wILI suppressed ({100*wili_x/total:.1f}%)")
-```
-
-## Pipeline (`fluview` DAG)
-
-`fluview_asset.py` downloads the CDC zips and lands 12 objects in S3 (4 geo tiers
-× 3 sheets), emitting one asset per sheet (`fluview/ilinet`,
-`fluview/resp_lab_clinical`, `fluview/resp_lab_ph`). The `fluview` pipeline DAG
-(`fluview_pipeline.py`) consumes all
-three and versions **each sheet into its own table**. Design rationale lives in
-`RESEARCH.md` (engineering companion) and `INDICATOR_ANALYSIS_SUMMARY.md`
-(the official spec). It follows the nrevss pipeline template.
-
-Flow: `resolve_pipeline_config` → `create_schemas` + `create_long_table_*` →
-`pull_*` → `normalize_*` → `insert_*` → `reconstruct_ny_*` → per-sheet
-versioning → cleanup.
-
-### Three sources, one DAG
-
-Each CDC sheet is published as its own cast-api source, backed by its own
-versioned table in the shared `fluview_versioned` schema — the same
-one-DAG-many-versioned-tables pattern `claims_data` uses for
-`inpatient_adm` / `outpatient_ov`:
+Each sheet is its own cast-api source over its own versioned table (the naming
+decision is in the analysis summary under "Display names"):
 
 | Sheet                               | cast-api source             | Table                                 |
 |-------------------------------------|-----------------------------|---------------------------------------|
@@ -107,104 +66,145 @@ one-DAG-many-versioned-tables pattern `claims_data` uses for
 | `ICL_NREVSS_Clinical_Labs.csv`      | `fluview_resp_lab_clinical` | `fluview_versioned.resp_lab_clinical` |
 | `ICL_NREVSS_Public_Health_Labs.csv` | `fluview_resp_lab_ph`       | `fluview_versioned.resp_lab_ph`       |
 
-#### Why `resp_lab` and not `nrevss`
-
-CDC asked us to publish the two lab sheets under the term **`resp_lab`** rather
-than `nrevss`: "NREVSS" names the surveillance system, and that name is used to
-designate lab data for many other pathogens, so it is the wrong label for these
-flu-specific tables. `fluview_resp_lab` is the umbrella term;
-`fluview_resp_lab_clinical` is the clinical-lab sheet and `fluview_resp_lab_ph`
-the public-health-lab sheet. The CDC file names still say `ICL_NREVSS_*` — that
-is the vendor's naming and we leave it alone.
-
-Why split rather than one `fluview_versioned.main`:
-
-- cast-api has no per-source signal filter — a source *is* a table
-  (`SOURCE_TO_TABLE_NAME`), so three endpoints over one table would return
-  identical results.
-- The metadata materialized views (`*_time_value`, `*_other_keys`, `*_latest`)
-  are per table. The public-health-lab **state** tier is seasonal, so its
-  `time_value` is always week 40; sharing a table would drag ILINet's and the
-  clinical labs' coverage and time-range metadata down with it.
-- The versioning queue keys on `(dag_id, version_table_name)`, so the three
-  version independently.
-
-They stay in **one** DAG because they come from one CDC download and are one
-atomic issue: they should succeed or fail together for a given issue.
-
-### Shape
-
-- **Long / vanilla base table, one per sheet.** Each is
-  `(signal, geo_type, geo_value, fill_method, time_value, value)` + report_time.
-  Flu type/subtype and ILINet age buckets are folded into the `signal` name
-  ("Option A"), so there are **no extra key columns**. Signal vocabulary lives in
-  `utils/constants.py` (`ILINET_SIGNALS` / `RESP_LAB_CLINICAL_SIGNALS` /
-  `RESP_LAB_PH_SIGNALS`).
-
-- **Signal names carry no sheet prefix.** The source name already says which
-  sheet a signal came from, so clinical positivity is
-  `fluview_resp_lab_clinical` / `pct_positive`, not `clinical_pct_positive`. Note
-  this makes `total_specimens`, `positive_a` and `positive_b` appear in *both*
-  `fluview_resp_lab_clinical` and `fluview_resp_lab_ph` — they are genuinely
-  different measurements (clinical labs vs. public-health labs) and the source
-  disambiguates them.
-
-- **Pull can't use `S3ToPostgresOperator`.** The CDC CSVs keep a 1-line preamble
-  before the header, and the header names have spaces / `%` / parens that aren't
-  valid Postgres identifiers. `utils/fluview_tasks.py` strips the preamble,
-  rewrites the header to safe snake_case names, concatenates tiers, and COPYs to
-  an all-TEXT staging table.
-
-- **Public-health-lab state tier is seasonal.** Its `SEASON_DESCRIPTION` replaces
-  `YEAR, WEEK`, so it's pulled and normalized separately (`time_mode='seasonal'`,
-  `epiweek = week 40 of the season's start year`) from the weekly nat/hhs/cen
-  tiers. Both land in the same `resp_lab_ph` long table.
-
-- **`time_value`** = the epiweek's week-ending Saturday, computed in SQL from the
-  "MMWR week 1 contains Jan 4" identity.
-
-- **wILI** is dropped at the state level (systematically suppressed and not
-  comparable across states); we do **not** fall back to unweighted ILI there.
+Separate tables rather than one `main`: a cast-api source is a table, and the
+per-table metadata views (`*_time_value`, `*_latest`) would otherwise mix the
+seasonal public-health-lab state tier (always week 40) into ILINet's time range.
+Signal names carry no sheet prefix because the source already says which sheet a
+signal came from; `total_specimens`, `positive_a` and `positive_b` therefore
+appear in both lab sources and mean different measurements. The sheets stay in
+one DAG because they are one CDC download and one issue.
 
 ### Geo mapping
 
-CDC `REGION TYPE`/`REGION` → `geo_type`/`geo_value` (see
-`include/sql/fluview/normalize_table.sql`):
+| REGION TYPE      | geo_type          | geo_value                                      |
+|------------------|-------------------|------------------------------------------------|
+| National         | `nation`          | `us`                                           |
+| HHS Regions      | `hhs`             | region number                                  |
+| Census Divisions | `census_division` | division number `1`-`9`                        |
+| States           | `state`           | two-letter abbreviation; `nyc`, `ny_minus_nyc` |
 
-| REGION TYPE       | geo_type  | geo_value                         |
-|-------------------|-----------|-----------------------------------|
-| National          | `nation`  | `us`                              |
-| HHS Regions       | `hhs`     | region number                     |
-| Census Divisions  | `census_division` | division number `1`-`9`   |
-| States            | `state`   | 2-letter abbrev                   |
+CDC sends census divisions as names ("New England"); `normalize_table.sql` maps
+the nine names to numbers and also accepts a bare number, which the pseudo-raw
+replay files use. Numeric `census_division` matches the geomap crosswalk, nssp and
+sleepcycle; legacy `cen1`..`cen9` are divisions `1`..`9`. The state tier also
+carries `pr`, `vi`, `dc`, `gu`, `mp` and `as`.
 
-CDC sends census divisions as *names* ("New England"), not numbers; the nine are
-mapped explicitly in `normalize_table.sql`. `census_division` + numeric geo_value
-matches the repo convention used by the geomap crosswalk, nssp and sleepcycle —
-the legacy epidata `cen1`..`cen9` codes correspond to divisions `1`..`9`.
+## Legacy data inventory
 
-### New York reconstruction
+- Legacy table `epidata.fluview` (local DuckDB copy via `tools/legacy_data/copy_fluview.py`,
+  2.84M rows) holds 1,065 issues, 200347 through 202631. Columns: `release_date`, `issue`,
+  `epiweek`, `region`, `lag`, `num_ili`, `num_patients`, `num_providers`, `wili`, `ili`,
+  `num_age_0..5`.
+- Legacy age columns map to CDC header names as follows: `num_age_0` is `AGE 0-4`,
+  `num_age_1` is `AGE 5-24`, `num_age_2` is `AGE 25-64`, `num_age_3` is `AGE 25-49`,
+  `num_age_4` is `AGE 50-64`, `num_age_5` is `AGE 65`. The CSV column order differs from
+  the numbering, so the mapping is not positional.
+- Legacy stored every CDC pull as four tier zips, `ilinet_{nat,hhs,cen,sta}_<issue>_<ts>.zip`,
+  kept in `_local/flu_data_archive.tar.gz` (1.8 GB, about 37,000 zips, also holds unrelated
+  Google Flu Trends CSVs). The archive covers issues 201740 through 202631, which is exactly
+  the set of legacy issues at or after 201740 (456 issues). Both sides lack 202539 through
+  202544, a CDC outage.
+- Issues before 201740 (609 issues, 198,813 rows) exist only as legacy table rows, for the
+  national, HHS and census tiers. HHS regions start at issue 200949, census divisions at
+  201611. Each of those issues is a partial snapshot, often a single season. That is safe
+  to replay because the versioning system only closes absent rows on patch inserts.
+- Lab sheets appear in the archive from issue 201839, matching when the legacy clinical
+  and public-health lab tables started. Lab sheets never need pseudo-raw files. The legacy
+  `fluview_clinical` and `fluview_public` tables were not copied; the legacy public-labs
+  loader had been disabled after CDC added the `A (H5)` column.
+- Nearly every issue was pulled 15 to 25 times (legacy cron ran about three times a day
+  until the issue advanced); 1,814 (tier, issue) pairs have more than one pull. Issue
+  202538 has pulls spread across 50 days of the CDC outage. Legacy kept the first
+  `release_date` and the last values.
+- Only four pre-2017 issues carry two release dates, always adjacent days, and no two
+  issues share a `MIN(release_date)`.
 
-CDC never emits a full New York row — it reports `New York` (NY **excluding**
-NYC → `ny_minus_nyc`) and `New York City` (`nyc`) separately. Like the old
-epidata
-pipeline, we synthesize a combined `ny` (`reconstruct_ny_*` task +
-`include/sql/fluview/reconstruct_ny.sql`), once per sheet against that sheet's
-own long table:
+## CDC file format across eras (2017 to 2026)
 
-- **Count signals** (num_ili, num_patients, providers, age buckets, resp-lab
-  specimen & positive counts) → **straight sum** of `nyc` + `ny_minus_nyc`.
-- **Rate signals** (`fluview_ilinet` `ili`; `fluview_resp_lab_clinical`
-  `pct_positive`,
-  `pct_positive_a`, `pct_positive_b`) → **recomputed as a pooled ratio**
-  `scale * Σnumerator / Σdenominator`, i.e. combine the underlying
-  numerator/denominator counts and re-divide — **not** an average of the two
-  rates. This resolves the spec's open "straight vs. weighted combine" question:
-  the denominator (patients / specimens) provides the implicit weighting.
-  Every rate's numerator and denominator live in the same sheet, so no sheet
-  needs to read another's table. `fluview_resp_lab_ph` publishes only counts, so it
-  has no rate reconstruction.
-- Both `nyc` **and** `ny_minus_nyc` must contribute for a given `(signal, week)`,
-  else that `ny` cell is skipped (a partial sum would understate the state).
-- `ny` rows are tagged `fill_method = 'nyc_plus_ny_minus_nyc'` to flag their
-  derived provenance (`nyc`/`ny_minus_nyc` keep `'source'`).
+- Every sheet CSV is: line 1 a one-line human preamble, line 2 the CDC header, then data
+  rows with `X` for suppressed cells. The lab preambles are quoted paragraphs but stay on a
+  single physical line.
+- ILINet header has been stable since 2017. Public-health labs gained `A (H5)` around
+  issue 202431. The lab zip members are `WHO_NREVSS_*` before 2026 and `ICL_NREVSS_*` after.
+- The census tier's `REGION TYPE` is `Census Regions` and `REGION` is a division name,
+  not a number. National rows carry `REGION` = `X`.
+- Header cells and some values carry stray trailing spaces (`Season 2023-24 `).
+- The public-labs state tier carries American Samoa (9,596 archive rows), Guam and the
+  Northern Mariana Islands. Legacy published `as` and `gu`.
+
+## Validation against legacy (2026-08-26)
+
+A coworker's cell-level diff at issue 202632 had zero unexplained cells and we reproduced
+it. The one value-level difference is legacy `ny` sitting about 4 patients per week above
+`nyc + ny_minus_nyc`. Root cause is CDC's own hierarchy: HHS region 9 and census division
+9 carry exactly six providers of Pacific-territory volume that no state row attributes,
+and legacy's least-squares imputation smeared that into `ny`. The summed value this
+pipeline publishes is the defensible one.
+
+Other known differences:
+
+- Legacy dropped an ILINet row when unweighted ILI was `X` and a lab row when total
+  specimens was `X`. This pipeline keeps every non-null cell, so it publishes more rows.
+- Eight states are suppressed, not absent, from issue 202539 on: AK, CT, HI, NYC, OK, OR,
+  SD, UT.
+- Legacy's pre-2017w40 synthetic state tier (`fluview_imputed`) has no counterpart here.
+  Historical comparisons must run per issue, not on the flat latest table.
+
+A one-off analysis of CDC's internal consistency (national versus sum of regions) over
+the archive lives outside the repo in `_local/tools/fluview_source_quality.py`. When
+comparing, filter residuals to weeks where every member reported, otherwise suppression
+at the reporting frontier dominates.
+
+## Legacy replay
+
+Two tools turn the legacy material into files in the live S3 layout, with the issue added
+to the name (`fluview/<YYYYMMDD>/<sheet>_<tier>_<issue>_<ts>.csv.gz`; live files omit the
+issue):
+
+- `tools/legacy_data/fluview_archive_to_raw.py` unpacks the archive zips. By default it
+  keeps the last pull per issue that has all four tiers, which reproduces legacy's final
+  state with about one fifteenth of the runs. `--all-pulls` replays every pull as its own
+  version.
+- `tools/legacy_data/fluview_to_pseudo_raw.py` rebuilds ILINet sheets for issues before
+  201740 from the legacy table, national, HHS and census tiers only. `source_date` is the
+  issue's earliest legacy `release_date`. Census divisions are written as numbers.
+
+`fluview_backfill_asset` lists the `fluview/` prefix, groups files by pull timestamp, and
+emits the three sheet assets from one task instance per pull, so the pipeline runs once per
+issue in issue order through the run queue. Lab assets for issues before 201839 carry
+empty key lists; the pipeline creates empty raw tables for them.
+
+Remaining steps: run both tools for real, upload the output to the production bucket,
+run the backfill, compare per issue against legacy, then cut over. Before publishing,
+check whether cast-api validates `geo_value` against a list that lacks `as` and `gu`.
+
+## Decisions (2026-09-02)
+
+- Replay policy is last pull per issue. Replaying repeated pulls would add versions and
+  `pipeline_runs` rows without changing the final state, and was judged not worth the
+  run count for now.
+- Storing the tier zips as-is was deferred (see below) to limit the number of concurrent
+  refactors.
+- The work is a stack of small atomic commits so each piece can be moved or shelved on
+  its own.
+
+## Deferred ideas
+
+Recorded so they are not lost. None is needed for the migration.
+
+- **Store the tier zips as-is.** The asset DAG could write CDC's four zips to S3 instead of
+  splitting them into twelve gzipped CSVs. The live feed, the legacy archive and the
+  pseudo-raw files would then share one artifact type, the backfill DAG would become
+  "list zips, emit one event per issue", and the unzip would live in the pull step. It
+  also removes per-tier timestamps by construction. Cost: an asset and pipeline refactor
+  plus a zip-shaped converter for the pre-2017 tail.
+- **COPY-ready S3 files.** The opposite direction: reshape to snake_case and concatenate
+  tiers in the asset step, so the pipeline can use the stock `S3ToPostgresOperator` and
+  `utils/fluview_tasks.py` disappears. Cost: S3 stops holding vendor-verbatim files and
+  the replay tools must reshape. Decide before the production seed.
+- **One DAG run per sheet.** The three sheets already version independently, so the only
+  coupling is the shared run and the config task. Splitting would let a lab header change
+  fail only the lab delivery while ILINet, the flagship, still lands. Header-driven
+  mapping removes most of the header risk, so this stays deferred.
+- **Replay every pull.** Capturing intra-week CDC revisions as separate versions is
+  possible with the extractor's `--all-pulls` flag, at about fifteen times the run count.

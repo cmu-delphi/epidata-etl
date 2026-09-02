@@ -16,6 +16,10 @@ etc
 
 [FluView Interactive](https://gis.cdc.gov/grasp/fluview/fluportaldashboard.html) is a dashboard.
 We can pull underlying data using the built-in API (really intended for internal use, so no documentation or advance notice of breaking changes).
+A metadata endpoint (`GetPhase02InitApp`) describes the geography mappings, the current
+season and the available tiers. A download endpoint (`PostPhase02DataDownload`) takes a
+JSON payload and returns a zip with one CSV per sheet (ILINet, clinical labs, public health
+labs); about 200 KB per tier compressed. The asset DAG requests the current and prior season.
 
 Finest geolevel is state + DC + PR + NYC
 
@@ -67,7 +71,7 @@ NUM. OF PROVIDERS
 TOTAL PATIENTS
 
 - weighted/unweighted ILI
-	- weighted not often available. ~~TODO only for HHS and nation level? Or is it randomly missing?~~ **Verified (2026-07, RESEARCH.md §11): weighted ILI is systematically suppressed at the STATE level — 4785/4786 state rows suppressed (100.0%) at issue 202629. It is populated at nat/HHS/census. So it's a geo-level rule, not random.** Explanation somewhere on the site (we think it's averaging states, weighted by state pop)
+	- weighted not often available. ~~TODO only for HHS and nation level? Or is it randomly missing?~~ **Verified (2026-07): weighted ILI is systematically suppressed at the STATE level — 4785/4786 state rows suppressed (100.0%) at issue 202629. It is populated at nat/HHS/census. So it's a geo-level rule, not random.** Explanation somewhere on the site (we think it's averaging states, weighted by state pop)
 	- State values aren't comparable due to pop and age group representativeness issues, since reporting is opt-in. Certain provider types and age groups (e.g. kids) could be overrepresented
 	- old epidata pipeline would just coalesce unweighted in when weighted not available (verified: `wili = weighted if not in ('','X') else unweighted`; row dropped only when *unweighted* ILI is X)
 - divided into age groups (many, some overlapping)
@@ -80,7 +84,7 @@ TOTAL PATIENTS
 
 -> report all fields, but can't normalize, so will just be counts
 
-TODO: also want test positivity. Not available in CSV? **Partial (2026-07, §11):
+TODO: also want test positivity. Not available in CSV? **Partial (2026-07):
 the `PostPhase02DataDownload` feed our asset uses returns NO positivity column
 for ILINet — only counts (ILITOTAL, TOTAL PATIENTS, age buckets). Positivity is a
 clinical/public-lab concept; the ILINet sheet doesn't carry it. If we want ILINet
@@ -93,7 +97,7 @@ provide PERCENT POSITIVE / PERCENT A / PERCENT B.**
 
 vs API access that has all groupings
 
-**What our asset actually uses (2026-07, §11):** the `PostPhase02DataDownload`
+**What our asset actually uses (2026-07):** the `PostPhase02DataDownload`
 POST endpoint (the dashboard's internal API), not the CSV "Download" button. It
 returns a zip of the same 3 sheets. Verified its ILINet header carries the age
 buckets but **no race/sex columns and no positivity** — i.e. the POST feed
@@ -113,12 +117,16 @@ Will need to migrate history from the epidata pipeline.
 But drop any values we have for % weighed ILI at the state level.
 States only available after 2010.
 
-**Confirms migration (not re-scrape) is required (2026-07, §11):** our live
+**Confirms migration (not re-scrape) is required (2026-07):** our live
 download only returns the current + prior season (the asset requests
 `[season_id-1, season_id]`). Deep history is not re-pullable from this feed, so
 full history has to come from the old epidata DB. Also, the pre-2015-16
 `Combined_prior_to_2015_16.csv` sheet is **not extracted by our asset** at all —
 another reason pre-2015 data must come via migration.
+
+**DONE (2026-09):** history is replayed from the legacy zip archive (issues >= 201740) and
+from pseudo-raw files rebuilt out of the legacy table (older issues). See "Legacy replay"
+in `README.md`.
 
 #### NREVSS fields
 
@@ -126,8 +134,7 @@ Available in separate CSVs
 
 ##### Public health labs
 
-Header shape differs by geo tier (verified live 2026-07, issue 202629; see
-RESEARCH.md §11). Subtype columns are identical across tiers; only the time
+Header shape differs by geo tier (verified live 2026-07, issue 202629). Subtype columns are identical across tiers; only the time
 columns differ. Live column order (note `A (H5)` is the **last** column):
 
 nat / hhs / census (WEEKLY):
@@ -146,9 +153,9 @@ H3N2v
 A (H5)
 
 state (SEASONAL): same columns, but `SEASON_DESCRIPTION` replaces `YEAR`+`WEEK`
-(one fewer column). So normalize must be tier-aware: weekly rows use
-`join_epiweek(year, week)`; seasonal rows use `epiweek = end_year*100 + 40`
-(e.g. "Season 2024-25" → 202540). Old epidata code handled this with
+(one fewer column). Normalize picks the time shape per row: weekly rows use
+`year, week`; rows with a season use week 40 of the season's starting year
+(e.g. "Season 2024-25" → 202440). Old epidata code handled this with
 `offset = 1 if weekly else 0`.
 
 Note: `A (H5)` is present in the live feed but was NOT captured by the old
@@ -207,7 +214,7 @@ Do any need new geotypes supported in the geomapper?
 
 Get: state, HHS, census regions, nation + NYC alone
 
-**Census regions: still available (verified 2026-07, §11)** — the asset requests
+**Census regions: still available (verified 2026-07)** — the asset requests
 4 tiers (National, HHS Regions, Census Divisions, State) and all return data for
 the current seasons. So census divisions are live, not deprecated.
 
@@ -295,4 +302,15 @@ Name for each indicator.
 See Naming Conventions in wiki https://github.com/cmu-delphi/epidata-etl/wiki/Naming-Conventions#7-source-and-indicator
 -->
 
-TODO
+Three sources, one per CDC sheet, each backed by its own versioned table:
+`fluview_ilinet`, `fluview_resp_lab_clinical`, `fluview_resp_lab_ph`. Signal names carry
+no sheet prefix; the source disambiguates. The raw-column to signal mapping is
+`ILINET_SIGNALS` / `RESP_LAB_CLINICAL_SIGNALS` / `RESP_LAB_PH_SIGNALS` in
+`utils/constants.py`:
+
+- ilinet: `wili` (not at state level), `ili`, `num_ili`, `num_providers`, `num_patients`,
+  `num_ili_age_{0_4,5_24,25_64,25_49,50_64,65}`
+- resp_lab_clinical: `total_specimens`, `positive_a`, `positive_b`, `pct_positive`,
+  `pct_positive_a`, `pct_positive_b`
+- resp_lab_ph: `total_specimens`, `positive_a_h1n1_2009`, `positive_a_h3`, `positive_a_h5`,
+  `positive_a_no_subtype`, `positive_a_h3n2v`, `positive_b`, `positive_b_vic`, `positive_b_yam`
