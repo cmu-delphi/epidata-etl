@@ -169,10 +169,10 @@ Two tools turn the legacy material into files in the live S3 layout, with the is
 to the name (`fluview/<YYYYMMDD>/<sheet>_<tier>_<issue>_<ts>.csv.gz`; live files omit the
 issue):
 
-- `tools/legacy_data/fluview_archive_to_raw.py` unpacks the archive zips. By default it
-  keeps the last pull per issue that has all four geo tiers, which reproduces legacy's final
-  state with about one fifteenth of the runs. `--all-pulls` replays every pull as its own
-  version.
+- `tools/legacy_data/fluview_archive_to_raw.py` copies the archive zips into the live
+  layout with the issue folded into the name, no unpacking. By default it keeps the last
+  pull per issue that has all four geo tiers, which reproduces legacy's final state with
+  about one fifteenth of the runs. `--all-pulls` replays every pull as its own version.
 - `tools/legacy_data/fluview_to_pseudo_raw.py` rebuilds ILINet sheets for issues before
   201740 from the legacy table, national, HHS and census geo tiers only. `source_date` is the
   issue's earliest legacy `release_date`. Census divisions are written as numbers.

@@ -4,21 +4,20 @@
 #     "typer>=0.12",
 # ]
 # ///
-"""Unpack the raw CDC FluView zip archive into the live S3 raw-file layout.
+"""Copy the raw CDC FluView zip archive into the live S3 raw-file layout.
 
 The archive (`_local/flu_data_archive.tar.gz`) holds one zip per CDC pull,
 `ilinet_<tier>_<issue>_<YYYYMMDD>_<HHMMSS>.zip`, and CDC was pulled 15-25 times
 per issue. We only want the one pull per issue that has all four geo tiers
-(unless `--all-pulls`), and each zip's CSV members are re-gzipped verbatim
-under `fluview/<YYYYMMDD>/<sheet>_<tier>_<issue>_<YYYYMMDD>T<HHMMSS>.csv.gz` --
-the same replay layout `fluview_backfill_asset.py` reads.
+(unless `--all-pulls`), and each selected zip is copied byte-for-byte to
+`fluview/<YYYYMMDD>/<tier>_<issue>_<YYYYMMDD>T<HHMMSS>.zip` -- the same replay
+layout `fluview_backfill_asset.py` reads, with the issue folded in and no
+unpacking: the archive's zips are already the live raw file format, only
+renamed.
 """
 
-import gzip
-import io
 import re
 import tarfile
-import zipfile
 from pathlib import Path
 from typing import Optional
 
@@ -32,13 +31,6 @@ DEFAULT_MIN_ISSUE = 201740
 
 TIERS = ("nat", "hhs", "cen", "sta")
 ZIP_NAME_RE = re.compile(r"ilinet_(nat|hhs|cen|sta)_(\d{6})_(\d{8})_(\d{6})\.zip$")
-# CDC renamed the WHO_NREVSS_* sheets to ICL_NREVSS_* starting in 2026; match by
-# suffix so both eras resolve to the same sheet name.
-SHEET_SUFFIXES = {
-    "ILINet.csv": "ilinet",
-    "NREVSS_Clinical_Labs.csv": "resp_lab_clinical",
-    "NREVSS_Public_Health_Labs.csv": "resp_lab_ph",
-}
 
 app = typer.Typer(add_completion=False)
 
@@ -107,47 +99,28 @@ def select_pulls(infos: list[ZipInfo], min_issue: int, all_pulls: bool) -> dict[
     return selected
 
 
-def sheet_for_zip_member(name: str) -> Optional[str]:
-    for suffix, sheet in SHEET_SUFFIXES.items():
-        if name.endswith(suffix):
-            return sheet
-    return None
-
-
 def extract_selected(archive: Path, selected_names: set[str], out_dir: Path, dry_run: bool) -> tuple[int, int]:
-    """Second pass: pull the selected zips out of the tar and write their sheets as raw gzips."""
+    """Second pass: copy the selected zips out of the tar into the live S3 layout, verbatim."""
     zips_read = 0
-    files_written = 0
+    zips_written = 0
     with tarfile.open(archive, "r:gz") as tar:
         for member in tar:
             if member.name not in selected_names:
                 continue
             zips_read += 1
             if zips_read % 500 == 0:
-                typer.echo(f"...extracted {zips_read}/{len(selected_names)} selected zips")
+                typer.echo(f"...copied {zips_read}/{len(selected_names)} selected zips")
 
             tier, issue_str, pull_date, pull_time = ZIP_NAME_RE.search(member.name).groups()
+            out_path = out_dir / "fluview" / pull_date / f"{tier}_{issue_str}_{pull_date}T{pull_time}.zip"
+            if dry_run:
+                zips_written += 1
+                continue
+            out_path.parent.mkdir(parents=True, exist_ok=True)
             zip_bytes = tar.extractfile(member).read()
-            with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
-                for zip_member_name in zf.namelist():
-                    sheet = sheet_for_zip_member(zip_member_name)
-                    if sheet is None:
-                        continue
-                    content = zf.read(zip_member_name)
-                    out_path = (
-                        out_dir
-                        / "fluview"
-                        / pull_date
-                        / f"{sheet}_{tier}_{issue_str}_{pull_date}T{pull_time}.csv.gz"
-                    )
-                    if dry_run:
-                        files_written += 1
-                        continue
-                    out_path.parent.mkdir(parents=True, exist_ok=True)
-                    with open(out_path, "wb") as f, gzip.GzipFile(filename="", mode="wb", fileobj=f, mtime=0) as gz:
-                        gz.write(content)
-                    files_written += 1
-    return zips_read, files_written
+            out_path.write_bytes(zip_bytes)
+            zips_written += 1
+    return zips_read, zips_written
 
 
 @app.command()
@@ -164,12 +137,12 @@ def main(
     selected_names = {name for names in selected.values() for name in names}
     typer.echo(f"Selected {len(selected)} issues, {len(selected_names)} zips to extract")
 
-    zips_read, files_written = extract_selected(archive, selected_names, out_dir, dry_run)
+    zips_read, zips_written = extract_selected(archive, selected_names, out_dir, dry_run)
 
     issues = sorted(selected)
     typer.echo("--- summary ---")
     typer.echo(f"zips read: {zips_read}")
-    typer.echo(f"files written: {files_written}")
+    typer.echo(f"zips written: {zips_written}")
     if issues:
         typer.echo(f"issue range: {issues[0]} .. {issues[-1]}")
 
