@@ -2,17 +2,17 @@
 
 The archive this DAG replays comes from two sources, both uploaded under the
 live ``fluview/`` S3 prefix: `tools/legacy_data/fluview_archive_to_raw.py`
-unpacks the raw CDC zip archive for issues >= 201740, and
-`tools/legacy_data/fluview_to_pseudo_raw.py` synthesizes ILINet-only files
+copies the raw CDC zip archive for issues >= 201740, and
+`tools/legacy_data/fluview_to_pseudo_raw.py` synthesizes ILINet-only zips
 for older issues from the legacy epidata DB. Both write the same
-``fluview/<YYYYMMDD>/<sheet>_<tier>[_<issue>]_<YYYYMMDDTHHMMSS>.csv.gz`` layout
-the live ``fluview_asset_ingestion`` DAG uses, with the issue folded into the
-replay filenames so pulls can be ordered and grouped unambiguously.
+``fluview/<YYYYMMDD>/<tier>[_<issue>]_<YYYYMMDDTHHMMSS>.zip`` layout the live
+``fluview_asset_ingestion`` DAG uses, with the issue folded into the replay
+filenames so pulls can be ordered and grouped unambiguously.
 
 The pipeline (`fluview_pipeline.py`) is triggered once per pull, not once per
-sheet, so this DAG groups files by ``(source_date, delphi_ts)`` and emits all
-three sheet assets from a single task instance -- the same way
-`fluview_asset.py` does for live pulls.
+geo tier, so this DAG groups zips by ``(source_date, delphi_ts)`` and emits
+one ``fluview/pull`` event per pull, carrying all four geo-tier keys -- the
+same way `fluview_asset.py` does for live pulls.
 """
 
 import logging
@@ -61,8 +61,8 @@ def fluview_backfill_asset():
         ]
         s3_files = [f for f in s3_files if f.filename not in CONST.IGNORED_FILES]
 
-        # Group every key belonging to one CDC pull -- (source_date, delphi_ts) --
-        # into a single entry, since the pipeline consumes all three sheets together.
+        # Group every zip belonging to one CDC pull -- (source_date, delphi_ts) --
+        # into a single entry, since the pipeline consumes all four geo tiers together.
         groups: dict[tuple, dict] = {}
         for f in s3_files:
             match = CONST.S3_KEY_METADATA_RE.match(f.metadata)
@@ -71,28 +71,22 @@ def fluview_backfill_asset():
                 continue
             # The regex still tolerates a trailing _<issue> suffix on replay filenames
             # (unused here now); the asset payload no longer carries "issue" at all.
-            sheet, tier, _issue_str = match.groups()
+            tier, _issue_str = match.groups()
             key = (f.source_date, f.delphi_ts)
             entry = groups.setdefault(
                 key,
-                {
-                    "source_date": f.source_date,
-                    "delphi_ts": f.delphi_ts,
-                    "ilinet_keys": [],
-                    "resp_lab_clinical_keys": [],
-                    "resp_lab_ph_keys": [],
-                    "nat_ilinet_key": None,
-                },
+                {"source_date": f.source_date, "delphi_ts": f.delphi_ts, "tiered_keys": []},
             )
-            entry[f"{sheet}_keys"].append(f.filename)
-            if sheet == "ilinet" and tier == "nat":
-                entry["nat_ilinet_key"] = f.filename
+            entry["tiered_keys"].append((tier, f.filename))
 
         result = []
         for entry in groups.values():
-            if not entry["ilinet_keys"]:
+            tiered_keys = entry.pop("tiered_keys")
+            if not tiered_keys:
                 continue
-            entry["filename"] = entry.pop("nat_ilinet_key") or entry["ilinet_keys"][0]
+            tiered_keys.sort(key=lambda tk: CONST.GEO_TIERS.index(tk[0]))
+            entry["s3_keys"] = [filename for _tier, filename in tiered_keys]
+            entry["filename"] = entry["s3_keys"][0]
             entry["delphi_ts"] = entry["delphi_ts"].isoformat()
             result.append(entry)
 
@@ -109,7 +103,7 @@ def fluview_backfill_asset():
         return result
 
     @task(
-        outlets=[CONST.ILINET_ASSET, CONST.RESP_LAB_CLINICAL_ASSET, CONST.RESP_LAB_PH_ASSET],
+        outlets=[CONST.PULL_ASSET],
         map_index_template="{{ file_dict['filename'] }}",
         max_active_tis_per_dag=1,
     )
@@ -123,14 +117,7 @@ def fluview_backfill_asset():
             queue_key=merged["filename"],
             report_ts_nominal=pendulum.parse(file_dict["delphi_ts"]),
         )
-        # All three sheet events carry the same merged params: the pipeline reads
-        # its versioning params off the ilinet event, and s3_keys from each.
-        for sheet, asset in (
-            ("ilinet", CONST.ILINET_ASSET),
-            ("resp_lab_clinical", CONST.RESP_LAB_CLINICAL_ASSET),
-            ("resp_lab_ph", CONST.RESP_LAB_PH_ASSET),
-        ):
-            yield Metadata(asset, extra={**merged, "s3_keys": merged[f"{sheet}_keys"]})
+        yield Metadata(CONST.PULL_ASSET, extra=merged)
 
     create_asset_events.expand(file_dict=get_files_list())
 

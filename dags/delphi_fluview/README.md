@@ -177,10 +177,10 @@ issue):
   201740 from the legacy table, national, HHS and census geo tiers only. `source_date` is the
   issue's earliest legacy `release_date`. Census divisions are written as numbers.
 
-`fluview_backfill_asset` lists the `fluview/` prefix, groups files by pull timestamp, and
-emits the three sheet assets from one task instance per pull, so the pipeline runs once per
-issue in issue order through the run queue. Lab assets for issues before 201839 carry
-empty key lists; the pipeline creates empty raw tables for them.
+`fluview_backfill_asset` lists the `fluview/` prefix, groups the zips by pull timestamp, and
+emits one `fluview/pull` event per pull, so the pipeline runs once per issue in issue order
+through the run queue. Zips for issues before 201839 lack lab members; the pipeline creates
+empty raw tables for those sheets.
 
 Remaining steps: run both tools for real, upload the output to the production bucket,
 run the backfill, compare per issue against legacy, then cut over. Before publishing,
