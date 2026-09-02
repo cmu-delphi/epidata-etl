@@ -10,7 +10,8 @@
 --   where_extra     optional extra SQL predicate (e.g. drop state-level wILI)
 --
 -- Rows are emitted only where the value, geo, and time are all resolvable.
--- fill_method is always 'source' (no smoothing/imputation for FluView).
+-- fill_method comes from the source table: 'source' for pulled rows, or the
+-- reconstructed-NY fill_method for the ny rows reconstruct_ny.sql adds upstream.
 
 INSERT INTO {{ params.source }}.{{ params.to_table_name }}
     (signal, geo_type, geo_value, fill_method, time_value, value)
@@ -18,7 +19,7 @@ SELECT
     '{{ params.signal }}' AS signal,
     geo_type,
     geo_value,
-    'source' AS fill_method,
+    fill_method,
     time_value,
     {{ params.value_column }} AS value
 FROM {{ params.source }}.{{ params.from_table_name }}

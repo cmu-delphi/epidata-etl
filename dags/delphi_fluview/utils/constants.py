@@ -224,55 +224,44 @@ VERSIONING_SCHEMA = {
 #
 # CDC never emits a full New York row: it reports "New York" (== NY *excluding*
 # NYC, mapped to 'ny_minus_nyc') and "New York City" ('nyc') separately. The old
-# epidata pipeline synthesized a combined 'ny' from the two. We do the same:
-#   - count signals  -> straight sum of the nyc + ny_minus_nyc values;
-#   - rate signals   -> recomputed as a pooled ratio from the summed
-#                       numerator/denominator (NOT an average of the two rates).
-# wILI is excluded (it isn't published at state level at all).
+# epidata pipeline synthesized a combined 'ny' from the two. We do the same, now
+# directly on the normalized wide table (raw-column terms, before the melt):
+#   - most columns  -> straight sum of the nyc + ny_minus_nyc values;
+#   - rate columns  -> recomputed as a pooled ratio from the summed
+#                      numerator/denominator (NOT an average of the two rates);
+#   - null columns  -> not reconstructed for ny at all (e.g. wILI, which isn't
+#                      published at the state level in the first place).
 #
-# Both parts must be present for a given (signal, week) or that ny cell is
+# Both parts must be present for a given (column, week) or that ny cell is
 # skipped -- a partial sum would understate the state.
 #
-# Each sheet reconstructs NY from its *own* long table; every rate signal's
-# numerator and denominator live in the same sheet, so no cross-sheet read is
-# needed and the three tables stay independent.
+# Each sheet reconstructs NY from its *own* normalized table; every rate
+# column's numerator and denominator live in the same sheet, so no cross-sheet
+# read is needed and the three tables stay independent.
 # --------------------------------------------------------------------------- #
 
-# signal -> pooled ratio: scale * SUM(numerators) / SUM(denominator)
-ILINET_NY_RATE_SIGNALS = {
-    "ili": {"numerators": ["num_ili"], "denominator": "num_patients", "scale": 100},
+# raw column -> pooled ratio: scale * SUM(numerators) / SUM(denominator)
+ILINET_NY_RATE_COLUMNS = {
+    "pct_unweighted_ili": {"numerators": ["ilitotal"], "denominator": "total_patients", "scale": 100},
 }
-RESP_LAB_CLINICAL_NY_RATE_SIGNALS = {
-    "pct_positive": {
-        "numerators": ["positive_a", "positive_b"],
-        "denominator": "total_specimens",
-        "scale": 100,
-    },
-    "pct_positive_a": {
-        "numerators": ["positive_a"],
-        "denominator": "total_specimens",
-        "scale": 100,
-    },
-    "pct_positive_b": {
-        "numerators": ["positive_b"],
-        "denominator": "total_specimens",
-        "scale": 100,
-    },
+# wILI is systematically suppressed at the state level -- no ny value either.
+ILINET_NY_NULL_COLUMNS = ["pct_weighted_ili"]
+
+RESP_LAB_CLINICAL_NY_RATE_COLUMNS = {
+    "pct_positive": {"numerators": ["total_a", "total_b"], "denominator": "total_specimens", "scale": 100},
+    "pct_a": {"numerators": ["total_a"], "denominator": "total_specimens", "scale": 100},
+    "pct_b": {"numerators": ["total_b"], "denominator": "total_specimens", "scale": 100},
 }
+RESP_LAB_CLINICAL_NY_NULL_COLUMNS: list[str] = []
+
 # The public-health-lab sheet publishes only specimen/positive counts -- all additive.
-RESP_LAB_PH_NY_RATE_SIGNALS: dict[str, dict] = {}
-
-# wILI has no 'ny' value: it is not published at the state level at all.
-_NY_EXCLUDED_SIGNALS = {"wili"}
+RESP_LAB_PH_NY_RATE_COLUMNS: dict[str, dict] = {}
+RESP_LAB_PH_NY_NULL_COLUMNS: list[str] = []
 
 
-def _ny_sum_signals(signal_map: dict, rate_signals: dict) -> list[str]:
-    """Every signal in a sheet that is a count (additive) -> straight-summed for ny."""
-    return [
-        spec["signal"]
-        for spec in signal_map.values()
-        if spec["signal"] not in rate_signals and spec["signal"] not in _NY_EXCLUDED_SIGNALS
-    ]
+def _ny_sum_columns(columns: list[str], rate_columns: dict, null_columns: list[str]) -> list[str]:
+    """Every value column that isn't a rate or excluded -> straight-summed for ny."""
+    return [c for c in columns if c not in rate_columns and c not in null_columns]
 
 
 # fill_method marking the reconstructed geo (nyc/ny_minus_nyc keep 'source').
@@ -303,23 +292,30 @@ SHEETS = {
         "version_table_name": "ilinet",
         "columns": ILINET_COLUMNS,
         "signals": ILINET_SIGNALS,
-        "ny_rate_signals": ILINET_NY_RATE_SIGNALS,
-        "ny_sum_signals": _ny_sum_signals(ILINET_SIGNALS, ILINET_NY_RATE_SIGNALS),
+        "ny_rate_columns": ILINET_NY_RATE_COLUMNS,
+        "ny_null_columns": ILINET_NY_NULL_COLUMNS,
+        "ny_sum_columns": _ny_sum_columns(list(ILINET_SIGNALS), ILINET_NY_RATE_COLUMNS, ILINET_NY_NULL_COLUMNS),
     },
     "resp_lab_clinical": {
         "asset": RESP_LAB_CLINICAL_ASSET,
         "version_table_name": "resp_lab_clinical",
         "columns": RESP_LAB_CLINICAL_COLUMNS,
         "signals": RESP_LAB_CLINICAL_SIGNALS,
-        "ny_rate_signals": RESP_LAB_CLINICAL_NY_RATE_SIGNALS,
-        "ny_sum_signals": _ny_sum_signals(RESP_LAB_CLINICAL_SIGNALS, RESP_LAB_CLINICAL_NY_RATE_SIGNALS),
+        "ny_rate_columns": RESP_LAB_CLINICAL_NY_RATE_COLUMNS,
+        "ny_null_columns": RESP_LAB_CLINICAL_NY_NULL_COLUMNS,
+        "ny_sum_columns": _ny_sum_columns(
+            list(RESP_LAB_CLINICAL_SIGNALS), RESP_LAB_CLINICAL_NY_RATE_COLUMNS, RESP_LAB_CLINICAL_NY_NULL_COLUMNS
+        ),
     },
     "resp_lab_ph": {
         "asset": RESP_LAB_PH_ASSET,
         "version_table_name": "resp_lab_ph",
         "columns": RESP_LAB_PH_COLUMNS,
         "signals": RESP_LAB_PH_SIGNALS,
-        "ny_rate_signals": RESP_LAB_PH_NY_RATE_SIGNALS,
-        "ny_sum_signals": _ny_sum_signals(RESP_LAB_PH_SIGNALS, RESP_LAB_PH_NY_RATE_SIGNALS),
+        "ny_rate_columns": RESP_LAB_PH_NY_RATE_COLUMNS,
+        "ny_null_columns": RESP_LAB_PH_NY_NULL_COLUMNS,
+        "ny_sum_columns": _ny_sum_columns(
+            list(RESP_LAB_PH_SIGNALS), RESP_LAB_PH_NY_RATE_COLUMNS, RESP_LAB_PH_NY_NULL_COLUMNS
+        ),
     },
 }

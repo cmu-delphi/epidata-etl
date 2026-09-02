@@ -180,40 +180,24 @@ def fluview():
                 context=context,
             )
 
-    # Reconstruct full New York ('ny') from the CDC-split 'nyc' + 'ny_minus_nyc' parts:
-    # counts are summed, rates are recomputed as pooled ratios. Runs after that
-    # sheet's inserts so the nyc/ny_minus_nyc rows it reads are already in the long table.
-    # Every rate signal's numerator and denominator live in the same sheet, so
-    # each sheet reconstructs NY from its own long table only.
-    @task
-    def reconstruct_ny(long_table_name, sum_signals, rate_signals, **context):
-        pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-        common = {
-            "source": CONST.PIPELINE_ID,
-            "to_table_name": long_table_name,
-            "fill_method": CONST.NY_FILL_METHOD,
-            "unique_cols": list(CONST.LONG_TABLE_PRIMARY_KEYS.keys()),
-        }
-        sql = Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/fluview/reconstruct_ny.sql")
-        if sum_signals:
-            pg_hook.run_template(
-                sql=sql,
-                params={**common, "mode": "sum", "sum_signals": sum_signals},
-                context=context,
-            )
-        for signal, spec in rate_signals.items():
-            pg_hook.run_template(
-                sql=sql,
-                params={
-                    **common,
-                    "mode": "rate",
-                    "signal": signal,
-                    "numerators": spec["numerators"],
-                    "denominator": spec["denominator"],
-                    "scale": spec["scale"],
-                },
-                context=context,
-            )
+    # Reconstruct full New York ('ny') from the CDC-split 'nyc' + 'ny_minus_nyc' parts,
+    # directly on the normalized wide table: most columns are summed, rate columns
+    # are recomputed as pooled ratios. Runs before the melt so the ny rows it adds
+    # get carried into the long table like any other row. Every rate column's
+    # numerator and denominator live in the same sheet, so each sheet reconstructs
+    # NY from its own normalized table only.
+    def reconstruct_ny(task_id, norm_table, sheet_spec):
+        return run_sql.override(task_id=task_id)(
+            Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/fluview/reconstruct_ny.sql"),
+            params={
+                "source": CONST.PIPELINE_ID,
+                "table_name": norm_table,
+                "fill_method": CONST.NY_FILL_METHOD,
+                "sum_columns": sheet_spec["ny_sum_columns"],
+                "rate_columns": sheet_spec["ny_rate_columns"],
+                "null_columns": sheet_spec["ny_null_columns"],
+            },
+        )
 
     cleanup = drop_temp_tables_by_pattern(
         CONST.PIPELINE_ID, GLOBAL_CONST.PG_CONN_ID, config["drop_temp_tables"], config["file_ts"]
@@ -235,9 +219,7 @@ def fluview():
         insert = insert_source_signals.override(task_id=f"insert_{sheet}")(
             config[f"norm_{sheet}"], config[f"long_{sheet}"], spec["signals"]
         )
-        ny = reconstruct_ny.override(task_id=f"reconstruct_ny_{sheet}")(
-            config[f"long_{sheet}"], spec["ny_sum_signals"], spec["ny_rate_signals"]
-        )
+        ny = reconstruct_ny(f"reconstruct_ny_{sheet}", config[f"norm_{sheet}"], spec)
         versioning = make_versioning_tasks.override(group_id=f"{sheet}_versioning")(
             PG_CONN_ID=GLOBAL_CONST.PG_CONN_ID,
             DAG_ID=CONST.PIPELINE_ID,
@@ -250,8 +232,8 @@ def fluview():
         )
 
         create_schemas >> [create_long, pull]
-        pull >> norm >> insert
-        create_long >> insert >> ny >> versioning["before"]
+        pull >> norm >> ny >> insert
+        create_long >> insert >> versioning["before"]
         versioning["after"] >> cleanup
 
 

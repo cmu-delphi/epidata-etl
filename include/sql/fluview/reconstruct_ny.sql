@@ -1,64 +1,43 @@
 -- Reconstruct a full New York ('ny') state row from the CDC-split parts,
--- 'nyc' (New York City) and 'ny_minus_nyc' (rest-of-NY), reading back from the long table
--- after the per-sheet inserts have populated the nyc/ny_minus_nyc rows.
+-- 'nyc' (New York City) and 'ny_minus_nyc' (rest-of-NY), on the normalized
+-- wide table (before the melt to long format).
 --
--- Two modes:
---   mode='sum'  : straight sum of count signals. Params: sum_signals (list).
---   mode='rate' : pooled ratio for one rate signal. Params: signal,
---                 numerators (list), denominator, scale.
+-- Params:
+--   source, table_name  the normalized table (schema-qualified via source)
+--   fill_method          fill_method to stamp on the reconstructed rows
+--   sum_columns          value columns summed straight across nyc + ny_minus_nyc
+--   rate_columns         {column: {numerators, denominator, scale}} -- recomputed
+--                         as a pooled ratio: scale * SUM(numerators) / SUM(denominator)
+--   null_columns         value columns that have no ny value at all (e.g. wILI,
+--                         which isn't published at the state level in the first place)
 --
--- Both require nyc AND ny_minus_nyc to contribute (n_geo = 2); a partial combine would
--- understate the state, so those cells are skipped.
---
--- Common params: source, to_table_name (the long table), unique_cols, fill_method.
+-- Both nyc and ny_minus_nyc must have a row for the time_value (HAVING COUNT(*) = 2),
+-- and a given column is only reconstructed when both rows have a non-null value for
+-- it (the per-column COUNT(...) = 2 guards) -- a partial sum would understate the state.
 
-{% if params.mode == 'sum' -%}
-INSERT INTO {{ params.source }}.{{ params.to_table_name }}
-    (signal, geo_type, geo_value, fill_method, time_value, value)
+{%- set value_columns = params.sum_columns + (params.rate_columns.keys() | list) + params.null_columns %}
+INSERT INTO {{ params.source }}.{{ params.table_name }}
+    (geo_type, geo_value, fill_method, time_value, {{ value_columns | join(', ') }})
 SELECT
-    signal,
     'state' AS geo_type,
     'ny' AS geo_value,
     '{{ params.fill_method }}' AS fill_method,
     time_value,
-    SUM(value) AS value
-FROM {{ params.source }}.{{ params.to_table_name }}
+    {% for c in value_columns -%}
+    {%- if c in params.sum_columns -%}
+    CASE WHEN COUNT({{ c }}) = 2 THEN SUM({{ c }}) END AS {{ c }}
+    {%- elif c in params.rate_columns -%}
+    {%- set r = params.rate_columns[c] -%}
+    CASE WHEN {% for n in r.numerators %}COUNT({{ n }}) = 2 AND {% endfor %}COUNT({{ r.denominator }}) = 2 AND SUM({{ r.denominator }}) > 0
+         THEN {{ r.scale }} * ({% for n in r.numerators %}SUM({{ n }}){{ ' + ' if not loop.last }}{% endfor %}) / SUM({{ r.denominator }})
+    END AS {{ c }}
+    {%- else -%}
+    NULL::double precision AS {{ c }}
+    {%- endif -%}
+    {{ "," if not loop.last }}
+    {% endfor %}
+FROM {{ params.source }}.{{ params.table_name }}
 WHERE geo_type = 'state'
     AND geo_value IN ('nyc', 'ny_minus_nyc')
-    AND signal IN ({% for s in params.sum_signals %}{% if not loop.first %}, {% endif %}'{{ s }}'{% endfor %})
-GROUP BY signal, time_value
-HAVING COUNT(DISTINCT geo_value) = 2
-ON CONFLICT ({% for unq in params.unique_cols %}{% if not loop.first %}, {% endif %}{{ unq }}{% endfor %}) DO NOTHING;
-
-{%- else -%}
-INSERT INTO {{ params.source }}.{{ params.to_table_name }}
-    (signal, geo_type, geo_value, fill_method, time_value, value)
-SELECT
-    '{{ params.signal }}' AS signal,
-    'state' AS geo_type,
-    'ny' AS geo_value,
-    '{{ params.fill_method }}' AS fill_method,
-    time_value,
-    {{ params.scale }} * numerator / denominator AS value
-FROM (
-    SELECT
-        time_value,
-        SUM(value) FILTER (
-            WHERE signal IN ({% for s in params.numerators %}{% if not loop.first %}, {% endif %}'{{ s }}'{% endfor %})
-        ) AS numerator,
-        SUM(value) FILTER (WHERE signal = '{{ params.denominator }}') AS denominator,
-        COUNT(DISTINCT geo_value) AS n_geo
-    FROM {{ params.source }}.{{ params.to_table_name }}
-    WHERE geo_type = 'state'
-        AND geo_value IN ('nyc', 'ny_minus_nyc')
-        AND signal IN (
-            {%- for s in params.numerators %}'{{ s }}', {% endfor -%}
-            '{{ params.denominator }}'
-        )
-    GROUP BY time_value
-) s
-WHERE n_geo = 2
-    AND numerator IS NOT NULL
-    AND denominator > 0
-ON CONFLICT ({% for unq in params.unique_cols %}{% if not loop.first %}, {% endif %}{{ unq }}{% endfor %}) DO NOTHING;
-{%- endif %}
+GROUP BY time_value
+HAVING COUNT(*) = 2;

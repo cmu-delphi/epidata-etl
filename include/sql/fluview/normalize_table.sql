@@ -6,6 +6,8 @@
 --   to_table_name   normalized output table
 --   value_columns   list of raw columns to cast to DOUBLE PRECISION ('X'/'' -> NULL)
 --
+-- Output also carries a constant fill_method = 'source'; reconstruct_ny.sql later
+-- inserts New York rows into this same table with a different fill_method.
 -- Geo mapping (RESEARCH §4): CDC REGION TYPE / REGION -> geo_type / geo_value.
 --   National        -> nation / us
 --   HHS Regions     -> hhs    / <region number>
@@ -29,6 +31,7 @@ SELECT
     {% for c in params.value_columns -%}
     CAST(NULLIF(NULLIF({{ c }}, 'X'), '') AS DOUBLE PRECISION) AS {{ c }},
     {% endfor -%}
+    'source' AS fill_method,
     CASE
         WHEN region_type ILIKE 'National%' THEN 'nation'
         WHEN region_type ILIKE 'HHS%'      THEN 'hhs'
