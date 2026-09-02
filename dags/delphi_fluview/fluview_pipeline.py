@@ -20,8 +20,8 @@ Shape notes:
 - The FluView S3 CSVs carry a preamble + CDC header with unsafe column names, so
   pulling is done by ``utils.fluview_tasks.load_sheet_to_pg`` rather than
   ``S3ToPostgresOperator`` (see that module's docstring).
-- The public-health-lab *state* tier is seasonal (different columns) while the
-  nat/hhs/cen tiers are weekly; both land in one ``resp_lab_ph`` raw table
+- The public-health-lab *state* geo tier is seasonal (different columns) while the
+  nat/hhs/cen geo tiers are weekly; both land in one ``resp_lab_ph`` raw table
   (``normalize_table.sql`` picks the time shape per row) and one long table.
 - Lab sheets (resp_lab_clinical / resp_lab_ph) only exist from issue 201839
   onward; older issues emit those two assets with an empty ``s3_keys``, and

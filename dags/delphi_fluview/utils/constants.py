@@ -19,11 +19,11 @@ the pipeline. Key ones the code below encodes:
   type/subtype and ILINet age buckets are part of the signal string, so there are
   no extra key columns. Signal names carry no sheet prefix -- the source name
   already says which sheet a signal came from.
-- The resp_lab_ph sheet's *state* tier is seasonal (SEASON_DESCRIPTION) while
-  every other tier/sheet is weekly (YEAR, WEEK). Every raw
-  table carries all three time columns (year, week, season); a sheet/tier that
-  doesn't use one just loads it as an empty string, so one raw table and one
-  normalize step cover both time shapes.
+- The resp_lab_ph sheet's *state* geo tier is seasonal (SEASON_DESCRIPTION) while
+  every other geo tier/sheet is weekly (YEAR, WEEK). Every raw
+  table carries all three time columns (year, week, season); a sheet/geo tier
+  that doesn't use one just loads it as an empty string, so one raw table and
+  one normalize step cover both time shapes.
 """
 
 import re
@@ -123,8 +123,8 @@ RESP_LAB_CLINICAL_COLUMNS = [
     "pct_b",
 ]
 
-# ICL_NREVSS_Public_Health_Labs.csv -- nat/hhs/cen tiers are weekly (YEAR, WEEK);
-# the state tier is seasonal (SEASON_DESCRIPTION) instead. Both land in one raw
+# ICL_NREVSS_Public_Health_Labs.csv -- nat/hhs/cen geo tiers are weekly (YEAR, WEEK);
+# the state geo tier is seasonal (SEASON_DESCRIPTION) instead. Both land in one raw
 # table: a weekly row's season is empty and a seasonal row's year/week are empty.
 RESP_LAB_PH_COLUMNS = [
     "region_type",
@@ -283,7 +283,7 @@ NY_FILL_METHOD = "nyc_plus_ny_minus_nyc"
 #   fluview_resp_lab_clinical -> fluview_versioned.resp_lab_clinical
 #   fluview_resp_lab_ph       -> fluview_versioned.resp_lab_ph
 #
-# Splitting is not cosmetic: the public-health-lab *state* tier is seasonal, so
+# Splitting is not cosmetic: the public-health-lab *state* geo tier is seasonal, so
 # its time_value is always week 40. Keeping it in a shared table would drag the
 # coverage/time-range metadata of ILINet and the clinical labs along with it.
 # --------------------------------------------------------------------------- #

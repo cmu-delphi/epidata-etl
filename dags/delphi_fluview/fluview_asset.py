@@ -57,7 +57,7 @@ def fluview_asset():
 
         Returns the full metadata dict as xcom_value so downstream tasks
         don't need to re-fetch it. Stamps a single ``pull_ts`` here so every
-        tier's ``upload_tier`` call shares one timestamp, rather than each
+        geo tier's ``upload_tier`` call shares one timestamp, rather than each
         computing its own and risking a UTC date rollover between them.
         """
         metadata = fetch_fluview_metadata()
@@ -73,7 +73,7 @@ def fluview_asset():
         """Download the zip for one geo tier and upload all 3 signal sheets to S3.
 
         Uses the shared ``metadata["pull_ts"]`` timestamp (stamped once in
-        ``check_if_fluview_updated``) so all tiers land under the same
+        ``check_if_fluview_updated``) so all geo tiers land under the same
         timestamp and date. Returns a dict mapping sheet name to S3 key.
         """
         timestamp = metadata["pull_ts"]
@@ -92,7 +92,7 @@ def fluview_asset():
 
     @task(outlets=[spec["asset"] for spec in CONST.SHEETS.values()])
     def emit_sheet_assets(tier_results: list[dict[str, str]]):
-        """Emit one asset event per sheet, each carrying its per-tier S3 keys."""
+        """Emit one asset event per sheet, each carrying its per-geo-tier S3 keys."""
         for sheet, spec in CONST.SHEETS.items():
             yield Metadata(spec["asset"], {"s3_keys": [r[sheet] for r in tier_results]})
 

@@ -293,8 +293,8 @@ def fetch_fluview_metadata() -> dict:
     Returns a dict with:
       - issue: current epiweek as int (e.g. 202540)
       - season_id: current season ID as int
-      - tier_ids: dict mapping tier name ("nat","hhs","cen","sta") to CDC region type ID
-      - location_ids: dict mapping tier name to sorted list of CDC location IDs
+      - tier_ids: dict mapping geo tier name ("nat","hhs","cen","sta") to CDC region type ID
+      - location_ids: dict mapping geo tier name to sorted list of CDC location IDs
     """
     import requests
 
@@ -333,11 +333,11 @@ def fetch_fluview_metadata() -> dict:
 
 
 def fetch_fluview_zip(tier_id: int, location_ids: list[int], season_ids: list[int]) -> bytes:
-    """POST to CDC FluView and return raw zip bytes for one tier.
+    """POST to CDC FluView and return raw zip bytes for one geo tier.
 
     Measured zip sizes across 2 seasons (2025-03):
       nat: ~0.01 MB, hhs: ~0.05 MB, cen: ~0.04 MB, sta: ~0.10 MB
-    Total across all 4 tiers: ~0.20 MB compressed. Safe to hold in memory.
+    Total across all 4 geo tiers: ~0.20 MB compressed. Safe to hold in memory.
     """
     import requests
 
@@ -367,7 +367,7 @@ def extract_sheet_from_fluview_zip(zip_bytes: bytes, sheet_name: str) -> Iterato
       ILINet.csv:            6 KB    60 KB   61 KB  235 KB
       Clinical labs:         5 KB    47 KB   48 KB  174 KB
       Public health labs:    4 KB    37 KB   39 KB    7 KB
-    Total uncompressed across all tiers and sheets: ~723 KB. Safe to hold in memory.
+    Total uncompressed across all geo tiers and sheets: ~723 KB. Safe to hold in memory.
     """
     import io
     import zipfile
@@ -385,12 +385,12 @@ def load_fluview_tier_to_s3(
     s3_bucket: str,
     s3_keys: dict[str, str],
 ) -> None:
-    """Download one FluView tier and store all 3 signal sheets to S3 as csv.gz.
+    """Download one FluView geo tier and store all 3 signal sheets to S3 as csv.gz.
 
     ``s3_keys`` maps sheet name (ilinet / resp_lab_clinical / resp_lab_ph) to the
     S3 key to store that sheet under. Downloads the zip once and extracts each
     sheet to avoid redundant HTTP requests. All data fits comfortably in memory
-    (~0.20 MB compressed total across all 4 tiers).
+    (~0.20 MB compressed total across all 4 geo tiers).
     """
     sheet_names = {
         "ilinet": "ILINet.csv",

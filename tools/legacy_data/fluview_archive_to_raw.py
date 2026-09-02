@@ -75,7 +75,7 @@ def select_pulls(infos: list[ZipInfo], min_issue: int, all_pulls: bool) -> dict[
     """Pick which zip members to extract, per issue.
 
     With all_pulls, every zip for every issue >= min_issue. Otherwise, per
-    issue, the latest pull that has all four tiers -- falling back to the
+    issue, the latest pull that has all four geo tiers -- falling back to the
     latest pull at all (with a warning) if no pull has all four.
     """
     by_issue: dict[int, dict[tuple[str, str], dict[str, str]]] = {}

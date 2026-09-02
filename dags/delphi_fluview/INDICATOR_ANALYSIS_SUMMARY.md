@@ -17,9 +17,10 @@ etc
 [FluView Interactive](https://gis.cdc.gov/grasp/fluview/fluportaldashboard.html) is a dashboard.
 We can pull underlying data using the built-in API (really intended for internal use, so no documentation or advance notice of breaking changes).
 A metadata endpoint (`GetPhase02InitApp`) describes the geography mappings, the current
-season and the available tiers. A download endpoint (`PostPhase02DataDownload`) takes a
+season and the available geo tiers. A download endpoint (`PostPhase02DataDownload`) takes a
 JSON payload and returns a zip with one CSV per sheet (ILINet, clinical labs, public health
-labs); about 200 KB per tier compressed. The asset DAG requests the current and prior season.
+labs); about 200 KB per geo tier compressed. The asset DAG requests the current and prior
+season.
 
 Finest geolevel is state + DC + PR + NYC
 
@@ -134,8 +135,9 @@ Available in separate CSVs
 
 ##### Public health labs
 
-Header shape differs by geo tier (verified live 2026-07, issue 202629). Subtype columns are identical across tiers; only the time
-columns differ. Live column order (note `A (H5)` is the **last** column):
+Header shape differs by geo tier (verified live 2026-07, issue 202629). Subtype columns are
+identical across geo tiers; only the time columns differ. Live column order (note `A (H5)`
+is the **last** column):
 
 nat / hhs / census (WEEKLY):
 REGION TYPE
@@ -215,12 +217,12 @@ Do any need new geotypes supported in the geomapper?
 Get: state, HHS, census regions, nation + NYC alone
 
 **Census regions: still available (verified 2026-07)** — the asset requests
-4 tiers (National, HHS Regions, Census Divisions, State) and all return data for
+4 geo tiers (National, HHS Regions, Census Divisions, State) and all return data for
 the current seasons. So census divisions are live, not deprecated.
 
 Also create: none
 
-- Chicago and Los Angeles: **not in the current download** (verified: the 4 tiers
+- Chicago and Los Angeles: **not in the current download** (verified: the 4 geo tiers
   fetched are nation/HHS/census/state; no city sub-rows). NYC is the only
   sub-state geo still present. So the old city codes (`ord`/`lax`) are dead —
   nothing to migrate for them beyond whatever pre-2010 history exists in old

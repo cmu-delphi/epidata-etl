@@ -13,12 +13,17 @@ says so rather than repeating the argument.
 
 ## Pipeline
 
+Two words recur below. A **geo tier** is one of CDC's four geographic levels,
+`nat`, `hhs`, `cen` and `sta`; CDC serves one zip per geo tier. A **sheet** is
+one of the three CSVs inside each zip, `ilinet`, `resp_lab_clinical` and
+`resp_lab_ph`. A pull is therefore four zips and twelve sheet files.
+
 `fluview_asset.py` polls the CDC metadata endpoint weekly until the current issue
-advances past the Airflow Variable `fluview_last_issue`, downloads one zip per geo
-tier (`nat`, `hhs`, `cen`, `sta`), and writes each of the zip's three sheets to S3
-as `fluview/<YYYYMMDD>/<sheet>_<tier>_<YYYYMMDDTHHMMSS>.csv.gz`, verbatim. One
+advances past the Airflow Variable `fluview_last_issue`, downloads one zip per
+geo tier, and writes each of the zip's three sheets to S3 as
+`fluview/<YYYYMMDD>/<sheet>_<tier>_<YYYYMMDDTHHMMSS>.csv.gz`, verbatim. One
 asset per sheet (`fluview/ilinet`, `fluview/resp_lab_clinical`,
-`fluview/resp_lab_ph`) carries the four tier keys.
+`fluview/resp_lab_ph`) carries the four geo-tier keys.
 
 `fluview_pipeline.py` fires when all three assets have been emitted for a pull and
 runs the same chain for every sheet, driven by the `SHEETS` registry in
@@ -26,7 +31,7 @@ runs the same chain for every sheet, driven by the `SHEETS` registry in
 
     pull -> normalize -> reconstruct_ny -> melt -> versioning
 
-- **pull** (`utils/fluview_tasks.py`) streams the tier files, drops CDC's one-line
+- **pull** (`utils/fluview_tasks.py`) streams the geo-tier files, drops CDC's one-line
   preamble, reads the CDC header on line 2, maps each name through
   `CDC_TO_RAW_COLUMN` and lays the rows out in the raw table's column order. A
   column the file lacks loads as empty; an unknown CDC name fails the pull, which
@@ -36,9 +41,10 @@ runs the same chain for every sheet, driven by the `SHEETS` registry in
 - **normalize** (`normalize_table.sql`) casts value columns to doubles (`X` and
   empty become NULL), maps `REGION TYPE`/`REGION` to `geo_type`/`geo_value` (table
   below), and computes `time_value` as the epiweek's week-ending Saturday. Rows
-  with a non-empty `SEASON_DESCRIPTION` (the public-health-lab state tier) use week
-  40 of the season's starting year; all other rows use `YEAR` and `WEEK`. Every
-  raw table has all three time columns so the two tiers share one table.
+  with a non-empty `SEASON_DESCRIPTION` (the public-health-lab state geo tier)
+  use week 40 of the season's starting year; all other rows use `YEAR` and
+  `WEEK`. Every raw table has all three time columns so the two geo tiers share
+  one table.
 - **reconstruct_ny** (`reconstruct_ny.sql`) inserts a synthetic `ny` row per week
   into the normalized table from `nyc` and `ny_minus_nyc`, implementing the combine
   rule in the analysis summary: count columns are summed, rate columns are
@@ -68,11 +74,12 @@ decision is in the analysis summary under "Display names"):
 
 Separate tables rather than one `main`: a cast-api source is a table, and the
 per-table metadata views (`*_time_value`, `*_latest`) would otherwise mix the
-seasonal public-health-lab state tier (always week 40) into ILINet's time range.
-Signal names carry no sheet prefix because the source already says which sheet a
-signal came from; `total_specimens`, `positive_a` and `positive_b` therefore
-appear in both lab sources and mean different measurements. The sheets stay in
-one DAG because they are one CDC download and one issue.
+seasonal public-health-lab state geo tier (always week 40) into ILINet's time
+range. Signal names carry no sheet prefix because the source already says
+which sheet a signal came from; `total_specimens`, `positive_a` and
+`positive_b` therefore appear in both lab sources and mean different
+measurements. The sheets stay in one DAG because they are one CDC download and
+one issue.
 
 ### Geo mapping
 
@@ -86,8 +93,8 @@ one DAG because they are one CDC download and one issue.
 CDC sends census divisions as names ("New England"); `normalize_table.sql` maps
 the nine names to numbers and also accepts a bare number, which the pseudo-raw
 replay files use. Numeric `census_division` matches the geomap crosswalk, nssp and
-sleepcycle; legacy `cen1`..`cen9` are divisions `1`..`9`. The state tier also
-carries `pr`, `vi`, `dc`, `gu`, `mp` and `as`.
+sleepcycle; legacy `cen1`..`cen9` are divisions `1`..`9`. The state geo tier
+also carries `pr`, `vi`, `dc`, `gu`, `mp` and `as`.
 
 ## Legacy data inventory
 
@@ -99,13 +106,14 @@ carries `pr`, `vi`, `dc`, `gu`, `mp` and `as`.
   `num_age_1` is `AGE 5-24`, `num_age_2` is `AGE 25-64`, `num_age_3` is `AGE 25-49`,
   `num_age_4` is `AGE 50-64`, `num_age_5` is `AGE 65`. The CSV column order differs from
   the numbering, so the mapping is not positional.
-- Legacy stored every CDC pull as four tier zips, `ilinet_{nat,hhs,cen,sta}_<issue>_<ts>.zip`,
-  kept in `_local/flu_data_archive.tar.gz` (1.8 GB, about 37,000 zips, also holds unrelated
+- Legacy stored every CDC pull as four geo-tier zips,
+  `ilinet_{nat,hhs,cen,sta}_<issue>_<ts>.zip`, kept in
+  `_local/flu_data_archive.tar.gz` (1.8 GB, about 37,000 zips, also holds unrelated
   Google Flu Trends CSVs). The archive covers issues 201740 through 202631, which is exactly
   the set of legacy issues at or after 201740 (456 issues). Both sides lack 202539 through
   202544, a CDC outage.
 - Issues before 201740 (609 issues, 198,813 rows) exist only as legacy table rows, for the
-  national, HHS and census tiers. HHS regions start at issue 200949, census divisions at
+  national, HHS and census geo tiers. HHS regions start at issue 200949, census divisions at
   201611. Each of those issues is a partial snapshot, often a single season. That is safe
   to replay because the versioning system only closes absent rows on patch inserts.
 - Lab sheets appear in the archive from issue 201839, matching when the legacy clinical
@@ -113,7 +121,7 @@ carries `pr`, `vi`, `dc`, `gu`, `mp` and `as`.
   `fluview_clinical` and `fluview_public` tables were not copied; the legacy public-labs
   loader had been disabled after CDC added the `A (H5)` column.
 - Nearly every issue was pulled 15 to 25 times (legacy cron ran about three times a day
-  until the issue advanced); 1,814 (tier, issue) pairs have more than one pull. Issue
+  until the issue advanced); 1,814 (geo tier, issue) pairs have more than one pull. Issue
   202538 has pulls spread across 50 days of the CDC outage. Legacy kept the first
   `release_date` and the last values.
 - Only four pre-2017 issues carry two release dates, always adjacent days, and no two
@@ -126,10 +134,10 @@ carries `pr`, `vi`, `dc`, `gu`, `mp` and `as`.
   single physical line.
 - ILINet header has been stable since 2017. Public-health labs gained `A (H5)` around
   issue 202431. The lab zip members are `WHO_NREVSS_*` before 2026 and `ICL_NREVSS_*` after.
-- The census tier's `REGION TYPE` is `Census Regions` and `REGION` is a division name,
+- The census geo tier's `REGION TYPE` is `Census Regions` and `REGION` is a division name,
   not a number. National rows carry `REGION` = `X`.
 - Header cells and some values carry stray trailing spaces (`Season 2023-24 `).
-- The public-labs state tier carries American Samoa (9,596 archive rows), Guam and the
+- The public-labs state geo tier carries American Samoa (9,596 archive rows), Guam and the
   Northern Mariana Islands. Legacy published `as` and `gu`.
 
 ## Validation against legacy (2026-08-26)
@@ -147,7 +155,7 @@ Other known differences:
   specimens was `X`. This pipeline keeps every non-null cell, so it publishes more rows.
 - Eight states are suppressed, not absent, from issue 202539 on: AK, CT, HI, NYC, OK, OR,
   SD, UT.
-- Legacy's pre-2017w40 synthetic state tier (`fluview_imputed`) has no counterpart here.
+- Legacy's pre-2017w40 synthetic state geo tier (`fluview_imputed`) has no counterpart here.
   Historical comparisons must run per issue, not on the flat latest table.
 
 A one-off analysis of CDC's internal consistency (national versus sum of regions) over
@@ -162,11 +170,11 @@ to the name (`fluview/<YYYYMMDD>/<sheet>_<tier>_<issue>_<ts>.csv.gz`; live files
 issue):
 
 - `tools/legacy_data/fluview_archive_to_raw.py` unpacks the archive zips. By default it
-  keeps the last pull per issue that has all four tiers, which reproduces legacy's final
+  keeps the last pull per issue that has all four geo tiers, which reproduces legacy's final
   state with about one fifteenth of the runs. `--all-pulls` replays every pull as its own
   version.
 - `tools/legacy_data/fluview_to_pseudo_raw.py` rebuilds ILINet sheets for issues before
-  201740 from the legacy table, national, HHS and census tiers only. `source_date` is the
+  201740 from the legacy table, national, HHS and census geo tiers only. `source_date` is the
   issue's earliest legacy `release_date`. Census divisions are written as numbers.
 
 `fluview_backfill_asset` lists the `fluview/` prefix, groups files by pull timestamp, and
@@ -183,7 +191,7 @@ check whether cast-api validates `geo_value` against a list that lacks `as` and 
 - Replay policy is last pull per issue. Replaying repeated pulls would add versions and
   `pipeline_runs` rows without changing the final state, and was judged not worth the
   run count for now.
-- Storing the tier zips as-is was deferred (see below) to limit the number of concurrent
+- Storing the geo-tier zips as-is was deferred (see below) to limit the number of concurrent
   refactors.
 - The work is a stack of small atomic commits so each piece can be moved or shelved on
   its own.
@@ -192,14 +200,14 @@ check whether cast-api validates `geo_value` against a list that lacks `as` and 
 
 Recorded so they are not lost. None is needed for the migration.
 
-- **Store the tier zips as-is.** The asset DAG could write CDC's four zips to S3 instead of
-  splitting them into twelve gzipped CSVs. The live feed, the legacy archive and the
+- **Store the geo-tier zips as-is.** The asset DAG could write CDC's four zips to S3 instead
+  of splitting them into twelve gzipped CSVs. The live feed, the legacy archive and the
   pseudo-raw files would then share one artifact type, the backfill DAG would become
   "list zips, emit one event per issue", and the unzip would live in the pull step. It
-  also removes per-tier timestamps by construction. Cost: an asset and pipeline refactor
+  also removes per-geo-tier timestamps by construction. Cost: an asset and pipeline refactor
   plus a zip-shaped converter for the pre-2017 tail.
 - **COPY-ready S3 files.** The opposite direction: reshape to snake_case and concatenate
-  tiers in the asset step, so the pipeline can use the stock `S3ToPostgresOperator` and
+  geo tiers in the asset step, so the pipeline can use the stock `S3ToPostgresOperator` and
   `utils/fluview_tasks.py` disappears. Cost: S3 stops holding vendor-verbatim files and
   the replay tools must reshape. Decide before the production seed.
 - **One DAG run per sheet.** The three sheets already version independently, so the only

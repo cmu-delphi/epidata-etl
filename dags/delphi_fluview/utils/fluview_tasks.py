@@ -8,11 +8,11 @@ not COPY-ready. Two problems the standard operator can't handle:
 2. The CDC header names have spaces / ``%`` / parentheses (e.g. ``AGE 0-4``,
    ``A (2009 H1N1)``) which are not valid Postgres identifiers.
 
-This helper streams each tier's ``.csv.gz`` from S3, drops the preamble, reads
+This helper streams each geo tier's ``.csv.gz`` from S3, drops the preamble, reads
 the real CDC header off line 2 and maps each name through
 ``constants.CDC_TO_RAW_COLUMN`` to lay the data rows out in the raw table's
 column order (an unmapped CDC name fails loudly; a column the file doesn't
-carry loads as empty, i.e. NULL after normalize), concatenates the tiers, and
+carry loads as empty, i.e. NULL after normalize), concatenates the geo tiers, and
 COPYs the result into one raw all-TEXT staging table via the shared hook.
 """
 
@@ -57,11 +57,11 @@ def load_sheet_to_pg(
     aws_conn_id: str,
     postgres_conn_id: str,
 ) -> int:
-    """Load one FluView sheet (across tiers) into a raw Postgres staging table.
+    """Load one FluView sheet (across geo tiers) into a raw Postgres staging table.
 
     Every key's CDC header is read independently and mapped onto ``columns``
-    (the seasonal state tier and the weekly nat/hhs/cen tiers are still loaded
-    via separate calls, since they land in different raw tables). An empty
+    (the seasonal state geo tier and the weekly nat/hhs/cen geo tiers are still
+    loaded via separate calls, since they land in different raw tables). An empty
     ``s3_keys`` still produces a header-only table. Returns the number of data
     rows written.
 
