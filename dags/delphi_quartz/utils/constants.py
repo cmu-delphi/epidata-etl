@@ -102,8 +102,14 @@ def asset_schedule(key: str) -> str | None:
     (the covid one is the exact pre-existing name, so nothing needs
     reconfiguring); otherwise unscheduled (manual trigger only) locally, or
     @continuous everywhere else.
+
+    The explicit `None` default matters: `.astro/test_dag_integrity_default.py`
+    monkeypatches `os.getenv` during DAG-parse tests to return a
+    `MOCKED_<KEY>_VALUE` placeholder for any call with no default -- which
+    Airflow then tries (and fails) to parse as a cron expression. Passing
+    `None` explicitly, as the pre-consolidation code did, avoids that.
     """
-    override = os.getenv(f"QUARTZ_{key.upper()}_ASSET_SCHEDULE")
+    override = os.getenv(f"QUARTZ_{key.upper()}_ASSET_SCHEDULE", None)
     return override or (None if RUNTIME_ENVIRONMENT == "local" else "@continuous")
 
 
