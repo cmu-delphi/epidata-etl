@@ -1,35 +1,34 @@
 """Manage the datalake asset for flusurv (FluSurv-NET, via CDC's GRASP API).
 
 Unlike the Socrata-backed sources (nrevss, nhsn, ...), GRASP has no ready-made
-dataset download: `pull_from_api` below drives two rounds of POST requests
-(one metadata call, then one per-catchment data call -- see
-`dags/delphi_flusurv/utils/grasp_client.py`) and flattens the result into a
-single CSV before uploading, so it's a plain `@task` rather than a generic
-`*ToS3Operator`, mirroring how `delphi_va_respiratory` handles its own
-source-specific fetch logic.
+dataset download, so `pull_from_api` below is a plain `@task` that drives
+`dags/delphi_flusurv/utils/grasp_client.py` directly rather than a generic
+`*ToS3Operator`.
 """
 
 import re
 from datetime import datetime
 
 import pendulum
+import requests
+import structlog
 from airflow.sdk import Label, Metadata, Param, dag, task
 from airflow.sdk.bases.sensor import PokeReturnValue
 from airflow.sdk.exceptions import AirflowFailException
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_flusurv.utils.constants as CONST
-from dags.common.asset.hooks.grasp_hook import GraspHook
-from dags.common.asset.utils.data_loading import load_dict_iterator_to_s3_csv_gz
 from dags.common.asset.utils.helper_functions import (
     S3FileMetadata,
-    check_if_grasp_updated,
     ensure_dag_params,
     get_s3_latest_file_metadata,
+    is_transient_http_error,
     make_asset_result,
     throttle_asset_event,
 )
-from dags.delphi_flusurv.utils.grasp_client import fetch_flat_rows, parse_loaddatetime
+from dags.delphi_flusurv.utils.grasp_client import fetch_grasp_metadata, load_grasp_to_s3, parse_loaddatetime
+
+logger = structlog.get_logger("flusurv_asset")
 
 DAG_PARAMS = (
     GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS
@@ -96,34 +95,36 @@ def flusurv_asset():
         mode="reschedule",
     )
     def check_for_updates(**context):
-        if check_if_grasp_updated(
-            GLOBAL_CONST.AWS_CONN_ID,
-            GLOBAL_CONST.AWS_S3_BUCKET,
-            CONST.PIPELINE_ID,
-            CONST.GRASP_PREFIX,
-        ):
+        """Done when GRASP's loaddatetime is newer than the source_date of our latest S3 file."""
+        latest_file = get_s3_latest_file_metadata(
+            GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID, metadata_prefix=CONST.GRASP_PREFIX
+        )
+        if latest_file is None:
             return PokeReturnValue(is_done=True)
-        return PokeReturnValue(is_done=False)
+        try:
+            load_date = parse_loaddatetime(fetch_grasp_metadata()["loaddatetime"])
+        except requests.exceptions.RequestException as e:
+            if is_transient_http_error(e):
+                logger.warning("Transient GRASP API error; treating as no update", error=str(e))
+                return PokeReturnValue(is_done=False)
+            raise
+        return PokeReturnValue(is_done=load_date.strftime("%Y%m%d") > latest_file.source_date)
 
     @task(trigger_rule="none_failed_min_one_success")
     def pull_from_api(**context):
-        """Fetch every catchment from GRASP and land one flat CSV in S3.
-
-        The filename is only decided here, after the metadata call: GRASP's
-        `loaddatetime` becomes the S3 key's source_date, so the sensor/branch
-        upstream no longer picks a filename for a fresh fetch. `max_age_weeks`
-        defaults to `DEFAULT_MAX_AGE_WEEKS` (current-plus-recent season, to keep
-        routine polls cheap) but a manual run can override it via the DAG param
-        (e.g. a large value for a one-off full-history pull).
-        """
-        hook = GraspHook()
-        metadata = hook.get_metadata()
+        """Fetch every catchment from GRASP and land one flat CSV in S3."""
+        metadata = fetch_grasp_metadata()
         source_date = parse_loaddatetime(metadata["loaddatetime"]).strftime("%Y%m%d")
         filename = make_asset_result(CONST.PIPELINE_ID, CONST.GRASP_PREFIX, source_date=source_date)["filename"]
         context["ti"].xcom_push(key="filename", value=filename)
 
-        rows = fetch_flat_rows(hook, max_age_weeks=context["params"]["max_age_weeks"], metadata=metadata)
-        load_dict_iterator_to_s3_csv_gz(GLOBAL_CONST.AWS_CONN_ID, rows, key=filename, bucket=GLOBAL_CONST.AWS_S3_BUCKET)
+        load_grasp_to_s3(
+            GLOBAL_CONST.AWS_CONN_ID,
+            GLOBAL_CONST.AWS_S3_BUCKET,
+            filename,
+            metadata,
+            context["params"]["max_age_weeks"],
+        )
 
     @task(
         outlets=[CONST.ASSET],

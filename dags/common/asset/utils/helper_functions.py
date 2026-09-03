@@ -16,7 +16,6 @@ import tenacity
 from airflow.providers.http.hooks.http import HttpHook
 
 import dags.common.core.constants as GLOBAL_CONST
-from dags.common.asset.hooks.grasp_hook import GraspHook
 from dags.common.asset.hooks.socrata_hook import SocrataHook
 from dags.common.core.constants import TIMESTAMP_FORMAT, TIMESTAMP_REGEX
 
@@ -357,54 +356,6 @@ def check_if_socrata_updated(
         )
         return False
     return True
-
-
-def get_updates_grasp() -> pendulum.DateTime:
-    """Fetch GRASP's own last-update date (a single metadata POST, no per-location calls)."""
-    logger = structlog.get_logger("get_updates_grasp")
-    grasp_hook = GraspHook()
-    resp = retry_transient_http(grasp_hook.get_metadata)()
-    # loaddatetime is a bare date (e.g. "Aug 26, 2023"), not a timestamp.
-    updated_ts = pendulum.from_format(resp["loaddatetime"], "MMM D, YYYY", tz="UTC")
-    logger.debug("GRASP last updated date", updated_ts=updated_ts)
-    return updated_ts
-
-
-def check_if_grasp_updated(
-    aws_conn_id: str,
-    s3_bucket: str,
-    pipeline_id: str,
-    grasp_prefix: str,
-    file_suffix: str = "*",
-):  # pragma: no cover
-    """Compare GRASP's own last-update date against the source_date of our last ingest.
-
-    Both sides are CDC's own report clock (`loaddatetime` vs. the S3 key's
-    source_date), not our fetch time -- delphi_ts records when *we* pulled the
-    data, which lags loaddatetime by however long the sensor took to notice.
-    Unlike Socrata, GRASP has no documented metadata/content propagation lag,
-    and there's no cheap way to hash-verify "new" content without doing the
-    same multi-location pull this check exists to avoid -- so, unlike
-    check_if_socrata_updated, we trust the loaddatetime signal directly rather
-    than re-verifying with a content hash.
-    """
-    latest_s3_file = get_s3_latest_file_metadata(
-        aws_conn_id, s3_bucket, pipeline_id, metadata_prefix=grasp_prefix, file_suffix=file_suffix
-    )
-    if not latest_s3_file:
-        logger.info("No S3 files found in archive. Assuming API is updated.")
-        return True
-    latest_source_date = pendulum.from_format(latest_s3_file.source_date, "YYYYMMDD", tz="UTC")
-    logger.info("Latest S3 file source_date: ", source_date=latest_source_date)
-    try:
-        latest_api_timestamp = get_updates_grasp()
-    except requests.exceptions.RequestException as e:
-        if is_transient_http_error(e):
-            logger.warning("Transient GRASP API error; treating as no update", error=str(e))
-            return False
-        raise
-    logger.info("Latest API update timestamp: ", ts=latest_api_timestamp)
-    return latest_api_timestamp > latest_source_date
 
 
 def make_asset_result(pipeline_id, file_prefix, file_ext=".csv.gz", source_date: str | None = None) -> Dict[str, str]:

@@ -1,10 +1,20 @@
 """FluSurv-NET-specific logic for talking to CDC's GRASP API.
 
-`dags.common.asset.hooks.grasp_hook.GraspHook` is a thin, source-agnostic HTTP
-client. Everything here is specific to interpreting FluSurv-NET's particular
-metadata shape and demographic-strata encoding: converting CDC's internal week
-index ("mmwrid") to epiweeks, mapping catchment names to location codes, and
-flattening the per-observation JSON into one wide row per (location, epiweek).
+GRASP ("Geospatial Research, Analysis, and Services Program") is the CDC's
+internal API backing several GIS-hosted flu dashboards, of which FluSurv-NET
+is one. Unlike Socrata, there's no ready-made dataset download: callers must
+first fetch a metadata blob (available locations/seasons/strata) via an empty
+POST, then fetch weekly rate observations per catchment via a second POST
+carrying `{networkid, catchmentid, seasonid}` triples.
+
+NOTE: CDC dropped the `/GRASP/` path segment from these GIS-hosted apps at
+some point in 2025/2026 -- the same class of break already fixed for the
+sibling `fluview` dashboard in delphi-epidata commit ea58dd77, which wasn't
+extended to flusurv. Verified live 2026-08-24:
+  POST https://gis.cdc.gov/GRASP/Flu3/PostPhase03DataTool -> 404
+  POST https://gis.cdc.gov/Flu3/PostPhase03DataTool       -> 200
+Do not restore the `/GRASP/` prefix here without re-verifying against the
+live API first.
 
 This is a port of delphi-epidata's src/acquisition/flusurv/api.py logic onto
 this repo's stack (epiweeks package instead of delphi.utils.epidate/epiweek,
@@ -19,19 +29,60 @@ from collections.abc import Iterator
 from datetime import date, datetime
 from typing import Any
 
+import requests
 import structlog
 from epiweeks import Week
 
 import dags.delphi_flusurv.utils.constants as CONST
-from dags.common.asset.hooks.grasp_hook import GraspHook
+from dags.common.asset.utils.data_loading import load_dict_iterator_to_s3_csv_gz
+from dags.common.asset.utils.helper_functions import retry_transient_http
+from dags.common.core.constants import USER_AGENT
 
 logger = structlog.get_logger("grasp_client")
+
+GRASP_URL = "https://gis.cdc.gov/Flu3/PostPhase03DataTool"
 
 # mmwrid 2179 is GRASP's earliest reported week, epiweek 2003w40. mmwrids are
 # sequential week indices, so any other mmwrid's epiweek is a fixed offset
 # from this reference point.
 _REFERENCE_MMWRID = 2179
 _REFERENCE_WEEK = Week(2003, 40, system="cdc")
+
+
+@retry_transient_http
+def _post(payload: dict[str, Any]) -> dict[str, Any]:
+    resp = requests.post(
+        GRASP_URL,
+        json=payload,
+        headers={"User-Agent": USER_AGENT, "Accept-Encoding": "gzip"},
+        timeout=30,
+    )
+    resp.raise_for_status()
+    if "application/json" not in resp.headers.get("Content-Type", ""):
+        raise ValueError(f"GRASP response was not JSON (content-type: {resp.headers.get('Content-Type')!r})")
+    return resp.json()
+
+
+def fetch_grasp_metadata() -> dict[str, Any]:
+    """One POST returning GRASP's catchments, seasons, mmwr table and loaddatetime."""
+    return _post({"appversion": "Public", "key": "", "injson": []})
+
+
+def fetch_grasp_location_data(network_id: int, catchment_id: int, season_ids: list[int]) -> dict[str, Any]:
+    """Fetch weekly rate observations for one catchment across the given seasons.
+
+    A `seasonid` that doesn't exist for this catchment is silently ignored by
+    the API rather than erroring. If none of the requested seasons have data
+    for this catchment, the response is `{"default_data": {"response": "No Data"}}`
+    instead of the usual `{"default_data": [...]}` list.
+    """
+    return _post(
+        {
+            "appversion": "Public",
+            "key": "getdata",
+            "injson": [{"networkid": network_id, "catchmentid": catchment_id, "seasonid": s} for s in season_ids],
+        }
+    )
 
 
 def mmwrid_to_epiweek(mmwrid: int) -> int:
@@ -164,7 +215,6 @@ def _select_season_ids(seasons: list[dict[str, Any]], issue: int, max_age_weeks:
 
 
 def _fetch_location_rows(
-    hook: GraspHook,
     network_id: int,
     catchment_id: int,
     season_ids: set[int],
@@ -177,7 +227,7 @@ def _fetch_location_rows(
     with no data for the requested seasons returns an empty dict -- that's
     expected (not every catchment reports every season) and not an error.
     """
-    response = hook.get_location_data(network_id, catchment_id, sorted(season_ids))
+    response = fetch_grasp_location_data(network_id, catchment_id, sorted(season_ids))
     data = response.get("default_data")
     if isinstance(data, dict):
         # {"default_data": {"response": "No Data"}} -- valid location, nothing reported.
@@ -215,9 +265,7 @@ def _fetch_location_rows(
 
 
 def fetch_flat_rows(
-    hook: GraspHook,
-    max_age_weeks: int = CONST.DEFAULT_MAX_AGE_WEEKS,
-    metadata: dict[str, Any] | None = None,
+    metadata: dict[str, Any], max_age_weeks: int = CONST.DEFAULT_MAX_AGE_WEEKS
 ) -> Iterator[dict[str, Any]]:
     """Fetch every FluSurv-NET catchment and yield one flat dict row per (location, epiweek).
 
@@ -225,13 +273,7 @@ def fetch_flat_rows(
     order, with `None` for any signal not reported for that location+epiweek
     -- this fixed shape is required by `load_dict_iterator_to_s3_csv_gz`,
     which derives the CSV header from the first row.
-
-    `metadata` lets a caller that already fetched GRASP's metadata (e.g. to
-    decide the S3 filename before pulling data) pass it in rather than
-    triggering a second POST; otherwise it's fetched here.
     """
-    if metadata is None:
-        metadata = hook.get_metadata()
     if "mmwr" in metadata:
         validate_mmwr_table(metadata["mmwr"])
     issue = date_to_epiweek(parse_loaddatetime(metadata["loaddatetime"]))
@@ -241,7 +283,7 @@ def fetch_flat_rows(
     logger.info("fetched GRASP metadata", issue=issue, locations=len(locations), seasons=len(season_ids))
 
     for location_code, (network_id, catchment_id) in sorted(locations.items()):
-        rows_by_epiweek = _fetch_location_rows(hook, network_id, catchment_id, season_ids, id_to_season, location_code)
+        rows_by_epiweek = _fetch_location_rows(network_id, catchment_id, season_ids, id_to_season, location_code)
         logger.info("fetched GRASP location data", location=location_code, epiweeks=len(rows_by_epiweek))
         for epiweek, values in sorted(rows_by_epiweek.items()):
             row = {
@@ -252,3 +294,8 @@ def fetch_flat_rows(
             }
             row.update({signal: values.get(signal) for signal in CONST.EXPECTED_GROUPS})
             yield row
+
+
+def load_grasp_to_s3(aws_conn_id: str, bucket: str, key: str, metadata: dict[str, Any], max_age_weeks: int) -> None:
+    """Fetch every catchment and stream the flat rows to S3 as one gzipped CSV."""
+    load_dict_iterator_to_s3_csv_gz(aws_conn_id, fetch_flat_rows(metadata, max_age_weeks), key=key, bucket=bucket)

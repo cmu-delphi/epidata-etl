@@ -20,7 +20,7 @@ Unlike the other CDC sources in this repo (nrevss, nhsn), FluSurv-NET has no Soc
 1. An empty metadata POST (`{"appversion": "Public", "key": "", "injson": []}`) returns available catchments (locations), seasons, strata labels, and a `loaddatetime` (CDC's last-update date, used as our "issue").
 2. A second POST per catchment (`{"appversion": "Public", "key": "getdata", "injson": [{networkid, catchmentid, seasonid}, ...]}`) returns weekly rate observations for that catchment across the requested seasons.
 
-See `dags/common/asset/hooks/grasp_hook.py` (generic HTTP client) and `dags/delphi_flusurv/utils/grasp_client.py` (FluSurv-specific metadata parsing, strata-id → signal-name mapping, and response flattening).
+See `dags/delphi_flusurv/utils/grasp_client.py` for the client, metadata parsing, strata-id → signal-name mapping, and response flattening.
 
 **Known upstream bug (fixed here, not yet fixed in delphi-epidata):** CDC dropped the `/GRASP/` path segment from these GIS-hosted apps at some point in 2025/2026 -- the same class of break already fixed for the sibling `fluview` dashboard in delphi-epidata commit `ea58dd77`, which wasn't extended to `flusurv`. delphi-epidata's committed `src/acquisition/flusurv/constants.py` still points at `https://gis.cdc.gov/GRASP/Flu3/`, which 404s; the correct base is `https://gis.cdc.gov/Flu3/`. This pipeline uses the corrected URL. Flagged for a separate fix in delphi-epidata.
 

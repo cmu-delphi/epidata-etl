@@ -24,7 +24,7 @@ investigation (a completely missing most-recent epiweek across nearly every
 location, plus ~10% of older values disagreeing in ways inconsistent with the
 documented "duplicate rate, keep first" quirk). Leading hypothesis: production's
 acquisition has been hitting the same dead GRASP URL fixed here (see
-dags/common/asset/hooks/grasp_hook.py). A failure here is a prompt to
+dags/delphi_flusurv/utils/grasp_client.py). A failure here is a prompt to
 re-check that investigation/production's scrape logs, not to assume this
 pipeline regressed.
 """

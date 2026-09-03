@@ -57,9 +57,9 @@ def check_if_rvdss_updated(
 ) -> bool:  # pragma: no cover
     """Compare the dashboard's own last-update date against our last successful ingest.
 
-    Same shape as check_if_grasp_updated: no content-hash re-verification,
-    since there's no documented metadata/content propagation lag for this
-    source, and no cheap way to hash just the "new" content anyway.
+    Same shape as the flusurv sensor's update check: no content-hash
+    re-verification, since there's no documented metadata/content propagation
+    lag for this source, and no cheap way to hash just the "new" content anyway.
     """
     latest_s3_file = get_s3_latest_file_metadata(aws_conn_id, s3_bucket, pipeline_id, metadata_prefix=rvdss_prefix)
     if not latest_s3_file:

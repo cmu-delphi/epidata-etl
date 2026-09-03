@@ -11,13 +11,11 @@ import pytest
 from dags.common.core.constants import TIMESTAMP_FORMAT
 from dags.common.asset.utils.helper_functions import (
     S3FileMetadata,
-    check_if_grasp_updated,
     check_if_socrata_updated,
     get_s3_all_files_metadata,
     get_s3_etag,
     get_s3_latest_file_metadata,
     get_socrata_content_hash,
-    get_updates_grasp,
 )
 
 from tests.conftest import SOCRATA_METADATA_FILEPATH, add_minio_files, create_minio_bucket
@@ -199,39 +197,6 @@ def test_check_if_socrata_updated_metadata_newer_but_content_unchanged(mock_late
 @mock.patch("dags.common.asset.utils.helper_functions.get_s3_latest_file_metadata", return_value=SAMPLE_S3_FILE)
 def test_check_if_socrata_updated_metadata_newer_and_content_changed(mock_latest, mock_api_ts, mock_hash, mock_etag):
     assert check_if_socrata_updated("aws_default", "bucket", "nhsn", "main", "dataset-id") is True
-
-
-GRASP_S3_FILE = S3FileMetadata.from_s3_filename("flusurv/20240102/grasp_20240102T000000.csv.gz")
-GRASP_STALE_API_DATE = pendulum.instance(GRASP_S3_FILE.delphi_ts).subtract(days=1)
-GRASP_FRESH_API_DATE = pendulum.instance(GRASP_S3_FILE.delphi_ts).add(days=1)
-
-
-@mock.patch("dags.common.asset.utils.helper_functions.get_s3_latest_file_metadata", return_value=None)
-def test_check_if_grasp_updated_no_s3_files(mock_latest):
-    assert check_if_grasp_updated("aws_default", "bucket", "flusurv", "grasp") is True
-
-
-@mock.patch("dags.common.asset.utils.helper_functions.get_updates_grasp", return_value=GRASP_STALE_API_DATE)
-@mock.patch("dags.common.asset.utils.helper_functions.get_s3_latest_file_metadata", return_value=GRASP_S3_FILE)
-def test_check_if_grasp_updated_metadata_not_newer(mock_latest, mock_api_ts):
-    assert check_if_grasp_updated("aws_default", "bucket", "flusurv", "grasp") is False
-
-
-@mock.patch("dags.common.asset.utils.helper_functions.get_updates_grasp", return_value=GRASP_FRESH_API_DATE)
-@mock.patch("dags.common.asset.utils.helper_functions.get_s3_latest_file_metadata", return_value=GRASP_S3_FILE)
-def test_check_if_grasp_updated_metadata_newer(mock_latest, mock_api_ts):
-    # Unlike Socrata, there's no content-hash re-verification step -- a fresher
-    # loaddatetime is trusted directly.
-    assert check_if_grasp_updated("aws_default", "bucket", "flusurv", "grasp") is True
-
-
-@mock.patch("dags.common.asset.utils.helper_functions.GraspHook")
-def test_get_updates_grasp_parses_loaddatetime(mock_grasp_hook_cls):
-    mock_grasp_hook_cls.return_value.get_metadata.return_value = {"loaddatetime": "Aug 26, 2023"}
-
-    result = get_updates_grasp()
-
-    assert result == pendulum.datetime(2023, 8, 26, tz="UTC")
 
 
 # --- integration tests (require MinIO) ---

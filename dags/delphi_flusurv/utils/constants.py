@@ -3,7 +3,7 @@
 FluSurv-NET (CDC's Influenza Hospitalization Surveillance Network) publishes
 weekly, laboratory-confirmed flu hospitalization rates broken down by age,
 race, sex, and influenza type, via the CDC's GRASP API (see
-`dags/common/asset/hooks/grasp_hook.py`).
+`dags/delphi_flusurv/utils/grasp_client.py`).
 
 Strata definitions and location codes below are ported from delphi-epidata's
 `src/acquisition/flusurv/constants.py`, which remains the canonical reference

@@ -5,14 +5,45 @@ import pytest
 
 import dags.delphi_flusurv.utils.constants as CONST
 from dags.delphi_flusurv.utils.grasp_client import (
+    GRASP_URL,
     date_to_epiweek,
     delta_epiweeks,
     epiweek_to_time_value,
     fetch_flat_rows,
+    fetch_grasp_metadata,
     groupid_to_signal,
     mmwrid_to_epiweek,
     validate_mmwr_table,
 )
+
+
+def _mock_response(json_body, content_type="application/json"):
+    resp = mock.MagicMock()
+    resp.headers = {"Content-Type": content_type}
+    resp.json.return_value = json_body
+    resp.raise_for_status.return_value = None
+    return resp
+
+
+@mock.patch("dags.delphi_flusurv.utils.grasp_client.requests.post")
+def test_fetch_grasp_metadata_posts_expected_payload(mock_post):
+    mock_post.return_value = _mock_response({})
+
+    fetch_grasp_metadata()
+
+    mock_post.assert_called_once()
+    called_url = mock_post.call_args.args[0]
+    assert called_url == GRASP_URL
+    assert "/GRASP/" not in called_url
+    assert mock_post.call_args.kwargs["json"] == {"appversion": "Public", "key": "", "injson": []}
+
+
+@mock.patch("dags.delphi_flusurv.utils.grasp_client.requests.post")
+def test_fetch_grasp_metadata_non_json_response_raises(mock_post):
+    mock_post.return_value = _mock_response({}, content_type="text/html")
+
+    with pytest.raises(ValueError, match="not JSON"):
+        fetch_grasp_metadata()
 
 
 def test_mmwrid_to_epiweek_reference_point():
@@ -106,10 +137,8 @@ def _location_response(rows):
     return {"default_data": rows}
 
 
-def test_fetch_flat_rows_flattens_and_shapes_output():
-    hook = mock.MagicMock()
-    hook.get_metadata.return_value = METADATA
-
+@mock.patch("dags.delphi_flusurv.utils.grasp_client.fetch_grasp_location_data")
+def test_fetch_flat_rows_flattens_and_shapes_output(mock_fetch_location):
     def fake_get_location_data(network_id, catchment_id, season_ids):
         if (network_id, catchment_id) == (2, 1):  # CA
             return _location_response(
@@ -124,9 +153,9 @@ def test_fetch_flat_rows_flattens_and_shapes_output():
             return {"default_data": {"response": "No Data"}}
         raise AssertionError(f"unexpected location request: {network_id}, {catchment_id}")
 
-    hook.get_location_data.side_effect = fake_get_location_data
+    mock_fetch_location.side_effect = fake_get_location_data
 
-    rows = list(fetch_flat_rows(hook, max_age_weeks=52))
+    rows = list(fetch_flat_rows(METADATA, max_age_weeks=52))
 
     # "Neverland" is unrecognized and skipped; NY_albany and network_all report
     # no rows for the requested seasons; only CA has data.
@@ -145,35 +174,24 @@ def test_fetch_flat_rows_flattens_and_shapes_output():
     assert row["rate_flu_a"] is None
 
 
-def test_fetch_flat_rows_keeps_first_of_differing_duplicate_rates():
-    hook = mock.MagicMock()
-    hook.get_metadata.return_value = {
+@mock.patch("dags.delphi_flusurv.utils.grasp_client.fetch_grasp_location_data")
+def test_fetch_flat_rows_keeps_first_of_differing_duplicate_rates(mock_fetch_location):
+    metadata = {
         "loaddatetime": "Aug 26, 2023",
         "catchments": [{"networkid": 2, "name": "EIP", "area": "California", "catchmentid": "1"}],
         "seasons": [{"seasonid": 49, "label": "2009-10", "endweek": 2544}],
     }
-    hook.get_location_data.return_value = _location_response(
+    mock_fetch_location.return_value = _location_response(
         [
             {"mmwrid": 2179, "seasonid": 49, "ageid": 0, "sexid": 0, "raceid": 0, "flutype": 0, "weeklyrate": 4.3},
             {"mmwrid": 2179, "seasonid": 49, "ageid": 0, "sexid": 0, "raceid": 0, "flutype": 0, "weeklyrate": 99.9},
         ]
     )
 
-    rows = list(fetch_flat_rows(hook, max_age_weeks=52))
+    rows = list(fetch_flat_rows(metadata, max_age_weeks=52))
 
     assert len(rows) == 1
     assert rows[0]["rate_overall"] == 4.3
-
-
-def test_fetch_flat_rows_uses_prefetched_metadata_without_refetching():
-    hook = mock.MagicMock()
-    hook.get_metadata.side_effect = AssertionError("should not call get_metadata when metadata is passed in")
-    hook.get_location_data.return_value = _location_response([])
-
-    rows = list(fetch_flat_rows(hook, max_age_weeks=52, metadata=METADATA))
-
-    hook.get_metadata.assert_not_called()
-    assert rows == []
 
 
 MMWR_TABLE = [
@@ -199,9 +217,7 @@ def test_validate_mmwr_table_raises_on_weekend_mismatch():
 
 
 def test_fetch_flat_rows_validates_mmwr_table_when_present():
-    hook = mock.MagicMock()
     metadata_with_bad_mmwr = {**METADATA, "mmwr": [{**MMWR_TABLE[0], "yearweek": 200999}]}
-    hook.get_metadata.return_value = metadata_with_bad_mmwr
 
     with pytest.raises(ValueError, match="mmwrid_to_epiweek"):
-        list(fetch_flat_rows(hook, max_age_weeks=52))
+        list(fetch_flat_rows(metadata_with_bad_mmwr, max_age_weeks=52))
