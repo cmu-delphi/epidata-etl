@@ -68,7 +68,11 @@ def _(pl):
     CROSSWALK_PATH = "_local/quartz_crosswalk_zip_state_county.parquet"
     MIN_OBS = 50  # dags/delphi_quartz/utils/constants.py::MIN_OBS
 
-    long_df = pl.read_parquet(VERSIONED_PATH)
+    # quartz_versioned.main_latest is now shared with the flu assay (covid+flu
+    # consolidated into one pipeline/schema, 2026-09-02 -- see
+    # INDICATOR_ANALYSIS_SUMMARY.md), so filter to covid_ag_* here rather than
+    # in the dump query -- keeps the same dump command usable for a flu pass too.
+    long_df = pl.read_parquet(VERSIONED_PATH).filter(pl.col("signal").str.starts_with("covid_ag_"))
     crosswalk = pl.read_parquet(CROSSWALK_PATH)
     return MIN_OBS, crosswalk, long_df
 
@@ -158,9 +162,20 @@ def _(mo):
 
 @app.cell
 def _(jeffreys, pl, wide):
+    # Calendar-date-bounded window (rolling_sum_by, not a plain row-count
+    # rolling_sum): the published data isn't one clean daily sequence -- it's
+    # built up across disconnected pipeline runs on different real/synthetic
+    # calendar dates, with real gaps of days to weeks between them. A
+    # row-count-based window silently reaches past those gaps into whatever
+    # older rows happen to exist, overcounting the true trailing 7 days (this
+    # was a real bug here, caught by the first real-data run: 2026-09-02,
+    # see INDICATOR_ANALYSIS_SUMMARY.md). window_size="6d" + closed="both" on
+    # time_value gives an inclusive [t-6d, t] span -- 7 calendar days total,
+    # matching insert_smoothed_signal*.sql's own `time_value >= MIN(today) -
+    # INTERVAL '{pool_window_days} days'` bound exactly.
     pooled = wide.sort(["geo_type", "geo_value", "age_group", "time_value"]).with_columns(
-        pl.col("num_tests").rolling_sum(window_size=7, min_samples=1).over(["geo_type", "geo_value", "age_group"]).alias("pooled_tests"),
-        pl.col("num_positive").rolling_sum(window_size=7, min_samples=1).over(["geo_type", "geo_value", "age_group"]).alias("pooled_positive"),
+        pl.col("num_tests").rolling_sum_by("time_value", window_size="6d", closed="both").over(["geo_type", "geo_value", "age_group"]).alias("pooled_tests"),
+        pl.col("num_positive").rolling_sum_by("time_value", window_size="6d", closed="both").over(["geo_type", "geo_value", "age_group"]).alias("pooled_positive"),
     )
     pooled = pooled.with_columns(jeffreys(pl.col("pooled_tests"), pl.col("pooled_positive")).alias("recomputed_smoothed_pct"))
 
