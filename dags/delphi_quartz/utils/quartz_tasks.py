@@ -28,10 +28,12 @@ _POOL_WINDOW_DAYS = CONST.POOL_DAYS - 1  # "N PRECEDING" for an inclusive POOL_D
 def geomap_all_levels(agg_table_name: str, geo_table_names: dict, crosswalk_table_name: str, **context):
     """Map the per-zip counts table to every geo level in one pass per level.
 
-    All 14 count columns (2 metrics x 7 age groups) are mapped in a single
+    Both count columns (num_tests, num_positive) are mapped in a single
     run_geomap call per geo level -- population-weighted sums, zero-filled for
     missing geos (rate_like=False, missing_fill_ave=False; see
-    include/sql/common/geomap/map_count_like.sql).
+    include/sql/common/geomap/map_count_like.sql). `age_group` rides along as
+    an extra group_by column (like nickel) rather than a wide-column
+    suffix, so a zip's counts only ever get summed within their own age group.
     """
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     for geo_res in CONST.GEO_LEVELS:
@@ -47,7 +49,7 @@ def geomap_all_levels(agg_table_name: str, geo_table_names: dict, crosswalk_tabl
             to_code=geo_res,
             data_col=CONST.COUNT_COLUMNS,
             data_col_to=CONST.COUNT_COLUMNS,
-            group_by_cols=["time_value"],
+            group_by_cols=["time_value", "age_group"],
             crosswalk_table_name=crosswalk_table_name,
         )
         log_rows(pg_hook, CONST.PIPELINE_ID, geo_table_names[geo_res], step=f"geomapped_{geo_res}")
@@ -57,7 +59,12 @@ def geomap_all_levels(agg_table_name: str, geo_table_names: dict, crosswalk_tabl
 def insert_all_signals(
     geo_table_names: dict, long_table_name: str, crosswalk_table_name: str, signal_prefix: str, **context
 ):
-    """Insert raw + smoothed signals for every (geo_res, age_group) combo.
+    """Insert raw + smoothed signals for every geo_res.
+
+    One call per geo_res now covers every age_group at once (age_group is a
+    row-level column throughout, not a signal-name suffix, so the SQL itself
+    handles all 7 age groups via GROUP BY/PARTITION BY) -- previously this
+    looped per (geo_res, age_group), running each template 7x as often.
 
     The smoothed signal needs to read back trailing history from
     `quartz_versioned.main_latest`; on a brand-new install that table doesn't
@@ -73,60 +80,57 @@ def insert_all_signals(
     if not versioned_table_exists:
         logger.info(f"{CONST.PIPELINE_ID}_versioned.main_latest does not exist yet; skipping smoothed signals this run.")
 
-    for geo_res in CONST.GEO_LEVELS:
-        for age_label, _ in CONST.AGE_GROUPS:
-            tests_signal = CONST.signal_name(signal_prefix, "num_tests", age_label)
-            positive_signal = CONST.signal_name(signal_prefix, "num_positive", age_label)
+    tests_signal = CONST.signal_name(signal_prefix, "num_tests")
+    positive_signal = CONST.signal_name(signal_prefix, "num_positive")
 
+    for geo_res in CONST.GEO_LEVELS:
+        pg_hook.run_template(
+            sql=Path("include/sql/quartz/insert_raw_signal.sql"),
+            params={
+                "pipeline_id": CONST.PIPELINE_ID,
+                "long_table_name": long_table_name,
+                "from_table_name": geo_table_names[geo_res],
+                "geo_res": geo_res,
+                "tests_signal": tests_signal,
+                "positive_signal": positive_signal,
+                "pct_signal": CONST.signal_name(signal_prefix, "raw_pct_positive"),
+                "min_obs": CONST.MIN_OBS,
+            },
+            context=context,
+        )
+
+        if not versioned_table_exists:
+            continue
+
+        smoothed_params = {
+            "pipeline_id": CONST.PIPELINE_ID,
+            "long_table_name": long_table_name,
+            "tests_signal": tests_signal,
+            "positive_signal": positive_signal,
+            "smoothed_signal": CONST.signal_name(signal_prefix, "smoothed_pct_positive"),
+            "min_obs": CONST.MIN_OBS,
+            "pool_window_days": _POOL_WINDOW_DAYS,
+        }
+        if geo_res in CONST.BORROWING_GEO_LEVELS:
             pg_hook.run_template(
-                sql=Path("include/sql/quartz/insert_raw_signal.sql"),
+                sql=Path("include/sql/quartz/insert_smoothed_signal_county.sql"),
                 params={
-                    "pipeline_id": CONST.PIPELINE_ID,
-                    "long_table_name": long_table_name,
-                    "from_table_name": geo_table_names[geo_res],
-                    "geo_res": geo_res,
-                    "age_label": age_label,
-                    "tests_signal": tests_signal,
-                    "positive_signal": positive_signal,
-                    "pct_signal": CONST.signal_name(signal_prefix, "raw_pct_positive", age_label),
-                    "min_obs": CONST.MIN_OBS,
+                    **smoothed_params,
+                    "from_table_name": geo_table_names["county"],
+                    "state_staging_table": geo_table_names["state"],
+                    "crosswalk_table_name": crosswalk_table_name,
                 },
                 context=context,
             )
-
-            if not versioned_table_exists:
-                continue
-
-            smoothed_params = {
-                "pipeline_id": CONST.PIPELINE_ID,
-                "long_table_name": long_table_name,
-                "age_label": age_label,
-                "tests_signal": tests_signal,
-                "positive_signal": positive_signal,
-                "smoothed_signal": CONST.signal_name(signal_prefix, "smoothed_pct_positive", age_label),
-                "min_obs": CONST.MIN_OBS,
-                "pool_window_days": _POOL_WINDOW_DAYS,
-            }
-            if geo_res in CONST.BORROWING_GEO_LEVELS:
-                pg_hook.run_template(
-                    sql=Path("include/sql/quartz/insert_smoothed_signal_county.sql"),
-                    params={
-                        **smoothed_params,
-                        "from_table_name": geo_table_names["county"],
-                        "state_staging_table": geo_table_names["state"],
-                        "crosswalk_table_name": crosswalk_table_name,
-                    },
-                    context=context,
-                )
-            else:
-                pg_hook.run_template(
-                    sql=Path("include/sql/quartz/insert_smoothed_signal.sql"),
-                    params={
-                        **smoothed_params,
-                        "from_table_name": geo_table_names[geo_res],
-                        "geo_res": geo_res,
-                    },
-                    context=context,
-                )
+        else:
+            pg_hook.run_template(
+                sql=Path("include/sql/quartz/insert_smoothed_signal.sql"),
+                params={
+                    **smoothed_params,
+                    "from_table_name": geo_table_names[geo_res],
+                    "geo_res": geo_res,
+                },
+                context=context,
+            )
 
     log_rows(pg_hook, CONST.PIPELINE_ID, long_table_name, step="long_total")

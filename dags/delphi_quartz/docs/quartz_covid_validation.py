@@ -82,28 +82,37 @@ def _(mo):
     mo.md(r"""
     ## Unpack signal names
 
-    Signals are named `covid_ag_{metric}[_{age_group}]` (see
-    `constants.py::signal_name`). Pivot the long `(signal, geo_type,
-    geo_value, time_value) -> value` table into one row per
-    `(geo_type, geo_value, age_group, time_value)` with a column per metric,
-    which every check below builds on.
+    Signals are named `covid_ag_{metric}` (see `constants.py::signal_name`)
+    -- `age_group` is its own column in `long_df` already (2026-09-03:
+    switched from a `_{age_group}` signal-name suffix to a real column,
+    matching pophive/nickel), not something to parse out of the signal
+    string. Pivot the long `(signal, geo_type, geo_value, age_group,
+    time_value) -> value` table into one row per `(geo_type, geo_value,
+    age_group, time_value)` with a column per metric, which every check below
+    builds on.
     """)
     return
 
 
 @app.cell
 def _(long_df, pl, re):
-    METRIC_RE = re.compile(r"^covid_ag_(num_tests|num_positive|raw_pct_positive|smoothed_pct_positive)(?:_(age_.+))?$")
+    METRIC_RE = re.compile(r"^covid_ag_(num_tests|num_positive|raw_pct_positive|smoothed_pct_positive)$")
 
-    def _split_signal(s: str) -> tuple[str, str]:
+    def _metric(s: str) -> str:
         m = METRIC_RE.match(s)
-        return m.group(1), m.group(2) or "total"
+        return m.group(1)
 
     parsed = long_df.with_columns(
-        pl.col("signal").map_elements(lambda s: _split_signal(s)[0], return_dtype=pl.String).alias("metric"),
-        pl.col("signal").map_elements(lambda s: _split_signal(s)[1], return_dtype=pl.String).alias("age_group"),
+        pl.col("signal").map_elements(_metric, return_dtype=pl.String).alias("metric"),
     )
     wide = parsed.pivot(on="metric", index=["geo_type", "geo_value", "age_group", "time_value"], values="value")
+    # On a dump with no smoothed signal published yet (e.g. day one after a
+    # fresh install/wipe -- see INDICATOR_ANALYSIS_SUMMARY.md's "why skip
+    # smoothed signals on the first run" note), the pivot has no
+    # smoothed_pct_positive column at all rather than an all-null one. Add it
+    # so the checks below don't have to special-case that.
+    if "smoothed_pct_positive" not in wide.columns:
+        wide = wide.with_columns(pl.lit(None, dtype=pl.Float64).alias("smoothed_pct_positive"))
     return (wide,)
 
 

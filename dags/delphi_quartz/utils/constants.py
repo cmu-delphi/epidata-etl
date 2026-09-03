@@ -153,13 +153,18 @@ ALL_SOURCE_COLUMNS = {
 # Age groups (ported from quartz_covidtest's pull.py binning)
 # ============================================================================
 #
-# `label -> SQL boolean condition on the normalized `age_years` column`.
+# `label -> SQL boolean condition on the normalized `age_years` column`. Drives
+# aggregate_by_zip.sql's per-age-group UNION ALL blocks -- each `label` lands
+# as its own `age_group` row value (see LONG_TABLE_PRIMARY_KEYS below), not a
+# suffix on the signal name.
 # "total" has no condition (every valid test counts, including missing-age
 # rows, which get no other bucket) -- matches upstream's `.groupby(...).count()`
 # over the whole frame, vs. per-bucket boolean-masked counts.
 # "age_0_17" is a derived union of age_0_4 + age_5_17, not a disjoint bucket --
-# also matches upstream (computed as a second, overlapping pass). Shared by
-# both assays -- PatientAge is populated the same way for flu as for covid.
+# also matches upstream (computed as a second, overlapping pass), meaning a
+# given test row legitimately contributes to more than one age_group row.
+# Shared by both assays -- PatientAge is populated the same way for flu as for
+# covid.
 AGE_GROUPS = [
     ("total", "TRUE"),
     ("age_0_4", "age_years >= 0 AND age_years < 5"),
@@ -209,6 +214,7 @@ LONG_TABLE_PRIMARY_KEYS = {
     "signal": "TEXT",
     "geo_type": "TEXT",
     "geo_value": "TEXT",
+    "age_group": "TEXT",
     "fill_method": "TEXT",
     "time_value": "DATE",
 }
@@ -220,22 +226,24 @@ VERSIONING_SCHEMA = {
     "column_types": LONG_TABLE_COLUMNS,
     "primary_keys": list(LONG_TABLE_PRIMARY_KEYS.keys()),
     "value_columns": ["value"],
-    "metadata_keys": ["signal", "fill_method", "geo_type", "geo_value"],
+    "metadata_keys": ["signal", "age_group", "fill_method", "geo_type", "geo_value"],
     "partition_values": None,
 }
 
-# The 14 zip-level count columns produced by the aggregate step (2 per age
-# group: num_tests_{label}, num_positive_{label}), used as both the
-# aggregate-step's output column list and the geomap step's data_col list.
-COUNT_COLUMNS = [f"{metric}_{label}" for label, _ in AGE_GROUPS for metric in ("num_tests", "num_positive")]
+# `age_group` is a real column/primary-key member (matches pophive/nickel's
+# shape), not baked into the signal name -- so each geo/day only ever needs
+# these 2 count columns; age is carried as an extra row dimension instead of
+# 7 sets of wide columns. Used as the aggregate-step's output column list and
+# the geomap step's data_col list.
+COUNT_COLUMNS = ["num_tests", "num_positive"]
 
 
-def signal_name(signal_prefix: str, metric: str, age_label: str) -> str:
-    """e.g. signal_name("covid_ag", "raw_pct_positive", "total") -> "covid_ag_raw_pct_positive"
-    signal_name("flu_ag", "raw_pct_positive", "age_0_4") -> "flu_ag_raw_pct_positive_age_0_4"
+def signal_name(signal_prefix: str, metric: str) -> str:
+    """e.g. signal_name("covid_ag", "raw_pct_positive") -> "covid_ag_raw_pct_positive"
+
+    No age suffix -- age_group is its own column now, not part of the name.
     """
-    suffix = "" if age_label == "total" else f"_{age_label}"
-    return f"{signal_prefix}_{metric}{suffix}"
+    return f"{signal_prefix}_{metric}"
 
 
 IGNORED_FILES = set()

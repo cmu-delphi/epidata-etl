@@ -55,14 +55,14 @@ What are the units of the raw data?
 Which units to we want to keep vs transform (e.g. percents to proportions)?
 -->
 
-Per `(geo_type, geo_value, time_value)`, for each of 7 age groups (`total, age_0_4, age_5_17, age_18_49, age_50_64, age_65plus, age_0_17`), identical shape for both assays (`{prefix}` is `covid_ag` or `flu_ag`):
+Per `(geo_type, geo_value, age_group, time_value)`, identical shape for both assays (`{prefix}` is `covid_ag` or `flu_ag`). `age_group` is a real column in the long/versioned table -- `total, age_0_4, age_5_17, age_18_49, age_50_64, age_65plus, age_0_17` -- not a signal-name suffix, matching pophive/nickel's shape rather than `{signal}_age_{group}` string encoding:
 
 | Signal | Meaning |
 | --- | --- |
-| `{prefix}_num_tests[_age_*]` | Total valid test records (any non-blank `OverallResult`, including "invalid" -- matches upstream's `.count()` semantics) |
-| `{prefix}_num_positive[_age_*]` | Test records with `OverallResult == "positive"` |
-| `{prefix}_raw_pct_positive[_age_*]` | Jeffreys-corrected same-day percent positive |
-| `{prefix}_smoothed_pct_positive[_age_*]` | 7-day-pooled (+ parent-state-borrowed at county level) percent positive |
+| `{prefix}_num_tests` | Total valid test records (any non-blank `OverallResult`, including "invalid" -- matches upstream's `.count()` semantics) |
+| `{prefix}_num_positive` | Test records with `OverallResult == "positive"` |
+| `{prefix}_raw_pct_positive` | Jeffreys-corrected same-day percent positive |
+| `{prefix}_smoothed_pct_positive` | 7-day-pooled (+ parent-state-borrowed at county level) percent positive |
 
 `age_0_17` is a derived union of `age_0_4`+`age_5_17`, not a disjoint bucket -- matches upstream, which does a second overlapping pass over the same rows. Missing-age rows get no age bucket but still count toward `total`.
 
@@ -84,7 +84,7 @@ We publish `num_tests`/`num_positive` themselves as signals too, even though ups
 Should we also publish a measure of uncertainty (sample size, standard error, or quantiles)?
 -->
 
-Not published as its own signal, though `num_tests`/`num_positive` let a consumer derive the same binomial standard error upstream computes (`se = 100*sqrt(p'(1-p')/n)`) themselves. Could add an explicit `{prefix}_raw_pct_positive_se[_age_*]` signal later if it's wanted.
+Not published as its own signal, though `num_tests`/`num_positive` let a consumer derive the same binomial standard error upstream computes (`se = 100*sqrt(p'(1-p')/n)`) themselves. Could add an explicit `{prefix}_raw_pct_positive_se` signal later if it's wanted.
 
 ### Temporal granularity
 
@@ -136,7 +136,7 @@ Implementation-wise, smoothing goes through the shared macro — see docs/SMOOTH
 
 7-day trailing sum of `num_tests`/`num_positive` (not of the percentage itself), then the same Jeffreys formula -- ported from `data_tools.smoothed_positive_prop`, same `POOL_DAYS=7` independently confirmed by [PR #181](https://github.com/cmu-delphi/covidcast-indicators/pull/181)'s flu prototype. Not implemented via this repo's shared `smooth_long_table.sql` macro: that macro averages a single already-computed value column over a scaffolded date range, but this needs to sum two raw count columns before re-deriving a ratio, and for county blend in a parent geo's pooled sums first. That didn't fit the macro's shape without contorting it, so it's dedicated SQL instead (`insert_smoothed_signal.sql` / `insert_smoothed_signal_county.sql`), shared by both assays.
 
-**Geographic borrowing** (county only, ported from `data_tools._geographical_pooling` + `geo_maps.add_parent_state`; the exact same formula also appears in [PR #181](https://github.com/cmu-delphi/covidcast-indicators/pull/181)'s `data_tools.py`, independent confirmation it's the right design for flu too): when a county's own 7-day-pooled test count is below `MIN_OBS`, blend in a fraction of its parent state's pooled counts. The parent state is whichever state gets the largest population share of that county's own zips, computed directly from the zip crosswalk rather than a separate fips->state table. The borrow fraction is capped by the county's own pooled test count, not by the shortfall to `MIN_OBS`: `borrow_tests = min(max(MIN_OBS - own_tests, 0), own_tests)`, `borrow_prop = borrow_tests / parent_tests`. That's exactly what upstream does -- double-checked against covidcast-indicators' actual formula since the cap isn't obvious on first read -- and it means a very small county can't necessarily reach `MIN_OBS` through borrowing alone. Still the most intricate piece of this port, and as of one real day of covid data (see Validation), still the least exercised against anything real for either assay: smoothing needs a 7-day window before borrowing even kicks in, so this needs more days of real drops before it's actually been tested.
+**Geographic borrowing** (county only, ported from `data_tools._geographical_pooling` + `geo_maps.add_parent_state`; the exact same formula also appears in [PR #181](https://github.com/cmu-delphi/covidcast-indicators/pull/181)'s `data_tools.py`, independent confirmation it's the right design for flu too): when a county's own 7-day-pooled test count is below `MIN_OBS`, blend in a fraction of its parent state's pooled counts. Computed independently per `age_group` -- a county's "total" borrow_prop has nothing to do with its "age_0_4" borrow_prop, since each age group's own pooled test count can cross the `MIN_OBS` threshold at a different point. The parent state is whichever state gets the largest population share of that county's own zips, computed directly from the zip crosswalk rather than a separate fips->state table. The borrow fraction is capped by the county's own pooled test count, not by the shortfall to `MIN_OBS`: `borrow_tests = min(max(MIN_OBS - own_tests, 0), own_tests)`, `borrow_prop = borrow_tests / parent_tests`. That's exactly what upstream does -- double-checked against covidcast-indicators' actual formula since the cap isn't obvious on first read -- and it means a very small county can't necessarily reach `MIN_OBS` through borrowing alone. Still the most intricate piece of this port, and as of one real day of covid data (see Validation), still the least exercised against anything real for either assay: smoothing needs a 7-day window before borrowing even kicks in, so this needs more days of real drops before it's actually been tested.
 
 ### Order of processing
 
@@ -158,10 +158,10 @@ Both assays get their own dag_id (`make_quartz_asset`, one call per `constants.S
 1. **Resolve config**: `resolve_pipeline_config` reads the triggering asset event's filename, recovers which assay produced it from the `metadata` field `S3FileMetadata.from_s3_filename` parses out (the `lake_prefix` token above -- same dispatch mechanism `nssp_pipeline.py`'s `table_prefix` lookup and the pophive multi-source prototype use), and looks up that assay's `signal_prefix`/table-name components from `constants.SOURCES_BY_LAKE_PREFIX`.
 2. **Pull** (existing `S3ToPostgresOperator` step, kept from the pre-existing skeleton): raw CSV into a staging table, typed per `ALL_SOURCE_COLUMNS` (shared by both assays -- identical schema).
 3. **Normalize** (`normalize_table.sql`): clean `zip5` (strip ZIP+4), bin `age_years`, compute `is_positive`/`is_valid_test`, and the receipt-date fix (drop rows where `StorageDate < TestDate`; use `StorageDate` instead of `TestDate` when it's >90 days later).
-4. **Aggregate by zip** (`aggregate_by_zip.sql`): one row per `(zip5, time_value)` with `num_tests_{age}`/`num_positive_{age}` for all 7 age groups (14 columns).
-5. **Geomap** (`geomap_all_levels`, one `run_geomap` call per geo level covering all 14 count columns at once): zip -> nation/hhs/state/county.
-6. **Insert signals** (`insert_all_signals`, takes `signal_prefix` so the same task produces `covid_ag_*` or `flu_ag_*` depending on which assay triggered this run): per `(geo_res, age_label)`, insert `num_tests`/`num_positive`/`raw_pct_positive` (`insert_raw_signal.sql`), then -- if the versioned table already exists -- the smoothed signal (`insert_smoothed_signal.sql`, or `insert_smoothed_signal_county.sql` for county).
-7. **Version** (`make_versioning_tasks`) -- both assays version into the same `quartz`/`quartz_versioned` schema; signals are distinguished purely by the existing `signal` text column (`covid_ag_*` vs `flu_ag_*`), no different in kind from how the 28 covid-only signal variants already shared one long table before flu existed.
+4. **Aggregate by zip** (`aggregate_by_zip.sql`): one row per `(zip5, time_value, age_group)` with `num_tests`/`num_positive` -- `age_group` is a real row dimension (a `UNION ALL` block per entry in `AGE_GROUPS`), not a wide-column suffix.
+5. **Geomap** (`geomap_all_levels`, one `run_geomap` call per geo level covering both count columns, grouped by `time_value` *and* `age_group`): zip -> nation/hhs/state/county.
+6. **Insert signals** (`insert_all_signals`, takes `signal_prefix` so the same task produces `covid_ag_*` or `flu_ag_*` depending on which assay triggered this run): per `geo_res` (one call now covers every age group at once via `GROUP BY`/`PARTITION BY age_group` inside the SQL, rather than 7 separate Python-looped executions), insert `num_tests`/`num_positive`/`raw_pct_positive` (`insert_raw_signal.sql`), then -- if the versioned table already exists -- the smoothed signal (`insert_smoothed_signal.sql`, or `insert_smoothed_signal_county.sql` for county).
+7. **Version** (`make_versioning_tasks`) -- both assays version into the same `quartz`/`quartz_versioned` schema; signals are distinguished by the `signal` text column (`covid_ag_*` vs `flu_ag_*`) *and* the `age_group` column, matching pophive/nickel's shape rather than baking age into the signal name.
 8. **Cleanup**: drop temp staging tables.
 
 **Why the smoothed signal reads from the versioned table mid-pipeline** (a pattern not used elsewhere in this repo): Quartz data arrives one day at a time, but smoothing needs a trailing 7-day window. Unlike flusurv/rvdss, which resubmit a full snapshot every run and let the versioning system's own diffing handle everything, there's no "give me the last 6 days" re-fetch here -- the stash only ever has today's drop. So `insert_smoothed_signal*.sql` unions today's freshly-aggregated counts (from this run's own staging table) with the previous 6 days' counts read back from `quartz_versioned.main_latest` (stored there as `num_tests`/`num_positive` by prior runs), sums both over a 7-day window, then applies Jeffreys. On a brand-new install the versioned table doesn't exist yet on the very first run -- it gets created by that same run's own `make_versioning_tasks` step, later -- so `insert_all_signals` checks for that and just skips smoothed signals for that first day, which is also the factually correct thing to do (there's no real 7-day window yet). This read-from-versioned-table pattern is new for this codebase and deserves a careful look; see Validation for how it's been checked so far.
@@ -199,7 +199,7 @@ Still not exercised against real data for either assay: the county borrowing log
 Are we using the default or defining another grouping?
 -->
 
-One set per (assay, signal-kind, age-group) combination: 2 assays x 4 signal kinds x 7 age groups = 56 signals.
+One set per (assay, signal-kind) combination: 2 assays x 4 signal kinds = 8 signals, each carrying `age_group` as a dimension (7 values) rather than 7 separate signals per kind -- see "Values" above.
 
 ### Display names for EpiPortal and EpiVis
 
@@ -220,4 +220,6 @@ See Naming Conventions in wiki https://github.com/cmu-delphi/epidata-etl/wiki/Na
 
 Source name: `quartz` (schema/pipeline dag_id shared by both assays; asset/backfill dag_ids stay per-assay -- `quartz_covid_asset_ingestion`/`quartz_covid_backfill_asset`, `quartz_flu_asset_ingestion`/`quartz_flu_backfill_asset`).
 
-Signal names: `covid_ag_{num_tests,num_positive,raw_pct_positive,smoothed_pct_positive}[_age_{0_4,5_17,18_49,50_64,65plus,0_17}]` and the equivalent `flu_ag_*` set -- see `dags/delphi_quartz/utils/constants.py::AGE_GROUPS`/`SOURCES`/`signal_name()`.
+Signal names: `covid_ag_{num_tests,num_positive,raw_pct_positive,smoothed_pct_positive}` and the equivalent `flu_ag_*` set, each broken out by the separate `age_group` column (`total, age_0_4, age_5_17, age_18_49, age_50_64, age_65plus, age_0_17`) rather than a name suffix -- matches pophive/nickel's shape. See `dags/delphi_quartz/utils/constants.py::AGE_GROUPS`/`SOURCES`/`signal_name()`.
+
+**2026-09-03**: switched from baking `age_group` into the signal name (`covid_ag_num_tests_age_0_4`) to a real column in `LONG_TABLE_PRIMARY_KEYS`, matching pophive/nickel instead of being the one signal source in this repo with age baked into the name. Touched `aggregate_by_zip.sql` (wide 14-column output -> long, one `UNION ALL` block per age group), all three `insert_*signal*.sql` templates (age_group threaded through every CTE/join/partition key, including the county-borrowing query -- borrowing is now computed independently per age group), `geomap_all_levels` (`age_group` added to `group_by_cols`), and `insert_all_signals` (dropped the per-age-group Python loop -- one call per `geo_res` now covers all 7 ages via `GROUP BY`/`PARTITION BY` inside the SQL instead of 7 separate executions). Verified end-to-end against real data for both assays, including the county-borrowing path, after wiping the old-schema local data (too little real data yet to be worth a migration).
