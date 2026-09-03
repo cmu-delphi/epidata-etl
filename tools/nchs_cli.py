@@ -63,8 +63,12 @@ ORGANIZED_DIR = OUTPUT_DIR / "organized_data"
 
 S3_NCHS_PREFIX = "nchs_mortality/"
 S3_BUCKETS = {
-    "development": "delphi-forecasting-s3-development",
-    "production": "delphi-forecasting-s3-production",
+    "development": "delphi-source-stash-test",
+    "production": "delphi-data-ops-s3-production",
+}
+S3_AWS_PROFILES = {
+    "development": "delphi-etl-development",
+    "production": "delphi-etl-production",
 }
 S3_LOCAL_BUCKET = "localdev"
 
@@ -209,9 +213,11 @@ def _fetch_raw(
         result = pl.from_arrow(conn.sql("SELECT * FROM nchs_flat").arrow())
 
     # Convert YYYYWW epiweek integers to dates.
+    # issue → Thursday (day_offset=4): NCHS typically releases on Thursdays.
+    # time_value → Saturday (day_offset=6): CDC epiweek ending date.
     result = result.cast({"issue": pl.Utf8, "time_value": pl.Utf8}).with_columns(
         [
-            pl.col("issue").map_elements(lambda ww: _epiweek_to_date(ww, 5), return_dtype=pl.Date),
+            pl.col("issue").map_elements(lambda ww: _epiweek_to_date(ww, 4), return_dtype=pl.Date),
             pl.col("time_value").map_elements(lambda ww: _epiweek_to_date(ww, 6), return_dtype=pl.Date),
         ]
     )
@@ -236,7 +242,7 @@ def fetch(
 
     Pulls from epimetric_full, filters server-side by signal_key_id (same
     technique as legacy_data/copy_nchs_mortality.py) to avoid scanning the
-    full fact table. Saves issue and time_value as Date (Friday and Saturday
+    full fact table. Saves issue and time_value as Date (Thursday and Saturday
     of the epiweek respectively).
 
     Pass --from-parquet to skip the DB entirely and use a local
@@ -335,7 +341,10 @@ def upload_split(
         bucket = S3_LOCAL_BUCKET if env_name == "local" else S3_BUCKETS[env_name]
         target_env = os.environ.copy() if env_name == "local" else aws_env
         remote = f"s3://{bucket}/{S3_NCHS_PREFIX}"
+        profile = S3_AWS_PROFILES.get(env_name)
         sync_cmd = ["aws", "s3", "sync", str(data_dir) + "/", remote]
+        if profile:
+            sync_cmd = ["aws", "--profile", profile, "s3", "sync", str(data_dir) + "/", remote]
 
         print(f"\n{'=' * 60}")
         print(f"Target: {env_name} ({bucket})")
