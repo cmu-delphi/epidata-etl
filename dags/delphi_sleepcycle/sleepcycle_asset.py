@@ -5,8 +5,8 @@ from datetime import datetime
 
 import pendulum
 import structlog
-from airflow.sdk.exceptions import AirflowFailException
 from airflow.sdk import Label, Metadata, Param, PokeReturnValue, dag, task
+from airflow.sdk.exceptions import AirflowFailException
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_sleepcycle.utils.constants as CONST

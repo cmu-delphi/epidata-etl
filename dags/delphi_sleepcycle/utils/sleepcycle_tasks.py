@@ -290,11 +290,15 @@ def postprocess_sleepcycle_to_long(file_ts, load_table_prefix, **context):
     variance folded in (the math and propagation chain are documented in
     postprocess_to_percent.sql).
 
-    This is also the publication boundary: CONST.CENSORED_GEOS (county and msa 
-    -- small enough to be potentially very perturbed by DP noising) are computed upstream
+    This is also the publication boundary for geo-censoring and full-indicator censoring:
+
+    CONST.CENSORED_GEOS (state and sub-state geotypes) are computed upstream
     for internal QA but not all component locations are published. Only 
     CONST.UNCENSORED_GEOS + allowed locations from the KEEP_GEOS_LIST reach the 
     long/versioning table.
+
+    We are currently only reporting 7dav smoothed indicators. Daily data
+    is required for DP noising, so we carry it through to nearly the end of the pipeline.
     """
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     # Publication-boundary guard (kept even though the CI now reads the propagated
@@ -311,13 +315,13 @@ def postprocess_sleepcycle_to_long(file_ts, load_table_prefix, **context):
                 f"explicitly as un-noised"
             )
     long_table = f"{load_table_prefix}_{CONST.LONG_TABLE_NAME}_{file_ts}"
+    # Only publish smoothed indicators for now
     sources = [
-        (f"{load_table_prefix}_counts_{file_ts}", ""),
         (f"{load_table_prefix}_counts_smoothed_{file_ts}", CONST.SMOOTHED_SUFFIX),
     ]
     # Get pairs of geo_type, geo_value to keep
-    specific_geos_df = pl.read_csv(CONST.KEEP_GEOS_LIST_PATH, schema_overrides={"geo_value": pl.Utf8})[["geo_type", "geo_value"]]
-    specific_geos_tuples = [tuple(x) for x in specific_geos_df.iter_rows()]
+    keep_geos_df = pl.read_csv(CONST.KEEP_GEOS_LIST_PATH, schema_overrides={"geo_value": pl.Utf8})[["geo_type", "geo_value"]]
+    keep_geos_tuples = [tuple(x) for x in keep_geos_df.iter_rows()]
     for from_table, signal_suffix in sources:
         pg_hook.run_template(
             sql=Path("include/sql/sleepcycle/postprocess_to_percent.sql"),
@@ -328,7 +332,7 @@ def postprocess_sleepcycle_to_long(file_ts, load_table_prefix, **context):
                 "signal_suffix": signal_suffix,
                 "measure_denominators": CONST.MEASURE_DENOMINATORS,
                 "keep_geos": tuple(CONST.UNCENSORED_GEOS),
-                "keep_specific_locations": specific_geos_tuples,
+                "keep_specific_locations": keep_geos_tuples,
             },
             context=context,
         )

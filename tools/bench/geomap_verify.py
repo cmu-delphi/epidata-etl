@@ -10,14 +10,13 @@ Run: ``uv run python bench/geomap_verify.py``
 from __future__ import annotations
 
 import psycopg2
-
 from tools.bench.geomap_bench import (
+    CROSSWALK_VERSION,
     DSN,
     SOURCE,
     TRANSFORMS,
-    CROSSWALK_VERSION,
-    build_rollups,
     build_long_tables,
+    build_rollups,
     crosswalk_table_and_suffix,
     render_transform,
 )

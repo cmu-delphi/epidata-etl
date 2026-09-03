@@ -522,8 +522,9 @@ def throttle_asset_event(
 ) -> None:
     """Three-tier throttle applied before each asset event is emitted.
 
-    Tier 1 — base delay (always): sleep 5 s to prevent Airflow from coalescing
-    consecutive events into a single DAG run (upstream bug: apache/airflow#54659).
+    Tier 1 — base delay (always): sleep ASSET_EVENT_BASE_DELAY_SECONDS to prevent
+    Airflow from coalescing consecutive events into a single DAG run (upstream
+    bug: apache/airflow#54659).
 
     Tier 2 — queue throttle (backfill default, queue_throttle_assets=True):
     enqueue into run_queue and block until in-flight pipeline runs for this source
@@ -542,7 +543,7 @@ def throttle_asset_event(
     """
     # Small delay to make sure Airflow doesn't clump Asset events into a
     # single DAG run. See https://github.com/apache/airflow/issues/54659.
-    time.sleep(5)
+    time.sleep(GLOBAL_CONST.ASSET_EVENT_BASE_DELAY_SECONDS)
     if context["params"].get("queue_throttle_assets", False):
         enqueue_and_wait_for_capacity(
             pg_conn_id=GLOBAL_CONST.PG_CONN_ID,

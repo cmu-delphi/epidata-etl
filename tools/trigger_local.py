@@ -167,6 +167,13 @@ PIPELINES: list[Pipeline] = [
         ],
     ),
     Pipeline(
+        "rvdss",
+        [
+            # Triggers 1 Asset event from your latest dashboard snapshot in the lake
+            DagRun(dag_id="rvdss_asset_ingestion", params=COMMON_PARAMS),
+        ],
+    ),
+    Pipeline(
         "nickel",
         [
             # Triggers 1 Asset event from your latest snapshot in the lake
@@ -243,6 +250,7 @@ VERSIONED_TABLES: list[VersionedTable] = [
     VersionedTable("pophive_versioned.main", extra_keys=["age_group"]),
     VersionedTable("nwss_versioned.main", extra_keys=["nwss_source", "pcr_target", "sample_index"]),
     VersionedTable("nrevss_versioned.main"),
+    VersionedTable("rvdss_versioned.main"),
     VersionedTable("nickel_versioned.main", extra_keys=["age_group"]),
     VersionedTable("sleepcycle_versioned.main"),
     VersionedTable("quartz_versioned.main"),

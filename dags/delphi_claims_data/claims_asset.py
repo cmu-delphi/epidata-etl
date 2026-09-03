@@ -10,7 +10,7 @@ from dags.common.asset.utils.helper_functions import ensure_dag_params, throttle
 from dags.delphi_claims_data.utils.claims_tasks import freshness_check, scan_ftp_files, select_new_files
 
 
-def make_claims_asset(source: str):
+def make_claims_asset(source: str, schedule=CONST.SCHEDULE):
     dag_params = (
         GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS
         | GLOBAL_CONST.DAG_CONTROL_PARAMS
@@ -57,7 +57,7 @@ def make_claims_asset(source: str):
 
     @dag(
         dag_id=f"{CONST.PIPELINE_ID}_{source}_asset",
-        schedule=CONST.SCHEDULE,
+        schedule=schedule,
         start_date=pendulum.datetime(2017, 8, 15, tz="America/New_York"),
         catchup=False,
         tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, CONST.PIPELINE_ID, GLOBAL_CONST.TAG_ASSET_GENERATOR],
@@ -108,5 +108,9 @@ def make_claims_asset(source: str):
 
 
 # Split from a single claims_data_asset DAG; history under that old dag_id is orphaned.
+SCHEDULES = {
+    "inpatient_adm": CONST.SCHEDULE,
+    "outpatient_ov": CONST.SCHEDULE_STAGGERED,
+}
 for source in CONST.SOURCES:
-    make_claims_asset(source)
+    make_claims_asset(source, schedule=SCHEDULES[source])

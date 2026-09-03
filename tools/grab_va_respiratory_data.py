@@ -17,11 +17,12 @@ VA Respiratory CSV files directly from the VA Accesstocare website and archive t
 import gzip
 import hashlib
 import os
+
 import boto3
-from botocore.exceptions import ClientError
 import pendulum
 import requests
 import typer
+from botocore.exceptions import ClientError
 
 app = typer.Typer(help="VA Respiratory Archive CLI to download historical data and upload to S3.")
 

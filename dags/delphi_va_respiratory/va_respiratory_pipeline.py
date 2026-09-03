@@ -21,7 +21,6 @@ from airflow.sdk import dag, task
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_va_respiratory.utils.constants as CONST
-from dags.delphi_va_respiratory.utils.helper_functions import upload_ts_from_s3_key
 from dags.common.pipeline.operators.acq_operator import AcquisitionOperator
 from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
 from dags.common.pipeline.utils.crosswalk import resolve_crosswalk_table_task
@@ -33,12 +32,13 @@ from dags.common.pipeline.utils.helper_functions import (
     resolve_config_bundle,
     run_sql,
 )
+from dags.delphi_va_respiratory.utils.helper_functions import upload_ts_from_s3_key
 from dags.delphi_va_respiratory.utils.pipeline_tasks import (
-    temporal_derivatives,
     make_acq_table,
     normalize_and_ci,
     stage_window,
     take_7dav,
+    temporal_derivatives,
     trim_to_publish_window,
     va_geomapping,
 )
