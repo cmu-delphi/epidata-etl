@@ -119,6 +119,7 @@ PIPELINES: list[Pipeline] = [
             DagRun(dag_id="nhsn_asset_ingestion", params=COMMON_PARAMS),
         ],
     ),
+    Pipeline("fluview"),
     Pipeline("nndss"),
     Pipeline(
         "nssp",
@@ -639,7 +640,14 @@ def drop(pipeline: str = typer.Argument(default=None, help="Pipeline to drop (de
 
     for i, pipeline_id in enumerate(targets):
         typer.echo(f"\ndrop_versioning_tables [{pipeline_id}]")
-        _trigger(DagRun("drop_versioning_tables", params={"pipeline_id": pipeline_id}), headers, offset_sec=i)
+        _trigger(
+            DagRun(
+                "drop_versioning_tables",
+                params={"pipeline_id": pipeline_id, "i_understand_this_is_destructive": True},
+            ),
+            headers,
+            offset_sec=i,
+        )
 
 
 @app.command("clear")
