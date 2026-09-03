@@ -4,16 +4,18 @@
 #     "typer>=0.12",
 # ]
 # ///
-"""Copy the raw CDC FluView zip archive into the live S3 raw-file layout.
+"""Copy the legacy CDC FluView zip archive into the live S3 layout.
 
-The archive (`_local/flu_data_archive.tar.gz`) holds one zip per CDC pull,
-`ilinet_<tier>_<issue>_<YYYYMMDD>_<HHMMSS>.zip`, and CDC was pulled 15-25 times
-per issue. We only want the one pull per issue that has all four geo tiers
-(unless `--all-pulls`), and each selected zip is copied byte-for-byte to
-`fluview/<YYYYMMDD>/<tier>_<issue>_<YYYYMMDD>T<HHMMSS>.zip` -- the same replay
-layout `fluview_backfill_asset.py` reads, with the issue folded in and no
-unpacking: the archive's zips are already the live raw file format, only
-renamed.
+The archive (`_local/flu_data_archive.tar.gz`) holds one zip per geo tier per
+pull, `ilinet_<tier>_<issue>_<YYYYMMDD>_<HHMMSS>.zip`, with 15-25 pulls per
+issue. By default the last pull per issue that has all four geo tiers is kept
+(`--all-pulls` keeps every pull). In the default mode, each selected zip's
+bytes come from that last full pull, but it is keyed by the issue's *first*
+pull date across the archive at a fixed midnight time (matching the legacy
+`release_date`); `--all-pulls` keeps each zip's own real pull date and time.
+The output path is `fluview/<YYYYMMDD>/<tier>_<issue>_<YYYYMMDD>T<HHMMSS>.zip`,
+which `fluview_backfill_asset.py` reads. See dags/delphi_fluview/README.md
+("Legacy replay").
 """
 
 import re
@@ -47,7 +49,7 @@ class ZipInfo:
 
 
 def collect_zip_infos(archive: Path, limit: Optional[int]) -> list[ZipInfo]:
-    """Stream member names out of the tar, parsing the ones that look like ILINet zips."""
+    """Stream member names out of the tar, parsing the ones named like archive zips."""
     infos: list[ZipInfo] = []
     with tarfile.open(archive, "r:gz") as tar:
         for member in tar:
@@ -63,12 +65,16 @@ def collect_zip_infos(archive: Path, limit: Optional[int]) -> list[ZipInfo]:
     return infos
 
 
-def select_pulls(infos: list[ZipInfo], min_issue: int, all_pulls: bool) -> dict[int, set[str]]:
-    """Pick which zip members to extract, per issue.
+def select_pulls(infos: list[ZipInfo], min_issue: int, all_pulls: bool) -> dict[str, str]:
+    """Pick which zip members to copy, per issue, and the output stamp for each.
 
-    With all_pulls, every zip for every issue >= min_issue. Otherwise, per
-    issue, the latest pull that has all four geo tiers -- falling back to the
-    latest pull at all (with a warning) if no pull has all four.
+    With all_pulls, every zip for every issue >= min_issue, keyed by its own
+    real pull date/time. Otherwise, per issue, the last pull that has all four
+    geo tiers (falling back to the last pull at all, with a warning, if none
+    has all four) is selected, but keyed by the issue's first pull date across
+    the archive at midnight (matching the legacy `release_date`). Two issues
+    sharing a first pull date would collide on one output path, so that's
+    checked for and fails loudly.
     """
     by_issue: dict[int, dict[tuple[str, str], dict[str, str]]] = {}
     for info in infos:
@@ -77,12 +83,16 @@ def select_pulls(infos: list[ZipInfo], min_issue: int, all_pulls: bool) -> dict[
         pull_key = (info.pull_date, info.pull_time)
         by_issue.setdefault(info.issue, {}).setdefault(pull_key, {})[info.tier] = info.member_name
 
-    selected: dict[int, set[str]] = {}
+    selected: dict[str, str] = {}
     for issue, pulls in sorted(by_issue.items()):
         if all_pulls:
-            selected[issue] = {name for tiers in pulls.values() for name in tiers.values()}
+            for (pull_date, pull_time), tiers in pulls.items():
+                stamp = f"{pull_date}T{pull_time}"
+                for name in tiers.values():
+                    selected[name] = stamp
             continue
 
+        first_date = min(pull_date for pull_date, _ in pulls)
         complete_pulls = {key: tiers for key, tiers in pulls.items() if set(TIERS) <= tiers.keys()}
         if complete_pulls:
             chosen_key = max(complete_pulls)
@@ -95,24 +105,40 @@ def select_pulls(infos: list[ZipInfo], min_issue: int, all_pulls: bool) -> dict[
                 f"using latest pull {chosen_key} with tiers {sorted(chosen_tiers)}",
                 err=True,
             )
-        selected[issue] = set(chosen_tiers.values())
+        stamp = f"{first_date}T000000"
+        for name in chosen_tiers.values():
+            selected[name] = stamp
+
+    if not all_pulls:
+        date_to_issues: dict[str, set[int]] = {}
+        for issue, pulls in by_issue.items():
+            first_date = min(pull_date for pull_date, _ in pulls)
+            date_to_issues.setdefault(first_date, set()).add(issue)
+        collisions = {date: issues for date, issues in date_to_issues.items() if len(issues) > 1}
+        if collisions:
+            for date, issues in sorted(collisions.items()):
+                typer.echo(f"Collision: source_date {date} claimed by issues {sorted(issues)}", err=True)
+            raise typer.Exit(code=1)
+
     return selected
 
 
-def extract_selected(archive: Path, selected_names: set[str], out_dir: Path, dry_run: bool) -> tuple[int, int]:
-    """Second pass: copy the selected zips out of the tar into the live S3 layout, verbatim."""
+def extract_selected(archive: Path, selected: dict[str, str], out_dir: Path, dry_run: bool) -> tuple[int, int]:
+    """Second pass over the tar: copy the selected zips into the live S3 layout, keyed by their output stamp."""
     zips_read = 0
     zips_written = 0
     with tarfile.open(archive, "r:gz") as tar:
         for member in tar:
-            if member.name not in selected_names:
+            if member.name not in selected:
                 continue
             zips_read += 1
             if zips_read % 500 == 0:
-                typer.echo(f"...copied {zips_read}/{len(selected_names)} selected zips")
+                typer.echo(f"...copied {zips_read}/{len(selected)} selected zips")
 
-            tier, issue_str, pull_date, pull_time = ZIP_NAME_RE.search(member.name).groups()
-            out_path = out_dir / "fluview" / pull_date / f"{tier}_{issue_str}_{pull_date}T{pull_time}.zip"
+            tier, issue_str, _, _ = ZIP_NAME_RE.search(member.name).groups()
+            stamp = selected[member.name]
+            date = stamp[:8]
+            out_path = out_dir / "fluview" / date / f"{tier}_{issue_str}_{stamp}.zip"
             if dry_run:
                 zips_written += 1
                 continue
@@ -134,12 +160,11 @@ def main(
 ) -> None:
     infos = collect_zip_infos(archive, limit)
     selected = select_pulls(infos, min_issue, all_pulls)
-    selected_names = {name for names in selected.values() for name in names}
-    typer.echo(f"Selected {len(selected)} issues, {len(selected_names)} zips to extract")
+    issues = sorted({int(ZIP_NAME_RE.search(name).group(2)) for name in selected})
+    typer.echo(f"Selected {len(issues)} issues, {len(selected)} zips to extract")
 
-    zips_read, zips_written = extract_selected(archive, selected_names, out_dir, dry_run)
+    zips_read, zips_written = extract_selected(archive, selected, out_dir, dry_run)
 
-    issues = sorted(selected)
     typer.echo("--- summary ---")
     typer.echo(f"zips read: {zips_read}")
     typer.echo(f"zips written: {zips_written}")

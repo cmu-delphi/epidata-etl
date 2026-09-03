@@ -145,10 +145,14 @@ issue added to the name: `fluview/<YYYYMMDD>/<tier>_<issue>_<YYYYMMDDTHHMMSS>.zi
 - `tools/legacy_data/fluview_archive_to_raw.py` copies archive zips for issues
   at or after 201740 into the live layout without unpacking. By default it keeps,
   per issue, the last pull that has all four geo tiers (falling back to the last
-  pull at all, with a warning). This reproduces legacy's final state with about
-  one fifteenth of the runs; repeated pulls would add versions and `pipeline_runs`
+  pull at all, with a warning), but keys it by the issue's *first* pull date at
+  `T000000`, which is legacy's `release_date`. Legacy itself kept the first
+  release date and the last values; keying by the last pull's real time would
+  make as-of queries lag legacy by up to a week. The tool fails if two issues
+  share a first pull date. This reproduces legacy's final state with about one
+  fifteenth of the runs; repeated pulls would add versions and `pipeline_runs`
   rows without changing the final state. `--all-pulls` replays every pull as its
-  own version.
+  own version under its real pull timestamp.
 - `tools/legacy_data/fluview_to_pseudo_raw.py` writes ILINet-only zips for
   issues at or before 201739 from the legacy table (a local DuckDB copy made by
   `tools/legacy_data/copy_fluview.py`), national, HHS and census geo tiers only.
