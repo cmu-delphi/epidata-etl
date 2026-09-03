@@ -85,9 +85,13 @@ def fetch_grasp_location_data(network_id: int, catchment_id: int, season_ids: li
     )
 
 
+def _mmwrid_to_week(mmwrid: int) -> Week:
+    return _REFERENCE_WEEK + (mmwrid - _REFERENCE_MMWRID)
+
+
 def mmwrid_to_epiweek(mmwrid: int) -> int:
     """Convert a CDC GRASP week index into an epiweek (YYYYWW)."""
-    week = _REFERENCE_WEEK + (mmwrid - _REFERENCE_MMWRID)
+    week = _mmwrid_to_week(mmwrid)
     return week.year * 100 + week.week
 
 
@@ -101,16 +105,6 @@ def date_to_epiweek(d: date) -> int:
     """Return the (CDC/MMWR) epiweek (YYYYWW) containing the given date."""
     week = Week.fromdate(d, system="cdc")
     return week.year * 100 + week.week
-
-
-def delta_epiweeks(epiweek_a: int, epiweek_b: int) -> int:
-    """Number of weeks from epiweek_a to epiweek_b (positive if b is later)."""
-
-    def _to_week(epiweek: int) -> Week:
-        year, week = divmod(epiweek, 100)
-        return Week(year, week, system="cdc")
-
-    return (_to_week(epiweek_b).startdate() - _to_week(epiweek_a).startdate()).days // 7
 
 
 def parse_loaddatetime(loaddatetime: str) -> date:
@@ -205,12 +199,12 @@ def _parse_catchments(catchments: list[dict[str, Any]]) -> dict[str, tuple[int, 
     return locations
 
 
-def _select_season_ids(seasons: list[dict[str, Any]], issue: int, max_age_weeks: int) -> set[int]:
-    """Seasons whose last reported week is within `max_age_weeks` of `issue`."""
+def _select_season_ids(seasons: list[dict[str, Any]], issue_week: Week, max_age_weeks: int) -> set[int]:
+    """Seasons whose last reported week is fewer than `max_age_weeks` before the issue week."""
     return {
         season["seasonid"]
         for season in seasons
-        if delta_epiweeks(mmwrid_to_epiweek(season["endweek"]), issue) < max_age_weeks
+        if (issue_week.startdate() - _mmwrid_to_week(season["endweek"]).startdate()).days < max_age_weeks * 7
     }
 
 
@@ -276,11 +270,13 @@ def fetch_flat_rows(
     """
     if "mmwr" in metadata:
         validate_mmwr_table(metadata["mmwr"])
-    issue = date_to_epiweek(parse_loaddatetime(metadata["loaddatetime"]))
+    issue_week = Week.fromdate(parse_loaddatetime(metadata["loaddatetime"]), system="cdc")
     id_to_season = {season["seasonid"]: season["label"].strip() for season in metadata["seasons"]}
-    season_ids = _select_season_ids(metadata["seasons"], issue, max_age_weeks)
+    season_ids = _select_season_ids(metadata["seasons"], issue_week, max_age_weeks)
     locations = _parse_catchments(metadata["catchments"])
-    logger.info("fetched GRASP metadata", issue=issue, locations=len(locations), seasons=len(season_ids))
+    logger.info(
+        "fetched GRASP metadata", issue=issue_week.cdcformat(), locations=len(locations), seasons=len(season_ids)
+    )
 
     for location_code, (network_id, catchment_id) in sorted(locations.items()):
         rows_by_epiweek = _fetch_location_rows(network_id, catchment_id, season_ids, id_to_season, location_code)

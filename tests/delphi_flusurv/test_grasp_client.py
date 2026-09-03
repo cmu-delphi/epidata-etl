@@ -7,7 +7,6 @@ import dags.delphi_flusurv.utils.constants as CONST
 from dags.delphi_flusurv.utils.grasp_client import (
     GRASP_URL,
     date_to_epiweek,
-    delta_epiweeks,
     epiweek_to_time_value,
     fetch_flat_rows,
     fetch_grasp_metadata,
@@ -67,21 +66,6 @@ def test_date_to_epiweek_round_trips_with_epiweek_to_time_value():
     epiweek = 202112
     d = epiweek_to_time_value(epiweek)
     assert date_to_epiweek(d) == epiweek
-
-
-def test_delta_epiweeks_one_week_apart():
-    assert delta_epiweeks(202001, 202002) == 1
-    assert delta_epiweeks(202002, 202001) == -1
-    assert delta_epiweeks(202001, 202001) == 0
-
-
-def test_delta_epiweeks_matches_time_value_difference():
-    # Self-consistency check that doesn't assume how many MMWR weeks fall in
-    # any particular calendar year (some years have a 53rd week).
-    epiweek_a, epiweek_b = 202001, 202110
-    weeks = delta_epiweeks(epiweek_a, epiweek_b)
-    days = (epiweek_to_time_value(epiweek_b) - epiweek_to_time_value(epiweek_a)).days
-    assert days == weeks * 7
 
 
 def test_groupid_to_signal_overall():

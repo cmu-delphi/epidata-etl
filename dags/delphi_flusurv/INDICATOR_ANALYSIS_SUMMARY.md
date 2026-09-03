@@ -77,7 +77,7 @@ How often are revisions made?
 - **Temporal anchor:** `time_value` = the Saturday ending the epiweek (computed from GRASP's `mmwrid` via the `epiweeks` package; matches NHSN's own Saturday-anchoring convention).
 - **Publication cadence:** Weekly, per CDC's `loaddatetime`.
 - **Coverage start:** 2003w40 (GRASP's earliest reported week).
-- **Revisions:** GRASP only exposes its *current* best-known values -- there's no API for "what did this look like as of an earlier issue." Our own ingest history is the version record. `report_ts_nominal` is CDC's `loaddatetime` (the S3 key's `source_date`); the fetch time is kept separately in the key's `delphi_ts`. This differs from delphi-epidata, whose `issue` was the *epiweek* of `loaddatetime` and whose `release_date` was Delphi's fetch date. History before the cutover comes from replaying the legacy table, where `source_date` is the legacy `release_date` (the closest proxy available), so pre-cutover versions are stamped a few days later than CDC's load date. See `FLUSURV.md` for the replay details.
+- **Revisions:** GRASP only exposes its *current* best-known values -- there's no API for "what did this look like as of an earlier issue." Our own ingest history is the version record. `report_ts_nominal` is CDC's `loaddatetime` (the S3 key's `source_date`); the fetch time is kept separately in the key's `delphi_ts`. This differs from delphi-epidata, whose `issue` was the *epiweek* of `loaddatetime` and whose `release_date` was Delphi's fetch date. History before the cutover comes from replaying the legacy table, where `source_date` is the legacy `release_date` (the closest proxy available), so pre-cutover versions are stamped a few days later than CDC's load date. See `README.md` for the replay details.
 - **Revision volume (from the legacy record):** about 7% of re-issued cells change value (14% for `rate_overall`); the rest are identical re-publications that versioning compresses away. Strata are revised retroactively: the Nov 2025 bulk load shifted ~40% of pre-2022 cells by small amounts, and the 2024-25 season moved ~3-6% downward across all strata in mid-2026, consistent with population-denominator updates.
 
 ### Geolevels and geoaggregation
@@ -130,13 +130,13 @@ However, it's possible that sample size in a region is so tiny or known to be so
 2. **Pull** (`pull_from_api`): metadata POST + one data POST per catchment (~23 calls), flattened into one row per `(location, epiweek)`, uploaded as a single gzipped CSV keyed `flusurv/{loaddatetime}/grasp_{fetch_ts}.csv.gz`. Scheduled runs request `DEFAULT_MAX_AGE_WEEKS` (52) of history per catchment, which selects the current and previous season; the `max_age_weeks` DAG param overrides this for a manual full-history pull. The hardcoded `mmwrid` offset is validated against the metadata's own `mmwr` table on every pull and the task fails on any mismatch.
 3. **Emit asset event** (`add_asset_metadata`).
 
-Observations for strata we don't map (e.g. the influenza A subtypes, see the TODO in `FLUSURV.md`) are logged and skipped, as in delphi-epidata.
+Observations for strata we don't map (e.g. the influenza A subtypes, see the TODO in `README.md`) are logged and skipped, as in delphi-epidata.
 
 #### Pipeline (`flusurv`)
 
 1. **Pull** (`pull_flusurv_from_s3`): raw CSV into a staging table.
 2. **Normalize** (`normalize_flusurv_table`): cast columns, derive `geo_type`/`geo_value` from `location` (state-code allowlist vs. `flusurv_site`).
-3. **Insert signals** (`process_signal_tasks`): fan out across all 28 `rate_*` columns; unpivot into the long table. NULL cells are not inserted, so a stratum absent from one pull never overwrites or closes an earlier value (versioning deletes are disabled). Rows where every rate is NULL (future weeks of the in-progress season) therefore contribute nothing.
+3. **Insert long table** (`insert_long_table`): one statement unpivots all 28 `rate_*` columns into the long table. NULL cells are not inserted, so a stratum absent from one pull never overwrites or closes an earlier value (versioning deletes are disabled). Rows where every rate is NULL (future weeks of the in-progress season) therefore contribute nothing.
 4. **Version** (`make_versioning_tasks`).
 5. **Cleanup**: drop temp staging tables.
 
