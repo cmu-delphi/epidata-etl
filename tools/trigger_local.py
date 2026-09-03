@@ -182,10 +182,12 @@ PIPELINES: list[Pipeline] = [
     ),
     Pipeline("va_respiratory"),
     Pipeline(
-        "quartz_covid",
+        "quartz",
         [
-            # Triggers 1 Asset event from your latest stash drop in the lake
+            # Triggers 1 Asset event from your latest quartz-sars stash drop in the lake
             DagRun(dag_id="quartz_covid_asset_ingestion", params=COMMON_PARAMS),
+            # Triggers 1 Asset event from your latest quartz-flu stash drop in the lake
+            DagRun(dag_id="quartz_flu_asset_ingestion", params=COMMON_PARAMS),
         ],
     ),
 ]
@@ -243,7 +245,7 @@ VERSIONED_TABLES: list[VersionedTable] = [
     VersionedTable("nrevss_versioned.main"),
     VersionedTable("nickel_versioned.main", extra_keys=["age_group"]),
     VersionedTable("sleepcycle_versioned.main"),
-    VersionedTable("quartz_covid_versioned.main"),
+    VersionedTable("quartz_versioned.main"),
 ]
 
 # ─────────────────────────────────────────────────────────────────────────────

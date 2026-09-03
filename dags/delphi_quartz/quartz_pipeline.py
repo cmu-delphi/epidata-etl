@@ -1,4 +1,4 @@
-"""Quartz COVID-19 antigen test indicator pipeline.
+"""Quartz Instrument antigen test indicator pipeline (covid + flu, shared).
 
 Normalizes the raw daily Instrument test-record export, bins age and derives
 positivity per row, aggregates to (zip, day, age_group) counts, geomaps those
@@ -7,8 +7,15 @@ raw percent-positive and a 7-day-pooled (with parent-state borrowing at
 county level) smoothed percent-positive -- all ported from covidcast-
 indicators' `quartz_covidtest` package. See INDICATOR_ANALYSIS_SUMMARY.md for
 the full design, what's deliberately out of scope for this first pass
-(msa/hrr, megacounties, flu), and why this couldn't be validated against real
-data.
+(msa/hrr, megacounties, a device-count signal), and the real-data validation
+history.
+
+One dag_id (`CONST.PIPELINE_ID` = "quartz") serves both assays -- the covid
+and flu asset-ingestion DAGs (`quartz_asset.py`) both feed the same
+`CONST.ASSET`, and `resolve_pipeline_config` below figures out which one
+triggered a given run from the lake filename's `metadata` field (the
+`lake_prefix` `quartz_asset.py` embeds), the same dispatch shape used by
+`nssp_pipeline.py`/the pophive multi-source prototype.
 """
 
 import re
@@ -19,7 +26,7 @@ from airflow.sdk.exceptions import AirflowFailException
 from airflow.sdk import dag, task
 
 import dags.common.core.constants as GLOBAL_CONST
-import dags.delphi_quartz_covid.utils.constants as CONST
+import dags.delphi_quartz.utils.constants as CONST
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.pipeline.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
@@ -33,7 +40,7 @@ from dags.common.pipeline.utils.helper_functions import (
     resolve_config_bundle,
     run_sql,
 )
-from dags.delphi_quartz_covid.utils.quartz_covid_tasks import geomap_all_levels, insert_all_signals
+from dags.delphi_quartz.utils.quartz_tasks import geomap_all_levels, insert_all_signals
 
 
 @dag(
@@ -42,18 +49,25 @@ from dags.delphi_quartz_covid.utils.quartz_covid_tasks import geomap_all_levels,
     start_date=datetime(2026, 2, 1),
     render_template_as_native_obj=True,
     catchup=False,
-    tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, GLOBAL_CONST.TAG_UNDER_CONSTRUCTION, CONST.PIPELINE_ID, GLOBAL_CONST.TAG_ASSET_CONSUMER],
+    tags=[
+        GLOBAL_CONST.TAG_REAL_INDICATOR,
+        GLOBAL_CONST.TAG_UNDER_CONSTRUCTION,
+        CONST.PIPELINE_ID,
+        *[f"{CONST.PIPELINE_ID}_{source.key}" for source in CONST.SOURCES],
+        GLOBAL_CONST.TAG_ASSET_CONSUMER,
+    ],
     template_searchpath=[
-        f"{GLOBAL_CONST.BASE_SQL_PATH}/quartz_covid",
+        f"{GLOBAL_CONST.BASE_SQL_PATH}/quartz",
         f"{GLOBAL_CONST.BASE_SQL_PATH}/common",
         f"{GLOBAL_CONST.BASE_SQL_PATH}/common/versioning",
     ],
     max_active_runs=1000,
 )
-def quartz_covid():
+def quartz():
     @task(inlets=[CONST.ASSET], multiple_outputs=True)
     def resolve_pipeline_config(**context):
-        """Extract all metadata from the asset event and compute derived table names."""
+        """Extract all metadata from the asset event, figure out which assay
+        triggered this run, and compute derived table/signal names."""
         triggering_asset_events = context["triggering_asset_events"]
         print_asset_metadata(triggering_asset_events, CONST.ASSET)
         asset_metadata = get_asset_metadata(triggering_asset_events, CONST.ASSET)
@@ -70,17 +84,31 @@ def quartz_covid():
             )
         file_ts = re.search(r"(\d{8}T\d{6})", filename).group(1).lower()
 
+        # `metadata` is the lake-filename prefix quartz_asset.py's
+        # build_lake_filename(lake_prefix=...) embeds (e.g. "covid"/"flu") --
+        # same S3FileMetadata field nssp_pipeline.py dispatches on.
+        source_key = asset_metadata.get("metadata")
+        if source_key not in CONST.SOURCES_BY_LAKE_PREFIX:
+            raise AirflowFailException(
+                f"Unrecognized quartz source {source_key!r} (from filename {filename!r}); "
+                f"expected one of {sorted(CONST.SOURCES_BY_LAKE_PREFIX)}."
+            )
+        source = CONST.SOURCES_BY_LAKE_PREFIX[source_key]
+
         versioning_config = resolve_config_bundle(
             GLOBAL_CONST.VERSIONING_CONFIG, triggering_asset_events, CONST.ASSET, context
         )
         return {
             **{k: v for k, v in asset_metadata.items() if k not in versioning_config},
             "file_ts": file_ts,
-            "pull_table_name": f"{CONST.PIPELINE_ID}_{file_ts}",
-            "norm_table_name": f"{CONST.PIPELINE_ID}_norm_{file_ts}",
-            "agg_table_name": f"{CONST.PIPELINE_ID}_agg_{file_ts}",
-            "geo_table_names": {geo: f"{CONST.PIPELINE_ID}_geo_{geo}_{file_ts}" for geo in CONST.GEO_LEVELS},
-            "long_table_name": f"{CONST.PIPELINE_ID}_long_{file_ts}",
+            "signal_prefix": source.signal_prefix,
+            "pull_table_name": f"{CONST.PIPELINE_ID}_{source.key}_{file_ts}",
+            "norm_table_name": f"{CONST.PIPELINE_ID}_{source.key}_norm_{file_ts}",
+            "agg_table_name": f"{CONST.PIPELINE_ID}_{source.key}_agg_{file_ts}",
+            "geo_table_names": {
+                geo: f"{CONST.PIPELINE_ID}_{source.key}_geo_{geo}_{file_ts}" for geo in CONST.GEO_LEVELS
+            },
+            "long_table_name": f"{CONST.PIPELINE_ID}_{source.key}_long_{file_ts}",
             "versioning_config": versioning_config,
         }
 
@@ -99,7 +127,7 @@ def quartz_covid():
         },
     )
 
-    pull_quartz_covid_from_s3 = S3ToPostgresOperator(
+    pull_quartz_from_s3 = S3ToPostgresOperator(
         task_id=f"pull_{CONST.PIPELINE_ID}_from_s3",
         s3_bucket=GLOBAL_CONST.AWS_S3_BUCKET,
         s3_key=config["filename"],
@@ -112,7 +140,7 @@ def quartz_covid():
     )
 
     normalize_table = run_sql.override(task_id="normalize_table")(
-        Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/quartz_covid/normalize_table.sql"),
+        Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/quartz/normalize_table.sql"),
         params={
             "source": CONST.PIPELINE_ID,
             "to_table_name": config["norm_table_name"],
@@ -121,7 +149,7 @@ def quartz_covid():
     )
 
     aggregate_by_zip = run_sql.override(task_id="aggregate_by_zip")(
-        Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/quartz_covid/aggregate_by_zip.sql"),
+        Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/quartz/aggregate_by_zip.sql"),
         params={
             "source": CONST.PIPELINE_ID,
             "to_table_name": config["agg_table_name"],
@@ -152,6 +180,7 @@ def quartz_covid():
         geo_table_names=config["geo_table_names"],
         long_table_name=config["long_table_name"],
         crosswalk_table_name=crosswalk_table_name,
+        signal_prefix=config["signal_prefix"],
     )
 
     versioning_tasks = make_versioning_tasks(
@@ -168,13 +197,13 @@ def quartz_covid():
         CONST.PIPELINE_ID, GLOBAL_CONST.PG_CONN_ID, config["drop_temp_tables"], config["file_ts"]
     )
 
-    config >> create_schemas >> [create_long_table, pull_quartz_covid_from_s3]
-    pull_quartz_covid_from_s3 >> normalize_table >> aggregate_by_zip >> log_counts
+    config >> create_schemas >> [create_long_table, pull_quartz_from_s3]
+    pull_quartz_from_s3 >> normalize_table >> aggregate_by_zip >> log_counts
     [create_long_table, log_counts] >> geomapped >> signals_inserted
     signals_inserted >> versioning_tasks["before"] >> versioning_tasks["after"] >> cleanup
 
 
-quartz_covid()
+quartz()
 
 if __name__ == "__main__":
-    quartz_covid().test()
+    quartz().test()

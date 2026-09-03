@@ -48,7 +48,7 @@ def _(mo):
     this notebook reads:
 
     ```sh
-    uv run tools/etl_utils.py dump-table "quartz_covid_versioned.main_latest" \
+    uv run tools/etl_utils.py dump-table "quartz_versioned.main_latest" \
       --profile local -o _local/quartz_covid_versioned_main_latest.parquet
 
     uv run tools/etl_utils.py dump-table "geomap.crosswalk_20251017_pairs" \
@@ -66,7 +66,7 @@ def _(mo):
 def _(pl):
     VERSIONED_PATH = "_local/quartz_covid_versioned_main_latest.parquet"
     CROSSWALK_PATH = "_local/quartz_crosswalk_zip_state_county.parquet"
-    MIN_OBS = 50  # dags/delphi_quartz_covid/utils/constants.py::MIN_OBS
+    MIN_OBS = 50  # dags/delphi_quartz/utils/constants.py::MIN_OBS
 
     long_df = pl.read_parquet(VERSIONED_PATH)
     crosswalk = pl.read_parquet(CROSSWALK_PATH)
