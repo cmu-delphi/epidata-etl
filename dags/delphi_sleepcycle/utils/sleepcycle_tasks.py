@@ -78,8 +78,7 @@ def normalize_sleepcycle_table(
     columns = {
         row[0]
         for row in pg_hook.get_records(
-            "SELECT column_name FROM information_schema.columns "
-            "WHERE table_schema = %s AND table_name = %s",
+            "SELECT column_name FROM information_schema.columns WHERE table_schema = %s AND table_name = %s",
             parameters=(CONST.PIPELINE_ID, raw_table_name.lower()),
         )
     }
@@ -93,7 +92,9 @@ def normalize_sleepcycle_table(
                 "snapshot %s has no %s column; skipping that measure", raw_table_name, skipped
             )
     if not present:
-        raise ValueError(f"raw table {CONST.PIPELINE_ID}.{raw_table_name} has none of CONST.ACTIVE_MEASURES {CONST.ACTIVE_MEASURES}")
+        raise ValueError(
+            f"raw table {CONST.PIPELINE_ID}.{raw_table_name} has none of CONST.ACTIVE_MEASURES {CONST.ACTIVE_MEASURES}"
+        )
     pg_hook.run_template(
         sql=Path("include/sql/sleepcycle/normalize_sleepcycle_table.sql"),
         params={
@@ -293,8 +294,8 @@ def postprocess_sleepcycle_to_long(file_ts, load_table_prefix, **context):
     This is also the publication boundary for geo-censoring and full-indicator censoring:
 
     CONST.CENSORED_GEOS (state and sub-state geotypes) are computed upstream
-    for internal QA but not all component locations are published. Only 
-    CONST.UNCENSORED_GEOS + allowed locations from the KEEP_GEOS_LIST reach the 
+    for internal QA but not all component locations are published. Only
+    CONST.UNCENSORED_GEOS + allowed locations from the KEEP_GEOS_LIST reach the
     long/versioning table.
 
     We are currently only reporting 7dav smoothed indicators. Daily data
@@ -320,7 +321,9 @@ def postprocess_sleepcycle_to_long(file_ts, load_table_prefix, **context):
         (f"{load_table_prefix}_counts_smoothed_{file_ts}", CONST.SMOOTHED_SUFFIX),
     ]
     # Get pairs of geo_type, geo_value to keep
-    keep_geos_df = pl.read_csv(CONST.KEEP_GEOS_LIST_PATH, schema_overrides={"geo_value": pl.Utf8})[["geo_type", "geo_value"]]
+    keep_geos_df = pl.read_csv(CONST.KEEP_GEOS_LIST_PATH, schema_overrides={"geo_value": pl.Utf8})[
+        ["geo_type", "geo_value"]
+    ]
     keep_geos_tuples = [tuple(x) for x in keep_geos_df.iter_rows()]
     for from_table, signal_suffix in sources:
         pg_hook.run_template(

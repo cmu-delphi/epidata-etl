@@ -147,9 +147,7 @@ def nrevss():
     calculate_3wma = calculate_3wma_positive()
 
     @task
-    def log_load_rowcounts(
-        pull_table_name, norm_table_name, wma_table_name, processed_table_name, **context
-    ):
+    def log_load_rowcounts(pull_table_name, norm_table_name, wma_table_name, processed_table_name, **context):
         """Log row counts for the tables written by the shared `run_sql` tasks above.
 
         pull_nrevss_from_s3 (raw), normalize_table, generate_3wma, and
