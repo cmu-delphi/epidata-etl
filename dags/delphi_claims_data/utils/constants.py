@@ -16,6 +16,11 @@ SCHEDULE_OVERRIDE = os.getenv("CLAIMS_ASSET_SCHEDULE", None)
 SCHEDULE = SCHEDULE_OVERRIDE or (
     None if RUNTIME_ENVIRONMENT == "local" else CronTriggerTimetable("0 22 * * *", timezone="UTC")
 )
+# Stagger outpatient by 30 min to avoid both sources emitting asset events simultaneously
+# and causing the downstream pipeline to ingest two assets at once (airflow assets bug).
+SCHEDULE_STAGGERED = SCHEDULE_OVERRIDE or (
+    None if RUNTIME_ENVIRONMENT == "local" else CronTriggerTimetable("30 22 * * *", timezone="UTC")
+)
 
 # the column types expected in storage
 SOURCE_COLTYPES = {
