@@ -163,6 +163,7 @@ def check_if_github_updated(
     # Get the metadata update time from Github.
     http_hook = HttpHook(http_conn_id=github_conn_id, method="GET")
     logger.info("Checking GitHub API for updates", github_endpoint=resource_url)
+
     @retry_transient_http
     def _fetch_commits() -> requests.Response:
         # check_response=False: HttpHook would raise AirflowException, losing the status code.
@@ -357,11 +358,16 @@ def check_if_socrata_updated(
     return True
 
 
-def make_asset_result(pipeline_id, file_prefix, file_ext=".csv.gz") -> Dict[str, str]:
+def make_asset_result(pipeline_id, file_prefix, file_ext=".csv.gz", source_date: str | None = None) -> Dict[str, str]:
+    """Build the S3 key for a freshly fetched file.
+
+    `source_date` (YYYYMMDD) becomes the directory segment when the source
+    exposes its own report date (e.g. GRASP's loaddatetime); otherwise it
+    defaults to today, same as delphi_ts's date.
+    """
     now = pendulum.now()
-    filename = (
-        f"{pipeline_id}/{now.format('YYYYMMDD')}/{file_prefix}_{now.format(GLOBAL_CONST.TIMESTAMP_FORMAT)}{file_ext}"
-    )
+    date_segment = source_date or now.format("YYYYMMDD")
+    filename = f"{pipeline_id}/{date_segment}/{file_prefix}_{now.format(GLOBAL_CONST.TIMESTAMP_FORMAT)}{file_ext}"
     result_dict = {"filename": filename}
     return result_dict
 
