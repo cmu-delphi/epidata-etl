@@ -119,7 +119,7 @@ This is because catchments were designed to be nationally representative.
 We don't know anything about how representative they are at lower geotypes (TODO Roni thinks it's possible that they are also representative at HHS level and that we could geomap to that level).
 Aggregating to national level should be fine, though -- this should be essentially what the `network_*` geos report.
 
-However, not sure that `flusurve_site` geo_type is useful.
+However, not sure that `flusurv_site` geo_type is useful.
 
 TODO maybe `NY_albany` and `NY_rochester` could be mirrored under MSA?
 Not sure about `network_*` -- they're national, more or less, but have 3 types.
