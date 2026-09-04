@@ -48,6 +48,79 @@ Columns provided by source:
 |  |  |
 
 
+| cast-api source           | legacy (Epidata V3) table     | comparable? |
+| ------------------------- | ---------------- | -------------- |
+| fluview_ilinet            | fluview          | yes |
+| fluview_resp_lab_clinical | fluview_clinical | yes |
+| fluview_resp_lab_ph       | fluview_public   | NO - this info was not captured in old pipeline. |
+
+
+
+`fluview_ilinet` has 10 signals
+
+| CDC column        | new signal        | legacy column | geo coverage |
+| ----------------- | ----------------- | ------------- | ------------- |
+| %UNWEIGHTED ILI   | ili               | ili           | all tiers |
+| % WEIGHTED ILI    | wili              | wili          | no state  (1) |
+| ILITOTAL          | num_ili           | num_ili       | all tiers |
+| TOTAL PATIENTS    | num_patients      | num_patients  | all tiers |
+| NUM. OF PROVIDERS | num_providers     | num_providers | all tiers |
+| AGE 0-4           | num_ili_age_0_4   | num_age_0     | no state |
+| AGE 5-24          | num_ili_age_5_24  | num_age_1     | no state |
+| AGE 25-64         | num_ili_age_25_64 | num_age_2     | NONE      (2) |
+| AGE 25-49         | num_ili_age_25_49 | num_age_3     | no state |
+| AGE 50-64         | num_ili_age_50_64 | num_age_4     | no state |
+| AGE 65            | num_ili_age_65    | num_age_5     | no state |
+
+"all tiers" = nation/HHS/census/state; "no state" = nation/HHS/census only, which is how CDC publishes the age splits and weighted ILI.
+
+1. wILI is *not published at state level* — legacy fell back to `ili` there.
+2. Overlapping bucket. `constants.py` defines 11 signals, but `num_ili_age_25_64` lands no data at all — every value is suppressed at source. Legacy agrees (`num_age_2` is NULL at every geo), so this is not a gap.
+
+Worth flagging for review: the legacy `num_age_N` numbering is *not* CDC column order. `num_age_2` is the overlapping 25-64 bucket that contains `num_age_3` (25-49) and `num_age_4` (50-64).
+
+`fluview_resp_lab_clinical` has 6 signals
+
+| CDC column       | new signal      | legacy column |
+| ---------------- | --------------- | ---------------- |
+| TOTAL SPECIMENS  | total_specimens | total_specimens |
+| TOTAL A          | positive_a      | total_a |
+| TOTAL B          | positive_b      | total_b |
+| PERCENT POSITIVE | pct_positive    | percent_positive |
+| PERCENT A        | pct_positive_a  | percent_a |
+| PERCENT B        | pct_positive_b  | percent_b |
+
+
+
+Clean 1:1 correspondence with legacy (Epidata V3).
+
+`fluview_resp_lab_ph` has 9 signals
+
+| CDC column                  | new signal            | legacy column |
+| --------------------------- | --------------------- | --------------- |
+| TOTAL SPECIMENS             | total_specimens       | total_specimens |
+| A (2009 H1N1)               | positive_a_h1n1_2009  | total_a_h1n1 |
+| A (H3)                      | positive_a_h3         | total_a_h3 |
+| A (Subtyping not Performed) | positive_a_no_subtype | total_a_no_sub |
+| H3N2v                       | positive_a_h3n2v      | total_a_h3n2v |
+| B                           | positive_b            | total_b |
+| BVic                        | positive_b_vic        | total_b_vic |
+| BYam                        | positive_b_yam        | total_b_yam |
+| A (H5)                      | positive_a_h5         | -- none -- |
+
+Geo mapping
+| new (geo_type, geo_value) | legacy region |
+| ------------------------- | ------------------------------------------------------ |
+| nation / us               | nat |
+| hhs / 1..10               | hhs1..hhs10 |
+| census_division / 1..9    | cen1..cen9 |
+| state / <2-letter>        | <2-letter> |
+| state / ny_minus_nyc      | ny_minus_jfk  (CDC "New York", excludes NYC) |
+| state / nyc               | jfk           (CDC "New York City") |
+| state / ny                | ny            (derived on both sides; fill_method='nyc_plus_ny_minus_nyc') |
+| --                        | ord, lax - dead since ~2010, API returns -2 no results |
+
+
 #### ILINet fields
 
 REGION TYPE
@@ -132,6 +205,13 @@ PERCENT POSITIVE
 PERCENT A
 PERCENT B
 
+#### Age groups
+
+- TODO Want to make sure age group keys format are standardized between sources (e.g. "<1 Years" vs "<1"). Pophive and Nickel as of 2026-09-04 use \["<1", "1-4", "5-17", "18-49", "50-64", "65+", "all"\].
+- TODO Want to make sure age group bins are standardized where possible.
+	Only really seems possible when we get line-level data (e.g. Nickel) and are binning ages ourselves.
+	Mostly just mirror what source gives us.
+
 ### Uncertainty
 
 <!--
@@ -171,7 +251,7 @@ Do any need new geotypes supported in the geomapper?
 
 Get: state, HHS, census regions (still available?), nation + NYC alone
 
-Also create: none
+Also create: TODO (maybe after initial V4->V5 migration) Add census regions/census divisions
 
 - (no data for Chicago and Los Angeles since 2010, so why in old code? TODO: check old epidata data)
 
@@ -210,7 +290,11 @@ None
 Are we using the default or defining another grouping?
 -->
 
-TODO depends on display name separation
+Split by endpoint names:
+
+- ILINet: ILI visists, ILI outpatient, total patient visits, # of reporting healthcare providesr
+- Public health labs: speciments positive for a/b/any, total specifiments, % ili
+- clinical labs: ...?
 
 ### Display names for EpiPortal and EpiVis
 
@@ -219,8 +303,11 @@ Tooltip info, indicator set names, etc. Roni likely to do these.
 These can be set later, too.
 -->
 
-- TODO: Do we really want to call everything FluView? ILINet is the official name of some parts, but also includes data sourced from NREVSS. Split by original data source?
-- TODO: Maybe ask source folks what name they prefer (Roni to ask)
+| cast-api source           | legacy (Epidata V3) table     | comparable? |
+| ------------------------- | ---------------- | -------------- |
+| fluview_ilinet            | fluview          | yes |
+| fluview_resp_lab_clinical | fluview_clinical | yes |
+| fluview_resp_lab_ph       | fluview_public   | NO - this info was not captured in old pipeline. |
 
 ### Source and indicator names for API
 
