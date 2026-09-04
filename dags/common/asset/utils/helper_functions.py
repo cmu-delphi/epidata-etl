@@ -141,10 +141,32 @@ retry_transient_http = tenacity.retry(
 )
 
 
+def http_hook_run_with_retry(
+    http_hook: HttpHook,
+    endpoint: str,
+    headers: dict | None = None,
+    timeout: int = 30,
+) -> requests.Response:
+    """Run HttpHook.run() with exponential-backoff retry for transient HTTP errors.
+
+    Uses check_response=False so AirflowException does not swallow the status code,
+    then calls raise_for_status() to surface it as requests.HTTPError — which
+    is_transient_http_error can inspect for 5xx/429.
+    """
+
+    @retry_transient_http
+    def _run() -> requests.Response:
+        resp = http_hook.run(endpoint, headers=headers, extra_options={"timeout": timeout, "check_response": False})
+        resp.raise_for_status()
+        return resp
+
+    return _run()
+
+
 def get_updates_socrata(dataset_id: str) -> pendulum.DateTime:
     logger = structlog.get_logger("get_updates_socrata")
     socrata_hook = SocrataHook()
-    resp = retry_transient_http(socrata_hook.get_metadata)(dataset_id=dataset_id)
+    resp = socrata_hook.get_metadata(dataset_id=dataset_id)
     # TODO confirm that viewLastModified is update time for the data
     updated_ts = pendulum.from_timestamp(int(resp["viewLastModified"]), tz="UTC")
     logger.debug("Socrata dataset last updated timestamp", dataset_id=dataset_id, updated_ts=updated_ts, tz="UTC")
@@ -164,15 +186,8 @@ def check_if_github_updated(
     http_hook = HttpHook(http_conn_id=github_conn_id, method="GET")
     logger.info("Checking GitHub API for updates", github_endpoint=resource_url)
 
-    @retry_transient_http
-    def _fetch_commits() -> requests.Response:
-        # check_response=False: HttpHook would raise AirflowException, losing the status code.
-        resp = http_hook.run(resource_url, extra_options={"timeout": 30, "check_response": False})
-        resp.raise_for_status()
-        return resp
-
     try:
-        response = _fetch_commits()
+        response = http_hook_run_with_retry(http_hook, resource_url)
     except requests.exceptions.RequestException as e:
         if is_transient_http_error(e):
             logger.warning("Transient GitHub API error; treating as no update", error=str(e))
@@ -243,7 +258,9 @@ def get_http_content_hash(
     request_headers = {"User-Agent": GLOBAL_CONST.USER_AGENT}
     if headers:
         request_headers.update(headers)
-    response = HttpHook(http_conn_id=http_conn_id, method="GET").run(endpoint, headers=request_headers)
+    response = http_hook_run_with_retry(
+        HttpHook(http_conn_id=http_conn_id, method="GET"), endpoint, headers=request_headers
+    )
     if gzip_content:
         content = bytearray(gzip.compress(response.content, mtime=0))
         content[9] = 255  # Normalize OS byte to 255 for platform-independent hashes

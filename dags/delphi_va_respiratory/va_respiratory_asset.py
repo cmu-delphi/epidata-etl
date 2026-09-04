@@ -2,8 +2,10 @@
 
 import gzip
 import hashlib
+from datetime import timedelta
 
 import pendulum
+import requests
 import structlog
 from airflow.providers.http.hooks.http import HttpHook
 from airflow.sdk import Label, Metadata, Param, dag, task
@@ -17,6 +19,7 @@ from dags.common.asset.utils.helper_functions import (
     check_if_s3_file_matches_hash,
     ensure_dag_params,
     get_s3_all_files_metadata,
+    http_hook_run_with_retry,
     throttle_asset_event,
 )
 from dags.delphi_va_respiratory.utils.helper_functions import (
@@ -86,7 +89,11 @@ def va_respiratory_asset():
         for metadata, raw_file_suffix in CONST.RAW_FILE_TYPE_MAPPING.items():
             log.info("Checking most recent date for dataset", metadata=metadata)
 
-            matches = scrape_csv_filename(raw_file_suffix, log)
+            try:
+                matches = scrape_csv_filename(raw_file_suffix, log)
+            except requests.exceptions.RequestException as exc:
+                log.warning("Transient VA website error; rescheduling sensor", error=str(exc))
+                return PokeReturnValue(is_done=False)
             # scrape_csv_filename returns filenames sorted newest-first; take the first
             latest_filename = matches[0]
             file_date_str, _ = latest_filename.split("_", 1)
@@ -122,6 +129,10 @@ def va_respiratory_asset():
 
     @task(
         trigger_rule="none_failed_min_one_success",
+        retries=15,
+        retry_delay=timedelta(minutes=5),
+        retry_exponential_backoff=True,
+        max_retry_delay=timedelta(hours=1),
     )
     def download_changed_files(**context) -> list[dict]:
         """Download all files that changed in the last CONST.LOOKBACK_DAYS days across all data types.
@@ -167,15 +178,18 @@ def va_respiratory_asset():
                 ref_date_str = current.format("YYYY-MM-DD")
                 va_filename = f"{ref_date_str}_{raw_file_suffix}.csv"
 
-                # Download from VA website
+                # Download from VA website (retries on 5xx/429/timeouts)
                 try:
-                    response = HttpHook(http_conn_id=CONST.HTTP_CONN_ID).run(
+                    response = http_hook_run_with_retry(
+                        HttpHook(http_conn_id=CONST.HTTP_CONN_ID),
                         f"/DataFileDownloads?container=seasonal-review&filePath={va_filename}",
                         headers={"User-Agent": GLOBAL_CONST.USER_AGENT},
                     )
-                except Exception:
-                    current = current.add(days=1)
-                    continue
+                except requests.exceptions.HTTPError as exc:
+                    if exc.response is not None and exc.response.status_code == 404:
+                        current = current.add(days=1)
+                        continue
+                    raise
 
                 content_type = response.headers.get("Content-Type", "")
                 if "csv" not in content_type and "octet-stream" not in content_type:

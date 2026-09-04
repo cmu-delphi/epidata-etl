@@ -8,9 +8,13 @@ import gzip
 import io
 from typing import Any, Iterable, Iterator, Literal
 
+import requests
 from airflow.sdk.exceptions import AirflowFailException
 
+from dags.common.asset.utils.helper_functions import retry_transient_http
 from dags.common.core.constants import USER_AGENT
+
+_FLUVIEW_HEADERS = {"User-Agent": "delphibot/1.0 (+https://delphi.cmu.edu/)"}
 
 
 @contextlib.contextmanager
@@ -67,7 +71,6 @@ def _stream_to_gzip_tempfile(chunks: Iterable[bytes], gzip_content: bool = True)
 
 def _fetch_socrata_stream(socrata_conn_id: str, dataset_id: str):
     """Open a streaming Socrata download, translating non-transient errors to hard failures."""
-    import requests
 
     from dags.common.asset.hooks.socrata_hook import SocrataHook
     from dags.common.asset.utils.helper_functions import is_transient_http_error
@@ -287,6 +290,7 @@ def load_from_sftp_to_s3(
         logger.info("Loaded SFTP file to S3", **log_kwargs)
 
 
+@retry_transient_http
 def fetch_fluview_metadata() -> dict:
     """Fetch the current issue, season and location IDs from CDC FluView metadata.
 
@@ -296,12 +300,10 @@ def fetch_fluview_metadata() -> dict:
       - tier_ids: geo tier ("nat", "hhs", "cen", "sta") -> CDC region type ID
       - location_ids: geo tier -> sorted list of CDC location IDs
     """
-    import requests
-
+    # The dashboard's API lives at /flu2/ on the site root; /grasp/flu2/ 404s.
     resp = requests.get(
-        # The dashboard's API lives at /flu2/ on the site root; /grasp/flu2/ 404s.
         "https://gis.cdc.gov/flu2/GetPhase02InitApp?appVersion=Public",
-        headers={"User-Agent": "delphibot/1.0 (+https://delphi.cmu.edu/)"},
+        headers=_FLUVIEW_HEADERS,
     )
     resp.raise_for_status()
     data = resp.json()
@@ -330,13 +332,13 @@ def fetch_fluview_metadata() -> dict:
     }
 
 
+@retry_transient_http
 def fetch_fluview_zip(tier_id: int, location_ids: list[int], season_ids: list[int]) -> bytes:
     """POST to CDC FluView and return one geo tier's zip bytes.
 
     A two-season zip is 0.01 to 0.10 MB per geo tier, about 0.2 MB per pull,
     so it is held in memory.
     """
-    import requests
 
     def entry(num, name=None):
         return {"ID": num, "Name": name if name else num}
@@ -350,7 +352,7 @@ def fetch_fluview_zip(tier_id: int, location_ids: list[int], season_ids: list[in
             "SubRegionsDT": [entry(loc) for loc in sorted(location_ids)],
             "SeasonsDT": [entry(s) for s in sorted(season_ids)],
         },
-        headers={"User-Agent": "delphibot/1.0 (+https://delphi.cmu.edu/)"},
+        headers=_FLUVIEW_HEADERS,
     )
     resp.raise_for_status()
     return resp.content

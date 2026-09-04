@@ -4,10 +4,11 @@ import re
 from typing import List
 
 import pendulum
+import requests
 from airflow.providers.http.hooks.http import HttpHook
 from airflow.sdk.exceptions import AirflowFailException
 
-from dags.common.asset.utils.helper_functions import get_http_content_hash
+from dags.common.asset.utils.helper_functions import get_http_content_hash, http_hook_run_with_retry
 from dags.common.core.constants import TIMESTAMP_FORMAT, TIMESTAMP_REGEX, USER_AGENT
 from dags.delphi_va_respiratory.utils.constants import HTTP_CONN_ID
 
@@ -43,8 +44,7 @@ def _bundle_event(group: List[dict]) -> dict:
 
 
 def scrape_csv_filename(raw_file_suffix, log) -> List[str]:
-    """
-    Scrape CSV file paths from the VA Seasonal Disease Review webpage.
+    """Scrape CSV file paths from the VA Seasonal Disease Review webpage.
 
     Args:
         raw_file_suffix (str): Filename suffix (excluding `.csv`) to match against page content.
@@ -54,13 +54,15 @@ def scrape_csv_filename(raw_file_suffix, log) -> List[str]:
         List[str]: Matched CSV file paths found on the page.
 
     Raises:
-        requests.HTTPError: If the HTTP request fails.
+        requests.RequestException: If the HTTP request fails after retries.
         AirflowFailException: If no matching filenames are found.
     """
     log.info("Fetching VA website to check for updates")
-    http_hook = HttpHook(http_conn_id=HTTP_CONN_ID)
-    response = http_hook.run("/Healthcare/SeasonalDiseaseReview", headers={"User-Agent": USER_AGENT})
-    response.raise_for_status()
+    response = http_hook_run_with_retry(
+        HttpHook(http_conn_id=HTTP_CONN_ID),
+        "/Healthcare/SeasonalDiseaseReview",
+        headers={"User-Agent": USER_AGENT},
+    )
 
     pattern = r'filePath=([^"\'&\s]+' + raw_file_suffix + r"\.csv)"
     matches = re.findall(pattern, response.text)
@@ -75,12 +77,16 @@ def get_va_content_hash(filename: str, log) -> str | None:
     """Return MD5 of the gzipped VA CSV (with mtime=0), or None if the file no longer exists on the website."""
     endpoint = f"/DataFileDownloads?container=seasonal-review&filePath={filename}"
     try:
-        head = HttpHook(method="HEAD", http_conn_id=HTTP_CONN_ID).run(endpoint, headers={"User-Agent": USER_AGENT})
+        head = http_hook_run_with_retry(
+            HttpHook(method="HEAD", http_conn_id=HTTP_CONN_ID),
+            endpoint,
+            headers={"User-Agent": USER_AGENT},
+        )
         content_type = head.headers.get("Content-Type", "")
         if "csv" not in content_type and "octet-stream" not in content_type:
             log.info("VA file not found or not a CSV — skipping", filename=filename)
             return None
         return get_http_content_hash(HTTP_CONN_ID, endpoint)
-    except Exception as exc:
+    except requests.exceptions.RequestException as exc:
         log.warning("Failed to hash VA file", filename=filename, error=str(exc))
         return None

@@ -25,7 +25,12 @@ import structlog
 from airflow.providers.http.hooks.http import HttpHook
 
 import dags.delphi_rvdss.utils.constants as CONST
-from dags.common.asset.utils.helper_functions import get_s3_latest_file_metadata, is_transient_http_error
+from dags.common.asset.utils.helper_functions import (
+    get_s3_latest_file_metadata,
+    http_hook_run_with_retry,
+    is_transient_http_error,
+    retry_transient_http,
+)
 from dags.common.core.constants import USER_AGENT
 
 logger = structlog.get_logger("rvdss_client")
@@ -36,8 +41,10 @@ _UPDATE_DATE_FORMATS = ("YYYY-MM-DD HH:mm:ss", "M/D/YYYY H:mm:ss")
 
 def get_dashboard_update_date(http_conn_id: str = CONST.HTTP_CONN_ID) -> pendulum.DateTime:
     """Fetch and parse the dashboard's "last updated" timestamp."""
-    response = HttpHook(http_conn_id=http_conn_id, method="GET").run(
-        CONST.UPDATE_DATE_ENDPOINT, headers={"User-Agent": USER_AGENT}
+    response = http_hook_run_with_retry(
+        HttpHook(http_conn_id=http_conn_id, method="GET"),
+        CONST.UPDATE_DATE_ENDPOINT,
+        headers={"User-Agent": USER_AGENT},
     )
     text = response.text.strip()
     for fmt in _UPDATE_DATE_FORMATS:
@@ -83,6 +90,7 @@ def check_if_rvdss_updated(
 GEO_TYPES = ("nation", "region", "province", "lab")
 
 
+@retry_transient_http
 def fetch_prod_history(
     start_epiweek: int,
     end_epiweek: int,
