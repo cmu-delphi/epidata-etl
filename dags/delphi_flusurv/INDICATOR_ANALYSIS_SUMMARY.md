@@ -23,6 +23,8 @@ With what thresholds?
 And to whom -- publicly, or only limited to specific API key holders?
 -->
 
+Public domain
+
 ### Values
 
 <!--
@@ -39,6 +41,17 @@ Columns provided by source:
 | name | format | meaning
 |  |  |
 
+Don't add RSV and COVID yet, only after migration date
+
+#### Demographic splits
+
+Many groups: age groups (many many, and many overlapping), race/ethnicity, sex, flu A/B.
+
+TODO: add info about these legacy signals to epiportal
+
+#### Backfill
+
+Significant
 
 ### Uncertainty
 
@@ -55,6 +68,8 @@ How often is new data published?
 How often are revisions made?
 -->
 
+Weekly
+
 ### Geolevels and geoaggregation
 
 <!--
@@ -63,7 +78,17 @@ What additional geos do we want to publish?
 Do any need new geotypes supported in the geomapper?
 -->
 
-Participating states were chosen to be representative of the entire country, demographically, etc (without having to actually track all states).
+Participating regions were chosen to be representative of the entire country, demographically, etc (without having to actually track all states).
+
+From source: "Flusurv-NET catchment" = contiguous set of counties that agreed to participate, that have very sparsely populated boundaries so that we can be pretty sure of where people within that catchment went within the catchment for medical care.
+
+Should assign each to the state that contains it (not entirely sure that they don't cross state boundaries, but usually referred to by state name, and organized by state that the catchment falls within).
+
+- TODO paper that addresses this?
+- TODO disaggregrate into counties and then reaggregate to higher levels? No, we're missing (many) counties so no reason to do this
+- TODO aggregate to nation just by averaging together catchment areas by pop -- they're designed to be representative of the nation as a whole
+
+
 
 ### Privacy and censoring
 
