@@ -195,6 +195,6 @@ Name for each indicator.
 See Naming Conventions in wiki https://github.com/cmu-delphi/epidata-etl/wiki/Naming-Conventions#7-source-and-indicator
 -->
 
-Source name: Someting like `can_rvdss`, not just `rvdss`
+Source name: Something like `can_rvdss`, not just `rvdss`, to clarify that it's about Canada
 
 Signal names: match delphi-epidata's own `rvdss` DDL/docs exactly (e.g. `sarscov2_tests`, `flu_pct_positive`, `hpiv1_positive_tests`) -- see `dags/delphi_rvdss/utils/constants.py::EXPECTED_SIGNALS` for the full list, and `docs/api/rvdss.md` in delphi-epidata for field descriptions.
