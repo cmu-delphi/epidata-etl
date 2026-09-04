@@ -214,6 +214,65 @@ inserts (`ingest-delete.sql`).
 - The public labs state geo tier carries American Samoa (9,596 archive rows), Guam
   and the Northern Mariana Islands. Legacy published `as` and `gu`.
 
+### Annotated sheet schemas
+
+Zips are stored verbatim at `fluview/<YYYYMMDD>/<tier>_<issue>_<pull ts>.zip`, one
+per geo tier (`nat`, `hhs`, `cen`, `sta`). Examples below are from issue 202631
+(`fluview/20260814/`). Pseudo-raw zips for pre-201839 issues hold only `ILINet.csv`.
+
+**`ILINet.csv`**: outpatient influenza-like illness from sentinel providers.
+
+```
+REGION TYPE,REGION,YEAR,WEEK,% WEIGHTED ILI,%UNWEIGHTED ILI,AGE 0-4,AGE 25-49,AGE 25-64,AGE 5-24,AGE 50-64,AGE 65,ILITOTAL,NUM. OF PROVIDERS,TOTAL PATIENTS
+National,X,2024,40,1.90509,1.8485,10165,12448,X,17720,4647,4696,49676,4253,2687374
+States,Alabama,2024,40,X,1.70306,X,X,X,X,X,X,758,106,44508
+```
+
+| Column | Meaning |
+|---|---|
+| `REGION TYPE`, `REGION` | Geo tier and unit: `National` / `X`; `HHS Regions` / `Region 1`..`Region 10`; `Census Regions` / division name; `States` / full state name, plus `New York City` and `New York` (NY minus NYC). See "Geo mapping". |
+| `YEAR`, `WEEK` | MMWR year and week of the observation. |
+| `% WEIGHTED ILI` | ILI visits as a percent of all visits, population-weighted across states. Never reported at state level. |
+| `%UNWEIGHTED ILI` | `ILITOTAL / TOTAL PATIENTS * 100`. |
+| `AGE 0-4`, `AGE 5-24`, `AGE 25-49`, `AGE 50-64`, `AGE 65` | ILI visit counts by age band. `AGE 25-64` is a retired coarser band, `X` in modern issues. All age counts are suppressed at state level. |
+| `ILITOTAL` | Total ILI visits. |
+| `NUM. OF PROVIDERS` | Sentinel providers reporting that week. |
+| `TOTAL PATIENTS` | Total outpatient visits, the denominator. |
+
+**`ICL_NREVSS_Clinical_Labs.csv`**: clinical laboratory testing (`WHO_NREVSS_*` before 2026).
+
+```
+REGION TYPE,REGION,YEAR,WEEK,TOTAL SPECIMENS,TOTAL A,TOTAL B,PERCENT POSITIVE,PERCENT A,PERCENT B
+National,X,2024,40,66165,390,56,0.674072,0.589436,0.0846369
+```
+
+Specimens tested, counts positive for influenza A and B, and the matching
+percents of specimens.
+
+**`ICL_NREVSS_Public_Health_Labs.csv`**: public health laboratory typing and subtyping.
+
+```
+REGION TYPE,REGION,YEAR,WEEK,TOTAL SPECIMENS,A (2009 H1N1),A (H3),A (Subtyping not Performed),B,BVic,BYam,H3N2v,A (H5)
+National,X,2024,40,1495,104,95,27,0,5,0,0,4
+```
+
+| Column | Meaning |
+|---|---|
+| `A (2009 H1N1)`, `A (H3)`, `A (Subtyping not Performed)` | Influenza A positives by subtype. |
+| `B`, `BVic`, `BYam` | Influenza B positives: lineage not determined, Victoria, Yamagata. |
+| `H3N2v` | Variant (swine-origin) H3N2. |
+| `A (H5)` | Avian H5; absent before issue 202431. |
+
+The state geo tier of this sheet is seasonal, not weekly. Its header replaces
+`YEAR,WEEK` with `SEASON_DESCRIPTION` and each row is a whole-season cumulative
+count; `normalize_table.sql` assigns these rows to week 40 of the season's
+starting year.
+
+```
+REGION TYPE,REGION,SEASON_DESCRIPTION,TOTAL SPECIMENS,A (2009 H1N1),A (H3),A (Subtyping not Performed),B,BVic,BYam,H3N2v,A (H5)
+States,Alabama,Season 2024-25,820,182,198,20,4,0,0,0,0
+```
+
 ## Known differences from legacy
 
 A cell-level diff at issue 202632 has zero unexplained cells. The one value-level

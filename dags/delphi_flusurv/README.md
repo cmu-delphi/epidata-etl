@@ -63,6 +63,37 @@ What can break is the payload, not the scraping:
   and network access, so it lives outside the test suite:
   `uv run pytest -p tests.conftest _local/flusurv/test_prod_parity.py -v`.
 
+## S3 file schema
+
+One gzipped CSV per pull at `flusurv/<loaddatetime YYYYMMDD>/grasp_<fetch ts>.csv.gz`.
+The asset DAG has already pivoted the GRASP response, so the file is wide: one
+row per `(location, epiweek)` and one column per stratum. Example row from
+`flusurv/20260814/grasp_20260814T000000.csv.gz` (17 locations, 45 weeks):
+
+```
+location,epiweek,time_value,season,rate_overall,rate_age_0,...,rate_age_7,rate_age_18t29,...,rate_age_0tlt1,rate_race_white,...,rate_race_natamer,rate_sex_male,rate_sex_female,rate_flu_a,rate_flu_b
+CA,202541,2025-10-11,2025-26,0.1,0.6,0.2,0.0,0.1,0.3,0.0,0.5,1.3,0.0,0.0,0.0,0.4,0.0,0.3,0.1,0.7,0.7,0.0,0.2,0.0,0.1,0.2,0.0,0.2,0.1,0.1,0.0
+```
+
+| Column | Meaning |
+|---|---|
+| `location` | Catchment code: USPS state code, `NY_albany` / `NY_rochester`, or `network_all` / `network_eip` / `network_ihsp` for CDC's network-wide rollups (Entire Network, Emerging Infections Program, Influenza Hospitalization Surveillance Project). |
+| `epiweek` | MMWR week, `YYYYWW`. |
+| `time_value` | Week-ending Saturday of `epiweek`. |
+| `season` | Season label such as `2025-26`. Blank in files before the 2023 GRASP strata expansion. |
+| `rate_overall` | Cumulative lab-confirmed flu hospitalization rate per 100,000 population, all ages. Every other `rate_*` column is the same measure restricted to one stratum. |
+| `rate_age_0` .. `rate_age_4` | Legacy age bands 0-4, 5-17, 18-49, 50-64, 65+. |
+| `rate_age_5` .. `rate_age_7` | Senior bands 65-74, 75-84, 85+, present from issue 201912. |
+| `rate_age_18t29`, `30t39`, `40t49`, `5t11`, `12t17`, `lt18`, `gte18`, `1t4`, `gte75`, `0tlt1` | 2023 age bands. Names read as ranges: `18t29` is 18 to 29, `gte75` is 75 and over, `0tlt1` is under 1 year. |
+| `rate_race_white`, `black`, `hisp`, `asian`, `natamer` | White, Black, Hispanic, Asian/Pacific Islander, American Indian/Alaska Native. |
+| `rate_sex_male`, `rate_sex_female` | By sex. |
+| `rate_flu_a`, `rate_flu_b` | By influenza type. |
+
+Every file carries the full header. Older files leave strata GRASP had not yet
+published empty; the 2012 files populate only `rate_overall` and
+`rate_age_0..4`. The valueid to column-suffix mapping is `ID_TO_LABEL_MAP` in
+`utils/constants.py`.
+
 ## Legacy replay
 
 GRASP has no snapshot history, so the versioned history before the cutover is
