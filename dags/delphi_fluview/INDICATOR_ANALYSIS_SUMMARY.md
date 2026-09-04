@@ -50,21 +50,21 @@ Which units to we want to keep vs transform (e.g. percents to proportions)?
 
 #### ILINet fields
 
-REGION TYPE
-REGION
-YEAR
-WEEK
-% WEIGHTED ILI
-%UNWEIGHTED ILI
-AGE 0-4
-AGE 25-49
-AGE 25-64
-AGE 5-24
-AGE 50-64
-AGE 65
-ILITOTAL
-NUM. OF PROVIDERS
-TOTAL PATIENTS
+- REGION TYPE
+- REGION
+- YEAR
+- WEEK
+- % WEIGHTED ILI
+- %UNWEIGHTED ILI
+- AGE 0-4
+- AGE 25-49
+- AGE 25-64
+- AGE 5-24
+- AGE 50-64
+- AGE 65
+- ILITOTAL
+- NUM. OF PROVIDERS
+- TOTAL PATIENTS
 
 - weighted/unweighted ILI
 	- Weighted ILI is suppressed at the state geo tier as a rule (4785 of 4786 state rows at
@@ -101,6 +101,11 @@ API), which returns a zip of the same three sheets. Its ILINet header carries th
 buckets but no race/sex columns and no positivity, i.e. it matches the CSV download shape,
 not the fuller API. Race/sex would need a different endpoint.
 
+For ease of automation, will use API.
+
+- TODO: do CSV and API data give us the same data? 
+- TODO: do CSV or API update sooner?
+
 Open questions (not tested): whether the CSV button and the POST feed return the same
 data for the same issue, and which updates sooner.
 
@@ -122,8 +127,23 @@ files rebuilt from the legacy table (older issues). See "Legacy replay" in `READ
 
 Available in separate CSVs
 
+##### Clinical labs
+
+- REGION TYPE
+- REGION
+- YEAR
+- WEEK
+- TOTAL SPECIMENS
+- TOTAL A
+- TOTAL B
+- PERCENT POSITIVE
+- PERCENT A
+- PERCENT B
+
 ##### Public health labs
 
+Covers subset of tests that are forwarded from clinical labs for deeper analysis.
+Since this is only tests that were positive for flu, this is a biased dataset (not a random sample of sick folks/tests).
 The header shape differs by geo tier (issue 202629). Subtype columns are identical
 across geo tiers; only the time columns differ. Column order, with `A (H5)` last:
 
@@ -151,18 +171,19 @@ state (SEASONAL): same columns, but `SEASON_DESCRIPTION` replaces `YEAR`+`WEEK`
 `A (H5)` is in the live feed and was not captured by the legacy pipeline, which is why
 the legacy subtype data stalled. This pipeline captures it as `positive_a_h5`.
 
-##### Clinical labs
+- REGION TYPE
+- REGION
+- SEASON_DESCRIPTION
+- TOTAL SPECIMENS
+- A (2009 H1N1)
+- A (H3)
+- A (H5)
+- A (Subtyping not Performed)
+- B
+- BVic
+- BYam
+- H3N2v
 
-REGION TYPE
-REGION
-YEAR
-WEEK
-TOTAL SPECIMENS
-TOTAL A
-TOTAL B
-PERCENT POSITIVE
-PERCENT A
-PERCENT B
 
 ### Uncertainty
 
@@ -225,6 +246,13 @@ New York arrives split into NYC and the rest of the state, and we publish full N
   `fill_method = 'nyc_plus_ny_minus_nyc'`. `wili` has no `ny` (dropped at state level).
 - Open: whether cast-api's geo_value verification accepts `ny_minus_nyc`, `as` and `gu`.
 
+NYC and New York state and both reported.
+We think NYC has counts that are not included in New York state.
+TODO Rebecca B to confirm
+
+If LAX and ORD (Chicago) are reported, likely their counts are already included in their parent states.
+TODO Rebecca B to confirm
+
 ### Smoothing
 
 <!--
@@ -262,6 +290,8 @@ Tooltip info, indicator set names, etc. Roni likely to do these.
 These can be set later, too.
 -->
 
+- TODO: Do we really want to call everything FluView? ILINet is the official name of some parts, but also includes data sourced from NREVSS. Split by original data source?
+- TODO: Maybe ask source folks what name they prefer (Roni to ask). How to/should we distinguish NREVSS flu data via FluView and NREVSS non-flu pathogens via Socrata.
 - Everything is not called FluView. ILINet is the official name of one sheet, and the
   other two are sourced from NREVSS, so sources are split by original data source: three
   sources under the `fluview` prefix, `fluview_ilinet`, `fluview_resp_lab_clinical`,
