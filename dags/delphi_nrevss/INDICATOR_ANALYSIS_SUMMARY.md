@@ -150,7 +150,7 @@ Data can be updated for up to 2 years after the initial reporting week."
 
 Comparing two recent report dates (2026 June 12 vs June 18), we see O(1) revisions to counts going back at least 6 months.
 We see O(10) revisions to counts going back 3 months, although percent positivity is fairly stable after a week.
-Revisions to percent positivity within the first week of a value first being reported change the value O(0.01)-O(0.10) (TODO forgot if this is deciaml scale or % scale).
+Revisions to percent positivity within the first week of a value first being reported change the value O(0.01)-O(0.10) (TODO forgot if this is decimal scale or % scale).
 
 #### Backing out weekly values from 3-week moving averages
 
@@ -174,9 +174,6 @@ The basic assumption is much easier, but we can revisit this if we want.
 
 We will use this approach to derive estimates of underlying weekly values for total tests and percent positive tests.
 Using total tests and percent positivity, we _can_ calculate positive tests if we want, but aren't planning to report positive tests.
-
-- TODO derive 1-week values
-- TODO sensitivity analysis to see how much the assumption + revisions change estimates of underlying raw values
 
 #### How to report suppressed values?
 
@@ -223,8 +220,6 @@ Do any need new geotypes supported in the geomapper?
 - State level for RSV and SARS-CoV-2 only (prior 2 years); all 50 states + DC + Puerto Rico + U.S. Virgin Islands; this only includes 3-week moving averages.
 
 State level data are only included when two or more labs report SARS-COV-2 testing data for at least 30 of the previous 52 weeks with an average of 10 tests per week.
-
-TODO We should add census regions and census divisions.
 
 ### Privacy and censoring
 
