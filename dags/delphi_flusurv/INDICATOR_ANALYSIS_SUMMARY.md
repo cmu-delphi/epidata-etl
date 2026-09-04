@@ -123,13 +123,11 @@ However, not sure that `flusurv_site` geo_type is useful.
 
 TODO maybe `NY_albany` and `NY_rochester` could be mirrored under MSA?
 Not sure about `network_*` -- they're national, more or less, but have 3 types.
-
-Maybe mirror under MSA?)
+Are the networks even important to distinguish?
 
 - TODO (future question for documentation) do catchments cross state boundaries? usually referred to by state name, and organized by state that the catchment falls within, so think that they usually/always/mostly fall within a single state. Roni things there may be papers out there using this data that address this.
 - TODO aggregate to nation just by averaging together catchment areas by pop -- they're designed to be representative of the nation as a whole
 - Should we disaggregrate catchments into counties and then reaggregate counties to our set of standard geolevels? No, we're missing many counties so no reason to do this
-
 
 ### Privacy and censoring
 <!--
