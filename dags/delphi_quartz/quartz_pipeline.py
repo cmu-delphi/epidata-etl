@@ -101,6 +101,16 @@ def quartz():
         return {
             **{k: v for k, v in asset_metadata.items() if k not in versioning_config},
             "file_ts": file_ts,
+            # Covid and flu drops routinely share an identical file_ts -- Quartz
+            # exports both assays from the same overnight batch, often down to
+            # the same second (confirmed against real drops). Both sources'
+            # staging tables live in the same shared `quartz` schema, so a bare
+            # file_ts pattern isn't unique enough: one source's cleanup would
+            # also match (and drop) the other's still-in-use tables for that
+            # run. `%` here is a real SQL LIKE wildcard (drop_temp_tables_by_pattern
+            # wraps it as `LIKE '%{pattern}%'`), soaking up the norm_/agg_/geo_*/
+            # long_ table-type word that sits between source.key and file_ts.
+            "cleanup_pattern": f"{source.key}_%{file_ts}",
             "signal_prefix": source.signal_prefix,
             "pull_table_name": f"{CONST.PIPELINE_ID}_{source.key}_{file_ts}",
             "norm_table_name": f"{CONST.PIPELINE_ID}_{source.key}_norm_{file_ts}",
@@ -194,7 +204,7 @@ def quartz():
     )
 
     cleanup = drop_temp_tables_by_pattern(
-        CONST.PIPELINE_ID, GLOBAL_CONST.PG_CONN_ID, config["drop_temp_tables"], config["file_ts"]
+        CONST.PIPELINE_ID, GLOBAL_CONST.PG_CONN_ID, config["drop_temp_tables"], config["cleanup_pattern"]
     )
 
     config >> create_schemas >> [create_long_table, pull_quartz_from_s3]

@@ -17,11 +17,21 @@ WITH today_counts AS (
     FROM {{ params.pipeline_id }}.{{ params.from_table_name }}
 ),
 history_counts AS (
+    -- Read the versioned table's own open rows directly rather than the
+    -- main_latest matview -- see INDICATOR_ANALYSIS_SUMMARY.md's "why read
+    -- from main, not main_latest" note. main_latest only reflects whatever
+    -- was true as of its last REFRESH, which runs as a sibling of (not
+    -- before) the dequeue that unblocks the next backfill run, so a
+    -- same-day-or-later run can start before an earlier day's contribution
+    -- has actually landed there. Reading main's open rows is exactly
+    -- main_latest's own definition, transactionally current, and already
+    -- covered by the unconditional `{table}_open_versions_idx` partial index.
     SELECT geo_value, age_group, time_value,
         MAX(value) FILTER (WHERE signal = '{{ params.tests_signal }}') AS num_tests,
         MAX(value) FILTER (WHERE signal = '{{ params.positive_signal }}') AS num_positive
-    FROM {{ params.pipeline_id }}_versioned.main_latest
-    WHERE geo_type = '{{ params.geo_res }}'
+    FROM {{ params.pipeline_id }}_versioned.main
+    WHERE is_deleted IS FALSE AND report_ts_nominal_end IS NULL
+      AND geo_type = '{{ params.geo_res }}'
       AND signal IN ('{{ params.tests_signal }}', '{{ params.positive_signal }}')
       AND time_value >= (SELECT MIN(time_value) FROM today_counts) - INTERVAL '{{ params.pool_window_days }} days'
       AND time_value < (SELECT MIN(time_value) FROM today_counts)
@@ -47,5 +57,4 @@ FROM pooled
 -- older days in the window were already (or will be) inserted by the runs
 -- that first saw them as "today".
 JOIN today_counts USING (geo_value, age_group, time_value)
-WHERE pooled_tests IS NOT NULL AND pooled_tests >= {{ params.min_obs }}
-ON CONFLICT (signal, geo_type, geo_value, age_group, fill_method, time_value) DO NOTHING;
+WHERE pooled_tests IS NOT NULL AND pooled_tests >= {{ params.min_obs }};

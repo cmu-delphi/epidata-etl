@@ -10,18 +10,15 @@
 INSERT INTO {{ params.pipeline_id }}.{{ params.long_table_name }} (signal, geo_type, geo_value, age_group, fill_method, time_value, value)
 SELECT '{{ params.tests_signal }}', '{{ params.geo_res }}', geo_value, age_group, 'source', time_value, num_tests
 FROM {{ params.pipeline_id }}.{{ params.from_table_name }}
-WHERE num_tests IS NOT NULL
-ON CONFLICT (signal, geo_type, geo_value, age_group, fill_method, time_value) DO NOTHING;
+WHERE num_tests IS NOT NULL;
 
 INSERT INTO {{ params.pipeline_id }}.{{ params.long_table_name }} (signal, geo_type, geo_value, age_group, fill_method, time_value, value)
 SELECT '{{ params.positive_signal }}', '{{ params.geo_res }}', geo_value, age_group, 'source', time_value, num_positive
 FROM {{ params.pipeline_id }}.{{ params.from_table_name }}
-WHERE num_positive IS NOT NULL
-ON CONFLICT (signal, geo_type, geo_value, age_group, fill_method, time_value) DO NOTHING;
+WHERE num_positive IS NOT NULL;
 
 INSERT INTO {{ params.pipeline_id }}.{{ params.long_table_name }} (signal, geo_type, geo_value, age_group, fill_method, time_value, value)
 SELECT '{{ params.pct_signal }}', '{{ params.geo_res }}', geo_value, age_group, 'source', time_value,
        100.0 * (num_positive + 0.5) / (num_tests + 1)
 FROM {{ params.pipeline_id }}.{{ params.from_table_name }}
-WHERE num_tests IS NOT NULL AND num_tests >= {{ params.min_obs }}
-ON CONFLICT (signal, geo_type, geo_value, age_group, fill_method, time_value) DO NOTHING;
+WHERE num_tests IS NOT NULL AND num_tests >= {{ params.min_obs }};

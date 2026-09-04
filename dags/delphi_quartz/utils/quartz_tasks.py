@@ -67,18 +67,20 @@ def insert_all_signals(
     looped per (geo_res, age_group), running each template 7x as often.
 
     The smoothed signal needs to read back trailing history from
-    `quartz_versioned.main_latest`; on a brand-new install that table doesn't
-    exist yet (versioning creates it later in *this same* pipeline run), so
-    smoothed signals are simply skipped for that first run -- there's no real
-    7-day window to compute yet regardless. `signal_prefix` ("covid_ag" /
-    "flu_ag") picks which assay's signals this run inserts.
+    `quartz_versioned.main`'s own open rows (not the `main_latest` matview --
+    see INDICATOR_ANALYSIS_SUMMARY.md's "why read from main, not main_latest"
+    note); on a brand-new install that table doesn't exist yet (versioning
+    creates it later in *this same* pipeline run), so smoothed signals are
+    simply skipped for that first run -- there's no real 7-day window to
+    compute yet regardless. `signal_prefix` ("covid_ag" / "flu_ag") picks
+    which assay's signals this run inserts.
     """
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     versioned_table_exists = (
-        pg_hook.get_first(f"SELECT to_regclass('{CONST.PIPELINE_ID}_versioned.main_latest')")[0] is not None
+        pg_hook.get_first(f"SELECT to_regclass('{CONST.PIPELINE_ID}_versioned.main')")[0] is not None
     )
     if not versioned_table_exists:
-        logger.info(f"{CONST.PIPELINE_ID}_versioned.main_latest does not exist yet; skipping smoothed signals this run.")
+        logger.info(f"{CONST.PIPELINE_ID}_versioned.main does not exist yet; skipping smoothed signals this run.")
 
     tests_signal = CONST.signal_name(signal_prefix, "num_tests")
     positive_signal = CONST.signal_name(signal_prefix, "num_positive")
