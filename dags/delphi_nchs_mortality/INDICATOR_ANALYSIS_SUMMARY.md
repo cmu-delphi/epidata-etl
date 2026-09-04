@@ -23,8 +23,10 @@ TODO old docs say we're getting data from Table 1 of [the NCHS dashboard](https:
 
 ##### Migration details
 
-For some portion of history (~2024-now), have raw data files.
-2020-2024, don't have raw files, but can dump from database to create pseudo-raw files.
+From 2024-12-16 onwards we have raw data files.
+For 2020-2024, we don't have raw files, but dumped from database to create pseudo-raw files. 
+Since the old tables are labeled with epiweeks only, the pseudo-raw `report_date` is set to Thursdays, since that is the most common report, and the `reference_date` is Saturdays.
+There are definitely differences in processing of an unclear origin. Both pipeline code appears to do the same thing
 Old pipeline didn't have geomapping, all mirrored from source.
 
 ### Publishing restrictions
