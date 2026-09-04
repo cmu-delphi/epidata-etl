@@ -8,7 +8,6 @@ from unittest.mock import MagicMock, patch
 
 import pendulum
 import pytest
-import requests
 from dags.common.core.constants import TIMESTAMP_FORMAT
 from dags.common.asset.utils.helper_functions import (
     S3FileMetadata,
@@ -17,74 +16,9 @@ from dags.common.asset.utils.helper_functions import (
     get_s3_etag,
     get_s3_latest_file_metadata,
     get_socrata_content_hash,
-    http_hook_run_with_retry,
 )
 
 from tests.conftest import SOCRATA_METADATA_FILEPATH, add_minio_files, create_minio_bucket
-
-
-def _make_http_hook_mock(status_code: int = 200, content: bytes = b"data") -> MagicMock:
-    mock_response = MagicMock()
-    mock_response.status_code = status_code
-    mock_response.content = content
-    if status_code >= 400:
-        http_err = requests.exceptions.HTTPError(response=mock_response)
-        mock_response.raise_for_status.side_effect = http_err
-    else:
-        mock_response.raise_for_status.return_value = None
-    mock_hook = MagicMock()
-    mock_hook.run.return_value = mock_response
-    return mock_hook
-
-
-def test_http_hook_run_with_retry_success():
-    mock_hook = _make_http_hook_mock(200, b"ok")
-    result = http_hook_run_with_retry(mock_hook, "/endpoint")
-    assert result.content == b"ok"
-    mock_hook.run.assert_called_once_with(
-        "/endpoint", headers=None, extra_options={"timeout": 30, "check_response": False}
-    )
-
-
-def test_http_hook_run_with_retry_passes_headers():
-    mock_hook = _make_http_hook_mock(200)
-    http_hook_run_with_retry(mock_hook, "/endpoint", headers={"User-Agent": "test"})
-    mock_hook.run.assert_called_once_with(
-        "/endpoint", headers={"User-Agent": "test"}, extra_options={"timeout": 30, "check_response": False}
-    )
-
-
-def test_http_hook_run_with_retry_retries_on_500():
-    mock_response_500 = MagicMock()
-    mock_response_500.status_code = 500
-    mock_response_500.raise_for_status.side_effect = requests.exceptions.HTTPError(response=mock_response_500)
-
-    mock_response_200 = MagicMock()
-    mock_response_200.status_code = 200
-    mock_response_200.raise_for_status.return_value = None
-
-    mock_hook = MagicMock()
-    mock_hook.run.side_effect = [mock_response_500, mock_response_200]
-
-    result = http_hook_run_with_retry(mock_hook, "/endpoint")
-    assert mock_hook.run.call_count == 2
-    assert result is mock_response_200
-
-
-def test_http_hook_run_with_retry_does_not_retry_404():
-    mock_hook = _make_http_hook_mock(404)
-    with pytest.raises(requests.exceptions.HTTPError) as exc_info:
-        http_hook_run_with_retry(mock_hook, "/endpoint")
-    assert exc_info.value.response.status_code == 404
-    mock_hook.run.assert_called_once()
-
-
-def test_http_hook_run_with_retry_exhausts_retries_on_persistent_500():
-    mock_hook = _make_http_hook_mock(500)
-    with pytest.raises(requests.exceptions.HTTPError) as exc_info:
-        http_hook_run_with_retry(mock_hook, "/endpoint")
-    assert exc_info.value.response.status_code == 500
-    assert mock_hook.run.call_count == 4
 
 
 @pytest.mark.parametrize(

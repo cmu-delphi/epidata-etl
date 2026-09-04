@@ -26,8 +26,9 @@ cookies, session or tokens. `utils/grasp_client.py` holds the client.
   ageid, sexid, raceid, flutype, rate, weeklyrate, mmwrid}, ...]}`. An empty
   catchment returns `{"default_data": {"response": "No Data"}}`.
 - Only `weeklyrate` is used; the cumulative `rate` is discarded.
-- HTTP 500s are routine. Requests go through the shared `retry_transient_http`
-  wrapper; the sensor treats a still-failing call as "no update".
+- HTTP 500s are routine. Requests go through the shared `http_retry.request`
+  helper, which retries transient errors; the sensor treats a still-failing
+  call as "no update".
 
 What can break is the payload, not the scraping:
 

@@ -182,8 +182,8 @@ SOCRATA_CONN_ID = "socrata_default"
 GCP_CONN_ID = "gcp_conn_default"
 CRONICLE_CONN_ID = "cronicle_default"
 ACQUISITION_CONN_ID = "acquisition_ssh_default"
-GITHUB_API_CONN_ID = "github_api_default"
-GITHUB_DATA_CONN_ID = "github_raw_content_default"
+GITHUB_API_BASE_URL = "https://api.github.com"
+GITHUB_RAW_BASE_URL = "https://raw.githubusercontent.com"
 
 # user agent for source that we need to scrape
 DELPHI_URL = "https://delphi.cmu.edu/index.html"

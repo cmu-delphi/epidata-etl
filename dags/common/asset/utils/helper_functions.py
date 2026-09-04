@@ -12,11 +12,10 @@ from typing import Dict
 import pendulum
 import requests
 import structlog
-import tenacity
-from airflow.providers.http.hooks.http import HttpHook
 
 import dags.common.core.constants as GLOBAL_CONST
 from dags.common.asset.hooks.socrata_hook import SocrataHook
+from dags.common.core import http_retry
 from dags.common.core.constants import TIMESTAMP_FORMAT, TIMESTAMP_REGEX
 
 logger = structlog.get_logger("airflow.task")
@@ -120,49 +119,6 @@ def get_s3_latest_file_metadata(
     return s3files[-1] if s3files else None
 
 
-def is_transient_http_error(e: requests.exceptions.RequestException) -> bool:
-    """True for network errors and 5xx/429 responses; sensors should reschedule rather than fail."""
-    if isinstance(e, (requests.exceptions.ConnectionError, requests.exceptions.Timeout)):
-        return True
-    if isinstance(e, requests.exceptions.HTTPError) and e.response is not None:
-        if e.response.status_code >= 500 or e.response.status_code == 429:
-            return True
-        # GitHub signals rate limiting as 403 with an exhausted quota header.
-        return e.response.status_code == 403 and e.response.headers.get("x-ratelimit-remaining") == "0"
-    return False
-
-
-# Quick in-process retries for flaky metadata endpoints; callers then fall back to the poke interval.
-retry_transient_http = tenacity.retry(
-    retry=tenacity.retry_if_exception(is_transient_http_error),
-    wait=tenacity.wait_exponential(multiplier=1, max=30),
-    stop=tenacity.stop_after_attempt(4),
-    reraise=True,
-)
-
-
-def http_hook_run_with_retry(
-    http_hook: HttpHook,
-    endpoint: str,
-    headers: dict | None = None,
-    timeout: int = 30,
-) -> requests.Response:
-    """Run HttpHook.run() with exponential-backoff retry for transient HTTP errors.
-
-    Uses check_response=False so AirflowException does not swallow the status code,
-    then calls raise_for_status() to surface it as requests.HTTPError — which
-    is_transient_http_error can inspect for 5xx/429.
-    """
-
-    @retry_transient_http
-    def _run() -> requests.Response:
-        resp = http_hook.run(endpoint, headers=headers, extra_options={"timeout": timeout, "check_response": False})
-        resp.raise_for_status()
-        return resp
-
-    return _run()
-
-
 def get_updates_socrata(dataset_id: str) -> pendulum.DateTime:
     logger = structlog.get_logger("get_updates_socrata")
     socrata_hook = SocrataHook()
@@ -174,7 +130,6 @@ def get_updates_socrata(dataset_id: str) -> pendulum.DateTime:
 
 
 def check_if_github_updated(
-    github_conn_id: str,
     aws_conn_id: str,
     resource_url: str,
     s3_bucket: str,
@@ -183,13 +138,12 @@ def check_if_github_updated(
     file_suffix: str = "*",
 ) -> bool:  # pragma: no cover
     # Get the metadata update time from Github.
-    http_hook = HttpHook(http_conn_id=github_conn_id, method="GET")
     logger.info("Checking GitHub API for updates", github_endpoint=resource_url)
 
     try:
-        response = http_hook_run_with_retry(http_hook, resource_url)
+        response = http_retry.request("GET", f"{GLOBAL_CONST.GITHUB_API_BASE_URL}/{resource_url}", timeout=30)
     except requests.exceptions.RequestException as e:
-        if is_transient_http_error(e):
+        if http_retry.is_transient_http_error(e):
             logger.warning("Transient GitHub API error; treating as no update", error=str(e))
             return False
         raise
@@ -243,30 +197,6 @@ def get_socrata_content_hash(dataset_id: str, gzip_content: bool = True) -> str:
         for chunk in iter(lambda: tmp.read(8192), b""):
             md5.update(chunk)
     return md5.hexdigest()
-
-
-def get_http_content_hash(
-    http_conn_id: str,
-    endpoint: str,
-    headers: dict | None = None,
-    gzip_content: bool = True,
-) -> str:
-    """Download content from HTTP endpoint and return the MD5 hash (optionally gzipped).
-
-    Uses mtime=0 and normalizes the OS byte (index 9) to 255 in the gzip header
-    """
-    request_headers = {"User-Agent": GLOBAL_CONST.USER_AGENT}
-    if headers:
-        request_headers.update(headers)
-    response = http_hook_run_with_retry(
-        HttpHook(http_conn_id=http_conn_id, method="GET"), endpoint, headers=request_headers
-    )
-    if gzip_content:
-        content = bytearray(gzip.compress(response.content, mtime=0))
-        content[9] = 255  # Normalize OS byte to 255 for platform-independent hashes
-    else:
-        content = response.content
-    return hashlib.md5(content).hexdigest()
 
 
 def get_s3_etag(aws_conn_id: str, s3_bucket: str, s3_key: str) -> str:  # pragma: no cover
@@ -343,7 +273,7 @@ def check_if_socrata_updated(
     try:
         latest_api_timestamp = get_updates_socrata(dataset_id)
     except requests.exceptions.RequestException as e:
-        if is_transient_http_error(e):
+        if http_retry.is_transient_http_error(e):
             logger.warning("Transient Socrata API error; treating as no update", dataset_id=dataset_id, error=str(e))
             return False
         raise
@@ -357,7 +287,7 @@ def check_if_socrata_updated(
     try:
         current_hash = get_socrata_content_hash(dataset_id, gzip_content=not is_parquet)
     except requests.exceptions.RequestException as e:
-        if is_transient_http_error(e):
+        if http_retry.is_transient_http_error(e):
             logger.warning("Transient Socrata API error; treating as no update", dataset_id=dataset_id, error=str(e))
             return False
         raise

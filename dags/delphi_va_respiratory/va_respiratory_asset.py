@@ -1,13 +1,10 @@
 "Manage the datalake assets for va respiratory."
 
-import gzip
 import hashlib
-from datetime import timedelta
 
 import pendulum
 import requests
 import structlog
-from airflow.providers.http.hooks.http import HttpHook
 from airflow.sdk import Label, Metadata, Param, dag, task
 from airflow.sdk.bases.sensor import PokeReturnValue
 
@@ -19,11 +16,13 @@ from dags.common.asset.utils.helper_functions import (
     check_if_s3_file_matches_hash,
     ensure_dag_params,
     get_s3_all_files_metadata,
-    http_hook_run_with_retry,
     throttle_asset_event,
 )
+from dags.common.core import http_retry
 from dags.delphi_va_respiratory.utils.helper_functions import (
     get_va_content_hash,
+    gzip_normalized,
+    is_csv_response,
     merge_files_by_type,
     scrape_csv_filename,
     upload_ts_from_s3_key,
@@ -91,7 +90,9 @@ def va_respiratory_asset():
 
             try:
                 matches = scrape_csv_filename(raw_file_suffix, log)
-            except requests.exceptions.RequestException as exc:
+            except requests.RequestException as exc:
+                if not http_retry.is_transient_http_error(exc):
+                    raise
                 log.warning("Transient VA website error; rescheduling sensor", error=str(exc))
                 return PokeReturnValue(is_done=False)
             # scrape_csv_filename returns filenames sorted newest-first; take the first
@@ -130,9 +131,9 @@ def va_respiratory_asset():
     @task(
         trigger_rule="none_failed_min_one_success",
         retries=15,
-        retry_delay=timedelta(minutes=5),
+        retry_delay=pendulum.duration(minutes=5),
         retry_exponential_backoff=True,
-        max_retry_delay=timedelta(hours=1),
+        max_retry_delay=pendulum.duration(hours=1),
     )
     def download_changed_files(**context) -> list[dict]:
         """Download all files that changed in the last CONST.LOOKBACK_DAYS days across all data types.
@@ -178,26 +179,21 @@ def va_respiratory_asset():
                 ref_date_str = current.format("YYYY-MM-DD")
                 va_filename = f"{ref_date_str}_{raw_file_suffix}.csv"
 
-                # Download from VA website (retries on 5xx/429/timeouts)
-                try:
-                    response = http_hook_run_with_retry(
-                        HttpHook(http_conn_id=CONST.HTTP_CONN_ID),
-                        f"/DataFileDownloads?container=seasonal-review&filePath={va_filename}",
-                        headers={"User-Agent": GLOBAL_CONST.USER_AGENT},
-                    )
-                except requests.exceptions.HTTPError as exc:
-                    if exc.response is not None and exc.response.status_code == 404:
-                        current = current.add(days=1)
-                        continue
-                    raise
+                # Download from VA website
+                with http_retry.fail_fast_unless_transient(f"Failed to download {va_filename}"):
+                    try:
+                        response = http_retry.request("GET", CONST.DOWNLOAD_URL.format(filename=va_filename))
+                    except requests.HTTPError as exc:
+                        if getattr(exc.response, "status_code", None) == 404:
+                            current = current.add(days=1)
+                            continue
+                        raise
 
-                content_type = response.headers.get("Content-Type", "")
-                if "csv" not in content_type and "octet-stream" not in content_type:
+                if not is_csv_response(response):
                     current = current.add(days=1)
                     continue
 
-                gzipped_data = bytearray(gzip.compress(response.content, mtime=0))
-                gzipped_data[9] = 255
+                gzipped_data = gzip_normalized(response.content)
                 current_hash = hashlib.md5(gzipped_data).hexdigest()
 
                 # Skip if the content is already present in the last files of the same reference day.

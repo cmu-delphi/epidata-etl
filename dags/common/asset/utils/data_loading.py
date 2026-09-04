@@ -8,13 +8,9 @@ import gzip
 import io
 from typing import Any, Iterable, Iterator, Literal
 
-import requests
 from airflow.sdk.exceptions import AirflowFailException
 
-from dags.common.asset.utils.helper_functions import retry_transient_http
-from dags.common.core.constants import USER_AGENT
-
-_FLUVIEW_HEADERS = {"User-Agent": "delphibot/1.0 (+https://delphi.cmu.edu/)"}
+from dags.common.core import http_retry
 
 
 @contextlib.contextmanager
@@ -73,14 +69,9 @@ def _fetch_socrata_stream(socrata_conn_id: str, dataset_id: str):
     """Open a streaming Socrata download, translating non-transient errors to hard failures."""
 
     from dags.common.asset.hooks.socrata_hook import SocrataHook
-    from dags.common.asset.utils.helper_functions import is_transient_http_error
 
-    try:
+    with http_retry.fail_fast_unless_transient("Failed to download file from Socrata"):
         return SocrataHook(socrata_conn_id).get_data(dataset_id)
-    except requests.exceptions.RequestException as e:
-        if is_transient_http_error(e):
-            raise  # retryable; leave it to Airflow task retries
-        raise AirflowFailException(f"Failed to download file from Socrata: {e}") from e
 
 
 def load_from_socrata_to_s3(aws_conn_id: str, socrata_conn_id: str, dataset_id: str, s3_bucket: str, s3_key: str):
@@ -181,26 +172,17 @@ def load_from_bigquery_to_s3(aws_conn_id: str, gcp_conn_id: str, bigquery_sql: s
 
 
 def load_from_http_to_s3(
-    http_conn_id: str,
     aws_conn_id: str,
     url: str,
     s3_bucket: str,
     s3_key: str,
     gzip_content: bool = False,
 ):
-    """Stream a file from HTTP to S3, optionally gzipping it."""
+    """Stream a file from HTTP to S3, optionally gzipping it. Transient errors are retried; anything else fails the DAG."""
     from airflow.providers.amazon.aws.hooks.s3 import S3Hook
-    from airflow.providers.http.hooks.http import HttpHook
 
-    http_hook = HttpHook(http_conn_id=http_conn_id, method="GET")
-
-    response = http_hook.run(url, extra_options={"stream": True}, headers={"User-Agent": USER_AGENT})
-
-    if response.status_code != 200:
-        # 400 codes are client errors, and fail the dag
-        if 400 <= response.status_code < 500:
-            raise AirflowFailException(f"Failed to download file from {url}: {response.status_code}")
-        raise Exception(f"Failed to download file from {url}: {response.status_code}")
+    with http_retry.fail_fast_unless_transient(f"Failed to download file from {url}"):
+        response = http_retry.request("GET", url, stream=True, timeout=120)
 
     with _stream_to_gzip_tempfile(response.iter_content(chunk_size=8192), gzip_content=gzip_content) as upload_path:
         s3_hook = S3Hook(aws_conn_id=aws_conn_id)
@@ -290,7 +272,6 @@ def load_from_sftp_to_s3(
         logger.info("Loaded SFTP file to S3", **log_kwargs)
 
 
-@retry_transient_http
 def fetch_fluview_metadata() -> dict:
     """Fetch the current issue, season and location IDs from CDC FluView metadata.
 
@@ -300,12 +281,15 @@ def fetch_fluview_metadata() -> dict:
       - tier_ids: geo tier ("nat", "hhs", "cen", "sta") -> CDC region type ID
       - location_ids: geo tier -> sorted list of CDC location IDs
     """
-    # The dashboard's API lives at /flu2/ on the site root; /grasp/flu2/ 404s.
-    resp = requests.get(
+    resp = http_retry.request(
+        "GET",
+        # The dashboard's API lives at /flu2/ on the site root; /grasp/flu2/ 404s.
         "https://gis.cdc.gov/flu2/GetPhase02InitApp?appVersion=Public",
-        headers=_FLUVIEW_HEADERS,
+        headers={"Accept-Encoding": "gzip"},
+        timeout=60,
     )
-    resp.raise_for_status()
+    if "application/json" not in resp.headers.get("Content-Type", ""):
+        raise ValueError(f"CDC FluView response was not JSON (content-type: {resp.headers.get('Content-Type')!r})")
     data = resp.json()
 
     def get_tier_id(name):
@@ -332,7 +316,6 @@ def fetch_fluview_metadata() -> dict:
     }
 
 
-@retry_transient_http
 def fetch_fluview_zip(tier_id: int, location_ids: list[int], season_ids: list[int]) -> bytes:
     """POST to CDC FluView and return one geo tier's zip bytes.
 
@@ -343,7 +326,8 @@ def fetch_fluview_zip(tier_id: int, location_ids: list[int], season_ids: list[in
     def entry(num, name=None):
         return {"ID": num, "Name": name if name else num}
 
-    resp = requests.post(
+    resp = http_retry.request(
+        "POST",
         "https://gis.cdc.gov/flu2/PostPhase02DataDownload",
         json={
             "AppVersion": "Public",
@@ -352,9 +336,9 @@ def fetch_fluview_zip(tier_id: int, location_ids: list[int], season_ids: list[in
             "SubRegionsDT": [entry(loc) for loc in sorted(location_ids)],
             "SeasonsDT": [entry(s) for s in sorted(season_ids)],
         },
-        headers=_FLUVIEW_HEADERS,
+        headers={"Accept-Encoding": "gzip"},
+        timeout=60,
     )
-    resp.raise_for_status()
     return resp.content
 
 
@@ -364,7 +348,8 @@ def load_fluview_zip_to_s3(
     """Download one geo tier's CDC zip and store it in S3 unchanged."""
     from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 
-    zip_bytes = fetch_fluview_zip(tier_id, location_ids, season_ids)
+    with http_retry.fail_fast_unless_transient("Failed to download CDC FluView zip"):
+        zip_bytes = fetch_fluview_zip(tier_id, location_ids, season_ids)
     S3Hook(aws_conn_id=aws_conn_id).load_bytes(zip_bytes, key=s3_key, bucket_name=s3_bucket, replace=True)
 
 

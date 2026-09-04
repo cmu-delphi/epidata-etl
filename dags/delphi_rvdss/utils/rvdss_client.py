@@ -22,16 +22,10 @@ from typing import Any
 import pendulum
 import requests
 import structlog
-from airflow.providers.http.hooks.http import HttpHook
 
 import dags.delphi_rvdss.utils.constants as CONST
-from dags.common.asset.utils.helper_functions import (
-    get_s3_latest_file_metadata,
-    http_hook_run_with_retry,
-    is_transient_http_error,
-    retry_transient_http,
-)
-from dags.common.core.constants import USER_AGENT
+from dags.common.asset.utils.helper_functions import get_s3_latest_file_metadata
+from dags.common.core import http_retry
 
 logger = structlog.get_logger("rvdss_client")
 
@@ -39,14 +33,9 @@ logger = structlog.get_logger("rvdss_client")
 _UPDATE_DATE_FORMATS = ("YYYY-MM-DD HH:mm:ss", "M/D/YYYY H:mm:ss")
 
 
-def get_dashboard_update_date(http_conn_id: str = CONST.HTTP_CONN_ID) -> pendulum.DateTime:
+def get_dashboard_update_date() -> pendulum.DateTime:
     """Fetch and parse the dashboard's "last updated" timestamp."""
-    response = http_hook_run_with_retry(
-        HttpHook(http_conn_id=http_conn_id, method="GET"),
-        CONST.UPDATE_DATE_ENDPOINT,
-        headers={"User-Agent": USER_AGENT},
-    )
-    text = response.text.strip()
+    text = http_retry.request("GET", CONST.UPDATE_DATE_URL, timeout=30).text.strip()
     for fmt in _UPDATE_DATE_FORMATS:
         try:
             return pendulum.from_format(text, fmt, tz="UTC")
@@ -60,7 +49,6 @@ def check_if_rvdss_updated(
     s3_bucket: str,
     pipeline_id: str,
     rvdss_prefix: str,
-    http_conn_id: str = CONST.HTTP_CONN_ID,
 ) -> bool:  # pragma: no cover
     """Compare the dashboard's own last-update date against our last successful ingest.
 
@@ -73,9 +61,9 @@ def check_if_rvdss_updated(
         logger.info("No S3 files found in archive. Assuming dashboard is updated.")
         return True
     try:
-        latest_update_date = get_dashboard_update_date(http_conn_id)
+        latest_update_date = get_dashboard_update_date()
     except requests.exceptions.RequestException as e:
-        if is_transient_http_error(e):
+        if http_retry.is_transient_http_error(e):
             logger.warning("Transient RVDSS dashboard error; treating as no update", error=str(e))
             return False
         raise
@@ -90,7 +78,6 @@ def check_if_rvdss_updated(
 GEO_TYPES = ("nation", "region", "province", "lab")
 
 
-@retry_transient_http
 def fetch_prod_history(
     start_epiweek: int,
     end_epiweek: int,
@@ -105,7 +92,8 @@ def fetch_prod_history(
     """
     rows: list[dict[str, Any]] = []
     for geo_type in GEO_TYPES:
-        response = requests.get(
+        response = http_retry.request(
+            "GET",
             prod_api_url,
             params={
                 "time_type": "week",
@@ -115,7 +103,6 @@ def fetch_prod_history(
             },
             timeout=120,
         )
-        response.raise_for_status()
         payload = response.json()
         if payload.get("result") not in (1, -2):
             raise RuntimeError(f"Unexpected response from production API ({geo_type}): {payload.get('message')}")
