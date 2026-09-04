@@ -301,6 +301,10 @@ def _check_versioning_ledger(pg_hook, params):
     ingest-insert.sql to write every row CLOSED, so the table ends up with zero
     open rows and updates silently stop forever (see the prod incident this
     guard was added for). Detect that state here and fail loudly instead.
+
+    Only runs at or after the incoming report_ts_nominal count: next_pipeline
+    ignores older runs, so an older ledger entry with no rows (an issue whose
+    sheet was empty) cannot close anything.
     """
     logger = structlog.get_logger("versioning_ingest")
 
@@ -322,11 +326,12 @@ def _check_versioning_ledger(pg_hook, params):
         f"""
         SELECT
           (SELECT count(*) FROM {pipeline_run_schema}.pipeline_runs
-             WHERE dag_name = %s AND version_table_name = %s)                        AS prior_runs,
+             WHERE dag_name = %s AND version_table_name = %s
+               AND report_ts_nominal >= %s::timestamp)                              AS prior_runs,
           EXISTS (SELECT 1 FROM {versioned_table})                                   AS has_rows,
           EXISTS (SELECT 1 FROM {versioned_table} WHERE report_ts_nominal_end IS NULL) AS has_open_rows
         """,
-        parameters=(dag_schema, version_table_name),
+        parameters=(dag_schema, version_table_name, params["report_ts_nominal"]),
     )
 
     fix_hint = (
@@ -338,7 +343,7 @@ def _check_versioning_ledger(pg_hook, params):
     if prior_runs > 0 and not has_rows:
         raise AirflowFailException(
             f"Versioning ledger mismatch for {versioned_table}: versioning.pipeline_runs has "
-            f"{prior_runs} prior run(s) but the versioned table is empty. Those orphaned runs "
+            f"{prior_runs} run(s) at or after this run's report_ts_nominal but the versioned table is empty. Those orphaned runs "
             "make next_pipeline_ts non-NULL, so every row would be inserted CLOSED and updates "
             f"would silently stop. {fix_hint}"
         )

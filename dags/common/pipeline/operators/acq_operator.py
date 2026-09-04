@@ -8,11 +8,11 @@ from math import ceil
 
 import pendulum
 import structlog
-from airflow.sdk.exceptions import AirflowSkipException
 from airflow.providers.http.hooks.http import HttpHook
 from airflow.providers.postgres.hooks.postgres import PostgresHook
 from airflow.providers.ssh.hooks.ssh import SSHHook
 from airflow.sdk import BaseOperator
+from airflow.sdk.exceptions import AirflowSkipException
 from epiweeks import Week
 from scp import SCPClient
 

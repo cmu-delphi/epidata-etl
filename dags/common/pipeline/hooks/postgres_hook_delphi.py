@@ -193,7 +193,9 @@ class PostgresHookDelphi(PostgresHook):
             cols = [row[0] for row in duck.execute(f"DESCRIBE FROM read_parquet('{parquet_filepath}')").fetchall()]
             # Quoted so reserved-word columns (e.g. nchs_mortality's "group") survive.
             cast_exprs = ", ".join(f'"{col}"::TEXT AS "{col}"' for col in cols)
-            duck.execute(f"CREATE TABLE pg.{postgres_table_name} AS SELECT {cast_exprs} FROM read_parquet('{parquet_filepath}')")
+            duck.execute(
+                f"CREATE TABLE pg.{postgres_table_name} AS SELECT {cast_exprs} FROM read_parquet('{parquet_filepath}')"
+            )
         else:
             duck.execute(f"INSERT INTO pg.{postgres_table_name} BY NAME FROM read_parquet('{parquet_filepath}')")
 
@@ -292,7 +294,9 @@ class PostgresHookDelphi(PostgresHook):
         # loads quoted empty strings ("") as NULL: some sources quote their
         # nulls, which otherwise fails the cast in non-text columns.
         columns = ",".join(header)
-        copy_sql = f"COPY {postgres_table_name} ({columns}) FROM STDIN WITH (FORMAT csv, HEADER, FORCE_NULL ({columns}));"
+        copy_sql = (
+            f"COPY {postgres_table_name} ({columns}) FROM STDIN WITH (FORMAT csv, HEADER, FORCE_NULL ({columns}));"
+        )
 
         if mode == "append":
             # Just copy the data into the table.

@@ -5,9 +5,9 @@ from datetime import datetime
 
 import pendulum
 import structlog
-from airflow.sdk.exceptions import AirflowFailException
 from airflow.providers.sftp.hooks.sftp import SFTPHook
 from airflow.sdk import Label, Metadata, Param, PokeReturnValue, dag, task
+from airflow.sdk.exceptions import AirflowFailException
 
 import dags.delphi_nickel.utils.constants as CONST
 from dags.common.asset.operators.sftp_to_s3_operator import SFTPToS3Operator
@@ -35,7 +35,7 @@ DAG_PARAMS = GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS | GLOBAL_CONST.DAG_CONTROL_P
 )
 def nickel_asset():
     @task(trigger_rule="none_failed_min_one_success", multiple_outputs=True)
-    def generate_source_full_path(source_type="encountertype_pathogens", **context):
+    def generate_source_full_path(source_type=CONST.SOURCE_TYPE, **context):
         source_date_param = context["params"].get("source_date")
         date_str = (
             pendulum.now().format("YYYYMMDD")
@@ -67,8 +67,6 @@ def nickel_asset():
             raise AirflowFailException("Backfill should be run with nickel_backfill_assets")
 
     source_info = generate_source_full_path()
-    source_path = source_info["source_path"]
-    date_str = source_info["date_str"]
 
     @task.sensor(
         poke_interval=CONST.POKE_INTERVAL_IN_MIN * 60,
@@ -76,29 +74,46 @@ def nickel_asset():
         mode="reschedule",
         trigger_rule="all_done_min_one_success",
     )
-    def check_for_updates(source_path, date_str, **context):
+    def check_for_updates(source_type=CONST.SOURCE_TYPE, **context):
         logger = structlog.get_logger("airflow.task")
 
-        # Don't re-pull if we've already ingested a file for this source_date
-        # (or a later one) -- otherwise a @continuous schedule re-pulls the
-        # same day's vendor file on every run cycle, since it stays present at
-        # the same date-based SFTP path all day.
+        # A reschedule-mode sensor task instance can live for the full
+        # `timeout` (currently 7 days) across many pokes, so re-derive "today"
+        # fresh on every poke instead of trusting a date computed once at
+        # DAG-run start -- otherwise the sensor stays locked onto a single,
+        # increasingly stale dated path for the task instance's whole life and
+        # never notices newer drops that land at other dated paths.
         latest_s3_file = get_s3_latest_file_metadata(
             GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID
         )
-        if latest_s3_file and latest_s3_file.source_date >= date_str:
-            logger.info(
-                "Already ingested data for this source date; waiting for a newer one.",
-                source_date=date_str,
-                latest_s3_source_date=latest_s3_file.source_date,
-            )
-            return PokeReturnValue(is_done=False)
+        today = pendulum.now()
+        earliest_allowed = today.subtract(days=CONST.MAX_LOOKBACK_DAYS)
+        # Resume the day after whatever we've already ingested (so we don't
+        # re-pull it), capped so a long-stale S3 record can't turn every poke
+        # into months of SFTP existence checks.
+        start_date = (
+            max(pendulum.from_format(latest_s3_file.source_date, "YYYYMMDD").add(days=1), earliest_allowed)
+            if latest_s3_file
+            else today
+        )
 
         hook = SFTPHook(CONST.SSH_CONN_ID)
-        if not hook.isfile(source_path):
-            return PokeReturnValue(is_done=False)
+        candidate = start_date
+        while candidate <= today:
+            date_str = candidate.format("YYYYMMDD")
+            file_name = f"{date_str}_{source_type}_000.parquet"
+            source_path = f"{CONST.SRC_PATH_PREFIX}/{source_type}/{date_str}/{file_name}"
+            if hook.isfile(source_path):
+                logger.info("Found new source file.", source_path=source_path, source_date=date_str)
+                return PokeReturnValue(is_done=True, xcom_value=source_path)
+            candidate = candidate.add(days=1)
 
-        return PokeReturnValue(is_done=True)
+        logger.info(
+            "No new source file found yet.",
+            checked_from=start_date.format("YYYYMMDD"),
+            checked_through=today.format("YYYYMMDD"),
+        )
+        return PokeReturnValue(is_done=False)
 
     @task(trigger_rule="none_failed_min_one_success")
     def generate_new_raw_filename(**context):
@@ -116,7 +131,11 @@ def nickel_asset():
         s3_key=new_raw_filename,
         aws_conn_id=GLOBAL_CONST.AWS_CONN_ID,
         ssh_conn_id=CONST.SSH_CONN_ID,
-        src_path=source_path,
+        # check_for_updates discovers the actual dated path fresh each poke
+        # (see its docstring comment); fall back to the path generated at DAG-run
+        # start for the manual branches, where check_for_updates never runs.
+        src_path="{{ ti.xcom_pull(task_ids='check_for_updates') or"
+        " ti.xcom_pull(task_ids='generate_source_full_path', key='source_path') }}",
         trigger_rule="all_done_min_one_success",
     )
 
@@ -142,7 +161,7 @@ def nickel_asset():
         yield Metadata(asset=CONST.ASSET, extra=merged_file)
 
     run_type = branch_on_run_type()
-    is_source_updated = check_for_updates(source_path, date_str)
+    is_source_updated = check_for_updates()
     asset_metadata = add_asset_metadata(new_raw_filename)
     source_info >> run_type
 

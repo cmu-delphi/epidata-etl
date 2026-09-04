@@ -112,9 +112,10 @@ def load_from_socrata_to_s3_parquet(
     r = _fetch_socrata_stream(socrata_conn_id, dataset_id)
 
     md5 = hashlib.md5()
-    with tempfile.NamedTemporaryFile(suffix=".csv") as csv_tmp, tempfile.NamedTemporaryFile(
-        suffix=".parquet"
-    ) as parquet_tmp:
+    with (
+        tempfile.NamedTemporaryFile(suffix=".csv") as csv_tmp,
+        tempfile.NamedTemporaryFile(suffix=".parquet") as parquet_tmp,
+    ):
         for chunk in r.iter_content(chunk_size=1024 * 1024):
             md5.update(chunk)
             csv_tmp.write(chunk)
@@ -284,6 +285,85 @@ def load_from_sftp_to_s3(
         if gzip_content:
             log_kwargs["gz_bytes"] = os.path.getsize(tmpfile.name)
         logger.info("Loaded SFTP file to S3", **log_kwargs)
+
+
+def fetch_fluview_metadata() -> dict:
+    """Fetch the current issue, season and location IDs from CDC FluView metadata.
+
+    Returns a dict with:
+      - issue: current issue (epiweek) as int, e.g. 202540
+      - season_id: current season ID as int
+      - tier_ids: geo tier ("nat", "hhs", "cen", "sta") -> CDC region type ID
+      - location_ids: geo tier -> sorted list of CDC location IDs
+    """
+    import requests
+
+    resp = requests.get(
+        # The dashboard's API lives at /flu2/ on the site root; /grasp/flu2/ 404s.
+        "https://gis.cdc.gov/flu2/GetPhase02InitApp?appVersion=Public",
+        headers={"User-Agent": "delphibot/1.0 (+https://delphi.cmu.edu/)"},
+    )
+    resp.raise_for_status()
+    data = resp.json()
+
+    def get_tier_id(name):
+        for row in data["regiontypes"]:
+            if row["description"] == name:
+                return row["regiontypeid"]
+        raise ValueError(f"Tier not found in CDC metadata: {name!r}")
+
+    return {
+        "issue": int(data["mmwr"][-1]["yearweek"]),
+        "season_id": int(data["mmwr"][-1]["seasonid"]),
+        "tier_ids": {
+            "nat": get_tier_id("National"),
+            "hhs": get_tier_id("HHS Regions"),
+            "cen": get_tier_id("Census Divisions"),
+            "sta": get_tier_id("State"),
+        },
+        "location_ids": {
+            "nat": [0],
+            "hhs": sorted(set(row["hhsregionid"] for row in data["hhsregion"])),
+            "cen": sorted(set(row["censusregionid"] for row in data["censusregions"])),
+            "sta": sorted(set(row["stateid"] for row in data["states"])),
+        },
+    }
+
+
+def fetch_fluview_zip(tier_id: int, location_ids: list[int], season_ids: list[int]) -> bytes:
+    """POST to CDC FluView and return one geo tier's zip bytes.
+
+    A two-season zip is 0.01 to 0.10 MB per geo tier, about 0.2 MB per pull,
+    so it is held in memory.
+    """
+    import requests
+
+    def entry(num, name=None):
+        return {"ID": num, "Name": name if name else num}
+
+    resp = requests.post(
+        "https://gis.cdc.gov/flu2/PostPhase02DataDownload",
+        json={
+            "AppVersion": "Public",
+            "DatasourceDT": [entry(1, "ILINet"), entry(0, "WHO_NREVSS")],
+            "RegionTypeId": tier_id,
+            "SubRegionsDT": [entry(loc) for loc in sorted(location_ids)],
+            "SeasonsDT": [entry(s) for s in sorted(season_ids)],
+        },
+        headers={"User-Agent": "delphibot/1.0 (+https://delphi.cmu.edu/)"},
+    )
+    resp.raise_for_status()
+    return resp.content
+
+
+def load_fluview_zip_to_s3(
+    aws_conn_id: str, tier_id: int, location_ids: list[int], season_ids: list[int], s3_bucket: str, s3_key: str
+) -> None:
+    """Download one geo tier's CDC zip and store it in S3 unchanged."""
+    from airflow.providers.amazon.aws.hooks.s3 import S3Hook
+
+    zip_bytes = fetch_fluview_zip(tier_id, location_ids, season_ids)
+    S3Hook(aws_conn_id=aws_conn_id).load_bytes(zip_bytes, key=s3_key, bucket_name=s3_bucket, replace=True)
 
 
 def load_list_iterator_to_s3_csv_gz(

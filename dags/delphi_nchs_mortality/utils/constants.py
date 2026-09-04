@@ -69,3 +69,5 @@ INCIDENCE_BASE = 100_000
 # Ignore these files during backfill. These can either be temporary or permanent
 # workarounds. Try to annotate a quick reason why files are ignored.
 IGNORED_FILES = set()
+
+HISTORICAL_CUTOFF_DATE = "2024-12-16"

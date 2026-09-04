@@ -64,6 +64,9 @@ force-exclude = true
 src = ["dags"]
 extend-exclude = ["tests", "dags/**/docs/*"]
 
+[tool.ruff.lint]
+extend-select = ["I"]
+
 [tool.coverage.report]
 exclude_lines = [
     # Have to re-enable the standard pragma

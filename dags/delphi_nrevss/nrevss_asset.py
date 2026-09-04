@@ -4,9 +4,9 @@ import re
 from datetime import datetime
 
 import pendulum
-from airflow.sdk.exceptions import AirflowFailException
 from airflow.sdk import Label, Metadata, dag, task
 from airflow.sdk.bases.sensor import PokeReturnValue
+from airflow.sdk.exceptions import AirflowFailException
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nrevss.utils.constants as CONST

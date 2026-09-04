@@ -5,10 +5,10 @@ from datetime import datetime
 
 import pendulum
 import structlog
-from airflow.sdk.exceptions import AirflowFailException, AirflowSkipException
 from airflow.providers.slack.notifications.slack import SlackNotifier
 from airflow.sdk import Label, Metadata, dag, task
 from airflow.sdk.bases.sensor import PokeReturnValue
+from airflow.sdk.exceptions import AirflowFailException, AirflowSkipException
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nssp.utils.constants as CONST

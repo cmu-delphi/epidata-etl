@@ -65,10 +65,11 @@ import structlog
 from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 from airflow.providers.postgres.hooks.postgres import PostgresHook
 from airflow.sdk import Param, dag, task, task_group
+
 from dags.common.core.constants import BASE_SQL_PATH, TAG_UTILS
 from dags.common.pipeline.operators.s3_postgres_operator import S3ToPostgresOperator
-from dags.delphi_geomap.crosswalk_loading import init_crosswalk_schema
 from dags.common.pipeline.utils.helper_functions import make_create_schema_task
+from dags.delphi_geomap.crosswalk_loading import init_crosswalk_schema
 
 # connection ids
 AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET", "localdev")

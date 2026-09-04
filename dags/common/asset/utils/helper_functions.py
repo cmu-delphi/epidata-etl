@@ -163,6 +163,7 @@ def check_if_github_updated(
     # Get the metadata update time from Github.
     http_hook = HttpHook(http_conn_id=github_conn_id, method="GET")
     logger.info("Checking GitHub API for updates", github_endpoint=resource_url)
+
     @retry_transient_http
     def _fetch_commits() -> requests.Response:
         # check_response=False: HttpHook would raise AirflowException, losing the status code.
@@ -357,11 +358,16 @@ def check_if_socrata_updated(
     return True
 
 
-def make_asset_result(pipeline_id, file_prefix, file_ext=".csv.gz") -> Dict[str, str]:
+def make_asset_result(pipeline_id, file_prefix, file_ext=".csv.gz", source_date: str | None = None) -> Dict[str, str]:
+    """Build the S3 key for a freshly fetched file.
+
+    `source_date` (YYYYMMDD) becomes the directory segment when the source
+    exposes its own report date (e.g. GRASP's loaddatetime); otherwise it
+    defaults to today, same as delphi_ts's date.
+    """
     now = pendulum.now()
-    filename = (
-        f"{pipeline_id}/{now.format('YYYYMMDD')}/{file_prefix}_{now.format(GLOBAL_CONST.TIMESTAMP_FORMAT)}{file_ext}"
-    )
+    date_segment = source_date or now.format("YYYYMMDD")
+    filename = f"{pipeline_id}/{date_segment}/{file_prefix}_{now.format(GLOBAL_CONST.TIMESTAMP_FORMAT)}{file_ext}"
     result_dict = {"filename": filename}
     return result_dict
 
@@ -522,8 +528,9 @@ def throttle_asset_event(
 ) -> None:
     """Three-tier throttle applied before each asset event is emitted.
 
-    Tier 1 — base delay (always): sleep 5 s to prevent Airflow from coalescing
-    consecutive events into a single DAG run (upstream bug: apache/airflow#54659).
+    Tier 1 — base delay (always): sleep ASSET_EVENT_BASE_DELAY_SECONDS to prevent
+    Airflow from coalescing consecutive events into a single DAG run (upstream
+    bug: apache/airflow#54659).
 
     Tier 2 — queue throttle (backfill default, queue_throttle_assets=True):
     enqueue into run_queue and block until in-flight pipeline runs for this source
@@ -542,7 +549,7 @@ def throttle_asset_event(
     """
     # Small delay to make sure Airflow doesn't clump Asset events into a
     # single DAG run. See https://github.com/apache/airflow/issues/54659.
-    time.sleep(5)
+    time.sleep(GLOBAL_CONST.ASSET_EVENT_BASE_DELAY_SECONDS)
     if context["params"].get("queue_throttle_assets", False):
         enqueue_and_wait_for_capacity(
             pg_conn_id=GLOBAL_CONST.PG_CONN_ID,

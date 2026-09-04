@@ -5,6 +5,9 @@ After filling this out, place in folder with the relevant dag.
 It will act as a record of our decisions and be useful for future reference.
 -->
 
+Terms (geo tier, sheet, pull, issue) are defined in the glossary at the top of
+`README.md`, which also describes how the pipeline implements the choices below.
+
 ### Short description of raw data
 
 <!--
@@ -15,10 +18,15 @@ etc
 -->
 
 [FluView Interactive](https://gis.cdc.gov/grasp/fluview/fluportaldashboard.html) is a dashboard.
-We can pull underlying data using the built-in API (really intended for internal use, so no documentation or advance notice of breaking changes).
+We pull the underlying data through its built-in API. It is meant for internal use, so
+there is no documentation and no advance notice of breaking changes.
+A metadata endpoint (`GetPhase02InitApp`) describes the geography mappings, the current
+season and the available geo tiers. A download endpoint (`PostPhase02DataDownload`) takes a
+JSON payload and returns a zip with one CSV per sheet (ILINet, clinical labs, public health
+labs); about 200 KB per geo tier compressed. The asset DAG requests the current and prior
+season.
 
-Finest geolevel is state + DC + PR + NYC
-
+Finest geo level is state, plus DC, PR, VI, GU, MP, AS and NYC.
 
 ### Publishing restrictions
 
@@ -40,14 +48,6 @@ What are the units of the raw data?
 Which units to we want to keep vs transform (e.g. percents to proportions)?
 -->
 
-Columns provided by source:
-
-| Column | Data Type | Meaning |
-| -------- | -------- | -------- |
-| name | format | meaning
-|  |  |
-
-
 #### ILINet fields
 
 REGION TYPE
@@ -67,38 +67,56 @@ NUM. OF PROVIDERS
 TOTAL PATIENTS
 
 - weighted/unweighted ILI
-	- weighted not often available. TODO only for HHS and nation level? Or is it randomly missing? Explanation somewhere on the site (we think it's averaging states, weighted by state pop)
-	- State values aren't comparable due to pop and age group representativeness issues, since reporting is opt-in. Certain provider types and age groups (e.g. kids) could be overrepresented
-	- old epidata pipeline would just coalesce unweighted in when weighted not available
+	- Weighted ILI is suppressed at the state geo tier as a rule (4785 of 4786 state rows at
+	  issue 202629), and populated at nat/HHS/census. CDC weights by state population.
+	- State values are not comparable because reporting is opt-in; certain provider types
+	  and age groups (e.g. kids) can be overrepresented.
+	- We publish `wili` only where CDC reports it and never at the state geo tier. The
+	  legacy pipeline coalesced unweighted ILI into `wili` when weighted was missing
+	  (`wili = weighted if not in ('','X') else unweighted`) and dropped a row only when
+	  *unweighted* ILI was `X`.
 - divided into age groups (many, some overlapping)
-	- only numerator (# of ILI patients) has these groupings, denominator (total patients) does not, so can't normalize
-	- definitely mirror
-- also have race, sex, one more
-	- less relevant for flu, more closely related to medical care-seeking behavior and disparities
-	- not sure if we want to mirror this, but at least save snapshots
-- # of providers, # of patients signals are derived from (coverage)
+	- Only the numerator (# of ILI patients) has these groupings; the denominator (total
+	  patients) does not, so they cannot be normalized.
+	- All six are mirrored. The legacy age-column mapping is not positional: `num_age_0` is
+	  0-4, `num_age_1` is 5-24, `num_age_2` is 25-64 (the overlapping bucket), `num_age_3`
+	  is 25-49, `num_age_4` is 50-64, `num_age_5` is 65+.
+- Race and sex groupings exist in the fuller API but not in the download feed we use
+  (see "Data access"). Less relevant for flu; not mirrored.
+- # of providers and # of patients are coverage signals.
 
--> report all fields, but can't normalize, so will just be counts
+-> report all fields, but can't normalize, so they are published as counts.
 
-TODO: also want test positivity. Not available in CSV?
+Test positivity: the ILINet sheet carries only counts (ILITOTAL, TOTAL PATIENTS, age
+buckets), no positivity column. Positivity is a lab concept; the clinical labs sheet
+provides PERCENT POSITIVE / PERCENT A / PERCENT B and we publish those.
 
 #### Data access
 
-"Download" button to get CSV -- doesn't include race, sex groupings, only ages
+The dashboard's "Download" button gives CSVs without race and sex groupings, only ages.
+The fuller per-grouping API has all groupings.
 
-vs API access that has all groupings
+The asset DAG uses the `PostPhase02DataDownload` POST endpoint (the dashboard's internal
+API), which returns a zip of the same three sheets. Its ILINet header carries the age
+buckets but no race/sex columns and no positivity, i.e. it matches the CSV download shape,
+not the fuller API. Race/sex would need a different endpoint.
 
-- TODO: do CSV and API data give us the same data? 
-- TODO: do CSV or API update sooner?
+Open questions (not tested): whether the CSV button and the POST feed return the same
+data for the same issue, and which updates sooner.
 
-Data coming from NREVSS also available as _separate_ CSV download.
+NREVSS data is also available as a separate CSV download.
 
 #### Historical data
 
-Want the full history of the data, which doesn't include version history before 2010.
-Will need to migrate history from the epidata pipeline.
-But drop any values we have for % weighed ILI at the state level.
-States only available after 2010.
+We want the full history, which has no version history before 2010.
+States are only available after 2010.
+State-level % weighted ILI is dropped for all issues.
+
+The live download returns only the current and prior season (the asset requests
+`[season_id-1, season_id]`), so deep history cannot be re-pulled from this feed and the
+pre-2015-16 `Combined_prior_to_2015_16.csv` sheet is not extracted. History is therefore
+replayed from the legacy zip archive (issues at or after 201740) and from pseudo-raw
+files rebuilt from the legacy table (older issues). See "Legacy replay" in `README.md`.
 
 #### NREVSS fields
 
@@ -106,18 +124,32 @@ Available in separate CSVs
 
 ##### Public health labs
 
+The header shape differs by geo tier (issue 202629). Subtype columns are identical
+across geo tiers; only the time columns differ. Column order, with `A (H5)` last:
+
+nat / hhs / census (WEEKLY):
 REGION TYPE
 REGION
-SEASON_DESCRIPTION
+YEAR
+WEEK
 TOTAL SPECIMENS
 A (2009 H1N1)
 A (H3)
-A (H5)
 A (Subtyping not Performed)
 B
 BVic
 BYam
 H3N2v
+A (H5)
+
+state (SEASONAL): same columns, but `SEASON_DESCRIPTION` replaces `YEAR`+`WEEK`
+(one fewer column). Normalize picks the time shape per row: weekly rows use
+`year, week`; rows with a season use week 40 of the season's starting year
+(e.g. "Season 2024-25" -> 202440). The legacy code handled this with
+`offset = 1 if weekly else 0`.
+
+`A (H5)` is in the live feed and was not captured by the legacy pipeline, which is why
+the legacy subtype data stalled. This pipeline captures it as `positive_a_h5`.
 
 ##### Clinical labs
 
@@ -152,14 +184,13 @@ How often are revisions made?
 -->
 
 Weekly (epiweeks).
-Published weekly, last known to be published on Friday for last week ending Saturday
+Published weekly, last known to be published on Friday for the week ending the prior Saturday.
 TODO: check publish schedule
 
-Revisions are large, especially significant in first few weeks.
-Happen every week.
+Revisions are large, especially in the first few weeks, and happen every week.
 
-Start of season defined as June 1, and data before that is determined to be finalized.
-So, e.g., May data may not be fully finalized (but values are expected to be quite low anyway)
+Start of season is defined as June 1, and data before that is considered final.
+So, e.g., May data may not be fully finalized (but values are expected to be quite low anyway).
 
 ### Geolevels and geoaggregation
 
@@ -169,18 +200,30 @@ What additional geos do we want to publish?
 Do any need new geotypes supported in the geomapper?
 -->
 
-Get: state, HHS, census regions (still available?), nation + NYC alone
+Get: state, HHS, census divisions, nation, plus NYC alone.
 
-Also create: none
+Census divisions are live: the asset requests four geo tiers (National, HHS Regions,
+Census Divisions, State) and all return data for the current seasons.
 
-- (no data for Chicago and Los Angeles since 2010, so why in old code? TODO: check old epidata data)
+Also create: `ny` (below).
 
+- Chicago and Los Angeles are not in the download; NYC is the only sub-state geo. The
+  legacy city codes (`ord`/`lax`) have nothing to migrate beyond whatever pre-2010 history
+  exists in legacy epidata. cast-api has no `hhs` or `census_division` geo_type precedent
+  (only `state`/`county` seeded); this pipeline introduces those names.
 
-Need to recreate full NY state (currently split into NYC + rest of NY state)
-- suggest publishing rest of NY as "nys"
-	- TODO: will this cause issues with geomapping/geovalue verification?
-	- old epidata pipeline mirrored nyc and ny_minus_nyc, and then created combined NY state from the two, labelled as "ny"
-- combine straight or in a weighted way?
+New York arrives split into NYC and the rest of the state, and we publish full NY too.
+
+- We publish `nyc` and `ny_minus_nyc` (spelled out rather than `nys`, which reads like
+  "New York State" when it means the opposite) and synthesize `ny` in the reconstruct_ny
+  task. Legacy published `nyc`, `nys` and a combined `ny`.
+- Combine rule: **count** signals are straight-summed; **rate** signals (`ili`;
+  `fluview_resp_lab_clinical` `pct_positive[_a|_b]`) are recomputed as a **pooled ratio**
+  (sum the underlying numerator and denominator counts and re-divide), so the denominator
+  does the weighting rather than a naive average of two rates. Both parts are required per
+  (signal, week) or the `ny` cell is skipped. `ny` rows carry
+  `fill_method = 'nyc_plus_ny_minus_nyc'`. `wili` has no `ny` (dropped at state level).
+- Open: whether cast-api's geo_value verification accepts `ny_minus_nyc`, `as` and `gu`.
 
 ### Smoothing
 
@@ -219,8 +262,14 @@ Tooltip info, indicator set names, etc. Roni likely to do these.
 These can be set later, too.
 -->
 
-- TODO: Do we really want to call everything FluView? ILINet is the official name of some parts, but also includes data sourced from NREVSS. Split by original data source?
-- TODO: Maybe ask source folks what name they prefer (Roni to ask)
+- Everything is not called FluView. ILINet is the official name of one sheet, and the
+  other two are sourced from NREVSS, so sources are split by original data source: three
+  sources under the `fluview` prefix, `fluview_ilinet`, `fluview_resp_lab_clinical`,
+  `fluview_resp_lab_ph`.
+- CDC asked for **`resp_lab`** for the public health and clinical lab flu data, not
+  `nrevss`: "NREVSS" names the surveillance system and designates lab data for many other
+  pathogens. Variations on that root: `fluview_resp_lab` (umbrella),
+  `fluview_resp_lab_clinical`, `fluview_resp_lab_ph`.
 
 ### Source and indicator names for API
 
@@ -230,4 +279,15 @@ Name for each indicator.
 See Naming Conventions in wiki https://github.com/cmu-delphi/epidata-etl/wiki/Naming-Conventions#7-source-and-indicator
 -->
 
-TODO
+Three sources, one per sheet, each backed by its own versioned table:
+`fluview_ilinet`, `fluview_resp_lab_clinical`, `fluview_resp_lab_ph`. Signal names carry
+no sheet prefix; the source disambiguates. The raw-column to signal mapping is
+`ILINET_SIGNALS` / `RESP_LAB_CLINICAL_SIGNALS` / `RESP_LAB_PH_SIGNALS` in
+`utils/constants.py`:
+
+- ilinet: `wili` (not at state level), `ili`, `num_ili`, `num_providers`, `num_patients`,
+  `num_ili_age_{0_4,5_24,25_64,25_49,50_64,65}`
+- resp_lab_clinical: `total_specimens`, `positive_a`, `positive_b`, `pct_positive`,
+  `pct_positive_a`, `pct_positive_b`
+- resp_lab_ph: `total_specimens`, `positive_a_h1n1_2009`, `positive_a_h3`, `positive_a_h5`,
+  `positive_a_no_subtype`, `positive_a_h3n2v`, `positive_b`, `positive_b_vic`, `positive_b_yam`

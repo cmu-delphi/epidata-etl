@@ -1,7 +1,7 @@
 """Manual test DAG for HTTP-based Datadog metrics utility behavior."""
 
-from datetime import date, timedelta
 import time
+from datetime import date, timedelta
 
 from airflow.sdk import dag, task
 from pendulum import datetime
