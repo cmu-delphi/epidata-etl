@@ -1,4 +1,4 @@
-# Design choices for RVDSS
+# Design choices for Canadian RVDSS
 
 <!--
 After filling this out, place in folder with the relevant dag.
@@ -84,11 +84,12 @@ How often are revisions made?
 -->
 
 - **Period covered per row:** one week (`date` in the raw CSV is already a clean ISO date, no epiweek-math needed unlike flusurv).
-- **Publication cadence:** weekly, "typically the Thursday or Friday after the end of an epiweek" per delphi-epidata's docs (biweekly for a stretch in June-Aug 2025, per the same docs).
+- **Publication cadence:** weekly, "typically the Thursday or Friday after the end of an epiweek" (~5 days) per delphi-epidata's docs (biweekly for a stretch in June-Aug 2025, per the same docs).
 - **Coverage start:** 2013w36 per delphi-epidata's docs (though production's own actual earliest available data was found to be 2015w35 -- see the staleness note above).
 - **Revisions:** significant -- delphi-epidata's docs report most observations get &lt;3 revisions, with 90% finalizing within 1-3 weeks and 95% within 3-4 weeks, varying notably by virus (`sarscov2`/`flub` finalize fast; `fluah3`/`adv` finalize slowly, 30-40 days).
 
 **Decision:** unlike delphi-epidata (which derives a version/issue date from the dashboard's own stated "last updated" date, or -- for historical HTML reports -- a reconstructed page-last-modified heuristic), this pipeline uses **ingestion time** as `report_ts_nominal` (the same convention every other source in this repo uses), not the dashboard's self-reported update date. In practice these are usually within a day of each other since the asset DAG's update-check sensor polls regularly; the (rare) discrepancy is deliberately not modeled to keep this consistent with the rest of the codebase rather than a special case.
+
 
 ### Geolevels and geoaggregation
 
@@ -106,6 +107,10 @@ Reported directly by source (no geoaggregation performed by us):
 - **`lab`**: individual public-health labs, reported only for Ontario and Quebec (confirmed against production: names like `hamilton phl`, `québec chaudière appalaches`, etc.).
 
 **Known minor difference from delphi-epidata:** lab names with accented characters (French Quebec lab names) are lowercased but not accent-folded (delphi-epidata applies `unidecode` to strip accents; we don't, to avoid requiring Postgres's `unaccent` extension for what's a small fraction of rows). This means our `geo_value` for those labs keeps accents where delphi-epidata's wouldn't.
+
+Nation, province groups (TODO what is the formal name?), provinces, labs (TODO useful to Canadian public health folks? correspond to geographic division? provinces with no labs reported actually have multiple public health labs?)
+
+TODO geomapping support?
 
 ### Privacy and censoring
 
@@ -190,6 +195,6 @@ Name for each indicator.
 See Naming Conventions in wiki https://github.com/cmu-delphi/epidata-etl/wiki/Naming-Conventions#7-source-and-indicator
 -->
 
-Source name: `rvdss`
+Source name: Someting like `can_rvdss`, not just `rvdss`
 
 Signal names: match delphi-epidata's own `rvdss` DDL/docs exactly (e.g. `sarscov2_tests`, `flu_pct_positive`, `hpiv1_positive_tests`) -- see `dags/delphi_rvdss/utils/constants.py::EXPECTED_SIGNALS` for the full list, and `docs/api/rvdss.md` in delphi-epidata for field descriptions.
