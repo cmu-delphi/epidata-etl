@@ -11,7 +11,6 @@ from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
 from dags.delphi_claims_data.utils.claims_tasks import (
     calc_seven_day_sum,
     censor_ratio_and_insert,
-    create_normalized,
 )
 
 
@@ -33,31 +32,6 @@ def load_ftp_data_into_postgres(source_timestamp_key, filenames):
             mode=mode,
             schema_types=CONST.SOURCE_COLTYPES,
         )
-
-
-@task_group
-def process_county_or_hrr(geo_level, raw_geo_level, source_timestamp_key, source, report_date):
-    normalized_table_name = create_normalized.override(task_id=f"{geo_level}_create_normalized")(
-        geo_level_col=raw_geo_level,
-        geo_prefix=geo_level,
-        source_timestamp_key=source_timestamp_key,
-        report_date=report_date,
-    )
-    seven_day_sum = calc_seven_day_sum.override(task_id=f"{geo_level}_calc_seven_day_sum")(
-        source_timestamp_key=normalized_table_name
-    )
-    insert_in_long_table = censor_ratio_and_insert.override(task_id=f"{geo_level}_censor_ratio_insert")(
-        geo_level=geo_level,
-        source_timestamp_key=source_timestamp_key,
-        indicator_source=source,
-    )
-    normalized_table_name >> seven_day_sum >> insert_in_long_table
-
-    return {
-        "before": normalized_table_name,
-        "normalized": normalized_table_name,
-        "after": insert_in_long_table,
-    }
 
 
 @task_group
