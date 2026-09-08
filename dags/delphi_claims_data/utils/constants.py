@@ -16,6 +16,11 @@ SCHEDULE_OVERRIDE = os.getenv("CLAIMS_ASSET_SCHEDULE", None)
 SCHEDULE = SCHEDULE_OVERRIDE or (
     None if RUNTIME_ENVIRONMENT == "local" else CronTriggerTimetable("0 22 * * *", timezone="UTC")
 )
+# Stagger outpatient by 30 min to avoid both sources emitting asset events simultaneously
+# and causing the downstream pipeline to ingest two assets at once (airflow assets bug).
+SCHEDULE_STAGGERED = SCHEDULE_OVERRIDE or (
+    None if RUNTIME_ENVIRONMENT == "local" else CronTriggerTimetable("30 22 * * *", timezone="UTC")
+)
 
 # the column types expected in storage
 SOURCE_COLTYPES = {
@@ -117,10 +122,12 @@ SEARCHPATH = [
 ]
 
 
+SOURCES = ["inpatient_adm", "outpatient_ov"]
+
 # Signal names as they appear in the versioned long table (from censor_ratio_insert.sql).
 VERSIONED_SIGNALS = [
     f"claims_{source}_{suffix}"
-    for source in ["inpatient_adm", "outpatient_ov"]
+    for source in SOURCES
     for suffix in ["pct_claims_covid", "pct_claims_flu", "pct_ari_other"]
 ]
 

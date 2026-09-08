@@ -4,8 +4,8 @@ import re
 from datetime import datetime
 from pathlib import Path
 
-from airflow.sdk.exceptions import AirflowFailException
 from airflow.sdk import dag, task, task_group
+from airflow.sdk.exceptions import AirflowFailException
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nrevss.utils.constants as CONST
@@ -147,7 +147,7 @@ def nrevss():
     calculate_3wma = calculate_3wma_positive()
 
     @task
-    def log_load_rowcounts(**context):
+    def log_load_rowcounts(pull_table_name, norm_table_name, wma_table_name, processed_table_name, **context):
         """Log row counts for the tables written by the shared `run_sql` tasks above.
 
         pull_nrevss_from_s3 (raw), normalize_table, generate_3wma, and
@@ -156,14 +156,23 @@ def nrevss():
         counts can't be logged inline. Logging them here, once, right after
         they're all written, avoids duplicating identical logs across every
         expanded process_signal task instance below.
+
+        The table names must arrive as task arguments, not as closure reads of
+        `config`: Airflow only resolves XComArgs it sees in the task's arguments,
+        so a closure read reaches Postgres as an unrendered Jinja string.
         """
         pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-        log_rows(pg_hook, CONST.PIPELINE_ID, config["pull_table_name"], step="raw_loaded")
-        log_rows(pg_hook, CONST.PIPELINE_ID, config["norm_table_name"], step="normalized")
-        log_rows(pg_hook, CONST.PIPELINE_ID, config["wma_table_name"], step="3wma")
-        log_rows(pg_hook, CONST.PIPELINE_ID, config["processed_table_name"], step="processed")
+        log_rows(pg_hook, CONST.PIPELINE_ID, pull_table_name, step="raw_loaded")
+        log_rows(pg_hook, CONST.PIPELINE_ID, norm_table_name, step="normalized")
+        log_rows(pg_hook, CONST.PIPELINE_ID, wma_table_name, step="3wma")
+        log_rows(pg_hook, CONST.PIPELINE_ID, processed_table_name, step="processed")
 
-    log_counts = log_load_rowcounts()
+    log_counts = log_load_rowcounts(
+        pull_table_name=config["pull_table_name"],
+        norm_table_name=config["norm_table_name"],
+        wma_table_name=config["wma_table_name"],
+        processed_table_name=config["processed_table_name"],
+    )
     calculate_3wma >> log_counts
 
     @task_group
@@ -171,7 +180,7 @@ def nrevss():
         pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
 
         @task
-        def process_signal(signal, **context):
+        def process_signal(signal, long_table_name, **context):
             pg_hook.run_template(
                 sql=Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/nrevss/insert_signal.sql"),
                 params={
@@ -188,10 +197,14 @@ def nrevss():
             )
             # long_table_name is cumulative across every expanded signal
             # instance, so each instance's count reflects the running total
-            # after this signal's insert.
-            log_rows(pg_hook, CONST.PIPELINE_ID, config["long_table_name"], step=f"long_{signal}")
+            # after this signal's insert. It comes in via partial() rather than
+            # a closure read of config so Airflow resolves the XComArg; the
+            # params above are safe because render_sql renders param values.
+            log_rows(pg_hook, CONST.PIPELINE_ID, long_table_name, step=f"long_{signal}")
 
-        process_signal.expand(signal=list(CONST.SIGNAL_COLUMNS.keys()))
+        process_signal.partial(long_table_name=config["long_table_name"]).expand(
+            signal=list(CONST.SIGNAL_COLUMNS.keys())
+        )
 
     process_signals = process_signal_tasks()
     versioning_tasks = make_versioning_tasks(

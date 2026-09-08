@@ -9,5 +9,7 @@ After creating a new indicator spec document, link to the new spec document here
 - [Sleepcycle](https://github.com/cmu-delphi/epidata-etl/blob/dev/dags/delphi_sleepcycle/INDICATOR_ANALYSIS_SUMMARY.md)
 - [Nickel](https://github.com/cmu-delphi/epidata-etl/blob/dev/dags/delphi_nickel/INDICATOR_ANALYSIS_SUMMARY.md)
 - NWSS
-- [VA Respiratory](https://github.com/cmu-delphi/epidata-etl/blob/va-respiratory/dags/delphi_va_respiratory/INDICATOR_ANALYSIS_SUMMARY.md)
+- [VA Respiratory](https://github.com/cmu-delphi/epidata-etl/blob/dev/dags/delphi_va_respiratory/INDICATOR_ANALYSIS_SUMMARY.md)
 - [FluView/ILINet](https://github.com/cmu-delphi/epidata-etl/blob/dev/dags/delphi_fluview/INDICATOR_ANALYSIS_SUMMARY.md)
+- [FluSurv-NET](https://github.com/cmu-delphi/epidata-etl/blob/dev/dags/delphi_flusurv/INDICATOR_ANALYSIS_SUMMARY.md)
+- [RVDSS](https://github.com/cmu-delphi/epidata-etl/blob/dev/dags/delphi_rvdss/INDICATOR_ANALYSIS_SUMMARY.md)

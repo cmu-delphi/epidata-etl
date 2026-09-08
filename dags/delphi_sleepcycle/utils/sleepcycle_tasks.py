@@ -78,8 +78,7 @@ def normalize_sleepcycle_table(
     columns = {
         row[0]
         for row in pg_hook.get_records(
-            "SELECT column_name FROM information_schema.columns "
-            "WHERE table_schema = %s AND table_name = %s",
+            "SELECT column_name FROM information_schema.columns WHERE table_schema = %s AND table_name = %s",
             parameters=(CONST.PIPELINE_ID, raw_table_name.lower()),
         )
     }
@@ -93,7 +92,9 @@ def normalize_sleepcycle_table(
                 "snapshot %s has no %s column; skipping that measure", raw_table_name, skipped
             )
     if not present:
-        raise ValueError(f"raw table {CONST.PIPELINE_ID}.{raw_table_name} has none of CONST.ACTIVE_MEASURES {CONST.ACTIVE_MEASURES}")
+        raise ValueError(
+            f"raw table {CONST.PIPELINE_ID}.{raw_table_name} has none of CONST.ACTIVE_MEASURES {CONST.ACTIVE_MEASURES}"
+        )
     pg_hook.run_template(
         sql=Path("include/sql/sleepcycle/normalize_sleepcycle_table.sql"),
         params={
@@ -181,9 +182,10 @@ def sleepcycle_geomapping(file_ts, load_table_prefix, crosswalk_table_name, **co
     county as a from_type for all of them). Both the numerator and denominator
     measures are summed, and since the population weight is 1 for nested
     county->X, SUM(num) / SUM(denom) downstream is exactly the
-    user_count-weighted X-level rate. noise_var is summed alongside value
-    (independent draws -> variances add; see postprocess_to_percent.sql for the
-    full propagation). Each geo's staging output is merged into the all-geo
+    user_count-weighted X-level rate. The DP variance rides as its own
+    `<measure>_noise_var` measure row, so this grouped-by-measure SUM adds the
+    county variances with no special-casing (independent draws -> variances
+    add; see postprocess_to_percent.sql). Each geo's staging output is merged into the all-geo
     table and the staging table truncated for the next iteration (mirrors
     NHSN/NSSP -- one reused staging table, not one physical table per geo), and
     every statement runs in one transaction so the all-geo table is atomic.
@@ -202,7 +204,7 @@ def sleepcycle_geomapping(file_ts, load_table_prefix, crosswalk_table_name, **co
 
     statements = [
         f"DROP TABLE IF EXISTS {counts};",
-        f"CREATE TABLE {counts} AS SELECT time_value, 'county' AS geo_type, geo_value, measure, value, noise_var FROM {noised};",
+        f"CREATE TABLE {counts} AS SELECT time_value, 'county' AS geo_type, geo_value, measure, value FROM {noised};",
     ]
 
     for geo in CONST.GEOS:
@@ -219,8 +221,8 @@ def sleepcycle_geomapping(file_ts, load_table_prefix, crosswalk_table_name, **co
                 to_table_name=staging_table_name,
                 from_code="county",
                 to_code=geo,
-                data_col=["value", "noise_var"],
-                data_col_to=["value", "noise_var"],
+                data_col="value",
+                data_col_to="value",
                 group_by_cols=["time_value", "measure"],
                 crosswalk_table_name=crosswalk_table_name,
                 from_geo_col="geo_value",
@@ -228,11 +230,17 @@ def sleepcycle_geomapping(file_ts, load_table_prefix, crosswalk_table_name, **co
             )
         )
         statements.append(
-            f"INSERT INTO {counts} (time_value, geo_type, geo_value, measure, value, noise_var)\n"
-            f"SELECT time_value, '{geo}', geo_value, measure, value, noise_var\n"
+            f"INSERT INTO {counts} (time_value, geo_type, geo_value, measure, value)\n"
+            f"SELECT time_value, '{geo}', geo_value, measure, value\n"
             f"FROM {CONST.PIPELINE_ID}.{staging_table_name};\n"
             f"TRUNCATE TABLE {CONST.PIPELINE_ID}.{staging_table_name};"
         )
+
+    # The raw post-process self-joins this table three ways (numerator x
+    # denominator x noise-var measure). Freshly built, it has no stats, and the
+    # rows=1 misestimate turns that third join into a nested loop over seq
+    # scans (~1h observed). Same index the smoother puts on the smoothed twin.
+    statements.append(f"CREATE INDEX ON {counts} (measure, geo_type, geo_value, time_value);\nANALYZE {counts};")
 
     pg_hook.run("\n".join(statements))
     log_rows(pg_hook, CONST.PIPELINE_ID, counts_table, step="geomapped")
@@ -245,9 +253,10 @@ def smooth_sleepcycle_counts(file_ts, load_table_prefix, **context) -> str:
 
     Smooths numerator AND denominator counts alike; the ratio of the two
     smoothed counts is computed in post-process and equivalent to the
-    denominator-weighted pooled rate. noise_var is smoothed as the variance of a
-    mean, sum(noise_var)/m^2; see postprocess_to_percent.sql for the full
-    propagation.
+    denominator-weighted pooled rate. The `<measure>_noise_var` variance rows
+    are just more measures here -- AVG-smoothed like the rest, which leaves
+    AVG(var) = SUM(var)/m; emit_present_count hands post-process the m it needs
+    to finish the var-of-a-mean divide (see postprocess_to_percent.sql).
     """
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     smoothed_table = f"{load_table_prefix}_counts_smoothed_{file_ts}"
@@ -263,8 +272,7 @@ def smooth_sleepcycle_counts(file_ts, load_table_prefix, **context) -> str:
             "window_periods": CONST.SMOOTHING_WINDOW_DAYS,
             "min_required": CONST.SMOOTHING_MIN_REQUIRED,
             "index_cols": ["measure", "geo_type", "geo_value", "time_value"],
-            # Propagate the noise variance as var-of-a-mean: sum(noise_var)/m^2.
-            "noise_var_col": "noise_var",
+            "emit_present_count": True,
         },
         context=context,
     )
@@ -283,15 +291,19 @@ def postprocess_sleepcycle_to_long(file_ts, load_table_prefix, **context):
     variance folded in (the math and propagation chain are documented in
     postprocess_to_percent.sql).
 
-    This is also the publication boundary: CONST.CENSORED_GEOS (county and msa 
-    -- small enough to be potentially very perturbed by DP noising) are computed upstream
-    for internal QA but not all component locations are published. Only 
-    CONST.UNCENSORED_GEOS + allowed locations from the KEEP_GEOS_LIST reach the 
+    This is also the publication boundary for geo-censoring and full-indicator censoring:
+
+    CONST.CENSORED_GEOS (state and sub-state geotypes) are computed upstream
+    for internal QA but not all component locations are published. Only
+    CONST.UNCENSORED_GEOS + allowed locations from the KEEP_GEOS_LIST reach the
     long/versioning table.
+
+    We are currently only reporting 7dav smoothed indicators. Daily data
+    is required for DP noising, so we carry it through to nearly the end of the pipeline.
     """
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-    # Publication-boundary guard (kept even though the CI now reads noise_var off
-    # the table rather than a scale from here): every published numerator must be
+    # Publication-boundary guard (kept even though the CI now reads the propagated
+    # `_noise_var` measure rather than a scale from here): every published numerator must be
     # either DP-configured for this snapshot or explicitly on the UNNOISED_MEASURES
     # allowlist. A numerator that is neither is an omission -> fail loud, mirroring
     # noise_long_table, so an un-noised release can't ship silently.
@@ -304,13 +316,15 @@ def postprocess_sleepcycle_to_long(file_ts, load_table_prefix, **context):
                 f"explicitly as un-noised"
             )
     long_table = f"{load_table_prefix}_{CONST.LONG_TABLE_NAME}_{file_ts}"
+    # Only publish smoothed indicators for now
     sources = [
-        (f"{load_table_prefix}_counts_{file_ts}", ""),
         (f"{load_table_prefix}_counts_smoothed_{file_ts}", CONST.SMOOTHED_SUFFIX),
     ]
     # Get pairs of geo_type, geo_value to keep
-    specific_geos_df = pl.read_csv(CONST.KEEP_GEOS_LIST_PATH, schema_overrides={"geo_value": pl.Utf8})[["geo_type", "geo_value"]]
-    specific_geos_tuples = [tuple(x) for x in specific_geos_df.iter_rows()]
+    keep_geos_df = pl.read_csv(CONST.KEEP_GEOS_LIST_PATH, schema_overrides={"geo_value": pl.Utf8})[
+        ["geo_type", "geo_value"]
+    ]
+    keep_geos_tuples = [tuple(x) for x in keep_geos_df.iter_rows()]
     for from_table, signal_suffix in sources:
         pg_hook.run_template(
             sql=Path("include/sql/sleepcycle/postprocess_to_percent.sql"),
@@ -321,7 +335,7 @@ def postprocess_sleepcycle_to_long(file_ts, load_table_prefix, **context):
                 "signal_suffix": signal_suffix,
                 "measure_denominators": CONST.MEASURE_DENOMINATORS,
                 "keep_geos": tuple(CONST.UNCENSORED_GEOS),
-                "keep_specific_locations": specific_geos_tuples,
+                "keep_specific_locations": keep_geos_tuples,
             },
             context=context,
         )

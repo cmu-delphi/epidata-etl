@@ -45,8 +45,8 @@ def claims_data():
 
         # Fail fast: `source` names the versioned table this run's rows land in.
         source = asset_metadata.get("source")
-        if source not in ("inpatient_adm", "outpatient_ov"):
-            raise ValueError(f"Unknown source: '{source}'. Expected 'inpatient_adm' or 'outpatient_ov'")
+        if source not in CONST.SOURCES:
+            raise ValueError(f"Unknown source: '{source}'. Expected one of {CONST.SOURCES}")
 
         key = asset_metadata["source_timestamp_key"]
 
