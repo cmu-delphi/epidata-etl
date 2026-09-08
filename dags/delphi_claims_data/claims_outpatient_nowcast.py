@@ -9,6 +9,8 @@ from dags.common.pipeline.nowcast.evaluation_dag import make_nowcast_evaluation_
 from dags.common.pipeline.versioned_asset_backfill_dag import make_versioned_asset_backfill_dag
 from dags.delphi_claims_data.utils.nowcast_outpatient_eval_configs import (
     EVAL_CONFIGS,
+)
+from dags.delphi_claims_data.utils.nowcast_outpatient_eval_configs import (
     EXCLUDE_GEOS as _CLAIMS_EXCLUDE_GEOS,
 )
 
