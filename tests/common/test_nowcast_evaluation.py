@@ -128,12 +128,15 @@ class TestValidateNullDataAvailable:
         )
         validate_null_data_available(df)
 
-    def test_false_at_nonzero_horizon_raises(self):
+    def test_false_at_nonzero_horizon_warns(self, caplog):
+        import logging
+
         df = _raw_scores(nowcasters=("null",), horizons=(-1,)).with_columns(
             null_data_available=pl.lit(False)
         )
-        with pytest.raises(AssertionError, match="non-zero horizon"):
+        with caplog.at_level(logging.WARNING, logger="dags.common.pipeline.nowcast.evaluation"):
             validate_null_data_available(df)
+        assert "non-zero horizon" in caplog.text
 
     def test_false_at_nonzero_horizon_null_wis_passes(self):
         df = _raw_scores(nowcasters=("null",), horizons=(-1,), wis_val=None).with_columns(

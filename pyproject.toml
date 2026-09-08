@@ -41,6 +41,12 @@ testpaths = [
     "tests/delphi_*",
     "tests/tools",
 ]
+filterwarnings = [
+    # polars cannot verify sort order when `by` groups are passed to join_asof
+    "ignore:Sortedness of columns cannot be checked when 'by' groups provided:UserWarning",
+    # third-party airflow provider deprecations — not actionable from this codebase
+    "ignore::airflow.utils.deprecation_tools.DeprecatedImportWarning",
+]
 
 # [tool.pyright]
 # pythonpath = ["dags"]

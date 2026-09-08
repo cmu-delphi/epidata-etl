@@ -149,10 +149,18 @@ def score_eval_db(pg_hook_delphi):
 
 
 def _truth_query():
+    _target_end_date_expr = (
+        f"time_value::date - mod(EXTRACT(DOW FROM time_value::date)::int - {_DOW} + 7, 7)"
+    )
     return (
         Path("include/sql/nowcasting/truth_query.sql")
         .read_text()
-        .format(versioned_schema=_VSCHEMA, versioned_table=_VTABLE, dow=_DOW)
+        .format(
+            versioned_schema=_VSCHEMA,
+            versioned_table=_VTABLE,
+            dow=_DOW,
+            target_end_date_expr=_target_end_date_expr,
+        )
     )
 
 
@@ -231,7 +239,7 @@ class TestScoreNowcastEvaluation:
         assert pytest.approx(row[1]) == 5.0  # |100 - 95|
 
     def test_missing_prediction_table_skipped_gracefully(self, score_eval_db):
-        # Passing a non-existent artifact should not crash; null scores still run.
+        # When all prediction tables are missing the function must not crash; it returns early.
         score_nowcast_evaluation(
             score_eval_db,
             nowcasts_schema=_NSCHEMA,
@@ -244,8 +252,7 @@ class TestScoreNowcastEvaluation:
             artifacts=[("ghost", "0000000000000000")],
             truth_query=_truth_query(),
         )
-        rows = score_eval_db.get_records(
-            f"SELECT COUNT(*) FROM {_NSCHEMA}.null_scores"
-        )
-        # No predictions → horizon bounds default to (-12, 0), null scored over that range.
-        assert rows[0][0] >= 0  # doesn't blow up; null scores may or may not land depending on data coverage
+        # null_scores is not created when no valid prediction tables exist; verify
+        # the function exited cleanly by checking no model score table was created.
+        row = score_eval_db.get_first("SELECT to_regclass(%s)", parameters=(f"{_NSCHEMA}.ghost_0000000000000000_scores",))
+        assert row[0] is None

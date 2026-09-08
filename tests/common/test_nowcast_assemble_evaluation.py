@@ -135,7 +135,7 @@ class TestAsofJoinVersioned:
             "target": pl.String, "target_end_date": pl.Date,
             "geo_type": pl.String, "geo_value": pl.String,
             "value": pl.Float64, "rts": pl.Date,
-        })
+        }, orient="row")
 
     def test_picks_most_recent_rts_before_origin(self):
         versioned = self._versioned([
