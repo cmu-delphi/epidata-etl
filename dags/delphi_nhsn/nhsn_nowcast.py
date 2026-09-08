@@ -7,7 +7,8 @@ import dags.delphi_nhsn.utils.constants as CONST
 from dags.common.pipeline.nowcast.dag import make_nowcast_dag
 from dags.common.pipeline.nowcast.evaluation_dag import make_nowcast_evaluation_dag
 from dags.common.pipeline.versioned_asset_backfill_dag import make_versioned_asset_backfill_dag
-from dags.delphi_nhsn.utils.nowcast_eval_configs import EVAL_CONFIGS, EXCLUDE_GEOS as _NHSN_EXCLUDE_GEOS
+from dags.delphi_nhsn.utils.nowcast_eval_configs import EVAL_CONFIGS
+from dags.delphi_nhsn.utils.nowcast_eval_configs import EXCLUDE_GEOS as _NHSN_EXCLUDE_GEOS
 
 _DATE_QUERY = """
     SELECT DISTINCT report_ts_nominal_start
