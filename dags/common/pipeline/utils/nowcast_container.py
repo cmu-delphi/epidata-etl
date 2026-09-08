@@ -1,15 +1,14 @@
 """Runs the nowcast R image as a container, on Docker locally or in Astro via KubernetesPodOperator otherwise."""
 
-import json
-import os
 import importlib
+import json
 import logging
-
-import dags.common.core.constants as GLOBAL_CONST
+import os
 
 from airflow.configuration import conf
 from airflow.providers.cncf.kubernetes.operators.pod import KubernetesPodOperator
 
+import dags.common.core.constants as GLOBAL_CONST
 
 logger = logging.getLogger("airflow.task")
 
