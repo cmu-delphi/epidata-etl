@@ -108,9 +108,15 @@ Reported directly by source (no geoaggregation performed by us):
 
 **Known minor difference from delphi-epidata:** lab names with accented characters (French Quebec lab names) are lowercased but not accent-folded (delphi-epidata applies `unidecode` to strip accents; we don't, to avoid requiring Postgres's `unaccent` extension for what's a small fraction of rows). This means our `geo_value` for those labs keeps accents where delphi-epidata's wouldn't.
 
-Nation, province groups (TODO what is the formal name?), provinces, labs (TODO useful to Canadian public health folks? correspond to geographic division? provinces with no labs reported actually have multiple public health labs?)
+Nation, province groups (TODO what is the formal name? "Health region"?), provinces, labs (TODO useful to Canadian public health folks? correspond to geographic division? provinces with no labs reported actually have multiple public health labs?)
 
-TODO geomapping support?
+TODO geomapping support? provinces and nation already supported, need something for "health regions". labs?
+
+TODO need more info about the labs. Cover full population/all the tests run? Clinical or public health labs? Talk to Dan and to the PHAC guy we emailed before.
+How are provincial/regional values calculated? Only from labs?
+TODO publish labs if they're geographically distinguishable (e.g. if labs get samples collected _near_ them -- check if this is the case)
+
+TODO Labs would need new geotype
 
 ### Privacy and censoring
 

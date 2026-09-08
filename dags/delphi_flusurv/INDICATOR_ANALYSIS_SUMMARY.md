@@ -133,6 +133,8 @@ From `network_eip`, report "pct_positive_eip" at "nation" level, etc.
 - TODO aggregate to nation just by averaging together catchment areas by pop -- they're designed to be representative of the nation as a whole
 - Should we disaggregrate catchments into counties and then reaggregate counties to our set of standard geolevels? No, we're missing many counties so no reason to do this
 
+TODO what counties, etc to catchments map to? if we had that maybe would change our decision
+
 ### Privacy and censoring
 <!--
 Do we need to use differential privacy? with what parameters?
