@@ -63,6 +63,44 @@ DATA_START_DATE = "2019-10-01"
 PIPELINE_ID = "claims_data"
 FTP_ROOT_DIR = "/claims/receiving"
 
+VERSIONED_ASSET = Asset(f"{PIPELINE_ID}_versioned_asset")
+
+_NOWCAST_BASE = {
+    "model": "delphirf",
+    "geo_type": ["nation", "state"],
+    "params": {
+        "temporal_resol": "daily",
+        "snap_output_to_preferred_dow": False,
+        "ref_lag": 60,
+        "lp_solver": "glpk",
+        "time_limit": 1800,
+        "training_days": 189,
+        "lag_pad": 0,
+        "smoothed": True,
+        "smoothed_target": False,
+        "lambda": 0.1,
+        "gamma": 0.1,
+    },
+}
+
+NOWCAST_CONFIGS = [
+    {**_NOWCAST_BASE, "signal": signal}
+    for signal in [
+        "claims_outpatient_ov_pct_claims_covid",
+        "claims_outpatient_ov_pct_claims_flu",
+        "claims_outpatient_ov_pct_ari_other",
+    ]
+]
+
+INPATIENT_NOWCAST_CONFIGS = [
+    {**_NOWCAST_BASE, "signal": signal}
+    for signal in [
+        "claims_inpatient_adm_pct_claims_covid",
+        "claims_inpatient_adm_pct_claims_flu",
+        "claims_inpatient_adm_pct_ari_other",
+    ]
+]
+
 # do not delete unless starting the environment from scratch
 # or willing to migrate/update the airflow metadata db
 ASSET_NAME = "claims_raw_asset"

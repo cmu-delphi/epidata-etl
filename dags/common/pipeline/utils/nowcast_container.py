@@ -1,15 +1,14 @@
 """Runs the nowcast R image as a container, on Docker locally or in Astro via KubernetesPodOperator otherwise."""
 
-import json
-import os
 import importlib
+import json
 import logging
-
-import dags.common.core.constants as GLOBAL_CONST
+import os
 
 from airflow.configuration import conf
 from airflow.providers.cncf.kubernetes.operators.pod import KubernetesPodOperator
 
+import dags.common.core.constants as GLOBAL_CONST
 
 logger = logging.getLogger("airflow.task")
 
@@ -43,6 +42,7 @@ def run_nowcast_container(
     training_exclusions: list[dict] | None = None,
     extra_args: list[str] | None = None,
     context: dict | None = None,
+    source: str | None = None,
 ) -> None:
     """Run one nowcast config for one report date via the nowcast R image.
 
@@ -76,6 +76,7 @@ def run_nowcast_container(
             "--params",
             json.dumps(nowcast_config["params"]),
         ]
+        + ["--source", source or pipeline_id]
         + ["--versioned-schema", versioned_schema]
         + ["--versioned-table", versioned_table]
         + ["--preferred-dow", str(DOW_TO_INT[preferred_dow])]
