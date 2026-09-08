@@ -9,7 +9,6 @@ from airflow.sdk import DAG, Param, task
 import dags.common.core.constants as GLOBAL_CONST
 from dags.common.pipeline.utils.nowcast_container import DOW_TO_INT
 
-
 # Mirrors the --probs default in nowcast/run_nowcast.R, which merges them into
 # the params that determine an artifact ID; needed to match registry rows.
 DEFAULT_PROBS = [0.05, 0.10, 0.20, 0.50, 0.80, 0.90, 0.95]
@@ -200,61 +199,26 @@ def make_nowcast_evaluation_dag(
 
         @task(multiple_outputs=True)
         def build_run_grid(report_dates: list[str]) -> dict:
-            """Cross eval_configs with report_dates, splitting into fitting vs cache-using runs.
-
-            Dedup is against the registry (train_data_end), not the prediction table.
-            Runs are classified per artifact: the first date of each refit window is a
-            fitter; all subsequent dates within that window are cache users. The two sets
-            are scheduled in separate mapped-task phases (fitting >> caching) so fitters
-            always complete before their cache users start.
-            """
-            import os
-            from datetime import date
-
+            """Cross eval_configs with report_dates, skipping already-completed dates."""
             from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 
             hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-            refit_interval_days = int(os.environ.get("NOWCAST_REFIT_INTERVAL_DAYS", "28"))
             fitting_grid: list[dict] = []
-            caching_grid: list[dict] = []
 
             for nowcast_config in eval_configs:
                 existing_dates = _get_completed_dates(hook, nowcast_config, registry_base_params, _source)
-                # Build the full intended schedule from report_dates, then filter
-                # out already-completed dates. Computing the schedule from the full
-                # date list (not just missing dates) keeps the fitting cadence
-                # deterministic across partial runs: a failed fitting date stays in
-                # the fitting list and gets refit, never silently demoted to caching.
-                full_fitting: list[str] = []
-                full_caching: list[str] = []
-                last_fit_date: date | None = None
-                for rd in report_dates:
-                    dd = date.fromisoformat(rd[:10])
-                    if last_fit_date is None or (dd - last_fit_date).days > refit_interval_days:
-                        full_fitting.append(rd)
-                        last_fit_date = dd
-                    else:
-                        full_caching.append(rd)
-                n_new_fits = 0
-                n_cached = 0
-                for rd in full_fitting:
-                    if rd[:10] not in existing_dates:
-                        fitting_grid.append({"nowcast_config": nowcast_config, "report_ts_nominal": rd})
-                        n_new_fits += 1
-                for rd in full_caching:
-                    if rd[:10] not in existing_dates:
-                        caching_grid.append({"nowcast_config": nowcast_config, "report_ts_nominal": rd})
-                        n_cached += 1
-                n_done = sum(1 for rd in report_dates if rd[:10] in existing_dates)
+                missing = [rd for rd in report_dates if rd[:10] not in existing_dates]
+                n_done = len(report_dates) - len(missing)
+                for rd in missing:
+                    fitting_grid.append({"nowcast_config": nowcast_config, "report_ts_nominal": rd})
                 print(
                     f"{nowcast_config['model']}__{nowcast_config['signal']}: "
                     f"{len(report_dates)} total dates | "
                     f"{n_done} already done | "
-                    f"{n_new_fits} new fit runs | "
-                    f"{n_cached} new cached runs"
+                    f"{len(missing)} new runs"
                 )
 
-            return {"fitting": fitting_grid, "caching": caching_grid}
+            return {"fitting": fitting_grid}
 
         @task
         def init_nowcast_registry():
@@ -286,7 +250,6 @@ def make_nowcast_evaluation_dag(
             return [grid[start : start + batch_size] for start in range(0, len(grid), batch_size)]
 
         batch_fitting_grid = task(task_id="batch_fitting_grid")(_batch_run_grid)
-        batch_caching_grid = task(task_id="batch_caching_grid")(_batch_run_grid)
 
         _map_index_template = (
             "{{ run_specs[0]['nowcast_config']['model'] }}"
@@ -296,85 +259,9 @@ def make_nowcast_evaluation_dag(
             " ({{ run_specs|length }}){% endif %}"
         )
 
-        def _on_run_failure(context):
-            import os
-            import logging
-
-            from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
-
-            log = logging.getLogger("airflow.task")
-            ti = context["task_instance"]
-            run_specs = ti.xcom_pull(task_ids=ti.task_id, map_indexes=ti.map_index, key="run_specs") or []
-
-            hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-            for spec in run_specs:
-                rd = spec["report_ts_nominal"][:10]
-                cfg = spec["nowcast_config"]
-                try:
-                    hook.run(
-                        "DELETE FROM nowcast_registry.model_artifacts"
-                        " WHERE nowcaster = %s AND signal = %s AND source = %s"
-                        " AND train_data_end = %s"
-                        " AND (s3_model_uri IS NULL OR s3_model_uri ~ '^[0-9]+$')",
-                        parameters=(cfg["model"], cfg["signal"], _source, rd),
-                    )
-                    log.info("Deleted orphaned registry row: %s %s %s", cfg["model"], cfg["signal"], rd)
-                except Exception as exc:
-                    if "ForeignKeyViolation" in type(exc).__name__ or "ForeignKeyViolation" in str(exc):
-                        log.warning(
-                            "Skipping registry cleanup for %s %s %s: predictions already exist (FK constraint)",
-                            cfg["model"],
-                            cfg["signal"],
-                            rd,
-                        )
-                    else:
-                        raise
-
-            if os.environ.get("RUNTIME_ENVIRONMENT") == "local":
-                try:
-                    import docker
-
-                    client = docker.from_env()
-                    for spec in run_specs:
-                        rd = spec["report_ts_nominal"][:10]
-                        cfg = spec["nowcast_config"]
-                        for container in client.containers.list(
-                            filters={
-                                "label": [
-                                    f"nowcast.pipeline={pipeline_id}",
-                                    f"nowcast.signal={cfg['signal']}",
-                                    f"nowcast.report_date={rd}",
-                                ]
-                            }
-                        ):
-                            log.info("Stopping container %s", container.short_id)
-                            container.stop(timeout=10)
-                except Exception as exc:
-                    log.warning("Container cleanup failed: %s", exc)
-            else:
-                try:
-                    from kubernetes import client as k8s_client, config as k8s_config
-                    from dags.common.pipeline.utils.nowcast_container import NOWCAST_K8S_NAMESPACE
-
-                    k8s_config.load_incluster_config()
-                    core = k8s_client.CoreV1Api()
-                    for spec in run_specs:
-                        rd = spec["report_ts_nominal"][:10]
-                        cfg = spec["nowcast_config"]
-                        label_selector = (
-                            f"nowcast.pipeline={pipeline_id},nowcast.signal={cfg['signal']},nowcast.report-date={rd}"
-                        )
-                        pods = core.list_namespaced_pod(namespace=NOWCAST_K8S_NAMESPACE, label_selector=label_selector)
-                        for pod in pods.items:
-                            log.info("Deleting pod %s", pod.metadata.name)
-                            core.delete_namespaced_pod(pod.metadata.name, NOWCAST_K8S_NAMESPACE)
-                except Exception as exc:
-                    log.warning("Pod cleanup failed: %s", exc)
-
         def _run_batch(run_specs: list[dict], **context):
             from dags.common.pipeline.utils.nowcast_container import run_nowcast_container
 
-            context["task_instance"].xcom_push(key="run_specs", value=run_specs)
             for run_spec in run_specs:
                 run_nowcast_container(
                     pipeline_id,
@@ -393,14 +280,6 @@ def make_nowcast_evaluation_dag(
             pool="nowcast_containers",
             task_id="run_nowcast_fitting",
             map_index_template=_map_index_template,
-            on_failure_callback=_on_run_failure,
-        )(_run_batch)
-        run_nowcast_caching = task(
-            pool="nowcast_containers",
-            task_id="run_nowcast_caching",
-            map_index_template=_map_index_template,
-            on_failure_callback=_on_run_failure,
-            trigger_rule="all_done",
         )(_run_batch)
 
         @task(trigger_rule="all_done")
@@ -654,16 +533,14 @@ def make_nowcast_evaluation_dag(
 
         @task
         def score_gate(grid: dict, **context) -> None:
-            # ensures the score section always runs even when both run grids are empty
+            # ensures the score section always runs even when the run grid is empty
             return
 
         grid = build_run_grid(get_report_dates())
         init_nowcast_registry() >> grid
         gate = score_gate(grid)
         fitting_runs = run_nowcast_fitting.expand(run_specs=batch_fitting_grid(grid["fitting"]))
-        caching_runs = run_nowcast_caching.expand(run_specs=batch_caching_grid(grid["caching"]))
-        fitting_runs >> caching_runs
         scored = score()
-        [gate, caching_runs] >> scored >> render_evaluation_notebook()
+        [gate, fitting_runs] >> scored >> render_evaluation_notebook()
 
     return dag_obj

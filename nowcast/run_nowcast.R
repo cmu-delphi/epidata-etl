@@ -106,21 +106,11 @@ cat(sprintf(
   artifact$artifact_id, artifact$run_id, artifact$schema, artifact$table
 ))
 
-refit_interval_days <- as.integer(Sys.getenv("NOWCAST_REFIT_INTERVAL_DAYS", unset = "28"))
-cache <- resolve_model_cache(con, artifact, model, signal, source, report_date, refit_interval_days)
-model_dir    <- cache$model_dir
-train_models <- cache$train_models
+model_dir <- file.path(tempdir(), "nowcast_models", artifact$artifact_id)
+dir.create(model_dir, recursive = TRUE, showWarnings = FALSE)
 
 delphirf_extra <- if (model == "delphirf") {
-  # When using a cached model, pass the fitting run's date as training_end_date
-  # so generate_filename constructs the exact existing filename rather than the
-  # caching run's report_date (which no file will match).
-  fitting_date <- if (!train_models && grepl("^[0-9]{4}-[0-9]{2}-[0-9]{2}$", basename(model_dir))) {
-    basename(model_dir)
-  } else {
-    ""
-  }
-  list(model_save_dir = model_dir, train_models = train_models, training_end_date = fitting_date)
+  list(model_save_dir = model_dir, train_models = TRUE)
 } else {
   list()
 }
@@ -185,4 +175,3 @@ cat(sprintf(
   model, signal, artifact$artifact_id
 ))
 
-save_model_cache(con, artifact, pipeline, model, report_date, model_dir, train_models)
