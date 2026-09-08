@@ -109,7 +109,7 @@ Each Flusurv-NET "catchment" area is a contiguous set of counties that agreed to
 - **2 NY sub-state sites:** `NY_albany`, `NY_rochester`.
 - **3 network-wide aggregates:** `network_all`, `network_eip`, `network_ihsp` (CDC-computed rollups across the whole FluSurv-NET / EIP / IHSP networks respectively). **Their membership changes over time** as sites join and leave (roughly 10 sites in 2003-04, 17-18 from 2010-11, NC added 2023-24, OH gone from 2025-26). Because these are per-100k rates over the covered population rather than summed counts, a site leaving changes *what population is represented* but does not mechanically shift the level. We publish them unchanged; consumers should read CDC's methods page for the site roster by season.
 
-The `state` map in `utils/constants.py` covers every US state, not just the ones GRASP reports today, so a newly added catchment is ingested rather than skipped.
+The `state` map in `utils/constants.py` covers every US state, not just the ones GRASP reports today, so a newly added catchment reported under a state name, as in the current naming scheme, will be ingested rather than skipped.
 
 **Decision as of Aug 4 2026:** the "states" are mirrored as `geo_type='state'` (joinable with other state-level indicators via the normal 2-letter code), everything else gets a new custom `geo_type='flusurv_site'`. We deliberately do **not** run this data through the standard geo crosswalk (`run_geomap`) to produce `hhs`/`census_region`/`census_division`/`nation` rollups: these are non-representative sentinel catchments, not full-population samples, so a population-weighted aggregate across them would imply a level of national coverage the data doesn't have. This matches delphi-epidata's own behavior (it serves `location` as a single flat field with no derived aggregates).
 
@@ -121,11 +121,15 @@ Aggregating to national level should be fine, though -- this should be essential
 
 However, not sure that `flusurv_site` geo_type is useful.
 
-TODO maybe `NY_albany` and `NY_rochester` could be mirrored under MSA?
-Not sure about `network_*` -- they're national, more or less, but have 3 types.
-Are the networks even important to distinguish?
+TODO maybe `NY_albany` and `NY_rochester` could be mirrored under MSA? Yeah, makes sense. Note in docs "Not necessarily true MSAs, but"
+TODO Not sure about `network_*` -- they're national, more or less, but have 3 types.
+Are the networks even important to distinguish? Note: important to keep if we want to mirror exactly. Also they're available in our legacy system, so if we want to match that, should keep.
+Report `network_all` as "national" -- but note in docs.
+Report the other two networks as special values also at the "nation" level.
+E.g. from `network_all`, report "pct_positive" at "nation" level.
+From `network_eip`, report "pct_positive_eip" at "nation" level, etc.
 
-- TODO (future question for documentation) do catchments cross state boundaries? usually referred to by state name, and organized by state that the catchment falls within, so think that they usually/always/mostly fall within a single state. Roni things there may be papers out there using this data that address this.
+- TODO (future question for documentation) do catchments cross state boundaries? usually referred to by state name, and organized by state that the catchment falls within, so think that they usually/always/mostly fall within a single state. Roni thinks there may be papers out there using this data that address this.
 - TODO aggregate to nation just by averaging together catchment areas by pop -- they're designed to be representative of the nation as a whole
 - Should we disaggregrate catchments into counties and then reaggregate counties to our set of standard geolevels? No, we're missing many counties so no reason to do this
 
