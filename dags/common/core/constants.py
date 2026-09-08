@@ -192,8 +192,8 @@ SOCRATA_CONN_ID = "socrata_default"
 GCP_CONN_ID = "gcp_conn_default"
 CRONICLE_CONN_ID = "cronicle_default"
 ACQUISITION_CONN_ID = "acquisition_ssh_default"
-GITHUB_API_CONN_ID = "github_api_default"
-GITHUB_DATA_CONN_ID = "github_raw_content_default"
+GITHUB_API_BASE_URL = "https://api.github.com"
+GITHUB_RAW_BASE_URL = "https://raw.githubusercontent.com"
 
 # user agent for source that we need to scrape
 DELPHI_URL = "https://delphi.cmu.edu/index.html"
@@ -201,3 +201,7 @@ USER_AGENT = f"Mozilla/5.0 (compatible; delphibot/1.0; +{DELPHI_URL})"
 
 # used to throttle dags for versioning for both asset and pipeline dags
 STALE_QUEUE_ENTRY_HOURS = 24
+
+# Base delay before each asset event, to stop Airflow coalescing consecutive
+# events into one DAG run. See https://github.com/apache/airflow/issues/54659.
+ASSET_EVENT_BASE_DELAY_SECONDS = 5

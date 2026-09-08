@@ -1,25 +1,18 @@
 DROP TABLE IF EXISTS {{ params.source }}.{{ params.to_table_name }};
 CREATE TABLE {{ params.source }}.{{ params.to_table_name }} AS
 -- Divide numerator by denominator to get percent positivity, and attach a
--- Wilson score confidence interval (ci_lower, ci_upper).
+-- Wilson score confidence interval (ci_lower, ci_upper) with the DP noise
+-- variance folded in. See dags/delphi_nickel/docs/README.md
+-- § Confidence intervals and § noise_var propagation into the CI.
 --
--- The interval is the Wilson score interval (z = 1.645, a 90% level), matching
--- the sleepcycle pipeline (include/sql/sleepcycle/postprocess_to_percent.sql).
--- Wilson is asymmetric and well-behaved near 0/1 and for small n, so we publish
--- the two bounds directly rather than a single symmetric SE. Solving the score
--- equation (prop - p)^2 = z^2 * p(1-p)/n for p gives, with n = denom:
+-- Derivation: the score interval solves (prop - p)^2 = z^2 * Var(p) for p, where
+-- the variance carries both the binomial sampling term and the noise term:
+--   Var(p) = p(1-p)/n + c ,   c = noise_var / n^2
+-- Solving the quadratic in p gives, with n = denom:
 --   center = ( prop + z^2/(2n) ) / ( 1 + z^2/n )
---   margin = z * sqrt( prop*(1-prop)/n + z^2/(4n^2) ) / ( 1 + z^2/n )
+--   margin = z * sqrt( prop*(1-prop)/n + z^2/(4n^2) + c*(1 + z^2/n) ) / ( 1 + z^2/n )
 --   ci_lower = clip(center - margin, 0, 1) ,  ci_upper = clip(center + margin, 0, 1)
 -- Ref: https://en.wikipedia.org/wiki/Binomial_proportion_confidence_interval#Wilson_score_interval
---
--- Publishing CI bounds replaced the earlier masked Jeffreys SE: the SE (and its
--- S1/S2 random masking, which existed to hide market-share/sample-size info)
--- was dropped in favor of exact values, on the grounds that disclosure
--- protection is the DP noise step's job, not ad-hoc masking here.
---
--- Rows with denom <= 0 are dropped, not published: Wilson is undefined at n = 0,
--- and a zero-denominator percent is meaningless anyway.
 WITH tbl_w_clipped_pct AS (
     SELECT
     signal,
@@ -29,11 +22,11 @@ WITH tbl_w_clipped_pct AS (
     fill_method,
     time_value,
     {{ params.reference_col }},
-    -- The numerator can exceed the denominator only through upstream
-    -- artifacts (it is a subset count at the source), so clip the proportion
-    -- to [0, 1] before publishing. This is the final post-process step, after
-    -- all geo-aggregation, so it can't bias upstream sums; it only affects
-    -- what's actually reported.
+    -- Propagated count-space DP noise variance of the numerator; folded into the
+    -- Wilson margin below. COALESCE guards a NULL from an un-noised passthrough.
+    COALESCE(noise_var, 0) as noise_var,
+    -- Clip last: DP noise can swing a low-volume proportion outside [0, 1].
+    -- See dags/delphi_nickel/docs/README.md § Step ordering.
     LEAST(GREATEST({{ params.value_col }} / {{ params.reference_col }}, 0), 1) as clipped_pct
     FROM {{ params.source }}.{{ params.from_table_name }}
     WHERE {{ params.reference_col }} > 0
@@ -41,7 +34,7 @@ WITH tbl_w_clipped_pct AS (
 tbl_w_wilson AS (
     SELECT
     *,
-    -- Wilson score interval, z = 1.645 (90%); see header.
+    -- Wilson score interval, z = 1.645 (90%), noise folded in; see header.
     (clipped_pct + POWER(1.645, 2) / (2.0 * {{ params.reference_col }}))
         / (1.0 + POWER(1.645, 2) / {{ params.reference_col }}) as center,
     -- clipped_pct is already in [0, 1], so clipped_pct*(1-clipped_pct) can't be
@@ -50,6 +43,9 @@ tbl_w_wilson AS (
     1.645 * SQRT(
         GREATEST(clipped_pct * (1 - clipped_pct), 0) / {{ params.reference_col }}
         + POWER(1.645, 2) / (4.0 * POWER({{ params.reference_col }}, 2))
+        -- c = noise_var / n^2 (propagated count-space variance -> proportion space).
+        + (noise_var / POWER({{ params.reference_col }}, 2))
+          * (1.0 + POWER(1.645, 2) / {{ params.reference_col }})
     ) / (1.0 + POWER(1.645, 2) / {{ params.reference_col }}) as margin
     FROM tbl_w_clipped_pct
 )
@@ -61,9 +57,9 @@ SELECT
     fill_method,
     time_value,
     clipped_pct * 100.0 as value,
-    -- Exact Wilson bounds are mathematically within [0, 1] (they are roots of a
-    -- quadratic in p over that range); the clip is defensive against float
-    -- rounding at the boundaries.
+    -- Plain Wilson bounds are mathematically within [0, 1], but the noise term
+    -- widens the margin past the score-equation roots, so center +/- margin can
+    -- leave the valid range -- clip before scaling to a percentage.
     GREATEST(center - margin, 0) * 100.0 as ci_lower,
     LEAST(center + margin, 1) * 100.0 as ci_upper
 FROM tbl_w_wilson;

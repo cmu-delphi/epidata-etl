@@ -303,10 +303,11 @@ def test_revision_reuses_quantile(pg_cursor):
 
 
 def test_long_table_noises_and_passes_through(pg_cursor):
-    """Configured measures are noised (moved off their input value, noise_var =
-    2*b^2); allowlisted measures ride through untouched with an explicit
-    noise_var = 0.0 (not null -- a null would poison downstream variance SUMs)
-    and null provenance stamps."""
+    """Configured measures are noised (moved off their input value) and get a
+    companion `<measure>_noise_var` MEASURE ROW carrying 2*b^2 on the same
+    keys -- a plain measure, so geomap/smoothing propagate it with no
+    DP-specific plumbing. Allowlisted measures ride through untouched with null
+    provenance stamps and NO variance row (the consumer coalesces to 0)."""
     cur = pg_cursor
     cur.execute(
         "DROP TABLE IF EXISTS _dp_test_in;"
@@ -327,9 +328,14 @@ def test_long_table_noises_and_passes_through(pg_cursor):
 
     b = count_noise_scale(4.0)
     assert rows["pct_cough_2_plus"]["value"] != 34.0
-    assert rows["pct_cough_2_plus"]["noise_var"] == 2.0 * b * b
+    assert rows["pct_cough_2_plus_noise_var"]["value"] == 2.0 * b * b
+    assert (rows["pct_cough_2_plus_noise_var"]["geo_value"], rows["pct_cough_2_plus_noise_var"]["time_value"]) == (
+        rows["pct_cough_2_plus"]["geo_value"],
+        rows["pct_cough_2_plus"]["time_value"],
+    )
     assert rows["user_count"]["value"] == 1700.0
-    assert rows["user_count"]["noise_var"] == 0.0
+    assert "user_count_noise_var" not in rows
+    assert "noise_var" not in cols
     assert rows["user_count"]["u"] is None and rows["user_count"]["key_version"] is None
 
 

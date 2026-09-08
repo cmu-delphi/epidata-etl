@@ -4,9 +4,9 @@ import re
 from datetime import datetime
 
 import pendulum
-from airflow.sdk.exceptions import AirflowFailException
 from airflow.sdk import Label, Metadata, dag, task
 from airflow.sdk.bases.sensor import PokeReturnValue
+from airflow.sdk.exceptions import AirflowFailException
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nrevss.utils.constants as CONST
@@ -119,10 +119,6 @@ def nrevss_socrata_asset():
         s3_bucket=GLOBAL_CONST.AWS_S3_BUCKET,
         s3_key="{{ ti.xcom_pull(task_ids='branch_on_run_type', key='filename') or ti.xcom_pull(task_ids='check_for_updates', key='filename') }}",
         trigger_rule="none_failed_min_one_success",
-        retries=10,
-        retry_delay=pendulum.duration(seconds=10),
-        retry_exponential_backoff=True,
-        max_retry_delay=pendulum.duration(minutes=5),
     )
 
     asset_metadata = add_asset_metadata()

@@ -155,6 +155,19 @@ def make_create_schema_task(
     )
 
 
+def get_table_columns(pg_hook, table_name: str, table_schema: str) -> list[str]:
+    """Get the list of column names for a given table.
+
+    Useful when raw files have inconsistent columns.
+    """
+    column_tuples = pg_hook.get_records(f"""
+    SELECT column_name FROM information_schema.columns
+    WHERE table_name = '{table_name}' AND
+          table_schema = '{table_schema}'
+    """)
+    return [column[0] for column in column_tuples]
+
+
 def log_rows(pg_hook, schema: str, table_name: str, step: str) -> int:
     """Log the row count of a stage's output table.
 
@@ -166,6 +179,15 @@ def log_rows(pg_hook, schema: str, table_name: str, step: str) -> int:
     rows = pg_hook.get_first(f"SELECT count(*) FROM {schema}.{table_name}")[0]
     logger.info("stage rowcount", step=step, table=table_name, rows=rows)
     return rows
+
+
+def log_signal_breakdown(pg_hook, schema: str, table_name: str, step: str) -> None:
+    """Log a long table's row counts per (geo_type, signal)."""
+    for geo_type, signal, rows in pg_hook.get_records(
+        f"SELECT geo_type, signal, count(*) FROM {schema}.{table_name} "
+        f"GROUP BY geo_type, signal ORDER BY geo_type, signal"
+    ):
+        logger.info("stage rowcount", step=step, geo_type=geo_type, signal=signal, rows=rows)
 
 
 @task(trigger_rule="none_failed_min_one_success")

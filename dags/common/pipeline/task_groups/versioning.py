@@ -9,6 +9,7 @@ from pathlib import Path
 import pendulum
 import structlog
 from airflow.sdk import Asset, PokeReturnValue, task, task_group
+from airflow.sdk.exceptions import AirflowFailException
 from airflow.task.trigger_rule import TriggerRule
 
 from dags.common.core.constants import STALE_QUEUE_ENTRY_HOURS
@@ -310,6 +311,73 @@ def make_versioning_tasks(
     }
 
 
+def _check_versioning_ledger(pg_hook, params):
+    """Guard against a stale versioning.pipeline_runs ledger before ingest runs.
+
+    drop_versioning_tables can drop the versioned schema without clearing
+    pipeline_runs, leaving orphaned rows. Those orphans make ingest-setup.sql's
+    next_pipeline CTE return a non-NULL next_pipeline_ts, which forces
+    ingest-insert.sql to write every row CLOSED, so the table ends up with zero
+    open rows and updates silently stop forever (see the prod incident this
+    guard was added for). Detect that state here and fail loudly instead.
+
+    Only runs at or after the incoming report_ts_nominal count: next_pipeline
+    ignores older runs, so an older ledger entry with no rows (an issue whose
+    sheet was empty) cannot close anything.
+    """
+    logger = structlog.get_logger("versioning_ingest")
+
+    if params.get("allow_ledger_mismatch", False):
+        logger.info("Skipping versioning ledger check (allow_ledger_mismatch=True)")
+        return
+
+    pipeline_run_schema = params["pipeline_run_schema"]
+    dag_schema = params["dag_schema"]
+    version_table_name = params["version_table_name"]
+    versioned_table = f"{dag_schema}_versioned.{version_table_name}"
+
+    exists = pg_hook.get_first(f"SELECT to_regclass('{versioned_table}')")
+    if not exists or exists[0] is None:
+        logger.info("Versioned table does not exist yet, skipping ledger check", table=versioned_table)
+        return
+
+    prior_runs, has_rows, has_open_rows = pg_hook.get_first(
+        f"""
+        SELECT
+          (SELECT count(*) FROM {pipeline_run_schema}.pipeline_runs
+             WHERE dag_name = %s AND version_table_name = %s
+               AND report_ts_nominal >= %s::timestamp)                              AS prior_runs,
+          EXISTS (SELECT 1 FROM {versioned_table})                                   AS has_rows,
+          EXISTS (SELECT 1 FROM {versioned_table} WHERE report_ts_nominal_end IS NULL) AS has_open_rows
+        """,
+        parameters=(dag_schema, version_table_name, params["report_ts_nominal"]),
+    )
+
+    fix_hint = (
+        f"Fix: run drop_versioning_tables with pipeline_id={dag_schema}, "
+        f"version_table_name={version_table_name} (it clears pipeline_runs), or use the "
+        "cleanup_pipeline_runs DAG. Override with allow_ledger_mismatch=True."
+    )
+
+    if prior_runs > 0 and not has_rows:
+        raise AirflowFailException(
+            f"Versioning ledger mismatch for {versioned_table}: versioning.pipeline_runs has "
+            f"{prior_runs} run(s) at or after this run's report_ts_nominal but the versioned table is empty. Those orphaned runs "
+            "make next_pipeline_ts non-NULL, so every row would be inserted CLOSED and updates "
+            f"would silently stop. {fix_hint}"
+        )
+
+    if has_rows and not has_open_rows:
+        raise AirflowFailException(
+            f"Versioning ledger mismatch for {versioned_table}: the table has rows but ZERO open "
+            "rows (report_ts_nominal_end IS NULL). Every version chain is terminated, which means "
+            "previous ingests closed rows against a phantom next_pipeline_ts from orphaned "
+            f"pipeline_runs. The table needs rebuilding. {fix_hint}"
+        )
+
+    logger.info("Versioning ledger check passed", table=versioned_table, prior_runs=prior_runs)
+
+
 def run_versioning_ingest(pg_hook, params, context, make_metadata_tables: bool = True):
     """Run the versioning ingest pipeline, timing each SQL step.
 
@@ -328,6 +396,8 @@ def run_versioning_ingest(pg_hook, params, context, make_metadata_tables: bool =
         return PostgresHookDelphi.render_sql(sql_file, p, context)
 
     logger.info("Running versioning ingest with params", **params)
+
+    _check_versioning_ledger(pg_hook, params)
 
     profile_mode = os.environ.get("VERSIONING_PROFILE_MODE", "False").lower() == "true"
 
@@ -363,6 +433,13 @@ def run_versioning_ingest(pg_hook, params, context, make_metadata_tables: bool =
         raise
     finally:
         setup_conn.close()
+
+    # next_pipeline_ts is non-NULL exactly when a later report_ts_nominal is already recorded
+    if next_pipeline_ts is not None:
+        logger.warning(
+            f"out-of-order ingest ({report_ts_nominal} < {next_pipeline_ts}): "
+            "new keys stay invisible to _latest until a later ingest restates them"
+        )
 
     merge_extra = {
         "is_latest": is_latest,

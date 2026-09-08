@@ -5,8 +5,8 @@ from datetime import datetime
 
 import pendulum
 import structlog
-from airflow.sdk.exceptions import AirflowFailException
 from airflow.sdk import Label, Metadata, Param, PokeReturnValue, dag, task
+from airflow.sdk.exceptions import AirflowFailException
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_sleepcycle.utils.constants as CONST
@@ -144,9 +144,11 @@ def sleep_cycle_asset():
         throttle_asset_event(
             context,
             dag_id=CONST.PIPELINE_ID,
-            sources=[CONST.PIPELINE_ID],
+            sources=["main"],  # Must match the pipeline's version_table_name.
             queue_key=merged_file["filename"],
-            report_ts_nominal=pendulum.from_format(merged_file["source_date"], "YYYYMMDD"),
+            # Full file timestamp, not source_date: same-date files must have
+            # distinct values for the FIFO gate's strict < comparison.
+            report_ts_nominal=merged_file["delphi_ts"],
         )
         yield Metadata(asset=CONST.ASSET, extra=merged_file)
 

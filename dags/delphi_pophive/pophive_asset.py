@@ -4,9 +4,9 @@ import re
 from datetime import datetime
 
 import pendulum
-from airflow.sdk.exceptions import AirflowFailException
 from airflow.sdk import Label, Metadata, dag, task
 from airflow.sdk.bases.sensor import PokeReturnValue
+from airflow.sdk.exceptions import AirflowFailException
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_pophive.utils.constants as CONST
@@ -59,15 +59,10 @@ def pophive_asset():
         poke_interval=CONST.POKE_INTERVAL_IN_MIN * 60,
         timeout=CONST.TIMEOUT_IN_DAYS * 24 * 60 * 60,
         mode="reschedule",
-        # Handle transient GitHub API failures with retries
-        retries=4,
-        retry_delay=pendulum.duration(seconds=5),
-        retry_exponential_backoff=True,
-        max_retry_delay=pendulum.duration(minutes=CONST.POKE_INTERVAL_IN_MIN) / 2,
+        # Transient GitHub failures return is_done=False in the helper; the poke interval is the retry cadence.
     )
     def check_for_updates(**context):
         if check_if_github_updated(
-            GLOBAL_CONST.GITHUB_API_CONN_ID,
             GLOBAL_CONST.AWS_CONN_ID,
             f"repos/{CONST.OWNER}/{CONST.REPO}/commits?path={CONST.PATH}&per_page=1",
             GLOBAL_CONST.AWS_S3_BUCKET,
@@ -105,9 +100,8 @@ def pophive_asset():
 
     pull_pophive_from_api = HttpToS3Operator(
         task_id="pull_from_api",
-        http_conn_id=GLOBAL_CONST.GITHUB_DATA_CONN_ID,
         aws_conn_id=GLOBAL_CONST.AWS_CONN_ID,
-        endpoint=f"/{CONST.OWNER}/{CONST.REPO}/refs/heads/main/{CONST.PATH}",
+        url=f"{GLOBAL_CONST.GITHUB_RAW_BASE_URL}/{CONST.OWNER}/{CONST.REPO}/refs/heads/main/{CONST.PATH}",
         s3_bucket=GLOBAL_CONST.AWS_S3_BUCKET,
         s3_key="{{ ti.xcom_pull(task_ids='branch_on_run_type', key='filename') or ti.xcom_pull(task_ids='check_for_updates', key='filename') }}",
         trigger_rule="none_failed_min_one_success",
