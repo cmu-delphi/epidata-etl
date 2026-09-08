@@ -1,42 +1,96 @@
-"""Shared DogStatsD helpers for cross-pipeline observability (freshness, volume, timing).
+"""Shared Datadog HTTP metric helpers for cross-pipeline observability.
 
-Uses the DogStatsD (UDP) path rather than the Datadog HTTP API: metrics are fired
-at a local agent (`DD_AGENT_HOST`:`DD_DOGSTATSD_PORT`, default `localhost:8125`),
-which is how the Datadog Agent sidecar collects custom application metrics on
-Astro. This needs no API key in the DAG and no log forwarding/parsing -- the
-Agent aggregates and ships to Datadog.
+These helpers submit custom metrics directly to Datadog's metrics API.
 
-UDP sends are fire-and-forget: with no Agent listening, `_statsd.gauge(...)`
-does not raise (the packet is just dropped), so these helpers are safe to call
-unconditionally in every environment, including local dev and tests. The
-`try/except` around each call is defense against everything else that isn't
-"no listener" -- e.g. a bad `DD_AGENT_HOST` failing DNS resolution -- so a
-Datadog/network hiccup can degrade to "metric missing" and never fail a
-pipeline run.
+https://docs.datadoghq.com/api/latest/metrics/
 
-Add new metrics here (not inline in a DAG) once more than one pipeline wants
-the same one -- same rationale as `dp_noise.py` centralizing noise logic
-shared by sleepcycle and nickel.
+Observability must remain non-blocking for data pipelines: all metric
+submissions are best-effort and degrade to logs on errors. Global tags may be
+provided via DD_CUSTOM_METRIC_TAGS or AIRFLOW__METRICS__STATSD_DATADOG_TAGS.
 """
 
 import datetime
 import os
+import time
+from collections.abc import Callable
 
 import structlog
-from datadog import DogStatsd
+from datadog import api, initialize
 
 logger = structlog.get_logger("airflow.task")
 
-DD_AGENT_HOST = os.getenv("DD_AGENT_HOST", "localhost")
-DD_DOGSTATSD_PORT = int(os.getenv("DD_DOGSTATSD_PORT", "8125"))
+DD_SITE = os.getenv("DD_SITE", "datadoghq.com")
+DD_API_KEY = os.getenv("DD_API_KEY") or os.getenv("DATADOG_API_KEY")
+DD_NAMESPACE = "delphi_etl"
+DD_GLOBAL_TAGS_ENV = os.getenv("DD_CUSTOM_METRIC_TAGS") or os.getenv("AIRFLOW__METRICS__STATSD_DATADOG_TAGS", "")
+_missing_api_key_warned = False
 
-# One client, module-level: DogStatsd instances hold a UDP socket, no benefit
-# to re-creating them per call.
-_statsd = DogStatsd(host=DD_AGENT_HOST, port=DD_DOGSTATSD_PORT, namespace="delphi_etl")
+if DD_API_KEY:
+    initialize(api_key=DD_API_KEY, api_host=f"https://api.{DD_SITE}")
+
+
+def _parse_tags(tag_csv: str) -> list[str]:
+    return [tag.strip() for tag in tag_csv.split(",") if tag.strip()]
+
+
+DD_GLOBAL_TAGS = _parse_tags(DD_GLOBAL_TAGS_ENV)
+
+
+def _full_metric_name(metric: str) -> str:
+    return metric if metric.startswith(f"{DD_NAMESPACE}.") else f"{DD_NAMESPACE}.{metric}"
+
+
+def _send_metric(metric: str, value: float, metric_type: str, tags: list[str] | None = None) -> None:
+    global _missing_api_key_warned
+
+    if not DD_API_KEY:
+        if not _missing_api_key_warned:
+            logger.warning("datadog api key not configured; skipping metrics", dd_site=DD_SITE)
+            _missing_api_key_warned = True
+        return
+
+    response = api.Metric.send(
+        metric=_full_metric_name(metric),
+        points=[(int(time.time()), float(value))],
+        type=metric_type,
+        tags=tags,
+    )
+
+    if isinstance(response, dict):
+        status = response.get("status")
+        errors = response.get("errors")
+        if status and status != "ok":
+            logger.warning(
+                "datadog metric send returned non-ok status",
+                metric=_full_metric_name(metric),
+                status=status,
+                dd_site=DD_SITE,
+            )
+        if errors:
+            logger.warning(
+                "datadog metric send returned errors",
+                metric=_full_metric_name(metric),
+                errors=errors,
+                dd_site=DD_SITE,
+            )
+
+
+MetricSender = Callable[[str, float, str, list[str] | None], None]
+_metric_sender: MetricSender = _send_metric
+
+
+def override_metric_sender_for_testing(sender: MetricSender | None) -> MetricSender:
+    """Test-only hook to swap sender; pass None to restore the default sender."""
+    global _metric_sender
+    previous_sender = _metric_sender
+    _metric_sender = _send_metric if sender is None else sender
+    return previous_sender
 
 
 def _pipeline_tags(pipeline_name: str, extra_tags: list[str] | None = None) -> list[str]:
-    return [f"pipeline:{pipeline_name}", *(extra_tags or [])]
+    combined = [f"pipeline:{pipeline_name}", *DD_GLOBAL_TAGS, *(extra_tags or [])]
+    # Preserve first occurrence order while dropping duplicates.
+    return list(dict.fromkeys(combined))
 
 
 def report_freshness(
@@ -67,7 +121,7 @@ def report_freshness(
             )
         else:
             lag_days = (datetime.date.today() - latest_date).days
-            _statsd.gauge("data_freshness.lag_days", lag_days, tags=tags)
+            _metric_sender("data_freshness.lag_days", lag_days, "gauge", tags)
             logger.info(
                 "reported data freshness",
                 pipeline=pipeline_name,
@@ -75,40 +129,75 @@ def report_freshness(
                 latest_date=str(latest_date),
                 row_count=row_count,
             )
-        _statsd.gauge("data_freshness.row_count", row_count, tags=tags)
+        _metric_sender("data_freshness.row_count", row_count, "gauge", tags)
     except Exception:
         # Observability must never fail the pipeline it's observing.
-        logger.exception("failed to report freshness metrics to datadog", pipeline=pipeline_name)
+        logger.exception(
+            "failed to report freshness metrics to datadog",
+            pipeline=pipeline_name,
+            dd_site=DD_SITE,
+        )
 
 
 def increment(metric: str, pipeline_name: str, extra_tags: list[str] | None = None, value: int = 1) -> None:
     """Increment a counter metric, tagged by pipeline. E.g. run completions."""
     try:
-        _statsd.increment(metric, value, tags=_pipeline_tags(pipeline_name, extra_tags))
+        _metric_sender(metric, value, "count", _pipeline_tags(pipeline_name, extra_tags))
     except Exception:
-        logger.exception("failed to report counter metric to datadog", metric=metric, pipeline=pipeline_name)
+        logger.exception(
+            "failed to report counter metric to datadog",
+            metric=metric,
+            pipeline=pipeline_name,
+            dd_site=DD_SITE,
+        )
+
+
+def gauge(metric: str, value: float, pipeline_name: str, extra_tags: list[str] | None = None) -> None:
+    """Report a gauge metric, tagged by pipeline."""
+    try:
+        _metric_sender(metric, value, "gauge", _pipeline_tags(pipeline_name, extra_tags))
+    except Exception:
+        logger.exception(
+            "failed to report gauge metric to datadog",
+            metric=metric,
+            pipeline=pipeline_name,
+            dd_site=DD_SITE,
+        )
 
 
 def timed(metric: str, pipeline_name: str, extra_tags: list[str] | None = None):
-    """Context manager/decorator that reports a task's wall-clock duration.
+    """Context manager that reports a task's wall-clock duration in seconds.
 
     Usage: `with timed("pophive.geomapping.duration_seconds", CONST.PIPELINE_ID):`
-    Swallows its own errors the same way as the other helpers above: if the
-    underlying `_statsd.timed()` setup fails, this degrades to a no-op
-    context manager rather than raising through the caller's `with` block.
+    Swallows its own errors the same way as the other helpers above.
     """
-    try:
-        return _statsd.timed(metric, tags=_pipeline_tags(pipeline_name, extra_tags))
-    except Exception:
-        logger.exception("failed to set up datadog timing context", metric=metric, pipeline=pipeline_name)
-        return _NullTimer()
+    return _TimedReporter(metric=metric, pipeline_name=pipeline_name, tags=_pipeline_tags(pipeline_name, extra_tags))
 
 
-class _NullTimer:
-    """No-op fallback so `with timed(...):` is always safe to use."""
+class _TimedReporter:
+    """Measure duration and submit it as a gauge metric in seconds."""
+
+    def __init__(self, metric: str, pipeline_name: str, tags: list[str]):
+        self._metric = metric
+        self._pipeline_name = pipeline_name
+        self._tags = tags
+        self._start: float | None = None
 
     def __enter__(self):
+        self._start = time.monotonic()
         return self
 
     def __exit__(self, *exc_info):
+        if self._start is None:
+            return False
+        elapsed_seconds = time.monotonic() - self._start
+        try:
+            _metric_sender(self._metric, elapsed_seconds, "gauge", self._tags)
+        except Exception:
+            logger.exception(
+                "failed to report timing metric to datadog",
+                metric=self._metric,
+                pipeline=self._pipeline_name,
+                dd_site=DD_SITE,
+            )
         return False

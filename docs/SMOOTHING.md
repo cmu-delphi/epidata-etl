@@ -25,9 +25,17 @@ call smooths every column at once (see `value_cols` below).
 - *Non-daily cadences.* `period_days` (default 1) sets the spacing between
   periods; `window_periods` counts periods, not calendar days. nrevss, a
   weekly source, sets `period_days=7`.
-- *Noise-variance propagation.* An optional `noise_var_col` is smoothed
-  alongside the value as the variance of a mean over the m present days,
-  `SUM(var_i)/m^2`, gated on the same `min_required`. Single value column only.
+- *No DP awareness.* A noise variance is just another measure. Sleepcycle's DP
+  step emits `<measure>_noise_var` rows riding the same (time, geo) keys as
+  their numerator, so geomap sums them (variances add) and the smoother AVGs
+  them like any other series. That is valid exactly as long as only linear ops
+  touch the variance measure before its consumer; the consumer finishes the
+  job, dividing the AVG-smoothed `SUM(var)/m` by `m` to get the variance of the
+  smoothed mean.
+- *`emit_present_count`.* Optional; also emits each value column's
+  `present_count_<col>` — the raw window day count `m`, ungated. Its only
+  purpose is handing that `m` to a downstream variance correction like the one
+  above. Never versioned.
 - *Multiple value columns.* `value_cols` smooths several columns of a wide
   table in one call. `agg`, `null_fill`, `window_periods`, `min_required` and
   `period_days` are shared.
@@ -97,6 +105,6 @@ would be wrong there.
   per `(geo_value, pathogen)` with `period_days=7` and `min_required=1`,
   joined back onto the unsmoothed table as a `_3wav` column.
 - **sleepcycle** is natively long: a 7-day AVG of the (DP-noised) counts per
-  `(geo_type, geo_value, measure)` with `min_required=5`, smoothing numerator
-  and denominator measures alike and propagating `noise_var` alongside; the
-  percent is computed afterward as the ratio of the two smoothed counts.
+  `(geo_type, geo_value, measure)` with `min_required=5`, smoothing numerator,
+  denominator and `_noise_var` measures alike, with `emit_present_count=true`;
+  the percent is computed afterward as the ratio of the two smoothed counts.

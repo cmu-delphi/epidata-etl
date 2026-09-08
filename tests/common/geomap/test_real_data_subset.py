@@ -284,11 +284,10 @@ def test_geomap_aggregation_real_data(pg_hook_delphi, test_dataset, load_reduced
     assert np.allclose(sql_values, python_values, rtol=1e-10)
 
 
-def test_count_like_sums_noise_var_alongside_value(pg_hook_delphi, load_reduced_crosswalk_df, mock_context):
-    """Sleepcycle's geomap propagates a second column, noise_var, through the same
-    count-like SUM path as value: county->state is nested (crosswalk weight 1), so
-    SUM(noise_var) is exactly the sum of the county variances (variances add). This
-    pins that a second data_col is summed identically to value."""
+def test_count_like_sums_a_second_data_col_alongside_value(pg_hook_delphi, load_reduced_crosswalk_df, mock_context):
+    """A second data_col rides the same count-like SUM path as value (nickel
+    maps value/denom this way): county->state is nested (crosswalk weight 1), so
+    each column's SUM is exactly the sum of its county values, independently."""
     pg_hook_delphi.log_sql = False
     fips = ["04001", "04003", "04005", "04007", "04011", "04012", "04013"]
     df = pl.DataFrame(
@@ -297,16 +296,16 @@ def test_count_like_sums_noise_var_alongside_value(pg_hook_delphi, load_reduced_
             "geo_value": fips,
             "value": [1.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0],
             # Distinct from value so a bug that reuses value's sum would be caught.
-            "noise_var": [0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5],
+            "denom": [0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5],
         },
         strict=False,
     )
-    src = f"test_schema.nv_src__{CONSTS.DEFAULT_DS_NODASH}"
-    out = f"test_schema.nv_out__{CONSTS.DEFAULT_DS_NODASH}"
+    src = f"test_schema.mc_src__{CONSTS.DEFAULT_DS_NODASH}"
+    out = f"test_schema.mc_out__{CONSTS.DEFAULT_DS_NODASH}"
     pg_hook_delphi.write_polars_df_to_postgres(
         df,
         src,
-        schema_types={"time_value": "date", "geo_value": "varchar(5)", "value": "float8", "noise_var": "float8"},
+        schema_types={"time_value": "date", "geo_value": "varchar(5)", "value": "float8", "denom": "float8"},
         mode="drop-create",
     )
     try:
@@ -316,12 +315,12 @@ def test_count_like_sums_noise_var_alongside_value(pg_hook_delphi, load_reduced_
             source="test_schema",
             rate_like=False,
             missing_fill_ave=False,
-            from_table_name=f"nv_src__{CONSTS.DEFAULT_DS_NODASH}",
-            to_table_name=f"nv_out__{CONSTS.DEFAULT_DS_NODASH}",
+            from_table_name=f"mc_src__{CONSTS.DEFAULT_DS_NODASH}",
+            to_table_name=f"mc_out__{CONSTS.DEFAULT_DS_NODASH}",
             from_code="county",
             to_code="state",
-            data_col=["value", "noise_var"],
-            data_col_to=["value", "noise_var"],
+            data_col=["value", "denom"],
+            data_col_to=["value", "denom"],
             group_by_cols=["time_value"],
             crosswalk_table_name="test_schema.crosswalk_20200101",
         )
@@ -335,12 +334,12 @@ def test_count_like_sums_noise_var_alongside_value(pg_hook_delphi, load_reduced_
             crosswalk_df=crosswalk_df,
         )
         expected_value = polars_geo_aggregate(data_col="value", **common)
-        expected_nv = polars_geo_aggregate(data_col="noise_var", **common)
+        expected_denom = polars_geo_aggregate(data_col="denom", **common)
 
         j = sql_df.sort("state").join(expected_value.select(["state", "value"]).sort("state"), on="state", suffix="_exp")
-        j = j.join(expected_nv.select(["state", "noise_var"]).sort("state"), on="state", suffix="_expnv")
+        j = j.join(expected_denom.select(["state", "denom"]).sort("state"), on="state", suffix="_expdenom")
         assert len(j) > 0
         assert np.allclose(j["value"].to_numpy(), j["value_exp"].to_numpy(), rtol=1e-10)
-        assert np.allclose(j["noise_var"].to_numpy(), j["noise_var_expnv"].to_numpy(), rtol=1e-10)
+        assert np.allclose(j["denom"].to_numpy(), j["denom_expdenom"].to_numpy(), rtol=1e-10)
     finally:
         pg_hook_delphi.run(f"DROP TABLE IF EXISTS {src}; DROP TABLE IF EXISTS {out};")

@@ -65,10 +65,11 @@ import structlog
 from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 from airflow.providers.postgres.hooks.postgres import PostgresHook
 from airflow.sdk import Param, dag, task, task_group
+
 from dags.common.core.constants import BASE_SQL_PATH, TAG_UTILS
 from dags.common.pipeline.operators.s3_postgres_operator import S3ToPostgresOperator
-from dags.delphi_geomap.crosswalk_loading import init_crosswalk_schema
 from dags.common.pipeline.utils.helper_functions import make_create_schema_task
+from dags.delphi_geomap.crosswalk_loading import init_crosswalk_schema
 
 # connection ids
 AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET", "localdev")
@@ -90,6 +91,18 @@ SOURCE_CACHE_S3_KEY = f"{S3_KEY}/sources"
 # version_id is {year}0101. Built once if absent, then loaded like any other.
 LEGACY_CROSSWALK_YEARS = (2019, 2020)
 BACKDATE_CROSSWALK_VERSIONS = True
+
+# VA-enrollee crosswalk: a non-census crosswalk (population = VA enrollment,
+# va_facility populated) built by this DAG from a base census crosswalk plus two
+# VA source files under geomap/sources/va/. The enrollees workbook is fetched from
+# VA_ENROLLEES_URL and cached here on first run; the facility map is internally
+# produced (no public URL) and must be uploaded by hand. Produced here -- not by an
+# offline script.
+VA_CROSSWALK_VERSION = "va"
+VA_BASE_CROSSWALK_VERSION = "20251017"
+VA_SOURCE_S3_PREFIX = f"{SOURCE_CACHE_S3_KEY}/va"
+VA_ENROLLEES_FILENAME = "VAEnrolleesByCounty.xlsx"  # cache basename under VA_SOURCE_S3_PREFIX
+VA_FACILITY_S3_KEY = f"{VA_SOURCE_S3_PREFIX}/fips_va_facility.csv"
 
 
 @dag(
@@ -151,6 +164,13 @@ def geo_crosswalk_dag():
         aws_conn_id=AWS_CONN_ID,
     )
 
+    # Build the VA-enrollee crosswalk from the base census parquet + VA sources.
+    va_crosswalk = ensure_va_crosswalk_task(
+        s3_bucket=AWS_S3_BUCKET,
+        s3_prefix=S3_KEY,
+        aws_conn_id=AWS_CONN_ID,
+    )
+
     # Get the new crosswalk files.
     s3_paths_to_process = get_new_crosswalk_files_task(
         s3_bucket=AWS_S3_BUCKET,
@@ -168,9 +188,12 @@ def geo_crosswalk_dag():
         db_conn_id=PG_CONN_ID,
     ).expand(s3_path=s3_paths_to_process)
 
-    # Both build branches (geocorr + legacy) must finish before we list and load.
+    # All build branches (geocorr + legacy + VA) must finish before we list and
+    # load. The VA crosswalk derives from the freshly-built census base, so it
+    # runs after the geocorr build, and must land before the loader lists files.
     db_init >> geocorr_files >> built_crosswalks >> s3_paths_to_process
     db_init >> legacy_crosswalks >> s3_paths_to_process
+    built_crosswalks >> va_crosswalk >> s3_paths_to_process
     s3_paths_to_process >> process_files
 
 
@@ -376,6 +399,53 @@ def ensure_legacy_crosswalks_task(
 
 
 @task
+def ensure_va_crosswalk_task(
+    s3_bucket: str,
+    s3_prefix: str,
+    aws_conn_id: str,
+    **context,
+) -> str:
+    """Build the VA-enrollee crosswalk parquet to S3.
+
+    Reads the base census crosswalk (geomapper_crosswalk_{VA_BASE_CROSSWALK_VERSION}),
+    the enrollees workbook (fetched from VA_ENROLLEES_URL and cached in S3 on first
+    run, so no manual upload is needed), and the facility map from S3 (internally
+    produced, no public URL). Rebases `population` onto VA enrollment with
+    va_facility populated, and writes geomapper_crosswalk_{VA_CROSSWALK_VERSION}.parquet.
+    The loader branch then validates, registers, and builds aggregates like any other
+    version. Rebuilt (overwriting) every run so logic/source changes take effect on deploy.
+    """
+    from dags.common.pipeline.utils.crosswalk_build import (
+        VA_ENROLLEES_URL,
+        build_va_crosswalk,
+        load_fips_va_facility,
+        load_va_enrollees,
+    )
+    from dags.common.pipeline.utils.s3 import scan_parquet_from_s3, write_parquet_to_s3
+    from dags.delphi_geomap.crosswalk_sources import get_or_cache_source
+
+    s3_hook = S3Hook(aws_conn_id=aws_conn_id)
+    logger = structlog.get_logger("ensure_va_crosswalk_task")
+    refresh = bool(context["params"].get("refresh_source_cache", False))
+
+    base_key = f"{s3_prefix}/geomapper_crosswalk_{VA_BASE_CROSSWALK_VERSION}.parquet"
+    base = scan_parquet_from_s3(s3_hook, s3_bucket, base_key).collect()
+    facility = load_fips_va_facility(s3_hook.get_key(VA_FACILITY_S3_KEY, s3_bucket).get()["Body"].read())
+    enrollees = load_va_enrollees(
+        get_or_cache_source(
+            s3_hook, s3_bucket, VA_SOURCE_S3_PREFIX, VA_ENROLLEES_URL, filename=VA_ENROLLEES_FILENAME, refresh=refresh
+        )
+    )
+
+    crosswalk = build_va_crosswalk(base, facility, enrollees)
+
+    output_key = f"{s3_prefix}/geomapper_crosswalk_{VA_CROSSWALK_VERSION}.parquet"
+    write_parquet_to_s3(crosswalk, s3_hook=s3_hook, s3_bucket=s3_bucket, s3_key=output_key)
+    logger.info("Built VA crosswalk", output_key=output_key, rows=crosswalk.height)
+    return output_key
+
+
+@task
 def get_new_crosswalk_files_task(
     s3_bucket: str,
     s3_prefix: str,
@@ -393,8 +463,10 @@ def get_new_crosswalk_files_task(
     logger = structlog.get_logger("get_new_crosswalk_files_task")
     s3_paths_to_process = s3_hook.list_keys(bucket_name=s3_bucket, prefix=s3_prefix)
     logger.info("S3 paths: ", s3_paths_to_process=s3_paths_to_process)
-    # Filter to only */geomapper_crosswalk_YYYYMMDD.parquet files
-    crosswalk_pattern = re.compile(r".*/geomapper_crosswalk_\d{8}\.parquet$")
+    # Filter to */geomapper_crosswalk_<version>.parquet: an 8-digit date (census)
+    # or the literal VA-enrollment crosswalk. Keep this in sync with the
+    # allowed version_ids
+    crosswalk_pattern = re.compile(r".*/geomapper_crosswalk_(?:\d{8}|va)\.parquet$")
     s3_paths_to_process = [x for x in s3_paths_to_process if crosswalk_pattern.match(x)]
     logger.info("S3 paths that match regex: ", s3_paths_to_process=s3_paths_to_process)
     registry_crosswalks = list(pg_hook.get_records(f"SELECT source_file FROM {db_schema_name}.crosswalk_versions;"))
@@ -413,14 +485,15 @@ def get_new_crosswalk_files_task(
 def get_version_id_task(s3_path: str) -> str:
     """Get the version ID for a given file path.
 
-    The file path is expected to be in the format
-    "geomapper_crosswalk_YYYYMMDD.parquet" where YYYYMMDD is the date of the
-    crosswalk. Extract the YYYYMMDD.
+    The file path is expected to be "geomapper_crosswalk_<version>.parquet" where
+    <version> is an 8-digit date (census) or a name like "va". Extract <version>.
     """
     try:
         return Path(s3_path).stem.split("_")[2]
     except Exception as e:
-        raise ValueError(f"Failed to get version ID for {s3_path}. Should be in the format YYYYMMDD.") from e
+        raise ValueError(
+            f"Failed to get version ID for {s3_path}. Expected geomapper_crosswalk_<version>.parquet."
+        ) from e
 
 
 @task
@@ -492,10 +565,11 @@ def register_crosswalk_version_task(
     from dags.delphi_geomap.crosswalk_loading import insert_crosswalk_version
 
     pg_hook = PostgresHook(postgres_conn_id=db_conn_id)
-    if BACKDATE_CROSSWALK_VERSIONS:
+    if BACKDATE_CROSSWALK_VERSIONS and version_id.isdigit():
         timestamp = datetime.strptime(version_id, "%Y%m%d").replace(tzinfo=timezone.utc)
     else:
-        timestamp = datetime.strptime(context["ds_nodash"], "%Y%m%d")
+        # Non-dated versions (e.g. "va") have no census date.
+        timestamp = datetime.now(timezone.utc)
     insert_crosswalk_version(
         pg_hook=pg_hook,
         schema_name=db_schema_name,

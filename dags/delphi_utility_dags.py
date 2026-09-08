@@ -1,7 +1,7 @@
 """Utility DAGs for versioning table maintenance.
 
 - drop_temp_tables: drop temp tables from a pipeline schema, optionally filtering by date string in table name.
-- drop_versioning_tables: drop and recreate a pipeline's versioned schema.
+- drop_versioning_tables: drop and recreate a pipeline's versioned schema (or a single versioned table), clearing the matching versioning.pipeline_runs entries.
 - cleanup_pipeline_runs: delete orphaned pipeline_runs (no referencing row in any versioned table).
 - refresh_metadata_tables: recompute materialized metadata views for a pipeline table.
 - grant_schema_permissions: grant SELECT on a pipeline's versioned schema + versioning to a role.
@@ -12,6 +12,7 @@
 Manual trigger only — schedule=None.
 """
 
+import importlib
 from datetime import datetime
 from pathlib import Path
 
@@ -25,18 +26,25 @@ from dags.common.pipeline.task_groups.versioning import (
     grant_schema_permissions,
 )
 
-PIPELINE_IDS = [
-    "claims_data",
-    "nhsn",
-    "nndss",
-    "nssp",
-    "nwss",
-    "pophive",
-    "nrevss",
-    "nickel",
-    "sleepcycle",
-    "va_respiratory",
-]
+
+def _discover_versioned_pipeline_ids() -> list[str]:
+    """Return PIPELINE_IDs for every delphi_* package that uses make_versioning_tasks."""
+    dags_dir = Path(__file__).parent
+    ids = []
+    for pipeline_dir in sorted(dags_dir.glob("delphi_*")):
+        if not pipeline_dir.is_dir():
+            continue
+        if not (pipeline_dir / "utils" / "constants.py").exists():
+            continue
+        if not any("make_versioning_tasks" in f.read_text() for f in pipeline_dir.rglob("*.py")):
+            continue
+        mod = importlib.import_module(f"dags.{pipeline_dir.name}.utils.constants")
+        if hasattr(mod, "PIPELINE_ID"):
+            ids.append(mod.PIPELINE_ID)
+    return ids
+
+
+PIPELINE_IDS = _discover_versioned_pipeline_ids()
 
 VERSION_TABLE_NAMES = ["main", "aux_data", "inpatient_adm", "outpatient_ov"]
 
@@ -115,6 +123,17 @@ drop_temp_tables()
             enum=[None, *PIPELINE_IDS],
             description="Which pipeline's versioned schema + pipeline_runs entries to drop.",
         ),
+        "version_table_name": Param(
+            None,
+            type=["string", "null"],
+            enum=[None, *VERSION_TABLE_NAMES],
+            description=(
+                "Leave null to drop the entire <pipeline_id>_versioned schema plus every "
+                "pipeline_runs entry for the pipeline. Set this to instead target just that one "
+                "versioned table (and only its pipeline_runs entries) — use this for pipelines "
+                "with more than one versioned table, e.g. claims_data's inpatient_adm and outpatient_ov."
+            ),
+        ),
         "i_understand_this_is_destructive": Param(
             False,
             type="boolean",
@@ -127,24 +146,60 @@ def drop_versioning_tables():
     @task
     def drop(**context):
         pipeline_id = context["params"]["pipeline_id"]
+        version_table_name = context["params"]["version_table_name"]
         if not pipeline_id:
             raise ValueError("pipeline_id is required — select a pipeline before running.")
         if not context["params"]["i_understand_this_is_destructive"]:
             raise ValueError("Refusing to run: check 'I have double checked ...' to confirm this destructive action.")
         pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
         schema = f"{pipeline_id}_versioned"
-        print(f"Recreating schema {schema}")
-        # check_sql=None-equivalent: recreating a schema is never "already
-        # applied", so gate on the advisory lock alone via an always-empty check.
-        pg_hook.run_locked(
-            check_sql="SELECT 1 WHERE FALSE",
-            ddl_sql=f"""
-                SELECT pg_advisory_xact_lock(hashtext('create_schema:{schema}'));
-                DROP SCHEMA IF EXISTS {schema} CASCADE;
-                CREATE SCHEMA {schema};
-            """,
-            name=f"recreate schema {schema}",
-        )
+
+        # DDL must run before the pipeline_runs delete: the versioned table FKs to
+        # pipeline_runs, so deleting the parent rows first can violate it.
+        if version_table_name:
+            table = f"{schema}.{version_table_name}"
+            audit_table = f"{schema}.{version_table_name}_audit"
+            # CASCADE also takes the metadata_<table>_* materialized views that depend on it.
+            print(f"Dropping table {table} and {audit_table}")
+            pg_hook.run_locked(
+                check_sql="SELECT 1 WHERE FALSE",
+                ddl_sql=f"""
+                    SELECT pg_advisory_xact_lock(hashtext('drop_table:{table}'));
+                    DROP TABLE IF EXISTS {table} CASCADE;
+                    DROP TABLE IF EXISTS {audit_table} CASCADE;
+                """,
+                name=f"drop {table} and {audit_table}",
+            )
+            delete_sql = "DELETE FROM versioning.pipeline_runs WHERE dag_name = %s AND version_table_name = %s"
+            delete_params = (pipeline_id, version_table_name)
+            count_sql = "SELECT COUNT(*) FROM versioning.pipeline_runs WHERE dag_name = %s AND version_table_name = %s"
+        else:
+            print(f"Recreating schema {schema}")
+            # check_sql=None-equivalent: recreating a schema is never "already
+            # applied", so gate on the advisory lock alone via an always-empty check.
+            pg_hook.run_locked(
+                check_sql="SELECT 1 WHERE FALSE",
+                ddl_sql=f"""
+                    SELECT pg_advisory_xact_lock(hashtext('create_schema:{schema}'));
+                    DROP SCHEMA IF EXISTS {schema} CASCADE;
+                    CREATE SCHEMA {schema};
+                """,
+                name=f"recreate schema {schema}",
+            )
+            delete_sql = "DELETE FROM versioning.pipeline_runs WHERE dag_name = %s"
+            delete_params = (pipeline_id,)
+            count_sql = "SELECT COUNT(*) FROM versioning.pipeline_runs WHERE dag_name = %s"
+
+        # Leaving these behind makes ingest-setup.sql's next_pipeline CTE return a non-NULL
+        # t2p forever, so every later row is inserted closed and the previous-version fast
+        # path (which matches only open rows) stops matching for good.
+        count = pg_hook.get_first(count_sql, parameters=delete_params)
+        rows_to_delete = count[0] if count else 0
+        pg_hook.run(delete_sql, parameters=delete_params)
+        target = f"dag_name = '{pipeline_id}'"
+        if version_table_name:
+            target += f", version_table_name = '{version_table_name}'"
+        print(f"Deleted {rows_to_delete} pipeline_runs rows for {target}.")
         print("Done.")
 
     drop()

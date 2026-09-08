@@ -187,7 +187,7 @@ def test_check_if_socrata_updated_metadata_not_newer(mock_latest, mock_api_ts):
 @mock.patch("dags.common.asset.utils.helper_functions.get_s3_latest_file_metadata", return_value=SAMPLE_S3_FILE)
 def test_check_if_socrata_updated_metadata_newer_but_content_unchanged(mock_latest, mock_api_ts, mock_hash, mock_etag):
     assert check_if_socrata_updated("aws_default", "bucket", "nhsn", "main", "dataset-id") is False
-    mock_hash.assert_called_once_with("dataset-id")
+    mock_hash.assert_called_once_with("dataset-id", gzip_content=True)
     mock_etag.assert_called_once_with("aws_default", "bucket", SAMPLE_S3_FILE.filename)
 
 
