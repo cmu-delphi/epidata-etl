@@ -548,14 +548,52 @@ def build_versioning_indices(
         name=f"foreign key {audit_fk} on {audit}",
     )
 
-    _create_index_locked(
-        audit,
-        f"{version_table_name}_audit_indexed_keys",
-        ", ".join(list(primary_keys) + ["report_ts_nominal_start", "report_ts_actual", "pipeline_run_id", "command"]),
-    )
+    # The forensic audit_indexed_keys index is intentionally not built here: it
+    # serves only ad-hoc audit-history lookups but is maintained on every ingest
+    # write (749 GB / 0 scans across all sources). Build it on demand with
+    # build_audit_table_indices. audit_pipeline_run_id backs the pipeline_runs
+    # cascade delete, so it stays on the write path.
     _create_index_locked(audit, f"{version_table_name}_audit_pipeline_run_id", "pipeline_run_id")
 
     logger.info("Constraints and indexes rebuilt", table=table)
+
+
+def build_audit_table_indices(
+    pg_hook,
+    dag_schema: str,
+    version_table_name: str,
+    primary_keys: list,
+):
+    """Build the on-demand forensic key index on a versioned table's audit table.
+
+    audit_indexed_keys covers (primary_keys..., report_ts_nominal_start,
+    report_ts_actual, pipeline_run_id, command) and supports ad-hoc lookups of a
+    key's full change history in the audit log. It is deliberately excluded from
+    initialize.sql and build_versioning_indices because the audit triggers write
+    to it on every ingest INSERT and UPDATE, and it serves no pipeline reads (749
+    GB / 0 scans across all sources). Build it here only when the forensic lookups
+    are actually needed, and drop it again afterwards to keep the write path lean.
+
+    Inline rather than a .sql file for the same reason as build_versioning_indices:
+    partial progress is visible while the (potentially many-hour) build runs.
+    """
+    schema = f"{dag_schema}_versioned"
+    audit = f"{schema}.{version_table_name}_audit"
+    index_name = f"{version_table_name}_audit_indexed_keys"
+    columns_sql = ", ".join(
+        list(primary_keys) + ["report_ts_nominal_start", "report_ts_actual", "pipeline_run_id", "command"]
+    )
+
+    logger.info("Building audit forensic index", table=audit)
+    pg_hook.run_locked(
+        check_sql=f"SELECT 1 FROM pg_indexes WHERE schemaname = '{schema}' AND indexname = '{index_name}'",
+        ddl_sql=f"""
+            SELECT pg_advisory_xact_lock(hashtext('constraint:{audit}'));
+            CREATE INDEX IF NOT EXISTS {index_name} ON {audit} ({columns_sql})
+        """,
+        name=f"index {index_name} on {audit}",
+    )
+    logger.info("Audit forensic index built", table=audit)
 
 
 def drop_versioning_indices(pg_hook, dag_schema: str, version_table_name: str):

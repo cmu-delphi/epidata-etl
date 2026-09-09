@@ -8,6 +8,7 @@
 - clear_run_queue: delete rows from versioning.run_queue, optionally filtering by dag_id and/or queue_key, or drop the table entirely.
 - build_versioning_indices: build primary key and foreign key constraints, and create necessary indexes on versioned tables and their audit tables.
 - drop_versioning_indices: drop the PK/FK constraints and indexes built by build_versioning_indices. Useful if scheduling a large backfill on an existing versioning table.
+- build_audit_table_indices: build the on-demand forensic key index on an audit table. Not maintained on the ingest write path, so build it only when audit-history lookups are needed.
 
 Manual trigger only — schedule=None.
 """
@@ -21,6 +22,7 @@ from airflow.sdk import Param, dag, task
 import dags.common.core.constants as GLOBAL_CONST
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.pipeline.task_groups.versioning import (
+    build_audit_table_indices,
     build_versioning_indices,
     drop_versioning_indices,
     grant_schema_permissions,
@@ -490,6 +492,50 @@ def _build_versioning_indices():
 
 
 _build_versioning_indices()
+
+
+@dag(
+    dag_id="build_audit_table_indices",
+    schedule=None,
+    start_date=datetime(2025, 1, 1),
+    catchup=False,
+    tags=[GLOBAL_CONST.TAG_UTILS],
+    params={
+        "dag_schema": Param(
+            None,
+            type=["string", "null"],
+            enum=[None, *PIPELINE_IDS],
+            description="The pipeline schema prefix (e.g. 'nhsn' → nhsn_versioned).",
+        ),
+        "version_table_name": Param(
+            "main",
+            type="string",
+            description=f"Name of the versioned table (typically 'main'). Common values: {VERSION_TABLE_NAMES}.",
+        ),
+        "primary_keys": Param(
+            ["signal", "geo_type", "geo_value", "fill_method", "time_value"],
+            type="array",
+            description="Primary key columns for the versioned table.",
+        ),
+    },
+)
+def _build_audit_table_indices():
+    @task
+    def build(**context):
+        params = context["params"]
+        pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+        build_audit_table_indices(
+            pg_hook,
+            dag_schema=params["dag_schema"],
+            version_table_name=params["version_table_name"],
+            primary_keys=params["primary_keys"],
+        )
+        print("Done.")
+
+    build()
+
+
+_build_audit_table_indices()
 
 
 @dag(
