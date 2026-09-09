@@ -13,8 +13,13 @@
 -- (see INDICATOR_ANALYSIS_SUMMARY.md's "why read from the versioned table"
 -- note).
 WITH today_counts AS (
+    -- Restricted to today_date even though from_table_name can now span
+    -- several affected dates in one run (raw_records accumulation) -- see
+    -- insert_all_signals' today_date docstring for why this stays
+    -- single-date for now.
     SELECT geo_value, age_group, time_value, num_tests, num_positive
     FROM {{ params.pipeline_id }}.{{ params.from_table_name }}
+    WHERE time_value = '{{ params.today_date }}'
 ),
 history_counts AS (
     -- Read the versioned table's own open rows directly rather than the
@@ -43,11 +48,22 @@ combined AS (
     SELECT geo_value, age_group, time_value, num_tests, num_positive FROM history_counts
 ),
 pooled AS (
+    -- RANGE, not ROWS: this must be a calendar-date-bounded window, not a
+    -- row-count one. combined isn't one clean daily sequence -- real drops
+    -- carry backdated stragglers (confirmed: one drop's own time_values
+    -- spanned two calendar months), so a ROWS-based "N preceding" silently
+    -- pools far more than N real days whenever a partition's dates are
+    -- gappy. RANGE BETWEEN INTERVAL '{days} days' PRECEDING AND CURRENT ROW
+    -- is the direct SQL equivalent of the parity notebook's own
+    -- rolling_sum_by(window_size="6d", closed="both") fix for the identical
+    -- bug -- see INDICATOR_ANALYSIS_SUMMARY.md's 2026-09-04 backfill entry,
+    -- confirmed there with real numbers (57 pooled tests via ROWS vs the
+    -- correct 51 via RANGE, for the same published row).
     SELECT geo_value, age_group, time_value,
         SUM(num_tests) OVER w AS pooled_tests,
         SUM(num_positive) OVER w AS pooled_positive
     FROM combined
-    WINDOW w AS (PARTITION BY geo_value, age_group ORDER BY time_value ROWS BETWEEN {{ params.pool_window_days }} PRECEDING AND CURRENT ROW)
+    WINDOW w AS (PARTITION BY geo_value, age_group ORDER BY time_value RANGE BETWEEN INTERVAL '{{ params.pool_window_days }} days' PRECEDING AND CURRENT ROW)
 )
 INSERT INTO {{ params.pipeline_id }}.{{ params.long_table_name }} (signal, geo_type, geo_value, age_group, fill_method, time_value, value)
 SELECT '{{ params.smoothed_signal }}', '{{ params.geo_res }}', pooled.geo_value, pooled.age_group, 'source', pooled.time_value,

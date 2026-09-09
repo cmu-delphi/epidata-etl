@@ -109,15 +109,32 @@ def find_new_stash_drop(
     stash_prefix: str,
     pipeline_id: str = CONST.PIPELINE_ID,
 ) -> str | None:
-    """Return the newest stash drop folder not yet copied into our lake, or None."""
+    """Return the oldest stash drop folder not yet copied into our lake, or None.
+
+    Walks drops in chronological order (list_stash_drops already sorts them)
+    and returns the first one past what's already copied -- NOT the newest
+    drop in the stash. If polling ever misses a cycle (an outage, a paused
+    DAG) and multiple new drops pile up, this lets successive runs catch up
+    one drop at a time instead of jumping straight to the newest and
+    silently skipping everything in between: smoothing depends on strict
+    day-by-day arrival (see INDICATOR_ANALYSIS_SUMMARY.md), so a skipped day
+    here is a permanent gap, not just a delay -- there's no later re-fetch
+    that would ever surface it again.
+
+    On a brand-new install (nothing copied into the lake yet), start from
+    the newest available drop instead of the oldest -- live-format drops go
+    back to 2020-12-10 (see module docstring), and catching up on years of
+    history is the backfill DAG's job, not this one's.
+    """
     drops = list_stash_drops(stash_aws_conn_id, stash_bucket, stash_prefix)
     if not drops:
         return None
-    latest_drop = drops[-1]
 
     latest_lake_file = get_s3_latest_file_metadata(aws_conn_id, s3_bucket, pipeline_id, metadata_prefix=lake_prefix)
     if latest_lake_file is None:
-        return latest_drop
-    if _parse_drop_folder(latest_drop) > latest_lake_file.delphi_ts:
-        return latest_drop
+        return drops[-1]
+
+    for drop in drops:
+        if _parse_drop_folder(drop) > latest_lake_file.delphi_ts:
+            return drop
     return None

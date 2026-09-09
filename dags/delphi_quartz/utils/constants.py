@@ -237,6 +237,45 @@ VERSIONING_SCHEMA = {
 # the geomap step's data_col list.
 COUNT_COLUMNS = ["num_tests", "num_positive"]
 
+# ============================================================================
+# Persistent raw-record table (accumulates across drops -- see
+# docs/raw_accumulation_proposal.md)
+# ============================================================================
+#
+# A TestDate's true count can arrive split across several drops over time
+# (stragglers) -- confirmed against real data, a 90-day gap observed between
+# a drop's own receipt date and some of its rows' TestDate. Each run used to
+# aggregate only its own drop's rows for whatever dates they covered, so a
+# later drop touching an already-published date replaced that date's count
+# with its own partial view instead of adding to it (see the proposal doc for
+# the concrete before/after: 2.886 -> 0.962, real data lost, confirmed at the
+# individual-record level, not a legitimate correction).
+#
+# This table is permanent -- unlike every other table in the `quartz` schema,
+# it is never dropped, and its name deliberately has no `file_ts` in it so it
+# can never collide with drop_temp_tables_by_pattern's per-run cleanup match
+# (see quartz_pipeline.py's cleanup_pattern comment for the covid/flu
+# collision that pattern already caused once).
+#
+# `result_id` (the raw CSV's `ResultId` column) is the dedup key -- checked
+# against all 202 real lake files, 56,246 rows, zero collisions. `TestNumber`
+# looked like a natural candidate too but isn't safe: covid and flu each run
+# their own independent counter, so the same TestNumber legitimately shows up
+# in both assays (5,534 collisions found in the same check) -- kept here for
+# reference/debugging only, never as a key.
+RAW_RECORDS_TABLE = "quartz_raw_records"
+RAW_RECORDS_COLUMNS = {
+    "result_id": "TEXT",
+    "assay": "TEXT",
+    "device_id": "TEXT",
+    "test_number": "INTEGER",
+    "zip5": "TEXT",
+    "age_years": "DOUBLE PRECISION",
+    "is_positive": "BOOLEAN",
+    "is_valid_test": "BOOLEAN",
+    "time_value": "DATE",
+}
+
 
 def signal_name(signal_prefix: str, metric: str) -> str:
     """e.g. signal_name("covid_ag", "raw_pct_positive") -> "covid_ag_raw_pct_positive"

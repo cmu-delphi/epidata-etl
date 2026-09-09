@@ -111,6 +111,29 @@ def test_find_new_stash_drop_finds_newer(mock_list_drops, mock_latest):
     )
 
 
+@mock.patch("dags.delphi_quartz.utils.quartz_stash_client.get_s3_latest_file_metadata")
+@mock.patch("dags.delphi_quartz.utils.quartz_stash_client.list_stash_drops")
+def test_find_new_stash_drop_catches_up_oldest_first_after_gap(mock_list_drops, mock_latest):
+    # A missed poll cycle (outage, paused DAG) can leave *multiple* uncopied
+    # drops sitting in the stash at once. Must return the oldest of them, not
+    # the newest -- jumping straight to the newest would silently and
+    # permanently skip the ones in between, since the next run's "newest vs.
+    # newest already copied" comparison would then look caught up. Three
+    # drops here, only the last copied -- the other two are both uncopied,
+    # and the older of the two must come back first.
+    from dags.common.asset.utils.helper_functions import S3FileMetadata
+
+    mock_list_drops.return_value = ["2026_08_14_11_43", "2026_08_20_09_00", "2026_08_24_09_00"]
+    mock_latest.return_value = S3FileMetadata.from_s3_filename("quartz/20260810/covid_20260810T114300.csv.gz")
+
+    assert (
+        find_new_stash_drop(
+            "quartz_default", "localdev", "aws_default", "localdev", lake_prefix="covid", stash_prefix="quartz-sars"
+        )
+        == "2026_08_14_11_43"
+    )
+
+
 @mock.patch("airflow.providers.amazon.aws.hooks.s3.S3Hook.list_prefixes")
 def test_list_stash_drops_flu_prefix(mock_list_prefixes):
     # Same client, same logic, just a different assay's S3 prefix.

@@ -12,8 +12,11 @@
 -- most intricate piece of this port and the least exercised by synthetic
 -- data -- treat it as the top candidate for review once real data exists.
 WITH county_today AS (
+    -- Restricted to today_date -- see insert_smoothed_signal.sql's
+    -- today_counts CTE / insert_all_signals' today_date docstring.
     SELECT geo_value, age_group, time_value, num_tests, num_positive
     FROM {{ params.pipeline_id }}.{{ params.from_table_name }}
+    WHERE time_value = '{{ params.today_date }}'
 ),
 county_history AS (
     -- Read main's own open rows, not the main_latest matview -- see
@@ -35,11 +38,15 @@ county_combined AS (
     SELECT geo_value, age_group, time_value, num_tests, num_positive FROM county_history
 ),
 county_pooled AS (
+    -- RANGE, not ROWS -- see insert_smoothed_signal.sql's pooled CTE for why
+    -- (calendar-date-bounded window; real drops carry backdated stragglers,
+    -- so a row-count window silently over-pools whenever a partition's
+    -- dates are gappy).
     SELECT geo_value, age_group, time_value,
         SUM(num_tests) OVER w AS pooled_tests,
         SUM(num_positive) OVER w AS pooled_positive
     FROM county_combined
-    WINDOW w AS (PARTITION BY geo_value, age_group ORDER BY time_value ROWS BETWEEN {{ params.pool_window_days }} PRECEDING AND CURRENT ROW)
+    WINDOW w AS (PARTITION BY geo_value, age_group ORDER BY time_value RANGE BETWEEN INTERVAL '{{ params.pool_window_days }} days' PRECEDING AND CURRENT ROW)
 ),
 -- Parent state per county: whichever state receives the largest population
 -- share of this county's own zips (ported from geo_maps.add_parent_state;
@@ -58,8 +65,10 @@ parent_state AS (
     ORDER BY cw_county.to_val, cw_state.pop DESC
 ),
 state_today AS (
+    -- Restricted to today_date -- same reasoning as county_today above.
     SELECT geo_value AS state_id, age_group, time_value, num_tests, num_positive
     FROM {{ params.pipeline_id }}.{{ params.state_staging_table }}
+    WHERE time_value = '{{ params.today_date }}'
 ),
 state_history AS (
     -- Same reasoning as county_history above.
@@ -79,11 +88,12 @@ state_combined AS (
     SELECT state_id, age_group, time_value, num_tests, num_positive FROM state_history
 ),
 state_pooled AS (
+    -- RANGE, not ROWS -- same reasoning as county_pooled above.
     SELECT state_id, age_group, time_value,
         SUM(num_tests) OVER w AS pooled_tests,
         SUM(num_positive) OVER w AS pooled_positive
     FROM state_combined
-    WINDOW w AS (PARTITION BY state_id, age_group ORDER BY time_value ROWS BETWEEN {{ params.pool_window_days }} PRECEDING AND CURRENT ROW)
+    WINDOW w AS (PARTITION BY state_id, age_group ORDER BY time_value RANGE BETWEEN INTERVAL '{{ params.pool_window_days }} days' PRECEDING AND CURRENT ROW)
 ),
 borrowed AS (
     SELECT
