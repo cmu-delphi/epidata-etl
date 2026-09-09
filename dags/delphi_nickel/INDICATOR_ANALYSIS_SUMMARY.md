@@ -48,6 +48,9 @@ Patients are counted in the denominator on the date that they were admitted or t
 (Due to missingness issues, we `coalesce` the two fields.)
 
 We also create age groupings ('<1', '1-4', '5-17', '18-49', '50-64', '65+') using patient birthdays.
+The '<1' age group can't be reported alone since all patient birthdays are reported as Jan 1.
+That makes the '<1' group tiny with wide CIs at the beginning of each calendar year.
+Instead, the two youngest groups, '<1' and '1-4', are combined into a single group '0-4' in the `normalize` step of the pipeline.
 
 #### Lab query
 
