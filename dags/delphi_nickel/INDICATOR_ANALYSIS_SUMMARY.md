@@ -1,4 +1,4 @@
-# Design choices for Nickel
+# Design choices for Nickel EMR
 
 <!--
 After filling this out, place in folder with the relevant dag.
@@ -13,32 +13,41 @@ Where do we fetch it from?
 What observations do we get?
 etc
 -->
-The raw data comes in through an FTP from Nickel in parquet files.
+The raw data comes in through an FTP from Nickel EMR in parquet files.
 The format of this data is determined by the queries that we write that manipulate line-level EMR data.
-We provide the queries to Nickel to run on a rolling basis.
+We provide the queries to Nickel EMR to run on a rolling basis in their Airflow system.
 Copies of the queries are in the `dags/delphi_nickel/queries` directory.
 
 Currently, we extract daily encounters across many different encountertypes with patients mapped to influenza, RSV, and COVID-19 using diagnosis codes and labratory results.
 This data is also split by age group.
 We also calculate positive lab tests.
 
+Line-level data includes information about medical encounters (continuous periods of medical care, e.g. one hospital stay, one doctor visit), lab tests, billing information, anonymized patient information, provider information via NPI number (does not include all providers. May at some point need to supplement from public sources), prescription information + fills, diagnoses, procedures, and more.
+
+Currently this source only reports indicators related to influenza, RSV, and covid.
+Because our queries can manipulate line-level data, we can create arbitrary indicators, e.g. for new pathogens or for new symptoms.
+HOWEVER, creating new signals over the same underlying observations releases more information about whether a given individual is included or not in this dataset, and increases the total differential privacy privacy budget (increases the risk of re-identification).
+So adding new signals should be done fairly rarely and only after we are quite sure of the definition we want to use.
+
 #### Encounter query
 
 We calculate the number of total medical encounters (due to all causes), and number of medical encounters due to RSV, COVID, and influenza.
-These are grouped by Delphi encountertype (inpatient, outpatient).
-For each virus, we calculate encounters _directly_ attributed to that virus (by diagnoses + positive lab tests), and directly-attributable encounters + presumed encounters (when cough and fever are present)
+These are grouped by Delphi encountertype (inpatient, outpatient, ED) and age group.
+For each virus, we calculate encounters _directly_ attributed to that virus (by diagnoses + positive lab tests).
+We also calculate ILI as encounters presumed to be due to flu, i.e. when fever is present along with (cough OR sore throat).
 
-Each person is counted only once per Delphi encountertype per day, even if they actually had multiple encounters of that type on that day.
-For example, Tom goes to a family doctor, then an urgent care, then the ED (all outpatient) all on Jan 1.
+Each patient is counted only once per Delphi encountertype per day, even if they actually had multiple encounters of that type on that day.
+For example, Tom goes to a family doctor, then two urgent care appointments (all outpatient) all on Jan 1.
 He is also admitted to the hospital (inpatient).
 So on Jan 1, Tom is counted once for `delphi_OP` and once for `delphi_IP`.
 
-People are counted in the denominator on the date that they were admitted or that the encounter happened.
-(Due to missingness issues, we `coalesce` the two fields.)
-People are counted in the numerator if they had a diagnosis or positive lab test for the relevant virus up to 2 weeks before or 2 weeks after the encounter happened or they were admitted, _even if the diagnosis was in a different setting (inpatient, ambulatory, etc) or associated with a different encounter for that patient_.
+Medical encounters are attributed to a given virus if they had a diagnosis _or_ positive lab test for the relevant virus up to 2 weeks before or 2 weeks after the encounter happened or they were admitted, _even if the diagnosis was in a different setting (inpatient, ambulatory, etc) or associated with a different encounter for that patient_.
 We use the 2 week time frame because these viral illnesses tend to be symptomatic for that long, and we don't know if a diagnosis or positive lab test is catching the illness at the beginning or end of the period.
 
-We also create age groupings ('0-4', '5-17', '18-49', '50-64', '65+') using patient birthdays.
+Patients are counted in the denominator on the date that they were admitted or the date that the encounter happened.
+(Due to missingness issues, we `coalesce` the two fields.)
+
+We also create age groupings ('<1', '1-4', '5-17', '18-49', '50-64', '65+') using patient birthdays.
 
 #### Lab query
 
@@ -53,7 +62,7 @@ We kept each of the common (frequency > \~10 within some date range) LOINCs if a
 We excluded antibody tests (IgG, etc) since these can indicate current or previous (within the last x months) infection.
 
 Panel tests, where multiple viruses are tested for together, are difficult to handle.
-For flu panels (looking at flu A and flu B), sometimes we split panel tests (if subtests have different LOINCs), sometimes we collapse them (if subtests have the same LOINC and we can't differentiate the virus subtype).
+For flu panels (looking at flu A and flu B), sometimes we split panel tests (if subtests have different LOINCs) and count them as two separate tests, and sometimes we collapse them (if subtests have the same LOINC and we can't differentiate the virus subtype).
 All other panel tests (flu + covid, flu + rsv) were dropped because either they generate subtests with their own LOINCs (which will thus show up anyway) or results by virus were indistinguishable.
 
 TODO are we deduplicating?
@@ -70,6 +79,8 @@ And to whom -- publicly, or only limited to specific API key holders?
 We are allowed to publish any _aggregate_ metrics.
 Choice of and whether to use thresholds and censoring, geolevels, etc are up to us.
 Aggregated data can be released to the public.
+
+Although our generated indicators are not particularly sensitive, since the underlying data is line-level, we will be applying differential privacy to the indicators.
 
 ### Values
 
@@ -90,38 +101,39 @@ Columns output by our SQL queries:
 | reference_date | date | date of encounters in question
 | total_encounters | int | overall encounters for the keys above
 | flu1 | int | encounters that have a positive Influenza diagnosis or lab result
-| flu3 | int | flu1 + encounters with a diagnosis of cough and fever
+| resp_symp | int | encounters with a diagnosis of fever AND (cough OR sore throat)
 | rsv | int | encounters that have a positive RSV diagnosis or lab result
 | covid | int | encounters that have a positive COVID-19 diagnosis or lab result
-| diarrhea | int | encounters that have a diarrhea diagnosis
 
 | Encountertype code | Meaning |
 | -------- | -------- |
 | delphi_IP | Inpatient encounters. Constructed using any encounters with the code "IP" (inpatient)
-| delphi_OP | Outpatient encounters. Constructed using any encounters with the codes "AV" (ambulatory visit), "TH" (telehealth), or "ED" (emergency department)
-| ED | ED encounters. Publish if in-season counts are reasonable.
+| delphi_OP | Outpatient encounters. Constructed using any encounters with the codes "AV" (ambulatory visit), "TH" (telehealth), or "OA" (other ambulatory)
+| delphi_ED | ED encounters.
 
 From these fields, we want to calculate and publish:
 
-- percent of patient encounters due to each virus category (flu1, flu3, etc)
+- percent of patient encounters due to each virus category (flu1, resp_symp, etc)
 - percent of lab tests positive for each virus category
 
-We also want to _save but not publish_ counts for individual Nickel encountertypes (so TH alone, OA, ED, etc).
+TODO: "percent of _lab tests_"? I think we switched to counting patients from the lab records, but check
+
+We also want to _save but not publish_ counts for individual Nickel EMR encountertypes (so TH alone, OA, ED, etc).
 
 #### Missingness and bias
 
 Encountertype is often unavailable, with observations being reported with `NULL` and `Other` encountertype.
 We have attempted to re-label them without much luck.
-We assume the `NULL` and `Other` codes are catchalls for any data that either doesn't fit into any of the current buckets or is missing an encountertype overall.
+We assume the `NULL` and `Other` codes are catchalls for any data that either doesn't fit into any of the current buckets or is missing an encountertype overall (i.e. no one ever attempted to label the record).
 There's a strong relationship between `NULL` and `Other` encountertype frequency, and location (state) of care.
-Our guess is that facilities code encountertypes differently or code encounters differently so that encountertype is difficult to guess after the fact.
+Our guess is that facilities code encountertypes differently (and more generally code _encounters_ differently) so that encountertype is difficult to guess after the fact.
 
-Nickel folks have said that when they get the data, some encountertypes are already filled in, and that they also attempt to fill in any `NULL` encountertypes if the type of care was obvious.
+Nickel EMR folks have said that when they get the data, some encountertypes are already filled in, and that they also attempt to fill in any `NULL` encountertypes if the type of care was obvious.
 
 TODO what should we do when a given location has 0 counts (leading to a NAN percentage)?
 Options are: report a NULL/NA value with a sample size of 0.
 Or just note it in documentation.
-We know that there were actually 0 (reportable) observations for that location-date combo, it's not unknown.
+We actually know in this case that there were actually 0 (reportable) observations for that location-date combo, it's not unknown.
 
 #### Unused data
 
@@ -129,7 +141,7 @@ The line-level data incldues (many) additional encountertypes that we are not us
 The most potentially useful of these are:
 
 - "OA" = Other ambulatory.
-Nickel folks don't know how this differs from AV.
+Nickel EMR folks don't know how this differs from AV.
 It's likely that the meaning varies by reporting facility.
 - "OS" = Observational stay.
 Unclear what this means.

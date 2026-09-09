@@ -1,0 +1,505 @@
+---
+title: "Set threshold for keeping/censoring geos in nickel EMR"
+output: html_document
+date: "2026-09-02"
+---
+  
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE)
+
+suppressPackageStartupMessages({
+  library("readr")
+  library("ggplot2")
+  library("dplyr")
+  library("epidatr")
+  library("epiprocess")
+})
+
+# For a given geotype, what field in the geomap table do we want to end up at?
+geo_from_col <- "zcta"
+# This map is output geotype: geomap table field name
+map_county_othergeo <- c(
+  "hrr" = "hrr19",
+  "msa" = "cbsa20",
+  "county" = "county",
+  "state" = "stab"
+)
+
+# Supports state, hrr, msa, county
+set_geotype <- "county"
+```
+
+```{r read_geomap}
+# geomap backend file from https://delphi-org.slack.com/archives/C08136HA2TZ/p1783439627150079?thread_ts=1783434527.094589&cid=C08136HA2TZ
+fname_geomap <- "geocorr_20251017.csv"
+df_geomap <- read_csv(fname_geomap, col_types = cols(
+  state = col_character(),
+  county = col_character(),
+  zcta = col_character(),
+  cbsa20 = col_character(),
+  cbsatype20 = col_character(),
+  hsa19 = col_character(),
+  hrr19 = col_character(),
+  stab = col_character(),
+  CountyName = col_character(),
+  CBSAName20 = col_character(),
+  ZIPName = col_character(),
+  HSAName = col_character(),
+  HRRName = col_character(),
+  pop20 = col_double(),
+  afact = col_character()
+))
+```
+
+```{r read_data}
+encountertype_map <- c(
+  diarrhea_ip = "delphi_ip",
+  diarrhea_op = "delphi_op",
+  diarrhea_ed = "delphi_ed",
+  flu1_ip = "delphi_ip",
+  flu1_op = "delphi_op",
+  flu1_ed = "delphi_ed",
+  covid_ed = "delphi_ed",
+  covid_ip = "delphi_ip",
+  covid_op = "delphi_op",
+  rsv_ed = "delphi_ed",
+  rsv_ip = "delphi_ip",
+  rsv_op = "delphi_op",
+  resp_synd_ed = "delphi_ed",
+  resp_synd_ip = "delphi_ip",
+  resp_synd_op = "delphi_op"
+)
+
+flu_signals <- names(encountertype_map)[startsWith(names(encountertype_map), "flu")]
+op_signals <- names(encountertype_map)[endsWith(names(encountertype_map), "op")]
+ip_signals <- names(encountertype_map)[endsWith(names(encountertype_map), "ip")]
+ed_signals <- names(encountertype_map)[endsWith(names(encountertype_map), "ed")]
+
+corr_signal <- "flu1_op"
+plot_signals <- c("diarrhea_op", "covid_ed", "rsv_ed", "resp_synd_op")
+pass_signals <- c(corr_signal, plot_signals)
+
+signals_7dav <- names(encountertype_map)
+
+signals <- signals_7dav
+# Using archive here since `epidata_snapshot` is not getting the full latest data for me.
+df_pipeline_raw <- lapply(signals, function(signal) {
+  dd <- epidata_snapshot("nickel_beta", signal, set_geotype, fetch_args = fetch_args_list(base_url = "https://development.delphi.cmu.edu/epidata/v5/")) |>
+    mutate(across(starts_with("ci"), as.numeric)) |>
+    rename(time_value = reference_time)
+  
+  dd$encountertype <- encountertype_map[signal]
+  
+  # # If have no API key, can sleep
+  # Sys.sleep(30)
+  
+  dd
+})
+
+# Sample sizes from source
+# fname_raw_n <- "20260728_nickel_source_avg_n_since_202507_by_state_age_enctype.csv"
+fname_raw_n <- "202608311347_avgdailyn_zip_enc_age_last1year.csv"
+geocol <- "zip"
+
+df_n_raw <- read_csv(fname_raw_n, show_col_types = FALSE) |>
+  mutate(
+    encountertype = tolower(encountertype)
+  )
+df_n_raw$geo_value <- tolower(df_n_raw[[geocol]])
+df_n_raw[[geocol]] <- NULL
+
+df_n_raw <- bind_rows(
+  df_n_raw,
+  # Create a group for all ages combined
+  df_n_raw |>
+    summarize(avg_daily_n = sum(avg_daily_n), .by = c(geo_value, encountertype)) |>
+    mutate(age_group = "All")
+) |> 
+  # This indicator is a 7davg but just use daily sample sizes anyway
+  # Also multiple by 7 to get actual sample sizes used.
+  mutate(
+    avg_weekly_n = avg_daily_n * 7,
+    n = avg_daily_n
+  )
+```
+
+```{r postprocessing}
+df_pipeline <- df_pipeline_raw |> 
+  bind_rows()
+```
+
+
+```{r calc corrs and geomapping}
+# Compute 7-day-lagged autocorrelation for each location by itself.
+corr_filler <- 1.05
+lag_step <- 7
+
+df_corrs_raw <- df_pipeline %>%
+  mutate(lag_time = time_value - lag_step) %>% 
+  arrange(time_value) %>% 
+  # `geo_type` is all the same
+  group_by(
+    geo_value,
+    signal,
+    age_group,
+    encountertype
+  ) %>% 
+  group_split() %>% 
+  lapply(function(df) {
+    df <- df %>% 
+      left_join(df, by = join_by(time_value == lag_time), suffix = c("", "_lag"))
+    corr_tmp <- cor(df$value, df$value_lag, use ="na.or.complete")
+    # Fill all missing corr with filler value so we can plot them.
+    if (is.na(corr_tmp)) {corr_tmp <- corr_filler}
+    data.frame(
+      geo_value = df$geo_value[1],
+      signal = df$signal[1],
+      age_group = df$age_group[1],
+      encountertype = df$encountertype[1],
+      # Use only complete cases to compute the correlation.
+      # Only if a given location has NO complete cases is the correlation reported as NA.
+      corr = corr_tmp,
+      ci_width = median(df$ci_upper - df$ci_lower)
+    )
+  }) %>% 
+  bind_rows
+
+
+df_n <- df_n_raw
+
+## Geomapping
+# We're mapping from zips, so we always need to do geomapping _and_ we
+# need to do proportional attribution
+if (TRUE) {
+# if (set_geotype != "county") {
+  outcol <- map_county_othergeo[[set_geotype]]
+  tmp_geomap <- df_geomap |>
+    select(from = !!geo_from_col, out = !!outcol, pop20) |>
+    mutate(from = tolower(from), out = tolower(out)) |>
+    group_by(from, out) |>
+    summarize(pop = sum(pop20)) |>
+    ungroup()
+  tmp_geomap <- tmp_geomap |>
+    group_by(from) |>
+    mutate(pop_total = sum(pop)) |>
+    ungroup() |>
+    mutate(pop_pct = pop / pop_total)
+
+  # State info is missing territories
+  if (set_geotype == "state" && geo_from_col == "county") {
+    tmp_geomap <- bind_rows(
+      tmp_geomap,
+      tribble(
+        ~county, ~out,
+        "60010", "as",
+        "60020", "as",
+        "60030", "as",
+        "60040", "as",
+        "60050", "as",
+        "66010", "gu",
+        "69085", "mp",
+        "69100", "mp",
+        "69110", "mp",
+        "69120", "mp",
+        "78010", "vi",
+        "78020", "vi",
+        "78030", "vi",
+        "02261", "ak", # deleted recently?
+      )
+    )
+  }
+  
+  df_n <- df_n_raw %>%
+    left_join(tmp_geomap, by = join_by(geo_value == from), relationship = "many-to-many") %>%
+    # Here's where we do proportional attribution
+    mutate(n_part = n * pop_pct) |>
+    group_by(out, age_group, encountertype) %>%
+    summarize(n = sum(n_part)) |>
+    rename(geo_value = out) |>
+    filter(!is.na(geo_value))
+
+  if (set_geotype == "msa") {
+    df_n <- df_n |>
+      filter(geo_value != "99999", !is.na(geo_value))
+  }
+}
+
+df_n <- df_n |> arrange(desc(n))
+```
+
+```{r add on sample sizes}
+# Join avg sample size on as new column
+df_corrs <- df_n %>%
+  # Doing a `right_join` so we keep the nicer tbl_df format from `df_n` and
+  # DON'T introduce NA correlations if the sample size table includes geos that are not in the pipeline data
+  right_join(
+    df_corrs_raw, by = join_by(
+      geo_value == geo_value,
+      encountertype == encountertype,
+      age_group == age_group
+    )
+  ) |> 
+  filter(!is.na(geo_value))
+
+# Fill missing sample sizes with tiny numbers, just so we don't have NAs
+ii <- is.na(df_corrs$n)
+missing_n_fill <- 0.001
+df_corrs$n[ii] <- missing_n_fill
+df_corrs$avg_daily_n[ii] <- missing_n_fill
+df_corrs$avg_weekly_n[ii] <- missing_n_fill
+
+
+######### Criteria for publishing a group ################
+
+pop_threshold <- c(
+  "state" = 1500,
+  "hrr" = 1000,
+  "county" = 600,
+  "msa" = 800
+)
+
+df_corrs <- df_corrs |> 
+  mutate(
+    # Based on a group's own stats
+    keep_raw = 
+      (
+        (ci_width < 2 & n > 100 & corr > 0.2)
+        | (ci_width < 5 & corr > 0.3)
+        | (n > pop_threshold[[set_geotype]])
+        | (corr > 0.5 & n > 100)
+      ) &
+      ( corr != corr_filler )
+  )
+
+# But if, e.g., flu1_op is kept for a group, probably also want rsv_op, etc. All 
+# signals in a given care setting have the same denominator. Don't want to discard
+# those with low corr because the signal itself tends to be low-trend 
+# (e.g., rsv for adults)
+#
+# Pool by care group (so encountertype, geo, age group). If 3 or more component
+# signals have a `keep_raw = TRUE`, then keep all.
+df_corrs <- df_corrs |> 
+  group_by(encountertype, geo_value, age_group) |> 
+  mutate(keep = sum(keep_raw) > 3) |> 
+  ungroup()
+
+df_corrs |> count(keep_raw)
+df_corrs |> count(keep)
+```
+
+
+```{r corr vs n, warning = FALSE}
+# avg **daily** sample size vs autocorrelation.
+# Each point is a single location.
+
+for (select_signal in signals) {
+  print(
+    ggplot(df_corrs |> filter(signal == select_signal), aes(x = corr, y = ci_width, color = keep)) +
+      geom_point(shape = "o") +
+      scale_y_log10() +
+      ggtitle(select_signal)
+  )
+}
+
+for (enctype in unique(df_corrs$encountertype)) {
+  print(
+    ggplot(df_corrs |> filter(encountertype == enctype), aes(x = n, y = ci_width, color = keep)) +
+      geom_point(shape = "o") +
+      scale_y_log10() +
+      scale_x_log10() +
+      ggtitle(enctype)
+  )
+}
+```
+
+
+```{r plot keys near corr values, warning=FALSE, eval = FALSE}
+signals_list <- op_signals
+
+key_group_indices <- df_corrs |>
+  filter(signal %in% signals_list) |> 
+  mutate(
+    # See how different thresholds affect geos that are included/removed.
+    near_corr_thresh = abs(corr - 0.5) < 0.1,
+    near_ci_thresh = abs(ci_width - 5) < 1,
+    near_n_thresh = abs(n - 100) < 10
+  ) |> 
+  filter(near_corr_thresh) |> 
+  select(geo_value, age_group, n) |> 
+  distinct() |> 
+  arrange(desc(n))
+
+for (i in seq_len(nrow(key_group_indices))) {
+  key_group <- key_group_indices[i,]
+  plot_data_df <- df_pipeline |> filter(
+    geo_value == key_group$geo_value[[1L]],
+    age_group == key_group$age_group[[1L]]
+    , signal %in% signals_list
+  )
+  
+  group_info <- df_corrs |> 
+    filter(
+      geo_value == key_group$geo_value[[1L]],
+      age_group == key_group$age_group[[1L]]
+      , signal %in% signals_list
+    )
+  by_signal <- purrr::map_chr(seq_len(nrow(group_info)), function(i) {
+    tmp_group_info <- group_info[i, ]
+    linebreak <- ""
+    if ((i %% 3) == 1) {
+      linebreak <- "\n" 
+    }
+    paste0(linebreak, tmp_group_info$signal, ": corr ", round(tmp_group_info$corr, 3))
+  }) |>
+    paste0(collapse = ", ")
+  
+  plottitle <- paste(
+    group_info$geo_value[[1L]],
+    group_info$age_group[[1L]],
+    "n:", round(group_info$n[[1L]], 0),
+    "ci width:", round(group_info$ci_width[[1L]], 3),
+    by_signal,
+    sep = " "
+  )
+  
+  print(
+    ggplot(plot_data_df, aes(x = time_value, color = signal)) +
+      geom_ribbon(aes(ymin = ci_lower, ymax = ci_upper, fill = signal), alpha = 0.25, color = NA) +
+      geom_line(aes(y = value), linewidth = 0.3) +
+      geom_point(aes(y = value), shape = "o", size = 0.7) +
+      ggtitle(plottitle) +
+      scale_y_continuous(limits = c(0, 25)) +
+      theme(legend.position = "bottom")
+  )
+}
+```
+
+```{r plot subset of keys sort by desc n, warning=FALSE}
+# Downsample kept geos for faster runs.
+set.seed(0)
+
+signals_list <- corr_signal
+
+tmp_corrs <- df_corrs |>
+  filter(signal %in% signals_list) |> 
+  select(geo_value, age_group, n) |> 
+  distinct()
+
+# Select a random 4% of keys, preferring larger sample sizes
+probs <- log(tmp_corrs$n, base = 1.1)
+# Replace values below 0 with the lowest prob we have
+probs[probs <= 0] <- min(probs, na.rm = TRUE)
+# Replace missing probs (equivalent to missing `n`) to the lowest prob we have
+probs[is.na(probs)] <- min(probs, na.rm = TRUE)
+index <- sample(nrow(tmp_corrs), size = max(ceiling(nrow(tmp_corrs) * 0.040), 10), prob = probs)
+
+key_group_indices <- tmp_corrs[index,] |> 
+  arrange(desc(n))
+
+for (i in seq_len(nrow(key_group_indices))) {
+  key_group <- key_group_indices[i,]
+  plot_data_df <- df_pipeline |> filter(
+    geo_value == key_group$geo_value[[1L]],
+    age_group == key_group$age_group[[1L]]
+    , signal %in% signals_list
+  )
+  
+  group_info <- df_corrs |> 
+    filter(
+      geo_value == key_group$geo_value[[1L]],
+      age_group == key_group$age_group[[1L]]
+      , signal %in% signals_list
+    )
+  by_signal <- purrr::map_chr(seq_len(nrow(group_info)), function(i) {
+    tmp_group_info <- group_info[i, ]
+    linebreak <- ""
+    if ((i %% 3) == 1) {
+      linebreak <- "\n" 
+    }
+    paste0(linebreak, tmp_group_info$signal, ": corr ", round(tmp_group_info$corr, 3))
+  }) |>
+    paste0(collapse = ", ")
+  
+  plottitle <- paste(
+    group_info$geo_value[[1L]],
+    group_info$age_group[[1L]],
+    "n:", round(group_info$n[[1L]], 0),
+    "ci width:", round(group_info$ci_width[[1L]], 3),
+    by_signal,
+    sep = " "
+  )
+  
+  print(
+    ggplot(plot_data_df, aes(x = time_value, color = signal)) +
+      geom_ribbon(aes(ymin = ci_lower, ymax = ci_upper, fill = signal), alpha = 0.25, color = NA) +
+      geom_line(aes(y = value), linewidth = 0.3) +
+      geom_point(aes(y = value), shape = "o", size = 0.7) +
+      ggtitle(plottitle) +
+      scale_y_continuous(limits = c(0, 40)) +
+      theme(legend.position = "bottom")
+  )
+}
+```
+
+
+OP corrs: covid, flu, resp_synd all high; diarrhea low (expected); rsv low in adults.
+In CA <1 age group, rsv corr is suprisingly the highest; second is diarrhea.
+
+**Reminder** Correlational analysis does _not_ work well for low-trend indicators.
+They tend to have very very low correlation, e.g. `diarrhea` signals in Nickel EMR or `pct_cough_10_plus` signals in Sleepcycle.
+In this case, plot them, but actually use a higher-trend indicator to compute correlations and choose which geos to censor.
+A seasonal pathogen, like flu or covid, works well.
+You can also use a particular time period for a non-seasonal pathogen for which we've collected data during an outbreak.
+
+
+```{r export single geotype keep list}
+ggplot(df_corrs, aes(x = corr, y = n, color = keep)) +
+  geom_point(shape = "o") +
+  scale_y_log10()
+
+# Create export df
+export_geos <- df_corrs %>% 
+  filter(keep) %>% 
+  mutate(geo_type = set_geotype) %>% 
+  select(geo_type, geo_value, signal, age_group) |> 
+  mutate(
+    age_group = case_when(
+      age_group == "1-4" ~ "0-4",
+      age_group == "0-4" ~ "0-4",
+      TRUE ~ age_group
+    )
+  ) |> 
+  distinct()
+nrow(export_geos)
+
+write_csv(
+  export_geos,
+  file = glue::glue("../utils/{Sys.Date()}_{set_geotype}_keep_list.csv"),
+  quote = "needed"
+)
+```
+
+
+```{r combine geotype lists into one file, eval = FALSE}
+fnames <- c(
+  glue::glue("../utils/{Sys.Date()}_msa_keep_list.csv"),
+  glue::glue("../utils/{Sys.Date()}_county_keep_list.csv"),
+  glue::glue("../utils/{Sys.Date()}_state_keep_list.csv"),
+  glue::glue("../utils/{Sys.Date()}_hrr_keep_list.csv")
+)
+
+all_geos <- lapply(
+  fnames, read_csv,
+  col_types = cols(
+    geo_type = col_character(),
+    geo_value = col_character()
+  )
+) |> bind_rows()
+
+write_csv(
+  all_geos,
+  file = "../utils/geo_keep_list.csv",
+  quote = "needed"
+)
+```
+
