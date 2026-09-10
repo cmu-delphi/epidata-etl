@@ -131,15 +131,6 @@ CREATE TABLE IF NOT EXISTS {{ audit }} (
         REFERENCES {{ params.pipeline_run_schema }}.pipeline_runs(pipeline_run_id)
 );
 
-CREATE INDEX IF NOT EXISTS {{ params.version_table_name }}_audit_indexed_keys ON {{ audit }}(
-    {% for key in params.primary_keys -%}
-        {{ key }},
-    {% endfor -%}
-    report_ts_nominal_start,
-    report_ts_actual,
-    pipeline_run_id,
-    command
-);
 -- This index drastically speeds up `DELETE FROM versioning.pipeline_runs WHERE pipeline_run_id = ?` operations.
 CREATE INDEX IF NOT EXISTS {{ params.version_table_name }}_audit_pipeline_run_id ON {{ audit }} (pipeline_run_id);
 
