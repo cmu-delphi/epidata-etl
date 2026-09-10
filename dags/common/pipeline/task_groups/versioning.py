@@ -131,7 +131,6 @@ def make_versioning_tasks(
     def versioning_setup_task(version_table_name, versioning_config, **context):
         pg_hook = PostgresHookDelphi(postgres_conn_id=PG_CONN_ID)
         versioned_schema = f"{DAG_ID}_versioned"
-        # information_schema.tables doesn't include matviews, so union pg_matviews.
         existing = {
             (row[0], row[1])
             for row in pg_hook.get_records(
@@ -140,9 +139,6 @@ def make_versioning_tasks(
                 WHERE (table_schema = '{pipeline_run_schema}' AND table_name = 'pipeline_runs')
                    OR (table_schema = '{versioned_schema}' AND table_name = '{version_table_name}')
                    OR (table_schema = '{versioned_schema}' AND table_name = '{version_table_name}_audit')
-                UNION ALL
-                SELECT schemaname, matviewname FROM pg_matviews
-                WHERE schemaname = '{versioned_schema}' AND matviewname = '{version_table_name}_latest'
                 """
             )
         }
@@ -150,7 +146,6 @@ def make_versioning_tasks(
             (pipeline_run_schema, "pipeline_runs"),
             (versioned_schema, version_table_name),
             (versioned_schema, f"{version_table_name}_audit"),
-            (versioned_schema, f"{version_table_name}_latest"),
         }
         if existing != needed:
             pg_hook.run_template(
@@ -160,7 +155,6 @@ def make_versioning_tasks(
                     "dag_schema": DAG_ID,
                     "column_types": column_types,
                     "primary_keys": primary_keys,
-                    "all_columns": all_columns,
                     "version_table_name": version_table_name,
                     "partition_values": partition_values or [],
                     "init_versioning_with_indices": versioning_config.get("init_versioning_with_indices", True),
@@ -236,18 +230,6 @@ def make_versioning_tasks(
     )
 
     @task(max_active_tis_per_dag=1)
-    def refresh_latest_task(version_table_name: str, versioning_config: dict):
-        """Refresh the {version_table_name}_latest matview.."""
-        if not versioning_config.get("build_metadata_tables", True):
-            logger.info("Skipping _latest refresh (build_metadata_tables=False)")
-            return
-        pg_hook = PostgresHookDelphi(postgres_conn_id=PG_CONN_ID)
-        schema = f"{DAG_ID}_versioned"
-        pg_hook.run(f"REFRESH MATERIALIZED VIEW {schema}.{version_table_name}_latest")
-
-    _refresh_latest = refresh_latest_task(version_table_name, versioning_config)
-
-    @task(max_active_tis_per_dag=1)
     def finalize_versioning_with_indices_task(version_table_name: str, versioning_config: dict):
         """Rebuild PK/FK and indexes after ingest. Typically gated to the final
         backfill event, where PK/FK were dropped for ingest speed."""
@@ -285,7 +267,7 @@ def make_versioning_tasks(
 
     _dequeue = dequeue_run(raw_file_name, version_table_name)
 
-    (_wait_for_earlier_runs >> versioning_setup >> versioning_ingest >> [_refresh_latest, _dequeue, _rebuild])
+    (_wait_for_earlier_runs >> versioning_setup >> versioning_ingest >> [_dequeue, _rebuild])
     return {
         "before": versioning_setup,
         "after": versioning_ingest,
@@ -419,7 +401,7 @@ def run_versioning_ingest(pg_hook, params, context, make_metadata_tables: bool =
     if next_pipeline_ts is not None:
         logger.warning(
             f"out-of-order ingest ({report_ts_nominal} < {next_pipeline_ts}): "
-            "new keys stay invisible to _latest until a later ingest restates them"
+            "new keys are not open rows until a later ingest restates them"
         )
 
     merge_extra = {
