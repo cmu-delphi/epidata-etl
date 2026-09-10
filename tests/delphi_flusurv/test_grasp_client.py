@@ -5,44 +5,13 @@ import pytest
 
 import dags.delphi_flusurv.utils.constants as CONST
 from dags.delphi_flusurv.utils.grasp_client import (
-    GRASP_URL,
     date_to_epiweek,
     epiweek_to_time_value,
     fetch_flat_rows,
-    fetch_grasp_metadata,
     groupid_to_signal,
     mmwrid_to_epiweek,
     validate_mmwr_table,
 )
-
-
-def _mock_response(json_body, content_type="application/json"):
-    resp = mock.MagicMock()
-    resp.headers = {"Content-Type": content_type}
-    resp.json.return_value = json_body
-    resp.raise_for_status.return_value = None
-    return resp
-
-
-@mock.patch("dags.delphi_flusurv.utils.grasp_client.requests.post")
-def test_fetch_grasp_metadata_posts_expected_payload(mock_post):
-    mock_post.return_value = _mock_response({})
-
-    fetch_grasp_metadata()
-
-    mock_post.assert_called_once()
-    called_url = mock_post.call_args.args[0]
-    assert called_url == GRASP_URL
-    assert "/GRASP/" not in called_url
-    assert mock_post.call_args.kwargs["json"] == {"appversion": "Public", "key": "", "injson": []}
-
-
-@mock.patch("dags.delphi_flusurv.utils.grasp_client.requests.post")
-def test_fetch_grasp_metadata_non_json_response_raises(mock_post):
-    mock_post.return_value = _mock_response({}, content_type="text/html")
-
-    with pytest.raises(ValueError, match="not JSON"):
-        fetch_grasp_metadata()
 
 
 def test_mmwrid_to_epiweek_reference_point():

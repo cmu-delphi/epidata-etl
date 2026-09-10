@@ -30,13 +30,10 @@ ASSET_NAME = f"{PIPELINE_ID}_{ASSET_SUFFIX}"
 ASSET = Asset(ASSET_NAME)
 RVDSS_PREFIX = "dashboard"
 
-# The dashboard's data files live under this path; conn_host in
-# airflow_settings.yaml (rvdss_default) points here, matching the
-# `va_respiratory_default` connection's convention of baking the scheme into
-# conn_host.
-HTTP_CONN_ID = "rvdss_default"
-UPDATE_DATE_ENDPOINT = "/RVD_UpdateDate.csv"
-CURRENT_WEEK_TABLE_ENDPOINT = "/RVD_CurrentWeekTable.csv"
+# The dashboard's data files live under this path.
+BASE_URL = "https://health-infobase.canada.ca/src/data/respiratory-virus-detections"
+UPDATE_DATE_URL = f"{BASE_URL}/RVD_UpdateDate.csv"
+CURRENT_WEEK_TABLE_URL = f"{BASE_URL}/RVD_CurrentWeekTable.csv"
 
 # Production Epidata API, used only by the backfill DAG to bootstrap
 # pre-June-2024 history (see INDICATOR_ANALYSIS_SUMMARY.md).

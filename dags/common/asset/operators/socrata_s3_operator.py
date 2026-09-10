@@ -7,6 +7,7 @@ import structlog
 from airflow.models import BaseOperator
 
 from dags.common.asset.utils.data_loading import load_from_socrata_to_s3, load_from_socrata_to_s3_parquet
+from dags.common.core import http_retry
 
 
 class SocrataToS3Operator(BaseOperator):
@@ -23,6 +24,7 @@ class SocrataToS3Operator(BaseOperator):
         *args,
         **kwargs,
     ):
+        kwargs = {**http_retry.TASK_RETRY_ARGS, **kwargs}
         super(SocrataToS3Operator, self).__init__(*args, **kwargs)
         self.socrata_conn_id = socrata_conn_id
         self.aws_conn_id = aws_conn_id

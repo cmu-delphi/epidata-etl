@@ -29,14 +29,12 @@ from collections.abc import Iterator
 from datetime import date, datetime
 from typing import Any
 
-import requests
 import structlog
 from epiweeks import Week
 
 import dags.delphi_flusurv.utils.constants as CONST
 from dags.common.asset.utils.data_loading import load_dict_iterator_to_s3_csv_gz
-from dags.common.asset.utils.helper_functions import retry_transient_http
-from dags.common.core.constants import USER_AGENT
+from dags.common.core import http_retry
 
 logger = structlog.get_logger("grasp_client")
 
@@ -49,15 +47,14 @@ _REFERENCE_MMWRID = 2179
 _REFERENCE_WEEK = Week(2003, 40, system="cdc")
 
 
-@retry_transient_http
 def _post(payload: dict[str, Any]) -> dict[str, Any]:
-    resp = requests.post(
+    resp = http_retry.request(
+        "POST",
         GRASP_URL,
         json=payload,
-        headers={"User-Agent": USER_AGENT, "Accept-Encoding": "gzip"},
+        headers={"Accept-Encoding": "gzip"},
         timeout=30,
     )
-    resp.raise_for_status()
     if "application/json" not in resp.headers.get("Content-Type", ""):
         raise ValueError(f"GRASP response was not JSON (content-type: {resp.headers.get('Content-Type')!r})")
     return resp.json()

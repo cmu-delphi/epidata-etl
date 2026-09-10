@@ -72,7 +72,6 @@ def nssp_github_asset():
     )
     def check_for_updates(**context):
         if check_if_github_updated(
-            GLOBAL_CONST.GITHUB_API_CONN_ID,
             GLOBAL_CONST.AWS_CONN_ID,
             f"repos/{CONST.OWNER}/{CONST.REPO}/commits?path={CONST.PATH}&per_page=1",
             GLOBAL_CONST.AWS_S3_BUCKET,
@@ -88,9 +87,8 @@ def nssp_github_asset():
 
     pull_nssp_from_github = HttpToS3Operator(
         task_id="pull_from_github",
-        http_conn_id=GLOBAL_CONST.GITHUB_DATA_CONN_ID,
         aws_conn_id=GLOBAL_CONST.AWS_CONN_ID,
-        endpoint=f"/{CONST.OWNER}/{CONST.REPO}/refs/heads/main/{CONST.PATH}/latest{FILE_EXT}",
+        url=f"{GLOBAL_CONST.GITHUB_RAW_BASE_URL}/{CONST.OWNER}/{CONST.REPO}/refs/heads/main/{CONST.PATH}/latest{FILE_EXT}",
         s3_bucket=GLOBAL_CONST.AWS_S3_BUCKET,
         s3_key="{{ ti.xcom_pull(task_ids='branch_on_run_type', key='filename') or ti.xcom_pull(task_ids='check_for_updates', key='filename') }}",
         trigger_rule="none_failed_min_one_success",

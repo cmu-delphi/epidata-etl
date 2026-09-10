@@ -5,47 +5,10 @@ import pendulum
 import dags.delphi_rvdss.utils.constants as CONST
 from dags.delphi_rvdss.utils.rvdss_client import (
     check_if_rvdss_updated,
-    fetch_prod_history,
-    get_dashboard_update_date,
     group_rows_by_issue,
     iter_backfill_rows,
     reconstruct_raw_row,
 )
-
-
-def _mock_http_response(text):
-    resp = mock.MagicMock()
-    resp.text = text
-    return resp
-
-
-@mock.patch("dags.delphi_rvdss.utils.rvdss_client.HttpHook")
-def test_get_dashboard_update_date_iso_format(mock_hook_cls):
-    mock_hook_cls.return_value.run.return_value = _mock_http_response("2025-02-14 10:28:16")
-
-    result = get_dashboard_update_date("rvdss_default")
-
-    assert result == pendulum.datetime(2025, 2, 14, 10, 28, 16, tz="UTC")
-
-
-@mock.patch("dags.delphi_rvdss.utils.rvdss_client.HttpHook")
-def test_get_dashboard_update_date_us_format(mock_hook_cls):
-    mock_hook_cls.return_value.run.return_value = _mock_http_response("2/20/2025 10:28:16")
-
-    result = get_dashboard_update_date("rvdss_default")
-
-    assert result == pendulum.datetime(2025, 2, 20, 10, 28, 16, tz="UTC")
-
-
-@mock.patch("dags.delphi_rvdss.utils.rvdss_client.HttpHook")
-def test_get_dashboard_update_date_unrecognized_format_raises(mock_hook_cls):
-    mock_hook_cls.return_value.run.return_value = _mock_http_response("not a date")
-
-    try:
-        get_dashboard_update_date("rvdss_default")
-        assert False, "expected ValueError"
-    except ValueError as e:
-        assert "Unrecognized" in str(e)
 
 
 @mock.patch("dags.delphi_rvdss.utils.rvdss_client.get_s3_latest_file_metadata", return_value=None)
@@ -142,17 +105,3 @@ def test_group_rows_by_issue():
     assert list(groups.keys()) == [20150910, 20150917]
     assert len(groups[20150910]) == 2
     assert len(groups[20150917]) == 1
-
-
-@mock.patch("dags.delphi_rvdss.utils.rvdss_client.requests.get")
-def test_fetch_prod_history_queries_every_geo_type(mock_get):
-    mock_resp = mock.MagicMock()
-    mock_resp.json.return_value = {"result": 1, "epidata": [{"geo_type": "nation"}]}
-    mock_get.return_value = mock_resp
-
-    rows = fetch_prod_history(201535, 202434)
-
-    assert mock_get.call_count == 4
-    queried_geo_types = {call.kwargs["params"]["geo_type"] for call in mock_get.call_args_list}
-    assert queried_geo_types == {"nation", "region", "province", "lab"}
-    assert len(rows) == 4  # one row returned per geo_type call

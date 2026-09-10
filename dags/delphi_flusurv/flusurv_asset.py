@@ -22,10 +22,10 @@ from dags.common.asset.utils.helper_functions import (
     S3FileMetadata,
     ensure_dag_params,
     get_s3_latest_file_metadata,
-    is_transient_http_error,
     make_asset_result,
     throttle_asset_event,
 )
+from dags.common.core import http_retry
 from dags.delphi_flusurv.utils.grasp_client import fetch_grasp_metadata, load_grasp_to_s3, parse_loaddatetime
 
 logger = structlog.get_logger("flusurv_asset")
@@ -104,27 +104,28 @@ def flusurv_asset():
         try:
             load_date = parse_loaddatetime(fetch_grasp_metadata()["loaddatetime"])
         except requests.exceptions.RequestException as e:
-            if is_transient_http_error(e):
+            if http_retry.is_transient_http_error(e):
                 logger.warning("Transient GRASP API error; treating as no update", error=str(e))
                 return PokeReturnValue(is_done=False)
             raise
         return PokeReturnValue(is_done=load_date.strftime("%Y%m%d") > latest_file.source_date)
 
-    @task(trigger_rule="none_failed_min_one_success")
+    @task(trigger_rule="none_failed_min_one_success", **http_retry.TASK_RETRY_ARGS)
     def pull_from_api(**context):
         """Fetch every catchment from GRASP and land one flat CSV in S3."""
-        metadata = fetch_grasp_metadata()
-        source_date = parse_loaddatetime(metadata["loaddatetime"]).strftime("%Y%m%d")
-        filename = make_asset_result(CONST.PIPELINE_ID, CONST.GRASP_PREFIX, source_date=source_date)["filename"]
-        context["ti"].xcom_push(key="filename", value=filename)
+        with http_retry.fail_fast_unless_transient("GRASP download failed"):
+            metadata = fetch_grasp_metadata()
+            source_date = parse_loaddatetime(metadata["loaddatetime"]).strftime("%Y%m%d")
+            filename = make_asset_result(CONST.PIPELINE_ID, CONST.GRASP_PREFIX, source_date=source_date)["filename"]
+            context["ti"].xcom_push(key="filename", value=filename)
 
-        load_grasp_to_s3(
-            GLOBAL_CONST.AWS_CONN_ID,
-            GLOBAL_CONST.AWS_S3_BUCKET,
-            filename,
-            metadata,
-            context["params"]["max_age_weeks"],
-        )
+            load_grasp_to_s3(
+                GLOBAL_CONST.AWS_CONN_ID,
+                GLOBAL_CONST.AWS_S3_BUCKET,
+                filename,
+                metadata,
+                context["params"]["max_age_weeks"],
+            )
 
     @task(
         outlets=[CONST.ASSET],
