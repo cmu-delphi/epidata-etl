@@ -3,11 +3,14 @@ DROP TABLE IF EXISTS {{ params.source }}.{{ params.to_table_name }};
 -- Cast to appropriate types and rename columns.
 CREATE TABLE {{ params.source }}.{{ params.to_table_name }} AS
 SELECT
+{% set src_cols = params.column_map | map(attribute=0) | list -%}
 {% for src, pg_type, target in params.column_map -%}
-CAST({{ src }} AS {{ pg_type }}) AS {{ target }}{{ "," if not loop.last else "" }}
+CAST({{ src }} AS {{ pg_type }}) AS {{ target }}{{ "," if not loop.last or ('numinptbeds' in src_cols and 'numinptbedsocc' in src_cols) else "" }}
 {% endfor -%}
--- create transformed signals:
-CAST(numinptbedsocc / NULLIF(numinptbeds, 0) AS DOUBLE PRECISION) AS inpatient_beds_occupied_pct_ew,
+{% if 'numinptbeds' in src_cols and 'numinptbedsocc' in src_cols -%}
+-- derived signals:
+CAST(numinptbedsocc AS DOUBLE PRECISION) / NULLIF(CAST(numinptbeds AS DOUBLE PRECISION), 0) AS inpatient_beds_occupied_pct_ew
+{% endif -%}
 FROM {{ params.source }}.{{ params.from_table_name }};
 
 -- Lower case.
