@@ -52,8 +52,8 @@ DATASET_ID_LOOKUP = {MAIN_DATASET_ID: "main", PRELIM_DATASET_ID: "prelim"}
 REVERSE_DATASET_ID_LOOKUP = {value: key for key, value in DATASET_ID_LOOKUP.items()}
 CROSSWALK_VERSION: int = 20251017
 
-# Source column name, target Postgres type, and target column name
-SCHEMA_MAP = [
+# Source column name, target Postgres type, and target signal name.
+COLUMN_MAP: list[tuple[str, str, str]] = [
     ("weekendingdate", "DATE", "time_value"),
     ("jurisdiction", "TEXT", "geo_value"),
     ("totalconfc19newadm", "DOUBLE PRECISION", "confirmed_admissions_covid_ew"),
@@ -63,7 +63,7 @@ SCHEMA_MAP = [
     ("totalconfflunewadmhosprep", "DOUBLE PRECISION", "hosprep_confirmed_admissions_flu_ew"),
     ("totalconfrsvnewadmhosprep", "DOUBLE PRECISION", "hosprep_confirmed_admissions_rsv_ew"),
     ("numinptbeds", "DOUBLE PRECISION", "inpatient_beds_ew"),
-    ("numinptbedsocc", "DOUBLE PRECISION", "inpatient_beds_occupied_pct_ew"),
+    ("numinptbedsocc", "DOUBLE PRECISION", "inpatient_beds_occupied_ew"),
 ]
 
 # Ignore these files during backfill. These can either be temporary or permanent

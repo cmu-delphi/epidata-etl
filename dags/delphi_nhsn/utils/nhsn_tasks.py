@@ -20,14 +20,14 @@ def normalize_nhsn_table(file_ts, load_table_prefix, table_name_normalized, **co
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     present_columns = get_table_columns(pg_hook, from_table_name, CONST.PIPELINE_ID)
 
-    reduced_schema_map = [item for item in CONST.SCHEMA_MAP if item[0] in present_columns]
+    present_col_map = [item for item in CONST.COLUMN_MAP if item[0] in present_columns]
     pg_hook.run_template(
         sql=Path("include/sql/nhsn/normalize_nhsn_table.sql"),
         params={
             "source": CONST.PIPELINE_ID,
             "from_table_name": from_table_name,
             "to_table_name": table_name_normalized,
-            "schema_map": reduced_schema_map,
+            "column_map": present_col_map,
         },
         context=context,
     )
@@ -35,8 +35,9 @@ def normalize_nhsn_table(file_ts, load_table_prefix, table_name_normalized, **co
     # log the raw table's count here, at the start of the next pg_hook task.
     log_rows(pg_hook, CONST.PIPELINE_ID, from_table_name, step="raw_loaded")
     log_rows(pg_hook, CONST.PIPELINE_ID, table_name_normalized, step="normalized")
-    exclude_cols = ["time_value", "geo_value"]
-    return [new_name for _, _, new_name in reduced_schema_map if new_name not in exclude_cols]
+    exclude_cols = {"time_value", "geo_value"}
+    normalized_columns = get_table_columns(pg_hook, table_name_normalized, CONST.PIPELINE_ID)
+    return [col for col in normalized_columns if col not in exclude_cols]
 
 
 @task(pool="postgres_pool")
