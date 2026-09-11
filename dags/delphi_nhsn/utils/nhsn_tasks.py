@@ -66,7 +66,7 @@ def nhsn_geomapping(
                     pg_hook=pg_hook,
                     context=context,
                     source=CONST.PIPELINE_ID,
-                    rate_like=False,
+                    rate_like="pct_" in signal,
                     missing_fill_ave=False,
                     from_table_name=normalized_table_name,
                     to_table_name=staging_table_name,
