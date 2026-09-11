@@ -64,6 +64,7 @@ COLUMN_MAP: list[tuple[str, str, str]] = [
     ("totalconfrsvnewadmhosprep", "DOUBLE PRECISION", "hosprep_confirmed_admissions_rsv_ew"),
     ("numinptbeds", "DOUBLE PRECISION", "inpatient_beds_ew"),
     ("numinptbedsocc", "DOUBLE PRECISION", "inpatient_beds_occupied_ew"),
+    ("pctinptbedsocc", "DOUBLE PRECISION", "inpatient_beds_occupied_pct_ew"),
 ]
 
 # Ignore these files during backfill. These can either be temporary or permanent
