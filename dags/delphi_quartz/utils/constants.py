@@ -80,16 +80,27 @@ class QuartzSource(NamedTuple):
 
     key: str  # "covid" / "flu" -- builds this assay's own asset/backfill dag_id: f"quartz_{key}_..."
     stash_prefix: str  # S3 prefix for this assay under the quartz_default connection's bucket
-    lake_prefix: str  # filename token in our own managed lake; also how the shared pipeline
-    #                   DAG tells assays apart (see quartz_pipeline.py's resolve_pipeline_config)
+    lake_prefix: str  # filename token for the RAW drop, re-homed into our own lake by
+    #                   quartz_asset.py -- only ever read by quartz_asset.py itself now (the
+    #                   accumulate/aggregate step), not by the pipeline DAG anymore.
+    agg_lake_prefix: str  # filename token for the AGGREGATED delivery quartz_asset.py drops after
+    #                       accumulating -- this is what quartz_pipeline.py actually watches and
+    #                       dispatches on now (see docs/raw_accumulation_proposal.md's "two-DAG
+    #                       split" section). Deliberately a different token from lake_prefix so
+    #                       the two file kinds can never be confused by S3FileMetadata parsing.
     signal_prefix: str  # e.g. "covid_ag" / "flu_ag"
 
 
 SOURCES = [
-    QuartzSource(key="covid", stash_prefix="quartz-sars", lake_prefix="covid", signal_prefix="covid_ag"),
-    QuartzSource(key="flu", stash_prefix="quartz-flu", lake_prefix="flu", signal_prefix="flu_ag"),
+    QuartzSource(
+        key="covid", stash_prefix="quartz-sars", lake_prefix="covid", agg_lake_prefix="covidagg", signal_prefix="covid_ag"
+    ),
+    QuartzSource(
+        key="flu", stash_prefix="quartz-flu", lake_prefix="flu", agg_lake_prefix="fluagg", signal_prefix="flu_ag"
+    ),
 ]
 SOURCES_BY_LAKE_PREFIX = {source.lake_prefix: source for source in SOURCES}
+SOURCES_BY_AGG_LAKE_PREFIX = {source.agg_lake_prefix: source for source in SOURCES}
 
 POKE_INTERVAL_IN_MIN = 30
 TIMEOUT_IN_DAYS = 10
@@ -274,6 +285,19 @@ RAW_RECORDS_COLUMNS = {
     "is_positive": "BOOLEAN",
     "is_valid_test": "BOOLEAN",
     "time_value": "DATE",
+}
+
+# Schema of the aggregated delivery quartz_asset.py drops after accumulating
+# (one row per zip/date/age_group, already summed from the full raw-record
+# history for whatever dates a drop touched) -- what quartz_pipeline.py pulls
+# in as its own raw input now, the same way it would pull any other vendor's
+# file. Column order matches aggregate_by_zip.sql's own SELECT list.
+AGG_DELIVERY_COLUMNS = {
+    "time_value": "date",
+    "geo_value": "text",  # zip5 -- named geo_value to match run_geomap's from_geo_col default
+    "age_group": "text",
+    "num_tests": "integer",
+    "num_positive": "integer",
 }
 
 

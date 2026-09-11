@@ -2,33 +2,41 @@
 
 Enumerates every drop already sitting in one assay's stash bucket prefix
 within a date range (e.g. historical drops that predate when live ingestion
-started), copies each into our own managed lake, and emits one asset event
-per drop -- the same "one event per historical snapshot" shape as nrevss/
-nhsn's backfills, just enumerating stash drops instead of already-archived
-lake files. See INDICATOR_ANALYSIS_SUMMARY.md.
+started) and drives `quartz_{key}_asset_ingestion` (quartz_asset.py) once per
+drop, in order -- NOT the "copy to lake + emit the asset directly" shape
+nrevss/nhsn's backfills use. Every historical drop needs to go through the
+same accumulate/re-aggregate-from-the-whole-pile path a live drop does (see
+quartz_asset.py's module docstring for why); duplicating that logic here
+instead of triggering the DAG that already has it would defeat the point of
+the two-DAG split. See INDICATOR_ANALYSIS_SUMMARY.md.
 
 One dag_id per assay (`make_quartz_backfill_asset`, looped over
 `CONST.SOURCES` below), matching `quartz_asset.py`.
 
 `start_date`/`end_date` (both required, see `BACKFILL_DAG_RUN_PARAMS`) bound
 which stash drops get replayed.
+
+Ordering: each drop is triggered one at a time (`max_active_tis_per_dag=1`)
+and waited on to completion before the next starts -- the smoothed signal
+reads back trailing history from the versioned table, so drops must land
+chronologically for the 7-day pooling to mean anything. That guarantees
+quartz_{key}_asset_ingestion runs, and finishes, in order; the `quartz`
+pipeline DAG it asset-triggers in turn still fires asynchronously, so this
+carries forward the same "ordering by luck, not a hard guarantee past that
+point" caveat the old single-hop design already had (see nrevss_backfill_asset.py's
+identical note) -- just pushed one hop further downstream than before.
 """
 
 from datetime import datetime
 
 import pendulum
-from airflow.sdk import Metadata, dag, task
+from airflow.providers.standard.operators.trigger_dagrun import TriggerDagRunOperator
+from airflow.sdk import dag, task
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_quartz.utils.constants as CONST
-from dags.common.asset.utils.data_loading import load_from_s3_to_s3
-from dags.common.asset.utils.helper_functions import (
-    S3FileMetadata,
-    apply_backfill_order_flags,
-    ensure_dag_params,
-    throttle_asset_event,
-)
-from dags.delphi_quartz.utils.quartz_stash_client import build_lake_filename, get_stash_csv_key, list_stash_drops
+from dags.common.asset.utils.helper_functions import apply_backfill_order_flags
+from dags.delphi_quartz.utils.quartz_stash_client import list_stash_drops, parse_drop_folder
 
 DAG_PARAMS = (
     GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS | GLOBAL_CONST.DAG_CONTROL_PARAMS | GLOBAL_CONST.BACKFILL_DAG_RUN_PARAMS
@@ -54,59 +62,50 @@ def make_quartz_backfill_asset(source: CONST.QuartzSource):
     )
     def quartz_backfill_asset():
         @task
-        def get_drops_in_range(**context):
+        def get_drops_in_range(**context) -> list[dict]:
+            """Every drop_folder in this assay's stash bucket within
+            [start_date, end_date], chronological (list_stash_drops already
+            sorts), each carrying the trigger conf quartz_{key}_asset_ingestion
+            needs -- NOT copied to the lake here anymore; that DAG's own
+            pull_from_stash does that when triggered below, exactly like a
+            live drop.
+            """
             start_date = pendulum.from_format(context["params"]["start_date"], "YYYY-MM-DD", tz="UTC")
             end_date = pendulum.from_format(context["params"]["end_date"], "YYYY-MM-DD", tz="UTC")
 
             stash_bucket = CONST.get_stash_bucket()
             drops = list_stash_drops(CONST.STASH_AWS_CONN_ID, stash_bucket, source.stash_prefix)
             drops = [d for d in drops if d not in CONST.IGNORED_FILES]
+            in_range = [d for d in drops if start_date <= parse_drop_folder(d) <= end_date]
 
-            result = []
-            for drop_folder in drops:
-                filename = build_lake_filename(drop_folder, lake_prefix=source.lake_prefix)
-                source_date = pendulum.from_format(filename.split("/")[1], "YYYYMMDD", tz="UTC")
-                if not (start_date <= source_date <= end_date):
-                    continue
-                source_key = get_stash_csv_key(CONST.STASH_AWS_CONN_ID, stash_bucket, drop_folder, source.stash_prefix)
-                load_from_s3_to_s3(
-                    source_aws_conn_id=CONST.STASH_AWS_CONN_ID,
-                    dest_aws_conn_id=GLOBAL_CONST.AWS_CONN_ID,
-                    source_bucket=stash_bucket,
-                    source_key=source_key,
-                    dest_bucket=GLOBAL_CONST.AWS_S3_BUCKET,
-                    dest_key=filename,
-                    gzip_content=True,
-                )
-                result.append(S3FileMetadata.from_s3_filename(filename).__dict__)
-
-            result.sort(key=lambda f: f["source_date"])
+            result = [
+                {"drop_folder": drop_folder, "userid": context["params"]["userid"]} for drop_folder in in_range
+            ]
+            # Sets build_metadata_tables/finalize_versioning_with_indices: False on
+            # every entry but the group's last, True on the last -- same ordering
+            # flags every other backfill in this repo sets, just landing here as
+            # trigger conf instead of directly on an emitted asset event's metadata.
             apply_backfill_order_flags(result, context)
+            for entry in result:
+                entry["init_versioning_with_indices"] = False
             return result
 
-        @task(
-            outlets=[CONST.ASSET],
-            map_index_template="{{ file_dict['filename'] }}",
+        # Due to luck (past the point this DAG's own control ends -- see module
+        # docstring), the quartz pipeline DAG each of these asset-triggers will
+        # tend to run in the order below, but Airflow doesn't guarantee it.
+        # Order matters a lot here specifically, so at minimum this DAG itself
+        # drives quartz_{key}_asset_ingestion one at a time, in order, each one
+        # fully finished before the next starts.
+        TriggerDagRunOperator.partial(
+            task_id="trigger_asset_ingestion",
+            trigger_dag_id=f"{CONST.PIPELINE_ID}_{source.key}_asset_ingestion",
+            wait_for_completion=True,
+            poke_interval=15,
+            allowed_states=["success"],
+            failed_states=["failed"],
             max_active_tis_per_dag=1,
-        )
-        def create_asset_events(file_dict, **context):
-            file_dict["init_versioning_with_indices"] = False
-            merged_file = ensure_dag_params(file_dict, DAG_PARAMS, context)
-            throttle_asset_event(
-                context,
-                dag_id=CONST.PIPELINE_ID,
-                sources=["main"],
-                queue_key=merged_file["filename"],
-                report_ts_nominal=pendulum.from_format(merged_file["source_date"], "YYYYMMDD"),
-            )
-            yield Metadata(asset=CONST.ASSET, extra=merged_file)
-
-        # Due to luck, the Assets will be generated in the order of the input list,
-        # but Airflow doesn't guarantee this (see nrevss_backfill_asset.py's identical caveat).
-        # Order matters a lot here specifically: the smoothed signal reads back
-        # trailing history from the versioned table, so drops must land in
-        # chronological order for the 7-day pooling to mean anything.
-        create_asset_events.expand(file_dict=get_drops_in_range())
+            map_index_template="{{ conf['drop_folder'] }}",
+        ).expand(conf=get_drops_in_range())
 
     return quartz_backfill_asset()
 
