@@ -20,7 +20,7 @@ def normalize_nhsn_table(file_ts, load_table_prefix, table_name_normalized, **co
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     present_columns = get_table_columns(pg_hook, from_table_name, CONST.PIPELINE_ID)
 
-    present_col_map = [item for item in CONST.COLUMN_MAP if item[0] in present_columns]
+    present_col_map = [(src, pg_type, target) for src, pg_type, target, _ in CONST.COLUMN_MAP if src in present_columns]
     pg_hook.run_template(
         sql=Path("include/sql/nhsn/normalize_nhsn_table.sql"),
         params={
@@ -56,17 +56,20 @@ def nhsn_geomapping(
     # limit for the census geos, silently truncating away the file_ts.
     staging_table_name = f"{load_table_prefix}_geomap_staging_{file_ts}"
 
+    rate_like_map = {target: rl for _, _, target, rl in CONST.COLUMN_MAP}
     for geo_res in geos:
         for signal in signals:
             logger.debug(f"{geo_res}  {signal}")
             if geo_res in CONST.EXTRACT_ONLY_GEOS:
                 extract_present(staging_table_name, file_ts, load_table_prefix, geo_res, signal, **context)
+            elif "_chg_pct_" in signal:
+                continue
             else:
                 run_geomap(
                     pg_hook=pg_hook,
                     context=context,
                     source=CONST.PIPELINE_ID,
-                    rate_like="pct_" in signal,
+                    rate_like=rate_like_map[signal],
                     missing_fill_ave=False,
                     from_table_name=normalized_table_name,
                     to_table_name=staging_table_name,
