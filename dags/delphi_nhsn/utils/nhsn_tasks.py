@@ -63,6 +63,10 @@ def nhsn_geomapping(
             if geo_res in CONST.EXTRACT_ONLY_GEOS:
                 extract_present(staging_table_name, file_ts, load_table_prefix, geo_res, signal, **context)
             elif "_chg_pct_" in signal:
+                # columns representing a week over week percent change
+                # these represent something significantly weirder when
+                # aggregated (average percent change, vs percent change in the
+                # average), so we won't report that
                 continue
             else:
                 run_geomap(
