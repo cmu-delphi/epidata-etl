@@ -3,15 +3,15 @@ from unittest import mock
 import pendulum
 
 from dags.delphi_quartz.utils.quartz_stash_client import (
-    _parse_drop_folder,
     build_lake_filename,
-    find_new_stash_drop,
+    find_next_stash_drop,
     list_stash_drops,
+    parse_drop_folder,
 )
 
 
 def test_parse_drop_folder():
-    assert _parse_drop_folder("2026_08_14_11_43") == pendulum.datetime(2026, 8, 14, 11, 43, tz="UTC")
+    assert parse_drop_folder("2026_08_14_11_43") == pendulum.datetime(2026, 8, 14, 11, 43, tz="UTC")
 
 
 def test_build_lake_filename_embeds_drop_timestamp():
@@ -58,11 +58,11 @@ def test_list_stash_drops_skips_non_live_format_folders(mock_list_prefixes):
 
 @mock.patch("dags.delphi_quartz.utils.quartz_stash_client.get_s3_latest_file_metadata", return_value=None)
 @mock.patch("dags.delphi_quartz.utils.quartz_stash_client.list_stash_drops")
-def test_find_new_stash_drop_no_lake_history(mock_list_drops, mock_latest):
+def test_find_next_stash_drop_no_lake_history(mock_list_drops, mock_latest):
     mock_list_drops.return_value = ["2026_08_14_11_43"]
 
     assert (
-        find_new_stash_drop(
+        find_next_stash_drop(
             "quartz_default", "localdev", "aws_default", "localdev", lake_prefix="covid", stash_prefix="quartz-sars"
         )
         == "2026_08_14_11_43"
@@ -70,9 +70,9 @@ def test_find_new_stash_drop_no_lake_history(mock_list_drops, mock_latest):
 
 
 @mock.patch("dags.delphi_quartz.utils.quartz_stash_client.list_stash_drops", return_value=[])
-def test_find_new_stash_drop_no_drops_at_all(mock_list_drops):
+def test_find_next_stash_drop_no_drops_at_all(mock_list_drops):
     assert (
-        find_new_stash_drop(
+        find_next_stash_drop(
             "quartz_default", "localdev", "aws_default", "localdev", lake_prefix="covid", stash_prefix="quartz-sars"
         )
         is None
@@ -81,14 +81,14 @@ def test_find_new_stash_drop_no_drops_at_all(mock_list_drops):
 
 @mock.patch("dags.delphi_quartz.utils.quartz_stash_client.get_s3_latest_file_metadata")
 @mock.patch("dags.delphi_quartz.utils.quartz_stash_client.list_stash_drops")
-def test_find_new_stash_drop_already_copied(mock_list_drops, mock_latest):
+def test_find_next_stash_drop_already_copied(mock_list_drops, mock_latest):
     from dags.common.asset.utils.helper_functions import S3FileMetadata
 
     mock_list_drops.return_value = ["2026_08_14_11_43"]
     mock_latest.return_value = S3FileMetadata.from_s3_filename("quartz/20260814/covid_20260814T114300.csv.gz")
 
     assert (
-        find_new_stash_drop(
+        find_next_stash_drop(
             "quartz_default", "localdev", "aws_default", "localdev", lake_prefix="covid", stash_prefix="quartz-sars"
         )
         is None
@@ -97,14 +97,14 @@ def test_find_new_stash_drop_already_copied(mock_list_drops, mock_latest):
 
 @mock.patch("dags.delphi_quartz.utils.quartz_stash_client.get_s3_latest_file_metadata")
 @mock.patch("dags.delphi_quartz.utils.quartz_stash_client.list_stash_drops")
-def test_find_new_stash_drop_finds_newer(mock_list_drops, mock_latest):
+def test_find_next_stash_drop_finds_newer(mock_list_drops, mock_latest):
     from dags.common.asset.utils.helper_functions import S3FileMetadata
 
     mock_list_drops.return_value = ["2026_08_14_11_43", "2026_08_24_09_00"]
     mock_latest.return_value = S3FileMetadata.from_s3_filename("quartz/20260814/covid_20260814T114300.csv.gz")
 
     assert (
-        find_new_stash_drop(
+        find_next_stash_drop(
             "quartz_default", "localdev", "aws_default", "localdev", lake_prefix="covid", stash_prefix="quartz-sars"
         )
         == "2026_08_24_09_00"
@@ -113,7 +113,7 @@ def test_find_new_stash_drop_finds_newer(mock_list_drops, mock_latest):
 
 @mock.patch("dags.delphi_quartz.utils.quartz_stash_client.get_s3_latest_file_metadata")
 @mock.patch("dags.delphi_quartz.utils.quartz_stash_client.list_stash_drops")
-def test_find_new_stash_drop_catches_up_oldest_first_after_gap(mock_list_drops, mock_latest):
+def test_find_next_stash_drop_catches_up_oldest_first_after_gap(mock_list_drops, mock_latest):
     # A missed poll cycle (outage, paused DAG) can leave *multiple* uncopied
     # drops sitting in the stash at once. Must return the oldest of them, not
     # the newest -- jumping straight to the newest would silently and
@@ -127,7 +127,7 @@ def test_find_new_stash_drop_catches_up_oldest_first_after_gap(mock_list_drops, 
     mock_latest.return_value = S3FileMetadata.from_s3_filename("quartz/20260810/covid_20260810T114300.csv.gz")
 
     assert (
-        find_new_stash_drop(
+        find_next_stash_drop(
             "quartz_default", "localdev", "aws_default", "localdev", lake_prefix="covid", stash_prefix="quartz-sars"
         )
         == "2026_08_14_11_43"

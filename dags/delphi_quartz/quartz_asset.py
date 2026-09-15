@@ -64,7 +64,7 @@ from dags.common.pipeline.operators.s3_postgres_operator import S3ToPostgresOper
 from dags.common.pipeline.utils.helper_functions import drop_temp_tables_by_pattern, log_rows, run_sql
 from dags.delphi_quartz.utils.quartz_stash_client import (
     build_lake_filename,
-    find_new_stash_drop,
+    find_next_stash_drop,
     get_stash_csv_key,
     parse_drop_folder,
 )
@@ -136,7 +136,7 @@ def make_quartz_asset(source: CONST.QuartzSource):
                     context["ti"].xcom_push(key="drop_folder", value=explicit_drop_folder)
                     return "pull_from_stash"
 
-                drop = find_new_stash_drop(
+                drop = find_next_stash_drop(
                     CONST.STASH_AWS_CONN_ID,
                     CONST.get_stash_bucket(),
                     GLOBAL_CONST.AWS_CONN_ID,
@@ -181,7 +181,7 @@ def make_quartz_asset(source: CONST.QuartzSource):
             mode="reschedule",
         )
         def check_for_updates(**context):
-            drop = find_new_stash_drop(
+            drop = find_next_stash_drop(
                 CONST.STASH_AWS_CONN_ID,
                 CONST.get_stash_bucket(),
                 GLOBAL_CONST.AWS_CONN_ID,

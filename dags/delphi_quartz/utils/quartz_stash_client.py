@@ -39,7 +39,7 @@ def parse_drop_folder(folder_name: str) -> pendulum.DateTime:
     Raises ValueError on anything else (legacy date-only folders, `backdate/`,
     etc.) -- callers that walk every folder in the bucket (`list_stash_drops`)
     must filter first; this stays strict for callers (`build_lake_filename`,
-    `find_new_stash_drop`) that only ever see already-validated folder names.
+    `find_next_stash_drop`) that only ever see already-validated folder names.
 
     Public (not `_`-prefixed) because quartz_asset.py's export_and_emit uses
     it too, as this drop's own timestamp -- not "now" at export time -- for
@@ -93,7 +93,7 @@ def build_lake_filename(drop_folder: str, lake_prefix: str, pipeline_id: str = C
 
     Embeds the drop's own timestamp (not copy time) into both the date folder
     and the filename suffix, so S3FileMetadata.from_s3_filename recovers the
-    stash's own receipt time -- letting `find_new_stash_drop` compare "latest
+    stash's own receipt time -- letting `find_next_stash_drop` compare "latest
     stash drop" directly against "latest drop we've already copied", and
     letting the pipeline use that receipt time as `report_ts_nominal`.
 
@@ -105,7 +105,7 @@ def build_lake_filename(drop_folder: str, lake_prefix: str, pipeline_id: str = C
     return f"{pipeline_id}/{ts.format('YYYYMMDD')}/{lake_prefix}_{ts.format(TIMESTAMP_FORMAT)}.csv.gz"
 
 
-def find_new_stash_drop(
+def find_next_stash_drop(
     stash_aws_conn_id: str,
     stash_bucket: str,
     aws_conn_id: str,
