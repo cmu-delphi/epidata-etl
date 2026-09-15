@@ -2,6 +2,7 @@
 
 import os
 from fractions import Fraction
+from importlib.resources import files
 
 from airflow.sdk import Asset
 
@@ -121,8 +122,17 @@ VERSIONING_SCHEMA = {
     "partition_values": None,
 }
 
-GEOS = ["state", "county", "msa", "hrr", "census_region", "census_division", "nation"]
+# county, msa, state, and hrr are small enough that adding DP noise can create
+# impractical or misleading indicators, due to the low signal-to-noise ratio.
+# Compute them all here (for internal QA / future use) but withhold specific
+# geos from publication -- see CENSORED_GEOS and its use in
+# postprocess_to_percent.sql.
+CENSORED_GEOS = ["county", "msa", "hrr", "state"]
+UNCENSORED_GEOS = ["hhs", "census_region", "census_division", "nation"]
+GEOS = CENSORED_GEOS + UNCENSORED_GEOS
 CROSSWALK_VERSION = 20200101
+
+KEEP_GEOS_LIST_PATH = files(f"dags.delphi_{PIPELINE_ID}.utils") / "geo_keep_list.csv"
 
 # TODO TEMPORARY scaffolding -- see docs/README.md § Temporary scaffolding.
 REFERENCE_DATE_CUTOFF = "2025-01-01"

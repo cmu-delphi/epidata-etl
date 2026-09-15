@@ -228,7 +228,7 @@ pull held ~203M rows in a ~1 GB file.
 | --- | --- | --- |
 | `state` | String | US state / territory two-letter code (also military `AA`/`AE`/`AP`). ~59 distinct; occasionally null. |
 | `zip` | String | 5-digit ZIP code (kept as text to preserve leading zeros). ~17k distinct; occasionally null. |
-| `age_group` | String | One of `<1`, `1-4`, `5-17`, `18-49`, `50-64`, `65+`. Null when age is unknown. |
+| `age_group` | String | One of `<1`, `1-4`, `5-17`, `18-49`, `50-64`, `65+`. Null when age is unknown. (The two youngest groups, '<1' and '1-4', are combined into a single group '0-4' in the `normalize` step of the pipeline.) |
 | `encountertype` | String | Encounter setting. Raw two-letter codes (`AV`, `ED`, `IP`, `TH`, `OA`, `IS`, `OS`, `IC`, `OT`) plus the grouped `delphi_ED`, `delphi_IP`, `delphi_OP` buckets. Null for un-grouped rows. See note below. |
 | `reference_date` | Date | The date the encounters/labs are attributed to — the pipeline's time column (mapped to `time_value` downstream). |
 | `total_encounters` | Int64 | Count of encounters in the cell — the denominator for percent-positivity. Range observed 0–~52k. |

@@ -370,14 +370,13 @@ tweak-pull-file-versioning:
 # Generates versioning test scenarios, runs them with pytest, and visualizes the results.
 test-versioning-scenarios:
     #!/usr/bin/env bash
+    set -euo pipefail
     # Generate all scenarios.
-    uv run tools/generate_test_cases.py generate -s all
-    # Visualize each scenario.
-    for scenario_name in tests/data/full/versioning/*; do
-        echo "Visualizing scenario: $scenario_name"
-        scenario_path="tests/data/full/versioning/$scenario_name"
-        uv run tools/visualize_versioning.py "$scenario_path" "$scenario_path/expected_timeline.csv" "$scenario_path/visualization.html"
-    done
+    uv run tools/generate_test_cases.py
+    # Run them.
+    uv run pytest tests/common/test_versioning_scenarios.py
+    # Visualize every scenario (writes visualization_<name>.html into each scenario directory).
+    uv run tools/visualize_versioning.py
     # Run pytest with coverage.
     uv run pytest tests/common/test_versioning_scenarios.py --cov=dags --cov-config=pyproject.toml --cov-report=term-missing -v
 

@@ -410,7 +410,7 @@ def get_relevant_file_dicts(date_range: tuple[pendulum.DateTime, pendulum.DateTi
     Returns fully-annotated file dicts. All position-dependent flags
     (time_window_days, build_metadata_tables, finalize_versioning_with_indices) are set here,
     grouped per source — so only the last file per inpatient/outpatient builds metadata
-    tables and refreshes _latest.
+    tables.
     create_asset_events only adds init_versioning_with_indices and DAG-level params.
 
     With skip_already_loaded=True (opt-in), files already in the versioning

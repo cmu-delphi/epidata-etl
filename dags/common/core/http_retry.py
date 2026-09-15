@@ -20,7 +20,9 @@ from dags.common.core.constants import USER_AGENT
 
 def is_transient_http_error(e: requests.exceptions.RequestException) -> bool:
     """True for network errors and 5xx/429 responses, which callers should retry rather than fail on."""
-    if isinstance(e, (requests.exceptions.ConnectionError, requests.exceptions.Timeout)):
+    if isinstance(
+        e, (requests.exceptions.ConnectionError, requests.exceptions.Timeout, requests.exceptions.ChunkedEncodingError)
+    ):
         return True
     if isinstance(e, requests.exceptions.HTTPError) and e.response is not None:
         if e.response.status_code >= 500 or e.response.status_code == 429:

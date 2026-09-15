@@ -326,7 +326,13 @@ def nwss():
     data_validation >> dont_mark_dag_as_failure
     process_tasks >> [signal_versioning_tasks["after"], aux_data_versioning_tasks["after"]]
     signal_versioning_tasks["after"] >> cleanup
-    aux_data_versioning_tasks["after"] >> [cleanup, build_sewershed_crosswalk]
+    ensure_aux_data_filter_indices = run_sql.override(task_id="ensure_aux_data_filter_indices")(
+        postgres_conn_id=GLOBAL_CONST.PG_CONN_ID,
+        sql=Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/nwss_wastewater/aux_data_filter_indices.sql"),
+        params={},
+    )
+
+    aux_data_versioning_tasks["after"] >> ensure_aux_data_filter_indices >> [cleanup, build_sewershed_crosswalk]
 
 
 nwss()
