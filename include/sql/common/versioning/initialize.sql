@@ -6,7 +6,6 @@
 -- * dag_schema : the schema of the DAG
 -- * column_types : a dictionary of (name, type) pairs (these are the value columns)
 -- * primary_keys : a list of the key columns (non-value columns, e.g. geo_value, time_value)
--- * all_columns : a union of column_types.keys() and primary_keys
 -- * init_versioning_with_indices : if false, skip PK/FK/indexes on versioned tables (rebuilt at end of backfill)
 -- * partition_values : if provided, LIST-partition the versioned table by signal
 
@@ -131,28 +130,7 @@ CREATE TABLE IF NOT EXISTS {{ audit }} (
         REFERENCES {{ params.pipeline_run_schema }}.pipeline_runs(pipeline_run_id)
 );
 
-CREATE INDEX IF NOT EXISTS {{ params.version_table_name }}_audit_indexed_keys ON {{ audit }}(
-    {% for key in params.primary_keys -%}
-        {{ key }},
-    {% endfor -%}
-    report_ts_nominal_start,
-    report_ts_actual,
-    pipeline_run_id,
-    command
-);
 -- This index drastically speeds up `DELETE FROM versioning.pipeline_runs WHERE pipeline_run_id = ?` operations.
 CREATE INDEX IF NOT EXISTS {{ params.version_table_name }}_audit_pipeline_run_id ON {{ audit }} (pipeline_run_id);
 
 {% endif -%}
-
-CREATE MATERIALIZED VIEW IF NOT EXISTS {{ table }}_latest AS
-SELECT
-    {% for key in params.all_columns -%}
-        {{ key }} {{ "" if loop.last else ", " }}
-    {% endfor -%}
-FROM
-    {{ table }}
-WHERE
-    is_deleted IS FALSE AND
-    report_ts_nominal_end IS NULL
-WITH NO DATA;
