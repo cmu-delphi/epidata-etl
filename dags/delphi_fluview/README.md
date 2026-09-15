@@ -114,7 +114,7 @@ in the analysis summary under "Display names"):
 | `resp_lab_ph`       | `*NREVSS_Public_Health_Labs.csv`| `fluview_resp_lab_ph`       | `fluview_versioned.resp_lab_ph`       |
 
 Separate tables rather than one: a cast-api source is a table, and the per-table
-metadata views (`*_time_value`, `*_latest`) would otherwise mix the seasonal
+metadata views (`*_time_value`, `*_all_versions`) would otherwise mix the seasonal
 public health lab state geo tier (always week 40) into ILINet's time range.
 Signal names carry no sheet prefix because the source already says which sheet a
 signal came from; `total_specimens`, `positive_a` and `positive_b` appear in both

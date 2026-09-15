@@ -55,7 +55,7 @@ services:
 
   data-postgres:
     # Matches our Amazon RDS version.
-    image: postgres:17.5
+    image: postgres:18.3
     # Docker defaults /dev/shm to 64MB. Geomap queries run parallel aggregates
     # whose workers allocate DSM segments in /dev/shm sized off work_mem (16MB
     # each); a few concurrent workers overflow 64MB ("No space left on device"
@@ -68,8 +68,33 @@ services:
       POSTGRES_DB: postgres
     ports:
       - "127.0.0.1:5433:5432"
+    # Stock defaults (128MB shared_buffers, 1GB max_wal_size) checkpoint every
+    # few seconds under bulk ingest and write ~50x the table size in WAL.
+    # Defaults below fit a 16GB laptop; override the DATA_PG_* variables in
+    # .env/.dev.env on bigger machines (e.g. shared_buffers=8GB,
+    # effective_cache_size=48GB on 96GB). effective_cache_size is a planner
+    # hint only and allocates nothing.
+    command:
+      - postgres
+      - -c
+      - shared_buffers=${DATA_PG_SHARED_BUFFERS:-2GB}
+      - -c
+      - effective_cache_size=${DATA_PG_EFFECTIVE_CACHE_SIZE:-8GB}
+      - -c
+      - maintenance_work_mem=${DATA_PG_MAINTENANCE_WORK_MEM:-1GB}
+      - -c
+      - work_mem=64MB
+      - -c
+      - max_wal_size=8GB
+      - -c
+      - checkpoint_timeout=30min
+      - -c
+      - wal_compression=lz4
+      - -c
+      # Default throttle (200) lets ~1M dead open-row index entries per ingest pile up.
+      - autovacuum_vacuum_cost_limit=2000
     volumes:
-      - ./pgdata:/var/lib/postgresql/data
+      - ./pgdata:/var/lib/postgresql
     networks:
       - airflow
 

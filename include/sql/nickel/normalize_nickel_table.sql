@@ -40,7 +40,52 @@ DELETE FROM {{ params.source }}.{{ params.to_table_name }} WHERE
     time_value > '{{ params.now }}'::DATE
     OR time_value < '2010-01-01'::DATE;
 
--- 6. Add a genuine "All ages" row per remaining key combination, summing
+-- 6. Combine "<1" group with "1-4" group.
+-- The "<1" age group can't be reported alone since all patient birthdays are reported as Jan 1.
+-- That makes the "<1" group tiny with wide CIs at the beginning of each calendar year.
+-- Instead, combine with the larger "1-4" age group to avoid such strong day-of-year effects.
+INSERT INTO {{ params.source }}.{{ params.to_table_name }} (
+    {% for key_col in params.key_columns -%}
+        {{ key_col }},
+    {% endfor -%}
+    {% for signal_col in params.signal_columns -%}
+        {{ signal_col }}{{ "," if not loop.last }}
+    {% endfor -%}
+)
+SELECT
+    {% for key_col in params.key_columns -%}
+        {% if key_col == 'age_group' -%}
+            '0-4',
+        {% else -%}
+            {{ key_col }},
+        {% endif -%}
+    {% endfor -%}
+    {% for signal_col in params.signal_columns -%}
+        SUM({{ signal_col }}) AS {{ signal_col }}{{ "," if not loop.last }}
+    {% endfor -%}
+FROM {{ params.source }}.{{ params.to_table_name }}
+WHERE
+    age_group = '<1'
+    OR age_group = '1-4'
+GROUP BY
+    -- Group by all keys *except* `age_group` so that we sum across the two
+    -- age groups kept in the WHERE clause
+    {% for key_col in params.key_columns -%}
+        {% if key_col != 'age_group' -%}
+            {% if not loop.last -%}
+                {{ key_col }},
+            {% else -%}
+                {{ key_col }}
+            {% endif -%}
+        {% endif -%}
+    {% endfor -%};
+-- Delete the consituent age groups.
+DELETE FROM {{ params.source }}.{{ params.to_table_name }} WHERE
+    age_group = '<1'
+    OR age_group = '1-4';
+
+
+-- 7. Add a genuine "All ages" row per remaining key combination, summing
 -- signal columns across every age_group stratum -- including rows with
 -- unknown age (age_group IS NULL, no birthdate on file upstream), so their
 -- counts aren't silently dropped from the total. GROUP BY omits age_group
@@ -77,20 +122,20 @@ GROUP BY
         {% endif -%}
     {% endfor -%};
 
--- 7. Drop the unknown-age rows -- their counts are already folded into the
+-- 8. Drop the unknown-age rows -- their counts are already folded into the
 -- "All ages" aggregate above, and we don't want to expose an "unknown age"
 -- category of its own downstream.
 DELETE FROM {{ params.source }}.{{ params.to_table_name }}
     WHERE age_group IS NULL;
 
--- 8. Replace encountertype column to have better naming
+-- 9. Replace encountertype column to have better naming
 {% for old_val, new_val in params.encountertype_map -%}
     UPDATE {{ params.source }}.{{ params.to_table_name }}
     SET encountertype = REPLACE(encountertype, '{{ old_val }}', '{{ new_val }}')
     WHERE encountertype = '{{ old_val }}';
 {% endfor -%};
 
--- 9. Pivot the encountertype column to create separate columns for each encountertype group and signal
+-- 10. Pivot the encountertype column to create separate columns for each encountertype group and signal
 DROP TABLE IF EXISTS {{ params.source }}.{{ params.to_table_name }}_pivoted;
 CREATE TABLE {{ params.source }}.{{ params.to_table_name }}_pivoted AS
 SELECT

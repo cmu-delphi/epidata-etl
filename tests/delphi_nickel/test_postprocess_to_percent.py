@@ -1,6 +1,6 @@
 """Real-postgres tests for nickel's percent-positive + Wilson CI step.
 
-Exercises include/sql/nickel/calculate_percent_positive.sql: the published
+Exercises include/sql/nickel/postprocess_to_percent.sql: the published
 value is the exact clipped proportion (no masking), the interval is the Wilson
 score interval at z = 1.645 (checked against an independent Python
 implementation), proportions are clipped to [0, 1] before the interval is
@@ -16,7 +16,7 @@ import pytest
 
 from tests.conftest import CONSTS, get_table_data, run_sql_file
 
-SQL = CONSTS.SQL_ROOT / "nickel" / "calculate_percent_positive.sql"
+SQL = CONSTS.SQL_ROOT / "nickel" / "postprocess_to_percent.sql"
 SRC = f"test_schema.pct_src__{CONSTS.DEFAULT_DS_NODASH}"
 OUT = f"test_schema.pct_out__{CONSTS.DEFAULT_DS_NODASH}"
 
@@ -27,6 +27,8 @@ PARAMS = {
         "to_table_name": f"pct_out__{CONSTS.DEFAULT_DS_NODASH}",
         "value_col": "value",
         "reference_col": "denom",
+        "keep_geos": ("county", "nation"),
+        "keep_specific_keys": [],
     }
 }
 
@@ -74,6 +76,39 @@ def _write_src(pg_hook, rows: list[tuple[str, float, float]], noise_vars: list[f
             "noise_var": "float8",
         },
         mode="drop-create",
+    )
+
+def _write_src_state(pg_hook, rows: list[tuple[str, float, float]], noise_vars: list[float | None] | None = None):
+    """rows: (geo_value, value, denom) on a fixed date/signal/age_group."""
+    df = pl.DataFrame(
+        {
+            "signal": [f"s{len(rows)}"] * len(rows),
+            "geo_type": ["state"] * len(rows),
+            "geo_value": [r[0] for r in rows],
+            "age_group": [f"all{len(rows)}"] * len(rows),
+            "fill_method": ["zero"] * len(rows),
+            "time_value": [date(2025, 1, 1)] * len(rows),
+            "value": [r[1] for r in rows],
+            "denom": [r[2] for r in rows],
+            "noise_var": noise_vars if noise_vars is not None else [None] * len(rows),
+        },
+        strict=False,
+    )
+    pg_hook.write_polars_df_to_postgres(
+        df,
+        SRC,
+        schema_types={
+            "signal": "varchar",
+            "geo_type": "varchar",
+            "geo_value": "varchar",
+            "age_group": "varchar",
+            "fill_method": "varchar",
+            "time_value": "date",
+            "value": "float8",
+            "denom": "float8",
+            "noise_var": "float8",
+        },
+        mode="append",
     )
 
 
@@ -151,3 +186,50 @@ def test_noise_var_widens_interval(pg_hook_delphi):
     assert noised_lo == pytest.approx(exp_lo)
     assert noised_hi == pytest.approx(exp_hi)
     assert noised_lo < plain_lo and plain_hi < noised_hi
+
+
+def _geocensoring_setup(pg_hook) -> None:
+    _write_src(pg_hook, [("A", 5.0, 10.0), ("B", 30.0, 1000.0)]) # signal s, geo_type county, age_group all
+    _write_src_state(pg_hook, [("C", 5.0, 10.0), ("D", 30.0, 1000.0)]) # signal s2, geo_type state, age_group all2
+    _write_src_state(pg_hook, [("E", 5.0, 10.0), ("F", 30.0, 1000.0), ("G", 5.0, 10.0)]) # signal s3, geo_type state, age_group all3
+
+
+def test_only_uncensored_geotypes_kept(pg_hook_delphi):
+    _geocensoring_setup(pg_hook_delphi)
+
+    run_sql_file(pg_hook_delphi, SQL, PARAMS)
+    out = _out_map(pg_hook_delphi)
+
+    # Only county data is kept.
+    assert set(out) == {"A", "B"}
+
+def test_keep_single_obs_from_censored_geotype(pg_hook_delphi):
+    _geocensoring_setup(pg_hook_delphi)
+
+    params = PARAMS.copy()
+    params["params"]["keep_specific_keys"] = [
+        # (geo_type, geo_value, signal, age_group)
+        ("state", "C", "s2", "all2")
+    ]
+
+    run_sql_file(pg_hook_delphi, SQL, params)
+    out = _out_map(pg_hook_delphi)
+
+    # Only county data is kept.
+    assert set(out) == {"A", "B", "C"}
+
+def test_keep_multiple_obs_from_censored_geotype(pg_hook_delphi):
+    _geocensoring_setup(pg_hook_delphi)
+
+    params = PARAMS.copy()
+    params["params"]["keep_specific_keys"] = [
+        # (geo_type, geo_value, signal, age_group)
+        ("state", "C", "s2", "all2"),
+        ("state", "F", "s3", "all3")
+    ]
+
+    run_sql_file(pg_hook_delphi, SQL, params)
+    out = _out_map(pg_hook_delphi)
+
+    # Only county data is kept.
+    assert set(out) == {"A", "B", "C", "F"}
