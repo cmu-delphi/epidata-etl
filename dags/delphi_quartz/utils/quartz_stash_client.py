@@ -33,13 +33,18 @@ from dags.common.core.constants import TIMESTAMP_FORMAT
 logger = structlog.get_logger("airflow.task")
 
 
-def _parse_drop_folder(folder_name: str) -> pendulum.DateTime:
+def parse_drop_folder(folder_name: str) -> pendulum.DateTime:
     """Parse a live per-drop folder name like "2026_08_14_11_43" into a UTC datetime.
 
     Raises ValueError on anything else (legacy date-only folders, `backdate/`,
     etc.) -- callers that walk every folder in the bucket (`list_stash_drops`)
     must filter first; this stays strict for callers (`build_lake_filename`,
     `find_new_stash_drop`) that only ever see already-validated folder names.
+
+    Public (not `_`-prefixed) because quartz_asset.py's export_and_emit uses
+    it too, as this drop's own timestamp -- not "now" at export time -- for
+    both the delivery's dest_key and its report_ts_nominal. See
+    build_lake_filename's docstring for why that's the right nominal date.
     """
     return pendulum.from_format(folder_name, "YYYY_MM_DD_HH_mm", tz="UTC")
 
@@ -61,7 +66,7 @@ def list_stash_drops(stash_aws_conn_id: str, stash_bucket: str, stash_prefix: st
     skipped = []
     for folder in folders:
         try:
-            parsed.append((folder, _parse_drop_folder(folder)))
+            parsed.append((folder, parse_drop_folder(folder)))
         except ValueError:
             skipped.append(folder)
     if skipped:
@@ -96,7 +101,7 @@ def build_lake_filename(drop_folder: str, lake_prefix: str, pipeline_id: str = C
     shared `quartz` pipeline DAG tell assays apart once both land under the
     same `pipeline_id` lake prefix -- see constants.SOURCES.
     """
-    ts = _parse_drop_folder(drop_folder)
+    ts = parse_drop_folder(drop_folder)
     return f"{pipeline_id}/{ts.format('YYYYMMDD')}/{lake_prefix}_{ts.format(TIMESTAMP_FORMAT)}.csv.gz"
 
 
@@ -135,6 +140,6 @@ def find_new_stash_drop(
         return drops[-1]
 
     for drop in drops:
-        if _parse_drop_folder(drop) > latest_lake_file.delphi_ts:
+        if parse_drop_folder(drop) > latest_lake_file.delphi_ts:
             return drop
     return None
