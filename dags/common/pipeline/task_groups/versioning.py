@@ -131,7 +131,6 @@ def make_versioning_tasks(
     def versioning_setup_task(version_table_name, versioning_config, **context):
         pg_hook = PostgresHookDelphi(postgres_conn_id=PG_CONN_ID)
         versioned_schema = f"{DAG_ID}_versioned"
-        # information_schema.tables doesn't include matviews, so union pg_matviews.
         existing = {
             (row[0], row[1])
             for row in pg_hook.get_records(
@@ -140,9 +139,6 @@ def make_versioning_tasks(
                 WHERE (table_schema = '{pipeline_run_schema}' AND table_name = 'pipeline_runs')
                    OR (table_schema = '{versioned_schema}' AND table_name = '{version_table_name}')
                    OR (table_schema = '{versioned_schema}' AND table_name = '{version_table_name}_audit')
-                UNION ALL
-                SELECT schemaname, matviewname FROM pg_matviews
-                WHERE schemaname = '{versioned_schema}' AND matviewname = '{version_table_name}_latest'
                 """
             )
         }
@@ -150,7 +146,6 @@ def make_versioning_tasks(
             (pipeline_run_schema, "pipeline_runs"),
             (versioned_schema, version_table_name),
             (versioned_schema, f"{version_table_name}_audit"),
-            (versioned_schema, f"{version_table_name}_latest"),
         }
         if existing != needed:
             pg_hook.run_template(
@@ -160,7 +155,6 @@ def make_versioning_tasks(
                     "dag_schema": DAG_ID,
                     "column_types": column_types,
                     "primary_keys": primary_keys,
-                    "all_columns": all_columns,
                     "version_table_name": version_table_name,
                     "partition_values": partition_values or [],
                     "init_versioning_with_indices": versioning_config.get("init_versioning_with_indices", True),
@@ -236,18 +230,6 @@ def make_versioning_tasks(
     )
 
     @task(max_active_tis_per_dag=1)
-    def refresh_latest_task(version_table_name: str, versioning_config: dict):
-        """Refresh the {version_table_name}_latest matview.."""
-        if not versioning_config.get("build_metadata_tables", True):
-            logger.info("Skipping _latest refresh (build_metadata_tables=False)")
-            return
-        pg_hook = PostgresHookDelphi(postgres_conn_id=PG_CONN_ID)
-        schema = f"{DAG_ID}_versioned"
-        pg_hook.run(f"REFRESH MATERIALIZED VIEW {schema}.{version_table_name}_latest")
-
-    _refresh_latest = refresh_latest_task(version_table_name, versioning_config)
-
-    @task(max_active_tis_per_dag=1)
     def finalize_versioning_with_indices_task(version_table_name: str, versioning_config: dict):
         """Rebuild PK/FK and indexes after ingest. Typically gated to the final
         backfill event, where PK/FK were dropped for ingest speed."""
@@ -285,7 +267,7 @@ def make_versioning_tasks(
 
     _dequeue = dequeue_run(raw_file_name, version_table_name)
 
-    (_wait_for_earlier_runs >> versioning_setup >> versioning_ingest >> [_refresh_latest, _dequeue, _rebuild])
+    (_wait_for_earlier_runs >> versioning_setup >> versioning_ingest >> [_dequeue, _rebuild])
     return {
         "before": versioning_setup,
         "after": versioning_ingest,
@@ -301,6 +283,10 @@ def _check_versioning_ledger(pg_hook, params):
     ingest-insert.sql to write every row CLOSED, so the table ends up with zero
     open rows and updates silently stop forever (see the prod incident this
     guard was added for). Detect that state here and fail loudly instead.
+
+    Only runs at or after the incoming report_ts_nominal count: next_pipeline
+    ignores older runs, so an older ledger entry with no rows (an issue whose
+    sheet was empty) cannot close anything.
     """
     logger = structlog.get_logger("versioning_ingest")
 
@@ -322,11 +308,12 @@ def _check_versioning_ledger(pg_hook, params):
         f"""
         SELECT
           (SELECT count(*) FROM {pipeline_run_schema}.pipeline_runs
-             WHERE dag_name = %s AND version_table_name = %s)                        AS prior_runs,
+             WHERE dag_name = %s AND version_table_name = %s
+               AND report_ts_nominal >= %s::timestamp)                              AS prior_runs,
           EXISTS (SELECT 1 FROM {versioned_table})                                   AS has_rows,
           EXISTS (SELECT 1 FROM {versioned_table} WHERE report_ts_nominal_end IS NULL) AS has_open_rows
         """,
-        parameters=(dag_schema, version_table_name),
+        parameters=(dag_schema, version_table_name, params["report_ts_nominal"]),
     )
 
     fix_hint = (
@@ -338,7 +325,7 @@ def _check_versioning_ledger(pg_hook, params):
     if prior_runs > 0 and not has_rows:
         raise AirflowFailException(
             f"Versioning ledger mismatch for {versioned_table}: versioning.pipeline_runs has "
-            f"{prior_runs} prior run(s) but the versioned table is empty. Those orphaned runs "
+            f"{prior_runs} run(s) at or after this run's report_ts_nominal but the versioned table is empty. Those orphaned runs "
             "make next_pipeline_ts non-NULL, so every row would be inserted CLOSED and updates "
             f"would silently stop. {fix_hint}"
         )
@@ -414,7 +401,7 @@ def run_versioning_ingest(pg_hook, params, context, make_metadata_tables: bool =
     if next_pipeline_ts is not None:
         logger.warning(
             f"out-of-order ingest ({report_ts_nominal} < {next_pipeline_ts}): "
-            "new keys stay invisible to _latest until a later ingest restates them"
+            "new keys are not open rows until a later ingest restates them"
         )
 
     merge_extra = {
@@ -543,14 +530,52 @@ def build_versioning_indices(
         name=f"foreign key {audit_fk} on {audit}",
     )
 
-    _create_index_locked(
-        audit,
-        f"{version_table_name}_audit_indexed_keys",
-        ", ".join(list(primary_keys) + ["report_ts_nominal_start", "report_ts_actual", "pipeline_run_id", "command"]),
-    )
+    # The forensic audit_indexed_keys index is intentionally not built here: it
+    # serves only ad-hoc audit-history lookups but is maintained on every ingest
+    # write (749 GB / 0 scans across all sources). Build it on demand with
+    # build_audit_table_indices. audit_pipeline_run_id backs the pipeline_runs
+    # cascade delete, so it stays on the write path.
     _create_index_locked(audit, f"{version_table_name}_audit_pipeline_run_id", "pipeline_run_id")
 
     logger.info("Constraints and indexes rebuilt", table=table)
+
+
+def build_audit_table_indices(
+    pg_hook,
+    dag_schema: str,
+    version_table_name: str,
+    primary_keys: list,
+):
+    """Build the on-demand forensic key index on a versioned table's audit table.
+
+    audit_indexed_keys covers (primary_keys..., report_ts_nominal_start,
+    report_ts_actual, pipeline_run_id, command) and supports ad-hoc lookups of a
+    key's full change history in the audit log. It is deliberately excluded from
+    initialize.sql and build_versioning_indices because the audit triggers write
+    to it on every ingest INSERT and UPDATE, and it serves no pipeline reads (749
+    GB / 0 scans across all sources). Build it here only when the forensic lookups
+    are actually needed, and drop it again afterwards to keep the write path lean.
+
+    Inline rather than a .sql file for the same reason as build_versioning_indices:
+    partial progress is visible while the (potentially many-hour) build runs.
+    """
+    schema = f"{dag_schema}_versioned"
+    audit = f"{schema}.{version_table_name}_audit"
+    index_name = f"{version_table_name}_audit_indexed_keys"
+    columns_sql = ", ".join(
+        list(primary_keys) + ["report_ts_nominal_start", "report_ts_actual", "pipeline_run_id", "command"]
+    )
+
+    logger.info("Building audit forensic index", table=audit)
+    pg_hook.run_locked(
+        check_sql=f"SELECT 1 FROM pg_indexes WHERE schemaname = '{schema}' AND indexname = '{index_name}'",
+        ddl_sql=f"""
+            SELECT pg_advisory_xact_lock(hashtext('constraint:{audit}'));
+            CREATE INDEX IF NOT EXISTS {index_name} ON {audit} ({columns_sql})
+        """,
+        name=f"index {index_name} on {audit}",
+    )
+    logger.info("Audit forensic index built", table=audit)
 
 
 def drop_versioning_indices(pg_hook, dag_schema: str, version_table_name: str):

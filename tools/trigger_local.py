@@ -119,6 +119,7 @@ PIPELINES: list[Pipeline] = [
             DagRun(dag_id="nhsn_asset_ingestion", params=COMMON_PARAMS),
         ],
     ),
+    Pipeline("fluview"),
     Pipeline("nndss"),
     Pipeline(
         "nssp",
@@ -164,6 +165,14 @@ PIPELINES: list[Pipeline] = [
         [
             # Triggers 1 Asset event from your latest socrata snapshot in the lake
             DagRun(dag_id="nrevss_asset_ingestion", params=COMMON_PARAMS),
+        ],
+    ),
+    Pipeline(
+        "flusurv",
+        [
+            # Triggers 1 Asset event from your latest GRASP snapshot in the lake
+            # (or a live fetch of every catchment if none is cached yet).
+            DagRun(dag_id="flusurv_asset_ingestion", params=COMMON_PARAMS),
         ],
     ),
     Pipeline(
@@ -250,6 +259,7 @@ VERSIONED_TABLES: list[VersionedTable] = [
     VersionedTable("pophive_versioned.main", extra_keys=["age_group"]),
     VersionedTable("nwss_versioned.main", extra_keys=["nwss_source", "pcr_target", "sample_index"]),
     VersionedTable("nrevss_versioned.main"),
+    VersionedTable("flusurv_versioned.main"),
     VersionedTable("rvdss_versioned.main"),
     VersionedTable("nickel_versioned.main", extra_keys=["age_group"]),
     VersionedTable("sleepcycle_versioned.main"),
@@ -649,7 +659,14 @@ def drop(pipeline: str = typer.Argument(default=None, help="Pipeline to drop (de
 
     for i, pipeline_id in enumerate(targets):
         typer.echo(f"\ndrop_versioning_tables [{pipeline_id}]")
-        _trigger(DagRun("drop_versioning_tables", params={"pipeline_id": pipeline_id}), headers, offset_sec=i)
+        _trigger(
+            DagRun(
+                "drop_versioning_tables",
+                params={"pipeline_id": pipeline_id, "i_understand_this_is_destructive": True},
+            ),
+            headers,
+            offset_sec=i,
+        )
 
 
 @app.command("clear")

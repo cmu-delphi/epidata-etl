@@ -23,9 +23,10 @@ LOOKBACK_DAYS = 60
 N_DEDUP_FILES = 4
 
 # website info
-url = "https://www.accesstocare.va.gov/Healthcare/%C3%85SeasonalDiseaseReview"
+BASE_URL = "https://www.accesstocare.va.gov"
+REVIEW_PAGE_URL = f"{BASE_URL}/Healthcare/SeasonalDiseaseReview"
+DOWNLOAD_URL = f"{BASE_URL}/DataFileDownloads?container=seasonal-review&filePath={{filename}}"
 
-HTTP_CONN_ID = "va_respiratory_default"
 RAW_FILE_TYPE_MAPPING = {"cases": "SeasonalReviewCases", "vaccines": "SeasonalReviewVaccines"}
 
 

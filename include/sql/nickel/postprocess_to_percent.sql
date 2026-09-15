@@ -30,6 +30,17 @@ WITH tbl_w_clipped_pct AS (
     LEAST(GREATEST({{ params.value_col }} / {{ params.reference_col }}, 0), 1) as clipped_pct
     FROM {{ params.source }}.{{ params.from_table_name }}
     WHERE {{ params.reference_col }} > 0
+        AND (
+            geo_type IN {{ params.keep_geos }}
+            {% if params.keep_specific_keys -%}
+            -- Use IN-VALUES here so comparisons to keep list are hash lookups
+            OR (geo_type, geo_value, signal, age_group) IN (VALUES
+                {% for keep_geo_type, keep_geo_value, keep_signal, keep_age_group in params.keep_specific_keys -%}
+                ('{{ keep_geo_type }}', '{{ keep_geo_value }}', '{{ keep_signal }}', '{{ keep_age_group }}'){{ "," if not loop.last }}
+                {% endfor %}
+            )
+            {%- endif %}
+        )
 ),
 tbl_w_wilson AS (
     SELECT

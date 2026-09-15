@@ -62,22 +62,6 @@ airflow:
         }
     - conn_id: census_default
       conn_type: generic
-    - conn_id: github_api_default
-      conn_type: http
-      conn_schema: https
-      conn_host: api.github.com
-    - conn_id: va_respiratory_default
-      conn_type: http
-      conn_schema: https
-      conn_host: https://www.accesstocare.va.gov
-    - conn_id: rvdss_default
-      conn_type: http
-      conn_schema: https
-      conn_host: https://health-infobase.canada.ca/src/data/respiratory-virus-detections
-    - conn_id: github_raw_content_default
-      conn_type: http
-      conn_schema: https
-      conn_host: raw.githubusercontent.com
     - conn_id: cronicle_default
       conn_type: http
       conn_schema: https

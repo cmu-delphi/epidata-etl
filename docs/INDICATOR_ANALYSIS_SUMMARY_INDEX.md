@@ -12,4 +12,5 @@ After creating a new indicator spec document, link to the new spec document here
 - [VA Respiratory](https://github.com/cmu-delphi/epidata-etl/blob/dev/dags/delphi_va_respiratory/INDICATOR_ANALYSIS_SUMMARY.md)
 - [FluView/ILINet](https://github.com/cmu-delphi/epidata-etl/blob/dev/dags/delphi_fluview/INDICATOR_ANALYSIS_SUMMARY.md)
 - [Quartz Instrument Antigen Tests (COVID + Flu)](https://github.com/cmu-delphi/epidata-etl/blob/dev/dags/delphi_quartz/INDICATOR_ANALYSIS_SUMMARY.md)
+- [FluSurv-NET](https://github.com/cmu-delphi/epidata-etl/blob/dev/dags/delphi_flusurv/INDICATOR_ANALYSIS_SUMMARY.md)
 - [RVDSS](https://github.com/cmu-delphi/epidata-etl/blob/dev/dags/delphi_rvdss/INDICATOR_ANALYSIS_SUMMARY.md)

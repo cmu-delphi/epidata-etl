@@ -105,8 +105,7 @@ def shrink_melted_table(melted_table_name, report_date, time_window_days, **cont
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     log_rows(pg_hook, CONST.PIPELINE_ID, melted_table_name, step="melted")
     pg_hook.run(
-        f"DELETE FROM {CONST.PIPELINE_ID}.{melted_table_name} "
-        f"WHERE time_value < %s::date - make_interval(days => %s);",
+        f"DELETE FROM {CONST.PIPELINE_ID}.{melted_table_name} WHERE time_value < %s::date - make_interval(days => %s);",
         parameters=(report_date.format("YYYY-MM-DD"), time_window_days + CONST.WARMUP_DAYS),
     )
     log_rows(pg_hook, CONST.PIPELINE_ID, melted_table_name, step="melted_shrunk")
@@ -411,7 +410,7 @@ def get_relevant_file_dicts(date_range: tuple[pendulum.DateTime, pendulum.DateTi
     Returns fully-annotated file dicts. All position-dependent flags
     (time_window_days, build_metadata_tables, finalize_versioning_with_indices) are set here,
     grouped per source — so only the last file per inpatient/outpatient builds metadata
-    tables and refreshes _latest.
+    tables.
     create_asset_events only adds init_versioning_with_indices and DAG-level params.
 
     With skip_already_loaded=True (opt-in), files already in the versioning
