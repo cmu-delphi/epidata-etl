@@ -42,6 +42,8 @@ def make_nowcast_dag(
 
         @task(inlets=[versioned_asset], multiple_outputs=True)
         def resolve_config(**context):
+            from airflow.exceptions import AirflowSkipException
+
             from dags.common.pipeline.utils.helper_functions import (
                 get_asset_metadata,
                 print_asset_metadata,
@@ -50,6 +52,14 @@ def make_nowcast_dag(
             triggering_asset_events = context["triggering_asset_events"]
             print_asset_metadata(triggering_asset_events, versioned_asset)
             asset_metadata = get_asset_metadata(triggering_asset_events, versioned_asset)
+
+            if source is not None:
+                event_source = asset_metadata.get("source")
+                if event_source is not None and event_source != source:
+                    raise AirflowSkipException(
+                        f"asset source '{event_source}' != configured source '{source}' — skipping"
+                    )
+
             return {"report_ts_nominal": asset_metadata["report_ts_nominal"]}
 
         @task
@@ -61,9 +71,6 @@ def make_nowcast_dag(
                 Path("include/sql/nowcasting/init_registry_check.sql").read_text(),
                 Path("include/sql/nowcasting/init_registry_ddl.sql").read_text(),
                 name="init_nowcast_registry",
-            )
-            hook.run(
-                "ALTER TABLE nowcast_registry.model_artifacts ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT ''"
             )
             hook.run(f"CREATE SCHEMA IF NOT EXISTS {pipeline_id}_nowcasts")
 

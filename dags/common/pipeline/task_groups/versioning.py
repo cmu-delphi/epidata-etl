@@ -290,7 +290,7 @@ def make_versioning_tasks(
     if versioned_asset is not None:
 
         @task(outlets=[versioned_asset])
-        def emit_versioned_asset_task(report_ts_nominal, versioning_config, **context):
+        def emit_versioned_asset_task(report_ts_nominal, versioning_config, source, **context):
             if not versioning_config.get("emit_versioned_asset", True):
                 logger.info("Skipping versioned_asset emit (emit_versioned_asset=False)")
                 return
@@ -298,11 +298,11 @@ def make_versioning_tasks(
 
             yield Metadata(
                 asset=versioned_asset,
-                extra={"report_ts_nominal": str(report_ts_nominal)},
+                extra={"report_ts_nominal": str(report_ts_nominal), "source": str(source)},
                 alias=versioned_asset,
             )
 
-        _emit = emit_versioned_asset_task(report_ts_nominal, versioning_config)
+        _emit = emit_versioned_asset_task(report_ts_nominal, versioning_config, version_table_name)
         versioning_ingest >> _emit
 
     return {
