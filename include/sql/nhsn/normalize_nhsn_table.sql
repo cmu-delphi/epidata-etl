@@ -3,8 +3,9 @@ DROP TABLE IF EXISTS {{ params.source }}.{{ params.to_table_name }};
 -- Cast to appropriate types and rename columns.
 CREATE TABLE {{ params.source }}.{{ params.to_table_name }} AS
 SELECT
-{% for col_name, col_type, new_col_name in params.schema_map -%}
-CAST({{ col_name }} AS {{ col_type }}) AS {{ new_col_name }}{{ ", " if not loop.last else "" }}
+{% set src_cols = params.column_map | map(attribute=0) | list -%}
+{% for src, pg_type, target in params.column_map -%}
+CAST({{ src }} AS {{ pg_type }}) AS {{ target }}{{ "," if not loop.last else "" }}
 {% endfor -%}
 FROM {{ params.source }}.{{ params.from_table_name }};
 
