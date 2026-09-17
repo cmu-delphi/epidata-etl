@@ -93,8 +93,11 @@ registry in `utils/constants.py`:
   table; every rate's numerator and denominator live in the same sheet.
 - **melt_to_long** (`melt_to_long.sql`) unpivots the value columns into the long
   shape with one VALUES-lateral scan, renaming columns to published signal names
-  and dropping NULL values. A signal's `exclude_geo_types` nulls it for those geo
-  types first; this is how state-level weighted ILI is dropped.
+  and dropping NULL values. Each row carries an `age_group` key: the ILINet age
+  columns become strata of `num_ili` (`0-4`, `5-24`, `25-64`, `25-49`, `50-64`,
+  `65+`) and every other column gets `all`, the same vocabulary PopHIVE and
+  Nickel use. A signal's `exclude_geo_types` nulls it for those geo types
+  first; this is how state-level weighted ILI is dropped.
 - **versioning** runs the shared SCD2 task group once per sheet into
   `fluview_versioned.{ilinet,resp_lab_clinical,resp_lab_ph}`. The queue keys on
   `(dag_id, version_table_name)`, so the three tables version independently even
