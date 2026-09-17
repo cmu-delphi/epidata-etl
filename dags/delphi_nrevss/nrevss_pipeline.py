@@ -11,8 +11,10 @@ from airflow.sdk.exceptions import AirflowFailException
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nrevss.utils.constants as CONST
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
+from dags.common.pipeline.operators.geomap_operator import run_geomap
 from dags.common.pipeline.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
+from dags.common.pipeline.utils.crosswalk import resolve_crosswalk_table_task
 from dags.common.pipeline.utils.helper_functions import (
     drop_temp_tables_by_pattern,
     get_asset_metadata,
@@ -129,6 +131,52 @@ def nrevss():
             mode="drop-create",
         )
 
+    @task
+    def geomap_census(weekly_table_name, processed_table_name, crosswalk_table_name, **context):
+        """Aggregate the state weekly values up to census regions/divisions with the
+        shared geomapper and insert them into the processed table so process_signals
+        publishes them. States nest cleanly into both, so count-like aggregation is a
+        plain sum; `positive_tests` is derived inline (`tests*pct/100`) only so that
+        `pct_positive` can be recomputed from the summed counts (never averaged).
+        Only tests + pct_positive are populated, mirroring the state level."""
+        pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+        statements = []
+        for geo in CONST.CENSUS_GEOS:
+            staging = f"{weekly_table_name}_{geo}"
+            statements.append(
+                run_geomap(
+                    pg_hook=pg_hook,
+                    context=context,
+                    source=CONST.PIPELINE_ID,
+                    rate_like=False,  # states nest cleanly -> count-like is a plain sum
+                    missing_fill_ave=False,
+                    from_table_name=weekly_table_name,
+                    to_table_name=staging,
+                    from_code="state",
+                    to_code=geo,
+                    data_col=["tests", "tests * percent_pos / 100.0"],
+                    data_col_to=["tests", "positive_tests"],
+                    group_by_cols=["pathogen", "time_value"],
+                    crosswalk_table_name=crosswalk_table_name,
+                    from_geo_col="geo_value",
+                    return_sql=True,
+                )
+            )
+            statements.append(
+                f"""
+                insert into {CONST.PIPELINE_ID}.{processed_table_name}
+                    (geo_type, geo_value, pathogen, time_value, tests, percent_pos)
+                select '{geo}', geo_value, pathogen, time_value,
+                       round(tests::numeric, 2),
+                       case when tests > 0
+                            then round(least(greatest(positive_tests / tests * 100, 0), 100)::numeric, 2)
+                            end
+                from {CONST.PIPELINE_ID}.{staging};
+                drop table if exists {CONST.PIPELINE_ID}.{staging};
+                """
+            )
+        pg_hook.run("\n".join(statements))
+
     config = resolve_pipeline_config()
     create_schemas = make_create_schema_task(CONST.PIPELINE_ID)
 
@@ -210,6 +258,11 @@ def nrevss():
 
     calculate_3wma = calculate_3wma_positive()
 
+    crosswalk_table_name = resolve_crosswalk_table_task(version_id=CONST.CROSSWALK_VERSION)
+    geomap_census_task = geomap_census(
+        config["weekly_table_name"], config["processed_table_name"], crosswalk_table_name
+    )
+
     @task
     def log_load_rowcounts(pull_table_name, norm_table_name, wma_table_name, processed_table_name, **context):
         """Log row counts for the tables written by the shared `run_sql` tasks above.
@@ -220,6 +273,9 @@ def nrevss():
         counts can't be logged inline. Logging them here, once, right after
         they're all written, avoids duplicating identical logs across every
         expanded process_signal task instance below.
+
+        Runs after geomap_census so the "processed" count reflects the final
+        table (state + census rows) rather than racing the census inserts.
 
         The table names must arrive as task arguments, not as closure reads of
         `config`: Airflow only resolves XComArgs it sees in the task's arguments,
@@ -237,7 +293,6 @@ def nrevss():
         wma_table_name=config["wma_table_name"],
         processed_table_name=config["processed_table_name"],
     )
-    calculate_3wma >> log_counts
 
     @task_group
     def process_signal_tasks():
@@ -287,6 +342,9 @@ def nrevss():
 
     config >> create_schemas >> [create_long_table, pull_nrevss_from_s3]
     pull_nrevss_from_s3 >> normalize_table >> calculate_3wma
+    # Census rows are geomapped from the state weekly values into the processed
+    # table, so they must land before process_signals (and the rowcount log) reads it.
+    calculate_3wma >> geomap_census_task >> log_counts
     [create_long_table, log_counts] >> process_signals
     process_signals >> versioning_tasks["before"] >> versioning_tasks["after"] >> cleanup
 
