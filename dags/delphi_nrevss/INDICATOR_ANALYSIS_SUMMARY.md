@@ -298,7 +298,7 @@ Source name: `nrevss`
 
 #### Column names
 
-* Mmwrweek_end -> time value TODO
+* Mmwrweek_end -> time_value
 * Posted -> version TODO
 * Level -> geo value for national and HHS regions (listed separately)
 * State -> geo value for states only

@@ -2,6 +2,7 @@
 
 import re
 from datetime import datetime
+from itertools import groupby
 from pathlib import Path
 
 from airflow.sdk import dag, task, task_group
@@ -69,9 +70,64 @@ def nrevss():
             "norm_table_name": f"{CONST.PIPELINE_ID}_norm_{file_ts}",
             "long_table_name": f"{CONST.PIPELINE_ID}_long_{file_ts}",
             "wma_table_name": f"{CONST.PIPELINE_ID}_3wav_{file_ts}",
+            "weekly_table_name": f"{CONST.PIPELINE_ID}_weekly_{file_ts}",
             "processed_table_name": f"{CONST.PIPELINE_ID}_processed_{file_ts}",
             "versioning_config": versioning_config,
         }
+
+    @task
+    def derive_weekly_from_3wma(norm_table_name, weekly_table_name, **context):
+        """Back out state-level weekly `tests` and `pct_positive` from the 3-week
+        centered moving averages, writing them to a small `_weekly_` table that
+        `join_results` folds into the (otherwise NULL at state) Tests/Percent_pos
+        columns. See dags/delphi_nrevss/utils/deconvolve.py for the math."""
+        import polars as pl
+
+        from dags.delphi_nrevss.utils.deconvolve import recover_all_runs
+
+        pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+        rows = pg_hook.get_records(
+            f"""SELECT geo_value, pathogen, time_value, tests_3wma, percent_pos_3wma
+                FROM {CONST.PIPELINE_ID}.{norm_table_name}
+                WHERE geo_type = 'state'
+                ORDER BY geo_value, pathogen, time_value"""
+        )
+        out = []
+        for (geo, pathogen), grp in groupby(rows, key=lambda r: (r[0], r[1])):
+            grp = list(grp)
+            times = [r[2] for r in grp]
+            tests = recover_all_runs(times, [r[3] for r in grp])
+            pct = recover_all_runs(times, [r[4] for r in grp])
+            for t, te, pe in zip(times, tests, pct):
+                # Deconvolution overshoots near sharp changes and leaves float noise;
+                # clamp to valid ranges and round to the source's own 2 decimals.
+                te = None if te is None else round(max(te, 0.0), 2)
+                pe = None if pe is None else round(min(max(pe, 0.0), 100.0), 2)
+                if te is not None or pe is not None:
+                    out.append((geo, pathogen, t, te, pe))
+        df = pl.DataFrame(
+            out,
+            schema={
+                "geo_value": pl.Utf8,
+                "pathogen": pl.Utf8,
+                "time_value": pl.Datetime,
+                "tests": pl.Float64,
+                "percent_pos": pl.Float64,
+            },
+            orient="row",
+        )
+        pg_hook.write_polars_df_to_postgres(
+            df,
+            f"{CONST.PIPELINE_ID}.{weekly_table_name}",
+            schema_types={
+                "geo_value": "TEXT",
+                "pathogen": "TEXT",
+                "time_value": "TIMESTAMP",
+                "tests": "DOUBLE PRECISION",
+                "percent_pos": "DOUBLE PRECISION",
+            },
+            mode="drop-create",
+        )
 
     config = resolve_pipeline_config()
     create_schemas = make_create_schema_task(CONST.PIPELINE_ID)
@@ -131,6 +187,7 @@ def nrevss():
                 "min_required": 1,
             },
         )
+        derive_weekly = derive_weekly_from_3wma(config["norm_table_name"], config["weekly_table_name"])
         join_results = run_sql.override(task_id="join_results")(
             f"""
                 drop table if exists {CONST.PIPELINE_ID}.{config["processed_table_name"]};
@@ -138,11 +195,18 @@ def nrevss():
                 select source.*, _3wma.Detections AS {smoothed_col} from {CONST.PIPELINE_ID}.{config["norm_table_name"]} source
                 left join {CONST.PIPELINE_ID}.{config["wma_table_name"]} _3wma
                 on source.geo_value = _3wma.geo_value and source.time_value = _3wma.time_value
-                and source.pathogen = _3wma.pathogen
+                and source.pathogen = _3wma.pathogen;
+                -- Fill state-level weekly Tests/Percent_pos (NULL from source) with the
+                -- values backed out of the 3-week centered moving averages.
+                update {CONST.PIPELINE_ID}.{config["processed_table_name"]} p
+                set Tests = w.tests, Percent_pos = w.percent_pos
+                from {CONST.PIPELINE_ID}.{config["weekly_table_name"]} w
+                where p.geo_value = w.geo_value and p.pathogen = w.pathogen
+                and p.time_value = w.time_value;
             """,
             params={},
         )
-        generate_3wma >> join_results
+        [generate_3wma, derive_weekly] >> join_results
 
     calculate_3wma = calculate_3wma_positive()
 
