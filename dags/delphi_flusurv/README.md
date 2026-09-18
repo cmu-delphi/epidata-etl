@@ -102,7 +102,7 @@ built from the legacy `epidata.flusurv` table.
 1. `uv run python tools/legacy_data/copy_flusurv.py` copies the table into
    `tools/legacy_data/data/duckfile.db` (needs the `EPIDATA_PROD_*` env vars).
 2. `uv run python tools/legacy_data/flusurv_to_pseudo_raw.py` writes one gzipped
-   CSV per legacy issue, shaped exactly like a live asset file, under
+   CSV per legacy `release_date`, shaped exactly like a live asset file, under
    `_local/bucket_merge/flusurv/<YYYYMMDD>/grasp_<YYYYMMDD>T000000.csv.gz`.
    `--dry-run` prints the plan.
 3. `uv run tools/etl_utils.py s3-sync _local/bucket_merge/flusurv <profile>:flusurv/ --no-dry-run`
@@ -111,12 +111,16 @@ built from the legacy `epidata.flusurv` table.
 
 Replay rules the tool applies:
 
-- `source_date` is the issue's earliest `release_date`, Delphi's fetch date.
-  Legacy did not store CDC's load date, so this is the closest proxy;
-  pre-cutover versions are stamped a few days after CDC's load.
-- Issues sharing a `source_date` fold into one file, highest issue winning.
-  This happens for issues 201017 and 201117, a 2017-02-07 re-fetch mislabelled
-  by the 2017 rewrite.
+- `source_date` is the row's `release_date`, Delphi's fetch date. Legacy did
+  not store CDC's load date, so this is the closest proxy; pre-cutover
+  versions are stamped a few days after CDC's load. Five issues (201317,
+  201446, 201704, 201807, 202011) were fetched on two dates and become two
+  files each; keying by the issue's earliest date instead would publish the
+  later rows early, which was the cause of the as-of mismatches found on
+  2026-09-17.
+- Rows sharing a `source_date` across issues fold into one file, highest issue
+  winning on an (epiweek, location) collision. This happens on 2017-02-07,
+  where re-fetches labelled 201017, 201117 and 201317 join issue 201704.
 - Issues through 202632 (the last legacy pull, 2026-08-14) are replayed; the
   live asset takes over after.
 - Location `all` (31 rows from one 2019 issue, not a catchment) is dropped.
@@ -125,7 +129,9 @@ Replay rules the tool applies:
   absent from one pull never closes an earlier value.
 
 The full replay was verified exact against the legacy table on 2026-09-01:
-current values, version rows and as-of values all matched.
+current values, version rows and as-of values all matched. That as-of check
+compared by issue, so it could not see the split-date problem above; an
+as-of comparison must key on `release_date`.
 
 ## Known differences from legacy
 

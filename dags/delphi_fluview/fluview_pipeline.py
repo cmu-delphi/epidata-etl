@@ -147,6 +147,7 @@ def fluview():
                 "from_table_name": config[f"norm_{s}"],
                 "to_table_name": config[f"long_{s}"],
                 "signals": spec["signals"],
+                "all_ages": CONST.ALL_AGES,
             },
             context,
         )

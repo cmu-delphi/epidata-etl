@@ -221,6 +221,10 @@ Do any need new geotypes supported in the geomapper?
 
 State level data are only included when two or more labs report SARS-COV-2 testing data for at least 30 of the previous 52 weeks with an average of 10 tests per week.
 
+We add census regions and census divisions by aggregating the state weekly values
+up through the geomapper (`run_geomap`, count-like sum), publishing `tests` and a
+`pct_positive` recomputed from the summed counts — mirroring the state level.
+
 ### Privacy and censoring
 
 <!--
@@ -298,7 +302,7 @@ Source name: `nrevss`
 
 #### Column names
 
-* Mmwrweek_end -> time value TODO
+* Mmwrweek_end -> time_value
 * Posted -> version TODO
 * Level -> geo value for national and HHS regions (listed separately)
 * State -> geo value for states only
