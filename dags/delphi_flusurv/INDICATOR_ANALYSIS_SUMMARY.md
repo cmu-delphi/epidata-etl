@@ -95,7 +95,7 @@ GRASP reports 23 catchments (22 in delphi-epidata's `labels/flusurv_locations.tx
 
 The `state` map in `utils/constants.py` covers every US state, not just the ones GRASP reports today, so a newly added catchment is ingested rather than skipped.
 
-**Decision:** the real states get `geo_type='state'` (joinable with other state-level indicators via the normal 2-letter code), everything else gets a new custom `geo_type='flusurv_site'`. We deliberately do **not** run these through the standard geo crosswalk (`run_geomap`) to produce `hhs`/`census_region`/`census_division`/`nation` rollups: these are non-representative sentinel catchments, not full-population samples, so a population-weighted aggregate across them would imply a level of national coverage the data doesn't have. This matches delphi-epidata's own behavior (it serves `location` as a single flat field with no derived aggregates).
+**Decision:** the real states get `geo_type='state'` (joinable with other state-level indicators via the normal 2-letter code); the two NY sub-state sites get `geo_type='msa'` with their real CBSA codes (`NY_albany`→`10580`, `NY_rochester`→`40380`); `network_all` (CDC's own whole-network rollup) gets `geo_type='nation', geo_value='us'`, matching the `nation`/`us` convention other indicators (nssp, nhsn) already use; `network_eip`/`network_ihsp` (CDC's EIP-only/IHSP-only partial-network rollups, not a standard geo) get a custom `geo_type='misc'`. None of these are aggregates we compute ourselves -- each is already CDC's own reported value at that catchment, just relabeled with the geo identity it actually has. We still deliberately do **not** run FluSurv-NET through the standard geo crosswalk (`run_geomap`) to produce `hhs`/`census_region`/`census_division` rollups **across states**: those would be population-weighted aggregates over non-representative sentinel catchments, implying a level of coverage the data doesn't have. This matches delphi-epidata's own behavior (it serves `location` as a single flat field with no derived aggregates).
 
 ### Privacy and censoring
 <!--
@@ -135,7 +135,7 @@ Observations for strata we don't map (e.g. the influenza A subtypes, see the TOD
 #### Pipeline (`flusurv`)
 
 1. **Pull** (`pull_flusurv_from_s3`): raw CSV into a staging table.
-2. **Normalize** (`normalize_flusurv_table`): cast columns, derive `geo_type`/`geo_value` from `location` (state-code allowlist vs. `flusurv_site`).
+2. **Normalize** (`normalize_flusurv_table`): cast columns, derive `geo_type`/`geo_value` from `location` (state-code allowlist -> `state`; `NY_albany`/`NY_rochester` -> `msa`; `network_all` -> `nation`; `network_eip`/`network_ihsp` -> `misc`).
 3. **Insert long table** (`insert_long_table`): one statement unpivots all 28 `rate_*` columns into the long table. NULL cells are not inserted, so a stratum absent from one pull never overwrites or closes an earlier value (versioning deletes are disabled). Rows where every rate is NULL (future weeks of the in-progress season) therefore contribute nothing.
 4. **Version** (`make_versioning_tasks`).
 5. **Cleanup**: drop temp staging tables.
