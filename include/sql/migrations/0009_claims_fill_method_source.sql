@@ -18,6 +18,10 @@
 -- rewritten directly for the same reason.
 --
 -- Run at merge time. Safe to re-run (WHERE clauses are no-ops once applied).
+-- On dev/prod the tables are billions of rows; run it through
+-- `tools/etl_utils.py migrate-claims-fill-method` instead, which applies the
+-- same UPDATE in ctid batches with the fill_method indexes dropped and rebuilt.
+-- TRIGGER USER, not ALL: the FK system trigger needs superuser to disable.
 -- The trigger toggles live inside the transaction so an abort leaves the
 -- triggers enabled. VACUUM cannot run inside a transaction, so it follows
 -- the COMMIT.
@@ -25,8 +29,8 @@
 
 BEGIN;
 
-ALTER TABLE claims_data_versioned.inpatient_adm DISABLE TRIGGER ALL;
-ALTER TABLE claims_data_versioned.outpatient_ov DISABLE TRIGGER ALL;
+ALTER TABLE claims_data_versioned.inpatient_adm DISABLE TRIGGER USER;
+ALTER TABLE claims_data_versioned.outpatient_ov DISABLE TRIGGER USER;
 
 UPDATE claims_data_versioned.inpatient_adm
     SET fill_method = CASE WHEN geo_type = 'county' THEN 'source' ELSE 'zero' END
@@ -41,8 +45,8 @@ UPDATE claims_data_versioned.outpatient_ov_audit
     SET fill_method = CASE WHEN geo_type = 'county' THEN 'source' ELSE 'zero' END
     WHERE fill_method = '';
 
-ALTER TABLE claims_data_versioned.inpatient_adm ENABLE TRIGGER ALL;
-ALTER TABLE claims_data_versioned.outpatient_ov ENABLE TRIGGER ALL;
+ALTER TABLE claims_data_versioned.inpatient_adm ENABLE TRIGGER USER;
+ALTER TABLE claims_data_versioned.outpatient_ov ENABLE TRIGGER USER;
 
 COMMIT;
 
