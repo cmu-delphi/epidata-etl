@@ -13,9 +13,6 @@ the two-DAG split. See INDICATOR_ANALYSIS_SUMMARY.md.
 One dag_id per assay (`make_quartz_backfill_asset`, looped over
 `CONST.SOURCES` below), matching `quartz_asset.py`.
 
-`start_date`/`end_date` (both required, see `BACKFILL_DAG_RUN_PARAMS`) bound
-which stash drops get replayed.
-
 Ordering: each drop is triggered one at a time (`max_active_tis_per_dag=1`)
 and waited on to completion before the next starts -- the smoothed signal
 reads back trailing history from the versioned table, so drops must land

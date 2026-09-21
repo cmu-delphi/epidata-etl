@@ -67,8 +67,8 @@ BACKFILL_DAG_RUN_PARAMS = {
         type="boolean",
         description="Backfill default override: skip legacy acquisition operations.",
     ),
-    "start_date": Param(type="string", format="date"),
-    "end_date": Param(type="string", format="date"),
+    "start_date": Param("0001-01-01", type="string", format="date"),
+    "end_date": Param("9999-01-01", type="string", format="date"),
 }
 
 # Metadata parameters for a given DAG run.
