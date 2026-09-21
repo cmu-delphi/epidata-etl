@@ -6,9 +6,17 @@ loops over. ``README.md`` explains the pipeline and defines the terms;
 ``INDICATOR_ANALYSIS_SUMMARY.md`` records the naming and geo decisions.
 """
 
+import os
 import re
 
 from airflow.sdk import Asset
+
+from dags.common.core import constants as GLOBAL_CONST
+
+# Name this unique to your DAG, so we can target this setting in our Astro deploys.
+SCHEDULE_OVERRIDE = os.getenv("FLUVIEW_ASSET_SCHEDULE", None)
+# Continuous everywhere except local, where it's manual (set SCHEDULE_OVERRIDE to change).
+SCHEDULE = SCHEDULE_OVERRIDE or (None if GLOBAL_CONST.RUNTIME_ENVIRONMENT == "local" else "@continuous")
 
 PIPELINE_ID = "fluview"
 
