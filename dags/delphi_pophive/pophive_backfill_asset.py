@@ -85,7 +85,6 @@ def pophive_backfill_dag():
             # One queue: Pophive has a single file source and versioning table.
             sources=["main"],
             queue_key=merged_file["filename"],
-            report_ts_nominal=pendulum.from_format(merged_file["source_date"], "YYYYMMDD"),
         )
         yield Metadata(asset=CONST.ASSET, extra=merged_file)
 

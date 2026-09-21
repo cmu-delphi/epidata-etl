@@ -17,6 +17,7 @@ import dags.common.core.constants as GLOBAL_CONST
 from dags.common.asset.hooks.socrata_hook import SocrataHook
 from dags.common.core import http_retry
 from dags.common.core.constants import TIMESTAMP_FORMAT, TIMESTAMP_REGEX
+from dags.common.core.queue_ts import queue_ts_from_key
 
 logger = structlog.get_logger("airflow.task")
 
@@ -461,9 +462,11 @@ def throttle_asset_event(
     dag_id: str,
     sources: list[str],
     queue_key: str,
-    report_ts_nominal,
 ) -> None:
     """Three-tier throttle applied before each asset event is emitted.
+
+    The queue orders by the pull timestamp embedded in `queue_key` (see
+    dags/common/core/queue_ts.py).
 
     Tier 1 — base delay (always): sleep ASSET_EVENT_BASE_DELAY_SECONDS to prevent
     Airflow from coalescing consecutive events into a single DAG run (upstream
@@ -493,7 +496,7 @@ def throttle_asset_event(
             dag_id=dag_id,
             sources=sources,
             queue_key=queue_key,
-            report_ts_nominal=report_ts_nominal,
+            report_ts_nominal=queue_ts_from_key(queue_key),
             max_concurrent=context["params"].get("max_concurrent_pipeline_runs", 1),
         )
     elif "delay_assets" in context["params"] and context["ti"].map_index != 0:

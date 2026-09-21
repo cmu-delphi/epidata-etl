@@ -85,7 +85,6 @@ def nhsn_backfill_dag():
             dag_id=CONST.PIPELINE_ID,
             sources=["main"],  # Only one queue for NHSN, since main and prelim go to the same versioning table.
             queue_key=merged_file["filename"],
-            report_ts_nominal=pendulum.from_format(file_dict["source_date"], "YYYYMMDD"),
         )
         yield Metadata(CONST.ASSET, extra=merged_file)
 

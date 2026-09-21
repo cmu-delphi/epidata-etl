@@ -106,7 +106,6 @@ def fluview_backfill_asset():
             dag_id=CONST.PIPELINE_ID,
             sources=[sheet_spec["version_table_name"] for sheet_spec in CONST.SHEETS.values()],
             queue_key=merged["filename"],
-            report_ts_nominal=pendulum.parse(file_dict["delphi_ts"]),
         )
         yield Metadata(CONST.PULL_ASSET, extra=merged)
 

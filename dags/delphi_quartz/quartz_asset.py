@@ -181,7 +181,6 @@ def make_quartz_asset(source: CONST.QuartzSource):
                 dag_id=CONST.PIPELINE_ID,
                 sources=["main"],
                 queue_key=merged_file["filename"],
-                report_ts_nominal=merged_file["delphi_ts"],
             )
             yield Metadata(asset=CONST.ASSET, extra=merged_file)
 
@@ -199,7 +198,6 @@ def make_quartz_asset(source: CONST.QuartzSource):
                 dag_id=CONST.PIPELINE_ID,
                 sources=["main"],
                 queue_key=merged_file["filename"],
-                report_ts_nominal=merged_file["delphi_ts"],
             )
             yield Metadata(asset=CONST.ASSET, extra=merged_file)
 

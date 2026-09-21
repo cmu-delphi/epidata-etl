@@ -181,7 +181,6 @@ def nickel_backfill_dag():
             # One queue: one file source, one versioning table.
             sources=["main"],
             queue_key=run_key(merged_file["filename"], merged_file.get("chunk_start"), merged_file.get("chunk_end")),
-            report_ts_nominal=pendulum.from_format(merged_file["source_date"], "YYYYMMDD"),
         )
         logger.info("Emitting asset event")
         yield Metadata(asset=CONST.ASSET, extra=merged_file)

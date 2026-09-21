@@ -232,7 +232,6 @@ def va_respiratory_asset():
             dag_id=CONST.PIPELINE_ID,
             sources=["main"],
             queue_key=merged_file["filename"],
-            report_ts_nominal=upload_ts_from_s3_key(merged_file["filename"]),
         )
         yield Metadata(asset=CONST.ASSET, extra=merged_file)
 

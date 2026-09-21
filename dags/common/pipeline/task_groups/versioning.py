@@ -13,6 +13,7 @@ from airflow.sdk.exceptions import AirflowFailException
 from airflow.task.trigger_rule import TriggerRule
 
 from dags.common.core.constants import STALE_QUEUE_ENTRY_HOURS
+from dags.common.core.queue_ts import queue_ts_from_key
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 
 logger = structlog.get_logger("versioning_task_group")
@@ -78,8 +79,10 @@ def make_versioning_tasks(
     all_columns = list(column_types.keys())
 
     @task.sensor(poke_interval=10, timeout=24 * 60 * 60, mode="poke")
-    def wait_for_queue_ordering(report_ts_nominal, version_table_name):
+    def wait_for_queue_ordering(raw_file_name, version_table_name):
         """Pipeline-side dequeue check (consumer).
+
+        Orders by the pull timestamp in raw_file_name (see dags/common/core/queue_ts.py).
 
         Regular runs do not use this (queue is empty, so they pass through
         immediately); backfill DAGs use this queue by default (unless
@@ -122,11 +125,11 @@ def make_versioning_tasks(
               AND report_ts_nominal < %s::timestamp
               AND created_at > NOW() - INTERVAL '{STALE_QUEUE_ENTRY_HOURS} hours'
             LIMIT 1""",
-            parameters=(DAG_ID, version_table_name, str(report_ts_nominal)),
+            parameters=(DAG_ID, version_table_name, queue_ts_from_key(raw_file_name)),
         )
         return PokeReturnValue(is_done=blocking is None)
 
-    _wait_for_earlier_runs = wait_for_queue_ordering(report_ts_nominal, version_table_name)
+    _wait_for_earlier_runs = wait_for_queue_ordering(raw_file_name, version_table_name)
 
     @task(max_active_tis_per_dag=1)
     def versioning_setup_task(version_table_name, versioning_config, **context):

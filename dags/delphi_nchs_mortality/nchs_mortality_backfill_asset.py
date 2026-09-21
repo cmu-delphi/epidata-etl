@@ -92,7 +92,6 @@ def nchs_mortality_backfill_dag():
             dag_id=CONST.PIPELINE_ID,
             sources=["main"],  # Only one dataset/queue for NCHS mortality.
             queue_key=merged_file["filename"],
-            report_ts_nominal=pendulum.from_format(file_dict["source_date"], "YYYYMMDD"),
         )
         yield Metadata(CONST.ASSET, extra=merged_file)
 

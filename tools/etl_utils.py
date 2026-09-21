@@ -1008,12 +1008,12 @@ def size_breakdown(profile: Profile = PROFILE_OPTION):
 
 @app.command()
 def dequeue(
-    before: str = typer.Argument(help="Delete entries with report_ts_nominal before this datetime (YYYYMMDDTHHMM)"),
+    before: str = typer.Argument(help="Delete entries with a pull timestamp before this datetime (YYYYMMDDTHHMM)"),
     dag_id: str = typer.Option(None, help="Filter by dag_id (default: all)"),
     dry_run: bool = typer.Option(True, help="Print matching rows without deleting"),
     profile: Profile = PROFILE_OPTION,
 ):
-    """Delete run_queue entries with report_ts_nominal before a given datetime.
+    """Delete run_queue entries with a pull timestamp (stored in report_ts_nominal) before a given datetime.
 
     Defaults to a dry run — pass --no-dry-run to actually delete.
     """

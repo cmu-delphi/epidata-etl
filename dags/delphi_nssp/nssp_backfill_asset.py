@@ -85,7 +85,6 @@ def nssp_backfill_dag():
             dag_id=CONST.PIPELINE_ID,
             sources=["main"],  # Only one queue for NSSP, since socrata and github go to the same versioning table.
             queue_key=merged_file["filename"],
-            report_ts_nominal=pendulum.from_format(merged_file["source_date"], "YYYYMMDD"),
         )
         yield Metadata(CONST.ASSET, merged_file)
 

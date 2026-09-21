@@ -129,7 +129,6 @@ def va_respiratory_backfill_asset():
             # make_versioning_tasks in va_respiratory_pipeline ("main").
             sources=["main"],
             queue_key=merged_file["filename"],
-            report_ts_nominal=upload_ts_from_s3_key(merged_file["filename"]),
         )
         import time
 
