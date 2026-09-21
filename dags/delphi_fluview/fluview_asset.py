@@ -31,8 +31,7 @@ PIPELINE_ID = "fluview"
 
 @dag(
     dag_id="fluview_asset_ingestion",
-    # FluView typically publishes new data on Fridays; poll from noon UTC onward.
-    schedule="0 12 * * 5",
+    schedule=CONST.SCHEDULE,
     start_date=datetime(2025, 3, 5),
     catchup=False,
     tags=[GLOBAL_CONST.TAG_ASSET_GENERATOR, "fluview"],
