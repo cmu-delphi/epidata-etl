@@ -42,7 +42,7 @@ from datetime import datetime
 
 from airflow.sdk import Label, Metadata, dag, task
 from airflow.sdk.bases.sensor import PokeReturnValue
-from airflow.sdk.exceptions import AirflowFailException
+from airflow.sdk.exceptions import AirflowFailException, AirflowSkipException
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_quartz.utils.constants as CONST
@@ -53,7 +53,12 @@ from dags.common.asset.utils.helper_functions import (
     get_s3_latest_file_metadata,
     throttle_asset_event,
 )
-from dags.delphi_quartz.utils.quartz_stash_client import build_lake_filename, find_next_stash_drop, get_stash_csv_key
+from dags.delphi_quartz.utils.quartz_stash_client import (
+    build_lake_filename,
+    find_next_stash_drop,
+    get_stash_csv_key,
+    stash_csv_has_records,
+)
 
 DAG_PARAMS = GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS | GLOBAL_CONST.DAG_CONTROL_PARAMS
 
@@ -166,12 +171,22 @@ def make_quartz_asset(source: CONST.QuartzSource):
                 gzip_content=True,
             )
             context["ti"].xcom_push(key="filename", value=dest_key)
+            # Copied regardless: find_next_stash_drop keys off the latest lake
+            # file, so skipping the copy would re-serve this drop forever.
+            context["ti"].xcom_push(
+                key="has_records",
+                value=stash_csv_has_records(CONST.STASH_AWS_CONN_ID, stash_bucket, source_key),
+            )
             return dest_key
 
         raw_filename = pull_from_stash()
 
         @task(outlets=[CONST.ASSET])
         def emit_asset_event(raw_filename: str, **context):
+            if not context["ti"].xcom_pull(task_ids="pull_from_stash", key="has_records"):
+                raise AirflowSkipException(
+                    f"{raw_filename} carries no test records (header-only drop); nothing to emit."
+                )
             file_dict = S3FileMetadata.from_s3_filename(raw_filename).__dict__
             merged_file = ensure_dag_params(file_dict, DAG_PARAMS, context)
             throttle_asset_event(
