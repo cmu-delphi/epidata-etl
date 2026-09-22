@@ -228,30 +228,3 @@ def nssp_geomapping(
     ):
         logger.info("stage rowcount", step="geomapped", geo_type=geo_type, fill_method=fill_method, rows=rows)
     log_rows(pg_hook, CONST.PIPELINE_ID, long_table, step="long_total")
-
-
-@task
-def make_acq_table(load_table_prefix, file_ts, value_col, **context):
-    pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-    from_table = f"{CONST.PIPELINE_ID}.{load_table_prefix}_{CONST.LONG_TABLE_NAME}_{file_ts}"
-    acquisition_table = f"{CONST.PIPELINE_ID}.{load_table_prefix}_acq_table_{file_ts}"
-    pg_hook.run_template(
-        sql=f"""
-            DROP TABLE IF EXISTS {acquisition_table};
-            CREATE TABLE {acquisition_table} AS
-            SELECT time_value, geo_type, geo_value,
-                signal || CASE
-                              WHEN fill_method = 'source' THEN ''
-                              WHEN fill_method = 'ave'    THEN '_fa'
-                              WHEN fill_method = 'zero'   THEN '_fz'
-                          END AS signal,
-                {value_col} AS value
-            FROM {from_table};
-            CREATE INDEX ON {acquisition_table} (geo_type, signal, time_value);
-        """,
-        params={},
-        context=context,
-    )
-    log_rows(pg_hook, CONST.PIPELINE_ID, f"{load_table_prefix}_acq_table_{file_ts}", step="acq_table")
-
-    return acquisition_table

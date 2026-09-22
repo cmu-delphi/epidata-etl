@@ -21,7 +21,6 @@ from airflow.sdk import dag, task
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_va_respiratory.utils.constants as CONST
-from dags.common.pipeline.operators.acq_operator import AcquisitionOperator
 from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
 from dags.common.pipeline.utils.crosswalk import resolve_crosswalk_table_task
 from dags.common.pipeline.utils.helper_functions import (
@@ -34,7 +33,6 @@ from dags.common.pipeline.utils.helper_functions import (
 )
 from dags.delphi_va_respiratory.utils.helper_functions import upload_ts_from_s3_key
 from dags.delphi_va_respiratory.utils.pipeline_tasks import (
-    make_acq_table,
     normalize_and_ci,
     stage_window,
     take_7dav,
@@ -112,14 +110,11 @@ def va_respiratory():
             "time_value": time_value,
             "window_start_time_value": window_start_time_value,
             "report_ts_nominal": report_ts_nominal,
-            # Derived here because config[...] is an XComArg at DAG-definition time and cannot be sliced.
-            "issue_date": report_ts_nominal[:10].replace("-", ""),
             "normalized_table_name": f"{table_prefix}_normalized_{run_suffix}",
             "derived_table_name": f"{table_prefix}_derived_{run_suffix}",
             "delta_table_name": f"{table_prefix}_delta_{run_suffix}",
             "smoothed_table_name": f"{table_prefix}_smoothed_{run_suffix}",
             "long_table_name": f"{table_prefix}_{CONST.LONG_TABLE_NAME}_{run_suffix}",
-            "acq_table_name": f"{table_prefix}_acq_table_{run_suffix}",
             "temp_table_pattern": f"{table_prefix}%{run_suffix}",
             "from_code": _FROM_CODE[table_prefix],
             "geos": _GEOS[table_prefix],
@@ -195,22 +190,6 @@ def va_respiratory():
         crosswalk_table_name=crosswalk_table_name,
     )
 
-    acq_table = make_acq_table(
-        long_table_name=config["long_table_name"],
-        acq_table_name=config["acq_table_name"],
-    )
-
-    acquisition_task = AcquisitionOperator(
-        postgres_conn_id=GLOBAL_CONST.PG_CONN_ID,
-        ssh_conn_id=GLOBAL_CONST.ACQUISITION_CONN_ID,
-        cronicle_conn_id=GLOBAL_CONST.CRONICLE_CONN_ID,
-        time_type=CONST.LEGACY_ACQ_TIME_TYPE,
-        issue_date=config["issue_date"],
-        source=CONST.PIPELINE_ID,
-        load_table=acq_table,
-        skip_flag=config["skip_acquisition"],
-    )
-
     versioning_tasks = make_versioning_tasks(
         GLOBAL_CONST.PG_CONN_ID,
         CONST.PIPELINE_ID,
@@ -236,12 +215,10 @@ def va_respiratory():
         >> seven_dav
         >> trim
         >> rate_ci
-        >> [versioning_tasks["before"], acq_table]
+        >> versioning_tasks["before"]
     )
     crosswalk_table_name >> geomapping
-    acq_table >> acquisition_task
     versioning_tasks["after"] >> _cleanup
-    acquisition_task >> _cleanup
 
 
 va_respiratory()

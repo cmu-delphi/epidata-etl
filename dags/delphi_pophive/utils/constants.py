@@ -26,7 +26,6 @@ OWNER = "cmu-delphi" if _IS_LOCAL else "PopHIVE"
 # "week", then the second report in a week will be treated as a patch. If
 # "hour", then the second report in an hour will be treated as a patch. And so
 # on.
-LEGACY_ACQ_TIME_TYPE = "week"
 
 # Github info
 GITHUB_PREFIX = "pophive_cosmos"
