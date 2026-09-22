@@ -81,9 +81,9 @@ class QuartzSource(NamedTuple):
     key: str  # "covid" / "flu" -- builds this assay's own asset/backfill dag_id: f"quartz_{key}_..."
     stash_prefix: str  # S3 prefix for this assay under the quartz_default connection's bucket
     lake_prefix: str  # filename token for the RAW drop, re-homed into our own lake by
-    #                   quartz_asset.py -- this is also what quartz_pipeline.py dispatches on now
-    #                   (the pipeline reads the raw file's own S3FileMetadata + affected_dates from
-    #                   the asset event; it no longer receives a separate aggregated delivery file).
+    #                   quartz_asset.py (or copied directly by quartz_{key}_backfill_asset) --
+    #                   this is also what quartz_pipeline.py dispatches on, via the raw file's
+    #                   own S3FileMetadata carried in the asset event.
     signal_prefix: str  # e.g. "covid_ag" / "flu_ag"
 
 
