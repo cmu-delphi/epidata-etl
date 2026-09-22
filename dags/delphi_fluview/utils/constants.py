@@ -6,9 +6,17 @@ loops over. ``README.md`` explains the pipeline and defines the terms;
 ``INDICATOR_ANALYSIS_SUMMARY.md`` records the naming and geo decisions.
 """
 
+import os
 import re
 
 from airflow.sdk import Asset
+
+from dags.common.core import constants as GLOBAL_CONST
+
+# Name this unique to your DAG, so we can target this setting in our Astro deploys.
+SCHEDULE_OVERRIDE = os.getenv("FLUVIEW_ASSET_SCHEDULE", None)
+# Continuous everywhere except local, where it's manual (set SCHEDULE_OVERRIDE to change).
+SCHEDULE = SCHEDULE_OVERRIDE or (None if GLOBAL_CONST.RUNTIME_ENVIRONMENT == "local" else "@continuous")
 
 PIPELINE_ID = "fluview"
 
@@ -124,11 +132,14 @@ RESP_LAB_PH_COLUMNS = [
 ]
 
 # --------------------------------------------------------------------------- #
-# Signal vocabulary: raw column -> published ``signal`` name. ``exclude_geo_types``
-# nulls the column for those geo types before the melt. Signal names carry no
-# sheet prefix because each sheet is its own cast-api source (README "Three
-# tables, one DAG").
+# Signal vocabulary: raw column -> published ``signal`` name plus an optional
+# ``age_group`` (default ``ALL_AGES``). ``exclude_geo_types`` nulls the column for
+# those geo types before the melt. Signal names carry no sheet prefix because
+# each sheet is its own cast-api source (README "Three tables, one DAG").
 # --------------------------------------------------------------------------- #
+
+# age_group value for rows not split by age; same vocabulary as pophive/nickel.
+ALL_AGES = "all"
 
 ILINET_SIGNALS = {
     # State-level weighted ILI is suppressed by CDC and not comparable; drop it.
@@ -137,13 +148,13 @@ ILINET_SIGNALS = {
     "ilitotal": {"signal": "num_ili"},
     "num_providers": {"signal": "num_providers"},
     "total_patients": {"signal": "num_patients"},
-    # Age-split ILI numerators, named by age range. age_25_64 overlaps on purpose.
-    "age_0_4": {"signal": "num_ili_age_0_4"},
-    "age_5_24": {"signal": "num_ili_age_5_24"},
-    "age_25_64": {"signal": "num_ili_age_25_64"},
-    "age_25_49": {"signal": "num_ili_age_25_49"},
-    "age_50_64": {"signal": "num_ili_age_50_64"},
-    "age_65": {"signal": "num_ili_age_65"},
+    # Age strata of num_ili. 25-64 is a retired coarser band that overlaps 25-49 and 50-64.
+    "age_0_4": {"signal": "num_ili", "age_group": "0-4"},
+    "age_5_24": {"signal": "num_ili", "age_group": "5-24"},
+    "age_25_64": {"signal": "num_ili", "age_group": "25-64"},
+    "age_25_49": {"signal": "num_ili", "age_group": "25-49"},
+    "age_50_64": {"signal": "num_ili", "age_group": "50-64"},
+    "age_65": {"signal": "num_ili", "age_group": "65+"},
 }
 
 RESP_LAB_CLINICAL_SIGNALS = {
@@ -175,6 +186,7 @@ LONG_TABLE_PRIMARY_KEYS = {
     "signal": "TEXT",
     "geo_type": "TEXT",
     "geo_value": "TEXT",
+    "age_group": "TEXT",
     "fill_method": "TEXT",
     "time_value": "DATE",
 }
@@ -187,8 +199,8 @@ VERSIONING_SCHEMA = {
     "column_types": LONG_TABLE_COLUMNS,
     "primary_keys": list(LONG_TABLE_PRIMARY_KEYS.keys()),
     "value_columns": ["value"],
-    # Flu subtype and age bucket are folded into the signal name, so no extra keys.
-    "metadata_keys": ["signal", "fill_method", "geo_type", "geo_value"],
+    # Flu subtype is folded into the signal name; age is its own key.
+    "metadata_keys": ["signal", "age_group", "fill_method", "geo_type", "geo_value"],
     "partition_values": None,
 }
 

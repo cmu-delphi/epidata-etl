@@ -112,7 +112,10 @@ def flusurv():
             "from_table_name": config["pull_table_name"],
             "columns": CONST.CSV_COLUMNS,
             "state_locations": sorted(CONST.STATE_LOCATIONS),
-            "non_state_geo_type": CONST.NON_STATE_GEO_TYPE,
+            "msa_location_codes": CONST.MSA_LOCATION_CODES,
+            "nation_location_codes": CONST.NATION_LOCATION_CODES,
+            "misc_locations": sorted(CONST.MISC_LOCATIONS),
+            "fallback_geo_type": CONST.FALLBACK_GEO_TYPE,
         },
     )
 

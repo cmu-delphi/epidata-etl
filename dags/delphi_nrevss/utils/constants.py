@@ -97,6 +97,11 @@ SIGNAL_AGGREGATIONS = {
     "positive_tests_5wav": "SUM",
     "pct_positive_3wav": "AVG",
 }
+# Geomap crosswalk version to pin (registered by the geomap manager DAG); matches NSSP.
+CROSSWALK_VERSION = 20251017
+# Geos aggregated up from the state level via the geomapper.
+CENSUS_GEOS = ["census_region", "census_division"]
+
 # Ignore these files during backfill. These can either be temporary or permanent
 # workarounds. Try to annotate a quick reason why files are ignored.
 IGNORED_FILES = {}
