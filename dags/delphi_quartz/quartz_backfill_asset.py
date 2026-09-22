@@ -38,6 +38,7 @@ guarantees drops land chronologically, not emission order.
 from datetime import datetime
 
 import pendulum
+import structlog
 from airflow.sdk import Metadata, dag, task
 
 import dags.common.core.constants as GLOBAL_CONST
@@ -54,7 +55,10 @@ from dags.delphi_quartz.utils.quartz_stash_client import (
     get_stash_csv_key,
     list_stash_drops,
     parse_drop_folder,
+    stash_csv_has_records,
 )
+
+logger = structlog.get_logger("quartz_backfill_asset")
 
 DAG_PARAMS = (
     GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS | GLOBAL_CONST.DAG_CONTROL_PARAMS | GLOBAL_CONST.BACKFILL_DAG_RUN_PARAMS
@@ -107,6 +111,11 @@ def make_quartz_backfill_asset(source: CONST.QuartzSource):
                     dest_key=dest_key,
                     gzip_content=True,
                 )
+                # Copied to the lake above regardless; just never emitted.
+                if not stash_csv_has_records(CONST.STASH_AWS_CONN_ID, stash_bucket, source_key):
+                    logger.warning("Skipping header-only stash drop (no test records)", drop_folder=drop_folder)
+                    continue
+
                 result.append(S3FileMetadata.from_s3_filename(dest_key).__dict__)
 
             # Sets build_metadata_tables/finalize_versioning_with_indices: False on

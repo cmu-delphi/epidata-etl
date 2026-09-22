@@ -87,6 +87,24 @@ def get_stash_csv_key(stash_aws_conn_id: str, stash_bucket: str, drop_folder: st
     return csv_keys[0]
 
 
+def stash_csv_has_records(stash_aws_conn_id: str, stash_bucket: str, source_key: str, peek_bytes: int = 8192) -> bool:
+    """False when a stash CSV carries only its header row (no test records).
+
+    Emitting one stalls a backfill for 24h: the pipeline fails upstream of
+    versioning, so `dequeue_run` never clears its `run_queue` entry and
+    `wait_for_queue_ordering` blocks every later-dated run. Callers still copy
+    the drop to the lake (the watermark has to advance), just don't emit it.
+    """
+    from airflow.providers.amazon.aws.hooks.s3 import S3Hook
+
+    s3_hook = S3Hook(aws_conn_id=stash_aws_conn_id)
+    s3_object = s3_hook.get_key(source_key, stash_bucket)
+    head = s3_object.get(Range=f"bytes=0-{peek_bytes - 1}")["Body"].read()
+    # utf-8-sig: these exports carry a BOM.
+    _header, _newline, rest = head.decode("utf-8-sig", errors="replace").partition("\n")
+    return bool(rest.strip())
+
+
 def build_lake_filename(drop_folder: str, lake_prefix: str, pipeline_id: str = CONST.PIPELINE_ID) -> str:
     """The S3 key this drop gets re-homed to in our own managed lake.
 
