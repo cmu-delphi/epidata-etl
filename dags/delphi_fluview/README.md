@@ -151,8 +151,13 @@ issue added to the name: `fluview/<YYYYMMDD>/<tier>_<issue>_<YYYYMMDDTHHMMSS>.zi
   pull at all, with a warning), but keys it by the issue's *first* pull date at
   `T000000`, which is legacy's `release_date`. Legacy itself kept the first
   release date and the last values; keying by the last pull's real time would
-  make as-of queries lag legacy by up to a week. The tool fails if two issues
-  share a first pull date. This reproduces legacy's final state with about one
+  make as-of queries lag legacy by up to a week, and the first pull is sometimes
+  a placeholder that CDC filled in later (202410, 202511). The reverse also
+  happens: CDC's metadata, which names the issue, can lag its data, so a pull
+  can carry the next week's release under the old label (202536 on 2025-09-19).
+  Such pulls are listed in the tool's `EXCLUDED_PULLS`, and extraction fails if
+  a chosen zip holds a week past its issue. The tool fails if two issues share a
+  first pull date. This reproduces legacy's final state with about one
   fifteenth of the runs; repeated pulls would add versions and `pipeline_runs`
   rows without changing the final state. `--all-pulls` replays every pull as its
   own version under its real pull timestamp.
