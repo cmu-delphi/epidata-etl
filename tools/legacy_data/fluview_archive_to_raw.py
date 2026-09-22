@@ -13,13 +13,20 @@ issue. By default the last pull per issue that has all four geo tiers is kept
 bytes come from that last full pull, but it is keyed by the issue's *first*
 pull date across the archive at a fixed midnight time (matching the legacy
 `release_date`); `--all-pulls` keeps each zip's own real pull date and time.
+The last pull is used because CDC sometimes revises an issue mid-week (a
+placeholder or missing file filled in later); legacy's final state is the last
+pull. Pulls in EXCLUDED_PULLS are skipped: CDC's metadata (which names the
+issue) can lag its data, so a pull can carry the next week's release under the
+old issue label. Extraction fails if a chosen zip holds a week past its issue.
 The output path is `fluview/<YYYYMMDD>/<tier>_<issue>_<YYYYMMDD>T<HHMMSS>.zip`,
 which `fluview_backfill_asset.py` reads. See dags/delphi_fluview/README.md
 ("Legacy replay").
 """
 
+import io
 import re
 import tarfile
+import zipfile
 from pathlib import Path
 from typing import Optional
 
@@ -33,6 +40,11 @@ DEFAULT_MIN_ISSUE = 201740
 
 TIERS = ("nat", "hhs", "cen", "sta")
 ZIP_NAME_RE = re.compile(r"ilinet_(nat|hhs|cen|sta)_(\d{6})_(\d{8})_(\d{6})\.zip$")
+
+# Pulls whose CSVs already hold the next issue's release under the old label
+# (issue, pull_date, pull_time). 202536's last pull carried week 37, published
+# 2025-09-19, before the metadata rolled the issue over at midnight.
+EXCLUDED_PULLS = {(202536, "20250919", "160001")}
 
 app = typer.Typer(add_completion=False)
 
@@ -78,7 +90,7 @@ def select_pulls(infos: list[ZipInfo], min_issue: int, all_pulls: bool) -> dict[
     """
     by_issue: dict[int, dict[tuple[str, str], dict[str, str]]] = {}
     for info in infos:
-        if info.issue < min_issue:
+        if info.issue < min_issue or (info.issue, info.pull_date, info.pull_time) in EXCLUDED_PULLS:
             continue
         pull_key = (info.pull_date, info.pull_time)
         by_issue.setdefault(info.issue, {}).setdefault(pull_key, {})[info.tier] = info.member_name
@@ -123,8 +135,24 @@ def select_pulls(infos: list[ZipInfo], min_issue: int, all_pulls: bool) -> dict[
     return selected
 
 
+def max_ilinet_week(zip_bytes: bytes) -> int:
+    """Latest YEARWEEK in the zip's ILINet.csv; rows before the header are skipped."""
+    with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
+        lines = zf.read("ILINet.csv").decode("utf-8", "replace").splitlines()
+    weeks = []
+    for line in lines:
+        cols = line.split(",")
+        if len(cols) > 3 and cols[2].isdigit() and cols[3].isdigit():
+            weeks.append(int(cols[2]) * 100 + int(cols[3]))
+    return max(weeks)
+
+
 def extract_selected(archive: Path, selected: dict[str, str], out_dir: Path, dry_run: bool) -> tuple[int, int]:
-    """Second pass over the tar: copy the selected zips into the live S3 layout, keyed by their output stamp."""
+    """Second pass over the tar: copy the selected zips into the live S3 layout, keyed by their output stamp.
+
+    Fails if a zip's ILINet data runs past its issue label, which means the pull
+    belongs in EXCLUDED_PULLS.
+    """
     zips_read = 0
     zips_written = 0
     with tarfile.open(archive, "r:gz") as tar:
@@ -144,6 +172,9 @@ def extract_selected(archive: Path, selected: dict[str, str], out_dir: Path, dry
                 continue
             out_path.parent.mkdir(parents=True, exist_ok=True)
             zip_bytes = tar.extractfile(member).read()
+            week = max_ilinet_week(zip_bytes)
+            if week > int(issue_str):
+                raise RuntimeError(f"{member.name} holds week {week} past issue {issue_str}; add it to EXCLUDED_PULLS")
             out_path.write_bytes(zip_bytes)
             zips_written += 1
     return zips_read, zips_written
