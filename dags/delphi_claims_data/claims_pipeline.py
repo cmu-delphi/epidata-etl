@@ -5,7 +5,6 @@ from airflow.sdk import dag, task
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_claims_data.utils.constants as CONST
-from dags.common.pipeline.operators.acq_operator import AcquisitionOperator
 from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
 from dags.common.pipeline.utils.crosswalk import resolve_crosswalk_table_task
 from dags.common.pipeline.utils.helper_functions import (
@@ -109,16 +108,6 @@ def claims_data():
         indicator_source=config["source"],
     )
 
-    acquisition_task = AcquisitionOperator(
-        postgres_conn_id=GLOBAL_CONST.PG_CONN_ID,
-        ssh_conn_id=GLOBAL_CONST.ACQUISITION_CONN_ID,
-        cronicle_conn_id=GLOBAL_CONST.CRONICLE_CONN_ID,
-        load_table=f"{CONST.PIPELINE_ID}.{config['long_table_name']}",
-        issue_date=config["report_date"],
-        source="health_system_partners",
-        skip_flag=config["skip_acquisition"],
-    )
-
     # One parameterized versioning group: `source` (inpatient_adm or
     # outpatient_ov) resolves at runtime to pick the versioned table.
     versioning_group = make_versioning_tasks(
@@ -146,11 +135,10 @@ def claims_data():
         >> geomap
         >> smooth
         >> censor_insert
-        >> [acquisition_task, versioning_group["before"]]
+        >> versioning_group["before"]
     )
     crosswalk_table_name >> geomap
     versioning_group["after"] >> cleanup
-    acquisition_task >> cleanup
 
 
 claims_data()

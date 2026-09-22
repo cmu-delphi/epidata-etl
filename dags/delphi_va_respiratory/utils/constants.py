@@ -36,7 +36,6 @@ LONG_TABLE_NAME = "long"
 # VA-enrollee crosswalk version (population column = VA county enrollees).
 
 CROSSWALK_VERSION = "va"
-LEGACY_ACQ_TIME_TYPE = "day"
 
 # Case geos are county-derived (via va_facility) and vaccine geos are state-derived
 # va_facility is the source grain and is published directly.
