@@ -216,27 +216,3 @@ def nndss_geomapping(
     ):
         logger.info("stage rowcount", step="geomapped", geo_type=geo_type, signal=signal, rows=rows)
     log_rows(pg_hook, CONST.PIPELINE_ID, long_table_name, step="long_total")
-
-
-@task
-def make_acq_table(from_table_name: str, acquisition_table_name: str, **context):  # pragma: no cover
-    pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-    pg_hook.run_template(
-        sql=f"""
-            DROP TABLE IF EXISTS {acquisition_table_name};
-            CREATE TABLE {acquisition_table_name} AS
-            SELECT time_value, geo_type, geo_value,
-                signal || CASE
-                              WHEN fill_method = 'source' THEN ''
-                              WHEN fill_method = 'ave'    THEN '_fa'
-                              WHEN fill_method = 'zero'   THEN '_fz'
-                          END AS signal,
-                value
-            FROM {from_table_name};
-            CREATE INDEX ON {acquisition_table_name} (geo_type, signal, time_value);
-        """,
-        params={},
-        context=context,
-    )
-
-    return acquisition_table_name

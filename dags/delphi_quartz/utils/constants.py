@@ -190,20 +190,23 @@ AGE_GROUPS = [
 # Geography
 # ============================================================================
 #
-# msa/hrr are NOT implemented in this first pass -- the crosswalk already
-# supports zip->msa/zip->hrr (verified directly against crosswalk_20251017),
-# so adding them is mostly a matter of extending GEO_LEVELS and the
-# parent-state lookup in compute_smoothed_county.sql to a general
-# compute_smoothed_with_parent.sql; see INDICATOR_ANALYSIS_SUMMARY.md.
+# msa/hrr use the same generic zip->geo_res geomap/insert path as every other
+# level here (verified directly against crosswalk_20251017) -- no borrowing,
+# unlike county (see BORROWING_GEO_LEVELS below): kept as a first pass rather
+# than generalizing insert_smoothed_signal_county.sql's parent-state lookup,
+# since neither hrr nor msa need it to produce a real signal. See
+# INDICATOR_ANALYSIS_SUMMARY.md for the known zip->hrr population-weighting
+# deviation from upstream's GeoMapper (msa is unaffected).
 #
 # Shared by both assays. covidcast-indicators PR #181's flu prototype instead
 # used state/hrr/msa (no county/nation/hhs), citing ~2020-era sample-size
 # concerns -- real 2026 flu volume looks comparable to or higher than covid's,
 # so we start with the same full set used for covid and let real-data
 # validation (same process used for covid) tell us if county needs dropping.
-GEO_LEVELS = ["nation", "hhs", "state", "county"]
+GEO_LEVELS = ["nation", "hhs", "state", "county", "hrr", "msa"]
 # Geo levels that borrow from a parent state when undersampled (matches
-# upstream: state/hhs/nation have no parent to borrow from).
+# upstream: state/hhs/nation have no parent to borrow from). hrr/msa are
+# undersampled too but don't borrow here yet -- see the comment above.
 BORROWING_GEO_LEVELS = ["county"]
 
 CROSSWALK_VERSION = 20251017

@@ -48,7 +48,6 @@ NSSP_SLACK_CONN_ID = "nssp_slack_conn_id"
 # "week", then the second report in a week will be treated as a patch. If
 # "hour", then the second report in an hour will be treated as a patch. And so
 # on.
-LEGACY_ACQ_TIME_TYPE = "week"
 LONG_TABLE_PRIMARY_KEYS = ["signal", "geo_type", "geo_value", "fill_method", "time_value"]
 LONG_TABLE_COLUMN_TYPES = {
     "signal": "TEXT",
