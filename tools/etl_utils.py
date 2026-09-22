@@ -2714,10 +2714,11 @@ def _fm_walk(conn, table: str, relpages: int, batch_blocks: int, vacuum_every: i
         )
         if vacuum_every and n_batches % vacuum_every == 0:
             tv = time.perf_counter()
-            # Reclaim heap space only; scanning the remaining indexes each round costs more than it saves.
-            cur.execute(f"VACUUM (INDEX_CLEANUP OFF) {FM_SCHEMA}.{table}")
+            # Plain VACUUM: pages only become all-visible once dead line pointers are gone,
+            # so INDEX_CLEANUP OFF would make every later pass rescan the whole prefix.
+            cur.execute(f"VACUUM {FM_SCHEMA}.{table}")
             _fm_print_notices(conn)
-            print(f"[{table}] VACUUM (INDEX_CLEANUP OFF) {time.perf_counter() - tv:.1f}s", flush=True)
+            print(f"[{table}] VACUUM {time.perf_counter() - tv:.1f}s", flush=True)
         lo = hi
     return total_rows
 
@@ -2846,7 +2847,8 @@ def migrate_claims_fill_method(
         if i["triggers"]:
             cur.execute(f"ALTER TABLE {FM_SCHEMA}.{t} DISABLE TRIGGER USER")
             print(f"[{t}] triggers disabled")
-        if not keep_indexes:
+        # A start block past the heap means the walk is already done: rebuild only, never drop.
+        if not keep_indexes and start_block < i["relpages"]:
             for idx in idx_defs[t]:
                 if _fm_index_exists(cur, idx["name"]):
                     cur.execute(idx["drop"])
@@ -2858,6 +2860,8 @@ def migrate_claims_fill_method(
         print(f"[{t}] walk done: {rows:,} rows relabelled")
 
         if not keep_indexes:
+            # Bigger sort memory for the one-off rebuilds; the server default is ~254 MB.
+            cur.execute("SET maintenance_work_mem = '2GB'")
             for idx in idx_defs[t]:
                 if _fm_index_exists(cur, idx["name"]):
                     print(f"[{t}] already present: {idx['name']}")
