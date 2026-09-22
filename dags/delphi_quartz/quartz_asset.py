@@ -1,10 +1,12 @@
 """Manage the datalake asset for the Quartz Instrument antigen tests (covid + flu).
 
-Unlike every other source in this repo, Quartz data doesn't arrive via any
-fetch this DAG performs itself: a private feed (historically IMAP email, now
-S3 per covidcast-indicators) is handled entirely outside Airflow, and an
-external process deposits raw daily CSVs into a separate "stash" bucket/
-connection (`quartz_default`) under `{stash_prefix}/{YYYY_MM_DD_HH_MM}/*.csv`
+Like claims data (delivered via a private SFTP server this repo only scans,
+never fetches from actively -- see `claims_asset.py`), Quartz data arrives
+through a private channel Delphi doesn't control the timing of, not an API
+or dataset this DAG queries directly: a private feed (historically IMAP
+email, now S3 per covidcast-indicators) is handled entirely outside Airflow,
+and an external process deposits raw daily CSVs into a separate "stash"
+bucket/connection (`quartz_default`) under `{stash_prefix}/{YYYY_MM_DD_HH_MM}/*.csv`
 -- one prefix per assay (`quartz-sars` for covid, `quartz-flu` for flu; see
 `constants.SOURCES`). All this DAG does is notice a new drop and re-home it
 into our own managed lake (`load_from_s3_to_s3`) -- from that point on it's a
