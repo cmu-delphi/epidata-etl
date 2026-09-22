@@ -23,10 +23,6 @@ the issue it was confirmed under (production's API only exposes the current
 best-known issue per key unless every intermediate issue is requested
 individually, which isn't practical at ~450 issues x 4 geo levels). See
 INDICATOR_ANALYSIS_SUMMARY.md for the full tradeoffs.
-
-`start_date`/`end_date` (both required, see `BACKFILL_DAG_RUN_PARAMS`) bound
-which epiweeks to pull from production, e.g. "2015-01-01"/"2024-12-31" for
-everything production has.
 """
 
 from datetime import datetime

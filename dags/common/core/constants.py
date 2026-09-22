@@ -62,8 +62,8 @@ BACKFILL_DAG_RUN_PARAMS = {
         minLength=1,
         description="Backfill override: required, no default. Identifies the user who ran the backfill.",
     ),
-    "start_date": Param(type="string", format="date"),
-    "end_date": Param(type="string", format="date"),
+    "start_date": Param("0001-01-01", type="string", format="date"),
+    "end_date": Param("9999-01-01", type="string", format="date"),
 }
 
 # Metadata parameters for a given DAG run.
