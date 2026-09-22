@@ -22,13 +22,14 @@ airflow:
           "endpoint_url": "http://minio:9000",
           "bucket_name": "localdev"
         }
-    - conn_id: quartz_stash
+    - conn_id: quartz_default
       conn_type: aws
       conn_login: localdev
       conn_password: localdev4321!
       conn_extra: >
         {
-          "endpoint_url": "http://minio:9000"
+          "endpoint_url": "http://minio:9000",
+          "bucket_name": "localdev"
         }
     - conn_id: socrata_default
       conn_type: socrata

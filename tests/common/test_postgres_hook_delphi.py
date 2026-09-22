@@ -195,6 +195,32 @@ def test_write_csv_text_to_postgres_wrong_order(pg_hook_delphi):
     expected = [(1, "Alice", 25, 95.5), (2, "Bob", 30, 87.2), (3, "Charlie", 35, 92.1)]
     assert result == expected
 
+
+def test_write_csv_text_to_postgres_strips_bom_from_header(pg_hook_delphi):
+    """A leading UTF-8 BOM on the first line must not attach itself to the
+    first column's parsed name (confirmed directly on real Quartz raw drops,
+    2026-09-02). schema_types references columns by their clean names, so an
+    unstripped BOM broke every ALTER COLUMN with "column ... does not exist"
+    the moment any schema_types was supplied -- i.e. this was silent under
+    mode="append"/no schema_types, and only surfaced with real data.
+    """
+    bom_csv_data = "\ufeffid,name,age,score\n1,Alice,25,95.5\n2,Bob,30,87.2"
+    schema_types = {"id": "int4", "name": "text", "age": "int4", "score": "float8"}
+    schema = "test_schema"  # This is created by the pg_hook_delphi fixture.
+    table_name = "test_table"
+
+    pg_hook_delphi.write_csv_text_to_postgres(
+        csv_reader=io.StringIO(bom_csv_data),
+        postgres_table_name=f"{schema}.{table_name}",
+        schema_types=schema_types,
+        mode="drop-create",
+    )
+
+    result = get_table_data(pg_hook_delphi, f"{schema}.{table_name}", "records")
+    expected = [(1, "Alice", 25, 95.5), (2, "Bob", 30, 87.2)]
+    assert result == expected
+
+
 def test_get_df(pg_hook_delphi, sample_csv_data, sample_schema_types):
     """Test getting a Polars DataFrame from Postgres."""
     schema = "test_schema" # This is created by the pg_hook_delphi fixture.

@@ -210,14 +210,31 @@ MAP_ENTIRE_NETWORK_NAMES = {
     "EIP": "network_eip",
     "IHSP": "network_ihsp",
 }
-# The real 2-letter state codes above -> geo_type='state'. Everything else
-# (NY sub-state sites, network-wide aggregates) -> geo_type='flusurv_site',
-# since they aren't real states and shouldn't be confused with full-state-
-# coverage indicators via the standard geo crosswalk. FluSurv-NET's states are
-# themselves sentinel catchments (not full-state population coverage), but at
-# least share the same 2-letter code as other state-level indicators.
+# The real 2-letter state codes above -> geo_type='state'. FluSurv-NET's
+# states are themselves sentinel catchments (not full-state population
+# coverage), but at least share the same 2-letter code as other state-level
+# indicators.
 STATE_LOCATIONS = frozenset(STATE_NAME_TO_ABBR.values())
-NON_STATE_GEO_TYPE = "flusurv_site"
+# NY sub-state sites -> geo_type='msa', using their real CBSA codes -- same
+# sentinel-coverage caveat as the states above, but still their real metro
+# identity.
+MSA_LOCATION_CODES = {
+    "NY_albany": "10580",  # Albany-Schenectady-Troy, NY MSA
+    "NY_rochester": "40380",  # Rochester, NY MSA
+}
+# `network_all` is CDC's own whole-network rollup (not a rollup we'd compute
+# ourselves), so it's reported as geo_type='nation', matching the 'nation'/'us'
+# convention used by other indicators (e.g. nssp, nhsn).
+NATION_LOCATION_CODES = {
+    "network_all": "us",
+}
+# `network_eip`/`network_ihsp` are CDC's partial-network rollups (EIP-only,
+# IHSP-only) -- not a standard geo, so they get a custom geo_type='misc'.
+MISC_LOCATIONS = frozenset({"network_eip", "network_ihsp"})
+# Defensive fallback only. Every location code reaching normalize_table.sql
+# should already be covered by one of the categories above, since
+# `_parse_catchments` drops any catchment `_location_code` can't resolve.
+FALLBACK_GEO_TYPE = "flusurv_site"
 
 # ============================================================================
 # Table schemas
