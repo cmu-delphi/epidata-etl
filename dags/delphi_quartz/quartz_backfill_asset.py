@@ -20,11 +20,25 @@ Ordering: each drop is triggered one at a time (`max_active_tis_per_dag=1`)
 and waited on to completion before the next starts -- the smoothed signal
 reads back trailing history from the versioned table, so drops must land
 chronologically for the 7-day pooling to mean anything. That guarantees
-quartz_{key}_asset_ingestion runs, and finishes, in order; the `quartz`
-pipeline DAG it asset-triggers in turn still fires asynchronously, so this
-carries forward the same "ordering by luck, not a hard guarantee past that
-point" caveat the old single-hop design already had (see nrevss_backfill_asset.py's
-identical note) -- just pushed one hop further downstream than before.
+quartz_{key}_asset_ingestion runs, and finishes, in order; `get_drops_in_range`
+also threads `queue_throttle_assets`/`max_concurrent_pipeline_runs` through
+each drop's trigger conf so the downstream `quartz` pipeline DAG's own
+versioning step (`wait_for_queue_ordering`) enforces the same FIFO order,
+rather than firing asynchronously with no ordering guarantee.
+
+IMPORTANT: unlike nrevss/claims (whose backfill DAGs never touch the live
+ingestion DAG), this one drives `quartz_{key}_asset_ingestion` directly --
+so it can't rely on the usual "pause the live ingestion DAG before running
+its backfill" SOP other pipelines use. That SOP doesn't actually work here:
+a paused DAG's triggered runs stay queued and never execute (Airflow's own
+scheduler behavior, not specific to `TriggerDagRunOperator`), so pausing
+`quartz_{key}_asset_ingestion` would just make this DAG hang waiting on runs
+that can never start. Instead, `quartz_{key}_asset_ingestion` defaults
+`queue_throttle_assets=True` for its own live runs too (see its module
+docstring's `_QUEUE_ORDERING_OVERRIDE_PARAMS` note) -- so a live drop's
+pipeline versioning step correctly waits behind any earlier-dated backfill
+entry still in `run_queue`, without needing live ingestion paused at all.
+No manual pause/unpause step is required before running this DAG.
 """
 
 from datetime import datetime
@@ -88,6 +102,18 @@ def make_quartz_backfill_asset(source: CONST.QuartzSource):
             apply_backfill_order_flags(result, context)
             for entry in result:
                 entry["init_versioning_with_indices"] = False
+                # queue_throttle_assets/max_concurrent_pipeline_runs need to
+                # survive the same "one extra hop" into quartz_asset.py's own
+                # params that init_versioning_with_indices above (and
+                # apply_backfill_order_flags's flags) already do -- without
+                # this, quartz_{key}_asset_ingestion's own DAG_CONTROL_PARAMS
+                # default (queue_throttle_assets=False) silently wins over
+                # this DAG's BACKFILL_DAG_RUN_PARAMS default (True), since
+                # trigger conf only overrides params it explicitly sets. That
+                # left every backfill run's versioning step without the FIFO
+                # ordering protection backfill is supposed to get for free.
+                entry["queue_throttle_assets"] = context["params"]["queue_throttle_assets"]
+                entry["max_concurrent_pipeline_runs"] = context["params"]["max_concurrent_pipeline_runs"]
             return result
 
         # Due to luck (past the point this DAG's own control ends -- see module
