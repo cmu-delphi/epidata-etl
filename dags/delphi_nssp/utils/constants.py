@@ -106,34 +106,6 @@ VERSIONING_SCHEMA = {
     # "partition_values": list(SIGNALS_MAP.values()),
 }
 
-# The GitHub parquet carries a different column set than the Socrata CSV. Both
-# maps below are currently unused. The pipeline runs RAW_*_COLUMNS and
-# SIGNALS_MAP for both sources.
-ALL_GITHUB_COLUMNS = {
-    DATE_COLUMN_NAME: "date",
-    "geography": "text",
-    "county": "text",
-    "fips": "text",
-    "ed_trends_covid": "text",
-    "ed_trends_influenza": "text",
-    "ed_trends_rsv": "text",
-    "hsa": "text",
-    "hsa_counties": "text",
-    "hsa_nci_id": "text",
-    "trend_source": "text",
-    "percent_visits_covid": "float4",
-    "percent_visits_influenza": "float4",
-    "percent_visits_rsv": "float4",
-    "percent_visits_ari": "float4",
-    "ed_trends_ari": "text",
-}
-GITHUB_SIGNALS_MAP = {
-    "percent_visits_covid": "pct_ed_visits_covid",
-    "percent_visits_influenza": "pct_ed_visits_influenza",
-    "percent_visits_rsv": "pct_ed_visits_rsv",
-    "percent_visits_ari": "pct_ed_visits_ari",
-}
-
 # Ignore these files during backfill. These can either be temporary or permanent
 # workarounds. Try to annotate a quick reason why files are ignored.
 IGNORED_FILES = set()
