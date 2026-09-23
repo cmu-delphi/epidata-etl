@@ -2,6 +2,7 @@
 
 import os
 
+import pendulum
 from airflow.sdk import Asset
 
 from dags.common.core.constants import ASSET_SUFFIX, RUNTIME_ENVIRONMENT
@@ -41,6 +42,16 @@ EXTRACT_ONLY_GEOS = ["nation", "county", "hsa_nci"]
 CROSSWALK_VERSION = 20251017
 
 NSSP_SLACK_CONN_ID = "nssp_slack_conn_id"
+# Slack is notified when a github run finishes on this weekday, in SLACK_NOTIFY_TZ.
+SLACK_NOTIFY_WEEKDAY = pendulum.WEDNESDAY
+SLACK_NOTIFY_TZ = "America/New_York"
+SLACK_API_CURL = (
+    "curl -X 'GET' \\\n"
+    "  'https://delphi.cmu.edu/epidata/v5/snapshot/?source=nssp"
+    "&signal=pct_ed_visits_influenza%2Cpct_ed_visits_covid&geo_type=state&fill_method=source&limit=-1"
+    "&columns=signal%2Cfill_method%2Cgeo_value%2Creference_time%2Creport_time%2Cvalue&format=csv&header=true' \\\n"
+    "  -H 'accept: text/csv'"
+)
 
 LONG_TABLE_PRIMARY_KEYS = ["signal", "geo_type", "geo_value", "fill_method", "time_value"]
 LONG_TABLE_COLUMN_TYPES = {
