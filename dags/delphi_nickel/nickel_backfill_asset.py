@@ -77,9 +77,14 @@ def nickel_backfill_dag():
 
     @task(trigger_rule="none_failed_min_one_success")
     def join_files(all_files: list[list[dict]]):
-        return list(chain(*all_files))
+        return sorted(chain(*all_files), key=lambda f: (f["source_date"], str(f["delphi_ts"])))
 
-    @task(outlets=[CONST.ASSET], map_index_template="{{ file_dict.filename }}", trigger_rule="all_done")
+    @task(
+        outlets=[CONST.ASSET],
+        map_index_template="{{ file_dict.filename }}",
+        max_active_tis_per_dag=1,
+        trigger_rule="all_done",
+    )
     def create_asset_events(file_dict, **context):
         file_dict["init_versioning_with_indices"] = False
         merged_file = ensure_dag_params(file_dict, DAG_PARAMS, context)
@@ -94,6 +99,7 @@ def nickel_backfill_dag():
         yield Metadata(asset=CONST.ASSET, extra=merged_file)
 
     all_files = join_files(list_files_per_date.expand(target_date=calculate_dates()))
+    # Emits in map_index (list) order, so the list must be sorted; see docs/BACKFILL_ORDERING.md.
     create_asset_events.expand(file_dict=all_files)
 
 
