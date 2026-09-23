@@ -11,7 +11,6 @@ ASSET_NAME = f"{PIPELINE_ID}_{ASSET_SUFFIX}"
 ASSET = Asset(ASSET_NAME)
 
 
-# Schedule override based on environment
 SCHEDULE_OVERRIDE = os.getenv("NWSS_ASSET_SCHEDULE", None)
 # Continuous everywhere except local, where it's manual (set SCHEDULE_OVERRIDE to change).
 SCHEDULE = SCHEDULE_OVERRIDE or (None if RUNTIME_ENVIRONMENT == "local" else "@continuous")
@@ -40,14 +39,13 @@ PCR_TARGET_SIGNAL_MAP = {
     "fluav a h5": "flu_h5",
 }
 
-# data-aware constants (column names, types, and values)
 # summaries from https://data.cdc.gov/Public-Health-Surveillance/CDC-Wastewater-Data-for-SARS-CoV-2/j9g8-acpt/about_data
 ALL_NWSS_COLUMNS = {
     "record_id": "TEXT",  # this is their pk
     "site": "TEXT",  # unique id per plant
     "state_territory": "TEXT",  # 2 letter abbreviation
     "source": "TEXT",  # public health depts, verily/biobot, scan
-    "county_fips": "TEXT",  # fips
+    "county_fips": "TEXT",
     "counties_served": "TEXT",  # names equivalent of fips
     "population_served": "INT",  # people served by the site
     "sample_collect_date": "DATE",  # when sampled
@@ -55,15 +53,15 @@ ALL_NWSS_COLUMNS = {
     "sample_matrix": "TEXT",  # e.g. raw influent, settled
     "sample_location": "TEXT",  # at a plant, community scale septic
     "flow_rate": "DOUBLE PRECISION",  # measure of flow over 24hrs million gallons/day
-    "concentration_method": "TEXT",  # yep
+    "concentration_method": "TEXT",
     "pasteurized": "boolean",  # was the sample heat treated?
-    "pcr_type": "TEXT",  # qPRC, dPCR, ddPCR
-    "extraction_method": "TEXT",  # yep
-    "major_lab_method": "INT",  # summary usable to distinguish comparable groups of data; this is probably the most important variable
+    "pcr_type": "TEXT",  # qPCR, dPCR, ddPCR
+    "extraction_method": "TEXT",
+    "major_lab_method": "INT",  # summary that distinguishes comparable groups of data; probably the most important variable
     "inhibition_detect": "BOOLEAN",  # whether there's interference
     "inhibition_adjust": "BOOLEAN",  # whether inhibition_detect was adjusted for
     "ntc_amplify": "BOOLEAN",  # PCR contamination
-    "pcr_target": "TEXT",  # target disease; likely redundant with the source
+    "pcr_target": "TEXT",  # measured target; maps to a signal via PCR_TARGET_SIGNAL_MAP
     "pcr_gene_target_agg": "TEXT",  # the targeted genes to quantify the result
     "pcr_target_avg_conc": "DOUBLE PRECISION",  # one of the target values
     "pcr_target_units": "TEXT",  # units of the above

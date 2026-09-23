@@ -121,9 +121,6 @@ def nndss():
         crosswalk_table_name=crosswalk_table_name,
     )
 
-    # 1. Create long table of all the data: signal, week_end, geo_value, fill_method, value. (done above)
-    # 2. Setup versioning tables and triggers.
-    # 3. Load everything from the single table into the versioned table.
     versioning_tasks = make_versioning_tasks(
         GLOBAL_CONST.PG_CONN_ID,
         CONST.PIPELINE_ID,

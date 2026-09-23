@@ -1,7 +1,7 @@
--- Normalize NNDSS table: convert MMWR year+week to YYYYWW format and clean data.
+-- Normalize NNDSS table: convert MMWR year+week to YYYYWW format, drop region
+-- aggregates, excluded locations, and all-null rows, and cast/rename columns.
 DROP TABLE IF EXISTS {{ params.source }}.{{ params.to_table_name }};
 
--- Create normalized table with time_value as YYYYWW integer
 CREATE TABLE {{ params.source }}.{{ params.to_table_name }} AS
 SELECT
     states,
@@ -24,7 +24,7 @@ DELETE FROM {{ params.source }}.{{ params.to_table_name }} WHERE
     {{ key }} IS NULL {{ " AND " if not loop.last else "" }}
 {% endfor -%};
 
--- Rename columns to match internal naming conventions
+-- Cast and rename columns to internal names.
 {% for old_name, col_type, new_name in params.rename_column_mapping -%}
 ALTER TABLE {{ params.source }}.{{ params.to_table_name }} ALTER COLUMN {{ old_name }} TYPE {{ col_type }} USING {{ old_name }}::{{ col_type }};
 ALTER TABLE {{ params.source }}.{{ params.to_table_name }} RENAME COLUMN {{ old_name }} TO {{ new_name }};

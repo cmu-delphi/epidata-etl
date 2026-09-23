@@ -18,16 +18,14 @@ def _load_column_map() -> list[tuple[str, str, str, bool]]:
 
 COLUMN_MAP: list[tuple[str, str, str, bool]] = _load_column_map()
 
-# How often the sensor polls for new data
+# Sensor poll interval and give-up timeout.
 POKE_INTERVAL_IN_MIN = 10
 TIMEOUT_IN_DAYS = 8
-# Schedule override based on environment
 SCHEDULE_OVERRIDE = os.getenv("NHSN_SOCRATA_ASSET_SCHEDULE", None)
 # Continuous everywhere except local, where it's manual (set SCHEDULE_OVERRIDE to change).
 SCHEDULE = SCHEDULE_OVERRIDE or (None if RUNTIME_ENVIRONMENT == "local" else "@continuous")
 
 
-# asset and dag information
 PIPELINE_ID = "nhsn"
 ASSET_NAME = f"{PIPELINE_ID}_{ASSET_SUFFIX}"
 ASSET = Asset(ASSET_NAME)
