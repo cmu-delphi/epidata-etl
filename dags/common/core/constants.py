@@ -7,6 +7,8 @@ import os
 from airflow.sdk import Param
 
 RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT", "local")
+# Manual smoke-test DAGs in dags/test/ are only registered outside production.
+TEST_DAGS_ENABLED = RUNTIME_ENVIRONMENT in ("local", "development")
 ASSET_SUFFIX = "raw_asset"
 
 # DAG tags
