@@ -34,7 +34,8 @@ With what thresholds?
 And to whom -- publicly, or only limited to specific API key holders?
 -->
 
-Public domain: CDC data, [government work](https://www.usa.gov/government-works). delphi-epidata already publishes this dataset publicly via the `flusurv` endpoint with no restrictions; we're mirroring that.
+Public domain: CDC data, [government work](https://www.usa.gov/government-works).
+`delphi-epidata` already publishes this dataset publicly via the `flusurv` endpoint with no restrictions; we're mirroring that.
 
 ### Values
 <!--
@@ -57,6 +58,19 @@ GRASP reports a **rate** (hospitalizations per 100,000 population in the catchme
 Every `rate_*` column becomes its own `signal` value in the long table, named after the raw column itself (not remapped/abbreviated), to stay consistent with the field names already documented in delphi-epidata's `docs/api/flusurv.md` -- anyone who knows that API already knows these names.
 
 We do **not** carry the numeric `epiweek` or descriptive `season` columns into the long table; both are either redundant with `time_value` or purely descriptive.
+
+Don't add in RSV and COVID yet, only after migration date (unless it's easy).
+
+#### Demographic splits
+
+Many groups: age groups (many many, and many overlapping), race/ethnicity, sex, flu A/B.
+
+TODO: add info about these legacy signals to epiportal
+
+#### Backfill
+
+Significant
+
 
 ### Uncertainty
 <!--
@@ -87,13 +101,39 @@ What additional geos do we want to publish?
 Do any need new geotypes supported in the geomapper?
 -->
 
-GRASP reports 23 catchments (22 in delphi-epidata's `labels/flusurv_locations.txt`, plus North Carolina, which joined in 2023-24):
+GRASP reports 23 catchments (22 in delphi-epidata's `labels/flusurv_locations.txt`, plus North Carolina, which joined in 2023-24).
+Participating regions were chosen to be representative of the entire country, demographically, etc (without having to actually track all states).
+Each Flusurv-NET "catchment" area is a contiguous set of counties that agreed to participate in datasharing, that have very sparsely populated boundaries so that we can be quite sure that people within that catchment went within the catchment for medical care.
 
-- **18 real US states** (sentinel catchments, not full-state population coverage): CA, CO, CT, GA, IA, ID, MD, MI, MN, NC, NM, OH, OK, OR, RI, SD, TN, UT. Several are historical only: ID, OK and SD end in 2011, RI in 2013, IA is intermittent (last data 2022), and OH has no data after 2025w17. We carry every site's history as-is.
+- **18 US "states"** (sentinel catchments, not full-state population coverage): CA, CO, CT, GA, IA, ID, MD, MI, MN, NC, NM, OH, OK, OR, RI, SD, TN, UT. Several are historical only: ID, OK and SD end in 2011, RI in 2013, IA is intermittent (last data 2022), and OH has no data after 2025w17. We carry every catchment's history as-is.
 - **2 NY sub-state sites:** `NY_albany`, `NY_rochester`.
 - **3 network-wide aggregates:** `network_all`, `network_eip`, `network_ihsp` (CDC-computed rollups across the whole FluSurv-NET / EIP / IHSP networks respectively). **Their membership changes over time** as sites join and leave (roughly 10 sites in 2003-04, 17-18 from 2010-11, NC added 2023-24, OH gone from 2025-26). Because these are per-100k rates over the covered population rather than summed counts, a site leaving changes *what population is represented* but does not mechanically shift the level. We publish them unchanged; consumers should read CDC's methods page for the site roster by season.
 
-The `state` map in `utils/constants.py` covers every US state, not just the ones GRASP reports today, so a newly added catchment is ingested rather than skipped.
+The `state` map in `utils/constants.py` covers every US state, not just the ones GRASP reports today, so a newly added catchment reported under a state name, as in the current naming scheme, will be ingested rather than skipped.
+
+**Decision as of Aug 4 2026:** the "states" are mirrored as `geo_type='state'` (joinable with other state-level indicators via the normal 2-letter code), everything else gets a new custom `geo_type='flusurv_site'`. We deliberately do **not** run this data through the standard geo crosswalk (`run_geomap`) to produce `hhs`/`census_region`/`census_division`/`nation` rollups: these are non-representative sentinel catchments, not full-population samples, so a population-weighted aggregate across them would imply a level of national coverage the data doesn't have. This matches delphi-epidata's own behavior (it serves `location` as a single flat field with no derived aggregates).
+
+As of Sept 4 2026, agree that we should report each catchment as `geo_type='state'` as the state that contains it.
+Agree that this "state" data should generally NOT be geoaggregated to our standard set of geotypes.
+This is because catchments were designed to be nationally representative.
+We don't know anything about how representative they are at lower geotypes (TODO Roni thinks it's possible that they are also representative at HHS level and that we could geomap to that level).
+Aggregating to national level should be fine, though -- this should be essentially what the `network_*` geos report.
+
+However, not sure that `flusurv_site` geo_type is useful.
+
+TODO maybe `NY_albany` and `NY_rochester` could be mirrored under MSA? Yeah, makes sense. Note in docs "Not necessarily true MSAs, but"
+TODO Not sure about `network_*` -- they're national, more or less, but have 3 types.
+Are the networks even important to distinguish? Note: important to keep if we want to mirror exactly. Also they're available in our legacy system, so if we want to match that, should keep.
+Report `network_all` as "national" -- but note in docs.
+Report the other two networks as special values also at the "nation" level.
+E.g. from `network_all`, report "pct_positive" at "nation" level.
+From `network_eip`, report "pct_positive_eip" at "nation" level, etc.
+
+- TODO (future question for documentation) do catchments cross state boundaries? usually referred to by state name, and organized by state that the catchment falls within, so think that they usually/always/mostly fall within a single state. Roni thinks there may be papers out there using this data that address this.
+- TODO aggregate to nation just by averaging together catchment areas by pop -- they're designed to be representative of the nation as a whole
+- Should we disaggregrate catchments into counties and then reaggregate counties to our set of standard geolevels? No, we're missing many counties so no reason to do this
+
+TODO what counties, etc to catchments map to? if we had that maybe would change our decision
 
 **Decision:** the real states get `geo_type='state'` (joinable with other state-level indicators via the normal 2-letter code); the two NY sub-state sites get `geo_type='msa'` with their real CBSA codes (`NY_albany`→`10580`, `NY_rochester`→`40380`); `network_all` (CDC's own whole-network rollup) gets `geo_type='nation', geo_value='us'`, matching the `nation`/`us` convention other indicators (nssp, nhsn) already use; `network_eip`/`network_ihsp` (CDC's EIP-only/IHSP-only partial-network rollups, not a standard geo) get a custom `geo_type='misc'`. None of these are aggregates we compute ourselves -- each is already CDC's own reported value at that catchment, just relabeled with the geo identity it actually has. We still deliberately do **not** run FluSurv-NET through the standard geo crosswalk (`run_geomap`) to produce `hhs`/`census_region`/`census_division` rollups **across states**: those would be population-weighted aggregates over non-representative sentinel catchments, implying a level of coverage the data doesn't have. This matches delphi-epidata's own behavior (it serves `location` as a single flat field with no derived aggregates).
 
@@ -123,6 +163,8 @@ What is coverage like in different areas? If there are regions undersampled comp
 This has the effect of treating each regional value as fully representative of it's population.
 However, it's possible that sample size in a region is so tiny or known to be so biased that we don't trust it to be representative for that region.
 -->
+
+N/A, not doing any special processing where order matters.
 
 #### Asset pipeline (`flusurv_asset_ingestion`)
 

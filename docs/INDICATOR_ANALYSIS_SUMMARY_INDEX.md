@@ -14,3 +14,6 @@ After creating a new indicator spec document, link to the new spec document here
 - [Quartz Instrument Antigen Tests (COVID + Flu)](https://github.com/cmu-delphi/epidata-etl/blob/dev/dags/delphi_quartz/INDICATOR_ANALYSIS_SUMMARY.md)
 - [FluSurv-NET](https://github.com/cmu-delphi/epidata-etl/blob/dev/dags/delphi_flusurv/INDICATOR_ANALYSIS_SUMMARY.md)
 - [RVDSS](https://github.com/cmu-delphi/epidata-etl/blob/dev/dags/delphi_rvdss/INDICATOR_ANALYSIS_SUMMARY.md)
+- [Flusurv](https://github.com/cmu-delphi/epidata-etl/blob/dev/dags/delphi_flusurv/INDICATOR_ANALYSIS_SUMMARY.md)
+- [NCHS Mortality](https://github.com/cmu-delphi/epidata-etl/blob/dev/dags/delphi_nchs_mortality/INDICATOR_ANALYSIS_SUMMARY.md)
+- Quartz

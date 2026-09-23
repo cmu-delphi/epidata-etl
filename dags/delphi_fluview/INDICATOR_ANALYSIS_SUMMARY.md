@@ -48,7 +48,40 @@ What are the units of the raw data?
 Which units to we want to keep vs transform (e.g. percents to proportions)?
 -->
 
+Endpoint naming:
+
+| cast-api source           | legacy (Epidata V3) table     | comparable? |
+| ------------------------- | ---------------- | -------------- |
+| fluview_ilinet            | fluview          | yes |
+| fluview_resp_lab_clinical | fluview_clinical | yes |
+| fluview_resp_lab_ph       | fluview_public   | NO - this info was not captured in old pipeline. |
+
+
 #### ILINet fields
+
+`fluview_ilinet` has 10 signals
+
+| CDC column        | new signal        | legacy column | geo coverage |
+| ----------------- | ----------------- | ------------- | ------------- |
+| %UNWEIGHTED ILI   | ili               | ili           | all tiers |
+| % WEIGHTED ILI    | wili              | wili          | no state  (1) |
+| ILITOTAL          | num_ili           | num_ili       | all tiers |
+| TOTAL PATIENTS    | num_patients      | num_patients  | all tiers |
+| NUM. OF PROVIDERS | num_providers     | num_providers | all tiers |
+| AGE 0-4           | num_ili_age_0_4   | num_age_0     | no state |
+| AGE 5-24          | num_ili_age_5_24  | num_age_1     | no state |
+| AGE 25-64         | num_ili_age_25_64 | num_age_2     | NONE      (2) |
+| AGE 25-49         | num_ili_age_25_49 | num_age_3     | no state |
+| AGE 50-64         | num_ili_age_50_64 | num_age_4     | no state |
+| AGE 65            | num_ili_age_65    | num_age_5     | no state |
+
+"all tiers" = nation/HHS/census/state; "no state" = nation/HHS/census only, which is how CDC publishes the age splits and weighted ILI.
+
+1. wILI is *not published at state level* — legacy fell back to `ili` there.
+2. Overlapping bucket. `constants.py` defines 11 signals, but `num_ili_age_25_64` lands no data at all — every value is suppressed at source. Legacy agrees (`num_age_2` is NULL at every geo), so this is not a gap.
+
+Worth flagging for review: the legacy `num_age_N` numbering is *not* CDC column order. `num_age_2` is the overlapping 25-64 bucket that contains `num_age_3` (25-49) and `num_age_4` (50-64).
+
 
 - REGION TYPE
 - REGION
@@ -83,7 +116,8 @@ Which units to we want to keep vs transform (e.g. percents to proportions)?
 	  is 25-49, `num_age_4` is 50-64, `num_age_5` is 65+.
 - Race and sex groupings exist in the fuller API but not in the download feed we use
   (see "Data access"). Less relevant for flu; not mirrored.
-- # of providers and # of patients are coverage signals.
+  TODO should probably use the API and save snapshots of race/sex breakdowns at least.
+- \# of providers and # of patients are coverage signals.
 
 -> report all fields, but can't normalize, so they are published as counts.
 
@@ -100,6 +134,8 @@ The asset DAG uses the `PostPhase02DataDownload` POST endpoint (the dashboard's 
 API), which returns a zip of the same three sheets. Its ILINet header carries the age
 buckets but no race/sex columns and no positivity, i.e. it matches the CSV download shape,
 not the fuller API. Race/sex would need a different endpoint.
+
+TODO should probably save snapshots of race/sex breakdowns at least.
 
 For ease of automation, will use API.
 
@@ -129,6 +165,19 @@ Available in separate CSVs
 
 ##### Clinical labs
 
+`fluview_resp_lab_clinical` has 6 signals
+
+| CDC column       | new signal      | legacy column |
+| ---------------- | --------------- | ---------------- |
+| TOTAL SPECIMENS  | total_specimens | total_specimens |
+| TOTAL A          | positive_a      | total_a |
+| TOTAL B          | positive_b      | total_b |
+| PERCENT POSITIVE | pct_positive    | percent_positive |
+| PERCENT A        | pct_positive_a  | percent_a |
+| PERCENT B        | pct_positive_b  | percent_b |
+
+Clean 1:1 correspondence with legacy (Epidata V3).
+
 - REGION TYPE
 - REGION
 - YEAR
@@ -146,6 +195,22 @@ Covers subset of tests that are forwarded from clinical labs for deeper analysis
 Since this is only tests that were positive for flu, this is a biased dataset (not a random sample of sick folks/tests).
 The header shape differs by geo tier (issue 202629). Subtype columns are identical
 across geo tiers; only the time columns differ. Column order, with `A (H5)` last:
+
+`fluview_resp_lab_ph` has 9 signals
+
+| CDC column                  | new signal            | legacy column |
+| --------------------------- | --------------------- | --------------- |
+| TOTAL SPECIMENS             | total_specimens       | total_specimens |
+| A (2009 H1N1)               | positive_a_h1n1_2009  | total_a_h1n1 |
+| A (H3)                      | positive_a_h3         | total_a_h3 |
+| A (Subtyping not Performed) | positive_a_no_subtype | total_a_no_sub |
+| H3N2v                       | positive_a_h3n2v      | total_a_h3n2v |
+| B                           | positive_b            | total_b |
+| BVic                        | positive_b_vic        | total_b_vic |
+| BYam                        | positive_b_yam        | total_b_yam |
+| A (H5)                      | positive_a_h5         | -- none -- |
+
+
 
 nat / hhs / census (WEEKLY):
 REGION TYPE
@@ -185,6 +250,13 @@ the legacy subtype data stalled. This pipeline captures it as `positive_a_h5`.
 - H3N2v
 
 
+#### Age groups
+
+- TODO Want to make sure age group keys format are standardized between sources (e.g. "<1 Years" vs "<1"). Pophive and Nickel as of 2026-09-04 use \["<1", "1-4", "5-17", "18-49", "50-64", "65+", "all"\].
+- TODO Want to make sure age group bins are standardized where possible.
+	Only really seems possible when we get line-level data (e.g. Nickel) and are binning ages ourselves.
+	Mostly just mirror what source gives us.
+
 ### Uncertainty
 
 <!--
@@ -193,7 +265,7 @@ Should we also publish a mesure of uncertainty (sample size, standard error, or 
 
 Mirror sample size (total patients) exactly as given to us.
 Nothing else needed since these are measurements, not estimates.
-What about % weighted ILI?
+TODO What about % weighted ILI?
 
 ### Temporal granularity
 
@@ -221,6 +293,20 @@ What additional geos do we want to publish?
 Do any need new geotypes supported in the geomapper?
 -->
 
+Geo mapping
+
+| new (geo_type, geo_value) | legacy region |
+| ------------------------- | ------------------------------------------------------ |
+| nation / us               | nat |
+| hhs / 1..10               | hhs1..hhs10 |
+| census_division / 1..9    | cen1..cen9 |
+| state / <2-letter>        | <2-letter> |
+| state / ny_minus_nyc      | ny_minus_jfk  (CDC "New York", excludes NYC) |
+| state / nyc               | jfk           (CDC "New York City") |
+| state / ny                | ny            (derived on both sides; fill_method='nyc_plus_ny_minus_nyc') |
+| --                        | ord, lax - dead since ~2010, API returns -2 no results |
+
+
 Get: state, HHS, census divisions, nation, plus NYC alone.
 
 Census divisions are live: the asset requests four geo tiers (National, HHS Regions,
@@ -233,7 +319,11 @@ Also create: `ny` (below).
   exists in legacy epidata. cast-api has no `hhs` or `census_division` geo_type precedent
   (only `state`/`county` seeded); this pipeline introduces those names.
 
-New York arrives split into NYC and the rest of the state, and we publish full NY too.
+When LAX and ORD (Chicago) are reported, their counts are already included in their parent states.
+
+#### NYC
+
+New York arrives split into NYC and the rest of the state (counts from NYC not included), and we publish full NY too.
 
 - We publish `nyc` and `ny_minus_nyc` (spelled out rather than `nys`, which reads like
   "New York State" when it means the opposite) and synthesize `ny` in the reconstruct_ny
@@ -246,12 +336,7 @@ New York arrives split into NYC and the rest of the state, and we publish full N
   `fill_method = 'nyc_plus_ny_minus_nyc'`. `wili` has no `ny` (dropped at state level).
 - Open: whether cast-api's geo_value verification accepts `ny_minus_nyc`, `as` and `gu`.
 
-NYC and New York state and both reported.
-We think NYC has counts that are not included in New York state.
-TODO Rebecca B to confirm
-
-If LAX and ORD (Chicago) are reported, likely their counts are already included in their parent states.
-TODO Rebecca B to confirm
+NYC and New York state are both reported.
 
 ### Smoothing
 
@@ -281,7 +366,11 @@ None
 Are we using the default or defining another grouping?
 -->
 
-TODO depends on display name separation
+Split by endpoint names:
+
+- ILINet: ILI visists, ILI outpatient, total patient visits, # of reporting healthcare providesr
+- Public health labs: speciments positive for a/b/any, total specifiments, % ili
+- clinical labs: ...?
 
 ### Display names for EpiPortal and EpiVis
 
@@ -290,16 +379,23 @@ Tooltip info, indicator set names, etc. Roni likely to do these.
 These can be set later, too.
 -->
 
-- TODO: Do we really want to call everything FluView? ILINet is the official name of some parts, but also includes data sourced from NREVSS. Split by original data source?
-- TODO: Maybe ask source folks what name they prefer (Roni to ask). How to/should we distinguish NREVSS flu data via FluView and NREVSS non-flu pathogens via Socrata.
-- Everything is not called FluView. ILINet is the official name of one sheet, and the
-  other two are sourced from NREVSS, so sources are split by original data source: three
-  sources under the `fluview` prefix, `fluview_ilinet`, `fluview_resp_lab_clinical`,
-  `fluview_resp_lab_ph`.
-- CDC asked for **`resp_lab`** for the public health and clinical lab flu data, not
-  `nrevss`: "NREVSS" names the surveillance system and designates lab data for many other
-  pathogens. Variations on that root: `fluview_resp_lab` (umbrella),
-  `fluview_resp_lab_clinical`, `fluview_resp_lab_ph`.
+| cast-api source           | legacy (Epidata V3) table     | comparable? |
+| ------------------------- | ---------------- | -------------- |
+| fluview_ilinet            | fluview          | yes |
+| fluview_resp_lab_clinical | fluview_clinical | yes |
+| fluview_resp_lab_ph       | fluview_public   | NO - this info was not captured in old pipeline. |
+
+
+- Do we really want to call everything FluView? ILINet is the official name of some parts, but also includes data sourced from NREVSS. Split by original data source? NO, see table.
+- CDC preferences:
+	- Everything is not called FluView. ILINet is the official name of one sheet, and the
+	  other two are sourced from NREVSS, so sources are split by original data source: three
+	  sources under the `fluview` prefix, `fluview_ilinet`, `fluview_resp_lab_clinical`,
+	  `fluview_resp_lab_ph`.
+	- CDC asked for **`resp_lab`** for the public health and clinical lab flu data, not
+	  `nrevss`: "NREVSS" names the surveillance system and designates lab data for many other
+	  pathogens. Variations on that root: `fluview_resp_lab` (umbrella),
+	  `fluview_resp_lab_clinical`, `fluview_resp_lab_ph`.
 
 ### Source and indicator names for API
 
