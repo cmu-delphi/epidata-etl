@@ -13,6 +13,7 @@ from croniter import croniter
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nickel.utils.constants as CONST
 from dags.common.asset.utils.helper_functions import (
+    apply_backfill_order_flags,
     ensure_dag_params,
     get_s3_all_files_metadata,
     get_s3_latest_file_metadata,
@@ -76,8 +77,10 @@ def nickel_backfill_dag():
             return [latest_file.__dict__]
 
     @task(trigger_rule="none_failed_min_one_success")
-    def join_files(all_files: list[list[dict]]):
-        return sorted(chain(*all_files), key=lambda f: (f["source_date"], str(f["delphi_ts"])))
+    def join_files(all_files: list[list[dict]], **context):
+        result = sorted(chain(*all_files), key=lambda f: (f["source_date"], str(f["delphi_ts"])))
+        apply_backfill_order_flags(result, context)
+        return result
 
     @task(
         outlets=[CONST.ASSET],
