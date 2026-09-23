@@ -52,3 +52,4 @@ DROP INDEX CONCURRENTLY IF EXISTS nchs_mortality_versioned.main_audit_indexed_ke
 DROP INDEX CONCURRENTLY IF EXISTS sleepcycle_versioned.main_audit_indexed_keys;
 DROP INDEX CONCURRENTLY IF EXISTS va_respiratory_versioned.main_audit_indexed_keys;
 DROP INDEX CONCURRENTLY IF EXISTS nrevss_versioned.main_audit_indexed_keys;
+DROP INDEX CONCURRENTLY IF EXISTS rvdss_versioned.main_audit_indexed_keys;
