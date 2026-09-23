@@ -411,8 +411,9 @@ no sheet prefix; the source disambiguates. The raw-column to signal mapping is
 `ILINET_SIGNALS` / `RESP_LAB_CLINICAL_SIGNALS` / `RESP_LAB_PH_SIGNALS` in
 `utils/constants.py`:
 
-- ilinet: `wili` (not at state level), `ili`, `num_ili`, `num_providers`, `num_patients`,
-  `num_ili_age_{0_4,5_24,25_64,25_49,50_64,65}`
+- ilinet: `wili` (not at state level), `ili`, `num_ili`, `num_providers`, `num_patients`.
+  Age is not in the signal name: `num_ili` has `age_group` strata `0-4`, `5-24`, `25-64`,
+  `25-49`, `50-64`, `65+`; every other row has `age_group = 'all'`.
 - resp_lab_clinical: `total_specimens`, `positive_a`, `positive_b`, `pct_positive`,
   `pct_positive_a`, `pct_positive_b`
 - resp_lab_ph: `total_specimens`, `positive_a_h1n1_2009`, `positive_a_h3`, `positive_a_h5`,

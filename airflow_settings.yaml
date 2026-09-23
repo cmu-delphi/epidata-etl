@@ -22,13 +22,14 @@ airflow:
           "endpoint_url": "http://minio:9000",
           "bucket_name": "localdev"
         }
-    - conn_id: quartz_stash
+    - conn_id: quartz_default
       conn_type: aws
       conn_login: localdev
       conn_password: localdev4321!
       conn_extra: >
         {
-          "endpoint_url": "http://minio:9000"
+          "endpoint_url": "http://minio:9000",
+          "bucket_name": "localdev"
         }
     - conn_id: socrata_default
       conn_type: socrata
@@ -61,46 +62,12 @@ airflow:
         }
     - conn_id: census_default
       conn_type: generic
-    - conn_id: github_api_default
-      conn_type: http
-      conn_schema: https
-      conn_host: api.github.com
-    - conn_id: va_respiratory_default
-      conn_type: http
-      conn_schema: https
-      conn_host: https://www.accesstocare.va.gov
-    - conn_id: rvdss_default
-      conn_type: http
-      conn_schema: https
-      conn_host: https://health-infobase.canada.ca/src/data/respiratory-virus-detections
-    - conn_id: github_raw_content_default
-      conn_type: http
-      conn_schema: https
-      conn_host: raw.githubusercontent.com
-    - conn_id: cronicle_default
-      conn_type: http
-      conn_schema: https
-      conn_host: cronicle-prod-01.delphi.cmu.edu
-      conn_extra:
-        acq_event_id: emfljblgrit
-        api_key: REPLACE_THIS_FILLER_TEXT
     - conn_id: ftp_delphi_default
       conn_type: ssh
       conn_host: ftp.delphi.cmu.edu
       conn_login: sftp-localdev
       conn_password: replace_this
       conn_port: 2222
-    - conn_id: acquisition_ssh_default
-      conn_type: ssh
-      conn_host: app-mono-dev-01.delphi.cmu.edu
-      conn_login: astro_acq
-      conn_extra:
-        XXhost_key: ""
-        acq_dir_prefix: "/home/astro_acq/acquisition_files"
-        private_key: |
-          -----BEGIN PRIVATE KEY-----
-          REPLACE_THIS_FILLER_TEXT
-          -----END PRIVATE KEY-----
     - conn_id: nickel_default
       conn_type: sftp
       conn_host: sftp.rwd.nickel.com

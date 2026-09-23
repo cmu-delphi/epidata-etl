@@ -8,11 +8,6 @@ legacy issue and uploads it to S3 as `flusurv/{YYYYMMDD}/grasp_{YYYYMMDD}T000000
 alongside whatever files the live `flusurv_asset_ingestion` DAG has archived
 since. This DAG simply replays that archive in `source_date` order, one
 asset event per file, the same way the nrevss/nhsn backfills do.
-
-`start_date`/`end_date` (both required, see `BACKFILL_DAG_RUN_PARAMS`) bound
-which files are replayed by `source_date`. A fresh full-history live pull, if
-ever wanted, is a manual run of `flusurv_asset_ingestion` with its
-`max_age_weeks` param set high, not this DAG.
 """
 
 from datetime import datetime

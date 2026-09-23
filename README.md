@@ -141,8 +141,7 @@ the relevant changelogs before bumping versions.
     - [delphi_pipeline_init](dags/delphi_pipeline_init)
     - [delphi_pophive](dags/delphi_pophive)
     - [delphi_population](dags/delphi_population)
-    - [delphi_quartz_covid](dags/delphi_quartz_covid)
-    - [delphi_quartz_flu](dags/delphi_quartz_flu)
+    - [delphi_quartz](dags/delphi_quartz)
   - [include](include) - Airflow includes (e.g. SQL commands, etc.)
   - [tests](tests) - Unit tests
 - Deployment/Operation Files

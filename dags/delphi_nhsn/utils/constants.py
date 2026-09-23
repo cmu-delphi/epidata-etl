@@ -1,10 +1,22 @@
 """A collection of constants for the NHSN DAG."""
 
+import csv
 import os
+from pathlib import Path
 
 from airflow.sdk import Asset
 
 from dags.common.core.constants import ASSET_SUFFIX, RUNTIME_ENVIRONMENT
+
+_COLUMN_MAP_PATH = Path(__file__).parent / "column_map.csv"
+
+
+def _load_column_map() -> list[tuple[str, str, str, bool]]:
+    with open(_COLUMN_MAP_PATH) as fh:
+        return [(row["src"], row["pg_type"], row["target"], row["rate_like"] == "True") for row in csv.DictReader(fh)]
+
+
+COLUMN_MAP: list[tuple[str, str, str, bool]] = _load_column_map()
 
 # How often the sensor polls for new data
 POKE_INTERVAL_IN_MIN = 10
@@ -52,19 +64,6 @@ DATASET_ID_LOOKUP = {MAIN_DATASET_ID: "main", PRELIM_DATASET_ID: "prelim"}
 REVERSE_DATASET_ID_LOOKUP = {value: key for key, value in DATASET_ID_LOOKUP.items()}
 CROSSWALK_VERSION: int = 20251017
 
-# Source column name, target Postgres type, and target column name
-SCHEMA_MAP = [
-    ("weekendingdate", "DATE", "time_value"),
-    ("jurisdiction", "TEXT", "geo_value"),
-    ("totalconfc19newadm", "DOUBLE PRECISION", "confirmed_admissions_covid_ew"),
-    ("totalconfflunewadm", "DOUBLE PRECISION", "confirmed_admissions_flu_ew"),
-    ("totalconfrsvnewadm", "DOUBLE PRECISION", "confirmed_admissions_rsv_ew"),
-    ("totalconfc19newadmhosprep", "DOUBLE PRECISION", "hosprep_confirmed_admissions_covid_ew"),
-    ("totalconfflunewadmhosprep", "DOUBLE PRECISION", "hosprep_confirmed_admissions_flu_ew"),
-    ("totalconfrsvnewadmhosprep", "DOUBLE PRECISION", "hosprep_confirmed_admissions_rsv_ew"),
-    ("numinptbeds", "DOUBLE PRECISION", "inpatient_beds_ew"),
-    ("numinptbedsocc", "DOUBLE PRECISION", "inpatient_beds_occupied_pct_ew"),
-]
 
 # Ignore these files during backfill. These can either be temporary or permanent
 # workarounds. Try to annotate a quick reason why files are ignored.

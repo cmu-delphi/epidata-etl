@@ -23,10 +23,6 @@ the issue it was confirmed under (production's API only exposes the current
 best-known issue per key unless every intermediate issue is requested
 individually, which isn't practical at ~450 issues x 4 geo levels). See
 INDICATOR_ANALYSIS_SUMMARY.md for the full tradeoffs.
-
-`start_date`/`end_date` (both required, see `BACKFILL_DAG_RUN_PARAMS`) bound
-which epiweeks to pull from production, e.g. "2015-01-01"/"2024-12-31" for
-everything production has.
 """
 
 from datetime import datetime
@@ -44,6 +40,7 @@ from dags.common.asset.utils.helper_functions import (
     ensure_dag_params,
     throttle_asset_event,
 )
+from dags.common.core import http_retry
 from dags.delphi_rvdss.utils.rvdss_client import fetch_prod_history, group_rows_by_issue, iter_backfill_rows
 
 DAG_PARAMS = (
@@ -71,12 +68,13 @@ def _epiweek_of(date_str: str) -> int:
     params=DAG_PARAMS,
 )
 def rvdss_backfill_asset():
-    @task
+    @task(**http_retry.TASK_RETRY_ARGS)
     def get_issue_groups(**context):
         start_epiweek = _epiweek_of(context["params"]["start_date"])
         end_epiweek = _epiweek_of(context["params"]["end_date"])
 
-        rows = fetch_prod_history(start_epiweek, end_epiweek)
+        with http_retry.fail_fast_unless_transient("Failed to fetch RVDSS history from epidata"):
+            rows = fetch_prod_history(start_epiweek, end_epiweek)
         groups = group_rows_by_issue(rows)
 
         result = []

@@ -23,9 +23,10 @@ LOOKBACK_DAYS = 60
 N_DEDUP_FILES = 4
 
 # website info
-url = "https://www.accesstocare.va.gov/Healthcare/%C3%85SeasonalDiseaseReview"
+BASE_URL = "https://www.accesstocare.va.gov"
+REVIEW_PAGE_URL = f"{BASE_URL}/Healthcare/SeasonalDiseaseReview"
+DOWNLOAD_URL = f"{BASE_URL}/DataFileDownloads?container=seasonal-review&filePath={{filename}}"
 
-HTTP_CONN_ID = "va_respiratory_default"
 RAW_FILE_TYPE_MAPPING = {"cases": "SeasonalReviewCases", "vaccines": "SeasonalReviewVaccines"}
 
 
@@ -35,7 +36,6 @@ LONG_TABLE_NAME = "long"
 # VA-enrollee crosswalk version (population column = VA county enrollees).
 
 CROSSWALK_VERSION = "va"
-LEGACY_ACQ_TIME_TYPE = "day"
 
 # Case geos are county-derived (via va_facility) and vaccine geos are state-derived
 # va_facility is the source grain and is published directly.

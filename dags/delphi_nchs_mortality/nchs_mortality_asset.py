@@ -104,10 +104,6 @@ def nchs_mortality_asset():
         output_format="parquet",
         s3_key="{{ ti.xcom_pull(task_ids='branch_on_run_type', key='filename') or ti.xcom_pull(task_ids='check_for_updates', key='filename') }}",
         trigger_rule="none_failed_min_one_success",
-        retries=10,
-        retry_delay=pendulum.duration(seconds=10),
-        retry_exponential_backoff=True,
-        max_retry_delay=pendulum.duration(minutes=5),
     )
     asset_metadata = add_asset_metadata()
 

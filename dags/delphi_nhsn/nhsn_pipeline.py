@@ -8,7 +8,6 @@ from airflow.sdk import dag, task
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nhsn.utils.constants as CONST
-from dags.common.pipeline.operators.acq_operator import AcquisitionOperator
 from dags.common.pipeline.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
 from dags.common.pipeline.utils.crosswalk import resolve_crosswalk_table_task
@@ -53,12 +52,6 @@ def nhsn():
             raise ValueError(
                 "Expected 'metadata' field in asset metadata to determine table prefix, but it wasn't present. Check upstream asset events."
             )
-        if table_prefix == "main":
-            acq_source = "nhsn_main"
-        elif table_prefix == "prelim":
-            acq_source = "nhsn_prelim"
-        else:
-            acq_source = f"nhsn_{table_prefix}"
 
         source_date = asset_metadata.get("source_date", None)
         if source_date is None:
@@ -82,7 +75,6 @@ def nhsn():
             # sibling run's tables mid-flight. `%` is a LIKE wildcard.
             "temp_table_pattern": f"{table_prefix}%{file_ts}",
             "version_table_name": table_prefix,
-            "acq_source_name": acq_source,
             "versioning_config": versioning_config,
         }
 
@@ -124,17 +116,6 @@ def nhsn():
         crosswalk_table_name=crosswalk_table_name,
     )
 
-    acquisition_task = AcquisitionOperator(
-        postgres_conn_id=GLOBAL_CONST.PG_CONN_ID,
-        ssh_conn_id=GLOBAL_CONST.ACQUISITION_CONN_ID,
-        cronicle_conn_id=GLOBAL_CONST.CRONICLE_CONN_ID,
-        time_type="week",
-        issue_date=config["source_date"],
-        source=config["acq_source_name"],
-        load_table=f"{CONST.PIPELINE_ID}.{config['long_table_name']}",
-        skip_flag=config["skip_acquisition"],
-    )
-
     versioning_tasks = make_versioning_tasks(
         GLOBAL_CONST.PG_CONN_ID,
         CONST.PIPELINE_ID,
@@ -157,10 +138,9 @@ def nhsn():
         >> pull_nhsn_from_s3
         >> signal_columns
         >> geomapping_group
-        >> [versioning_tasks["before"], acquisition_task]
+        >> versioning_tasks["before"]
     )
     versioning_tasks["after"] >> cleanup
-    acquisition_task >> cleanup
 
 
 nhsn()

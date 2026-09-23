@@ -93,8 +93,11 @@ registry in `utils/constants.py`:
   table; every rate's numerator and denominator live in the same sheet.
 - **melt_to_long** (`melt_to_long.sql`) unpivots the value columns into the long
   shape with one VALUES-lateral scan, renaming columns to published signal names
-  and dropping NULL values. A signal's `exclude_geo_types` nulls it for those geo
-  types first; this is how state-level weighted ILI is dropped.
+  and dropping NULL values. Each row carries an `age_group` key: the ILINet age
+  columns become strata of `num_ili` (`0-4`, `5-24`, `25-64`, `25-49`, `50-64`,
+  `65+`) and every other column gets `all`, the same vocabulary PopHIVE and
+  Nickel use. A signal's `exclude_geo_types` nulls it for those geo types
+  first; this is how state-level weighted ILI is dropped.
 - **versioning** runs the shared SCD2 task group once per sheet into
   `fluview_versioned.{ilinet,resp_lab_clinical,resp_lab_ph}`. The queue keys on
   `(dag_id, version_table_name)`, so the three tables version independently even
@@ -114,7 +117,7 @@ in the analysis summary under "Display names"):
 | `resp_lab_ph`       | `*NREVSS_Public_Health_Labs.csv`| `fluview_resp_lab_ph`       | `fluview_versioned.resp_lab_ph`       |
 
 Separate tables rather than one: a cast-api source is a table, and the per-table
-metadata views (`*_time_value`, `*_latest`) would otherwise mix the seasonal
+metadata views (`*_time_value`, `*_all_versions`) would otherwise mix the seasonal
 public health lab state geo tier (always week 40) into ILINet's time range.
 Signal names carry no sheet prefix because the source already says which sheet a
 signal came from; `total_specimens`, `positive_a` and `positive_b` appear in both
@@ -148,8 +151,13 @@ issue added to the name: `fluview/<YYYYMMDD>/<tier>_<issue>_<YYYYMMDDTHHMMSS>.zi
   pull at all, with a warning), but keys it by the issue's *first* pull date at
   `T000000`, which is legacy's `release_date`. Legacy itself kept the first
   release date and the last values; keying by the last pull's real time would
-  make as-of queries lag legacy by up to a week. The tool fails if two issues
-  share a first pull date. This reproduces legacy's final state with about one
+  make as-of queries lag legacy by up to a week, and the first pull is sometimes
+  a placeholder that CDC filled in later (202410, 202511). The reverse also
+  happens: CDC's metadata, which names the issue, can lag its data, so a pull
+  can carry the next week's release under the old label (202536 on 2025-09-19).
+  Such pulls are listed in the tool's `EXCLUDED_PULLS`, and extraction fails if
+  a chosen zip holds a week past its issue. The tool fails if two issues share a
+  first pull date. This reproduces legacy's final state with about one
   fifteenth of the runs; repeated pulls would add versions and `pipeline_runs`
   rows without changing the final state. `--all-pulls` replays every pull as its
   own version under its real pull timestamp.
@@ -213,6 +221,65 @@ inserts (`ingest-delete.sql`).
 - Header cells and some values carry stray trailing spaces (`Season 2023-24 `).
 - The public labs state geo tier carries American Samoa (9,596 archive rows), Guam
   and the Northern Mariana Islands. Legacy published `as` and `gu`.
+
+### Annotated sheet schemas
+
+Zips are stored verbatim at `fluview/<YYYYMMDD>/<tier>_<issue>_<pull ts>.zip`, one
+per geo tier (`nat`, `hhs`, `cen`, `sta`). Examples below are from issue 202631
+(`fluview/20260814/`). Pseudo-raw zips for pre-201839 issues hold only `ILINet.csv`.
+
+**`ILINet.csv`**: outpatient influenza-like illness from sentinel providers.
+
+```
+REGION TYPE,REGION,YEAR,WEEK,% WEIGHTED ILI,%UNWEIGHTED ILI,AGE 0-4,AGE 25-49,AGE 25-64,AGE 5-24,AGE 50-64,AGE 65,ILITOTAL,NUM. OF PROVIDERS,TOTAL PATIENTS
+National,X,2024,40,1.90509,1.8485,10165,12448,X,17720,4647,4696,49676,4253,2687374
+States,Alabama,2024,40,X,1.70306,X,X,X,X,X,X,758,106,44508
+```
+
+| Column | Meaning |
+|---|---|
+| `REGION TYPE`, `REGION` | Geo tier and unit: `National` / `X`; `HHS Regions` / `Region 1`..`Region 10`; `Census Regions` / division name; `States` / full state name, plus `New York City` and `New York` (NY minus NYC). See "Geo mapping". |
+| `YEAR`, `WEEK` | MMWR year and week of the observation. |
+| `% WEIGHTED ILI` | ILI visits as a percent of all visits, population-weighted across states. Never reported at state level. |
+| `%UNWEIGHTED ILI` | `ILITOTAL / TOTAL PATIENTS * 100`. |
+| `AGE 0-4`, `AGE 5-24`, `AGE 25-49`, `AGE 50-64`, `AGE 65` | ILI visit counts by age band. `AGE 25-64` is a retired coarser band, `X` in modern issues. All age counts are suppressed at state level. |
+| `ILITOTAL` | Total ILI visits. |
+| `NUM. OF PROVIDERS` | Sentinel providers reporting that week. |
+| `TOTAL PATIENTS` | Total outpatient visits, the denominator. |
+
+**`ICL_NREVSS_Clinical_Labs.csv`**: clinical laboratory testing (`WHO_NREVSS_*` before 2026).
+
+```
+REGION TYPE,REGION,YEAR,WEEK,TOTAL SPECIMENS,TOTAL A,TOTAL B,PERCENT POSITIVE,PERCENT A,PERCENT B
+National,X,2024,40,66165,390,56,0.674072,0.589436,0.0846369
+```
+
+Specimens tested, counts positive for influenza A and B, and the matching
+percents of specimens.
+
+**`ICL_NREVSS_Public_Health_Labs.csv`**: public health laboratory typing and subtyping.
+
+```
+REGION TYPE,REGION,YEAR,WEEK,TOTAL SPECIMENS,A (2009 H1N1),A (H3),A (Subtyping not Performed),B,BVic,BYam,H3N2v,A (H5)
+National,X,2024,40,1495,104,95,27,0,5,0,0,4
+```
+
+| Column | Meaning |
+|---|---|
+| `A (2009 H1N1)`, `A (H3)`, `A (Subtyping not Performed)` | Influenza A positives by subtype. |
+| `B`, `BVic`, `BYam` | Influenza B positives: lineage not determined, Victoria, Yamagata. |
+| `H3N2v` | Variant (swine-origin) H3N2. |
+| `A (H5)` | Avian H5; absent before issue 202431. |
+
+The state geo tier of this sheet is seasonal, not weekly. Its header replaces
+`YEAR,WEEK` with `SEASON_DESCRIPTION` and each row is a whole-season cumulative
+count; `normalize_table.sql` assigns these rows to week 40 of the season's
+starting year.
+
+```
+REGION TYPE,REGION,SEASON_DESCRIPTION,TOTAL SPECIMENS,A (2009 H1N1),A (H3),A (Subtyping not Performed),B,BVic,BYam,H3N2v,A (H5)
+States,Alabama,Season 2024-25,820,182,198,20,4,0,0,0,0
+```
 
 ## Known differences from legacy
 

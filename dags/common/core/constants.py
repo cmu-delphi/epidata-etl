@@ -62,13 +62,8 @@ BACKFILL_DAG_RUN_PARAMS = {
         minLength=1,
         description="Backfill override: required, no default. Identifies the user who ran the backfill.",
     ),
-    "skip_acquisition": Param(
-        True,
-        type="boolean",
-        description="Backfill default override: skip legacy acquisition operations.",
-    ),
-    "start_date": Param(type="string", format="date"),
-    "end_date": Param(type="string", format="date"),
+    "start_date": Param("0001-01-01", type="string", format="date"),
+    "end_date": Param("9999-01-01", type="string", format="date"),
 }
 
 # Metadata parameters for a given DAG run.
@@ -133,11 +128,6 @@ DAG_CONTROL_PARAMS = {
         type="boolean",
         description="If true, forces re-download of source data, even if that data is already in the S3 bucket. Useful for manual dev runs.",
     ),
-    "skip_acquisition": Param(
-        default=False,
-        type="boolean",
-        description="If true, skips acquisition operations.",
-    ),
     DROP_TEMP_TABLES_PARAM_KEY: Param(
         default=os.getenv("CLEANUP_TEMP_TABLES", "true").lower() == "true",
         type="boolean",
@@ -180,10 +170,8 @@ PG_CONN_ID = "postgres_default"
 AWS_CONN_ID = "aws_default"
 SOCRATA_CONN_ID = "socrata_default"
 GCP_CONN_ID = "gcp_conn_default"
-CRONICLE_CONN_ID = "cronicle_default"
-ACQUISITION_CONN_ID = "acquisition_ssh_default"
-GITHUB_API_CONN_ID = "github_api_default"
-GITHUB_DATA_CONN_ID = "github_raw_content_default"
+GITHUB_API_BASE_URL = "https://api.github.com"
+GITHUB_RAW_BASE_URL = "https://raw.githubusercontent.com"
 
 # user agent for source that we need to scrape
 DELPHI_URL = "https://delphi.cmu.edu/index.html"

@@ -3,6 +3,7 @@
 from datetime import datetime
 from pathlib import Path
 
+import polars as pl
 from airflow.sdk import Asset, dag, task
 
 import dags.delphi_nickel.utils.constants as CONST
@@ -127,24 +128,30 @@ def nickel():
 
     normalize_nickel = normalize_nickel_table(config["load_table_name"], config["normalized_table_name"])
 
-    # Percent positive + Wilson CI -- see docs/README.md § Confidence intervals
-    # and calculate_percent_positive.sql.
+    # Percent positive + Wilson CI + geocensoring -- see docs/README.md § Confidence intervals
+    # and postprocess_to_percent.sql.
     @task
-    def calc_percent_positive_task(from_table, to_table, **context):
+    def postprocess_to_percent_task(from_table, to_table, **context):
         hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+
+        # Get sets of keys (geo type, etc) to keep
+        keep_key_df = pl.read_csv(CONST.KEEP_GEOS_LIST_PATH, schema_overrides={"geo_value": pl.Utf8})[["geo_type", "geo_value", "signal", "age_group"]]
+        keep_key_tuples = [tuple(x) for x in keep_key_df.iter_rows()]
         hook.run_template(
-            sql=Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/{CONST.PIPELINE_ID}/calculate_percent_positive.sql"),
+            sql=Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/{CONST.PIPELINE_ID}/postprocess_to_percent.sql"),
             params={
                 "source": CONST.PIPELINE_ID,
                 "from_table_name": from_table,
                 "to_table_name": to_table,
                 "value_col": "value",
                 "reference_col": "denom",
+                "keep_geos": tuple(CONST.UNCENSORED_GEOS),
+                "keep_specific_keys": keep_key_tuples,
             },
             context=context,
         )
 
-    calc_percent_positive = calc_percent_positive_task(config["sum_7d_table_name"], config["perc_pos_std_table_name"])
+    postprocess_to_percent = postprocess_to_percent_task(config["sum_7d_table_name"], config["perc_pos_std_table_name"])
 
     # geomap county -> DP noise -> geomap other geos -> smooth; see
     # docs/README.md § Step ordering, and why it is forced.
@@ -239,7 +246,7 @@ def nickel():
         >> dp_noise_task
         >> geomapping_other_geos_task
         >> sum_7d
-        >> calc_percent_positive
+        >> postprocess_to_percent
     )
 
     # Versioning MVP.
@@ -260,7 +267,7 @@ def nickel():
         CONST.PIPELINE_ID, GLOBAL_CONST.PG_CONN_ID, config["drop_temp_tables"], config["source_date"]
     )
 
-    calc_percent_positive >> versioning_tasks["before"]
+    postprocess_to_percent >> versioning_tasks["before"]
     # Cleanup must wait for versioning_ingest to complete before dropping the
     # source table (derived_perc_pos_and_std_*), which versioning_ingest reads from.
     versioning_tasks["after"] >> cleanup  # type: ignore[operator]

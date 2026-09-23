@@ -91,9 +91,8 @@ def rvdss_asset():
 
     pull_from_dashboard = HttpToS3Operator(
         task_id="pull_from_dashboard",
-        http_conn_id=CONST.HTTP_CONN_ID,
         aws_conn_id=GLOBAL_CONST.AWS_CONN_ID,
-        endpoint=CONST.CURRENT_WEEK_TABLE_ENDPOINT,
+        url=CONST.CURRENT_WEEK_TABLE_URL,
         s3_bucket=GLOBAL_CONST.AWS_S3_BUCKET,
         s3_key="{{ ti.xcom_pull(task_ids='branch_on_run_type', key='filename') or ti.xcom_pull(task_ids='check_for_updates', key='filename') }}",
         gzip_content=True,

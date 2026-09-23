@@ -40,8 +40,6 @@ PCR_TARGET_SIGNAL_MAP = {
     "fluav a h5": "flu_h5",
 }
 
-ASSET_NAME = "nwss_raw_asset"
-
 # data-aware constants (column names, types, and values)
 # summaries from https://data.cdc.gov/Public-Health-Surveillance/CDC-Wastewater-Data-for-SARS-CoV-2/j9g8-acpt/about_data
 ALL_NWSS_COLUMNS = {

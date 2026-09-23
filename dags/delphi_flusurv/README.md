@@ -26,8 +26,9 @@ cookies, session or tokens. `utils/grasp_client.py` holds the client.
   ageid, sexid, raceid, flutype, rate, weeklyrate, mmwrid}, ...]}`. An empty
   catchment returns `{"default_data": {"response": "No Data"}}`.
 - Only `weeklyrate` is used; the cumulative `rate` is discarded.
-- HTTP 500s are routine. Requests go through the shared `retry_transient_http`
-  wrapper; the sensor treats a still-failing call as "no update".
+- HTTP 500s are routine. Requests go through the shared `http_retry.request`
+  helper, which retries transient errors; the sensor treats a still-failing
+  call as "no update".
 
 What can break is the payload, not the scraping:
 
@@ -62,6 +63,37 @@ What can break is the payload, not the scraping:
   and network access, so it lives outside the test suite:
   `uv run pytest -p tests.conftest _local/flusurv/test_prod_parity.py -v`.
 
+## S3 file schema
+
+One gzipped CSV per pull at `flusurv/<loaddatetime YYYYMMDD>/grasp_<fetch ts>.csv.gz`.
+The asset DAG has already pivoted the GRASP response, so the file is wide: one
+row per `(location, epiweek)` and one column per stratum. Example row from
+`flusurv/20260814/grasp_20260814T000000.csv.gz` (17 locations, 45 weeks):
+
+```
+location,epiweek,time_value,season,rate_overall,rate_age_0,...,rate_age_7,rate_age_18t29,...,rate_age_0tlt1,rate_race_white,...,rate_race_natamer,rate_sex_male,rate_sex_female,rate_flu_a,rate_flu_b
+CA,202541,2025-10-11,2025-26,0.1,0.6,0.2,0.0,0.1,0.3,0.0,0.5,1.3,0.0,0.0,0.0,0.4,0.0,0.3,0.1,0.7,0.7,0.0,0.2,0.0,0.1,0.2,0.0,0.2,0.1,0.1,0.0
+```
+
+| Column | Meaning |
+|---|---|
+| `location` | Catchment code: USPS state code, `NY_albany` / `NY_rochester`, or `network_all` / `network_eip` / `network_ihsp` for CDC's network-wide rollups (Entire Network, Emerging Infections Program, Influenza Hospitalization Surveillance Project). |
+| `epiweek` | MMWR week, `YYYYWW`. |
+| `time_value` | Week-ending Saturday of `epiweek`. |
+| `season` | Season label such as `2025-26`. Blank in files before the 2023 GRASP strata expansion. |
+| `rate_overall` | Cumulative lab-confirmed flu hospitalization rate per 100,000 population, all ages. Every other `rate_*` column is the same measure restricted to one stratum. |
+| `rate_age_0` .. `rate_age_4` | Legacy age bands 0-4, 5-17, 18-49, 50-64, 65+. |
+| `rate_age_5` .. `rate_age_7` | Senior bands 65-74, 75-84, 85+, present from issue 201912. |
+| `rate_age_18t29`, `30t39`, `40t49`, `5t11`, `12t17`, `lt18`, `gte18`, `1t4`, `gte75`, `0tlt1` | 2023 age bands. Names read as ranges: `18t29` is 18 to 29, `gte75` is 75 and over, `0tlt1` is under 1 year. |
+| `rate_race_white`, `black`, `hisp`, `asian`, `natamer` | White, Black, Hispanic, Asian/Pacific Islander, American Indian/Alaska Native. |
+| `rate_sex_male`, `rate_sex_female` | By sex. |
+| `rate_flu_a`, `rate_flu_b` | By influenza type. |
+
+Every file carries the full header. Older files leave strata GRASP had not yet
+published empty; the 2012 files populate only `rate_overall` and
+`rate_age_0..4`. The valueid to column-suffix mapping is `ID_TO_LABEL_MAP` in
+`utils/constants.py`.
+
 ## Legacy replay
 
 GRASP has no snapshot history, so the versioned history before the cutover is
@@ -70,7 +102,7 @@ built from the legacy `epidata.flusurv` table.
 1. `uv run python tools/legacy_data/copy_flusurv.py` copies the table into
    `tools/legacy_data/data/duckfile.db` (needs the `EPIDATA_PROD_*` env vars).
 2. `uv run python tools/legacy_data/flusurv_to_pseudo_raw.py` writes one gzipped
-   CSV per legacy issue, shaped exactly like a live asset file, under
+   CSV per legacy `release_date`, shaped exactly like a live asset file, under
    `_local/bucket_merge/flusurv/<YYYYMMDD>/grasp_<YYYYMMDD>T000000.csv.gz`.
    `--dry-run` prints the plan.
 3. `uv run tools/etl_utils.py s3-sync _local/bucket_merge/flusurv <profile>:flusurv/ --no-dry-run`
@@ -79,12 +111,16 @@ built from the legacy `epidata.flusurv` table.
 
 Replay rules the tool applies:
 
-- `source_date` is the issue's earliest `release_date`, Delphi's fetch date.
-  Legacy did not store CDC's load date, so this is the closest proxy;
-  pre-cutover versions are stamped a few days after CDC's load.
-- Issues sharing a `source_date` fold into one file, highest issue winning.
-  This happens for issues 201017 and 201117, a 2017-02-07 re-fetch mislabelled
-  by the 2017 rewrite.
+- `source_date` is the row's `release_date`, Delphi's fetch date. Legacy did
+  not store CDC's load date, so this is the closest proxy; pre-cutover
+  versions are stamped a few days after CDC's load. Five issues (201317,
+  201446, 201704, 201807, 202011) were fetched on two dates and become two
+  files each; keying by the issue's earliest date instead would publish the
+  later rows early, which was the cause of the as-of mismatches found on
+  2026-09-17.
+- Rows sharing a `source_date` across issues fold into one file, highest issue
+  winning on an (epiweek, location) collision. This happens on 2017-02-07,
+  where re-fetches labelled 201017, 201117 and 201317 join issue 201704.
 - Issues through 202632 (the last legacy pull, 2026-08-14) are replayed; the
   live asset takes over after.
 - Location `all` (31 rows from one 2019 issue, not a catchment) is dropped.
@@ -93,7 +129,9 @@ Replay rules the tool applies:
   absent from one pull never closes an earlier value.
 
 The full replay was verified exact against the legacy table on 2026-09-01:
-current values, version rows and as-of values all matched.
+current values, version rows and as-of values all matched. That as-of check
+compared by issue, so it could not see the split-date problem above; an
+as-of comparison must key on `release_date`.
 
 ## Known differences from legacy
 

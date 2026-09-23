@@ -74,6 +74,7 @@ nhsn_raw_data/
 # David's files
 *renv*
 *tmp*
+*temp*
 scripts*
 signal_analysis/*
 *org

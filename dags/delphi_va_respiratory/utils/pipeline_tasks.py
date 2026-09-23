@@ -142,39 +142,6 @@ def run_va_geomapping(
     )
 
 
-def run_make_acq_table(pg_hook: PostgresHookDelphi, long_table_name: str, acq_table_name: str) -> str:
-    """Build the acquisition table: one value per (signal, geo, time), CI dropped.
-
-    The acquisition schema carries a single ``value`` per signal, so ci_lower/ci_upper
-    are dropped and the fill_method is folded into the signal name (_fz / _fa).
-    """
-    long_table = f"{CONST.PIPELINE_ID}.{long_table_name}"
-    acq_table = f"{CONST.PIPELINE_ID}.{acq_table_name}"
-    pg_hook.run(
-        f"""
-        DROP TABLE IF EXISTS {acq_table};
-        CREATE TABLE {acq_table} AS
-        SELECT time_value, geo_type, geo_value,
-            signal || CASE
-                          WHEN fill_method = 'source' THEN ''
-                          WHEN fill_method = 'ave'    THEN '_fa'
-                          WHEN fill_method = 'zero'   THEN '_fz'
-                      END AS signal,
-            value
-        FROM {long_table};
-        CREATE INDEX ON {acq_table} (geo_type, signal, time_value);
-        """
-    )
-    return acq_table
-
-
-@task
-def make_acq_table(long_table_name: str, acq_table_name: str, **context) -> str:
-    """Task wrapper for :func:`run_make_acq_table`."""
-    pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-    return run_make_acq_table(pg_hook, long_table_name, acq_table_name)
-
-
 def _rate_and_ci(value, n):
     """(rate, ci_lower, ci_upper) per 100k, or all-None if value/n can't support one."""
     if n is None or n <= 0 or value is None:

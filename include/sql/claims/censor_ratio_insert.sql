@@ -36,24 +36,26 @@ SET pct_flu = flu1 / denominator * 100;
 
 
 -- 3. insert
+-- County rows are the source data; every other geo was summed from counties
+-- with missing counties zero-filled (map_count_like.sql), so label them 'zero'.
 -- inserting covid_like
 INSERT INTO {{ params.pipeline_id }}.{{ params.long_table }} (
     signal, geo_type, geo_value, fill_method, time_value, "value"
 )
-SELECT 'claims_{{ params.indicator_source }}_pct_claims_covid' as signal, geo_type, geo_value, '{{ params.fill_method }}' as fill_method, time_value, pct_covid as val
+SELECT 'claims_{{ params.indicator_source }}_pct_claims_covid' as signal, geo_type, geo_value, CASE WHEN geo_type = 'county' THEN 'source' ELSE 'zero' END as fill_method, time_value, pct_covid as val
 FROM {{ params.pipeline_id }}.{{ params.source_table }};
 
 -- inserting flu_like
 INSERT INTO {{ params.pipeline_id }}.{{ params.long_table }} (
     signal, geo_type, geo_value, fill_method, time_value, "value"
 )
-SELECT 'claims_{{ params.indicator_source }}_pct_claims_flu' as signal, geo_type, geo_value, '{{ params.fill_method }}' as fill_method, time_value, pct_flu as val
+SELECT 'claims_{{ params.indicator_source }}_pct_claims_flu' as signal, geo_type, geo_value, CASE WHEN geo_type = 'county' THEN 'source' ELSE 'zero' END as fill_method, time_value, pct_flu as val
 FROM {{ params.pipeline_id }}.{{ params.source_table }};
 
 -- inserting unknown
 INSERT INTO {{ params.pipeline_id }}.{{ params.long_table }} (
     signal, geo_type, geo_value, fill_method, time_value, "value"
 )
-SELECT 'claims_{{ params.indicator_source }}_pct_ari_other' as signal, geo_type, geo_value, '{{ params.fill_method }}' as fill_method, time_value, pct_ari_other as "value"
+SELECT 'claims_{{ params.indicator_source }}_pct_ari_other' as signal, geo_type, geo_value, CASE WHEN geo_type = 'county' THEN 'source' ELSE 'zero' END as fill_method, time_value, pct_ari_other as "value"
 FROM {{ params.pipeline_id }}.{{ params.source_table }}
 WHERE pct_ari_other IS NOT NULL;

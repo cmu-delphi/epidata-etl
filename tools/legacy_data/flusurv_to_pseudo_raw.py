@@ -47,20 +47,14 @@ def check_db_columns(con: duckdb.DuckDBPyConnection) -> None:
 
 
 def build_query(rate_columns: list[str], max_issue: int) -> str:
-    """One row per (source_date, epiweek, location) after filtering, folding, and dedup."""
+    """One row per (source_date, epiweek, location) after filtering and dedup."""
     all_null_check = " OR ".join(f"{c} IS NOT NULL" for c in rate_columns)
     return f"""
-        WITH issue_dates AS (
-            SELECT issue, MIN(release_date) AS source_date
+        WITH filtered AS (
+            SELECT *, release_date AS source_date
             FROM flusurv
-            GROUP BY issue
-        ),
-        filtered AS (
-            SELECT f.*, d.source_date
-            FROM flusurv f
-            JOIN issue_dates d USING (issue)
-            WHERE f.issue <= {max_issue}
-              AND f.location != 'all'
+            WHERE issue <= {max_issue}
+              AND location != 'all'
               AND ({all_null_check})
         ),
         ranked AS (
@@ -77,13 +71,13 @@ def build_query(rate_columns: list[str], max_issue: int) -> str:
 
 
 def print_folded_issues(con: duckdb.DuckDBPyConnection, max_issue: int) -> None:
-    """Print source_dates whose rows come from more than one issue."""
+    """Print release_dates whose rows come from more than one issue."""
     folds = con.sql(f"""
-        SELECT source_date, list(issue ORDER BY issue) AS issues
-        FROM (SELECT issue, MIN(release_date) AS source_date FROM flusurv WHERE issue <= {max_issue} GROUP BY issue)
-        GROUP BY source_date
-        HAVING count(*) > 1
-        ORDER BY source_date
+        SELECT release_date, list(DISTINCT issue ORDER BY issue) AS issues
+        FROM flusurv WHERE issue <= {max_issue}
+        GROUP BY release_date
+        HAVING count(DISTINCT issue) > 1
+        ORDER BY release_date
     """).fetchall()
     for source_date, issues in folds:
         typer.echo(f"Folded issues {issues} into source_date {source_date} (highest issue wins on collisions)")

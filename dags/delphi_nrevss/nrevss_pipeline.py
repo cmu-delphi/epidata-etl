@@ -2,6 +2,7 @@
 
 import re
 from datetime import datetime
+from itertools import groupby
 from pathlib import Path
 
 from airflow.sdk import dag, task, task_group
@@ -10,8 +11,10 @@ from airflow.sdk.exceptions import AirflowFailException
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nrevss.utils.constants as CONST
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
+from dags.common.pipeline.operators.geomap_operator import run_geomap
 from dags.common.pipeline.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
+from dags.common.pipeline.utils.crosswalk import resolve_crosswalk_table_task
 from dags.common.pipeline.utils.helper_functions import (
     drop_temp_tables_by_pattern,
     get_asset_metadata,
@@ -69,9 +72,110 @@ def nrevss():
             "norm_table_name": f"{CONST.PIPELINE_ID}_norm_{file_ts}",
             "long_table_name": f"{CONST.PIPELINE_ID}_long_{file_ts}",
             "wma_table_name": f"{CONST.PIPELINE_ID}_3wav_{file_ts}",
+            "weekly_table_name": f"{CONST.PIPELINE_ID}_weekly_{file_ts}",
             "processed_table_name": f"{CONST.PIPELINE_ID}_processed_{file_ts}",
             "versioning_config": versioning_config,
         }
+
+    @task
+    def derive_weekly_from_3wma(norm_table_name, weekly_table_name, **context):
+        """Back out state-level weekly `tests` and `pct_positive` from the 3-week
+        centered moving averages, writing them to a small `_weekly_` table that
+        `join_results` folds into the (otherwise NULL at state) Tests/Percent_pos
+        columns. See dags/delphi_nrevss/utils/deconvolve.py for the math."""
+        import polars as pl
+
+        from dags.delphi_nrevss.utils.deconvolve import recover_all_runs
+
+        pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+        rows = pg_hook.get_records(
+            f"""SELECT geo_value, pathogen, time_value, tests_3wma, percent_pos_3wma
+                FROM {CONST.PIPELINE_ID}.{norm_table_name}
+                WHERE geo_type = 'state'
+                ORDER BY geo_value, pathogen, time_value"""
+        )
+        out = []
+        for (geo, pathogen), grp in groupby(rows, key=lambda r: (r[0], r[1])):
+            grp = list(grp)
+            times = [r[2] for r in grp]
+            tests = recover_all_runs(times, [r[3] for r in grp])
+            pct = recover_all_runs(times, [r[4] for r in grp])
+            for t, te, pe in zip(times, tests, pct):
+                # Deconvolution overshoots near sharp changes and leaves float noise;
+                # clamp to valid ranges and round to the source's own 2 decimals.
+                te = None if te is None else round(max(te, 0.0), 2)
+                pe = None if pe is None else round(min(max(pe, 0.0), 100.0), 2)
+                if te is not None or pe is not None:
+                    out.append((geo, pathogen, t, te, pe))
+        df = pl.DataFrame(
+            out,
+            schema={
+                "geo_value": pl.Utf8,
+                "pathogen": pl.Utf8,
+                "time_value": pl.Datetime,
+                "tests": pl.Float64,
+                "percent_pos": pl.Float64,
+            },
+            orient="row",
+        )
+        pg_hook.write_polars_df_to_postgres(
+            df,
+            f"{CONST.PIPELINE_ID}.{weekly_table_name}",
+            schema_types={
+                "geo_value": "TEXT",
+                "pathogen": "TEXT",
+                "time_value": "TIMESTAMP",
+                "tests": "DOUBLE PRECISION",
+                "percent_pos": "DOUBLE PRECISION",
+            },
+            mode="drop-create",
+        )
+
+    @task
+    def geomap_census(weekly_table_name, processed_table_name, crosswalk_table_name, **context):
+        """Aggregate the state weekly values up to census regions/divisions with the
+        shared geomapper and insert them into the processed table so process_signals
+        publishes them. States nest cleanly into both, so count-like aggregation is a
+        plain sum; `positive_tests` is derived inline (`tests*pct/100`) only so that
+        `pct_positive` can be recomputed from the summed counts (never averaged).
+        Only tests + pct_positive are populated, mirroring the state level."""
+        pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+        statements = []
+        for geo in CONST.CENSUS_GEOS:
+            staging = f"{weekly_table_name}_{geo}"
+            statements.append(
+                run_geomap(
+                    pg_hook=pg_hook,
+                    context=context,
+                    source=CONST.PIPELINE_ID,
+                    rate_like=False,  # states nest cleanly -> count-like is a plain sum
+                    missing_fill_ave=False,
+                    from_table_name=weekly_table_name,
+                    to_table_name=staging,
+                    from_code="state",
+                    to_code=geo,
+                    data_col=["tests", "tests * percent_pos / 100.0"],
+                    data_col_to=["tests", "positive_tests"],
+                    group_by_cols=["pathogen", "time_value"],
+                    crosswalk_table_name=crosswalk_table_name,
+                    from_geo_col="geo_value",
+                    return_sql=True,
+                )
+            )
+            statements.append(
+                f"""
+                insert into {CONST.PIPELINE_ID}.{processed_table_name}
+                    (geo_type, geo_value, pathogen, time_value, tests, percent_pos)
+                select '{geo}', geo_value, pathogen, time_value,
+                       round(tests::numeric, 2),
+                       case when tests > 0
+                            then round(least(greatest(positive_tests / tests * 100, 0), 100)::numeric, 2)
+                            end
+                from {CONST.PIPELINE_ID}.{staging};
+                drop table if exists {CONST.PIPELINE_ID}.{staging};
+                """
+            )
+        pg_hook.run("\n".join(statements))
 
     config = resolve_pipeline_config()
     create_schemas = make_create_schema_task(CONST.PIPELINE_ID)
@@ -131,6 +235,7 @@ def nrevss():
                 "min_required": 1,
             },
         )
+        derive_weekly = derive_weekly_from_3wma(config["norm_table_name"], config["weekly_table_name"])
         join_results = run_sql.override(task_id="join_results")(
             f"""
                 drop table if exists {CONST.PIPELINE_ID}.{config["processed_table_name"]};
@@ -138,13 +243,25 @@ def nrevss():
                 select source.*, _3wma.Detections AS {smoothed_col} from {CONST.PIPELINE_ID}.{config["norm_table_name"]} source
                 left join {CONST.PIPELINE_ID}.{config["wma_table_name"]} _3wma
                 on source.geo_value = _3wma.geo_value and source.time_value = _3wma.time_value
-                and source.pathogen = _3wma.pathogen
+                and source.pathogen = _3wma.pathogen;
+                -- Fill state-level weekly Tests/Percent_pos (NULL from source) with the
+                -- values backed out of the 3-week centered moving averages.
+                update {CONST.PIPELINE_ID}.{config["processed_table_name"]} p
+                set Tests = w.tests, Percent_pos = w.percent_pos
+                from {CONST.PIPELINE_ID}.{config["weekly_table_name"]} w
+                where p.geo_value = w.geo_value and p.pathogen = w.pathogen
+                and p.time_value = w.time_value;
             """,
             params={},
         )
-        generate_3wma >> join_results
+        [generate_3wma, derive_weekly] >> join_results
 
     calculate_3wma = calculate_3wma_positive()
+
+    crosswalk_table_name = resolve_crosswalk_table_task(version_id=CONST.CROSSWALK_VERSION)
+    geomap_census_task = geomap_census(
+        config["weekly_table_name"], config["processed_table_name"], crosswalk_table_name
+    )
 
     @task
     def log_load_rowcounts(pull_table_name, norm_table_name, wma_table_name, processed_table_name, **context):
@@ -156,6 +273,9 @@ def nrevss():
         counts can't be logged inline. Logging them here, once, right after
         they're all written, avoids duplicating identical logs across every
         expanded process_signal task instance below.
+
+        Runs after geomap_census so the "processed" count reflects the final
+        table (state + census rows) rather than racing the census inserts.
 
         The table names must arrive as task arguments, not as closure reads of
         `config`: Airflow only resolves XComArgs it sees in the task's arguments,
@@ -173,7 +293,6 @@ def nrevss():
         wma_table_name=config["wma_table_name"],
         processed_table_name=config["processed_table_name"],
     )
-    calculate_3wma >> log_counts
 
     @task_group
     def process_signal_tasks():
@@ -223,6 +342,9 @@ def nrevss():
 
     config >> create_schemas >> [create_long_table, pull_nrevss_from_s3]
     pull_nrevss_from_s3 >> normalize_table >> calculate_3wma
+    # Census rows are geomapped from the state weekly values into the processed
+    # table, so they must land before process_signals (and the rowcount log) reads it.
+    calculate_3wma >> geomap_census_task >> log_counts
     [create_long_table, log_counts] >> process_signals
     process_signals >> versioning_tasks["before"] >> versioning_tasks["after"] >> cleanup
 

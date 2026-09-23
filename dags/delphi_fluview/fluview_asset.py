@@ -11,6 +11,8 @@ import os
 from datetime import datetime
 
 import pendulum
+import requests
+import structlog
 from airflow.models import Variable
 from airflow.sdk import Metadata, dag, task
 from airflow.sdk.bases.sensor import PokeReturnValue
@@ -18,6 +20,9 @@ from airflow.sdk.bases.sensor import PokeReturnValue
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_fluview.utils.constants as CONST
 from dags.common.asset.utils.data_loading import fetch_fluview_metadata, load_fluview_zip_to_s3
+from dags.common.core import http_retry
+
+logger = structlog.get_logger("fluview_asset")
 
 AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET", "localdev")
 AWS_CONN_ID = GLOBAL_CONST.AWS_CONN_ID
@@ -26,8 +31,7 @@ PIPELINE_ID = "fluview"
 
 @dag(
     dag_id="fluview_asset_ingestion",
-    # FluView typically publishes new data on Fridays; poll from noon UTC onward.
-    schedule="0 12 * * 5",
+    schedule=CONST.SCHEDULE,
     start_date=datetime(2025, 3, 5),
     catchup=False,
     tags=[GLOBAL_CONST.TAG_ASSET_GENERATOR, "fluview"],
@@ -47,7 +51,13 @@ def fluview_asset():
         re-fetch it. Stamps one ``pull_ts`` so every geo tier's zip shares a
         timestamp and date.
         """
-        metadata = fetch_fluview_metadata()
+        try:
+            metadata = fetch_fluview_metadata()
+        except requests.exceptions.RequestException as e:
+            if http_retry.is_transient_http_error(e):
+                logger.warning("Transient CDC FluView API error; treating as no update", error=str(e))
+                return PokeReturnValue(is_done=False)
+            raise
         metadata["pull_ts"] = pendulum.now("UTC").format(GLOBAL_CONST.TIMESTAMP_FORMAT)
         last_issue = int(Variable.get("fluview_last_issue", default_var=0))
         return PokeReturnValue(
@@ -55,7 +65,7 @@ def fluview_asset():
             xcom_value=metadata,
         )
 
-    @task
+    @task(**http_retry.TASK_RETRY_ARGS)
     def upload_tier(tier: str, metadata: dict) -> str:
         """Download one geo tier's zip for the current and prior season and store it in S3 unchanged.
 

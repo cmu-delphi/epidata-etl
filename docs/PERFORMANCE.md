@@ -81,8 +81,8 @@ Other levers, measured or planned:
 
 - The long table's PK index (2.9GB — larger than its 2.5GB heap) is what
   the 113s bulk insert feeds, and the only reason `calculate_7d_sums`
-  does a truncate-and-refill instead of a table swap. It existed for the
-  acquisition operator, which is gone. Plan: drop it; replace the
+  does a truncate-and-refill instead of a table swap. Nothing reads it by
+  key. Plan: drop it; replace the
   debugging value with a one-time uniqueness check on raw data
   (future validation work).
 - `work_mem` (hash-agg spill), UNLOGGED intermediates (skip WAL), and
