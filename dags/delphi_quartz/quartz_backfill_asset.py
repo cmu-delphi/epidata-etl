@@ -29,12 +29,10 @@ One dag_id per assay (`make_quartz_backfill_asset`, looped over
 Ordering: each drop is triggered one at a time (`max_active_tis_per_dag=1`)
 and waited on to completion before the next starts -- the smoothed signal
 reads back trailing history from the versioned table, so drops must land
-chronologically for the 7-day pooling to mean anything. That guarantees
-quartz_{key}_asset_ingestion runs, and finishes, in order; the `quartz`
-pipeline DAG it asset-triggers in turn still fires asynchronously, so this
-carries forward the same "ordering by luck, not a hard guarantee past that
-point" caveat the old single-hop design already had (see nrevss_backfill_asset.py's
-identical note) -- just pushed one hop further downstream than before.
+chronologically for the 7-day pooling to mean anything. That keeps
+quartz_{key}_asset_ingestion in order, but the `quartz` pipeline DAG it
+asset-triggers still fires asynchronously; see docs/BACKFILL_ORDERING.md for
+what the run_queue does and does not guarantee past that point.
 """
 
 from datetime import datetime

@@ -89,9 +89,7 @@ def backfill_dag():
 
     dates = data_date_range()
     file_dicts = get_relevant_file_dicts(dates)
-    # Airflow doesn't guarantee mapped instances run in input order; the run_queue FIFO
-    # gate (queue_throttle_assets) reorders only runs already enqueued, so it catches an
-    # inversion only if the earlier file enqueues before the later run reaches versioning.
+    # Emits in map_index (list) order, so the list must be sorted; see docs/BACKFILL_ORDERING.md.
     create_asset_events.expand(file_dict=file_dicts)
 
 

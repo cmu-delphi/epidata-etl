@@ -9,7 +9,7 @@ from dags.common.core.constants import BASE_SQL_PATH, RUNTIME_ENVIRONMENT
 
 SCHEDULE_OVERRIDE = os.getenv("CLAIMS_ASSET_SCHEDULE", None)
 # Claims has a regular update cadence, so a daily cron beats @continuous. Local
-# runs are manual unless SCHEDULE_OVERRIDE is set.
+# runs are manual unless CLAIMS_ASSET_SCHEDULE is set.
 # TODO: once acquisition is gone, move to twice daily with
 # CronTriggerTimetable("0 8,20 * * *", timezone="UTC"). Latency of up to a day
 # is acceptable for now.
@@ -103,7 +103,6 @@ VERSIONING_SCHEMA = {
     "primary_keys": LONG_TABLE_PRIMARY_KEYS,
     "value_columns": ["value"],
     "metadata_keys": ["signal", "fill_method", "geo_type", "geo_value"],
-    # Partition is disabled for now.
     "partition_values": None,
     # "partition_values": VERSIONED_SIGNALS,
 }

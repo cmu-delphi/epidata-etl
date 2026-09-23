@@ -14,7 +14,7 @@ TIMEOUT_IN_HOURS = 24
 
 RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT", "local")
 SCHEDULE_OVERRIDE = os.getenv("SLEEP_CYCLE_ASSET_SCHEDULE", None)
-# Continuous everywhere except local, where it's manual (set SCHEDULE_OVERRIDE to change).
+# Continuous everywhere except local, where it's manual (set SLEEP_CYCLE_ASSET_SCHEDULE to override).
 SCHEDULE = SCHEDULE_OVERRIDE or (None if RUNTIME_ENVIRONMENT == "local" else "@continuous")
 
 
@@ -153,7 +153,6 @@ VERSIONING_SCHEMA = {
     "primary_keys": LONG_TABLE_PRIMARY_KEYS,
     "value_columns": ["value", "ci_lower", "ci_upper"],
     "metadata_keys": ["signal", "fill_method", "geo_type", "geo_value"],
-    # Partition is disabled for now (matches NHSN).
     "partition_values": None,
 }
 

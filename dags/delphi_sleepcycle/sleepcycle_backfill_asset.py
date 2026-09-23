@@ -114,8 +114,7 @@ def sleepcycle_backfill_dag():
         )
         yield Metadata(CONST.ASSET, merged_file)
 
-    # Asset events happen to come out in input-list order today, but Airflow
-    # gives no such guarantee for expanded tasks.
+    # Emits in map_index (list) order, so the list must be sorted; see docs/BACKFILL_ORDERING.md.
     create_asset_events.expand(file_dict=get_files_list())
 
 

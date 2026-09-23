@@ -12,7 +12,7 @@ ASSET = Asset(ASSET_NAME)
 
 
 SCHEDULE_OVERRIDE = os.getenv("NWSS_ASSET_SCHEDULE", None)
-# Continuous everywhere except local, where it's manual (set SCHEDULE_OVERRIDE to change).
+# Continuous everywhere except local, where it's manual (set NWSS_ASSET_SCHEDULE to override).
 SCHEDULE = SCHEDULE_OVERRIDE or (None if RUNTIME_ENVIRONMENT == "local" else "@continuous")
 
 POKE_INTERVAL_IN_MIN = 10
@@ -132,7 +132,6 @@ SIGNAL_VERSIONING_SCHEMA = {
     "primary_keys": LONG_TABLE_PK,
     "value_columns": SIGNAL_VALUE_COLUMNS,
     "metadata_keys": ["signal", "fill_method", "geo_type", "geo_value"],
-    # Partition is disabled for now.
     "partition_values": None,
 }
 AUX_DATA_VERSIONING_SCHEMA = {
@@ -140,7 +139,6 @@ AUX_DATA_VERSIONING_SCHEMA = {
     "primary_keys": AUX_DATA_PK,
     "value_columns": AUX_DATA_VALUE_COLUMNS,
     "metadata_keys": None,
-    # Partition is disabled for now.
     "partition_values": None,
 }
 

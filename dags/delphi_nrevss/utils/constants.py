@@ -8,7 +8,7 @@ from dags.common.core.constants import ASSET_SUFFIX, RUNTIME_ENVIRONMENT
 POKE_INTERVAL_IN_MIN = 10
 TIMEOUT_IN_DAYS = 8
 SCHEDULE_OVERRIDE = os.getenv("NREVSS_SOCRATA_ASSET_SCHEDULE", None)
-# Continuous everywhere except local, where it's manual (set SCHEDULE_OVERRIDE to change).
+# Continuous everywhere except local, where it's manual (set NREVSS_SOCRATA_ASSET_SCHEDULE to override).
 SCHEDULE = SCHEDULE_OVERRIDE or (None if RUNTIME_ENVIRONMENT == "local" else "@continuous")
 
 PIPELINE_ID = "nrevss"
@@ -77,7 +77,6 @@ VERSIONING_SCHEMA = {
     "primary_keys": list(LONG_TABLE_PRIMARY_KEYS.keys()),
     "value_columns": ["value"],
     "metadata_keys": ["signal", "fill_method", "geo_type", "geo_value"],
-    # Partition is disabled for now.
     "partition_values": None,
 }
 # Geomap crosswalk version to pin (registered by the geomap manager DAG); matches NSSP.
