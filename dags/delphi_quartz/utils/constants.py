@@ -210,6 +210,11 @@ CROSSWALK_VERSION = 20251017
 # confirmation this is the right design for flu, not just covid.
 MIN_OBS = 50  # Minimum pooled test count to publish a cell (raw or smoothed) at all.
 POOL_DAYS = 7  # Trailing window (inclusive of the current day) for the smoothed signal.
+# Stop revising a date this many days after it. Matches legacy quartz_covidtest,
+# which exports only dates 5 to 45 days before its latest data
+# (end_from_today_minus=5, export_day_range=40). Records that arrive later stay
+# in quartz_raw_records but do not change the published value.
+MAX_REVISION_LAG_DAYS = 45
 
 # ============================================================================
 # Table schemas

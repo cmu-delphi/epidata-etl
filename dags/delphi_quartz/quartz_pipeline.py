@@ -196,8 +196,8 @@ def quartz():
     )
 
     @task(multiple_outputs=True)
-    def get_affected_dates(norm_table_name: str, **context) -> dict:
-        """Every distinct TestDate this drop touched.
+    def get_affected_dates(norm_table_name: str, source_date: str, **context) -> dict:
+        """Every distinct TestDate this drop touched, within MAX_REVISION_LAG_DAYS of the drop.
 
         These are the dates whose true aggregate might have just changed and
         need re-deriving from the full accumulated raw-record table --
@@ -211,14 +211,18 @@ def quartz():
         pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
         rows = pg_hook.get_records(
             f"SELECT DISTINCT time_value FROM {CONST.PIPELINE_ID}.{norm_table_name} "
-            "WHERE time_value IS NOT NULL ORDER BY time_value"
+            "WHERE time_value >= %s::date - %s ORDER BY time_value",
+            parameters=(source_date, CONST.MAX_REVISION_LAG_DAYS),
         )
         dates = [row[0].isoformat() for row in rows]
         if not dates:
-            raise AirflowFailException(f"No valid time_value rows found in {norm_table_name}; nothing to aggregate.")
+            raise AirflowFailException(
+                f"No time_value rows in {norm_table_name} within {CONST.MAX_REVISION_LAG_DAYS} days "
+                f"of drop {source_date}; nothing to aggregate."
+            )
         return {"affected_dates": dates, "today_date": dates[-1]}
 
-    affected = get_affected_dates(norm_table_name=config["norm_table_name"])
+    affected = get_affected_dates(norm_table_name=config["norm_table_name"], source_date=config["source_date"])
 
     # Re-derives (zip, day, age_group) counts for every affected date from the
     # *whole* accumulated quartz_raw_records table -- not just this drop's own
