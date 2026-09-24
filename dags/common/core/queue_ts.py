@@ -1,12 +1,12 @@
-"""Ordering timestamp for run_queue, read from the key both sides already hold.
+"""Pull timestamp read from the key both DAG sides already hold.
 
 The asset side enqueues under `queue_key` and the pipeline side gates on
 `raw_file_name`; both are the same S3 key (or claims' source_timestamp_key).
 Every such key embeds the pull timestamp, so the queue orders by arrival
-without either side threading a separate value through DAG config. This keeps
-the FIFO gate independent of `report_ts_nominal`, which is the version stamp
-and differs in meaning across sources (Socrata data date, GRASP load date,
-sleepcycle pull time).
+without either side threading a separate value through DAG config. The FIFO
+gate stays independent of `report_ts_nominal`, which is a release date and so
+ties for same-day pulls. Versioning also stores this timestamp as
+`report_ts_actual` (docs/REPORT_TIME.md).
 """
 
 import re

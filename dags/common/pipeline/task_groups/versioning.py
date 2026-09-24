@@ -6,7 +6,6 @@ import sys
 import time
 from pathlib import Path
 
-import pendulum
 import structlog
 from airflow.sdk import Asset, PokeReturnValue, task, task_group
 from airflow.sdk.exceptions import AirflowFailException
@@ -195,10 +194,9 @@ def make_versioning_tasks(
     ):
         pg_hook = PostgresHookDelphi(postgres_conn_id=PG_CONN_ID)
 
-        # report_ts_actual is the wall-clock ingest time, so pipeline_runs rows for
-        # the same report_ts_nominal are ordered by ingest (ingest-setup.sql breaks
-        # ties on report_ts_actual DESC).
-        report_ts_actual = pendulum.now(tz="UTC").to_datetime_string()
+        # Acquisition time: the pull stamp in the key, so backfills record when the
+        # file was pulled rather than when they ran (docs/REPORT_TIME.md).
+        report_ts_actual = queue_ts_from_key(raw_file_name)
 
         init_versioning_with_indices = versioning_config.get("init_versioning_with_indices", True)
         make_metadata_tables = versioning_config.get("build_metadata_tables", True)
