@@ -52,7 +52,7 @@ def nickel_asset():
     def generate_source_full_path(source_type=CONST.SOURCE_TYPE, **context):
         source_date_param = context["params"].get("source_date")
         date_str = (
-            pendulum.now().format("YYYYMMDD")
+            pendulum.now(tz="UTC").format("YYYYMMDD")
             if not source_date_param
             else pendulum.parse(source_date_param).format("YYYYMMDD")
         )
@@ -97,7 +97,7 @@ def nickel_asset():
         latest_s3_file = get_s3_latest_file_metadata(
             GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID
         )
-        today = pendulum.now()
+        today = pendulum.now(tz="UTC")
         earliest_allowed = today.subtract(days=CONST.MAX_LOOKBACK_DAYS)
         # Resume after the last ingested day, capped at MAX_LOOKBACK_DAYS.
         start_date = (
@@ -127,7 +127,7 @@ def nickel_asset():
     @task(trigger_rule="none_failed_min_one_success")
     def generate_new_raw_filename(**context):
         source_date_param = context["params"]["source_date"]
-        file_date = pendulum.now() if not source_date_param else pendulum.parse(source_date_param)
+        file_date = pendulum.now(tz="UTC") if not source_date_param else pendulum.parse(source_date_param)
         date_str = file_date.format("YYYYMMDD")
         timestamp_str = file_date.format(GLOBAL_CONST.TIMESTAMP_FORMAT)
         return f"{CONST.PIPELINE_ID}/{date_str}/{CONST.S3_FILEPREFIX}_{timestamp_str}.parquet"

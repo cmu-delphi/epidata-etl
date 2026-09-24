@@ -303,7 +303,7 @@ def make_asset_result(pipeline_id, file_prefix, file_ext=".csv.gz", source_date:
     exposes its own report date (e.g. GRASP's loaddatetime); otherwise it
     defaults to today, same as delphi_ts's date.
     """
-    now = pendulum.now()
+    now = pendulum.now(tz="UTC")
     date_segment = source_date or now.format("YYYYMMDD")
     filename = f"{pipeline_id}/{date_segment}/{file_prefix}_{now.format(GLOBAL_CONST.TIMESTAMP_FORMAT)}{file_ext}"
     result_dict = {"filename": filename}
