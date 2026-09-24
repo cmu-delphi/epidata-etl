@@ -392,8 +392,8 @@ def select_window_files(
     ``as_of``, date-ascending.
 
     Concurrent runs execute in no particular order (only the final versioning write is
-    ordered, by report_ts_nominal), so by the time this run's stage_window executes, S3 may already
-    hold a later upload from a run whose own nominal is newer. Picking that up would make this run's
+    ordered, by upload time), so by the time this run's stage_window executes, S3 may already
+    hold a later upload from a run whose own upload is newer. Picking that up would make this run's
     output depend on information from the future relative to its own issue time. ``as_of`` excludes it.
     """
     anchor = pendulum.parse(anchor_time_value)
