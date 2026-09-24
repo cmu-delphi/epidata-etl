@@ -7,6 +7,10 @@ from pathlib import Path
 from typing import Literal, cast
 from unittest.mock import MagicMock, patch
 
+# Default to the repo root when direnv hasn't set it. Must run before any Airflow
+# or DAG import, or Airflow falls back to ~/airflow.
+os.environ.setdefault("AIRFLOW_HOME", str(Path(__file__).resolve().parents[1]))
+
 import boto3
 import jinja2
 import polars as pl
