@@ -91,7 +91,6 @@ def make_nowcast_dag(
                 lookback_days=lookback_days,
                 training_exclusions=training_exclusions,
                 context=context,
-                source=source,
             )
 
         config = resolve_config()

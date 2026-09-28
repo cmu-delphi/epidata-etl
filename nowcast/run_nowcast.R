@@ -179,9 +179,9 @@ if (nrow(results) == 0) {
 }
 results$run_id <- artifact$run_id
 
-for (od in as.character(unique(results$origin_date))) {
+for (od in as.character(unique(results$report_time))) {
   DBI::dbExecute(con, sprintf(
-    "DELETE FROM %s.%s WHERE origin_date = '%s' AND target = '%s'",
+    "DELETE FROM %s.%s WHERE report_time = '%s' AND target = '%s'",
     artifact$schema, artifact$table, od, signal
   ))
 }
@@ -194,8 +194,8 @@ DBI::dbWriteTable(
 )
 
 cat(sprintf(
-  "Wrote %d rows for %d geos covering origin_dates [%s] [model=%s signal=%s artifact=%s]\n",
+  "Wrote %d rows for %d geos covering report_times [%s] [model=%s signal=%s artifact=%s]\n",
   nrow(results), length(unique(results$geo_value)),
-  paste(sort(unique(as.character(results$origin_date))), collapse = ", "),
+  paste(sort(unique(as.character(results$report_time))), collapse = ", "),
   model, signal, artifact$artifact_id
 ))
