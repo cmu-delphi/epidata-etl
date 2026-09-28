@@ -181,7 +181,7 @@ results$run_id <- artifact$run_id
 
 for (od in as.character(unique(results$report_time))) {
   DBI::dbExecute(con, sprintf(
-    "DELETE FROM %s.%s WHERE report_time = '%s' AND target = '%s'",
+    "DELETE FROM %s.%s WHERE report_time = '%s' AND signal = '%s'",
     artifact$schema, artifact$table, od, signal
   ))
 }
