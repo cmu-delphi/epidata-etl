@@ -272,25 +272,20 @@ format:
 #
 # Notebooks
 #
-# Marimo notebook sources live in include/. Output HTML goes to notebooks/ (gitignored).
-# Render a marimo notebook to HTML. Output defaults to notebooks/<basename>.html.
-# Usage: just render-notebook include/nowcasting/evaluation_notebook.md [out.html]
+# Marimo notebooks live in notebooks/. Each one is a standalone .py or .md file
+# with inline PEP 723 deps -- no project dependency needed.  Render a marimo
+# notebook to a static HTML file, alongside the source by default. Usage:
+# just render-notebook notebooks/foo.py [out.html]
 render-notebook notebook output="":
     #!/usr/bin/env bash
     set -euo pipefail
     notebook="{{notebook}}"
     out="{{output}}"
     if [ -z "$out" ]; then
-        out="notebooks/$(basename "${notebook%.*}").html"
+        out="${notebook%.*}.html"
     fi
-    mkdir -p "$(dirname "$out")"
     uvx marimo export html --sandbox "$notebook" -o "$out" -f
     echo "Rendered to $out"
-
-# Serve locally-generated evaluation notebooks over HTTP.
-# Open http://localhost:8765 in a browser after running.
-serve-local port="8765":
-    uv run python -m http.server {{port}} --directory notebooks
 
 # Show outdated packages, filtered to just the ones pinned in requirements.txt.
 # The trailing whitespace match (not \b) anchors to the end of the package
