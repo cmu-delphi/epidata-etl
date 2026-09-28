@@ -1,5 +1,6 @@
 """Factory for the versioned-asset backfill DAG."""
 
+import time
 from datetime import datetime
 
 from airflow.sdk import DAG, Asset, Metadata, Param, task
@@ -58,6 +59,7 @@ def make_versioned_asset_backfill_dag(
         )
         def emit_versioned_asset(report_date: str):
             yield Metadata(versioned_asset, extra={"report_ts_nominal": report_date})
+            time.sleep(5)
 
         emit_versioned_asset.expand(report_date=get_report_dates())
 
