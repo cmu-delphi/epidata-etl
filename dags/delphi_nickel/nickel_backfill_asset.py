@@ -35,6 +35,14 @@ def nickel_backfill_dag():
         start_date = pendulum.from_format(context["params"]["start_date"], "YYYY-MM-DD")
         end_date = pendulum.from_format(context["params"]["end_date"], "YYYY-MM-DD")
         load_all_files = context["params"]["load_all_files"]
+        first_valid_date = pendulum.from_format(CONST.FIRST_VALID_SOURCE_DATE, "YYYY-MM-DD")
+        if start_date < first_valid_date:
+            logger.warning(
+                "start_date is before the first valid Nickel drop; using the first valid date",
+                requested_start_date=start_date.to_date_string(),
+                first_valid_date=first_valid_date.to_date_string(),
+            )
+            start_date = first_valid_date
         logger.info(
             "Listing nickel files in S3",
             start_date=start_date.to_date_string(),
