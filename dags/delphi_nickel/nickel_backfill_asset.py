@@ -74,7 +74,6 @@ def nickel_backfill_dag():
         logger = structlog.get_logger("airflow.task")
         start_date = pendulum.from_format(context["params"]["start_date"], "YYYY-MM-DD")
         end_date = pendulum.from_format(context["params"]["end_date"], "YYYY-MM-DD")
-        load_all_files = context["params"]["load_all_files"]
         first_valid_date = pendulum.from_format(CONST.FIRST_VALID_SOURCE_DATE, "YYYY-MM-DD")
         if start_date < first_valid_date:
             logger.warning(
@@ -87,7 +86,6 @@ def nickel_backfill_dag():
             "Listing nickel files in S3",
             start_date=start_date.to_date_string(),
             end_date=end_date.to_date_string(),
-            load_all_files=load_all_files,
         )
 
         all_s3_files = get_s3_all_files_metadata(
@@ -106,16 +104,15 @@ def nickel_backfill_dag():
             latest_in_s3=max((f.source_date for f in all_s3_files), default=None),
         )
 
-        if not load_all_files:
-            latest_file_by_date = {}
-            for s3_file in s3_files:
-                existing_file = latest_file_by_date.get(s3_file.source_date)
-                if existing_file is None or s3_file.delphi_ts > existing_file.delphi_ts:
-                    latest_file_by_date[s3_file.source_date] = s3_file
-            superseded = sorted({f.filename for f in s3_files} - {f.filename for f in latest_file_by_date.values()})
-            if superseded:
-                logger.info("Skipping files superseded by a later pull on the same date", files=superseded)
-            s3_files = list(latest_file_by_date.values())
+        latest_file_by_date = {}
+        for s3_file in s3_files:
+            existing_file = latest_file_by_date.get(s3_file.source_date)
+            if existing_file is None or s3_file.delphi_ts > existing_file.delphi_ts:
+                latest_file_by_date[s3_file.source_date] = s3_file
+        superseded = sorted({f.filename for f in s3_files} - {f.filename for f in latest_file_by_date.values()})
+        if superseded:
+            logger.info("Skipping files superseded by a later pull on the same date", files=superseded)
+        s3_files = list(latest_file_by_date.values())
 
         result = sorted(
             (s3_file.__dict__ for s3_file in s3_files), key=lambda f: (f["source_date"], str(f["delphi_ts"]))

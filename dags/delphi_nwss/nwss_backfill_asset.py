@@ -85,21 +85,18 @@ def nwss_backfill_dag():
             if start_date <= pendulum.from_format(s3_file.source_date, "YYYYMMDD", tz="UTC") <= end_date
         ]
 
-        if context["params"]["load_all_files"]:
-            result = [s3_file.__dict__ for s3_file in s3_files]
-        else:
-            # One file per (source_date, pathogen): the one with the latest delphi_ts.
-            latest_file_by_date = {}
-            for s3_file in s3_files:
-                source_date = s3_file.source_date
-                pathogen = s3_file.metadata
-                if (source_date, pathogen) not in latest_file_by_date:
+        # One file per (source_date, pathogen): the one with the latest delphi_ts.
+        latest_file_by_date = {}
+        for s3_file in s3_files:
+            source_date = s3_file.source_date
+            pathogen = s3_file.metadata
+            if (source_date, pathogen) not in latest_file_by_date:
+                latest_file_by_date[(source_date, pathogen)] = s3_file
+            else:
+                existing_file = latest_file_by_date[(source_date, pathogen)]
+                if s3_file.delphi_ts > existing_file.delphi_ts:
                     latest_file_by_date[(source_date, pathogen)] = s3_file
-                else:
-                    existing_file = latest_file_by_date[(source_date, pathogen)]
-                    if s3_file.delphi_ts > existing_file.delphi_ts:
-                        latest_file_by_date[(source_date, pathogen)] = s3_file
-            result = [s3_file.__dict__ for s3_file in latest_file_by_date.values()]
+        result = [s3_file.__dict__ for s3_file in latest_file_by_date.values()]
 
         result.sort(key=lambda f: (f["source_date"], f.get("metadata", "")))
         apply_backfill_order_flags(result, context, source_key="metadata")

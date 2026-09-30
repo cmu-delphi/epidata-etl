@@ -75,19 +75,16 @@ def sleepcycle_backfill_dag():
         # Files known to break the pipeline; see CONST.IGNORED_FILES.
         s3_files = [f for f in s3_files if f.filename not in CONST.IGNORED_FILES]
 
-        if context["params"]["load_all_files"]:
-            result = [s3_file.__dict__ for s3_file in s3_files]
-        else:
-            latest_file_by_date = {}
-            for s3_file in s3_files:
-                source_date = s3_file.source_date
-                if source_date not in latest_file_by_date:
+        latest_file_by_date = {}
+        for s3_file in s3_files:
+            source_date = s3_file.source_date
+            if source_date not in latest_file_by_date:
+                latest_file_by_date[source_date] = s3_file
+            else:
+                existing_file = latest_file_by_date[source_date]
+                if s3_file.delphi_ts > existing_file.delphi_ts:
                     latest_file_by_date[source_date] = s3_file
-                else:
-                    existing_file = latest_file_by_date[source_date]
-                    if s3_file.delphi_ts > existing_file.delphi_ts:
-                        latest_file_by_date[source_date] = s3_file
-            result = [s3_file.__dict__ for s3_file in latest_file_by_date.values()]
+        result = [s3_file.__dict__ for s3_file in latest_file_by_date.values()]
 
         result.sort(key=lambda f: f["source_date"])
         # date_key is what enables per-entry time windowing: the first snapshot

@@ -30,11 +30,6 @@ DROP_TEMP_TABLES_PARAM_KEY = "drop_temp_tables"
 MAX_CONCURRENT_PIPELINE_RUNS_KEY = "max_concurrent_pipeline_runs"
 # Params specific to backfill asset DAGs (not pipeline DAGs).
 BACKFILL_DAG_RUN_PARAMS = {
-    "load_all_files": Param(
-        False,
-        type="boolean",
-        description="[Note: this is inconsistently implemented. https://github.com/cmu-delphi/epidata-etl/issues/672] True if we should add every file associated with each logical date. If False then only load the latest file.",
-    ),
     "patching": Param(
         False,
         type="boolean",

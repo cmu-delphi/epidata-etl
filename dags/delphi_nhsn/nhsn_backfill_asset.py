@@ -52,21 +52,18 @@ def nhsn_backfill_dag():
 
         s3_files = [f for f in s3_files if f.filename not in CONST.IGNORED_FILES]
 
-        if context["params"]["load_all_files"]:
-            result = [s3_file.__dict__ for s3_file in s3_files]
-        else:
-            # One file per source date, chosen by delphi_ts. "main" and "prelim" compete
-            # against each other, so whichever landed later wins.
-            latest_file_by_date = {}
-            for s3_file in s3_files:
-                source_date = s3_file.source_date
-                if source_date not in latest_file_by_date:
+        # One file per source date, chosen by delphi_ts. "main" and "prelim" compete
+        # against each other, so whichever landed later wins.
+        latest_file_by_date = {}
+        for s3_file in s3_files:
+            source_date = s3_file.source_date
+            if source_date not in latest_file_by_date:
+                latest_file_by_date[source_date] = s3_file
+            else:
+                existing_file = latest_file_by_date[source_date]
+                if s3_file.delphi_ts > existing_file.delphi_ts:
                     latest_file_by_date[source_date] = s3_file
-                else:
-                    existing_file = latest_file_by_date[source_date]
-                    if s3_file.delphi_ts > existing_file.delphi_ts:
-                        latest_file_by_date[source_date] = s3_file
-            result = [s3_file.__dict__ for s3_file in latest_file_by_date.values()]
+        result = [s3_file.__dict__ for s3_file in latest_file_by_date.values()]
 
         result.sort(key=lambda f: f["source_date"])
         apply_backfill_order_flags(result, context)

@@ -68,15 +68,12 @@ def va_respiratory_backfill_asset():
             f for f in s3_files if start_date <= pendulum.from_format(f.source_date, "YYYYMMDD", tz="UTC") <= end_date
         ]
 
-        if context["params"]["load_all_files"]:
-            result = [f.__dict__ for f in s3_files]
-        else:
-            # Latest file per (reference date, data type). s3_files is already
-            # sorted ascending by delphi_ts, so a plain last-wins dict works.
-            latest = {}
-            for f in s3_files:
-                latest[(f.source_date, f.metadata)] = f
-            result = [f.__dict__ for f in latest.values()]
+        # Latest file per (reference date, data type). s3_files is already
+        # sorted ascending by delphi_ts, so a plain last-wins dict works.
+        latest = {}
+        for f in s3_files:
+            latest[(f.source_date, f.metadata)] = f
+        result = [f.__dict__ for f in latest.values()]
 
         logger.info("Backfill candidates: %d files", len(result))
         return result

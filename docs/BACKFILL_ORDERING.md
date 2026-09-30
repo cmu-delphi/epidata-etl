@@ -40,11 +40,12 @@ default:
 - **Producer** (`throttle_asset_event` → `enqueue_and_wait_for_capacity`,
   `dags/common/asset/utils/helper_functions.py`): before emitting, it waits
   until fewer than `max_concurrent_pipeline_runs` runs are queued for every
-  source, then inserts a row keyed by `report_ts_nominal`. `map_index=0` skips
+  source, then inserts a row keyed by the pull timestamp in the filename
+  (`queue_ts_from_key`). `map_index=0` skips
   the wait.
 - **Consumer** (`wait_for_queue_ordering`,
   `dags/common/pipeline/task_groups/versioning.py`): before versioning, each
-  run waits until no earlier-`report_ts_nominal` row for the same DAG and
+  run waits until no earlier-pull-timestamp row for the same DAG and
   source is queued. `dequeue_run` deletes the row once versioning finishes.
 
 `sources` in `throttle_asset_event` must match the pipeline's
@@ -60,3 +61,22 @@ file would wait for capacity until the later run finished versioning, so the
 inversion would go through unnoticed. Queue rows older than
 `STALE_QUEUE_ENTRY_HOURS` are ignored, so a crashed run does not block the
 queue forever.
+
+## Known limitations
+
+- **One file per day.** Backfill loads only the latest pull per `source_date`
+  (per source or data type where a DAG has several) and emits in `source_date`
+  order, so versioning moves forward one release at a time. A patch that lands
+  after later dates is not replayed in historical order; its date just shows the
+  patched file. Replaying it would make versions zigzag and rule out the
+  latest-version fast path, which needs only a small index.
+- **No `load_all_files`.** Loading every pull needs non-fast-path inserts
+  without indices, which is too slow to finish on real history, so the option
+  is gone. Same-day pulls share a `report_ts_nominal` (the release date) and
+  the later one overwrites the earlier in place. In practice, these patching
+  events are exceedingly rare in our data source history. If we really want
+  this feature, we could implement it and speed it up, but it would take time we
+  don't currently have.
+- **Queue order can differ from emission order.** The queue orders by pull
+  timestamp, emission by `source_date`. They differ only when a patch is pulled
+  after later dates, and then only with `max_concurrent_pipeline_runs > 1`.
