@@ -2,7 +2,7 @@
 --
 -- Dispatches at render time on is_latest (computed by ingest-setup.sql):
 --   is_latest = 1 (fast path): INNER JOIN on open rows (report_ts_nominal_end IS NULL).
---     Uses the _open_versions partial index for O(1) lookup per key.
+--     Hash-joins the source against a scan of the _open_versions partial index (open rows only).
 --   is_latest = 0 (slow patch path): LATERAL seek for the most recent row at or
 --     before the current timestamp. Uses the _prev_version_lookup index for
 --     O(log N) per key.
@@ -33,7 +33,8 @@ SET enable_mergejoin = off;
 SET enable_nestloop = off;
 {% endif %}
 
--- Analyze to help query planner.
+-- Fresh statistics for the staging table, which was just written by the
+-- upstream pipeline steps.
 ANALYZE {{ params.dag_schema }}.{{ params.source_table_name }};
 
 CREATE TEMPORARY TABLE previous_version ON COMMIT DROP AS (

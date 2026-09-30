@@ -96,10 +96,7 @@ def nchs_mortality_backfill_dag():
         )
         yield Metadata(CONST.ASSET, extra=merged_file)
 
-    # Due to luck, the Assets will be generated in the order of the input list,
-    # but Airflow doesn't guarantee this. It might change in the future. I don't
-    # know a way to future proof this. We'll just have to hope that doesn't
-    # happen.
+    # Emits in map_index (list) order, so the list must be sorted; see docs/BACKFILL_ORDERING.md.
     create_asset_events.expand(file_dict=get_files_list())
 
 

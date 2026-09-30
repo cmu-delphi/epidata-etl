@@ -155,7 +155,6 @@ def load_from_bigquery_to_s3(aws_conn_id: str, gcp_conn_id: str, bigquery_sql: s
     read_client = bigquery_storage.BigQueryReadClient(credentials=bq_hook.get_credentials())
 
     with tempfile.NamedTemporaryFile(suffix=".csv.gz") as tmp:
-        # CompressedOutputStream gzips the CSV as pyarrow writes it — one step, no buffering.
         with pa.CompressedOutputStream(tmp.name, "gzip") as out:
             writer = None
             for batch in result.to_arrow_iterable(bqstorage_client=read_client):
@@ -409,7 +408,7 @@ def load_fluview_zip_to_s3(
 def load_list_iterator_to_s3_csv_gz(
     aws_conn_id: str, data: Iterator[list[Any]] | list[list[Any]], key: str, bucket: str
 ):
-    """Stream an iterator of dictionaries to S3 as a compressed CSV file.
+    """Stream an iterator of row lists to S3 as a compressed CSV file.
 
     This function is written carefully to avoid loading all data into
     memory. It will work correctly as long as the `data` iterator also loads
@@ -493,10 +492,9 @@ def load_dict_iterator_to_s3_csv_gz(
     rows = 0
     with tempfile.NamedTemporaryFile(suffix=".csv.gz") as tmp:
         with _deterministic_gzip_writer(tmp.name, text=True) as f:
-            # Look at the first row to get the header.
+            # The first row supplies the header, so it is consumed separately.
             first_row: dict = next(data)
             header = list(first_row.keys())
-            # Write header, first row, and the rest.
             writer = csv.DictWriter(f, fieldnames=header)
             writer.writeheader()
             writer.writerow(first_row)

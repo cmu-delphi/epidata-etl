@@ -1,4 +1,4 @@
-"""Hospital-admissions and Doctors-visits  ingestion."""
+"""Hospital-admissions and Doctors-visits ingestion."""
 
 import pendulum
 from airflow.sdk import dag, task
@@ -26,7 +26,7 @@ from dags.delphi_claims_data.utils.claims_tasks import (
 
 
 @dag(
-    # preserving dag_id name to keep history together
+    # Do not rename: the dag_id keeps run history together.
     dag_id=CONST.PIPELINE_ID,
     schedule=CONST.ASSET,
     start_date=pendulum.datetime(2017, 8, 15, tz="America/New_York"),
@@ -42,7 +42,7 @@ def claims_data():
         print_asset_metadata(triggering_asset_events, CONST.ASSET)
         asset_metadata = get_asset_metadata(triggering_asset_events, CONST.ASSET)
 
-        # Fail fast: `source` names the versioned table this run's rows land in.
+        # `source` names the versioned table this run's rows land in.
         source = asset_metadata.get("source")
         if source not in CONST.SOURCES:
             raise ValueError(f"Unknown source: '{source}'. Expected one of {CONST.SOURCES}")
@@ -52,20 +52,17 @@ def claims_data():
         versioning_config = resolve_config_bundle(
             GLOBAL_CONST.VERSIONING_CONFIG, triggering_asset_events, CONST.ASSET, context
         )
-        # ensure_dag_params writes an explicit null for any DAG param missing from
-        # the asset run's param snapshot, and resolve_config_bundle only falls back
-        # to its default when the key is ABSENT -- so a present-but-null arrives
-        # here as None. Happens whenever an asset run predates a param being added
-        # (e.g. a run that straddles a deploy). Coalesce to claims' default (-1 =
-        # full history, from DEFAULT_VERSIONING_CONFIG_BUNDLE).
+        # An asset run that predates a param (one straddling a deploy) carries an
+        # explicit null for it, and resolve_config_bundle only defaults an ABSENT
+        # key, so the null arrives here as None. Claims' default is -1, full history.
         if versioning_config.get("time_window_days") is None:
             versioning_config["time_window_days"] = -1
         return {
             **{k: v for k, v in asset_metadata.items() if k not in versioning_config},
-            # Surfaced top-level on purpose: `config` is a multiple_outputs XComArg,
-            # and XComArg.__getitem__ REPLACES the key instead of nesting, so
-            # config["versioning_config"]["time_window_days"] silently resolves to
-            # a top-level XCom named "time_window_days".
+            # Top-level on purpose: on a multiple_outputs XComArg,
+            # XComArg.__getitem__ REPLACES the key instead of nesting, so
+            # config["versioning_config"]["time_window_days"] would silently resolve
+            # to a top-level XCom named "time_window_days".
             "time_window_days": versioning_config["time_window_days"],
             "raw_table_name": f"raw_{key}",
             "normalized_table_name": f"normalized_{key}",
@@ -108,8 +105,8 @@ def claims_data():
         indicator_source=config["source"],
     )
 
-    # One parameterized versioning group: `source` (inpatient_adm or
-    # outpatient_ov) resolves at runtime to pick the versioned table.
+    # One versioning group for both sources: `source` resolves at runtime to the
+    # versioned table name (inpatient_adm or outpatient_ov).
     versioning_group = make_versioning_tasks(
         GLOBAL_CONST.PG_CONN_ID,
         CONST.PIPELINE_ID,

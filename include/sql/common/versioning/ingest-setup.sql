@@ -16,7 +16,7 @@
 --   current file with report_ts_nominal > current. If none do, then we know
 --   previous pipeline_runs inserted disjoint keys and so can use the fast
 --   open-versions path instead of the expensive LATERAL seek. This is often the
---   case in NWSS, which insert disjoint sets of files into the same
+--   case in NWSS, which inserts disjoint sets of files into the same
 --   versioning table.
 --
 -- Shared advisory lock - concurrent ingests share freely. This is in contrast to

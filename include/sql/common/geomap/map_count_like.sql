@@ -11,7 +11,6 @@
 -- This setting lasts for the user session.
 SET work_mem = '16MB';
 
--- Drop the load table if it exists to prevent errors.
 DROP TABLE IF EXISTS {{ params.source }}.{{ params.to_table_name }};
 
 CREATE TABLE {{ params.source }}.{{ params.to_table_name }} AS
@@ -57,7 +56,7 @@ ON
 RIGHT JOIN
     source_geo_pop
 ON
-    -- we're dividing by the total population of the to_code
+    -- the divisor is the from_code's total population
     crosswalk.{{ params.from_code }} = source_geo_pop.{{ params.from_code }}
 WHERE
     -- Drop NULLs that arise in the keys (time_value, etc.).
@@ -74,19 +73,11 @@ GROUP BY
     {% endfor -%}
     crosswalk.{{ params.to_code }}
 HAVING
-    -- The crosswalk is one wide row per census tract with optional membership
-    -- in every target geography. A tract that isn't in any HRR shows up as a
-    -- NULL hrr on a row that may still be valid for hhs/msa/etc., so the
-    -- per-target NULL filter is intrinsic to the table shape, not a workaround.
-    -- Sentinel values ('', ' ', 'NA') are normalized to NULL at parquet load.
+    -- No-op safety net: _pairs.to_val is NOT NULL, and outer-join NULL rows are
+    -- already dropped by the group-col filter in WHERE.
     crosswalk.{{ params.to_code }} IS NOT NULL
--- This sort was originally put in to try to get some physical locality in
--- the versioning table but at this point we know it's compromised by a few
--- downstream effects: (a) often smoothing happens after this step and it is
--- not guaranteed to preserve sorting, (b) the versioning step relies on a lot
--- of UPDATE calls, which destroys locality guarantees (see Postgres MVCC for
--- more info, e.g. https://planetscale.com/blog/postgresql-mvcc). Eventually, we
--- might commit to a system with better physical locality guarantees.
+-- Best-effort physical locality for versioning; smoothing and versioning UPDATEs
+-- mostly undo it (see docs/PERFORMANCE.md).
 ORDER BY
   crosswalk.{{ params.to_code }},
   {% for group_col in params.group_by_cols -%}

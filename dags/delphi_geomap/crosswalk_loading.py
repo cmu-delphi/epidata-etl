@@ -159,9 +159,8 @@ def build_crosswalk_aggregates(
                 """,
                 parameters=(from_col, to_col),
             )
-    # Simple composite index
-    # If per-transform latency ever matters more, two-level LIST
-    # partitioning by (from_type, to_type) would improve performance by ~28%
+    # A composite index is enough here. If per-transform latency ever matters
+    # more, two-level LIST partitioning by (from_type, to_type) buys ~28%.
     pg_hook.run(f"CREATE INDEX ON {crosswalk_table_name}_pairs (from_type, to_type);")
 
 

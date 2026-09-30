@@ -16,8 +16,8 @@ if TYPE_CHECKING:
     pass
 
 
-# Hardcoded; mirrors the geomap manager DAG's DAG_ID. The registry always
-# lives in this schema.
+# Mirrors the geomap manager DAG's DAG_ID. The registry always lives in this
+# schema.
 CROSSWALK_SCHEMA = "geomap"
 
 

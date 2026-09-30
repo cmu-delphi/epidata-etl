@@ -11,11 +11,13 @@
 --   next_pipeline_ts   (t2p: bound of current patch; None → NULL)
 --   current_pipeline_id, current_pipeline_ts
 
--- Give a larger in-memory buffer.
+-- The enrich join is the memory-hungry step; a bigger buffer keeps the hash
+-- join from spilling. RESET at the bottom of the file.
 SET work_mem = '512MB';
 
-DROP TABLE IF EXISTS _enriched; -- Ensure idempotency.
--- Analyze to help query planner.
+DROP TABLE IF EXISTS _enriched;
+-- previous_version is a temp table (autovacuum never analyzes those), just built
+-- by the previous step.
 ANALYZE previous_version;
 
 WITH

@@ -59,17 +59,13 @@ def sleep_cycle_asset():
             if context["params"].get("force_download_new") or not latest_file:
                 result = make_asset_result(CONST.PIPELINE_ID, CONST.PIPELINE_ID)
                 context["ti"].xcom_push(key="filename", value=result["filename"])
-                # If manual and there's no data file in S3, pull from API.
                 return "pull_sleepcycle_from_api"
             else:
-                # If manual and there's a data file in S3, add metadata to asset.
                 context["ti"].xcom_push(key="filename", value=latest_file.filename)
                 return "add_asset_metadata"
 
-        # If scheduled, generate possible filename and use the sensor to wait for updates.
         elif re.search("scheduled", context["run_id"]):
             return "check_for_updates"
-        # when
         elif re.search("backfill", context["run_id"]):
             raise AirflowFailException(f"Backfill should be run with {CONST.PIPELINE_ID}_backfill_asset")
 
@@ -156,11 +152,8 @@ def sleep_cycle_asset():
     is_source_updated = check_for_updates()
     asset_metadata = add_asset_metadata()
 
-    # Scheduled run, try to pull from API and load to S3.
     run_type >> Label("scheduled") >> is_source_updated >> pull_sleepcycle_from_api >> asset_metadata
-    # Manual run, pull from API and upload to S3.
     run_type >> Label("manual, pull from api") >> pull_sleepcycle_from_api >> asset_metadata
-    # Manual run, but data is already in S3.
     run_type >> Label("manual, data in s3") >> asset_metadata
 
 

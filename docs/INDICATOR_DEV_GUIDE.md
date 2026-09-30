@@ -31,6 +31,8 @@ For example, the JHU CSSE indicator occasionally had revisions that could go bac
 Revisions didn't impact every location or reference date at a time, which meant that every issue would contain many values that were exactly the same as values issued the previous day.
 Versioning removes those duplicates.
 
+[Backfill ordering](BACKFILL_ORDERING.md) explains how backfill DAGs keep pipeline runs in `report_ts_nominal` order, and what `run_queue` does not guarantee.
+
 [Indicator debugging guide](https://docs.google.com/document/d/1vaNgQ2cDrMvAg0FbSurbCemF9WqZVrirPpWEK0RdATQ/edit): somewhat out-of-date but might still be useful
 
 

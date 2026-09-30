@@ -22,9 +22,6 @@ class CensusHook(BaseHook):
     conn_id: string
         The census connection ID. It should contain the census_token, acquired
         here: https://api.census.gov/data/key_signup.html
-    Returns
-    -------
-    None
     """
 
     def __init__(self, conn_id: str = "census_default", *args, **kwargs) -> None:

@@ -72,9 +72,8 @@
 --   - Between those edges, a row is emitted for every real day and for every
 --     gap day within window reach of one (strictly less than window_periods
 --     periods after a real day). Gap days deeper into a reporting desert are
---     NOT emitted: their windows contain no data, so they could only ever be
---     the all-NULL placeholder rows this macro previously materialized (at
---     one point 72% of nickel's output, at ~9x the runtime).
+--     NOT emitted: their windows contain no data, so the only rows they could
+--     produce are all-NULL (cost figures in docs/SMOOTHING.md).
 --   - A series whose real range is shorter than one full window is withheld
 --     entirely.
 
