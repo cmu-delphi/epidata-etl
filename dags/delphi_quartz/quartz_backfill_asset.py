@@ -42,7 +42,7 @@ from datetime import datetime
 
 import pendulum
 import structlog
-from airflow.sdk import Metadata, dag, task
+from airflow.sdk import Metadata, Param, dag, task
 from airflow.sdk.exceptions import AirflowSkipException
 
 import dags.common.core.constants as GLOBAL_CONST
@@ -65,7 +65,20 @@ from dags.delphi_quartz.utils.quartz_stash_client import (
 logger = structlog.get_logger("quartz_backfill_asset")
 
 DAG_PARAMS = (
-    GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS | GLOBAL_CONST.DAG_CONTROL_PARAMS | GLOBAL_CONST.BACKFILL_DAG_RUN_PARAMS
+    GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS
+    | GLOBAL_CONST.DAG_CONTROL_PARAMS
+    | GLOBAL_CONST.BACKFILL_DAG_RUN_PARAMS
+    | {
+        # One run at a time: each run aggregates from the shared
+        # quartz_raw_records table before versioning, so a concurrent later
+        # drop would leak its records into an earlier run's version.
+        GLOBAL_CONST.MAX_CONCURRENT_PIPELINE_RUNS_KEY: Param(
+            default=1,
+            type="integer",
+            description="Max downstream pipeline runs allowed in-flight before the next asset event is emitted. "
+            "Keep at 1 for Quartz; see the comment in quartz_backfill_asset.py.",
+        ),
+    }
 )
 
 
