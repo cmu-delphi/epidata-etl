@@ -9,7 +9,7 @@ and an external process deposits raw daily CSVs into a separate "stash"
 bucket/connection (`quartz_default`) under `{stash_prefix}/{YYYY_MM_DD_HH_MM}/*.csv`
 -- one prefix per assay (`quartz-sars` for covid, `quartz-flu` for flu; see
 `constants.SOURCES`). All this DAG does is notice a new drop and re-home it
-into our own managed lake (`load_from_s3_to_s3`) -- from that point on it's a
+into our own managed lake (`copy_drop_to_lake`) -- from that point on it's a
 completely ordinary S3FileMetadata-tracked asset, ingested by
 `quartz_pipeline.py` the same way as every other source: normalize, fold into
 the persistent `quartz_raw_records` table, aggregate, geomap, compute
@@ -46,19 +46,13 @@ from airflow.sdk.exceptions import AirflowFailException, AirflowSkipException
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_quartz.utils.constants as CONST
-from dags.common.asset.utils.data_loading import load_from_s3_to_s3
 from dags.common.asset.utils.helper_functions import (
     S3FileMetadata,
     ensure_dag_params,
     get_s3_latest_file_metadata,
     throttle_asset_event,
 )
-from dags.delphi_quartz.utils.quartz_stash_client import (
-    build_lake_filename,
-    find_next_stash_drop,
-    get_stash_csv_key,
-    stash_csv_has_records,
-)
+from dags.delphi_quartz.utils.quartz_stash_client import copy_drop_to_lake, find_next_stash_drop
 
 DAG_PARAMS = GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS | GLOBAL_CONST.DAG_CONTROL_PARAMS
 
@@ -157,26 +151,19 @@ def make_quartz_asset(source: CONST.QuartzSource):
 
         @task(trigger_rule="none_failed_min_one_success")
         def pull_from_stash(**context):
-            drop_folder = _resolve_drop_folder(context)
-            stash_bucket = CONST.get_stash_bucket()
-            source_key = get_stash_csv_key(CONST.STASH_AWS_CONN_ID, stash_bucket, drop_folder, source.stash_prefix)
-            dest_key = build_lake_filename(drop_folder, lake_prefix=source.lake_prefix)
-            load_from_s3_to_s3(
-                source_aws_conn_id=CONST.STASH_AWS_CONN_ID,
-                dest_aws_conn_id=GLOBAL_CONST.AWS_CONN_ID,
-                source_bucket=stash_bucket,
-                source_key=source_key,
-                dest_bucket=GLOBAL_CONST.AWS_S3_BUCKET,
-                dest_key=dest_key,
-                gzip_content=True,
+            dest_key, has_records = copy_drop_to_lake(
+                CONST.STASH_AWS_CONN_ID,
+                CONST.get_stash_bucket(),
+                _resolve_drop_folder(context),
+                source.stash_prefix,
+                source.lake_prefix,
+                GLOBAL_CONST.AWS_CONN_ID,
+                GLOBAL_CONST.AWS_S3_BUCKET,
             )
             context["ti"].xcom_push(key="filename", value=dest_key)
             # Copied regardless: find_next_stash_drop keys off the latest lake
             # file, so skipping the copy would re-serve this drop forever.
-            context["ti"].xcom_push(
-                key="has_records",
-                value=stash_csv_has_records(CONST.STASH_AWS_CONN_ID, stash_bucket, source_key),
-            )
+            context["ti"].xcom_push(key="has_records", value=has_records)
             return dest_key
 
         raw_filename = pull_from_stash()

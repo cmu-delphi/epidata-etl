@@ -10,6 +10,7 @@ import requests
 from airflow.sdk.exceptions import AirflowFailException
 
 from dags.common.asset.utils.data_loading import (
+    concat_csvs_from_s3_to_s3,
     load_dict_iterator_to_s3_csv_gz,
     load_from_bigquery_to_s3,
     load_from_http_to_s3,
@@ -394,3 +395,62 @@ def test_load_from_socrata_to_s3_5xx_error(mock_get_data):
             s3_bucket="test-bucket",
             s3_key="test-key.csv.gz",
         )
+
+
+def _run_concat(objects: dict[str, bytes], keys: list[str]) -> bytes:
+    """Run concat_csvs_from_s3_to_s3 against in-memory objects and return the uncompressed upload."""
+    def download_file(bucket, key, filename):
+        with open(filename, "wb") as f:
+            f.write(objects[key])
+
+    captured = {}
+
+    def capture_file(filename, **kwargs):
+        with open(filename, "rb") as f:
+            captured["bytes"] = f.read()
+
+    with (
+        mock.patch("airflow.providers.amazon.aws.hooks.s3.S3Hook.get_conn") as mock_get_conn,
+        mock.patch("airflow.providers.amazon.aws.hooks.s3.S3Hook.load_file", side_effect=capture_file),
+    ):
+        mock_get_conn.return_value.download_file.side_effect = download_file
+        concat_csvs_from_s3_to_s3(
+            source_aws_conn_id="stash",
+            dest_aws_conn_id="lake",
+            source_bucket="stash-bucket",
+            source_keys=keys,
+            dest_bucket="lake-bucket",
+            dest_key="out.csv.gz",
+            gzip_content=True,
+        )
+    return gzip.decompress(captured["bytes"])
+
+
+def test_concat_csvs_from_s3_to_s3_keeps_one_header():
+    objects = {
+        "a.csv": b"\xef\xbb\xbfid,value\r\n1,x\r\n2,y",
+        "b.csv": b"\xef\xbb\xbfid,value\r\n3,z\r\n",
+    }
+
+    body = _run_concat(objects, ["a.csv", "b.csv"])
+
+    assert body == b"\xef\xbb\xbfid,value\r\n1,x\r\n2,y\n3,z\r\n"
+
+
+def test_concat_csvs_from_s3_to_s3_single_object_is_unchanged():
+    objects = {"a.csv": b"\xef\xbb\xbfid,value\r\n1,x\r\n"}
+
+    assert _run_concat(objects, ["a.csv"]) == objects["a.csv"]
+
+
+def test_concat_csvs_from_s3_to_s3_header_only_object_adds_no_rows():
+    objects = {"a.csv": b"id,value\n1,x\n", "b.csv": b"id,value"}
+
+    assert _run_concat(objects, ["a.csv", "b.csv"]) == b"id,value\n1,x\n"
+
+
+def test_concat_csvs_from_s3_to_s3_rejects_different_headers():
+    objects = {"a.csv": b"id,value\n1,x\n", "b.csv": b",id,value\n0,3,z\n"}
+
+    with pytest.raises(ValueError, match="does not match"):
+        _run_concat(objects, ["a.csv", "b.csv"])

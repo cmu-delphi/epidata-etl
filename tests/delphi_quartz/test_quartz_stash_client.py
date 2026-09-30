@@ -2,9 +2,12 @@ from unittest import mock
 
 import pendulum
 
+import pytest
+
 from dags.delphi_quartz.utils.quartz_stash_client import (
     build_lake_filename,
     find_next_stash_drop,
+    get_stash_csv_keys,
     list_stash_drops,
     parse_drop_folder,
 )
@@ -145,3 +148,27 @@ def test_list_stash_drops_flu_prefix(mock_list_prefixes):
     drops = list_stash_drops("quartz_default", "localdev", "quartz-flu")
 
     assert drops == ["2025_12_01_09_00", "2026_08_14_11_43"]
+
+
+@mock.patch("airflow.providers.amazon.aws.hooks.s3.S3Hook.list_keys")
+def test_get_stash_csv_keys_returns_every_csv_sorted(mock_list_keys):
+    mock_list_keys.return_value = [
+        "quartz-sars/2021_05_20_09_10/Rosenfeld_MyVirenaSARSData_05-19-2021_to_05-19-2021.csv",
+        "quartz-sars/2021_05_20_09_10/notes.txt",
+        "quartz-sars/2021_05_20_09_10/Rosenfeld_MyVirenaSARSData_05-18-2021_to_05-18-2021.csv",
+    ]
+
+    keys = get_stash_csv_keys("quartz_default", "localdev", "2021_05_20_09_10", "quartz-sars")
+
+    assert keys == [
+        "quartz-sars/2021_05_20_09_10/Rosenfeld_MyVirenaSARSData_05-18-2021_to_05-18-2021.csv",
+        "quartz-sars/2021_05_20_09_10/Rosenfeld_MyVirenaSARSData_05-19-2021_to_05-19-2021.csv",
+    ]
+
+
+@mock.patch("airflow.providers.amazon.aws.hooks.s3.S3Hook.list_keys")
+def test_get_stash_csv_keys_raises_when_no_csv(mock_list_keys):
+    mock_list_keys.return_value = ["quartz-sars/2021_05_20_09_10/notes.txt"]
+
+    with pytest.raises(ValueError, match="at least one CSV"):
+        get_stash_csv_keys("quartz_default", "localdev", "2021_05_20_09_10", "quartz-sars")
