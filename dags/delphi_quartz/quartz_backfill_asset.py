@@ -43,6 +43,7 @@ from datetime import datetime
 import pendulum
 import structlog
 from airflow.sdk import Metadata, dag, task
+from airflow.sdk.exceptions import AirflowSkipException
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_quartz.utils.constants as CONST
@@ -53,9 +54,12 @@ from dags.common.asset.utils.helper_functions import (
     throttle_asset_event,
 )
 from dags.delphi_quartz.utils.quartz_stash_client import (
+    build_lake_filename,
     copy_drop_to_lake,
+    get_stash_csv_keys,
     list_stash_drops,
     parse_drop_folder,
+    stash_csv_has_records,
 )
 
 logger = structlog.get_logger("quartz_backfill_asset")
@@ -87,8 +91,10 @@ def make_quartz_backfill_asset(source: CONST.QuartzSource):
         def get_drops_in_range(**context) -> list[dict]:
             """Every drop_folder in this assay's stash bucket within
             [start_date, end_date], chronological (list_stash_drops already
-            sorts), copied into the lake here and returned as each drop's
-            own S3FileMetadata dict, ready to emit as an asset event.
+            sorts), as the S3FileMetadata dict of its future lake file.
+
+            No copy here: one task that copies thousands of drops runs out
+            of memory. create_asset_events copies each drop in its own task.
             """
             start_date = pendulum.from_format(context["params"]["start_date"], "YYYY-MM-DD", tz="UTC")
             end_date = pendulum.from_format(context["params"]["end_date"], "YYYY-MM-DD", tz="UTC")
@@ -98,23 +104,20 @@ def make_quartz_backfill_asset(source: CONST.QuartzSource):
             drops = [d for d in drops if d not in CONST.IGNORED_FILES]
             in_range = [d for d in drops if start_date <= parse_drop_folder(d) <= end_date]
 
-            result = []
-            for drop_folder in in_range:
-                dest_key, has_records = copy_drop_to_lake(
-                    CONST.STASH_AWS_CONN_ID,
-                    stash_bucket,
-                    drop_folder,
-                    source.stash_prefix,
-                    source.lake_prefix,
-                    GLOBAL_CONST.AWS_CONN_ID,
-                    GLOBAL_CONST.AWS_S3_BUCKET,
-                )
-                # Copied to the lake above regardless; just never emitted.
-                if not has_records:
-                    logger.warning("Skipping header-only stash drop (no test records)", drop_folder=drop_folder)
-                    continue
+            # The last entry carries the finalize flags, so it must not be a
+            # header-only drop that create_asset_events skips.
+            while in_range and not any(
+                stash_csv_has_records(CONST.STASH_AWS_CONN_ID, stash_bucket, key)
+                for key in get_stash_csv_keys(CONST.STASH_AWS_CONN_ID, stash_bucket, in_range[-1], source.stash_prefix)
+            ):
+                logger.warning("Dropping trailing header-only stash drop", drop_folder=in_range.pop())
 
-                result.append(S3FileMetadata.from_s3_filename(dest_key).__dict__)
+            result = [
+                S3FileMetadata.from_s3_filename(
+                    build_lake_filename(drop_folder, lake_prefix=source.lake_prefix)
+                ).__dict__
+                for drop_folder in in_range
+            ]
 
             # Sets build_metadata_tables/finalize_versioning_with_indices: False on
             # every entry but the group's last, True on the last -- same ordering
@@ -130,6 +133,22 @@ def make_quartz_backfill_asset(source: CONST.QuartzSource):
             max_active_tis_per_dag=1,
         )
         def create_asset_events(file_dict, **context):
+            drop_folder = S3FileMetadata.from_s3_filename(file_dict["filename"]).delphi_ts.format("YYYY_MM_DD_HH_mm")
+            _dest_key, has_records = copy_drop_to_lake(
+                CONST.STASH_AWS_CONN_ID,
+                CONST.get_stash_bucket(),
+                drop_folder,
+                source.stash_prefix,
+                source.lake_prefix,
+                GLOBAL_CONST.AWS_CONN_ID,
+                GLOBAL_CONST.AWS_S3_BUCKET,
+            )
+            # Copied to the lake above regardless; just never emitted.
+            if not has_records:
+                raise AirflowSkipException(
+                    f"{drop_folder} carries no test records (header-only drop); nothing to emit."
+                )
+
             merged_file = ensure_dag_params(file_dict, DAG_PARAMS, context)
             throttle_asset_event(
                 context,
