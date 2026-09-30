@@ -112,9 +112,10 @@ ALL_SOURCE_COLUMNS = {
     "County": "text",
     "FacilityType": "text",
     "Assay": "text",  # "Sars" / "Flu"
-    "SCO1": "float8",
-    "SCO2": "float8",
-    "SCO3": "float8",
+    # Text, since some exports use thousands separators ("240,000,000.00").
+    "SCO1": "text",
+    "SCO2": "text",
+    "SCO3": "text",
     "CLN": "text",
     "CSN": "text",
     "InstrType": "text",
