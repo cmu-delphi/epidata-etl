@@ -54,8 +54,8 @@ right behavior when repopulating a fresh table, where the ledger cannot be
 trusted.
 
 `pipeline_runs.report_ts_nominal` holds the delivery time in UTC, not the
-Chicago time in the filename: Airflow converts the zoned datetime to UTC when it
-stores the asset event (see `docs/REPORT_TIME.md`). Ledger months are therefore
+Chicago time in the filename: `ensure_dag_params` converts the zoned datetime to
+a UTC string before the asset event is emitted (see `docs/REPORT_TIME.md`). Ledger months are therefore
 UTC months.
 
 ## "Nothing new" is a skip, not an error
