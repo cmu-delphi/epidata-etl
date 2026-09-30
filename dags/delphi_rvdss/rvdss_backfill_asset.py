@@ -110,8 +110,7 @@ def rvdss_backfill_asset():
         )
         yield Metadata(asset=CONST.ASSET, extra=merged_file)
 
-    # Due to luck, the Assets will be generated in the order of the input list,
-    # but Airflow doesn't guarantee this (see nrevss_backfill_asset.py's identical caveat).
+    # Emits in map_index (list) order, so the list must be sorted; see docs/BACKFILL_ORDERING.md.
     create_asset_events.expand(file_dict=get_issue_groups())
 
 

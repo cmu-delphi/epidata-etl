@@ -13,6 +13,7 @@ from croniter import croniter
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nickel.utils.constants as CONST
 from dags.common.asset.utils.helper_functions import (
+    apply_backfill_order_flags,
     ensure_dag_params,
     get_s3_all_files_metadata,
     get_s3_latest_file_metadata,
@@ -60,7 +61,6 @@ def nickel_backfill_dag():
                 bucket_name=GLOBAL_CONST.AWS_S3_BUCKET,
                 date_to_check=target_date,
             )
-            # do nothing if there aren't files for this day
             if len(all_files) == 0:
                 raise AirflowSkipException
             logger.info("All files for date: ", target_date=target_date, all_files=all_files)
@@ -77,25 +77,32 @@ def nickel_backfill_dag():
             return [latest_file.__dict__]
 
     @task(trigger_rule="none_failed_min_one_success")
-    def join_files(all_files: list[list[dict]]):
-        return list(chain(*all_files))
+    def join_files(all_files: list[list[dict]], **context):
+        result = sorted(chain(*all_files), key=lambda f: (f["source_date"], str(f["delphi_ts"])))
+        apply_backfill_order_flags(result, context)
+        return result
 
-    @task(outlets=[CONST.ASSET], map_index_template="{{ file_dict.filename }}", trigger_rule="all_done")
+    @task(
+        outlets=[CONST.ASSET],
+        map_index_template="{{ file_dict.filename }}",
+        max_active_tis_per_dag=1,
+        trigger_rule="all_done",
+    )
     def create_asset_events(file_dict, **context):
         file_dict["init_versioning_with_indices"] = False
         merged_file = ensure_dag_params(file_dict, DAG_PARAMS, context)
         throttle_asset_event(
             context,
             dag_id=CONST.PIPELINE_ID,
-            sources=[
-                "main"
-            ],  # Only one queue for Pophive, since there is only one file source and one versioning table.
+            # One queue: one file source, one versioning table.
+            sources=["main"],
             queue_key=merged_file["filename"],
             report_ts_nominal=pendulum.from_format(merged_file["source_date"], "YYYYMMDD"),
         )
         yield Metadata(asset=CONST.ASSET, extra=merged_file)
 
     all_files = join_files(list_files_per_date.expand(target_date=calculate_dates()))
+    # Emits in map_index (list) order, so the list must be sorted; see docs/BACKFILL_ORDERING.md.
     create_asset_events.expand(file_dict=all_files)
 
 

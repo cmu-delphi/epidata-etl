@@ -7,10 +7,11 @@ import os
 from airflow.sdk import Param
 
 RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT", "local")
-# commonly used constants
+# Manual smoke-test DAGs in dags/test/ are only registered outside production.
+TEST_DAGS_ENABLED = RUNTIME_ENVIRONMENT in ("local", "development")
 ASSET_SUFFIX = "raw_asset"
 
-# useful tags
+# DAG tags
 TAG_ASSET_CONSUMER = "asset_consumer"
 TAG_ASSET_GENERATOR = "asset_generator"
 TAG_BACKFILL = "backfill"
@@ -150,17 +151,16 @@ DAG_CONTROL_PARAMS = {
     ),
 }
 
-# Timestamp used in file path generation. Note that these contain no tz information, but our
-# convention is to always use UTC. Make sure to be explicit i.e. pendulum.now(tz='UTC')
-# datetime format string (likely unused, here for reference)
-# TIMESTAMP_FORMAT = "%Y%m%dT%H%M%s"
-# pendulum format string
+# Timestamps used in file path generation. They carry no tz information, but the
+# convention is always UTC, so be explicit at the call site: pendulum.now(tz='UTC').
+# TIMESTAMP_FORMAT and VERBOSE_TIMESTAMP_FORMAT are pendulum formats;
+# VERBOSE_TIMESTAMP_DATETIME_FORMAT is the strftime equivalent of the latter, and
+# TIMESTAMP_REGEX matches TIMESTAMP_FORMAT output.
 TIMESTAMP_FORMAT = "YYYYMMDDTHHmmss"
 VERBOSE_TIMESTAMP_FORMAT = "YYYY-MM-DDTHH:mm:ss"
 VERBOSE_TIMESTAMP_DATETIME_FORMAT = "%Y-%m-%dT%H:%M:%S"
 TIMESTAMP_REGEX = r"\d{4}\d{2}\d{2}T\d{2}\d{2}\d{2}"
 
-# Required constants, commonly used in most dags
 AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
 BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
 

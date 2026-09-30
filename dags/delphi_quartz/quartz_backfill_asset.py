@@ -29,10 +29,13 @@ One dag_id per assay (`make_quartz_backfill_asset`, looped over
 `start_date`/`end_date` (see `BACKFILL_DAG_RUN_PARAMS`) bound which stash
 drops get replayed; the defaults cover every drop.
 
-Due to luck, the assets will be generated in the order of the input list,
-but Airflow doesn't guarantee this (see nrevss_backfill_asset.py's identical
-caveat) -- `queue_throttle_assets`'s ordering protection is what actually
-guarantees drops land chronologically, not emission order.
+Ordering: each drop is triggered one at a time (`max_active_tis_per_dag=1`)
+and waited on to completion before the next starts -- the smoothed signal
+reads back trailing history from the versioned table, so drops must land
+chronologically for the 7-day pooling to mean anything. That keeps
+quartz_{key}_asset_ingestion in order, but the `quartz` pipeline DAG it
+asset-triggers still fires asynchronously; see docs/BACKFILL_ORDERING.md for
+what the run_queue does and does not guarantee past that point.
 """
 
 from datetime import datetime

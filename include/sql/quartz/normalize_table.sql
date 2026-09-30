@@ -2,10 +2,8 @@
 -- does not touch Facility/City/State/County/FacilityType/SCO*/CLN/CSN/
 -- InstrType/Result1/Result2/Result3 -- none of these are read by the actual
 -- covidcast-indicators transform this is ported from (see
--- INDICATOR_ANALYSIS_SUMMARY.md's "raw schema" note). ResultId/TestNumber ARE
--- carried through now (previously excluded here too) -- accumulate_raw_records.sql
--- needs result_id as the dedup key when folding this drop into the
--- persistent raw-record table; see constants.py::RAW_RECORDS_TABLE.
+-- INDICATOR_ANALYSIS_SUMMARY.md's "raw schema" note). ResultId/TestNumber are
+-- carried through (result_id is the dedup key for accumulate_raw_records.sql).
 DROP TABLE IF EXISTS {{ params.source }}.{{ params.to_table_name }};
 CREATE TABLE IF NOT EXISTS {{ params.source }}.{{ params.to_table_name }} AS
 SELECT

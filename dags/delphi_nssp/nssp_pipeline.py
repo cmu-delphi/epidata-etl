@@ -4,8 +4,11 @@ import re
 from datetime import datetime
 from pathlib import Path
 
+import pendulum
+import structlog
+from airflow.providers.slack.notifications.slack import SlackNotifier
 from airflow.sdk import dag, task
-from airflow.sdk.exceptions import AirflowFailException
+from airflow.sdk.exceptions import AirflowFailException, AirflowSkipException
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nssp.utils.constants as CONST
@@ -139,7 +142,21 @@ def nssp():
         >> versioning_tasks["before"]
     )
 
-    versioning_tasks["after"] >> _cleanup
+    @task
+    def notify_slack(table_prefix: str) -> None:
+        """Post the API query to Slack when a github run lands on the notify weekday."""
+        logger = structlog.get_logger("airflow.task")
+        if not CONST.SLACK_CHANNEL:
+            raise AirflowSkipException("NSSP_SLACK_CHANNEL not set; skipping slack notification")
+        if table_prefix != CONST.GITHUB_PREFIX:
+            raise AirflowSkipException(f"{table_prefix} run; slack is only notified for github runs")
+        if pendulum.now(CONST.SLACK_NOTIFY_TZ).day_of_week != CONST.SLACK_NOTIFY_WEEKDAY:
+            raise AirflowSkipException("Not the notify weekday; skipping slack notification")
+        text = f"NSSP github data is ingested and available in the API:\n```{CONST.SLACK_API_CURL}```"
+        logger.info("Sending slack notification for nssp", channel=CONST.SLACK_CHANNEL)
+        SlackNotifier(slack_conn_id=CONST.NSSP_SLACK_CONN_ID, channel=CONST.SLACK_CHANNEL, text=text).notify({})
+
+    versioning_tasks["after"] >> [_cleanup, notify_slack(config["table_prefix"])]
 
 
 nssp()

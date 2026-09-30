@@ -123,8 +123,6 @@ def pophive():
 
     normalize_pophive = normalize_pophive_table(config["load_table_name"], config["normalized_table_name"])
 
-    # f-strings force XComArgs into Jinja template strings, which operators
-    # need for params/template_fields that go through Param validation.
     crosswalk_table_name = resolve_crosswalk_table_task(version_id=CONST.CROSSWALK_VERSION)
     geomapping_tasks = pophive_geomapping_tasks(
         GLOBAL_CONST.PG_CONN_ID,
@@ -137,13 +135,10 @@ def pophive():
     def report_data_freshness(long_table_name, **context):
         """Report this run's data freshness (lag_days) and row volume to Datadog.
 
-        Runs right after geomapping fills `long_table_name` and before
-        `cleanup` can drop it (its name contains `file_ts`, matching cleanup's
-        drop pattern) -- at this point the table holds exactly this run's
-        rows, not a running total, so MAX(time_value)/COUNT(*) reflect what
-        this pull actually landed. That's the "succeeded but stale" catch:
-        the DAG can go green while `lag_days` keeps climbing because the
-        underlying source stopped updating.
+        Must run after geomapping fills `long_table_name` and before `cleanup`
+        drops it. At that point the table holds only this run's rows, so
+        MAX(time_value) measures what this pull landed. A climbing lag_days on
+        a green DAG means the source stopped updating.
         """
         pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
         latest_date, row_count = pg_hook.get_first(
@@ -154,10 +149,6 @@ def pophive():
 
     data_freshness = report_data_freshness(config["long_table_name"])
 
-    # Versioning MVP.
-    # 1. Create long table of all the data: signal, week_end, geo_value, fill_method, value. (done above)
-    # 2. Setup versioning tables and triggers.
-    # 3. Load everything from the single table into the versioned table.
     versioning_tasks = make_versioning_tasks(
         GLOBAL_CONST.PG_CONN_ID,
         CONST.PIPELINE_ID,
@@ -193,19 +184,16 @@ def pophive_geomapping_tasks(
     crosswalk_table_name: str,
     **context,
 ):
-    """All geomapping for Pophive — nation, state, and HHS — in a single task."""
+    """Geomap Pophive to nation, state, and HHS in a single task."""
     pg_hook = PostgresHookDelphi(postgres_conn_id=db_conn_id)
 
-    # This loops over every signal x geo x fill_method combination, so it's
-    # comfortably the heaviest task in the pipeline. Timed to Datadog so a
-    # slow crosswalk/geomap regression shows up as a trend, not a surprise
-    # when max_active_tis_per_dag-style backlogs build up.
+    # This loops over every signal x geo x fill_method combination, so it is the
+    # heaviest task in the pipeline. Timed to Datadog to catch geomap slowdowns.
     with timed("pophive.geomapping.duration_seconds", CONST.PIPELINE_ID):
-        # One staging table reused across all signal/geo/fill iterations: each
-        # iteration drop-creates it, then immediately merges it into the long
-        # table, so reuse is safe within this sequential task. Avoids per-signal
-        # `{signal}__{geo}__{file_ts}` names, which risk Postgres' 63-char
-        # identifier truncation as signal names grow.
+        # One staging table for all signal/geo/fill iterations. Each iteration
+        # drop-creates it and then merges it into the long table, so reuse is safe
+        # in this sequential task. Per-signal names would risk hitting the
+        # Postgres 63-char identifier limit.
         staging_table_name = f"geomap_staging_{file_ts}"
 
         def _merge_to_long_table(signal, geo_type, fill_method, from_table):
@@ -232,8 +220,8 @@ def pophive_geomapping_tasks(
             """)
             _merge_to_long_table(signal, "nation", "source", staging_table_name)
 
-        # Save suspicious null-age-group rows before further geomapping. Only happens for
-        # the first 9 or drop of data where null age_group seems to reflect censored values.
+        # Save null-age-group rows before further geomapping. Only the earliest
+        # snapshots have them, where a null age_group looks like a censored value.
         sus_table_name = f"null_age_group_table_{file_ts}"
         sus_condition = "age_group IS NULL"
         pg_hook.run(f"""
@@ -246,8 +234,7 @@ def pophive_geomapping_tasks(
                 END IF;
             END $$;
         """)
-        # Table is only created conditionally (when suspicious rows exist), so
-        # check it exists before counting it.
+        # The block above only creates the table if such rows exist.
         if pg_hook.get_first(f"SELECT to_regclass('{CONST.PIPELINE_ID}.{sus_table_name}')")[0]:
             log_rows(pg_hook, CONST.PIPELINE_ID, sus_table_name, step="null_age_group")
 
@@ -293,10 +280,8 @@ def pophive_geomapping_tasks(
                 )
                 _merge_to_long_table(signal, "hhs", fill_type, staging_table_name)
 
-    # staging_table_name is truncated by every _merge_to_long_table call, so
-    # per-(geo,signal,fill) counts can't be read from it afterwards. The long
-    # table's (geo_type, fill_method) breakdown recovers the same information:
-    # one row group per merge.
+    # Every _merge_to_long_table call truncates the staging table, so per-merge
+    # counts must come from the long table's (geo_type, fill_method) groups.
     long_table_name = f"{CONST.LONG_TABLE_PREFIX}_{file_ts}"
     for geo_type, fill_method, rows in pg_hook.get_records(
         f"SELECT geo_type, fill_method, count(*) FROM {CONST.PIPELINE_ID}.{long_table_name} "

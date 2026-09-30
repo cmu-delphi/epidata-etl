@@ -1,8 +1,8 @@
 # Nickel
 
-The indicator is called **Nickel**; the code, S3 prefix, Postgres schema, and
-DAG ids still use the vendor name `nickel` (renaming is a separate
-migration). Read `nickel` in code as "nickel".
+The indicator is called **Nickel**. The code, S3 prefix, Postgres schema, and
+DAG ids still use the vendor name `nickel`; renaming is a separate
+migration. Read `nickel` in code as "nickel".
 
 High-level design goals, publishing restrictions, and the source queries are in
 [the spec doc](../INDICATOR_ANALYSIS_SUMMARY.md). Repo-wide mechanics are in
@@ -45,7 +45,7 @@ additive, so geo-aggregation and the 7-day window are exact linear sums, and
 the only non-linear step (clipping to [0, 100]) runs last, where it cannot
 bias an upstream aggregate. Same shape as sleepcycle, except nickel carries
 the denominator as a column rather than as its own measure row (see
-`LONG_TABLE_COLUMN_TYPES`): `calc_percent_positive` needs no self-join, but
+`LONG_TABLE_COLUMN_TYPES`). `calc_percent_positive` needs no self-join, but
 the shared geomap/smoothing SQL has to carry `denom` alongside `value`.
 
 ### Wide vs. long, per step
@@ -66,7 +66,7 @@ The rule and the benchmarks behind it are in
   `signal, age_group, time_value`.
 - **Smoothing: long, one pass.** `value`, `denom`, and `noise_var` melt to
   measure rows, smooth in one window pass with `measure` as a partition
-  column, and pivot back wide, replacing 14 per-column `smooth_long_table`
+  column, and pivot back wide, replacing per-column `smooth_long_table`
   calls plus a join. Since `measure` partitions, each series keeps its own
   date bounds; the pivot's `GROUP BY` unions the keys, so a measure trimmed by
   its own bounds comes back NULL instead of gating the other measures' rows.
@@ -87,7 +87,7 @@ does:
   because of the `min_required` presence gate. At zip granularity, every zip
   in a low-provider-count state can independently miss the 5-of-7 gate in the
   same week (reporting backfill lag), collapsing the state total to zero and
-  spiking it back once the zips backfill — an artifact, not smoothing. Gating
+  spiking it back once the zips backfill. That is an artifact, not smoothing. Gating
   the already-aggregated daily series instead means a collapse requires the
   whole geo's combined reporting to miss.
 - **Clip last.** Noise lands on the numerator only, so a low-volume row's
@@ -103,8 +103,8 @@ does:
 - **fill-zero, not fill-average.** Coverage of this source is poor enough that
   fill-average would mislead, and fill-zero keeps numerators and denominators
   on the same count-like `SUM` path. `map_count_like.sql`'s `SUM` returns NULL
-  (not 0) when every contributing zip is NULL for a measure — common at county
-  granularity — and other pipelines rely on that NULL, so the shared template
+  (not 0) when every contributing zip is NULL for a measure, common at county
+  granularity, and other pipelines rely on that NULL, so the shared template
   can't COALESCE it; `nickel_geomapping_county` enforces the zero-fill at
   insert instead. That `COALESCE(..., 0)` is a daily zero-fill on raw
   pre-smoothing counts ("no zip in this county reported that day"), not a
@@ -150,7 +150,7 @@ wiring:
 
 ### TODO: epsilon is not agreed yet
 
-**`DP_CONFIGS` ships ε = 1 per noised signal as a placeholder — not the
+**`DP_CONFIGS` ships ε = 1/3 per noised signal as a placeholder, not the
 decided budget.** It disagrees with the spec doc, which says ε = 4, and
 neither figure accounts for composition across nickel's signals. To settle
 before release:
@@ -158,14 +158,14 @@ before release:
 - **Total budget, and over what unit of protection?** Sleepcycle protects a
   `w`-day window per user (w-event DP, w=7) and divides ε_total over both
   measures and the window, so `ε = ε_total/(2·7)`. Nickel splits nothing:
-  every one of the 15 `NOISED_SIGNALS` gets ε = 1 independently, and there is
+  every one of the 15 `NOISED_SIGNALS` gets ε = 1/3 independently, and there is
   no privacy window at all. Decide whether nickel adopts the same w-event
   framing.
 - **How do the signals compose?** The per-person-day spend is the sum of the
   epsilons over every row that person-day can influence. Two easy-to-miss
   multipliers:
   - *Pathogens.* One encounter tested for several pathogens lands in several
-    signals at once (`flu1_ed` and `covid_ed`, …). To the extent co-testing
+    signals at once (`flu1_ed` and `covid_ed`, and so on). To the extent co-testing
     happens, those epsilons add rather than being alternatives.
   - *Age groups.* Normalization emits an `age_group = 'All'` stratum in
     addition to the person's real age bucket, so every person-day appears in
@@ -189,7 +189,7 @@ Until this is resolved, treat nickel's DP output as not-yet-releasable.
 `dp_noise_nickel_table` folds that row back onto its numerator's wide row,
 row-aligned like `denom`. Independent draws mean variances add, so the
 county→geo aggregation and the 7-day sum both `SUM` it alongside `value` (a
-plain data column there, a melted measure in the smoother — no DP-specific
+plain data column there, a melted measure in the smoother, with no DP-specific
 plumbing), and `calculate_percent_positive.sql` folds it into the Wilson score
 equation as `c = noise_var / n²` (count-space variance converted to proportion
 space).
@@ -230,8 +230,8 @@ pull held ~203M rows in a ~1 GB file.
 | `zip` | String | 5-digit ZIP code (kept as text to preserve leading zeros). ~17k distinct; occasionally null. |
 | `age_group` | String | One of `<1`, `1-4`, `5-17`, `18-49`, `50-64`, `65+`. Null when age is unknown. (The two youngest groups, '<1' and '1-4', are combined into a single group '0-4' in the `normalize` step of the pipeline.) |
 | `encountertype` | String | Encounter setting. Raw two-letter codes (`AV`, `ED`, `IP`, `TH`, `OA`, `IS`, `OS`, `IC`, `OT`) plus the grouped `delphi_ED`, `delphi_IP`, `delphi_OP` buckets. Null for un-grouped rows. See note below. |
-| `reference_date` | Date | The date the encounters/labs are attributed to — the pipeline's time column (mapped to `time_value` downstream). |
-| `total_encounters` | Int64 | Count of encounters in the cell — the denominator for percent-positivity. Range observed 0–~52k. |
+| `reference_date` | Date | The date the encounters/labs are attributed to. The pipeline's time column, mapped to `time_value` downstream. |
+| `total_encounters` | Int64 | Count of encounters in the cell, the denominator for percent-positivity. Range observed 0–~52k. |
 | `flu1` | Int64 | Positive influenza labs in the cell. |
 | `resp_synd` | Int64 | Positive respiratory-syndrome labs in the cell. |
 | `rsv` | Int64 | Positive RSV labs in the cell. |
@@ -246,8 +246,8 @@ denominator.
 The raw two-letter codes are retained for archival only. The pipeline reports
 on the grouped encounter type the source query builds:
 
-- `delphi_IP` ← `TH`, `AV`, `OA`
-- `delphi_OP` ← (outpatient codes)
+- `delphi_IP` ← `IP`
+- `delphi_OP` ← `TH`, `AV`, `OA`
 - `delphi_ED` ← `ED`, `OS`
 
 `IS` (Non-Acute Institutional Stay), `IC` (Institutional Professional Consult),
@@ -259,7 +259,7 @@ normalization. See `ENCOUNTERTYPES_MAP` in `utils/constants.py` and the
 ### Data quality
 
 - `reference_date` can contain junk sentinel values far outside the real range
-  (e.g. `1840-12-31`, and `2027-07-15` — a date a year ahead standing in for
+  (e.g. `1840-12-31`, and `2027-07-15`, a date a year ahead standing in for
   NULL). Normalization drops future dates and anything before 2010-01-01;
   filter on `reference_date` when subsetting by hand.
 - `age_group` and `encountertype` are the most frequently null columns.

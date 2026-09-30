@@ -39,28 +39,23 @@ def pophive_backfill_dag():
         logger = logging.getLogger("pophive_backfill_dag.get_files_list")
         logger.info("Starting to get files list for backfill.")
 
-        # First we get a list of dates to backfill using a daily cron schedule
         start_date = pendulum.from_format(context["params"]["start_date"], "YYYY-MM-DD")
         end_date = pendulum.from_format(context["params"]["end_date"], "YYYY-MM-DD")
 
-        # Get all files metadata from S3 for this pipeline
         s3_files = get_s3_all_files_metadata(GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID)
 
-        # Filter out problematic files before any further processing
         s3_files = [f for f in s3_files if f.filename not in CONST.IGNORED_FILES]
 
-        # Filter down to just the files within the date range
         s3_files = [
             s3_file
             for s3_file in s3_files
             if start_date <= pendulum.from_format(s3_file.source_date, "YYYYMMDD", tz="UTC") <= end_date
         ]
 
-        # If all files are requested, skip deduplication
         if context["params"]["load_all_files"]:
             result = [s3_file.__dict__ for s3_file in s3_files]
         else:
-            # Else, group by source date and pick out the latest file for each date
+            # Keep only the latest file per source date.
             latest_file_by_date = {}
             for s3_file in s3_files:
                 source_date = s3_file.source_date
@@ -87,18 +82,14 @@ def pophive_backfill_dag():
         throttle_asset_event(
             context,
             dag_id=CONST.PIPELINE_ID,
-            sources=[
-                "main"
-            ],  # Only one queue for Pophive, since there is only one file source and one versioning table.
+            # One queue: Pophive has a single file source and versioning table.
+            sources=["main"],
             queue_key=merged_file["filename"],
             report_ts_nominal=pendulum.from_format(merged_file["source_date"], "YYYYMMDD"),
         )
         yield Metadata(asset=CONST.ASSET, extra=merged_file)
 
-    # Due to luck, the Assets will be generated in the order of the input list,
-    # but Airflow doesn't guarantee this. It might change in the future. I don't
-    # know a way to future proof this. We'll just have to hope that doesn't
-    # happen.
+    # Emits in map_index (list) order, so the list must be sorted; see docs/BACKFILL_ORDERING.md.
     create_asset_events.expand(file_dict=get_files_list())
 
 

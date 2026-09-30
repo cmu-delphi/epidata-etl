@@ -1,7 +1,9 @@
 -- Mark rows as deleted that were present in the previous snapshot but are absent
--- from the current source data. Only runs for patch inserts (is_latest == 0 in Python).
+-- from the current source data. Written for patch inserts (is_latest == 0 in Python).
 --
--- TODO: deletions need more thorough review and test coverage.
+-- NOT WIRED IN: run_versioning_ingest (dags/common/pipeline/task_groups/versioning.py)
+-- skips this step; it is slow and untested, and sequential backfills don't need it.
+-- TODO: review and test before enabling.
 --
 -- Jinja parameters:
 --   dag_schema, version_table_name, source_table_name, primary_keys, value_columns

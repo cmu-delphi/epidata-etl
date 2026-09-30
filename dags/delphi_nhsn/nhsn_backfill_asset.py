@@ -89,8 +89,7 @@ def nhsn_backfill_dag():
         )
         yield Metadata(CONST.ASSET, extra=merged_file)
 
-    # Asset events happen to fire in input-list order, but Airflow does not
-    # guarantee it and we know of no way to enforce it.
+    # Emits in map_index (list) order, so the list must be sorted; see docs/BACKFILL_ORDERING.md.
     create_asset_events.expand(file_dict=get_files_list())
 
 

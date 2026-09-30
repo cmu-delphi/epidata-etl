@@ -9,7 +9,7 @@ from dags.common.core.constants import ASSET_SUFFIX, RUNTIME_ENVIRONMENT
 POKE_INTERVAL_IN_MIN = 10
 TIMEOUT_IN_DAYS = 8
 SCHEDULE_OVERRIDE = os.getenv("VA_RESPIRATORY_ASSET_SCHEDULE", None)
-# Continuous everywhere except local, where it's manual (set SCHEDULE_OVERRIDE to change).
+# Continuous everywhere except local, where it's manual (set VA_RESPIRATORY_ASSET_SCHEDULE to override).
 SCHEDULE = SCHEDULE_OVERRIDE or (None if RUNTIME_ENVIRONMENT == "local" else "@continuous")
 
 
@@ -19,7 +19,7 @@ ASSET = Asset(ASSET_NAME)
 
 LOOKBACK_DAYS = 60
 
-# Dedup window: compare a candidate against the last N files of the SAME reference day
+# Dedup window: compare a candidate against the last N files of the same reference day.
 N_DEDUP_FILES = 4
 
 # website info

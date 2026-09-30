@@ -22,7 +22,7 @@ COLUMN_MAP: list[tuple[str, str, str, bool]] = _load_column_map()
 POKE_INTERVAL_IN_MIN = 10
 TIMEOUT_IN_DAYS = 8
 SCHEDULE_OVERRIDE = os.getenv("NHSN_SOCRATA_ASSET_SCHEDULE", None)
-# Continuous everywhere except local, where it's manual (set SCHEDULE_OVERRIDE to change).
+# Continuous everywhere except local, where it's manual (set NHSN_SOCRATA_ASSET_SCHEDULE to override).
 SCHEDULE = SCHEDULE_OVERRIDE or (None if RUNTIME_ENVIRONMENT == "local" else "@continuous")
 
 
@@ -51,7 +51,6 @@ VERSIONING_SCHEMA = {
     "primary_keys": LONG_TABLE_PRIMARY_KEYS,
     "value_columns": ["value"],
     "metadata_keys": ["signal", "fill_method", "geo_type", "geo_value"],
-    # Partition is disabled for now.
     "partition_values": None,
 }
 

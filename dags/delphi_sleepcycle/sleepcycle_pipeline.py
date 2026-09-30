@@ -3,13 +3,13 @@
 Consumes the sleepcycle datalake asset (county-grain CSV in S3, produced by
 sleepcycle_asset.py from BigQuery) and runs:
 
-    load raw -> normalize (long) -> DP noise (county) -> geomap (->state)
+    load raw -> normalize (long) -> DP noise (county) -> geomap (county -> CONST.GEOS)
         -> smooth -> post-process to percent
         -> insert into versioning table
 
-Modeled on delphi_nssp. The one step
-that is unique to sleepcycle is the differential-privacy noise applied to
-county-level measures before geomapping -- see common/pipeline/utils/dp_noise.py and docs/DIFFERENTIAL_PRIVACY.md.
+Modeled on delphi_nssp. The step unique to sleepcycle is the differential-privacy
+noise applied to county-level measures before geomapping; see
+common/pipeline/utils/dp_noise.py and docs/DIFFERENTIAL_PRIVACY.md.
 """
 
 import re

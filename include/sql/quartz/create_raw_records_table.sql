@@ -1,5 +1,5 @@
 -- Idempotent setup for the persistent raw-record table -- see
--- constants.py::RAW_RECORDS_TABLE and docs/raw_accumulation_proposal.md.
+-- constants.py::RAW_RECORDS_TABLE and INDICATOR_ANALYSIS_SUMMARY.md's "Bug B".
 -- Deliberately NOT create_and_overwrite_tables.sql: that template's
 -- `overwrite=False` path is a plain `CREATE TABLE` with no `IF NOT EXISTS`,
 -- which would fail every run after the first. This table is permanent and

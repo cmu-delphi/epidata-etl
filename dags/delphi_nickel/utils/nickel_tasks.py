@@ -58,8 +58,7 @@ def nickel_geomapping_county(
 
     crosswalk_table_name = resolve_crosswalk_table(pg_hook, CROSSWALK_SCHEMA, crosswalk_version_id)
 
-    ## TODO: Due to poor coverage of this source, it seems misleading to use the fill_ave method.
-    ## Only using `fill_zero` keeps numerators and denominators on the same count-like SUM path.
+    # fill_zero, not fill_ave: see docs/README.md § Assumptions and contracts.
     fill_type = "zero"
 
     staging_wide = f"nickel_geo_staging_wide_{source_date_str}"
@@ -125,7 +124,6 @@ def nickel_geomapping_county(
         f"ANALYZE {CONST.PIPELINE_ID}.{county_table_name};"
     )
 
-    # Per-signal counts, read back from the county table.
     for signal, rows in pg_hook.get_records(
         f"SELECT signal, count(*) FROM {CONST.PIPELINE_ID}.{county_table_name} GROUP BY signal ORDER BY signal"
     ):

@@ -2,7 +2,6 @@ DROP TABLE IF EXISTS {{ params.source }}.{{ params.to_table_name }};
 
 CREATE TABLE {{ params.source }}.{{ params.to_table_name }} AS
 SELECT
-{% set src_cols = params.column_map | map(attribute=0) | list -%}
 {% for src, pg_type, target in params.column_map -%}
 CAST({{ src }} AS {{ pg_type }}) AS {{ target }}{{ "," if not loop.last else "" }}
 {% endfor -%}

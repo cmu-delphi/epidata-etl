@@ -47,7 +47,7 @@
 -- user_count) is treated as exact / public; the denominator's own variance is
 -- not folded in.
 --
--- The from_table holds every geo CONST.GEOS computes, including very small locations in
+-- The from_table holds every geo in CONST.GEOS, including very small locations in
 -- CONST.CENSORED_GEOS (kept upstream for internal QA); this is the
 -- publication boundary, so only CONST.UNCENSORED_GEOS + allowed locations
 -- from the KEEP_GEOS_LIST are kept here.

@@ -4,11 +4,9 @@ import re
 from datetime import datetime
 
 import pendulum
-import structlog
-from airflow.providers.slack.notifications.slack import SlackNotifier
 from airflow.sdk import Label, Metadata, dag, task
 from airflow.sdk.bases.sensor import PokeReturnValue
-from airflow.sdk.exceptions import AirflowFailException, AirflowSkipException
+from airflow.sdk.exceptions import AirflowFailException
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nssp.utils.constants as CONST
@@ -116,23 +114,11 @@ def nssp_github_asset():
     branch = branch_on_run_type()
     sensor = check_for_updates()
 
-    @task
-    def notify_slack_task(text: str = "github pull successful", **context) -> None:  # noqa: ARG001
-        logger = structlog.get_logger("airflow.task")
-        if not CONST.SLACK_CHANNEL:
-            logger.info("NSSP_SLACK_CHANNEL not set, skipping slack notification")
-            raise AirflowSkipException("NSSP_SLACK_CHANNEL not set; skipping slack notification")
-        slack_notifier = SlackNotifier(slack_conn_id=CONST.NSSP_SLACK_CONN_ID, channel=CONST.SLACK_CHANNEL, text=text)
-        logger.info("Sending slack notification for nssp github pull", channel=CONST.SLACK_CHANNEL)
-        slack_notifier.notify({})
-
     asset_metadata = add_asset_metadata()
-    notify_slack = notify_slack_task()
 
     branch >> Label("scheduled") >> sensor >> pull_nssp_from_github >> asset_metadata
     branch >> Label("download") >> pull_nssp_from_github >> asset_metadata
     branch >> Label("use cached") >> asset_metadata
-    asset_metadata >> notify_slack
 
 
 nssp_github_asset()
