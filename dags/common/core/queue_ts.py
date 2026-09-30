@@ -16,6 +16,16 @@ import pendulum
 # S3 keys use YYYYMMDDTHHMMSS; claims' source_timestamp_key uses YYYY_MM_DDtHH_mm. Seconds optional.
 _KEY_TS = re.compile(r"(\d{4})_?(\d{2})_?(\d{2})[Tt](\d{2})_?(\d{2})(?:_?(\d{2}))?")
 
+# NSSP's legacy socrata files (20240418 to 20260116) carry a made-up T090000
+# meant as 9am US Eastern; every other stamp is UTC.
+_NSSP_EASTERN_LAST_DATE = "20260116"
+
+
+def _stamp_tz(key: str, date: str, time: str) -> str:
+    if key.startswith("nssp/") and "/socrata_" in key and time == "090000" and date <= _NSSP_EASTERN_LAST_DATE:
+        return "America/New_York"
+    return "UTC"
+
 
 def queue_ts_from_key(key: str) -> str:
     """Pull timestamp embedded in KEY as a naive UTC 'YYYY-MM-DD HH:MM:SS'."""
@@ -23,4 +33,6 @@ def queue_ts_from_key(key: str) -> str:
     if m is None:
         raise ValueError(f"queue key {key!r} carries no pull timestamp")
     y, mo, d, h, mi, sec = m.groups(default="00")
-    return pendulum.datetime(int(y), int(mo), int(d), int(h), int(mi), int(sec), tz="UTC").to_datetime_string()
+    tz = _stamp_tz(key, f"{y}{mo}{d}", f"{h}{mi}{sec}")
+    ts = pendulum.datetime(int(y), int(mo), int(d), int(h), int(mi), int(sec), tz=tz)
+    return ts.in_timezone("UTC").to_datetime_string()

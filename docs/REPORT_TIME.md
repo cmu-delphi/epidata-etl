@@ -91,9 +91,14 @@ instead of their pull time.
 
 ### Other findings from the audit
 
-- **Legacy stamps are mixed.** NSSP's `T090000` files (2024-04 to 2026-01) have a
-  made-up time meant as 9am Eastern. The stamp is read as UTC, so their
-  `report_ts_actual` is 4 to 5 hours early. Some other legacy files may carry
+- **Legacy stamps are mixed.** NSSP's legacy socrata files have a made-up
+  `T090000` meant as 9am Eastern: 70 files, 20240418 to 20260116. Live socrata
+  pulls start 20251230, so the two interleave for three weeks. Four files from
+  Nov to Dec 2025 (socrata 20251119, 20251201, 20251205; github 20251119) are
+  stamped `T000000`, midnight UTC. `queue_ts_from_key` reads `nssp/.../socrata_`
+  stamps of exactly `T090000` dated on or before 20260116 as `America/New_York`,
+  so they become 13:00 or 14:00 UTC. Rows ingested before that rule (or before the NSSP
+  backfill rerun) read them as 09:00 UTC. Some other legacy files may carry
   Eastern stamps. Live pulls are UTC.
 - **Key stamps are UTC by construction.** `make_asset_result` and nickel's
   `generate_new_raw_filename` stamp keys with `pendulum.now(tz="UTC")`. Before
@@ -229,12 +234,12 @@ Done on `ds/queue-ts`:
   on the Postgres session time zone. quartz's enqueue/versioning mismatch
   (enqueue with `delphi_ts`, version with `source_date`) no longer matters,
   since neither value orders the queue.
+- NSSP's legacy `T090000` stamps are read as US Eastern (see
+  [Other findings](#other-findings-from-the-audit)). The bucket keeps its
+  original keys, so `raw_file_name` still names the real object.
 
 ### Not started
 
-- **NSSP's Eastern `T090000` stamps.** Either parse them as Eastern in the NSSP
-  path, or rename the objects in the bucket. Only `report_ts_actual` and queue
-  order (which is unaffected, since they're all 09:00) read them.
 - **Turn datetimes into strings before they go into asset metadata.**
   `Metadata.extra` is typed `dict[str, JsonValue]`, but assets put pendulum
   datetimes in it: every S3 pipeline's `S3FileMetadata.delphi_ts`, and claims'
