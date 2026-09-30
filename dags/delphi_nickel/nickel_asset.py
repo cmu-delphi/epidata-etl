@@ -15,6 +15,7 @@ from dags.common.asset.utils.helper_functions import (
     S3FileMetadata,
     ensure_dag_params,
     get_s3_latest_file_metadata,
+    make_asset_result,
     throttle_asset_event,
 )
 from dags.common.core import constants as GLOBAL_CONST
@@ -126,11 +127,12 @@ def nickel_asset():
 
     @task(trigger_rule="none_failed_min_one_success")
     def generate_new_raw_filename(**context):
+        # The folder is the release date; the filename stamp is always the real pull time.
         source_date_param = context["params"]["source_date"]
-        file_date = pendulum.now(tz="UTC") if not source_date_param else pendulum.parse(source_date_param)
-        date_str = file_date.format("YYYYMMDD")
-        timestamp_str = file_date.format(GLOBAL_CONST.TIMESTAMP_FORMAT)
-        return f"{CONST.PIPELINE_ID}/{date_str}/{CONST.S3_FILEPREFIX}_{timestamp_str}.parquet"
+        source_date = pendulum.parse(source_date_param).format("YYYYMMDD") if source_date_param else None
+        return make_asset_result(CONST.PIPELINE_ID, CONST.S3_FILEPREFIX, ".parquet", source_date=source_date)[
+            "filename"
+        ]
 
     new_raw_filename = generate_new_raw_filename()
 
