@@ -440,7 +440,6 @@ def geo_stability(
         print("No intermittent geos — all are present in every version.")
 
     print("\n--- Geo set changes over time ---")
-    prev_name = None
     prev_geos_set = None
     for name in sorted(geo_sets):
         geos = geo_sets[name]
@@ -454,7 +453,6 @@ def geo_stability(
                 if removed:
                     parts.append(f"-{len(removed)} removed={sorted(removed)}")
                 print("  ".join(parts))
-        prev_name = name
         prev_geos_set = geos
 
 
@@ -769,7 +767,11 @@ def create_test_files():
 
     for file_path in unique_schema_dir.glob("*.csv.gz"):
         # Extract date from filename (e.g., pull_data_20241108T090000.csv.gz -> 20241108)
-        date_str, _ = _extract_date_and_timestamp(file_path, add_time_component=False)
+        match = re.search(r"(\d{8})", file_path.name)
+        if match is None:
+            print(f"Skipping {file_path.name}: no date in filename")
+            continue
+        date_str = match.group(1)
 
         # Copy to nssp directory
         dir_path = test_data_dir / date_str
