@@ -6,6 +6,7 @@ import contextlib
 import csv
 import gzip
 import io
+import itertools
 from typing import Any, Iterable, Iterator, Literal
 
 from airflow.sdk.exceptions import AirflowFailException
@@ -323,6 +324,73 @@ def load_from_s3_to_s3(
         dest_key=dest_key,
         source_bytes=source_bytes,
     )
+
+
+def concat_csvs_from_s3_to_s3(
+    source_aws_conn_id: str,
+    dest_aws_conn_id: str,
+    source_bucket: str,
+    source_keys: list[str],
+    dest_bucket: str,
+    dest_key: str,
+    gzip_content: bool = False,
+):
+    """Concatenate CSV objects that share one header into one object in another bucket/connection.
+
+    Keeps the header of the first object and removes the header of each later
+    object. Raises ValueError if the headers are not the same. One key gives the
+    same result as load_from_s3_to_s3.
+    """
+    import tempfile
+
+    import structlog
+    from airflow.providers.amazon.aws.hooks.s3 import S3Hook
+
+    logger = structlog.get_logger("data_loading")
+
+    source_client = S3Hook(aws_conn_id=source_aws_conn_id).get_conn()
+    with contextlib.ExitStack() as stack:
+        downloads = []
+        for source_key in source_keys:
+            tmp = stack.enter_context(tempfile.NamedTemporaryFile())
+            source_client.download_file(source_bucket, source_key, tmp.name)
+            downloads.append((source_key, tmp.name))
+        with _stream_to_gzip_tempfile(_concat_csv_chunks(downloads), gzip_content=gzip_content) as upload_path:
+            S3Hook(aws_conn_id=dest_aws_conn_id).load_file(
+                filename=upload_path, key=dest_key, bucket_name=dest_bucket, replace=True
+            )
+    logger.info(
+        "Concatenated S3 CSV objects between connections",
+        source_bucket=source_bucket,
+        source_keys=source_keys,
+        dest_bucket=dest_bucket,
+        dest_key=dest_key,
+    )
+
+
+def _concat_csv_chunks(downloads: list[tuple[str, str]]) -> Iterator[bytes]:
+    """Yield the bytes of each (key, path) CSV in order, with the header only once."""
+    header = None
+    last_byte = b"\n"
+    for source_key, path in downloads:
+        with open(path, "rb") as csv_file:
+            header_line = csv_file.readline()
+            # utf-8-sig removes a BOM, so a BOM on a later file does not cause a mismatch.
+            file_header = header_line.decode("utf-8-sig").strip()
+            if header is None:
+                header = file_header
+                chunks = [header_line]
+            elif file_header != header:
+                raise ValueError(f"CSV header of {source_key!r} does not match the first file: {file_header!r}")
+            else:
+                chunks = []
+            if last_byte != b"\n":
+                yield b"\n"
+            chunks = itertools.chain(chunks, iter(lambda: csv_file.read(1024 * 1024), b""))
+            for chunk in chunks:
+                if chunk:
+                    last_byte = chunk[-1:]
+                    yield chunk
 
 
 def fetch_fluview_metadata() -> dict:

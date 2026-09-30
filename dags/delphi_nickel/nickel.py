@@ -39,7 +39,7 @@ from dags.delphi_nickel.utils.nickel_tasks import (
         f"{GLOBAL_CONST.BASE_SQL_PATH}/common/geomap",
     ],
     params=GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS,
-    max_active_runs=1,
+    max_active_runs=1000,
 )
 def nickel():
     @task(inlets=[CONST.ASSET], multiple_outputs=True)

@@ -26,15 +26,13 @@ event still in `run_queue`, via `wait_for_queue_ordering`.
 One dag_id per assay (`make_quartz_backfill_asset`, looped over
 `CONST.SOURCES` below), matching `quartz_asset.py`.
 
-Ordering: each drop is triggered one at a time (`max_active_tis_per_dag=1`)
-and waited on to completion before the next starts -- the smoothed signal
-reads back trailing history from the versioned table, so drops must land
-chronologically for the 7-day pooling to mean anything. That guarantees
-quartz_{key}_asset_ingestion runs, and finishes, in order; the `quartz`
-pipeline DAG it asset-triggers in turn still fires asynchronously, so this
-carries forward the same "ordering by luck, not a hard guarantee past that
-point" caveat the old single-hop design already had (see nrevss_backfill_asset.py's
-identical note) -- just pushed one hop further downstream than before.
+`start_date`/`end_date` (see `BACKFILL_DAG_RUN_PARAMS`) bound which stash
+drops get replayed; the defaults cover every drop.
+
+Due to luck, the assets will be generated in the order of the input list,
+but Airflow doesn't guarantee this (see nrevss_backfill_asset.py's identical
+caveat) -- `queue_throttle_assets`'s ordering protection is what actually
+guarantees drops land chronologically, not emission order.
 """
 
 from datetime import datetime
@@ -45,7 +43,6 @@ from airflow.sdk import Metadata, dag, task
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_quartz.utils.constants as CONST
-from dags.common.asset.utils.data_loading import load_from_s3_to_s3
 from dags.common.asset.utils.helper_functions import (
     S3FileMetadata,
     apply_backfill_order_flags,
@@ -53,11 +50,9 @@ from dags.common.asset.utils.helper_functions import (
     throttle_asset_event,
 )
 from dags.delphi_quartz.utils.quartz_stash_client import (
-    build_lake_filename,
-    get_stash_csv_key,
+    copy_drop_to_lake,
     list_stash_drops,
     parse_drop_folder,
-    stash_csv_has_records,
 )
 
 logger = structlog.get_logger("quartz_backfill_asset")
@@ -102,19 +97,17 @@ def make_quartz_backfill_asset(source: CONST.QuartzSource):
 
             result = []
             for drop_folder in in_range:
-                source_key = get_stash_csv_key(CONST.STASH_AWS_CONN_ID, stash_bucket, drop_folder, source.stash_prefix)
-                dest_key = build_lake_filename(drop_folder, lake_prefix=source.lake_prefix)
-                load_from_s3_to_s3(
-                    source_aws_conn_id=CONST.STASH_AWS_CONN_ID,
-                    dest_aws_conn_id=GLOBAL_CONST.AWS_CONN_ID,
-                    source_bucket=stash_bucket,
-                    source_key=source_key,
-                    dest_bucket=GLOBAL_CONST.AWS_S3_BUCKET,
-                    dest_key=dest_key,
-                    gzip_content=True,
+                dest_key, has_records = copy_drop_to_lake(
+                    CONST.STASH_AWS_CONN_ID,
+                    stash_bucket,
+                    drop_folder,
+                    source.stash_prefix,
+                    source.lake_prefix,
+                    GLOBAL_CONST.AWS_CONN_ID,
+                    GLOBAL_CONST.AWS_S3_BUCKET,
                 )
                 # Copied to the lake above regardless; just never emitted.
-                if not stash_csv_has_records(CONST.STASH_AWS_CONN_ID, stash_bucket, source_key):
+                if not has_records:
                     logger.warning("Skipping header-only stash drop (no test records)", drop_folder=drop_folder)
                     continue
 

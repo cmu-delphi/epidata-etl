@@ -6,7 +6,7 @@ process deposits one CSV per day under `{stash_prefix}/{YYYY_MM_DD_HH_MM}/*.csv`
 in a separate "stash" bucket, one `stash_prefix` per assay (see
 `constants.SOURCES` -- `quartz-sars` for covid, `quartz-flu` for flu; both
 under the same bucket/connection). These helpers detect new drops and copy
-them into our own managed lake (via `load_from_s3_to_s3`), after which
+them into our own managed lake (via `copy_drop_to_lake`), after which
 everything downstream works exactly like any other source's
 `S3FileMetadata`/versioning conventions.
 
@@ -27,6 +27,7 @@ import pendulum
 import structlog
 
 import dags.delphi_quartz.utils.constants as CONST
+from dags.common.asset.utils.data_loading import concat_csvs_from_s3_to_s3
 from dags.common.asset.utils.helper_functions import get_s3_latest_file_metadata
 from dags.common.core.constants import TIMESTAMP_FORMAT
 
@@ -74,17 +75,23 @@ def list_stash_drops(stash_aws_conn_id: str, stash_bucket: str, stash_prefix: st
     return [folder for folder, _ts in sorted(parsed, key=lambda pair: pair[1])]
 
 
-def get_stash_csv_key(stash_aws_conn_id: str, stash_bucket: str, drop_folder: str, stash_prefix: str) -> str:
-    """Return the single CSV key under one drop folder (raises if there isn't exactly one)."""
+def get_stash_csv_keys(stash_aws_conn_id: str, stash_bucket: str, drop_folder: str, stash_prefix: str) -> list[str]:
+    """Return every CSV key under one drop folder, sorted (raises if there are none).
+
+    Most folders hold one CSV. After a missed day, Quartz puts the missed day's
+    file in the next folder too, and outage re-deliveries overlap other folders.
+    Each file can hold records that no other file has, so callers load all of
+    them and rely on the result_id dedup in accumulate_raw_records.sql.
+    """
     from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 
     s3_hook = S3Hook(aws_conn_id=stash_aws_conn_id)
     full_prefix = f"{stash_prefix}/{drop_folder}"
     keys = s3_hook.list_keys(bucket_name=stash_bucket, prefix=full_prefix) or []
-    csv_keys = [k for k in keys if k.endswith(".csv")]
-    if len(csv_keys) != 1:
-        raise ValueError(f"Expected exactly one CSV under {full_prefix!r}, found {csv_keys}")
-    return csv_keys[0]
+    csv_keys = sorted(k for k in keys if k.endswith(".csv"))
+    if not csv_keys:
+        raise ValueError(f"Expected at least one CSV under {full_prefix!r}, found none")
+    return csv_keys
 
 
 def stash_csv_has_records(stash_aws_conn_id: str, stash_bucket: str, source_key: str, peek_bytes: int = 8192) -> bool:
@@ -120,6 +127,34 @@ def build_lake_filename(drop_folder: str, lake_prefix: str, pipeline_id: str = C
     """
     ts = parse_drop_folder(drop_folder)
     return f"{pipeline_id}/{ts.format('YYYYMMDD')}/{lake_prefix}_{ts.format(TIMESTAMP_FORMAT)}.csv.gz"
+
+
+def copy_drop_to_lake(
+    stash_aws_conn_id: str,
+    stash_bucket: str,
+    drop_folder: str,
+    stash_prefix: str,
+    lake_prefix: str,
+    dest_aws_conn_id: str,
+    dest_bucket: str,
+) -> tuple[str, bool]:
+    """Copy all CSVs of one stash drop into one gzipped lake file.
+
+    Returns the lake key, and whether any of the CSVs has a test record.
+    """
+    source_keys = get_stash_csv_keys(stash_aws_conn_id, stash_bucket, drop_folder, stash_prefix)
+    dest_key = build_lake_filename(drop_folder, lake_prefix=lake_prefix)
+    concat_csvs_from_s3_to_s3(
+        source_aws_conn_id=stash_aws_conn_id,
+        dest_aws_conn_id=dest_aws_conn_id,
+        source_bucket=stash_bucket,
+        source_keys=source_keys,
+        dest_bucket=dest_bucket,
+        dest_key=dest_key,
+        gzip_content=True,
+    )
+    has_records = any(stash_csv_has_records(stash_aws_conn_id, stash_bucket, key) for key in source_keys)
+    return dest_key, has_records
 
 
 def find_next_stash_drop(
