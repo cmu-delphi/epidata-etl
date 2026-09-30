@@ -56,23 +56,22 @@ Record each switch date here, so readers know which format a row has:
 | fluview | not yet deployed |
 | va_respiratory | not yet deployed |
 
-Claims reads as Chicago wall time in our code, but Airflow converts it to UTC
-on the way. Path for `EDI_AGG_INPATIENT_20201125_1451CDT.csv.gz`:
+Claims parses as Chicago wall time and is converted to UTC before the asset
+event is emitted. Path for `EDI_AGG_INPATIENT_20201125_1451CDT.csv.gz`:
 
 1. `parse_claims_ftp_filename` (`claims_utils.py`) parses it as
    `2020-11-25 14:51` in `America/Chicago`.
-2. `add_asset_metadata` (`claims_asset.py`) puts that zoned datetime in the
-   asset event's `extra` as `report_date`.
-3. The Task SDK sends outlet events to the supervisor as msgpack
-   (`airflow/sdk/execution_time/comms.py`), which encodes an aware datetime as a
-   UTC instant. The stored event carries `"2020-11-25T20:51:00Z"`.
-4. `claims_pipeline` reads that string and passes it as `report_ts_nominal`.
-5. The versioning SQL casts it to `timestamp`: `2020-11-25 20:51:00`, UTC.
+2. `add_asset_metadata` (`claims_asset.py`) sets `report_date` to that zoned
+   datetime, and `ensure_dag_params` (`helper_functions.py`) turns it into the
+   UTC string `"2020-11-25T20:51:00Z"` for the event's `extra`.
+3. `claims_pipeline` reads that string and passes it as `report_ts_nominal`.
+4. The versioning SQL casts it to `timestamp`: `2020-11-25 20:51:00`, UTC.
 
 Verified on the dev database: `report_ts_nominal` matches the UTC stamp in
-`raw_file_name` for every claims run, in both DST and standard time. The UTC
-result depends on step 3, not our code (see [Not started](#not-started)).
-Open question: suffixes say `CDT` year-round, but `America/Chicago` applies CST
+`raw_file_name` for every claims run, in both DST and standard time. Those runs
+predate `ensure_dag_params` doing the conversion; Airflow's msgpack encoder
+(`airflow/sdk/execution_time/comms.py`) produced the same string, since it
+encodes an aware datetime as a UTC instant. Open question: suffixes say `CDT` year-round, but `America/Chicago` applies CST
 in winter, so winter stamps may be an hour off.
 
 The split comes from how each pipeline was written, not from the sources. Within
@@ -237,21 +236,23 @@ Done on `ds/queue-ts`:
 - NSSP's legacy `T090000` stamps are read as US Eastern (see
   [Other findings](#other-findings-from-the-audit)). The bucket keeps its
   original keys, so `raw_file_name` still names the real object.
+- `ensure_dag_params`, which every asset except fluview's pull asset calls
+  before emitting, turns datetimes into ISO strings: aware ones in UTC with a
+  `Z` suffix, naive ones unchanged. `Metadata.extra` must be JSON, and assets
+  put pendulum datetimes in it (every S3 pipeline's `S3FileMetadata.delphi_ts`,
+  claims' `date`/`report_date`). The strings match what Airflow's msgpack
+  encoder produced before (checked in-container for Chicago, UTC and naive
+  values), so pipelines receive the same values. Claims' UTC `report_ts_nominal`
+  no longer depends on Airflow internals. Fluview's pull asset emits only S3
+  keys.
 
 ### Not started
 
-- **Turn datetimes into strings before they go into asset metadata.**
-  `Metadata.extra` is typed `dict[str, JsonValue]`, but assets put pendulum
-  datetimes in it: every S3 pipeline's `S3FileMetadata.delphi_ts`, and claims'
-  `date`/`report_date`. Airflow's msgpack encoder turns them into UTC strings, so
-  pipelines receive strings where the asset side built datetimes. For S3
-  pipelines this changes nothing, since `delphi_ts` is already UTC. For claims
-  it's the only reason `report_ts_nominal` is UTC and not Chicago wall time (see
-  [the claims path](#report_ts_nominal)). Fix: one shared helper, e.g. in
-  `ensure_dag_params`, which every asset calls, that converts any datetime to a
-  UTC ISO string. Pipelines already receive strings, so output should be
-  unchanged; confirm with `just regression-test`. Then `report_date.format(...)`
-  in claims can become a plain date parse.
+- **Parse claims' `report_date` as a string.** `normalize_claims` and
+  `shrink_melted_table` (`claims_tasks.py`) call `report_date.format("YYYY-MM-DD")`,
+  but `report_date` arrives as a string, so `str.format` returns the full
+  `2020-11-25T20:51:00Z` unchanged. The SQL still works because Postgres casts
+  it to the date `2020-11-25`. A plain date parse would make that explicit.
 
 ## Options considered
 

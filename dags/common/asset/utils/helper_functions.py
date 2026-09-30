@@ -1,5 +1,6 @@
 """module for commonly used functions"""
 
+import datetime
 import gzip
 import hashlib
 import re
@@ -407,13 +408,31 @@ def apply_backfill_order_flags(
         group[-1]["finalize_versioning_with_indices"] = finalize_indices
 
 
+def _json_safe(value):
+    """VALUE with datetimes as ISO strings: aware ones in UTC with a Z suffix, naive ones as-is."""
+    if isinstance(value, datetime.datetime):
+        if value.tzinfo is None:
+            return value.isoformat()
+        return value.astimezone(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+    if isinstance(value, datetime.date):
+        return value.isoformat()
+    if isinstance(value, dict):
+        return {k: _json_safe(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(v) for v in value]
+    return value
+
+
 def ensure_dag_params(metadata: dict, dag_params, context) -> dict:
-    """Merge DAG run params into metadata without overwriting existing keys."""
+    """Merge DAG run params into metadata without overwriting existing keys.
+
+    Datetimes become UTC ISO strings, since asset event extras must be JSON (docs/REPORT_TIME.md).
+    """
     new_metadata = deepcopy(metadata)
     for k in dag_params:
         if k not in metadata:
             new_metadata[k] = context["params"].get(k)
-    return new_metadata
+    return _json_safe(new_metadata)
 
 
 def enqueue_and_wait_for_capacity(

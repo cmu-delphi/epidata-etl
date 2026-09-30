@@ -12,6 +12,7 @@ from dags.common.core.constants import TIMESTAMP_FORMAT
 from dags.common.asset.utils.helper_functions import (
     S3FileMetadata,
     check_if_socrata_updated,
+    ensure_dag_params,
     get_s3_all_files_metadata,
     get_s3_etag,
     get_s3_latest_file_metadata,
@@ -290,3 +291,16 @@ def test_select_backfill_files_per_metadata_sorts_by_date_then_metadata():
         "p/20250102/covid_20250102T090000.csv",
         "p/20250102/flu_20250102T120000.csv",
     ]
+
+
+def test_ensure_dag_params_sends_datetimes_as_utc_strings():
+    metadata = {
+        "date": pendulum.datetime(2020, 11, 25, 14, 51, tz="America/Chicago"),
+        "files": [{"delphi_ts": pendulum.datetime(2026, 9, 18, 14, 3, 22, tz="UTC")}],
+    }
+    result = ensure_dag_params(metadata, ["patching"], {"params": {"patching": False}})
+    assert result == {
+        "date": "2020-11-25T20:51:00Z",
+        "files": [{"delphi_ts": "2026-09-18T14:03:22Z"}],
+        "patching": False,
+    }
