@@ -132,6 +132,10 @@ KEEP_GEOS_LIST_PATH = files(f"dags.delphi_{PIPELINE_ID}.utils") / "geo_keep_list
 # TODO TEMPORARY scaffolding -- see docs/README.md § Temporary scaffolding.
 REFERENCE_DATE_CUTOFF = "2025-01-01"
 
+# The Nickel SQL queries were finalized on this date. Source files from
+# earlier drops are invalid, so the backfill does not load them.
+FIRST_VALID_SOURCE_DATE = "2026-07-30"
+
 # --- differential privacy -------------------------------------------------
 # See docs/README.md § Differential privacy.
 DP_KEY_COLS = ["geo_value", "time_value", "age_group"]
