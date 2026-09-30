@@ -93,7 +93,9 @@ def nickel_asset():
     def find_new_source_files(**context):
         """Every SFTP release in the lookback window that S3 doesn't hold yet, oldest first.
 
-        S3 is the ledger here: a date counts as loaded once its folder exists.
+        S3 is the ledger here: a date counts as loaded once its folder exists. A
+        release that shows up late, after a newer date is loaded, is versioned after
+        it (the slower out-of-order path). A date deleted from S3 is pulled again.
         """
         logger = structlog.get_logger("airflow.task")
 
@@ -101,6 +103,7 @@ def nickel_asset():
         # 7-day timeout, so a date fixed at run start would go stale.
         today = pendulum.now(tz="UTC").format("YYYYMMDD")
         earliest = pendulum.now(tz="UTC").subtract(days=CONST.MAX_LOOKBACK_DAYS).format("YYYYMMDD")
+        # TODO: list only the S3 date folders in the lookback window, not the whole prefix.
         in_s3 = {
             f.source_date
             for f in get_s3_all_files_metadata(GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID)

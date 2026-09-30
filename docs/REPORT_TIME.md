@@ -100,8 +100,8 @@ instead of their pull time.
   so they become 13:00 or 14:00 UTC. Rows ingested before that rule (or before the NSSP
   backfill rerun) read them as 09:00 UTC. Some other legacy files may carry
   Eastern stamps. Live pulls are UTC.
-- **Key stamps are UTC by construction.** `make_asset_result` and nickel's
-  `generate_new_raw_filename` stamp keys with `pendulum.now(tz="UTC")`. Before
+- **Key stamps are UTC by construction.** `make_asset_result` stamps keys with
+  `pendulum.now(tz="UTC")`. Before
   that they relied on Astro containers running `TZ=Etc/UTC`. All `report_ts_*`
   columns are `TIMESTAMP WITHOUT TIME ZONE`.
 
@@ -227,8 +227,8 @@ date and expose `report_ts_actual` as acquisition time.
 
 Done on `ds/queue-ts`:
 
-- Keys are stamped with `pendulum.now(tz="UTC")` in `make_asset_result` and
-  nickel's asset. Nickel's manual runs with a `source_date` param used to
+- Keys are stamped with `pendulum.now(tz="UTC")` in `make_asset_result`, which
+  nickel's asset now uses too. Nickel's manual runs with a `source_date` param used to
   stamp that date's midnight; they now stamp the real pull time.
 - `run_queue` orders by the key's pull stamp. That also removes its dependence
   on the Postgres session time zone. quartz's enqueue/versioning mismatch

@@ -24,8 +24,9 @@ SSH_CONN_ID = "nickel_default"
 SRC_PATH_PREFIX = "/to_cmu"
 SOURCE_TYPE = "encountertype_pathogens"
 
-# Days back the check_for_updates sensor scans for a missed drop. Bounds the
-# per-poke SFTP checks after a long outage.
+# How many days back from "now" the find_new_source_files sensor looks for
+# SFTP releases missing from S3. Bounds the per-poke SFTP existence checks so
+# a long outage can't turn every poke into months of checks.
 MAX_LOOKBACK_DAYS = 14
 
 ASSET_NAME = f"{PIPELINE_ID}_{GLOBAL_CONST.ASSET_SUFFIX}"
