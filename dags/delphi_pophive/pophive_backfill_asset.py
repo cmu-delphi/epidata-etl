@@ -3,7 +3,6 @@
 import logging
 from datetime import datetime
 
-import pendulum
 from airflow.sdk import Metadata, dag, task
 
 import dags.common.core.constants as GLOBAL_CONST
@@ -12,6 +11,7 @@ from dags.common.asset.utils.helper_functions import (
     apply_backfill_order_flags,
     ensure_dag_params,
     get_s3_all_files_metadata,
+    select_backfill_files,
     throttle_asset_event,
 )
 
@@ -39,32 +39,10 @@ def pophive_backfill_dag():
         logger = logging.getLogger("pophive_backfill_dag.get_files_list")
         logger.info("Starting to get files list for backfill.")
 
-        start_date = pendulum.from_format(context["params"]["start_date"], "YYYY-MM-DD")
-        end_date = pendulum.from_format(context["params"]["end_date"], "YYYY-MM-DD")
-
         s3_files = get_s3_all_files_metadata(GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID)
-
-        s3_files = [f for f in s3_files if f.filename not in CONST.IGNORED_FILES]
-
-        s3_files = [
-            s3_file
-            for s3_file in s3_files
-            if start_date <= pendulum.from_format(s3_file.source_date, "YYYYMMDD", tz="UTC") <= end_date
-        ]
-
-        # Keep only the latest file per source date.
-        latest_file_by_date = {}
-        for s3_file in s3_files:
-            source_date = s3_file.source_date
-            if source_date not in latest_file_by_date:
-                latest_file_by_date[source_date] = s3_file
-            else:
-                existing_file = latest_file_by_date[source_date]
-                if s3_file.delphi_ts > existing_file.delphi_ts:
-                    latest_file_by_date[source_date] = s3_file
-        result = [s3_file.__dict__ for s3_file in latest_file_by_date.values()]
-
-        result.sort(key=lambda f: f["source_date"])
+        result = select_backfill_files(
+            s3_files, context["params"]["start_date"], context["params"]["end_date"], CONST.IGNORED_FILES
+        )
         apply_backfill_order_flags(result, context)
         return result
 

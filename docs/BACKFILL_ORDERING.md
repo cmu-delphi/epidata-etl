@@ -65,8 +65,8 @@ queue forever.
 ## Known limitations
 
 - **One file per day.** Backfill loads only the latest pull per `source_date`
-  (per source or data type where a DAG has several) and emits in `source_date`
-  order, so versioning moves forward one release at a time. A patch that lands
+  (per source or data type where a DAG has several; see `select_backfill_files`)
+  and emits in `source_date` order, so versioning moves forward one release at a time. A patch that lands
   after later dates is not replayed in historical order; its date just shows the
   patched file. Replaying it would make versions zigzag and rule out the
   latest-version fast path, which needs only a small index.

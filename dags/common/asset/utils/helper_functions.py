@@ -310,6 +310,37 @@ def make_asset_result(pipeline_id, file_prefix, file_ext=".csv.gz", source_date:
     return result_dict
 
 
+def select_backfill_files(
+    s3_files: list[S3FileMetadata],
+    start_date: str,
+    end_date: str,
+    ignored_files=(),
+    per_metadata: bool = False,
+) -> list[dict]:
+    """Backfill candidates as dicts, sorted by (source_date, metadata).
+
+    Keeps files whose source_date is in [start_date, end_date] (YYYY-MM-DD) and not
+    in ignored_files, then the latest delphi_ts per source_date, or per
+    (source_date, metadata) with per_metadata. See docs/BACKFILL_ORDERING.md.
+    """
+    start, end = start_date.replace("-", ""), end_date.replace("-", "")
+    ignored = set(ignored_files)
+    in_window = [f for f in s3_files if start <= f.source_date <= end and f.filename not in ignored]
+    latest: dict = {}
+    for f in in_window:
+        key = (f.source_date, f.metadata) if per_metadata else f.source_date
+        if key not in latest or f.delphi_ts > latest[key].delphi_ts:
+            latest[key] = f
+    logger.info(
+        "Selected backfill files",
+        listed=len(s3_files),
+        in_window=len(in_window),
+        superseded=len(in_window) - len(latest),
+        selected=len(latest),
+    )
+    return sorted((dict(f.__dict__) for f in latest.values()), key=lambda f: (f["source_date"], f["metadata"]))
+
+
 def apply_backfill_order_flags(
     result: list[dict],
     context: dict,

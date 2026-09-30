@@ -16,6 +16,7 @@ from dags.common.asset.utils.helper_functions import (
     get_s3_etag,
     get_s3_latest_file_metadata,
     get_socrata_content_hash,
+    select_backfill_files,
 )
 
 from tests.conftest import SOCRATA_METADATA_FILEPATH, add_minio_files, create_minio_bucket
@@ -253,3 +254,39 @@ def test_check_if_socrata_updated_content_integration(
     mock_get_data.return_value = mock_response
 
     assert check_if_socrata_updated("aws_default", INTEG_BUCKET, "nhsn", "main", INTEG_DATASET_ID) is expected
+
+
+def _files(*keys):
+    return [S3FileMetadata.from_s3_filename(k) for k in keys]
+
+
+def test_select_backfill_files_keeps_latest_per_date_in_window():
+    s3_files = _files(
+        "p/20250101/main_20250101T090000.csv",
+        "p/20250102/main_20250102T090000.csv",
+        "p/20250102/prelim_20250102T100000.csv",  # later pull on the same date wins
+        "p/20250103/main_20250103T090000.csv",  # ignored
+        "p/20250104/main_20250104T090000.csv",  # past end_date
+    )
+    result = select_backfill_files(
+        s3_files, "2025-01-01", "2025-01-03", ignored_files=["p/20250103/main_20250103T090000.csv"]
+    )
+    assert [f["filename"] for f in result] == [
+        "p/20250101/main_20250101T090000.csv",
+        "p/20250102/prelim_20250102T100000.csv",
+    ]
+
+
+def test_select_backfill_files_per_metadata_sorts_by_date_then_metadata():
+    s3_files = _files(
+        "p/20250102/flu_20250102T120000.csv",
+        "p/20250102/covid_20250102T090000.csv",
+        "p/20250102/covid_20250102T080000.csv",
+        "p/20250101/flu_20250101T090000.csv",
+    )
+    result = select_backfill_files(s3_files, "2025-01-01", "2025-01-02", per_metadata=True)
+    assert [f["filename"] for f in result] == [
+        "p/20250101/flu_20250101T090000.csv",
+        "p/20250102/covid_20250102T090000.csv",
+        "p/20250102/flu_20250102T120000.csv",
+    ]

@@ -9,7 +9,6 @@ archived in S3, emits one Asset Event per file in upload order (throttled throug
 import logging
 from datetime import datetime
 
-import pendulum
 from airflow.sdk import Metadata, dag, task
 
 import dags.common.core.constants as GLOBAL_CONST
@@ -20,6 +19,7 @@ from dags.common.asset.utils.helper_functions import (
     ensure_dag_params,
     get_s3_all_files_metadata,
     get_s3_etag,
+    select_backfill_files,
     throttle_asset_event,
 )
 from dags.delphi_va_respiratory.utils.helper_functions import upload_ts_from_s3_key
@@ -47,9 +47,6 @@ def va_respiratory_backfill_asset():
     def get_files_list(**context):
         """Enumerate the S3 raw files to replay, within the requested window."""
         logger = logging.getLogger("va_respiratory_backfill_asset.get_files_list")
-        start_date = pendulum.from_format(context["params"]["start_date"], "YYYY-MM-DD")
-        end_date = pendulum.from_format(context["params"]["end_date"], "YYYY-MM-DD")
-
         # Both raw data types (cases, vaccines) feed the same asset/pipeline.
         s3_files = []
         for metadata in CONST.RAW_FILE_TYPE_MAPPING:
@@ -63,17 +60,10 @@ def va_respiratory_backfill_asset():
                 )
             )
 
-        # Keep only files whose reference date is within the requested window.
-        s3_files = [
-            f for f in s3_files if start_date <= pendulum.from_format(f.source_date, "YYYYMMDD", tz="UTC") <= end_date
-        ]
-
-        # Latest file per (reference date, data type). s3_files is already
-        # sorted ascending by delphi_ts, so a plain last-wins dict works.
-        latest = {}
-        for f in s3_files:
-            latest[(f.source_date, f.metadata)] = f
-        result = [f.__dict__ for f in latest.values()]
+        # Latest file per (reference date, data type) within the requested window.
+        result = select_backfill_files(
+            s3_files, context["params"]["start_date"], context["params"]["end_date"], per_metadata=True
+        )
 
         logger.info("Backfill candidates: %d files", len(result))
         return result
