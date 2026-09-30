@@ -359,7 +359,9 @@ def load(
 @app.command()
 def dump_table(
     table: str = typer.Argument(..., help="Schema-qualified table, e.g. sleepcycle.sleepcycle_long_<file_ts>"),
-    output: Optional[Path] = typer.Option(None, "--output", "-o", help="Output path (default: <schema>_<table>.parquet)"),
+    output: Optional[Path] = typer.Option(
+        None, "--output", "-o", help="Output path (default: <schema>_<table>.parquet)"
+    ),
     query: Optional[str] = typer.Option(None, help="Override the SELECT (default: SELECT * FROM <table>)"),
     profile: Profile = PROFILE_OPTION,
 ):
@@ -495,6 +497,9 @@ def migrate_enum(
                 print(f"  Not found (skipping): {view}")
                 continue
             kind = row[0]
+            if kind == "r":
+                print(f"  Plain table, does not block the ALTER (skipping): {view}")
+                continue
             drop_cmd = "DROP MATERIALIZED VIEW" if kind == "m" else "DROP VIEW"
             cur.execute(f"{drop_cmd} {view} CASCADE")
             print(f"  Dropped: {view}")
@@ -2389,7 +2394,9 @@ def dedup_archive(
     per_source: bool = typer.Option(
         True, help="Dedup each top-level subdir independently so unrelated schemas never interact."
     ),
-    superset: bool = typer.Option(True, help="Match on shared column subsets (union-find), not just identical schemas."),
+    superset: bool = typer.Option(
+        True, help="Match on shared column subsets (union-find), not just identical schemas."
+    ),
     normalize_numeric: bool = typer.Option(True, help="Coerce numeric-looking columns to float before hashing."),
     string_col: list[str] = typer.Option(
         sorted(DEDUP_STRING_COLUMNS), "--string-col", help="Column(s) kept as text (never numeric-normalized)."
@@ -2761,15 +2768,23 @@ def _fm_trial_once(conn, table: str, lo: int, hi: int, drop_indexes: bool, has_t
 
 @app.command()
 def migrate_claims_fill_method(
-    mode: MigrateMode = typer.Argument(..., help="plan: print what would run. trial: timed rolled-back batches. run: do it."),
+    mode: MigrateMode = typer.Argument(
+        ..., help="plan: print what would run. trial: timed rolled-back batches. run: do it."
+    ),
     profile: Profile = PROFILE_OPTION,
     tables: list[str] = typer.Option(FM_TABLES, "--table", help="Tables to process (repeatable). Default: all four."),
     batch_blocks: int = typer.Option(20_000, help="Heap blocks per UPDATE transaction (8 kB each)."),
     vacuum_every: int = typer.Option(100, help="VACUUM after this many batches (0 = never)."),
     start_block: int = typer.Option(0, help="Resume a run from this heap block."),
-    keep_indexes: bool = typer.Option(False, help="Do not drop/rebuild the fill_method indexes (much slower, ~2x index growth)."),
-    take_ownership: bool = typer.Option(False, help="ALTER TABLE ... OWNER TO current role first, so VACUUM is not skipped."),
-    final_owner: Optional[str] = typer.Option(None, help="Hand each table to this role once it is done (e.g. postgres)."),
+    keep_indexes: bool = typer.Option(
+        False, help="Do not drop/rebuild the fill_method indexes (much slower, ~2x index growth)."
+    ),
+    take_ownership: bool = typer.Option(
+        False, help="ALTER TABLE ... OWNER TO current role first, so VACUUM is not skipped."
+    ),
+    final_owner: Optional[str] = typer.Option(
+        None, help="Hand each table to this role once it is done (e.g. postgres)."
+    ),
     yes: bool = typer.Option(False, "--yes", help="Skip the confirmation prompt in run mode."),
 ):
     """Migration 0009: rewrite claims fill_method '' -> 'source'/'zero' in resumable ctid batches.
@@ -2794,13 +2809,17 @@ def migrate_claims_fill_method(
                 print(f"{t}: {len(saved)} index definition(s) loaded from {plan_path}")
                 idx_defs[t] = idx_defs[t] + saved
 
-    print(f"profile={profile.value}  mode={mode.value}  batch_blocks={batch_blocks} ({batch_blocks * 8 // 1024} MB)  vacuum_every={vacuum_every}")
+    print(
+        f"profile={profile.value}  mode={mode.value}  batch_blocks={batch_blocks} ({batch_blocks * 8 // 1024} MB)  vacuum_every={vacuum_every}"
+    )
     blocked = []
     for t in tables:
         i = infos[t]
-        print(f"\n{FM_SCHEMA}.{t}: owner={i['owner']} owned_by_me={i['is_owner']} can_alter={i['can_alter']} "
-              f"relpages={i['relpages']:,} rows~{i['reltuples']:,} triggers={i['triggers']} "
-              f"batches={-(-i['relpages'] // batch_blocks):,}")
+        print(
+            f"\n{FM_SCHEMA}.{t}: owner={i['owner']} owned_by_me={i['is_owner']} can_alter={i['can_alter']} "
+            f"relpages={i['relpages']:,} rows~{i['reltuples']:,} triggers={i['triggers']} "
+            f"batches={-(-i['relpages'] // batch_blocks):,}"
+        )
         for idx in idx_defs[t]:
             print(f"  {'PK ' if idx['is_primary'] else 'idx'} {idx['name']}  {idx['size'] / 2**30:,.1f} GB")
         if not i["can_alter"]:
@@ -2883,7 +2902,9 @@ def migrate_claims_fill_method(
             print(f"[{t}] owner set to {final_owner}")
         tc = time.perf_counter()
         cur.execute(f"SELECT count(*) FROM {FM_SCHEMA}.{t} WHERE fill_method = ''")
-        print(f"[{t}] remaining fill_method='' rows: {cur.fetchone()[0]}  (full scan, {_fmt_secs(time.perf_counter() - tc)})")
+        print(
+            f"[{t}] remaining fill_method='' rows: {cur.fetchone()[0]}  (full scan, {_fmt_secs(time.perf_counter() - tc)})"
+        )
     conn.close()
 
 

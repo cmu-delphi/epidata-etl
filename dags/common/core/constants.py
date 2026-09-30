@@ -100,9 +100,6 @@ DEFAULT_VERSIONING_CONFIG_BUNDLE = {
     # Controls whether to create the versioning table with or without indices.
     # Backfill runs overwrite this to False for faster ingest.
     "init_versioning_with_indices": True,
-    # Controls whether to create the versioning table with PK/FK constraints.
-    # Backfill runs overwrite this to False for faster ingest.
-    "build_metadata_tables": True,
     # Controls whether to create the versioning table with final PK/FK indices.
     # Backfill runs overwrite this to False to skip the time-consuming index
     # build, then set it to True on the final backfill event to build the

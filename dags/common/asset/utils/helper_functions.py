@@ -321,7 +321,6 @@ def apply_backfill_order_flags(
     """Set position-dependent control flags for a backfill asset sequence.
 
     Per source group (or globally if source_key is None):
-    - Sets build_metadata_tables=True on the last entry (False for all others).
     - Sets finalize_versioning_with_indices=True on the last entry (False for all
       others), unless finalize_indices is False, in which case it's False on every
       entry. Set finalize_indices=False when running a backfill in multiple parts,
@@ -359,7 +358,6 @@ def apply_backfill_order_flags(
     # Pre-seed every entry so ensure_dag_params can't propagate global DAG param
     # values to non-final entries.
     for entry in result:
-        entry["build_metadata_tables"] = False
         entry["finalize_versioning_with_indices"] = False
 
     for group_key, group in groups.items():
@@ -371,7 +369,6 @@ def apply_backfill_order_flags(
                 seen_months=(seen_months or {}).get(group_key),
                 first_entry_full_scan=first_entry_full_scan,
             )
-        group[-1]["build_metadata_tables"] = True
         group[-1]["finalize_versioning_with_indices"] = finalize_indices
 
 

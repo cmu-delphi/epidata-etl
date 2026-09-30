@@ -3,7 +3,7 @@
 - drop_temp_tables: drop temp tables from a pipeline schema, optionally filtering by date string in table name.
 - drop_versioning_tables: drop and recreate a pipeline's versioned schema (or a single versioned table), clearing the matching versioning.pipeline_runs entries.
 - cleanup_pipeline_runs: delete orphaned pipeline_runs (no referencing row in any versioned table).
-- refresh_metadata_tables: recompute materialized metadata views for a pipeline table.
+- refresh_metadata_tables: rebuild a pipeline table's metadata tables from a full scan. Ingests keep them current incrementally; run this after a pipeline_runs rollback.
 - grant_schema_permissions: grant SELECT on a pipeline's versioned schema + versioning to a role.
 - clear_run_queue: delete rows from versioning.run_queue, optionally filtering by dag_id and/or queue_key, or drop the table entirely.
 - build_versioning_indices: build primary key and foreign key constraints, and create necessary indexes on versioned tables and their audit tables.
@@ -161,14 +161,18 @@ def drop_versioning_tables():
         if version_table_name:
             table = f"{schema}.{version_table_name}"
             audit_table = f"{schema}.{version_table_name}_audit"
-            # CASCADE also takes the metadata_<table>_* materialized views that depend on it.
-            print(f"Dropping table {table} and {audit_table}")
+            metadata_tables = ", ".join(
+                f"{schema}.metadata_{version_table_name}_{suffix}"
+                for suffix in ("time_value", "all_versions", "other_keys", "coverage_crossref")
+            )
+            print(f"Dropping table {table}, {audit_table}, and its metadata tables")
             pg_hook.run_locked(
                 check_sql="SELECT 1 WHERE FALSE",
                 ddl_sql=f"""
                     SELECT pg_advisory_xact_lock(hashtext('drop_table:{table}'));
                     DROP TABLE IF EXISTS {table} CASCADE;
                     DROP TABLE IF EXISTS {audit_table} CASCADE;
+                    DROP TABLE IF EXISTS {metadata_tables};
                 """,
                 name=f"drop {table} and {audit_table}",
             )
@@ -319,8 +323,8 @@ def refresh_metadata_tables():
         params = context["params"]
         pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
         sql_path = Path(GLOBAL_CONST.BASE_SQL_PATH) / "common" / "versioning" / "metadata.sql"
-        sql = PostgresHookDelphi.render_sql(sql_path, params, context)
-        print(f"Refreshing metadata tables for {params['dag_schema']}_versioned.{params['version_table_name']}")
+        sql = PostgresHookDelphi.render_sql(sql_path, params | {"metadata_rebuild": True}, context)
+        print(f"Rebuilding metadata tables for {params['dag_schema']}_versioned.{params['version_table_name']}")
         pg_hook.run(sql)
         print("Done.")
 
