@@ -79,11 +79,3 @@ host's image cache:
 ```bash
 just build-nowcast-image
 ```
-
-See `docs/NOWCAST_GUIDE.md` for the full pipeline architecture (DAG flow, model artifact
-registry, prediction table layout).
-
-
-## TODOs
-- [x] viable testing framework: the `{pipeline}_nowcast_evaluation` DAG (see `dags/common/pipeline/nowcast_evaluation_dag.py`) runs any missing (config, report date) pairs for a date range (prefiltered against the `model_artifacts` registry, with `run_nowcast.R --skip-existing` as the backstop), scores them (WIS, absolute error of the median) into per-artifact `{pipeline}_nowcasts.<prediction_table>_scores` tables, and renders a marimo evaluation notebook to S3
-- [ ] Add model caching in some way; otoh, for nhsn it took literally 20s to run for 52 states. On county data (~3300 geos) that's ~21 minutes. Might be worth it for claims.

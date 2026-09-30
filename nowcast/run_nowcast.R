@@ -113,18 +113,18 @@ model_args <- utils::modifyList(
 
 exogenous_signal_names <- model_params$exogenous_signals
 
+exclusions <- jsonlite::fromJSON(opts$`exclude-dates`, simplifyVector = FALSE)
+
 con <- pg_connect()
 on.exit(DBI::dbDisconnect(con))
 
-if (opts$`skip-existing` && prediction_exists(con, pipeline, model, signal, model_args, report_date)) {
+if (opts$`skip-existing` && prediction_exists(con, pipeline, model, signal, model_args, exclusions, report_date)) {
   cat(sprintf(
     "Predictions already exist [model=%s signal=%s report_date=%s]; skipping\n",
     model, signal, format(report_date)
   ))
   quit(save = "no", status = 0)
 }
-
-exclusions <- jsonlite::fromJSON(opts$`exclude-dates`, simplifyVector = FALSE)
 
 raw_data <- import_versioned_signal(
   con, signal, report_date, start_date,
@@ -152,10 +152,9 @@ aux_triangles <- if (!is.null(exogenous_signal_names)) {
 }
 
 artifact <- register_artifact(
-  con, pipeline, model, signal, model_args, raw_data,
+  con, pipeline, model, signal, model_args, exclusions, raw_data,
   train_data_start = start_date,
-  train_data_end = report_date,
-  exclusions = exclusions
+  train_data_end = report_date
 )
 cat(sprintf("artifact_id=%s run_id=%s table=%s.%s\n",
             artifact$artifact_id, artifact$run_id, artifact$schema, artifact$table))
