@@ -10,6 +10,7 @@ from dags.common.core.constants import ASSET_SUFFIX, RUNTIME_ENVIRONMENT
 PIPELINE_ID = "nssp"
 ASSET_NAME = f"{PIPELINE_ID}_{ASSET_SUFFIX}"
 ASSET = Asset(ASSET_NAME)
+VERSIONED_ASSET = Asset(f"{PIPELINE_ID}_versioned_asset")
 
 SCHEDULE_OVERRIDE = os.getenv("NSSP_SOCRATA_ASSET_SCHEDULE", None)
 # Continuous everywhere except local, where it's manual (set NSSP_SOCRATA_ASSET_SCHEDULE to override).

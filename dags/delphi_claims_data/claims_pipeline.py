@@ -116,6 +116,7 @@ def claims_data():
         raw_file_name=config["source_timestamp_key"],
         version_table_name=config["source"],
         versioning_config=config["versioning_config"],
+        versioned_asset=CONST.VERSIONED_ASSET,
     )
 
     cleanup = drop_temp_tables_by_pattern(
