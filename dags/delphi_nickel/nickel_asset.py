@@ -42,7 +42,7 @@ def nickel_asset():
             if not source_date_param
             else pendulum.parse(source_date_param).format("YYYYMMDD")
         )
-        file_name = f"{date_str}_{source_type}_000.parquet"  # "data.parquet" is a small sample I made
+        file_name = f"{date_str}_{source_type}_000.parquet"
         return {
             "source_path": f"{CONST.SRC_PATH_PREFIX}/{source_type}/{date_str}/{file_name}",
             "date_str": date_str,
@@ -77,20 +77,15 @@ def nickel_asset():
     def check_for_updates(source_type=CONST.SOURCE_TYPE, **context):
         logger = structlog.get_logger("airflow.task")
 
-        # A reschedule-mode sensor task instance can live for the full
-        # `timeout` (currently 7 days) across many pokes, so re-derive "today"
-        # fresh on every poke instead of trusting a date computed once at
-        # DAG-run start -- otherwise the sensor stays locked onto a single,
-        # increasingly stale dated path for the task instance's whole life and
-        # never notices newer drops that land at other dated paths.
+        # Re-derive "today" each poke: a reschedule-mode sensor lives up to its
+        # 7-day timeout, so a date fixed at run start would pin it to a stale
+        # dated path.
         latest_s3_file = get_s3_latest_file_metadata(
             GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID
         )
         today = pendulum.now()
         earliest_allowed = today.subtract(days=CONST.MAX_LOOKBACK_DAYS)
-        # Resume the day after whatever we've already ingested (so we don't
-        # re-pull it), capped so a long-stale S3 record can't turn every poke
-        # into months of SFTP existence checks.
+        # Resume after the last ingested day, capped at MAX_LOOKBACK_DAYS.
         start_date = (
             max(pendulum.from_format(latest_s3_file.source_date, "YYYYMMDD").add(days=1), earliest_allowed)
             if latest_s3_file
@@ -165,11 +160,8 @@ def nickel_asset():
     asset_metadata = add_asset_metadata(new_raw_filename)
     source_info >> run_type
 
-    # Scheduled run, try to pull from API and load to S3.
     run_type >> Label("scheduled") >> is_source_updated >> new_raw_filename >> pull_nickel_from_api >> asset_metadata
-    # Manual run, pull from API and upload to S3.
     run_type >> Label("manual, pull from api") >> new_raw_filename >> pull_nickel_from_api >> asset_metadata
-    # Manual run, but data is already in S3.
     run_type >> Label("manual, data in s3") >> asset_metadata
 
 

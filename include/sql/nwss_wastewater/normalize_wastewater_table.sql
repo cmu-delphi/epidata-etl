@@ -12,11 +12,11 @@
 --      the integer surrogate sample_index
 --
 -- Parameters (Jinja / Airflow):
---   params.source          -- schema name (e.g. nwss_wastewater)
+--   params.source          -- schema name (e.g. nwss)
 --   params.from_table_name -- raw staging table to read from
 --   params.to_table_name   -- typed output table to create
 --   params.columns         -- dict of column_name → target SQL type
---   params.signal_columns  -- set of column names to cast as DOUBLE PRECISION
+--   params.signal_columns  -- list of column names to cast as DOUBLE PRECISION
 -- =============================================================================
 
 
@@ -105,36 +105,25 @@ END $$;
 -- Step 4: typed output table
 --
 -- Iterates over params.columns and applies the appropriate cast for each type:
+-- signal_columns → DOUBLE PRECISION; INT → integer with site-consensus
+-- recovery (see CASE); BOOLEAN → NULL when invalid; other non-TEXT → CAST;
+-- TEXT → unchanged.
 --
--- signal_columns  → DOUBLE PRECISION (measurement values; NULLs preserved)
--- INT columns → integer, with two layers of defence against bad data:
---    - SPLIT_PART(..., '.', 1) strips decimal points
---    - pg_input_is_valid guards against non-numeric strings (e.g. 'y', 'yes',
---        'change of primers') that labs occasionally enter in numeric fields by
---        mistake.  We attempt to recover the correct value by looking at all
---        other valid rows for the same site: if they all agree on a single
---        value we use it; if they disagree the value is genuinely ambiguous and
---        we fall back to NULL.
---BOOLEAN columns → pg_input_is_valid guards against non-boolean strings;
---                  invalid values become NULL.
--- other non-TEXT  → direct CAST to their type (this is floats)
--- TEXT            → passed through unchanged
---
--- the NULLs get flagged later for human review (the pipeline fails, but the
--- tables are still created)
+-- validate_normalized_data flags the resulting NULLs for human review. That
+-- task fails, but these tables are still created.
 -- -----------------------------------------------------------------------------
 DROP TABLE IF EXISTS {{ params.source }}.{{ params.to_table_name }};
 CREATE TABLE {{ params.source }}.{{ params.to_table_name }} AS
 SELECT
     {% for key in params.columns.keys() if key != 'sample_id' -%}
         {% if key in params.signal_columns -%}
-            CAST({{ key }} AS DOUBLE PRECISION),  -- measurement value; keep as float
+            CAST({{ key }} AS DOUBLE PRECISION),
         {% elif params.columns[key].upper() == 'INT' -%}
             CASE
                 -- SPLIT_PART strips trailing ".0" that Excel adds when serialising integers
                 WHEN pg_input_is_valid({{ key }}, 'NUMERIC') THEN SPLIT_PART({{ key }}, '.', 1)::INT
-                -- Non-numeric strings (e.g. 'change of primers') are lab entry errors.
-                -- Recover from other rows at the same site: use the value only if all valid
+                -- Anything non-numeric, including NULL and '', is recovered from the
+                -- other valid rows at the same site: use the value only if all valid
                 -- rows agree; NULL if they differ (ambiguous) or none exist.
                 ELSE (
                     SELECT CASE WHEN MIN(val) = MAX(val) THEN MIN(val) ELSE NULL END
@@ -147,9 +136,8 @@ SELECT
                 )
             END AS {{ key }},
         {% elif params.columns[key].upper() == 'BOOLEAN' -%}
-            -- pg_input_is_valid NULLs non-standard values
-            -- If new unrecognised values appear, add explicit WHEN clauses here
-            -- rather than silently losing the data.
+            -- Invalid values become NULL; validate_normalized_data fails on them.
+            -- Add a WHEN clause for each new legitimate value.
             CASE
                 WHEN LOWER(TRIM({{ key }})) IN ('not tested') THEN NULL
                 WHEN pg_input_is_valid({{ key }}, 'BOOLEAN') THEN {{ key }}::BOOLEAN

@@ -18,7 +18,7 @@ WHERE LENGTH(zip) IN (3, 4);
 ALTER TABLE {{ params.source }}.{{ params.to_table_name }} RENAME COLUMN reference_date TO time_value;
 
 
--- 3. Filter out rows where all the values are null.
+-- 3. Filter out rows where every key column (state, zip, age_group) is null.
 DELETE FROM {{ params.source }}.{{ params.to_table_name }} WHERE
     {% for key in params.geo_cols -%}
         {% if not loop.last -%}
@@ -31,7 +31,8 @@ DELETE FROM {{ params.source }}.{{ params.to_table_name }} WHERE
 -- 4. Filter out rows where encounter type will not be used (NULL, OT, etc).
 DELETE FROM {{ params.source }}.{{ params.to_table_name }} WHERE
     encountertype IS NULL
-    -- Drop encountertypes ('OA', 'IS', 'OS', 'IC', 'OT')
+    -- Keep only the grouped delphi_* buckets; raw codes are archival. See
+    -- dags/delphi_nickel/docs/README.md § encountertype.
     OR encountertype NOT IN {{ params.encountertypes_to_keep }};
 
 -- 5. Filter out rows where reference date is in the future or unrealistically
@@ -79,18 +80,14 @@ GROUP BY
             {% endif -%}
         {% endif -%}
     {% endfor -%};
--- Delete the consituent age groups.
 DELETE FROM {{ params.source }}.{{ params.to_table_name }} WHERE
     age_group = '<1'
     OR age_group = '1-4';
 
 
--- 7. Add a genuine "All ages" row per remaining key combination, summing
--- signal columns across every age_group stratum -- including rows with
--- unknown age (age_group IS NULL, no birthdate on file upstream), so their
--- counts aren't silently dropped from the total. GROUP BY omits age_group
--- entirely, so NULL-age rows fold into the same group as the real age
--- buckets here rather than forming their own group.
+-- 7. Add an "All" age row per key, summing every age_group stratum including
+-- unknown age (NULL). GROUP BY omits age_group entirely, so NULL-age rows
+-- fold into this group instead of forming their own.
 INSERT INTO {{ params.source }}.{{ params.to_table_name }} (
     {% for key_col in params.key_columns -%}
         {{ key_col }},
@@ -136,6 +133,7 @@ DELETE FROM {{ params.source }}.{{ params.to_table_name }}
 {% endfor -%};
 
 -- 10. Pivot the encountertype column to create separate columns for each encountertype group and signal
+-- Pivot: SUM(CASE ...) collapses one row per encountertype into one wide row.
 DROP TABLE IF EXISTS {{ params.source }}.{{ params.to_table_name }}_pivoted;
 CREATE TABLE {{ params.source }}.{{ params.to_table_name }}_pivoted AS
 SELECT
@@ -148,7 +146,6 @@ SELECT
         {% set outer_loop = loop %}
         {% for encountertype_group in params.encountertype_groups -%}
             {% if loop.last and outer_loop.last -%}
-                -- SUM function used here since we're combining some encountertypes
                 SUM(CASE WHEN encountertype = '{{ encountertype_group }}' THEN {{ signal_col }} END) AS {{ signal_col }}_{{ encountertype_group }}
             {% else -%}
                 SUM(CASE WHEN encountertype = '{{ encountertype_group }}' THEN {{ signal_col }} END) AS {{ signal_col }}_{{ encountertype_group }},

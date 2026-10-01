@@ -146,23 +146,12 @@ reload-minio-test-data:
     just load-minio-test-data
 
 #
-# Troubleshooting
-#
-# There's a bug in WSL that has something to do with the permissions of the temp
-# directories Just uses to run its commands. This is a workaround:
-# https://github.com/casey/just/issues/2702
-wsl-fix:
-    sudo mount -o remount,exec "/run/user/$(id -u)"
-
-#
 # Testing
 #
 # Run tests with host machine's pytest.
+# If you're using uv, you can do 'uv run just pytest'.
 pytest:
     pytest tests --cov=dags --cov-config=pyproject.toml --cov-report=term-missing
-# Run tests with host machine's pytest.
-uv-pytest:
-    uv run pytest tests --cov=dags --cov-config=pyproject.toml --cov-report=term-missing
 
 # Run pytest with Astronomer.
 astro-pytest:
@@ -271,74 +260,6 @@ outdated:
     echo ""
     echo "See https://www.astronomer.io/docs/runtime/runtime-release-notes/ for Astro Runtime updates."
     echo "See https://airflow.apache.org/docs/apache-airflow/stable/release_notes.html for Airflow updates."
-
-# Queue up many DAG runs using Astro CLI and a file containing a list of dates.
-#
-# Usage example: `just make-dag-runs nssp tests/data/full/nssp/pull_data_*.csv.gz`
-# For instance: from a list of all the dates in tests/data/full/nssp/pull_data_YYYYMMDD.csv.gz format.
-# ls -d tests/data/full/nssp/pull_data_*.csv.gz | grep -oE '[0-9]{8}' > dates.txt
-make-dag-runs dag_id dates_file:
-    #!/usr/bin/env bash
-    if [ -z {{dag_id}} ]; then
-        echo "Error: dag_id is not provided."
-        exit 1
-    fi
-
-    if [ -z {{dates_file}} ]; then
-        echo "Error: dates_file is not provided."
-        exit 1
-    fi
-
-    # This didn't work for some reason, but on the plus side, "is_patch" is only
-    # metadata.
-    # if [ {{{{is_patch}} -eq 1 ]; then
-    #     CONF="--conf '{\"is_patch\": true}'"
-    # else
-    #     CONF=""
-    # fi
-
-    # Note that if a run was already triggered for a given date, it will be
-    # skipped if triggered again. To get around this in a very overkill way, use
-    # the following command to delete all runs for a given DAG. There might be a
-    # better way to do this, but it gets the job done in dev.
-    # astro dev run dags delete -y {{dag_id}}
-
-    # Using `airflow dags trigger` instead of `airflow backfill create` because
-    # the latter won't allow you to queue more than one run at a time. These
-    # runs are classified as manual triggers in the UI, rather than backfill
-    # triggers, but our pipelines are fine with that, since patching mode is
-    # determined by file date rather than run type.
-    grep -v '^ *#' {{dates_file}} | while read -r date; do
-        astro dev run dags trigger --logical-date "$date" $CONF {{dag_id}}
-    done
-
-    # Saving the backfill approach for posterity.
-    # for date in $(cat dates.txt); do
-    #     start_date=$date
-    #     end_date=$(date -d "$date +1 day" +%Y%m%d)
-    #     astro dev run backfill create --dag-id nssp --from-date $start_date --to-date $end_date --max-active-runs 1 # --dry-run
-    # done
-
-# This one takes an NSSP csv file and tweaks the percent_visits_influenza column to 0.5.
-tweak-pull-file-versioning:
-    #!/usr/bin/env bash
-    cat tests/data/full/nssp/pull_data_20250606.csv.gz | \
-        uv run python -c "import sys, polars as pl; df = pl.read_csv(sys.stdin.buffer).with_columns(percent_visits_influenza = pl.lit(0.25)).write_csv(sys.stdout.buffer)" | \
-        gzip | \
-        aws s3 cp - s3://localdev/nssp/20250606/pull_data_20250606T150000.csv.gz
-
-# Generates versioning test scenarios, runs them with pytest, and visualizes the results.
-test-versioning-scenarios:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    # Generate all scenarios.
-    uv run tools/generate_test_cases.py
-    # Run them.
-    uv run pytest tests/common/test_versioning_scenarios.py
-    # Visualize every scenario (writes visualization_<name>.html into each scenario directory).
-    uv run tools/visualize_versioning.py
-    # Run pytest with coverage.
-    uv run pytest tests/common/test_versioning_scenarios.py --cov=dags --cov-config=pyproject.toml --cov-report=term-missing -v
 
 # Regression test revisions: end-to-end versioning regression check between two
 # commits. Builds a baseline from `base`, snapshots its versioning tables, then

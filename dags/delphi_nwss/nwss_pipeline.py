@@ -174,7 +174,11 @@ def nwss():
 
     @task(trigger_rule="all_done")
     def dont_mark_dag_as_failure_task():
-        """Ensures the DAG fails without blocking process_tasks if any validation task fails."""
+        """Absorb a validate_normalized_data failure.
+
+        trigger_rule="all_done" makes this task succeed either way, so a failed
+        validation is visible on its own task without failing the DAG run.
+        """
         pass
 
     @task_group()

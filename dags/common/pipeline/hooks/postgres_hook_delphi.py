@@ -104,8 +104,7 @@ class PostgresHookDelphi(PostgresHook):
         if not (s3_key.endswith(".csv.gz") or s3_key.endswith(".csv") or s3_key.endswith(".parquet")):
             raise ValueError(f"Unsupported file type for S3 key: {s3_key}")
 
-        # Download the file from S3 to a temporary directory
-        # Note: S3Hook.download_file expects a directory path, not a file path
+        # S3Hook.download_file expects a directory path, not a file path.
         with tempfile.TemporaryDirectory() as tmpdir:
             downloaded_path = s3_hook.download_file(
                 key=s3_key, bucket_name=s3_bucket, local_path=tmpdir, preserve_file_name=True
@@ -138,16 +137,17 @@ class PostgresHookDelphi(PostgresHook):
         """Stream a parquet file into Postgres with DuckDB's postgres extension.
 
         DuckDB pushes batches over COPY FROM STDIN (FORMAT BINARY) with bounded
-        memory: a 1GB/202M-row nickel parquet peaked at 0.15GB RSS. The
-        previous polars scan_parquet -> sink_csv route decoded row groups
-        using many cores which blew up memory.
+        memory: a 1GB/202M-row nickel parquet peaked at 0.15GB RSS. Do not
+        route this through polars scan_parquet -> sink_csv; that decodes row
+        groups across many cores and is not memory-bounded (17GB on the same
+        file).
 
-        When schema_types is None, all columns are loaded as TEXT to match the
-        behaviour of the old CSV path — downstream normalize steps are
-        responsible for type-casting. When schema_types is given, the table is
-        created with those explicit types and the parquet values are cast on
-        insert. A parquet column absent from schema_types errors; a schema_types
-        column absent from the parquet is NULL-filled.
+        When schema_types is None, all columns are loaded as TEXT, the same as
+        the CSV path, and downstream normalize steps do the type-casting. When
+        schema_types is given, the table is created with those explicit types
+        and the parquet values are cast on insert. A parquet column absent from
+        schema_types errors; a schema_types column absent from the parquet is
+        NULL-filled.
         """
         import duckdb
         from psycopg2.extensions import make_dsn
@@ -283,18 +283,11 @@ class PostgresHookDelphi(PostgresHook):
         -------
             None
         """
-        # Check that the table name includes the schema name.
         if "." not in postgres_table_name:
             raise ValueError("postgres_table_name must include the schema name (e.g. 'schema.table')")
 
-        # Get the header from the CSV reader. Real-world exports sometimes
-        # prepend a UTF-8 BOM (U+FEFF) to the first line -- confirmed
-        # directly on Quartz's raw drops -- which would otherwise attach
-        # itself to the first column's parsed name here, breaking any
-        # ALTER/schema_types reference to that column by its clean name.
-        # Only this parsed `header` needs the strip: the raw bytes streamed
-        # to COPY below still contain the BOM, but Postgres's own `HEADER`
-        # option skips that literal line entirely, so it's harmless there.
+        # Some exports (e.g. Quartz) start with a UTF-8 BOM; strip it so the first
+        # column name is clean. COPY's HEADER option skips the raw line below.
         first_line = csv_reader.readline().lstrip("\ufeff")
         header = [col.strip() for col in first_line.split(",")]
         csv_reader.seek(0)
@@ -307,18 +300,15 @@ class PostgresHookDelphi(PostgresHook):
         )
 
         if mode == "append":
-            # Just copy the data into the table.
             sql_to_execute = copy_sql
         elif mode in ["create", "drop-create"]:
-            # Drop table if needed, then copy the data into it.
             if mode == "drop-create":
                 drop_sql = f"DROP TABLE IF EXISTS {postgres_table_name};"
             else:
                 drop_sql = ""
-            # Create the table first with all text columns if it doesn't exist.
+            # Columns are created as TEXT, then ALTERed to schema_types below.
             column_defs = [f"{k} TEXT" for k in header]
             create_table_sql = f"CREATE TABLE {postgres_table_name} ({', '.join(column_defs)});"
-            # Alter the table to have the correct types if schema_types is provided.
             if schema_types is not None:
                 alter_stmts = []
                 for col, col_type in schema_types.items():
@@ -326,7 +316,6 @@ class PostgresHookDelphi(PostgresHook):
                 alter_table_sql = f"ALTER TABLE {postgres_table_name} " + ", ".join(alter_stmts) + ";"
             else:
                 alter_table_sql = ""
-            # Put it all together.
             sql_to_execute = f"{drop_sql}\n{create_table_sql}\n{alter_table_sql}\n{copy_sql}\n"
         else:
             raise NotImplementedError(f"Postgres upload mode {mode} is not implemented")
@@ -336,7 +325,6 @@ class PostgresHookDelphi(PostgresHook):
         conn = self.get_conn()
         cursor = conn.cursor()
         try:
-            # Stream CSV bytes from buffer to postgres.
             self.logger.info(sql_to_execute)
             cursor.copy_expert(sql_to_execute, csv_reader)
             conn.commit()

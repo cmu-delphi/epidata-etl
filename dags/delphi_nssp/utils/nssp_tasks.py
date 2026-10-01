@@ -30,8 +30,8 @@ def _build_present_geos_sql(
 ) -> str:
     """Build the INSERT that extracts all present geos into the long table.
 
-    Reads from the long-format normalized table, so no per-signal loop is
-    needed — GROUP BY signal handles every signal in one statement.
+    The normalized table is long, so GROUP BY signal covers every signal in one
+    statement and no per-signal loop is needed.
     """
     normalized_long = f"{CONST.PIPELINE_ID}.{load_table_prefix}_normalized_{file_ts}"
     long_table = f"{CONST.PIPELINE_ID}.{load_table_prefix}_{CONST.LONG_TABLE_NAME}_{file_ts}"
@@ -80,10 +80,9 @@ def _build_merge_sql(
 
 @task
 def normalize_nssp_table(file_ts, load_table_prefix, table_name_normalized, **context):
-    """Create a normalized table from the raw one. Note that this WILL always destroy the later table."""
+    """Build table_name_normalized from the raw load table, dropping any existing copy."""
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     from_table_name = f"{load_table_prefix}_{file_ts}"
-    # We need to know which columns are actually present in this raw table.
     present_columns = get_table_columns(pg_hook, from_table_name, CONST.PIPELINE_ID)
     pg_hook.run_template(
         sql=Path("include/sql/nssp/normalize_nssp_table.sql"),
@@ -91,26 +90,23 @@ def normalize_nssp_table(file_ts, load_table_prefix, table_name_normalized, **co
             "source": CONST.PIPELINE_ID,
             "from_table_name": from_table_name,
             "to_table_name": table_name_normalized,
-            # This column might be buildnumber or BuildNumber depending on
-            # source, but SQL is case-insensitive for identifiers (and defaults
-            # to lower case).
+            # Only some raw files carry buildnumber; when present, keep only the latest build.
             "includes_buildnumber": "buildnumber" in present_columns,
             "raw_value_columns": [col_name for col_name in CONST.RAW_VALUE_COLUMNS if col_name in present_columns],
-            # the non-string columns need to be converted from strings during normalization
+            # The raw load leaves every column as text, so non-text columns need a cast.
             "convert_columns": [
                 (col_name, col_type)
                 for col_name, col_type in CONST.ALL_COLUMNS.items()
                 if (col_name in present_columns and col_type != "text")
             ],
-            # string columns remain the same
             "text_columns": [
                 col_name
                 for col_name, col_type in CONST.ALL_COLUMNS.items()
                 if (col_name in present_columns and col_type == "text")
             ],
-            # The date column name before rename — aliased to time_value in the pivot.
+            # The date column name before rename. The pivot aliases it to time_value.
             "date_column": CONST.DATE_COLUMN_NAME,
-            # (old_name, new_name) pairs for signal columns — used in the CROSS JOIN LATERAL VALUES.
+            # (old_name, new_name) pairs used in the pivot's CROSS JOIN LATERAL VALUES.
             "signal_rename_pairs": [
                 (old_col, CONST.SIGNALS_MAP[old_col]) for old_col in present_columns if old_col in CONST.SIGNALS_MAP
             ],
@@ -131,17 +127,15 @@ def nssp_geomapping(
 ):
     """Perform all geomapping operations in a single transaction.
 
-    Reads from the long-format normalized table (signal, value columns) created
-    by normalize_nssp_table. Because the table is long, ``signal`` is just
-    another group_by col: each (geo_res, fill_method) runs ONE common transform
-    that handles every signal via GROUP BY signal — replacing the old per-signal
-    Python loop. NSSP signals are all rate-like.
+    Reads the long-format normalized table that normalize_nssp_table builds.
+    Because that table is long, ``signal`` is just another group_by col, so each
+    (geo_res, fill_method) pair needs only one transform. NSSP signals are all
+    rate-like.
 
-    Every statement (present-geo extraction, the per-(geo, fill) transforms, and
-    their merges) is collected and run in one ``pg_hook.run()`` call, i.e. one
-    transaction with a single commit. This both avoids per-statement transaction
-    overhead and makes the whole geomapping step atomic: a failure rolls the
-    long table back to empty rather than leaving it half-populated.
+    One ``pg_hook.run()`` call executes every statement (present-geo extraction,
+    the per-(geo, fill) transforms, and their merges) in a single transaction.
+    That avoids per-statement transaction overhead and keeps the step atomic. A
+    failure rolls the long table back to empty instead of leaving it half full.
     """
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
 
@@ -150,14 +144,14 @@ def nssp_geomapping(
     # Phase 1: Extract present geos (nation, county, hsa_nci) — single INSERT.
     statements.append(_build_present_geos_sql(file_ts, load_table_prefix, value_col))
 
-    # Phase 2: Geomap non-present geos (state, hhs, census_region, census_division, hrr, msa).
+    # Phase 2: crosswalk-geomap every geo in GEOS that isn't extract-only.
     mapped_geos = list(set(CONST.GEOS) - set(CONST.EXTRACT_ONLY_GEOS))
     normalized_table_name = f"{load_table_prefix}_normalized_{file_ts}"
-    # One staging table reused by every (geo, fill) iteration: each transform
-    # drop-creates it and the merge right after reads it, still sequential
-    # inside the single transaction. It must carry load_table_prefix: github
-    # and socrata files can share file_ts, so unprefixed names would let
-    # concurrent runs clobber each other.
+    # One staging table reused by every (geo, fill) iteration. Each transform
+    # drop-creates it and the merge right after reads it, sequentially inside the
+    # single transaction. The name must carry load_table_prefix, because github
+    # and socrata files can share file_ts and concurrent runs would otherwise
+    # clobber each other.
     staging_table_name = f"{load_table_prefix}_geomap_staging_{file_ts}"
     fill_types = ["zero", "ave"]
 
@@ -200,8 +194,8 @@ def nssp_geomapping(
                 )
             )
 
-            # State is already at state granularity, so its zero-fill is really a
-            # passthrough — record it as 'source' to match the old flow.
+            # State data is already at state granularity, so its zero-fill is a
+            # passthrough. Record the fill_method as 'source'.
             fill_method = "source" if geo_res == "state" else fill_type
             statements.append(
                 _build_merge_sql(
@@ -214,13 +208,11 @@ def nssp_geomapping(
                 )
             )
 
-    # One transaction, one commit: atomic and free of per-statement overhead.
     pg_hook.run("\n".join(statements))
 
-    # The staging table is truncated inside the transaction above, so per-stage
-    # counts can't be read from it afterwards. The long table's (geo_type,
-    # fill_method) breakdown recovers the same information: one row group per
-    # merge statement.
+    # The transaction above truncates the staging table, so per-stage counts are
+    # gone. The long table's (geo_type, fill_method) breakdown recovers them, one
+    # row group per merge statement.
     long_table = f"{load_table_prefix}_{CONST.LONG_TABLE_NAME}_{file_ts}"
     for geo_type, fill_method, rows in pg_hook.get_records(
         f"SELECT geo_type, fill_method, count(*) FROM {CONST.PIPELINE_ID}.{long_table} "
@@ -228,30 +220,3 @@ def nssp_geomapping(
     ):
         logger.info("stage rowcount", step="geomapped", geo_type=geo_type, fill_method=fill_method, rows=rows)
     log_rows(pg_hook, CONST.PIPELINE_ID, long_table, step="long_total")
-
-
-@task
-def make_acq_table(load_table_prefix, file_ts, value_col, **context):
-    pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-    from_table = f"{CONST.PIPELINE_ID}.{load_table_prefix}_{CONST.LONG_TABLE_NAME}_{file_ts}"
-    acquisition_table = f"{CONST.PIPELINE_ID}.{load_table_prefix}_acq_table_{file_ts}"
-    pg_hook.run_template(
-        sql=f"""
-            DROP TABLE IF EXISTS {acquisition_table};
-            CREATE TABLE {acquisition_table} AS
-            SELECT time_value, geo_type, geo_value,
-                signal || CASE
-                              WHEN fill_method = 'source' THEN ''
-                              WHEN fill_method = 'ave'    THEN '_fa'
-                              WHEN fill_method = 'zero'   THEN '_fz'
-                          END AS signal,
-                {value_col} AS value
-            FROM {from_table};
-            CREATE INDEX ON {acquisition_table} (geo_type, signal, time_value);
-        """,
-        params={},
-        context=context,
-    )
-    log_rows(pg_hook, CONST.PIPELINE_ID, f"{load_table_prefix}_acq_table_{file_ts}", step="acq_table")
-
-    return acquisition_table

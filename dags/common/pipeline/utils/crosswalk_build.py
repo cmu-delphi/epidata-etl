@@ -1,9 +1,8 @@
 """Build a unified crosswalk parquet from a raw GeoCorr export.
 
-This is the conversion step that used to live in `tools/geo_cli.py`
-(`convert_geocorr_to_parquet`). It is now imported by the geomap manager DAG so
-that the pipeline can turn a raw `geocorr_*` file dropped in S3 into a
-`geomapper_crosswalk_YYYYMMDD.parquet` without a human running a local script.
+The geomap manager DAG imports this module, so a raw `geocorr_*` file dropped in
+S3 becomes a `geomapper_crosswalk_YYYYMMDD.parquet` with no local script run by
+hand.
 
 Kept free of airflow imports — pure polars — so it can be unit-tested in
 isolation and so the heavy network fetches (GitHub state/HHS code tables, the

@@ -83,10 +83,8 @@ def normalize_nndss_table(from_table_name, to_table_name, **context):  # pragma:
     """
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
 
-    # Get columns present in the table
     present_columns = get_table_columns(pg_hook, from_table_name, CONST.PIPELINE_ID)
 
-    # Filter to only columns that are present
     value_columns = [old_name for old_name, _, _ in CONST.COLUMNS if old_name.startswith("m")]
     rename_and_type_mapping = [
         (old_name, col_type, new_name) for old_name, col_type, new_name in CONST.COLUMNS if old_name in present_columns
@@ -121,24 +119,18 @@ def nndss_geomapping(
 ):  # pragma: no cover
     """Perform all geomapping operations in a single task."""
     logger = structlog.get_logger("airflow.task")
-    pg_hook = PostgresHookDelphi(postgres_conn_id=CONST.PG_CONN_ID)
+    pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
 
-    # One staging table reused across the signal/geo loop (each iteration
-    # drop-creates it, then merges it into the long table). Per-signal names
-    # like {disease_signal}__{geo}__{file_ts} embed data-derived disease names
-    # of unbounded length, silently truncating at Postgres' 63-char identifier
-    # limit (colliding across runs and never matching cleanup). It carries
-    # table_prefix so runs of different prefixes sharing a file_ts can't
-    # clobber each other.
+    # One staging table for the whole signal/geo loop, so its name stays under
+    # Postgres' 63-char limit (disease names are unbounded) and matches
+    # cleanup's {table_prefix}%{file_ts} pattern.
     staging_table_name = f"{table_prefix}_geomap_staging_{file_ts}"
 
-    # Get all unique disease signals from the data
     signals_query = pg_hook.get_records(f"""
         SELECT DISTINCT signal
         FROM {CONST.PIPELINE_ID}.{normalized_table_name}
         WHERE signal IS NOT NULL
     """)
-    # TODO: Maybe be explicit?
     disease_signals_name_map = [
         (
             str(signal[0]).replace("'", "''"),
@@ -169,14 +161,13 @@ def nndss_geomapping(
             )
             logger.debug(f"Completed extracting geos for disease: {disease_signal[1]}, geo_res: {geo_res}")
 
-    # Phase 2: Geomap non-present geos (state, hhs)
+    # Phase 2: Geomap the remaining geos (CONST.GEOS minus EXTRACT_ONLY_GEOS).
     mapped_geos = list(set(CONST.GEOS) - set(CONST.EXTRACT_ONLY_GEOS))
-    fill_types = ["zero"]  # NNDSS typically uses zero-fill
+    fill_types = ["zero"]
 
     for disease_signal in disease_signals_name_map:
         for geo_res in mapped_geos:
             for fill_type in fill_types:
-                # NNDSS uses state names for mapping
                 from_code = "state_name"
                 filter_conditions = (
                     f"data_table.reporting_area != 'TOTAL' AND data_table.signal = '{disease_signal[0]}'"
@@ -216,27 +207,3 @@ def nndss_geomapping(
     ):
         logger.info("stage rowcount", step="geomapped", geo_type=geo_type, signal=signal, rows=rows)
     log_rows(pg_hook, CONST.PIPELINE_ID, long_table_name, step="long_total")
-
-
-@task
-def make_acq_table(from_table_name: str, acquisition_table_name: str, **context):  # pragma: no cover
-    pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-    pg_hook.run_template(
-        sql=f"""
-            DROP TABLE IF EXISTS {acquisition_table_name};
-            CREATE TABLE {acquisition_table_name} AS
-            SELECT time_value, geo_type, geo_value,
-                signal || CASE
-                              WHEN fill_method = 'source' THEN ''
-                              WHEN fill_method = 'ave'    THEN '_fa'
-                              WHEN fill_method = 'zero'   THEN '_fz'
-                          END AS signal,
-                value
-            FROM {from_table_name};
-            CREATE INDEX ON {acquisition_table_name} (geo_type, signal, time_value);
-        """,
-        params={},
-        context=context,
-    )
-
-    return acquisition_table_name

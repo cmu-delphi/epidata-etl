@@ -37,7 +37,6 @@ class S3FileMetadata:
 
         We expect a filename like: `{pipeline_id}/{source_date}/{metadata}{delphi_ts}{file_suffix}`.
         The source_date is formatted as `YYYYMMDD` and delphi_ts as `YYYYMMDDTHHMMSS`.
-        That can change, but let's see if we can make this work for now.
         """
         matched = re.match(rf"([\w\d]+)\/(\d+)\/([\w\d]+)({TIMESTAMP_REGEX})", filename)
         if matched is None:
@@ -46,7 +45,6 @@ class S3FileMetadata:
             filename=filename,
             pipeline_id=matched.group(1),
             source_date=matched.group(2),
-            # Remove trailing underscore(s) if present
             metadata=matched.group(3).strip("_"),
             delphi_ts=pendulum.from_format(matched.group(4), TIMESTAMP_FORMAT, tz="UTC"),
         )
@@ -76,7 +74,6 @@ def get_s3_all_files_metadata(
     if bucket_name is None:
         raise ValueError("the environment doesn't have a bucket defined")
 
-    # Get keys for the given pipeline, possibly date, possibly metadata prefix
     s3_hook = S3Hook(aws_conn_id=aws_conn_id)
     # E.g. nssp/20250101/socrata_*.csv.gz or nssp/*/*** or nssp/*/socrata_*,
     # these all work. Note that apply_wildcard=True lets us use * in the middle
@@ -86,7 +83,6 @@ def get_s3_all_files_metadata(
     list_of_files = s3_hook.list_keys(bucket_name=bucket_name, prefix=prefix, apply_wildcard=True)
     logger.debug(f"Found {len(list_of_files)} files in S3 for prefix: {prefix}")
 
-    # Parse metadata from filenames
     s3files: list[S3FileMetadata] = []
     for filename in list_of_files:
         logger.debug("Found S3 file", s3_filename=filename)
@@ -97,7 +93,6 @@ def get_s3_all_files_metadata(
             logger.warning("Skipping file with unexpected format", s3_filename=filename)
             continue
 
-    # Sort
     if len(s3files) > 0:
         s3files.sort(key=lambda x: x.delphi_ts)
 
@@ -137,7 +132,6 @@ def check_if_github_updated(
     github_prefix: str,
     file_suffix: str = "*",
 ) -> bool:  # pragma: no cover
-    # Get the metadata update time from Github.
     logger.info("Checking GitHub API for updates", github_endpoint=resource_url)
 
     try:
@@ -148,7 +142,6 @@ def check_if_github_updated(
             return False
         raise
 
-    # Get the latest file from S3.
     latest_s3_file = get_s3_latest_file_metadata(
         aws_conn_id,
         s3_bucket,
@@ -161,7 +154,6 @@ def check_if_github_updated(
         return True
     logger.info("Latest S3 file timestamp: ", ts=latest_s3_file.delphi_ts)
 
-    # Compare timestamps
     data = response.json()[0]
     commiter_update_str = data["commit"]["author"]["date"]
     github_update_ts = pendulum.parse(commiter_update_str)
@@ -261,7 +253,6 @@ def check_if_socrata_updated(
     dataset_id: str,
     file_suffix: str = "*",
 ):  # pragma: no cover
-    # Get the latest file from S3.
     latest_s3_file = get_s3_latest_file_metadata(
         aws_conn_id, s3_bucket, pipeline_id, metadata_prefix=socrata_prefix, file_suffix=file_suffix
     )
@@ -269,7 +260,6 @@ def check_if_socrata_updated(
         logger.info("No S3 files found in archive. Assuming API is updated.")
         return True
     logger.info("Latest S3 file timestamp: ", ts=latest_s3_file.delphi_ts)
-    # Get the metadata update time from Socrata.
     try:
         latest_api_timestamp = get_updates_socrata(dataset_id)
     except requests.exceptions.RequestException as e:

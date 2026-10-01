@@ -18,8 +18,8 @@ def make_claims_asset(source: str, schedule=CONST.SCHEDULE):
             "lookback_days": Param(
                 default=7,
                 type="integer",
-                description="Scan FTP for files dated within this many days before the run. Combined with "
-                "skip_already_loaded, late deliveries and missed runs self-heal without a manual backfill.",
+                description="Scan FTP for files dated within this many days before the run. With "
+                "skip_already_loaded on, late deliveries and missed runs self-heal without a manual backfill.",
             ),
             "skip_already_loaded": Param(
                 default=True,
@@ -47,9 +47,9 @@ def make_claims_asset(source: str, schedule=CONST.SCHEDULE):
                 default=True,
                 type="boolean",
                 description=(
-                    "Regular-run override: claims pipeline runs take hours, so files can bunch up and "
-                    "ingest out of order — correct but slow (LATERAL patch path) and mislabeled is_patch. "
-                    "The queue's FIFO gate keeps versioning in report_ts_nominal order."
+                    "Regular-run override. Claims pipeline runs take hours, so files can bunch up and "
+                    "ingest out of order. That is still correct, but it takes the slow LATERAL patch path "
+                    "and mislabels is_patch. The queue's FIFO gate keeps versioning in report_ts_nominal order."
                 ),
             ),
         }
@@ -86,8 +86,7 @@ def make_claims_asset(source: str, schedule=CONST.SCHEDULE):
             max_active_tis_per_dag=1,
         )
         def add_asset_metadata(file: dict, **context):
-            # report_date is report_ts_nominal and it should match the date in the
-            # filename.
+            # report_date becomes report_ts_nominal; take it from the filename date.
             file["report_date"] = file["date"]
             merged_file = ensure_dag_params(file, dag_params, context)
             throttle_asset_event(

@@ -2,6 +2,7 @@
 
 import os
 
+import pendulum
 from airflow.sdk import Asset
 
 from dags.common.core.constants import ASSET_SUFFIX, RUNTIME_ENVIRONMENT
@@ -10,9 +11,8 @@ PIPELINE_ID = "nssp"
 ASSET_NAME = f"{PIPELINE_ID}_{ASSET_SUFFIX}"
 ASSET = Asset(ASSET_NAME)
 
-# Schedule override based on environment
 SCHEDULE_OVERRIDE = os.getenv("NSSP_SOCRATA_ASSET_SCHEDULE", None)
-# Continuous everywhere except local, where it's manual (set SCHEDULE_OVERRIDE to change).
+# Continuous everywhere except local, where it's manual (set NSSP_SOCRATA_ASSET_SCHEDULE to override).
 SCHEDULE = SCHEDULE_OVERRIDE or (None if RUNTIME_ENVIRONMENT == "local" else "@continuous")
 
 # How often the sensor polls for new data
@@ -35,7 +35,6 @@ DATASET_MAPPING = {SOCRATA_PREFIX: "rdmq-nq56"}
 GITHUB_PREFIX = "github"
 VALID_PREFIXES = [SOCRATA_PREFIX, GITHUB_PREFIX]
 
-# data-aware constants (column names, types, and values)
 DATE_COLUMN_NAME = "week_end"
 GEOS = os.getenv("NSSP_GEOS", "nation,state,hhs,census_region,census_division,hrr,msa,county,hsa_nci").split(",")
 EXTRACT_ONLY_GEOS = ["nation", "county", "hsa_nci"]
@@ -43,12 +42,17 @@ EXTRACT_ONLY_GEOS = ["nation", "county", "hsa_nci"]
 CROSSWALK_VERSION = 20251017
 
 NSSP_SLACK_CONN_ID = "nssp_slack_conn_id"
+# Slack is notified when a github run finishes on this weekday, in SLACK_NOTIFY_TZ.
+SLACK_NOTIFY_WEEKDAY = pendulum.WEDNESDAY
+SLACK_NOTIFY_TZ = "America/New_York"
+SLACK_API_CURL = (
+    "curl -X 'GET' \\\n"
+    "  'https://delphi.cmu.edu/epidata/v5/snapshot/?source=nssp"
+    "&signal=pct_ed_visits_influenza%2Cpct_ed_visits_covid&geo_type=state&fill_method=source&limit=-1"
+    "&columns=signal%2Cfill_method%2Cgeo_value%2Creference_time%2Creport_time%2Cvalue&format=csv&header=true' \\\n"
+    "  -H 'accept: text/csv'"
+)
 
-# If "day", then the second report in a day will be treated as a patch. If
-# "week", then the second report in a week will be treated as a patch. If
-# "hour", then the second report in an hour will be treated as a patch. And so
-# on.
-LEGACY_ACQ_TIME_TYPE = "week"
 LONG_TABLE_PRIMARY_KEYS = ["signal", "geo_type", "geo_value", "fill_method", "time_value"]
 LONG_TABLE_COLUMN_TYPES = {
     "signal": "TEXT",
@@ -109,35 +113,8 @@ VERSIONING_SCHEMA = {
     "primary_keys": LONG_TABLE_PRIMARY_KEYS,
     "value_columns": ["value"],
     "metadata_keys": ["signal", "fill_method", "geo_type", "geo_value"],
-    # Partition is disabled for now.
     "partition_values": None,
     # "partition_values": list(SIGNALS_MAP.values()),
-}
-
-# github has it's own definitions for right now until it gets turned into an asset
-ALL_GITHUB_COLUMNS = {
-    DATE_COLUMN_NAME: "date",
-    "geography": "text",
-    "county": "text",
-    "fips": "text",
-    "ed_trends_covid": "text",
-    "ed_trends_influenza": "text",
-    "ed_trends_rsv": "text",
-    "hsa": "text",
-    "hsa_counties": "text",
-    "hsa_nci_id": "text",
-    "trend_source": "text",
-    "percent_visits_covid": "float4",
-    "percent_visits_influenza": "float4",
-    "percent_visits_rsv": "float4",
-    "percent_visits_ari": "float4",
-    "ed_trends_ari": "text",
-}
-GITHUB_SIGNALS_MAP = {
-    "percent_visits_covid": "pct_ed_visits_covid",
-    "percent_visits_influenza": "pct_ed_visits_influenza",
-    "percent_visits_rsv": "pct_ed_visits_rsv",
-    "percent_visits_ari": "pct_ed_visits_ari",
 }
 
 # Ignore these files during backfill. These can either be temporary or permanent
