@@ -78,7 +78,6 @@ def nndss():
             "load_table_name": f"{table_prefix}_{file_ts}",
             "normalized_table_name": f"{table_prefix}_normalized_{file_ts}",
             "long_table_name": f"{table_prefix}_{CONST.LONG_TABLE_NAME}_{file_ts}",
-            "acq_table_name": f"{table_prefix}_acq_table_{file_ts}",
             # Cleanup must be scoped to this run's prefix: runs of different
             # prefixes can share file_ts, so a bare file_ts pattern would drop
             # the sibling run's tables mid-flight. `%` is a LIKE wildcard.
@@ -122,9 +121,6 @@ def nndss():
         crosswalk_table_name=crosswalk_table_name,
     )
 
-    # 1. Create long table of all the data: signal, week_end, geo_value, fill_method, value. (done above)
-    # 2. Setup versioning tables and triggers.
-    # 3. Load everything from the single table into the versioned table.
     versioning_tasks = make_versioning_tasks(
         GLOBAL_CONST.PG_CONN_ID,
         CONST.PIPELINE_ID,

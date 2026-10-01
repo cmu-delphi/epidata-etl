@@ -35,9 +35,9 @@ DAG_PARAMS = (
         "skip_already_loaded": Param(
             default=False,
             type="boolean",
-            description="Opt-in dedupe: drop files already recorded in versioning.pipeline_runs or in-flight in "
-            "run_queue, so the backfill date range doesn't need exact edges. Leave off after "
-            "drop_versioning_tables — the stale ledger would suppress the re-ingest.",
+            description="Opt-in dedupe. Drops files already recorded in versioning.pipeline_runs or "
+            "in-flight in run_queue, so the backfill date range doesn't need exact edges. Leave it off "
+            "after drop_versioning_tables, because the stale ledger would suppress the re-ingest.",
         ),
     }
 )
@@ -74,16 +74,14 @@ def backfill_dag():
     )
     def create_asset_events(file_dict, **context):
         file_dict["init_versioning_with_indices"] = False
-        # report_date is report_ts_nominal and it should match the date in the
-        # filename.
+        # report_date becomes report_ts_nominal; take it from the filename date.
         file_dict["report_date"] = file_dict["date"]
         merged_file = ensure_dag_params(file_dict, DAG_PARAMS, context)
         throttle_asset_event(
             context,
             dag_id=CONST.PIPELINE_ID,
-            sources=[
-                merged_file["source"]
-            ],  # Two queues for Claims, since inpatient and outpatient go to different versioning tables.
+            # One queue per source: inpatient and outpatient write to different versioning tables.
+            sources=[merged_file["source"]],
             queue_key=merged_file["source_timestamp_key"],
             report_ts_nominal=merged_file["date"],
         )
@@ -91,10 +89,7 @@ def backfill_dag():
 
     dates = data_date_range()
     file_dicts = get_relevant_file_dicts(dates)
-    # Due to luck, the Assets will be generated in the order of the input list,
-    # but Airflow doesn't guarantee this. It might change in the future. I don't
-    # know a way to future proof this. We'll just have to hope that doesn't
-    # happen.
+    # Emits in map_index (list) order, so the list must be sorted; see docs/BACKFILL_ORDERING.md.
     create_asset_events.expand(file_dict=file_dicts)
 
 

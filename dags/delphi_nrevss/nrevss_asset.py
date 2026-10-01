@@ -105,8 +105,7 @@ def nrevss_socrata_asset():
             queue_key=merged_file["filename"],
             report_ts_nominal=pendulum.from_format(merged_file["source_date"], "YYYYMMDD"),
         )
-        if file_dict.get("metadata") == "socrata":
-            yield Metadata(asset=CONST.ASSET, extra=merged_file)
+        yield Metadata(asset=CONST.ASSET, extra=merged_file)
 
     branch = branch_on_run_type()
     sensor = check_for_updates()

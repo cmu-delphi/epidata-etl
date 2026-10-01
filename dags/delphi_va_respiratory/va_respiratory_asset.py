@@ -77,10 +77,10 @@ def va_respiratory_asset():
     def check_if_updated(**context):
         """Returns done only when the most recent VA file for any data type has changed.
 
-        Checks a single reference date per dataset type (VA's latest scraped filename), and
-        compares its hash against the last N_DEDUP_FILES versions already stored in S3 for that
-        date — not just the single latest one — so that upstream sources which alternate/revert
-        between a small number of content variants don't look "changed" on every poll.
+        Checks one reference date per dataset type, the latest filename scraped from the VA
+        page. Its hash is compared against the last N_DEDUP_FILES versions stored in S3 for
+        that date, not only the latest one, so a source that flips between a few content
+        variants does not look changed on every poll.
         """
         log = logger.bind(task="check_if_updated")
         log.info("Starting update check. Looking at most recent file per dataset type")
@@ -95,11 +95,10 @@ def va_respiratory_asset():
                     raise
                 log.warning("Transient VA website error; rescheduling sensor", error=str(exc))
                 return PokeReturnValue(is_done=False)
-            # scrape_csv_filename returns filenames sorted newest-first; take the first
+            # The VA page lists its files newest-first, and scrape_csv_filename keeps page order.
             latest_filename = matches[0]
             file_date_str, _ = latest_filename.split("_", 1)
 
-            # Get the last N files for the same reference day
             recent = get_s3_all_files_metadata(
                 GLOBAL_CONST.AWS_CONN_ID,
                 GLOBAL_CONST.AWS_S3_BUCKET,
@@ -113,7 +112,6 @@ def va_respiratory_asset():
                 log.warning("Could not hash most recent VA file (skipping)", metadata=metadata)
                 continue
 
-            # Compare against the last files
             if not any(
                 check_if_s3_file_matches_hash(
                     GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET, f.filename, current_hash
@@ -138,11 +136,10 @@ def va_respiratory_asset():
     def download_changed_files(**context) -> list[dict]:
         """Download all files that changed in the last CONST.LOOKBACK_DAYS days across all data types.
 
-        VA republishes/revises each reference date's file over time rather than only adding new
-        dates, so this re-downloads the live VA file for every date in the lookback window (not
-        just S3 upload history) and compares each against the last N_DEDUP_FILES versions already
-        stored in S3 for that date, per dataset type. Only genuinely new content gets uploaded (as
-        a new S3 key) and returned for downstream asset events.
+        VA revises each reference date's file over time instead of only adding new dates, so
+        this re-downloads the live file for every date in the lookback window and compares each
+        one against the last N_DEDUP_FILES versions stored in S3 for that date and dataset type.
+        Only new content is uploaded under a new S3 key and returned for asset events.
         """
         log = logger.bind(task="download_changed_files")
         from airflow.providers.amazon.aws.hooks.s3 import S3Hook
@@ -155,7 +152,6 @@ def va_respiratory_asset():
         for metadata, raw_file_suffix in CONST.RAW_FILE_TYPE_MAPPING.items():
             log.info("Scanning last days for changes", lookback_days=CONST.LOOKBACK_DAYS, metadata=metadata)
 
-            # Collect the latest S3 files per source_date for quick lookup
             s3_all = get_s3_all_files_metadata(
                 GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID, metadata_prefix=metadata
             )
@@ -168,18 +164,15 @@ def va_respiratory_asset():
             for date_key in recent_by_date:
                 recent_by_date[date_key] = recent_by_date[date_key][-CONST.N_DEDUP_FILES :]
 
-            # One upload timestamp for every file of this data type ingested this run, so they
-            # share one report_ts_nominal .
+            # One upload timestamp per data type per run, so these files share a report_ts_nominal.
             timestamp_str = pendulum.now("UTC").format(GLOBAL_CONST.TIMESTAMP_FORMAT)
 
-            # Walk each day in the lookback window
             current = cutoff
             while current <= today:
                 source_date_key = current.format("YYYYMMDD")
                 ref_date_str = current.format("YYYY-MM-DD")
                 va_filename = f"{ref_date_str}_{raw_file_suffix}.csv"
 
-                # Download from VA website
                 with http_retry.fail_fast_unless_transient(f"Failed to download {va_filename}"):
                     try:
                         response = http_retry.request("GET", CONST.DOWNLOAD_URL.format(filename=va_filename))
@@ -196,7 +189,6 @@ def va_respiratory_asset():
                 gzipped_data = gzip_normalized(response.content)
                 current_hash = hashlib.md5(gzipped_data).hexdigest()
 
-                # Skip if the content is already present in the last files of the same reference day.
                 if any(
                     check_if_s3_file_matches_hash(
                         GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET, f.filename, current_hash
@@ -207,7 +199,6 @@ def va_respiratory_asset():
                     current = current.add(days=1)
                     continue
 
-                # Upload to S3
                 s3_key = f"{CONST.PIPELINE_ID}/{source_date_key}/{metadata}_{timestamp_str}.csv.gz"
                 s3_hook.load_bytes(gzipped_data, key=s3_key, bucket_name=GLOBAL_CONST.AWS_S3_BUCKET, replace=False)
                 log.info("Uploaded changed file to S3", s3_key=s3_key)

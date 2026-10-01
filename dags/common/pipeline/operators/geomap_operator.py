@@ -61,7 +61,7 @@ def run_geomap(
     filter_conditions: str = "TRUE",
     from_geo_col: str = "geo_value",
     to_geo_col: str = "geo_value",
-    data_col_to: str | list[str] = "val",
+    data_col_to: str | list[str] = "value",
     *,
     return_sql: Literal[True],
 ) -> str: ...
@@ -82,7 +82,7 @@ def run_geomap(
     filter_conditions: str = "TRUE",
     from_geo_col: str = "geo_value",
     to_geo_col: str = "geo_value",
-    data_col_to: str | list[str] = "val",
+    data_col_to: str | list[str] = "value",
     return_sql: Literal[False] = False,
 ) -> None: ...
 def run_geomap(

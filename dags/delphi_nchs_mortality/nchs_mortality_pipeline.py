@@ -154,9 +154,7 @@ def nchs_mortality():
         CONST.PIPELINE_ID, GLOBAL_CONST.PG_CONN_ID, config["drop_temp_tables"], config["temp_table_pattern"]
     )
 
-    # No geomapping and no AcquisitionOperator here (unlike NHSN): the data is
-    # already state/nation resolution, and this pipeline doesn't feed legacy
-    # Acquisition.
+    # No geomapping here (unlike NHSN): the data is already state/nation resolution.
     config >> create_schemas >> create_long_table >> branch
     (
         branch

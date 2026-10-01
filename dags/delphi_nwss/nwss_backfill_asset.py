@@ -49,7 +49,6 @@ def nwss_backfill_dag():
         logger = logging.getLogger("nwss_backfill_dag.get_files_list")
         logger.info("Starting to get files list for backfill.")
 
-        # First we get a list of dates to backfill using a daily cron schedule
         start_date = pendulum.from_format(context["params"]["start_date"], "YYYY-MM-DD")
         end_date = pendulum.from_format(context["params"]["end_date"], "YYYY-MM-DD")
 
@@ -57,7 +56,6 @@ def nwss_backfill_dag():
         s3_files = list()
         if metadata_prefix == "all":
             for disease in CONST.DATASET_MAPPING.keys():
-                # Get all files metadata from S3 for this pipeline
                 sublist = get_s3_all_files_metadata(
                     GLOBAL_CONST.AWS_CONN_ID,
                     GLOBAL_CONST.AWS_S3_BUCKET,
@@ -67,10 +65,10 @@ def nwss_backfill_dag():
                 )
                 s3_files.extend(sublist)
         else:
-            # need to distinguish between flu and flu_h5 for key filtering
+            # "flu*" also matches flu_h5_*; delphi_ts starts with "2", so "flu_2"
+            # matches only flu files.
             if metadata_prefix == "flu":
                 metadata_prefix = "flu_2"
-            # Get all files metadata from S3 for this pipeline
             s3_files = get_s3_all_files_metadata(
                 GLOBAL_CONST.AWS_CONN_ID,
                 GLOBAL_CONST.AWS_S3_BUCKET,
@@ -79,21 +77,18 @@ def nwss_backfill_dag():
                 file_suffix=".csv.gz",
             )
 
-        # Filter out problematic files before any further processing
         s3_files = [f for f in s3_files if f.filename not in CONST.IGNORED_FILES]
 
-        # Filter down to just the files within the date range
         s3_files = [
             s3_file
             for s3_file in s3_files
             if start_date <= pendulum.from_format(s3_file.source_date, "YYYYMMDD", tz="UTC") <= end_date
         ]
 
-        # If all files are requested, skip deduplication
         if context["params"]["load_all_files"]:
             result = [s3_file.__dict__ for s3_file in s3_files]
         else:
-            # Else, group by source date and pick out the latest file for each date
+            # One file per (source_date, pathogen): the one with the latest delphi_ts.
             latest_file_by_date = {}
             for s3_file in s3_files:
                 source_date = s3_file.source_date
@@ -129,10 +124,7 @@ def nwss_backfill_dag():
         )
         yield Metadata(asset=CONST.ASSET, extra=merged_file)
 
-    # Due to luck, the Assets will be generated in the order of the input list,
-    # but Airflow doesn't guarantee this. It might change in the future. I don't
-    # know a way to future proof this. We'll just have to hope that doesn't
-    # happen.
+    # Emits in map_index (list) order, so the list must be sorted; see docs/BACKFILL_ORDERING.md.
     create_asset_events.expand(file_dict=get_files_list())
 
 

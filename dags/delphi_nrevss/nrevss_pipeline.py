@@ -148,7 +148,7 @@ def nrevss():
                     pg_hook=pg_hook,
                     context=context,
                     source=CONST.PIPELINE_ID,
-                    rate_like=False,  # states nest cleanly -> count-like is a plain sum
+                    rate_like=False,
                     missing_fill_ave=False,
                     from_table_name=weekly_table_name,
                     to_table_name=staging,
@@ -218,9 +218,8 @@ def nrevss():
     @task_group
     def calculate_3wma_positive():
         smoothed_col = "positive_tests_3wav"
-        # NREVSS reports weekly, so period_days=7 with window_periods=3 gives a trailing
-        # 3-week window; min_required=1 tolerates up to 2 missing weeks (mirrors the
-        # old calculate_moving_avg min_required_values for this cadence).
+        # NREVSS reports weekly, so period_days=7 with window_periods=3 is a
+        # trailing 3-week window and min_required=1 tolerates 2 missing weeks.
         generate_3wma = run_sql.override(task_id=f"calculate_3_week_positive_{CONST.PIPELINE_ID}_table")(
             Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/common/smooth_long_table.sql"),
             params={
@@ -265,21 +264,17 @@ def nrevss():
 
     @task
     def log_load_rowcounts(pull_table_name, norm_table_name, wma_table_name, processed_table_name, **context):
-        """Log row counts for the tables written by the shared `run_sql` tasks above.
+        """Log row counts for the tables the shared `run_sql` tasks above write.
 
-        pull_nrevss_from_s3 (raw), normalize_table, generate_3wma, and
-        join_results are all instances of the generic `run_sql` task (defined
-        in common/helper_functions.py, out of scope to modify), so their row
-        counts can't be logged inline. Logging them here, once, right after
-        they're all written, avoids duplicating identical logs across every
-        expanded process_signal task instance below.
+        `run_sql` is generic and cannot log inline, so all four counts land here
+        in one task instead of once per expanded process_signal instance.
 
         Runs after geomap_census so the "processed" count reflects the final
         table (state + census rows) rather than racing the census inserts.
 
         The table names must arrive as task arguments, not as closure reads of
-        `config`: Airflow only resolves XComArgs it sees in the task's arguments,
-        so a closure read reaches Postgres as an unrendered Jinja string.
+        `config`. Airflow only resolves XComArgs it sees in a task's arguments,
+        so a closure read would reach Postgres as unrendered Jinja.
         """
         pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
         log_rows(pg_hook, CONST.PIPELINE_ID, pull_table_name, step="raw_loaded")
@@ -314,11 +309,11 @@ def nrevss():
                 },
                 context=context,
             )
-            # long_table_name is cumulative across every expanded signal
-            # instance, so each instance's count reflects the running total
-            # after this signal's insert. It comes in via partial() rather than
-            # a closure read of config so Airflow resolves the XComArg; the
-            # params above are safe because render_sql renders param values.
+            # The long table is cumulative across expanded signal instances, so
+            # this count is the running total after this signal's insert.
+            # long_table_name arrives via partial() rather than a closure read of
+            # config so Airflow resolves the XComArg; the params above are safe
+            # because render_sql renders param values.
             log_rows(pg_hook, CONST.PIPELINE_ID, long_table_name, step=f"long_{signal}")
 
         process_signal.partial(long_table_name=config["long_table_name"]).expand(

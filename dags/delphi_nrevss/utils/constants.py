@@ -5,18 +5,15 @@ import os
 from airflow.sdk import Asset
 from dags.common.core.constants import ASSET_SUFFIX, RUNTIME_ENVIRONMENT
 
-# How often the sensor polls for new data
 POKE_INTERVAL_IN_MIN = 10
 TIMEOUT_IN_DAYS = 8
-# Schedule override based on environment
 SCHEDULE_OVERRIDE = os.getenv("NREVSS_SOCRATA_ASSET_SCHEDULE", None)
-# Continuous everywhere except local, where it's manual (set SCHEDULE_OVERRIDE to change).
+# Continuous everywhere except local, where it's manual (set NREVSS_SOCRATA_ASSET_SCHEDULE to override).
 SCHEDULE = SCHEDULE_OVERRIDE or (None if RUNTIME_ENVIRONMENT == "local" else "@continuous")
 
 PIPELINE_ID = "nrevss"
 ASSET_NAME = f"{PIPELINE_ID}_{ASSET_SUFFIX}"
 ASSET = Asset(ASSET_NAME)
-DATASET_MAPPING = {"socrata": "rgnm-fkqb"}
 SOCRATA_PREFIX = "socrata"
 DATASET_MAPPING = {
     "socrata": "rgnm-fkqb",
@@ -26,7 +23,6 @@ DATASET_MAPPING = {
     # "socrata_archive_gvsb-yw6g": "gvsb-yw6g",  # % Positivity Covid NAATs by HHS Region, NREVSS
 }
 
-# Data aware constants
 CSV_COLUMNS = {
     "Mmwrweek_end": "TIMESTAMP",
     "Level": "TEXT",
@@ -50,14 +46,16 @@ PATHOGEN_ALIASES = {
     "RSV": "rsv",
     "RV/EV": "evrv",
     "SARS-COV-2": "covid",
-    "Influenza": "flu",  # I'm not seeing this one in the data
+    "Influenza": "flu",  # Not seen in the data so far.
 }
+# Each key is published as a signal (insert_signal.sql); normalize_table.sql also
+# maps its '.'/'*' sentinels to NULL.
 SIGNAL_COLUMNS = {
     "Tests": "tests",
     "Detections": "positive_tests",
     "Percent_pos": "pct_positive",
     "Tests_3wma": "tests_3wav",
-    "Detections_5wma": "positive_tests_5wav",  # signal so it goes through the '*.' logic during normalization
+    "Detections_5wma": "positive_tests_5wav",
     "Percent_Pos_3wma": "pct_positive_3wav",
     "positive_tests_3wav": "positive_tests_3wav",
 }
@@ -79,23 +77,7 @@ VERSIONING_SCHEMA = {
     "primary_keys": list(LONG_TABLE_PRIMARY_KEYS.keys()),
     "value_columns": ["value"],
     "metadata_keys": ["signal", "fill_method", "geo_type", "geo_value"],
-    # Partition is disabled for now.
     "partition_values": None,
-}
-US_CENSUS_REGIONS = {
-    "NORTHEAST": ["CT", "ME", "MA", "NH", "RI", "VT", "NJ", "NY", "PA"],
-    "MIDWEST": ["IL", "IN", "MI", "OH", "WI", "IA", "KS", "MN", "MO", "NE", "ND", "SD"],
-    "SOUTH": ["DE", "FL", "GA", "MD", "NC", "SC", "VA", "DC", "WV", "AL", "KY", "MS", "TN", "AR", "LA", "OK", "TX"],
-    "WEST": ["AZ", "CO", "ID", "MT", "NV", "NM", "UT", "WY", "AK", "CA", "HI", "OR", "WA"],
-    # "TERRITORIES": ["PR", "GU", "VI", "MP", "AS"]  # Not reported?
-}
-SIGNAL_AGGREGATIONS = {
-    "tests": "SUM",
-    "positive_tests": "SUM",
-    "pct_positive": "AVG",  # Should be weighted by population
-    "tests_3wav": "SUM",
-    "positive_tests_5wav": "SUM",
-    "pct_positive_3wav": "AVG",
 }
 # Geomap crosswalk version to pin (registered by the geomap manager DAG); matches NSSP.
 CROSSWALK_VERSION = 20251017
