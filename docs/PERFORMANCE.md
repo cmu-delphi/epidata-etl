@@ -94,11 +94,57 @@ Other levers, measured or planned:
   versions elsewhere in the heap (Postgres MVCC), so most of the locality is
   lost by the time rows land.
 
+## Measurements (2026-09-30, nickel, full 264M-row snapshot, local Docker PG)
+
+On dev (RDS), with 11 backfill runs in flight at once, each run spent 3-5 hours in pull, shrink, and normalize before geomapping started.
+Profiling a full snapshot (`20260814`) locally found one cause per step.
+Each fix was checked against the old path's output on the same input.
+
+| Task | before | after | output |
+|---|---|---|---|
+| pull + shrink + normalize | 2039s | 276s (65s outside Docker) | bit-identical (11.4M rows) |
+| county geomap | 654s | 744s (autovacuum contention, since fixed) | same logic |
+| DP noise | 1959s | 383s | bit-identical (56.8M rows) |
+| other-geos geomap | >3794s (killed after 6 of 7 geos) | 2190s | ~1e-13 relative (float sum order) |
+| 7d smoothing | >5712s (killed, unfinished) | 1977s | bit-identical (3.2M-row subset) |
+
+What changed, by step:
+
+- **Normalize in DuckDB, before Postgres.**
+  Only ~6% of raw rows survive normalization (264M -> 16M): most are raw encountertype codes or pre-cutoff dates.
+  The old path loaded every row, `DELETE`d most of them (13 min locally, 30-127 min on RDS), then rewrote the rest about ten times.
+  `normalize_nickel_parquet.sql` now runs as the loader's `select_sql` over the downloaded parquet, so only normalized wide rows reach Postgres.
+  `write_parquet_file_to_postgres` gained the `select_sql` option for this.
+- **DP noise in one pass.**
+  `noise_long_table` emits a `<signal>_noise_var` row per noised row, so nickel built a 113M-row CTE, sorted it twice, and merge-joined it back onto the county rows to recover `denom` and a per-signal constant.
+  `noise_measure_rows` draws the same noise (same key, fold, and Laplace term) in one scan, with the variance as a column.
+  The county-table index existed only for the old self-join, so it is gone (256s to build).
+- **State-nested geos aggregate the state table.**
+  hhs, census region/division, and nation nest exactly in states (crosswalk weight 1).
+  Aggregating ~2.6M state rows instead of ~57M county rows takes ~10s per geo instead of ~400s.
+  The values differ from the county path only in float summation order.
+- **Wide smoothing.**
+  value, denom, and noise_var always share one presence pattern in nickel, so the shared-scaffold wide smoother gives the same output as melt -> smooth -> pivot.
+  Long melted ~88M rows into ~263M before smoothing.
+- **Autovacuum off on write-once intermediates.**
+  An insert-triggered autovacuum of the 57M-row county table ran during the reads that followed and roughly doubled them.
+  The county, noised, and all-geos tables now set `autovacuum_enabled = false` and are `ANALYZE`d by hand where a join needs stats.
+
+Tried and dropped:
+
+- **Dropping the geomap `ORDER BY`** made the msa geomap slower (772s vs 399s).
+  Without the sort, the planner picks a hash aggregate that spills at `work_mem = 16MB`.
+- **Raising `work_mem`** could not be measured locally: 256MB with parallel workers exceeds Docker's 64MB `/dev/shm`.
+  Benchmark it on RDS before changing the shared template.
+
+Remaining hot spots: msa, hrr, and state each rescan the ~57M county rows (~9 min each), seeding the all-geos table copies those rows again (~5 min), and smoothing takes ~33 min.
+Versioning has not been measured at this size.
+
 ## Per-DAG status
 
 | DAG | Geomap | Smoothing | Notes |
 |---|---|---|---|
-| nickel | wide single-pass (zip→county), long-by-signal for county→other geos | long, post-geomap, 3 measures (value/denom/noise_var) | zero-fill enforced at insert; pairs read row-aligned from wide county rows |
+| nickel | wide single-pass (zip→county), long-by-signal for county→other geos (state-nested geos from state) | wide, post-geomap, 3 value columns (value/denom/noise_var) sharing one presence pattern | zero-fill enforced at insert; pairs read row-aligned from wide county rows; normalize runs in DuckDB before load |
 | claims | long: melts once after normalize (5 cols incl. denominator), per-geo loop grouped by measure | wide, one pass over all 5 columns (shared scaffold) | the data is small, so the melt tax is mild. If claims grows, adopt nickel's shape: geomap wide first, melt once after, for smoothing only. |
 | sleepcycle | long (normalize → DP noise → geomap → smooth) | long | already geomap-first |
 

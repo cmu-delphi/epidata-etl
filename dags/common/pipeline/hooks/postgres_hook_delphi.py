@@ -81,6 +81,7 @@ class PostgresHookDelphi(PostgresHook):
         postgres_table_name: str,
         schema_types: dict[str, str] | None = None,
         mode: Literal["create", "append", "drop-create"] = "create",
+        select_sql: str | None = None,
     ):
         """From an S3 CSV.GZ file, load into Postgres.
 
@@ -96,6 +97,8 @@ class PostgresHookDelphi(PostgresHook):
             error if the table already exists). If "append", we will just append
             to a table (will error if the table doesn't exist). If
             "drop-create", the table will be dropped before creation.
+        select_sql: str | None = None
+            Parquet only. See write_parquet_file_to_postgres.
         """
         from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 
@@ -118,6 +121,7 @@ class PostgresHookDelphi(PostgresHook):
                     postgres_table_name=postgres_table_name,
                     schema_types=schema_types,
                     mode=mode,
+                    select_sql=select_sql,
                 )
             else:
                 self.write_csv_file_to_postgres(
@@ -133,6 +137,7 @@ class PostgresHookDelphi(PostgresHook):
         postgres_table_name: str,
         schema_types: dict[str, str] | None = None,
         mode: Literal["create", "append", "drop-create"] = "create",
+        select_sql: str | None = None,
     ) -> None:
         """Stream a parquet file into Postgres with DuckDB's postgres extension.
 
@@ -148,6 +153,11 @@ class PostgresHookDelphi(PostgresHook):
         and the parquet values are cast on insert. A parquet column absent from
         schema_types errors; a schema_types column absent from the parquet is
         NULL-filled.
+
+        When select_sql is given, it is a DuckDB SELECT over the view
+        `parquet_source` (the parquet file), and its result is loaded instead
+        of the raw file. Use it to filter or aggregate in DuckDB so that only
+        the rows you need reach Postgres.
         """
         import duckdb
         from psycopg2.extensions import make_dsn
@@ -175,7 +185,12 @@ class PostgresHookDelphi(PostgresHook):
         # preserve_insertion_order=false is what bounds memory; row order in
         # these load tables is meaningless.
         duck.execute("SET preserve_insertion_order = false; SET threads = 4; SET memory_limit = '2GB';")
+        # A select_sql aggregate can spill past memory_limit. Spill next to
+        # the parquet, not into DuckDB's default `.tmp` in the working dir.
+        duck.execute(f"SET temp_directory = '{Path(parquet_filepath).parent / 'duckdb_spill'}'")
         duck.execute(f"ATTACH '{dsn}' AS pg (TYPE postgres)")
+        duck.execute(f"CREATE VIEW parquet_source AS FROM read_parquet('{parquet_filepath}')")
+        source = f"({select_sql})" if select_sql else "parquet_source"
         # Reads only the parquet footer metadata, not the data itself.
         num_rows, num_row_groups = duck.execute(
             "SELECT num_rows, num_row_groups FROM parquet_file_metadata(?)", [parquet_filepath]
@@ -190,14 +205,12 @@ class PostgresHookDelphi(PostgresHook):
             row_groups=num_row_groups,
         )
         if mode in ("create", "drop-create") and schema_types is None:
-            cols = [row[0] for row in duck.execute(f"DESCRIBE FROM read_parquet('{parquet_filepath}')").fetchall()]
+            cols = [row[0] for row in duck.execute(f"DESCRIBE FROM {source}").fetchall()]
             # Quoted so reserved-word columns (e.g. nchs_mortality's "group") survive.
             cast_exprs = ", ".join(f'"{col}"::TEXT AS "{col}"' for col in cols)
-            duck.execute(
-                f"CREATE TABLE pg.{postgres_table_name} AS SELECT {cast_exprs} FROM read_parquet('{parquet_filepath}')"
-            )
+            duck.execute(f"CREATE TABLE pg.{postgres_table_name} AS SELECT {cast_exprs} FROM {source}")
         else:
-            duck.execute(f"INSERT INTO pg.{postgres_table_name} BY NAME FROM read_parquet('{parquet_filepath}')")
+            duck.execute(f"INSERT INTO pg.{postgres_table_name} BY NAME FROM {source}")
 
     def write_csv_file_to_postgres(
         self,

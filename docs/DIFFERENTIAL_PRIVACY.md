@@ -107,6 +107,10 @@ nickel shows the same core under a different table shape. The checklist:
    *explicitly* accounted for: noised (in `measure_epsilons`) or allowlisted
    (`passthrough_measures`, e.g. the denominator). Anything else raises
    rather than shipping un-noised.
+   If each row carries other columns that must stay aligned with its value
+   (nickel's `denom`), use `noise_measure_rows(..., select_cols=...)`
+   instead. It draws the same noise in one pass and returns the variance as a
+   `noise_var` column, so no join back onto the source rows is needed.
 4. **Only noise genuine counts.** Δ=1 holds only for a numerator one person can
    shift by at most 1 (a count of users). A sum-valued numerator (e.g. an
    unbounded average like `avg_cough`) has sensitivity = the per-user value

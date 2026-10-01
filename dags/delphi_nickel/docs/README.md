@@ -18,19 +18,31 @@ reasoning behind the step ordering.
 `nickel.py` (DAG `nickel`) is triggered by that asset and runs:
 
 ```
-pull ... from_s3    raw Parquet -> nickel.pull_data_{source_date}
-shrink_load_table   TEMPORARY: drop reference_date < REFERENCE_DATE_CUTOFF
-normalize           clean + pivot encountertype -> wide signal x encountertype columns
+load_normalized_table  DuckDB: raw Parquet -> filter + clean + pivot encountertype
+                    -> wide signal x encountertype columns -> pull_data_normalized_{source_date}
 geomap county       zip -> county, one wide count-like call -> nickel_long_county_*
                     (no primary key -- see below)
 DP noise            PRF-keyed Laplace on DAILY county numerator counts -> nickel_long_county_noised_*
 geomap other geos   county -> state/msa/hrr/census_*/nation, long, per target geo;
                     seeded with the noised county rows -> nickel_long_all_geos_*
-calculate_7d_sums   melt -> one 7-day SUM window pass -> pivot back wide -> summed_pull_data_normalized_*
+calculate_7d_sums   one wide 7-day SUM window pass over value/denom/noise_var -> summed_pull_data_normalized_*
 calc_percent_positive  numerator/denominator -> percent + Wilson CI, clipped
 versioning          SCD2 ingest of the percent table
 cleanup             drop the per-run intermediates
 ```
+
+### Normalize in DuckDB, before Postgres
+
+Only ~6% of raw rows survive normalization (a 264M-row snapshot keeps ~16M:
+most rows are raw, un-grouped encountertype codes or pre-cutoff dates).
+`load_normalized_table` runs `normalize_nickel_parquet.sql` (DuckDB
+dialect) over the downloaded Parquet as the loader's `select_sql`, so only the
+normalized wide rows reach Postgres.
+The old path loaded every raw row, `DELETE`d most of them, then rewrote the
+rest about ten times in Postgres; on RDS with concurrent backfill runs that
+took 3-5 hours per run before geomapping started.
+The DuckDB query takes under a minute with bounded memory (it spills next to
+the downloaded file past `memory_limit`).
 
 The published output is the percent-positive table
 (`derived_perc_pos_and_std_{source_date}`, `PERC_POS_TABLE_COLUMN_TYPES`), not
@@ -64,12 +76,22 @@ The rule and the benchmarks behind it are in
 - **county → other geos geomap: long.** The table is long by then, so one call
   per target geo covers every signal, grouped by
   `signal, age_group, time_value`.
-- **Smoothing: long, one pass.** `value`, `denom`, and `noise_var` melt to
-  measure rows, smooth in one window pass with `measure` as a partition
-  column, and pivot back wide, replacing per-column `smooth_long_table`
-  calls plus a join. Since `measure` partitions, each series keeps its own
-  date bounds; the pivot's `GROUP BY` unions the keys, so a measure trimmed by
-  its own bounds comes back NULL instead of gating the other measures' rows.
+- **Nested geos come from state, not county.** Every state maps to
+  exactly one hhs region, census region, census division, and the nation
+  (crosswalk weight 1), so those four aggregate the ~2.6M-row state table
+  instead of the ~57M-row county table: ~10s each instead of ~400s. The
+  sums are the same up to float summation order (~1e-13 relative), and
+  noise_var still adds exactly, since weight-1 sums of sums are sums.
+- **Smoothing: wide, one pass.** `smooth_long_table` smooths `value`,
+  `denom`, and `noise_var` as three `value_cols` over one shared scaffold,
+  each gated on its own present count. Long (melt -> smooth with `measure`
+  as a partition -> pivot) is only needed when the columns' presence
+  patterns differ, and here they cannot: `value` and `denom` are zero-filled
+  at county, so they are present on every row, and `noise_var` is either
+  present on every row of a signal (noised) or on none (passthrough, where
+  it stays NULL either way). The two shapes produce bit-identical output
+  (checked on a 3.2M-row subset). Long melted ~88M rows into ~263M and took
+  over 95 minutes locally; wide is one pass over the ~88M.
 
 ### Step ordering
 
@@ -100,6 +122,11 @@ does:
   primary key: index maintenance dominated the bulk geomap insert and the
   smoothing refill, and no run ever tripped the old PK. A raw-data uniqueness
   check is planned for the validation pass instead.
+- **The big intermediates have autovacuum off.** The county, noised, and
+  all-geos tables are written once, read by the next step, and dropped.
+  An insert-triggered autovacuum of ~57M rows otherwise runs during those
+  reads (it doubled the county step locally). Steps that need planner stats
+  `ANALYZE` by hand.
 - **fill-zero, not fill-average.** Coverage of this source is poor enough that
   fill-average would mislead, and fill-zero keeps numerators and denominators
   on the same count-like `SUM` path. `map_count_like.sql`'s `SUM` returns NULL
@@ -196,9 +223,9 @@ space).
 
 One approximation: `map_count_like.sql` applies the same population weight to
 every data column, so summing `noise_var` linearly is exact only for nested
-county→geo mappings (weight 1: state, census_region/division, nation). For
-split-county msa/hrr the strictly-correct term is `Σ w²·var`. This affects
-only the CI *width* of those two geo types.
+county→geo mappings (weight 1: state, msa, hhs, census_region/division,
+nation in the 20200101 crosswalk). For split-county hrr the strictly-correct
+term is `Σ w²·var`. This affects only the CI *width* of hrr.
 
 ## Confidence intervals
 
@@ -211,8 +238,9 @@ form are in that file's header comment.
 
 ## Temporary scaffolding
 
-`shrink_load_table` in `nickel.py` and `CONST.REFERENCE_DATE_CUTOFF` exist
-only so an oversized ~203M-row snapshot fits through the pipeline in one run.
+The `reference_date_cutoff` filter in `normalize_nickel_parquet.sql` and
+`CONST.REFERENCE_DATE_CUTOFF` exist only so an oversized ~203M-row snapshot
+fits through the pipeline in one run.
 Backfill the older `reference_date`s separately, then delete both.
 
 ## Raw parquet schema
@@ -269,4 +297,4 @@ normalization. See `ENCOUNTERTYPES_MAP` in `utils/constants.py` and the
   at normalization. Zip always comes from `dim_npi_hcp_address`, never the
   `patient` table, so these are genuine zip5s rather than ZIP3-censored
   patient zips (which would need filtering out, not padding). See step 1 of
-  `include/sql/nickel/normalize_nickel_table.sql`.
+  `include/sql/nickel/normalize_nickel_parquet.sql`.

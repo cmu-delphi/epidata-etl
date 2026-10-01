@@ -9,7 +9,6 @@ from airflow.sdk import Asset, dag, task
 import dags.delphi_nickel.utils.constants as CONST
 from dags.common.core import constants as GLOBAL_CONST
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
-from dags.common.pipeline.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
 from dags.common.pipeline.utils.helper_functions import (
     drop_temp_tables_by_pattern,
@@ -60,7 +59,6 @@ def nickel():
         )
         return {
             **{k: v for k, v in asset_metadata.items() if k not in versioning_config},
-            "load_table_name": f"pull_data_{source_date}",
             "normalized_table_name": f"pull_data_normalized_{source_date}",
             "perc_pos_std_table_name": f"derived_perc_pos_and_std_{source_date}",
             "sum_7d_table_name": f"summed_pull_data_normalized_{source_date}",
@@ -74,57 +72,38 @@ def nickel():
 
     create_schemas = make_create_schema_task(CONST.PIPELINE_ID)
 
-    pull_nickel_from_s3 = S3ToPostgresOperator(
-        task_id=f"pull_{CONST.PIPELINE_ID}_from_s3",
-        aws_conn_id=GLOBAL_CONST.AWS_CONN_ID,
-        postgres_conn_id=GLOBAL_CONST.PG_CONN_ID,
-        s3_bucket=GLOBAL_CONST.AWS_S3_BUCKET,
-        s3_key=config["filename"],
-        postgres_table_name=f"{CONST.PIPELINE_ID}.{config['load_table_name']}",
-        mode="drop-create",
-        schema_types=CONST.SOURCE_COLUMNS,
-        trigger_rule="none_failed_min_one_success",
-    )
-
-    # TEMPORARY scaffolding -- see docs/README.md § Temporary scaffolding.
-    @task(pool="postgres_pool")
-    def shrink_load_table(load_table_name, **context):
+    # Filter and normalize the raw parquet in DuckDB, so that only the kept
+    # ~6% of rows reach Postgres. See docs/README.md § Pipeline structure.
+    @task(pool="postgres_pool", trigger_rule="none_failed_min_one_success")
+    def load_normalized_table(filename, normalized_table_name, source_date, **context):
         hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-        table = f"{CONST.PIPELINE_ID}.{load_table_name}"
-        # Logged here (not in pull_nickel_from_s3, a shared operator) so we
-        # see the raw count both before and after the cutoff delete below.
-        log_rows(hook, CONST.PIPELINE_ID, load_table_name, step="raw_loaded")
-        hook.run(
-            f"DELETE FROM {table} WHERE reference_date < %s;",
-            parameters=(CONST.REFERENCE_DATE_CUTOFF,),
-        )
-        log_rows(hook, CONST.PIPELINE_ID, load_table_name, step="raw_shrunk")
-
-    shrink_load = shrink_load_table(config["load_table_name"])
-
-    @task(pool="postgres_pool")
-    def normalize_nickel_table(load_table_name, normalized_table_name, **context):
-        hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-        hook.run_template(
-            sql=Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/{CONST.PIPELINE_ID}/normalize_nickel_table.sql"),
+        select_sql = hook.render_sql(
+            sql=Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/{CONST.PIPELINE_ID}/normalize_nickel_parquet.sql"),
             params={
-                "source": CONST.PIPELINE_ID,
-                "from_table_name": load_table_name,
-                "to_table_name": normalized_table_name,
-                "now": f"{config['source_date']}",
+                "now": source_date,
+                # TEMPORARY scaffolding -- see docs/README.md § Temporary scaffolding.
+                "reference_date_cutoff": CONST.REFERENCE_DATE_CUTOFF,
                 "geo_cols": list(CONST.RAW_LOCATION_COLUMNS.keys()) + ["age_group"],
                 "encountertypes_to_keep": tuple(CONST.ENCOUNTERTYPES_MAP.keys()),
                 # Rename delphi_* buckets to the ip/op/ed signal suffixes.
                 "encountertype_map": list(CONST.ENCOUNTERTYPES_MAP.items()),
                 "encountertype_groups": list(set(CONST.ENCOUNTERTYPES_MAP.values())),
                 "signal_columns": list(CONST.VALUE_COLUMNS.keys()),
-                "key_columns": list(CONST.KEY_COLUMNS.keys()),
             },
             context=context,
         )
+        hook.write_s3_file_to_postgres(
+            aws_conn_id=GLOBAL_CONST.AWS_CONN_ID,
+            s3_bucket=GLOBAL_CONST.AWS_S3_BUCKET,
+            s3_key=filename,
+            postgres_table_name=f"{CONST.PIPELINE_ID}.{normalized_table_name}",
+            schema_types=CONST.NORMALIZED_COLUMNS,
+            mode="drop-create",
+            select_sql=select_sql,
+        )
         log_rows(hook, CONST.PIPELINE_ID, normalized_table_name, step="normalized")
 
-    normalize_nickel = normalize_nickel_table(config["load_table_name"], config["normalized_table_name"])
+    load_normalized = load_normalized_table(config["filename"], config["normalized_table_name"], config["source_date"])
 
     # Percent positive + Wilson CI + geocensoring -- see docs/README.md § Confidence intervals
     # and postprocess_to_percent.sql.
@@ -176,50 +155,22 @@ def nickel():
     def calculate_7d_sums(all_geos_table_name, sum_7d_table_name, **context):
         """Smooth the noised, geomapped counts (value/denom/noise_var) into a fresh table.
 
-        Runs after geo-aggregation, one window pass over all three melted
-        measures. See docs/README.md § Wide vs. long, per step and
+        Runs after geo-aggregation, one wide window pass over all three
+        columns. See docs/README.md § Wide vs. long, per step and
         § Step ordering, and why it is forced.
         """
         hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-        partition_cols = ["signal", "geo_type", "geo_value", "age_group", "fill_method"]
-
-        melted_table = f"melted_{all_geos_table_name}"
-        hook.run_template(
-            sql=Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/common/melt_wide_table.sql"),
-            params={
-                "source": CONST.PIPELINE_ID,
-                "from_table_name": all_geos_table_name,
-                "to_table_name": melted_table,
-                "id_cols": partition_cols + ["time_value"],
-                "value_cols": ["value", "denom", "noise_var"],
-            },
-            context=context,
-        )
-
-        smoothed_table = f"{sum_7d_table_name}__long"
         hook.run_template(
             sql=Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/common/smooth_long_table.sql"),
             params={
                 "source": CONST.PIPELINE_ID,
-                "from_table_name": melted_table,
-                "to_table_name": smoothed_table,
-                "partition_cols": partition_cols + ["measure"],
-                "value_col": "value",
+                "from_table_name": all_geos_table_name,
+                "to_table_name": sum_7d_table_name,
+                "partition_cols": ["signal", "geo_type", "geo_value", "age_group", "fill_method"],
+                "value_cols": ["value", "denom", "noise_var"],
                 "agg": "sum",
                 "window_periods": 7,
                 "min_required": 5,
-            },
-            context=context,
-        )
-
-        hook.run_template(
-            sql=Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/common/pivot_long_table.sql"),
-            params={
-                "source": CONST.PIPELINE_ID,
-                "from_table_name": smoothed_table,
-                "to_table_name": sum_7d_table_name,
-                "id_cols": partition_cols + ["time_value"],
-                "measures": ["value", "denom", "noise_var"],
             },
             context=context,
         )
@@ -236,9 +187,7 @@ def nickel():
     (
         config
         >> create_schemas
-        >> pull_nickel_from_s3
-        >> shrink_load
-        >> normalize_nickel
+        >> load_normalized
         >> geomapping_county_task
         >> dp_noise_task
         >> geomapping_other_geos_task

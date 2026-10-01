@@ -39,12 +39,6 @@ RAW_LOCATION_COLUMNS = {
     "state": "text",
     "zip": "text",
 }
-KEY_COLUMNS = {
-    **RAW_LOCATION_COLUMNS,
-    "encountertype": "text",
-    "age_group": "text",
-    "time_value": "date",
-}
 REFERENCE_COL = "total_encounters"
 VALUE_COLUMNS = {
     REFERENCE_COL: "float4",
@@ -53,12 +47,6 @@ VALUE_COLUMNS = {
     "rsv": "float4",
     "covid": "float4",
     "diarrhea": "float4",
-}
-PROCESSED_DATA_COLUMNS = {**KEY_COLUMNS, **VALUE_COLUMNS}
-
-## TODO temporary? should/could rename in source SQL script.
-SOURCE_COLUMNS = {
-    ("reference_date" if key == "time_value" else key): value for key, value in PROCESSED_DATA_COLUMNS.items()
 }
 
 # Raw encountertype codes grouped into the published delphi_* buckets. See
@@ -73,6 +61,15 @@ SIGNAL_ENCOUNTERTYPE_COLUMNS = {
     "_".join((signal, suffix)): "_".join((REFERENCE_COL, suffix))
     for signal, sql_type in VALUE_COLUMNS.items()
     for suffix in set(ENCOUNTERTYPES_MAP.values())
+}
+
+# normalize_nickel_parquet.sql's output: one wide row per (state, zip,
+# age_group, time_value), one column per signal x encountertype.
+NORMALIZED_COLUMNS = {
+    **RAW_LOCATION_COLUMNS,
+    "age_group": "text",
+    "time_value": "date",
+    **{column: "float4" for column in SIGNAL_ENCOUNTERTYPE_COLUMNS},
 }
 
 LONG_TABLE_COLUMN_TYPES = {
@@ -125,6 +122,10 @@ VERSIONING_SCHEMA = {
 CENSORED_GEOS = ["county", "msa", "hrr", "state"]
 UNCENSORED_GEOS = ["hhs", "census_region", "census_division", "nation"]
 GEOS = CENSORED_GEOS + UNCENSORED_GEOS
+# Geos whose every state maps to exactly one of them (crosswalk weight 1).
+# nickel_geomapping_other_geos aggregates them from the ~50x smaller state
+# table instead of the county table. See docs/README.md § Nested geos.
+STATE_NESTED_GEOS = ["hhs", "census_region", "census_division", "nation"]
 CROSSWALK_VERSION = 20200101
 
 KEEP_GEOS_LIST_PATH = files(f"dags.delphi_{PIPELINE_ID}.utils") / "geo_keep_list.csv"
