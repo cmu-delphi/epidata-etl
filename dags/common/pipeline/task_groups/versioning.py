@@ -639,14 +639,21 @@ def drop_versioning_indices(pg_hook, dag_schema: str, version_table_name: str):
     logger.info("Constraints and indexes dropped", table=table)
 
 
-def grant_schema_permissions(pg_hook, dag_schema: str, role: str = "cast_api_read"):
-    """Grant SELECT on a pipeline's versioned schema (and versioning) to `role`.
+SHARED_SCHEMA_BY_KIND = {"versioned": "versioning", "nowcasts": "nowcast_registry"}
+
+
+def grant_schema_permissions(pg_hook, dag_schema: str, role: str = "cast_api_read", schema_kind: str = "versioned"):
+    """Grant SELECT on `{dag_schema}_{schema_kind}` (and its shared schema) to `role`.
+
+    The shared schema is `versioning` for `versioned` and `nowcast_registry`
+    for `nowcasts`, per `SHARED_SCHEMA_BY_KIND`.
 
     Shared between the in-pipeline finalize step (so a fresh backfill is
     immediately readable by the API role) and the `grant_schema_permissions`
     utility DAG (manual recovery / one-off role grants).
     """
-    schema = f"{dag_schema}_versioned"
+    schema = f"{dag_schema}_{schema_kind}"
+    shared_schema = SHARED_SCHEMA_BY_KIND[schema_kind]
     # Local dev environments often don't have the API role provisioned; skip
     # rather than failing the finalize step.
     if not pg_hook.get_first("SELECT 1 FROM pg_roles WHERE rolname = %s", parameters=(role,)):
@@ -673,18 +680,18 @@ def grant_schema_permissions(pg_hook, dag_schema: str, role: str = "cast_api_rea
         name=f"grant SELECT on {schema} to {role}",
     )
 
-    # The versioning schema is shared across all pipelines. Multiple pipelines
+    # The shared schema is shared across all pipelines. Multiple pipelines
     # finalizing concurrently all attempt this grant simultaneously, which causes
     # deadlocks on pg_class as each holds row locks in a different order.
     # check_sql skips the grant when already applied; the advisory lock in
     # ddl_sql serialises the rare case where two pipelines both see it as needed.
     pg_hook.run_locked(
-        check_sql=f"SELECT 1 WHERE has_schema_privilege('{role}', 'versioning', 'USAGE')",
+        check_sql=f"SELECT 1 WHERE has_schema_privilege('{role}', '{shared_schema}', 'USAGE')",
         ddl_sql=f"""
-            SELECT pg_advisory_xact_lock(hashtext('grant_schema:versioning'));
-            GRANT USAGE ON SCHEMA versioning TO {role};
-            GRANT SELECT ON ALL TABLES IN SCHEMA versioning TO {role};
-            ALTER DEFAULT PRIVILEGES IN SCHEMA versioning GRANT SELECT ON TABLES TO {role};
+            SELECT pg_advisory_xact_lock(hashtext('grant_schema:{shared_schema}'));
+            GRANT USAGE ON SCHEMA {shared_schema} TO {role};
+            GRANT SELECT ON ALL TABLES IN SCHEMA {shared_schema} TO {role};
+            ALTER DEFAULT PRIVILEGES IN SCHEMA {shared_schema} GRANT SELECT ON TABLES TO {role};
         """,
-        name=f"grant SELECT on versioning to {role}",
+        name=f"grant SELECT on {shared_schema} to {role}",
     )

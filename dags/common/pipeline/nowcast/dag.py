@@ -65,6 +65,7 @@ def make_nowcast_dag(
         @task
         def init_nowcast_registry():
             from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
+            from dags.common.pipeline.task_groups.versioning import grant_schema_permissions
 
             hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
             hook.run_locked(
@@ -73,6 +74,7 @@ def make_nowcast_dag(
                 name="init_nowcast_registry",
             )
             hook.run(f"CREATE SCHEMA IF NOT EXISTS {pipeline_id}_nowcasts")
+            grant_schema_permissions(hook, dag_schema=pipeline_id, schema_kind="nowcasts")
 
         @task(
             pool="nowcast_containers",
