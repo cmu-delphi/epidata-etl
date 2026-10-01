@@ -183,10 +183,14 @@ class PostgresHookDelphi(PostgresHook):
         # The extension download is cached in ~/.duckdb after the first task run.
         duck.execute("INSTALL postgres; LOAD postgres;")
         # preserve_insertion_order=false is what bounds memory; row order in
-        # these load tables is meaningless.
-        duck.execute("SET preserve_insertion_order = false; SET threads = 4; SET memory_limit = '2GB';")
-        # A select_sql aggregate can spill past memory_limit. Spill next to
-        # the parquet, not into DuckDB's default `.tmp` in the working dir.
+        # these load tables is meaningless. A plain load stays far below
+        # memory_limit, but a select_sql aggregate fills it before it spills:
+        # nickel's normalize peaks at ~1.1GB RSS with a 1GB limit (~2GB
+        # with 2GB) and fails at 512MB. Workers share their memory between
+        # tasks, so keep the limit low.
+        duck.execute("SET preserve_insertion_order = false; SET threads = 4; SET memory_limit = '1GB';")
+        # Spill next to the parquet, not into DuckDB's default `.tmp` in the
+        # working dir.
         duck.execute(f"SET temp_directory = '{Path(parquet_filepath).parent / 'duckdb_spill'}'")
         duck.execute(f"ATTACH '{dsn}' AS pg (TYPE postgres)")
         duck.execute(f"CREATE VIEW parquet_source AS FROM read_parquet('{parquet_filepath}')")

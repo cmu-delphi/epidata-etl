@@ -41,8 +41,11 @@ normalized wide rows reach Postgres.
 The old path loaded every raw row, `DELETE`d most of them, then rewrote the
 rest about ten times in Postgres; on RDS with concurrent backfill runs that
 took 3-5 hours per run before geomapping started.
-The DuckDB query takes under a minute with bounded memory (it spills next to
-the downloaded file past `memory_limit`).
+The DuckDB query takes under a minute and peaks at ~1.1GB RSS under the
+loader's 1GB `memory_limit` (it spills next to the downloaded file past that;
+512MB runs out of memory).
+The task runs on the `s3-to-sql` queue, one task per worker, so that memory
+is not shared with other tasks on the worker.
 
 The published output is the percent-positive table
 (`derived_perc_pos_and_std_{source_date}`, `PERC_POS_TABLE_COLUMN_TYPES`), not

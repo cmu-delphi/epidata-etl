@@ -74,7 +74,9 @@ def nickel():
 
     # Filter and normalize the raw parquet in DuckDB, so that only the kept
     # ~6% of rows reach Postgres. See docs/README.md § Pipeline structure.
-    @task(pool="postgres_pool", trigger_rule="none_failed_min_one_success")
+    # The s3-to-sql queue runs one task per worker, so DuckDB's ~1GB
+    # aggregate does not share a worker's memory with other tasks.
+    @task(pool="postgres_pool", queue="s3-to-sql", trigger_rule="none_failed_min_one_success")
     def load_normalized_table(filename, normalized_table_name, source_date, **context):
         hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
         select_sql = hook.render_sql(
