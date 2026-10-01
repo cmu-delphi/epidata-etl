@@ -1,24 +1,34 @@
 # Report time
 
-What `report_ts_nominal` and `report_ts_actual` hold, how each pipeline fills
-them, and what cast-api users see. Last updated 2026-09-30.
+The three timestamps the versioning system records, how each pipeline fills
+them, and what cast-api users see. Last updated 2026-10-01.
 
 ## Design
 
-Every S3 key carries both times the versioning system needs:
+There are three timestamps. Two come from the S3 key, and the third, the
+pipeline run time, is the wall clock at ingest:
 
 ```
 nssp/20240418/socrata_20240418T090000.csv.gz
      ^^^^^^^^         ^^^^^^^^^^^^^^^
-  report_ts_nominal   report_ts_actual
+   release date         Delphi time
+ (report_ts_nominal)  (report_ts_actual)
 ```
 
-| Column | Meaning | Source |
-|---|---|---|
-| `report_ts_nominal` | Release date, the SCD2 version key | Key folder (`source_date`), at midnight UTC |
-| `report_ts_actual` | Acquisition time, when Delphi pulled the file. Internal audit only | Filename stamp (`delphi_ts`), UTC |
+| Name | Aka | Meaning | Stored in | Source |
+|---|---|---|---|---|
+| Release date | `report_ts_nominal`, `source_date` | The day the source released the data. The SCD2 version key | Versioned rows (`report_ts_nominal_start`/`_end`) and `pipeline_runs.report_ts_nominal` | Key folder, at midnight UTC |
+| Delphi time | `report_ts_actual`, `delphi_ts` | When Delphi pulled the file. Internal audit only | `report_ts_actual` on versioned rows, audit rows and `pipeline_runs` | Filename stamp, UTC |
+| Pipeline run time | `started_at`, `finished_at` | When a pipeline run started and committed its ingest of the file | `pipeline_runs.started_at`, `pipeline_runs.finished_at` | Wall clock in UTC, see [below](#pipeline-run-time-started_at-finished_at) |
 
-Both come from the key, so a backfill writes exactly what the regular run wrote.
+The release date and Delphi time come from the key, so a backfill writes the
+same values the regular run wrote. The pipeline run time is the only one a
+replay changes. Every ingest inserts a new `pipeline_runs` row, and a versioned
+row's `pipeline_run_id` points at the latest run that wrote it, so joining on
+`pipeline_run_id` gives the most recent ingest of that row.
+
+`report_ts_actual` means the same thing in every table. `ingest-setup.sql` and
+`ingest-enrich.sql` both take it from the `report_ts_actual` param.
 
 A patch is a file whose folder names an old release. It collides with that
 release's rows (`update_exact_match` in `ingest-enrich.sql`) and overwrites them
@@ -32,7 +42,7 @@ read by `queue_ts_from_key` (`dags/common/core/queue_ts.py`), so same-day pulls
 ingest in pull order even though they share a release date. The asset side
 enqueues under `queue_key` and the pipeline side checks `raw_file_name`. Both
 are the same key, so neither side passes a separate timestamp.
-`versioning_ingest_task` reads the same stamp into `report_ts_actual`.
+`versioning_ingest_task` reads the same stamp as Delphi time.
 
 ## Timestamps in keys
 
@@ -65,7 +75,7 @@ emitter that skips it, and it emits only S3 keys.
 
 ## What each pipeline writes
 
-### `report_ts_nominal`
+### Release date (`report_ts_nominal`)
 
 | Pipeline | Value | Example |
 |---|---|---|
@@ -99,25 +109,36 @@ Claims' path for `EDI_AGG_INPATIENT_20201125_1451CDT.csv.gz`:
 On the dev database, `report_ts_nominal` matches the UTC stamp in
 `raw_file_name` for every claims run, in both DST and standard time.
 
-### `report_ts_actual`
+### Delphi time (versioned `report_ts_actual`)
 
 Every pipeline stores the key's pull stamp. Claims' `source_timestamp_key`
 parses too. A pipeline that merges several files into one run (va_respiratory)
 must pass a `raw_file_name` whose stamp is the one we want.
 
-The pull stamp is a lower bound on the ideal value, which is when the run
-finished and the data became queryable. Recording that would mean writing the
-stamp after the run commits. For live runs the two differ by minutes to hours.
+### Pipeline run time (`started_at`, `finished_at`)
 
-The only reader is the tie-break in `ingest-setup.sql`'s `next_pipeline` CTE
-(`ORDER BY report_ts_nominal ASC, report_ts_actual DESC`). That CTE returns only
-`report_ts_nominal`, so the tie-break can't change its result. The
-`pipeline_runs` index on the column isn't unique, so replays that share a stamp
-are fine.
+- **`started_at`.** `ingest-setup.sql` writes `now() AT TIME ZONE 'UTC'` when it
+  inserts the `pipeline_runs` row, in its own short transaction.
+- **`finished_at`.** `run_versioning_ingest` writes
+  `clock_timestamp() AT TIME ZONE 'UTC'` in the transaction that commits the
+  data, so a run never reads as finished before its rows are visible. NULL
+  means the run is in flight or died before committing. The
+  `sweep_unfinished_pipeline_runs` DAG deletes old unfinished runs that no
+  versioned row references.
+
+For a live run both are minutes to hours after Delphi time. For a backfill they
+fall on the day of the backfill. cast-api uses `MAX(finished_at)` per DAG to
+invalidate its metadata cache.
 
 ## Deploying
 
 - Make sure no pipeline runs are in flight during the deploy.
+- Run the `cleanup_pipeline_runs` DAG, then migration
+  `0010_pipeline_runs_started_finished_at.sql`. Older runs stored their ingest
+  start in `pipeline_runs.report_ts_actual`, so the migration copies it into
+  both `started_at` and `finished_at` and leaves `report_ts_actual` alone.
+  Those rows keep ingest time as Delphi time, matching the versioned rows they
+  wrote, until a backfill replaces them.
 - Rerun the backfills for sleepcycle, fluview, va_respiratory and NSSP.
 
 ## What cast-api users see
@@ -157,7 +178,7 @@ displays and the precision the timestamp implies.
   migrate old rows, so it waits for that. If we do both, pick the
   representation first, so each pipeline changes its stamp once and the big
   tables get rewritten once. After that, cast-api can serve `report_time` as a
-  date and expose `report_ts_actual` as acquisition time.
+  date and expose `report_ts_actual` as Delphi time.
 
 ## Why the release date
 
@@ -167,7 +188,7 @@ Decided 2026-09-23.
 place, and same-day re-pulls collapse into one version. As-of queries rewrite
 history for patches, as legacy did.
 
-**Acquisition time.** Use the filename stamp everywhere. A pull could only open
+**Delphi time.** Use the filename stamp everywhere. A pull could only open
 intervals at its own pull time, so it would never change what an earlier
 interval says. A patch to D pulled on D+3 splits at D+3, and "as of D+1" returns
 the pre-patch value. We rejected it because the stamp is our pull time, not the
@@ -176,7 +197,7 @@ intervals on it would claim precision about something users don't care about,
 and would need a stamp audit first.
 
 **Both.** The chosen design pairs the release date in `report_ts_nominal` with
-acquisition time in `report_ts_actual`. Every row already has the column, so
-filling it with acquisition time costs little. It doesn't give interval
+Delphi time in `report_ts_actual`. Every row already has the column, so
+filling it with Delphi time costs little. It doesn't give interval
 boundaries. A patch to D still overwrites D's rows in place, but the row's
 `report_ts_actual` then reads D+3, which makes the rewrite visible.

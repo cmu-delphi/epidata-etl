@@ -780,13 +780,12 @@ def bench_write(
             cur.execute(setup_sql)
             row = cur.fetchone()
             elapsed = (time.perf_counter() - t) * 1000
-            is_latest, current_pipeline_id, current_pipeline_ts, next_pipeline_ts = row
+            is_latest, current_pipeline_id, next_pipeline_ts = row
             print(f"  setup: {elapsed:.1f} ms")
             print(f"    is_latest={is_latest}, pipeline_id={current_pipeline_id}, next_ts={next_pipeline_ts}")
 
             params = base_params | {
                 "current_pipeline_id": current_pipeline_id,
-                "current_pipeline_ts": str(current_pipeline_ts),
                 "next_pipeline_ts": str(next_pipeline_ts) if next_pipeline_ts is not None else None,
             }
 

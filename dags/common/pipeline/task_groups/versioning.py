@@ -194,8 +194,8 @@ def make_versioning_tasks(
     ):
         pg_hook = PostgresHookDelphi(postgres_conn_id=PG_CONN_ID)
 
-        # Acquisition time: the pull stamp in the key, so backfills record when the
-        # file was pulled rather than when they ran (docs/REPORT_TIME.md).
+        # The key's pull stamp, so backfills record when the file was pulled rather
+        # than when they ran (docs/REPORT_TIME.md).
         report_ts_actual = queue_ts_from_key(raw_file_name)
 
         init_versioning_with_indices = versioning_config.get("init_versioning_with_indices", True)
@@ -339,7 +339,7 @@ def _check_versioning_ledger(pg_hook, params):
     fix_hint = (
         f"Fix: run drop_versioning_tables with pipeline_id={dag_schema}, "
         f"version_table_name={version_table_name} (it clears pipeline_runs), or use the "
-        "cleanup_pipeline_runs DAG. Override with allow_ledger_mismatch=True."
+        "cleanup_pipeline_runs or sweep_unfinished_pipeline_runs DAG. Override with allow_ledger_mismatch=True."
     )
 
     if prior_runs > 0 and not has_rows:
@@ -404,12 +404,12 @@ def run_versioning_ingest(pg_hook, params, context, make_metadata_tables: bool =
 
     # Transaction 1: register the pipeline run. Short and committed immediately
     # so the shared advisory lock in ingest-setup.sql is released before the
-    # bulk ingest begins. Note that a failed ingest leaves a dangling
-    # pipeline_runs row.
+    # bulk ingest begins. A failed ingest leaves the row behind with
+    # finished_at NULL; the sweep_unfinished_pipeline_runs DAG removes those.
     setup_conn = pg_hook.get_conn()
     try:
         with setup_conn.cursor() as cur:
-            is_latest, current_pipeline_id, current_pipeline_ts, next_pipeline_ts = _timed(
+            is_latest, current_pipeline_id, next_pipeline_ts = _timed(
                 cur, "ingest_setup", _render(_SQL_DIR / "ingest-setup.sql"), fetch_one=True
             )
         setup_conn.commit()
@@ -429,7 +429,6 @@ def run_versioning_ingest(pg_hook, params, context, make_metadata_tables: bool =
     merge_extra = {
         "is_latest": is_latest,
         "current_pipeline_id": current_pipeline_id,
-        "current_pipeline_ts": str(current_pipeline_ts),
         "next_pipeline_ts": str(next_pipeline_ts) if next_pipeline_ts is not None else None,
     }
 
@@ -449,6 +448,14 @@ def run_versioning_ingest(pg_hook, params, context, make_metadata_tables: bool =
             }
             for step, file_name in step_file_mapping.items():
                 _timed(cursor, step, _render(file_name, extra_params=merge_extra))
+            # Stamped in the same transaction as the data so readers never see
+            # a finished run whose rows are not yet visible.
+            _timed(
+                cursor,
+                "ingest_finish",
+                f"UPDATE {params['pipeline_run_schema']}.pipeline_runs "
+                f"SET finished_at = clock_timestamp() AT TIME ZONE 'UTC' WHERE pipeline_run_id = {int(current_pipeline_id)}",
+            )
 
             if make_metadata_tables and params.get("metadata_keys") is not None:
                 _timed(cursor, "metadata", _render(_SQL_DIR / "metadata.sql"))
