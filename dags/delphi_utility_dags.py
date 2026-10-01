@@ -4,7 +4,7 @@
 - drop_versioning_tables: drop and recreate a pipeline's versioned schema (or a single versioned table), clearing the matching versioning.pipeline_runs entries.
 - cleanup_pipeline_runs: delete orphaned pipeline_runs (no referencing row in any versioned table).
 - refresh_metadata_tables: recompute materialized metadata views for a pipeline table.
-- grant_schema_permissions: grant SELECT on a pipeline's versioned schema + versioning to a role.
+- grant_schema_permissions: grant SELECT on a pipeline's versioned schema + versioning (or nowcasts schema + nowcast_registry) to a role.
 - clear_run_queue: delete rows from versioning.run_queue, optionally filtering by dag_id and/or queue_key, or drop the table entirely.
 - build_versioning_indices: build primary key and foreign key constraints, and create necessary indexes on versioned tables and their audit tables.
 - drop_versioning_indices: drop the PK/FK constraints and indexes built by build_versioning_indices. Useful if scheduling a large backfill on an existing versioning table.
@@ -22,6 +22,7 @@ from airflow.sdk import Param, dag, task
 import dags.common.core.constants as GLOBAL_CONST
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.pipeline.task_groups.versioning import (
+    SHARED_SCHEMA_BY_KIND,
     build_audit_table_indices,
     build_versioning_indices,
     drop_versioning_indices,
@@ -341,7 +342,15 @@ refresh_metadata_tables()
             None,
             type=["string", "null"],
             enum=[None, *PIPELINE_IDS],
-            description="Which pipeline's versioned schema to grant permissions on.",
+            description="Which pipeline's schema to grant permissions on.",
+        ),
+        "schema_kind": Param(
+            "versioned",
+            type="string",
+            enum=list(SHARED_SCHEMA_BY_KIND),
+            description=(
+                "Target `{pipeline_id}_versioned` (+ versioning) or `{pipeline_id}_nowcasts` (+ nowcast_registry)."
+            ),
         ),
         "role": Param(
             "cast_api_read",
@@ -355,7 +364,12 @@ def _grant_schema_permissions():
     def grant(**context):
         params = context["params"]
         pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-        grant_schema_permissions(pg_hook, dag_schema=params["pipeline_id"], role=params["role"])
+        grant_schema_permissions(
+            pg_hook,
+            dag_schema=params["pipeline_id"],
+            role=params["role"],
+            schema_kind=params["schema_kind"],
+        )
         print("Done.")
 
     grant()
