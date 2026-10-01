@@ -6,7 +6,8 @@
 --
 -- Jinja parameters:
 --   dag_schema, version_table_name, source_table_name
---   primary_keys, all_columns, value_columns, column_types, value_tolerance
+--   primary_keys, all_columns, value_columns
+--   value_changed_sql (from value_changed_sql() in versioning_ingest.py)
 --   report_ts_nominal  (t2: the current snapshot timestamp)
 --   next_pipeline_ts   (t2p: bound of current patch; None → NULL)
 --   current_pipeline_id, current_pipeline_ts
@@ -93,21 +94,7 @@ enriched_raw_table AS (
         r.{{ params.time_window_column }} >= '{{ params.report_ts_nominal }}'::date - INTERVAL '{{ params.time_window_days }} days' AND
         {% endif -%}
         -- Ensure that keys that have never been seen before are always ingested, regardless of value.
-        (pv.report_ts_nominal_start IS NULL OR
-        {% for value_col in params.value_columns -%}
-        {% if params.column_types[value_col].upper() in ('DOUBLE PRECISION', 'FLOAT', 'FLOAT4', 'FLOAT8', 'REAL', 'NUMERIC') -%}
-            -- NULL and NaN both mean "no value"; treat them as equivalent.
-            -- Also, avoid running into abs(NaN - NaN) > tolerance, which is always TRUE.
-            (((pv.{{ value_col }} IS NULL OR pv.{{ value_col }} = 'NaN'::double precision)
-              != (r.{{ value_col }} IS NULL OR r.{{ value_col }} = 'NaN'::double precision))
-             OR (pv.{{ value_col }} IS NOT NULL AND r.{{ value_col }} IS NOT NULL
-                 AND pv.{{ value_col }} != 'NaN'::double precision AND r.{{ value_col }} != 'NaN'::double precision
-                 AND ABS(pv.{{ value_col }} - r.{{ value_col }}) > {{ params.value_tolerance }})) OR
-        {% else -%}
-            (pv.{{ value_col }} IS DISTINCT FROM r.{{ value_col }}) OR
-        {% endif -%}
-        {% endfor -%}
-        FALSE)
+        (pv.report_ts_nominal_start IS NULL OR {{ params.value_changed_sql }})
 )
 SELECT * INTO TEMPORARY TABLE _enriched FROM enriched_raw_table;
 

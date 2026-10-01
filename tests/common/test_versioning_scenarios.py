@@ -31,7 +31,7 @@ import polars as pl
 import pytest
 
 from ..conftest import CONSTS, get_table_data, load_csv_to_postgres, run_sql_file
-from dags.common.pipeline.task_groups.versioning import run_versioning_ingest
+from dags.common.pipeline.task_groups.versioning_ingest import run_versioning_ingest
 
 SQL_DIR = CONSTS.SQL_ROOT / "common" / "versioning"
 TEST_SCENARIOS_DIR = CONSTS.DATA_PATH_FULL / "versioning"
@@ -67,6 +67,7 @@ def versioning_schema(pg_hook_delphi):
     pg_hook_delphi.run(f"CREATE SCHEMA IF NOT EXISTS {pipeline_run_schema};")
     run_sql_file(pg_hook_delphi, SQL_DIR / "initialize.sql", SHARED_PARAMS)
     run_sql_file(pg_hook_delphi, SQL_DIR / "triggers.sql", SHARED_PARAMS)
+    run_sql_file(pg_hook_delphi, SQL_DIR / "initialize-latest.sql", SHARED_PARAMS)
     yield
     clear_everything(pg_hook_delphi, SHARED_PARAMS)
 
@@ -81,6 +82,8 @@ def clean_data(pg_hook_delphi, versioning_schema):
     pg_hook_delphi.run(f"DROP TABLE IF EXISTS {dag}.pytest_raw")
     pg_hook_delphi.run(f"TRUNCATE {dag}_versioned.{sub} CASCADE")
     pg_hook_delphi.run(f"TRUNCATE {dag}_versioned.{sub}_audit CASCADE")
+    pg_hook_delphi.run(f"TRUNCATE {dag}_versioned.latest_{sub}")
+    pg_hook_delphi.run(f"TRUNCATE {prs}.update_times")
     pg_hook_delphi.run(f"TRUNCATE {prs}.pipeline_runs CASCADE")
 
 
@@ -297,6 +300,15 @@ def test_versioning_scenario(pg_hook_delphi, scenario: Scenario):
     )
     result_timeline = normalize_dataframe_for_comparison(result_timeline)
     expected_timeline = normalize_dataframe_for_comparison(scenario.expected_timeline)
+
+    versioned_table = f"{dag_schema}_versioned.{params['params']['version_table_name']}"
+    latest_table = f"{dag_schema}_versioned.latest_{params['params']['version_table_name']}"
+    latest_columns = "report_ts_nominal_start, key, value, pipeline_run_id, report_ts_actual"
+    open_rows = pg_hook_delphi.get_records(
+        f"SELECT {latest_columns} FROM {versioned_table} WHERE report_ts_nominal_end IS NULL AND NOT is_deleted"
+    )
+    latest_rows = pg_hook_delphi.get_records(f"SELECT {latest_columns} FROM {latest_table}")
+    assert sorted(latest_rows) == sorted(open_rows), "Latest table does not match the open rows of the versioned table"
 
     try:
         assert result_timeline.equals(expected_timeline), "Data mismatch between actual and expected results"

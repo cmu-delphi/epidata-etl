@@ -8,6 +8,8 @@
 -- * primary_keys : a list of the key columns (non-value columns, e.g. geo_value, time_value)
 -- * init_versioning_with_indices : if false, skip PK/FK/indexes on versioned tables (rebuilt at end of backfill)
 -- * partition_values : if provided, LIST-partition the versioned table by signal
+--
+-- The latest table and update_times are made by initialize-latest.sql.
 
 -- Exclusive advisory lock - this locks out all other initialize.sql runs, as
 -- well as all ingest-setup.sql runs. This is necessary to prevent deadlocks.

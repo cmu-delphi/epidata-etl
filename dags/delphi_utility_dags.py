@@ -165,18 +165,21 @@ def drop_versioning_tables():
                 f"{schema}.metadata_{version_table_name}_{suffix}"
                 for suffix in ("time_value", "all_versions", "other_keys", "coverage_crossref")
             )
-            print(f"Dropping table {table}, {audit_table}, and its metadata tables")
+            latest_table = f"{schema}.latest_{version_table_name}"
+            print(f"Dropping table {table}, {audit_table}, {latest_table}, and its metadata tables")
             pg_hook.run_locked(
                 check_sql="SELECT 1 WHERE FALSE",
                 ddl_sql=f"""
                     SELECT pg_advisory_xact_lock(hashtext('drop_table:{table}'));
                     DROP TABLE IF EXISTS {table} CASCADE;
                     DROP TABLE IF EXISTS {audit_table} CASCADE;
+                    DROP TABLE IF EXISTS {latest_table};
                     DROP TABLE IF EXISTS {metadata_tables};
                 """,
                 name=f"drop {table} and {audit_table}",
             )
             delete_sql = "DELETE FROM versioning.pipeline_runs WHERE dag_name = %s AND version_table_name = %s"
+            update_times_sql = "DELETE FROM versioning.update_times WHERE dag_name = %s AND version_table_name = %s"
             delete_params = (pipeline_id, version_table_name)
             count_sql = "SELECT COUNT(*) FROM versioning.pipeline_runs WHERE dag_name = %s AND version_table_name = %s"
         else:
@@ -193,6 +196,7 @@ def drop_versioning_tables():
                 name=f"recreate schema {schema}",
             )
             delete_sql = "DELETE FROM versioning.pipeline_runs WHERE dag_name = %s"
+            update_times_sql = "DELETE FROM versioning.update_times WHERE dag_name = %s"
             delete_params = (pipeline_id,)
             count_sql = "SELECT COUNT(*) FROM versioning.pipeline_runs WHERE dag_name = %s"
 
@@ -202,6 +206,8 @@ def drop_versioning_tables():
         count = pg_hook.get_first(count_sql, parameters=delete_params)
         rows_to_delete = count[0] if count else 0
         pg_hook.run(delete_sql, parameters=delete_params)
+        if pg_hook.get_first("SELECT to_regclass('versioning.update_times')")[0] is not None:
+            pg_hook.run(update_times_sql, parameters=delete_params)
         target = f"dag_name = '{pipeline_id}'"
         if version_table_name:
             target += f", version_table_name = '{version_table_name}'"
@@ -322,8 +328,12 @@ def refresh_metadata_tables():
     def refresh(**context):
         params = context["params"]
         pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-        sql_path = Path(GLOBAL_CONST.BASE_SQL_PATH) / "common" / "versioning" / "metadata.sql"
-        sql = PostgresHookDelphi.render_sql(sql_path, params | {"metadata_rebuild": True}, context)
+        sql_dir = Path(GLOBAL_CONST.BASE_SQL_PATH) / "common" / "versioning"
+        sql = PostgresHookDelphi.render_sql(
+            sql_dir / "metadata.sql", params | {"metadata_rebuild": True}, context
+        ) + PostgresHookDelphi.render_sql(
+            sql_dir / "update-time.sql", params | {"update_time_column": "metadata_update_time"}, context
+        )
         print(f"Rebuilding metadata tables for {params['dag_schema']}_versioned.{params['version_table_name']}")
         pg_hook.run(sql)
         print("Done.")
