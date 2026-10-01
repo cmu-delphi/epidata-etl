@@ -34,6 +34,14 @@ DAG_PARAMS = (
                 "Days of history, back from the source date, that normalize keeps and "
                 "that versioning scans for previous versions. -1 processes the pull in full."
             ),
+        ),
+        GLOBAL_CONST.QUEUE_THROTTLE_ASSETS_PARAM_KEY: Param(
+            True,
+            type="boolean",
+            description=(
+                "Regular-run override. A scheduled run can pull several releases at once; queueing their "
+                "events makes the pipeline version them one at a time, in date order."
+            ),
         )
     }
 )
