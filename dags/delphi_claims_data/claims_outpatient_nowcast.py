@@ -24,6 +24,9 @@ claims_data_nowcast_backfill = make_versioned_asset_backfill_dag(
     CONST.PIPELINE_ID,
     CONST.VERSIONED_ASSET,
     _DATE_QUERY,
+    # Both claims nowcast DAGs consume this asset, so a date is missing if either lacks it.
+    {"outpatient_ov": CONST.NOWCAST_CONFIGS, "inpatient_adm": CONST.INPATIENT_NOWCAST_CONFIGS},
+    preferred_dow="Wed",
     extra_tags=[GLOBAL_CONST.TAG_NOWCAST, GLOBAL_CONST.TAG_BACKFILL],
 )
 

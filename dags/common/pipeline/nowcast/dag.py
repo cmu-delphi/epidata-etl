@@ -38,6 +38,7 @@ def make_nowcast_dag(
         start_date=datetime(2020, 2, 1),
         catchup=False,
         tags=tags,
+        max_active_runs=1000,
     ) as dag_obj:
 
         @task(inlets=[versioned_asset], multiple_outputs=True)
@@ -93,6 +94,7 @@ def make_nowcast_dag(
                 lookback_days=lookback_days,
                 training_exclusions=training_exclusions,
                 context=context,
+                source=source,
             )
 
         config = resolve_config()
