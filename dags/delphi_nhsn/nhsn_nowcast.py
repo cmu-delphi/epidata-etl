@@ -31,5 +31,8 @@ nhsn_nowcast_backfill = make_versioned_asset_backfill_dag(
     CONST.PIPELINE_ID,
     CONST.VERSIONED_ASSET,
     _DATE_QUERY,
+    {CONST.PIPELINE_ID: CONST.NOWCAST_CONFIGS},
+    preferred_dow="Wed",
+    training_exclusions=CONST.TRAINING_EXCLUSIONS,
     extra_tags=[GLOBAL_CONST.TAG_NOWCAST, GLOBAL_CONST.TAG_BACKFILL],
 )

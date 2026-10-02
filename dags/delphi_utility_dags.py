@@ -9,6 +9,7 @@
 - build_versioning_indices: build primary key and foreign key constraints, and create necessary indexes on versioned tables and their audit tables.
 - drop_versioning_indices: drop the PK/FK constraints and indexes built by build_versioning_indices. Useful if scheduling a large backfill on an existing versioning table.
 - build_audit_table_indices: build the on-demand forensic key index on an audit table. Not maintained on the ingest write path, so build it only when audit-history lookups are needed.
+- drop_nowcasts: delete one nowcast artifact's predictions and registry rows for a source over a date range, so that the nowcast backfill reruns those dates.
 
 Manual trigger only — schedule=None.
 """
@@ -588,3 +589,42 @@ def _drop_versioning_indices():
 
 
 _drop_versioning_indices()
+
+
+@dag(
+    dag_id="drop_nowcasts",
+    schedule=None,
+    start_date=datetime(2025, 1, 1),
+    catchup=False,
+    tags=[GLOBAL_CONST.TAG_UTILS, GLOBAL_CONST.TAG_NOWCAST],
+    params={
+        "source": Param(
+            type="string",
+            minLength=1,
+            description="Registry source label (e.g. 'nhsn', 'inpatient_adm', 'outpatient_ov').",
+        ),
+        "artifact_id": Param(type="string", pattern="^[0-9a-f]{16}$"),
+        "start_date": Param(type="string", format="date"),
+        "end_date": Param(type="string", format="date", description="Inclusive. Set equal to start_date for one date."),
+        "dry_run": Param(True, type="boolean", description="Only log the number of rows that match."),
+    },
+)
+def _drop_nowcasts():
+    @task
+    def drop(**context) -> dict[str, int]:
+        from dags.common.pipeline.nowcast.registry import drop_nowcasts
+
+        params = context["params"]
+        return drop_nowcasts(
+            PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID),
+            source=params["source"],
+            artifact_id=params["artifact_id"],
+            start_date=params["start_date"],
+            end_date=params["end_date"],
+            dry_run=params["dry_run"],
+        )
+
+    drop()
+
+
+_drop_nowcasts()
