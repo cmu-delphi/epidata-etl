@@ -558,3 +558,24 @@ def test_multi_col_min_required_gates_each_column_separately(pg_hook_delphi):
 
     assert out[date(2025, 1, 10)][0] == pytest.approx(7.0)  # mean(4..10)
     assert out[date(2025, 1, 10)][1] is None  # only d4,d5,d6 present -> 3 < 4
+
+
+def test_series_are_independent(pg_hook_delphi):
+    """A series smooths to the same values whether or not other series are in
+    the table: bounds, scaffold and gate are all per series. nickel relies
+    on this to drop unpublished series before smoothing."""
+    base = date(2024, 1, 1)
+    series_a = [("A", base + timedelta(days=ii), float(ii + 1)) for ii in range(14)]
+    # B starts later, has a gap and ends later, so a shared scaffold or
+    # shared bounds would change A's rows.
+    series_b = [("B", base + timedelta(days=ii), float(ii)) for ii in (3, 4, 5, 6, 10, 11, 12, 13, 14, 20)]
+
+    _write_src(pg_hook_delphi, series_a + series_b)
+    run_sql_file(pg_hook_delphi, SQL, PARAMS)
+    a_with_b = _out_map(pg_hook_delphi, "A")
+    assert a_with_b
+    assert _out_map(pg_hook_delphi, "B")
+
+    _write_src(pg_hook_delphi, series_a)
+    run_sql_file(pg_hook_delphi, SQL, PARAMS)
+    assert _out_map(pg_hook_delphi, "A") == a_with_b
