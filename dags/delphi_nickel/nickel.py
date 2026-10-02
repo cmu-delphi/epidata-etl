@@ -3,7 +3,6 @@
 from datetime import datetime
 from pathlib import Path
 
-import polars as pl
 from airflow.sdk import Asset, dag, task
 
 import dags.delphi_nickel.utils.constants as CONST
@@ -22,6 +21,7 @@ from dags.delphi_nickel.utils.nickel_tasks import (
     dp_noise_nickel_table,
     nickel_geomapping_county,
     nickel_geomapping_other_geos,
+    read_keep_keys,
 )
 
 
@@ -72,10 +72,9 @@ def nickel():
 
     create_schemas = make_create_schema_task(CONST.PIPELINE_ID)
 
-    # Filter and normalize the raw parquet in DuckDB, so that only the kept
-    # ~6% of rows reach Postgres. See docs/README.md § Pipeline structure.
-    # The s3-to-sql queue runs one task per worker, so DuckDB's ~1GB
-    # aggregate does not share a worker's memory with other tasks.
+    # Normalize in DuckDB; only the ~6% of rows that survive reach Postgres.
+    # The s3-to-sql queue runs one task per worker, so DuckDB's ~1GB is not
+    # shared. See docs/README.md § Normalize in DuckDB, before Postgres.
     @task(pool="postgres_pool", queue="s3-to-sql", trigger_rule="none_failed_min_one_success")
     def load_normalized_table(filename, normalized_table_name, source_date, **context):
         hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
@@ -107,14 +106,11 @@ def nickel():
 
     load_normalized = load_normalized_table(config["filename"], config["normalized_table_name"], config["source_date"])
 
-    # Percent positive + Wilson CI + geocensoring -- see docs/README.md § Confidence intervals
-    # and postprocess_to_percent.sql.
+    # Percent positive + Wilson CI + publish gate; see postprocess_to_percent.sql.
     @task
     def postprocess_to_percent_task(from_table, to_table, **context):
         hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
 
-        keep_key_df = pl.read_csv(CONST.KEEP_GEOS_LIST_PATH, schema_overrides={"geo_value": pl.Utf8})[["geo_type", "geo_value", "signal", "age_group"]]
-        keep_key_tuples = [tuple(x) for x in keep_key_df.iter_rows()]
         hook.run_template(
             sql=Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/{CONST.PIPELINE_ID}/postprocess_to_percent.sql"),
             params={
@@ -124,15 +120,14 @@ def nickel():
                 "value_col": "value",
                 "reference_col": "denom",
                 "keep_geos": tuple(CONST.UNCENSORED_GEOS),
-                "keep_specific_keys": keep_key_tuples,
+                "keep_specific_keys": read_keep_keys(),
             },
             context=context,
         )
 
     postprocess_to_percent = postprocess_to_percent_task(config["sum_7d_table_name"], config["perc_pos_std_table_name"])
 
-    # geomap county -> DP noise -> geomap other geos -> smooth; see
-    # docs/README.md § Step ordering, and why it is forced.
+    # This order is forced; see docs/README.md § Step ordering.
     geomapping_county_task = nickel_geomapping_county(
         from_table_name=config["normalized_table_name"],
         county_table_name=config["county_table_name"],
@@ -155,12 +150,7 @@ def nickel():
 
     @task
     def calculate_7d_sums(all_geos_table_name, sum_7d_table_name, **context):
-        """Smooth the noised, geomapped counts (value/denom/noise_var) into a fresh table.
-
-        Runs after geo-aggregation, one wide window pass over all three
-        columns. See docs/README.md § Wide vs. long, per step and
-        § Step ordering, and why it is forced.
-        """
+        """7-day SUM per series, one wide pass over value/denom/noise_var; see README § Wide vs. long, per step."""
         hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
         hook.run_template(
             sql=Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/common/smooth_long_table.sql"),
@@ -179,8 +169,7 @@ def nickel():
         log_rows(hook, CONST.PIPELINE_ID, sum_7d_table_name, step="summed")
 
         sum_7d_table = f"{CONST.PIPELINE_ID}.{sum_7d_table_name}"
-        # Drop incomplete-window rows the smoother NULLed rather than publish
-        # them -- see docs/README.md § Assumptions and contracts.
+        # Incomplete windows come out NULL; do not publish them.
         hook.run(f"DELETE FROM {sum_7d_table} WHERE value IS NULL OR denom IS NULL;")
         log_rows(hook, CONST.PIPELINE_ID, sum_7d_table_name, step="smoothed")
 
@@ -212,8 +201,7 @@ def nickel():
     )
 
     postprocess_to_percent >> versioning_tasks["before"]
-    # Cleanup must wait for versioning_ingest to complete before dropping the
-    # source table (derived_perc_pos_and_std_*), which versioning_ingest reads from.
+    # Cleanup drops the percent table, which versioning_ingest reads.
     versioning_tasks["after"] >> cleanup  # type: ignore[operator]
 
 

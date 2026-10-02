@@ -23,8 +23,8 @@ load_normalized_table  DuckDB: raw Parquet -> filter + clean + pivot encounterty
 geomap county       zip -> county, one wide count-like call -> nickel_long_county_*
                     (no primary key -- see below)
 DP noise            PRF-keyed Laplace on DAILY county numerator counts -> nickel_long_county_noised_*
-geomap other geos   county -> state/msa/hrr/census_*/nation, long, per target geo;
-                    seeded with the noised county rows -> nickel_long_all_geos_*
+geomap other geos   county -> msa/hrr/state, then state -> hhs/census_*/nation, long, per
+                    target geo; published series only -> nickel_long_all_geos_*
 calculate_7d_sums   one wide 7-day SUM window pass over value/denom/noise_var -> summed_pull_data_normalized_*
 calc_percent_positive  numerator/denominator -> percent + Wilson CI, clipped
 versioning          SCD2 ingest of the percent table
@@ -50,6 +50,15 @@ is not shared with other tasks on the worker.
 The published output is the percent-positive table
 (`derived_perc_pos_and_std_{source_date}`, `PERC_POS_TABLE_COLUMN_TYPES`), not
 the count tables.
+
+### Only published series are smoothed
+
+The percent step publishes every series of the uncensored geos (hhs, census_region, census_division, nation) plus the series listed in `utils/geo_keep_list.csv` (county, msa, hrr and state keys that are published anyway).
+`nickel_geomapping_other_geos` applies that same filter when it builds the all-geos table, so smoothing and the percent step only see published series.
+On the 20260814 snapshot that is ~6,300 of the ~293,000 series the geomaps produce, or ~2-3M rows instead of ~88M.
+Smoothing is per series (every CTE in `smooth_long_table.sql` partitions by the series key), so this changes no published value.
+What it removes is the smoothed intermediate for the censored, non-keep-list series, which the cleanup task dropped anyway.
+`postprocess_to_percent.sql` keeps its own copy of the filter as the publish gate, so publication does not depend on this performance step.
 
 ### Count space
 
@@ -79,12 +88,6 @@ The rule and the benchmarks behind it are in
 - **county → other geos geomap: long.** The table is long by then, so one call
   per target geo covers every signal, grouped by
   `signal, age_group, time_value`.
-- **Nested geos come from state, not county.** Every state maps to
-  exactly one hhs region, census region, census division, and the nation
-  (crosswalk weight 1), so those four aggregate the ~2.6M-row state table
-  instead of the ~57M-row county table: ~10s each instead of ~400s. The
-  sums are the same up to float summation order (~1e-13 relative), and
-  noise_var still adds exactly, since weight-1 sums of sums are sums.
 - **Smoothing: wide, one pass.** `smooth_long_table` smooths `value`,
   `denom`, and `noise_var` as three `value_cols` over one shared scaffold,
   each gated on its own present count. Long (melt -> smooth with `measure`
@@ -95,6 +98,13 @@ The rule and the benchmarks behind it are in
   it stays NULL either way). The two shapes produce bit-identical output
   (checked on a 3.2M-row subset). Long melted ~88M rows into ~263M and took
   over 95 minutes locally; wide is one pass over the ~88M.
+
+### Nested geos
+
+Every state maps to exactly one hhs region, census region, census division, and the nation (crosswalk weight 1).
+Those four geos therefore aggregate the state table (~2.6M rows) instead of the county table (~57M rows): ~10s each instead of ~400s.
+The sums equal the county-based sums up to float summation order (~1e-13 relative, far below versioning's `value_tolerance` of ~1.5e-8), and `noise_var` still adds exactly, since weight-1 sums of sums are sums.
+`raise_on_non_nested_geos` checks the pinned crosswalk at run time and fails the task if any state is missing from, or split across, one of these geos.
 
 ### Step ordering
 
