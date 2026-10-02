@@ -55,7 +55,7 @@ the count tables.
 
 The percent step publishes every series of the uncensored geos (hhs, census_region, census_division, nation) plus the series listed in `utils/geo_keep_list.csv` (county, msa, hrr and state keys that are published anyway).
 `nickel_geomapping_other_geos` applies that same filter when it builds the all-geos table, so smoothing and the percent step only see published series.
-On the 20260814 snapshot that is ~6,300 of the ~293,000 series the geomaps produce, or ~2-3M rows instead of ~88M.
+On the 20260814 snapshot that is ~6,300 of the ~293,000 series the geomaps produce, or 3.6M rows instead of 88M.
 Smoothing is per series (every CTE in `smooth_long_table.sql` partitions by the series key), so this changes no published value.
 What it removes is the smoothed intermediate for the censored, non-keep-list series, which the cleanup task dropped anyway.
 `postprocess_to_percent.sql` keeps its own copy of the filter as the publish gate, so publication does not depend on this performance step.

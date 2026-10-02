@@ -37,7 +37,6 @@ from dags.common.pipeline.utils.dp_noise import (
     derive_source_secret,
     noise_counts_prf,
     noise_long_table,
-    noise_measure_rows,
     raise_on_invalid_measures,
     resolve_dp_config,
 )
@@ -338,54 +337,6 @@ def test_long_table_noises_and_passes_through(pg_cursor):
     assert "user_count_noise_var" not in rows
     assert "noise_var" not in cols
     assert rows["user_count"]["u"] is None and rows["user_count"]["key_version"] is None
-
-
-def test_measure_rows_match_long_table(pg_cursor):
-    """noise_measure_rows is a one-pass reshaping of noise_long_table, not new
-    noise: every noised value must equal noise_long_table's bit for bit, the
-    variance column must equal its `<measure>_noise_var` row, passthrough rows
-    must keep their value with NULL variance, and carried columns ride along."""
-    cur = pg_cursor
-    cur.execute(
-        "DROP TABLE IF EXISTS _dp_test_in;"
-        "CREATE TABLE _dp_test_in (geo_value text, time_value text, measure text, value double precision, denom double precision);"
-        "INSERT INTO _dp_test_in VALUES"
-        " ('06001','2025-07-01','flu',34.0,100.0),"
-        " ('06003','2025-07-01','flu',0.0,0.0),"
-        " ('06001','2025-07-01','covid',2.0,100.0),"
-        " ('06001','2025-07-02','covid',5.0,90.0),"
-        " ('06001','2025-07-01','total',100.0,100.0);"
-    )
-    kwargs = dict(
-        secret_key=_KEY,
-        measure_epsilons={"flu": 4.0, "covid": Fraction(1, 3)},
-        passthrough_measures={"total"},
-        measure_col="measure",
-    )
-    long_sql, long_params = noise_long_table("_dp_test_in", **kwargs)
-    cur.execute(long_sql, long_params)
-    cols = [c.name for c in cur.description]
-    long_rows = {
-        (row[cols.index("geo_value")], row[cols.index("time_value")], row[cols.index("measure")]): row[cols.index("value")]
-        for row in cur.fetchall()
-    }
-
-    sql, params = noise_measure_rows(
-        "_dp_test_in", select_cols=["geo_value", "time_value", "measure", "denom"], **kwargs
-    )
-    cur.execute(sql, params)
-    cols = [c.name for c in cur.description]
-    assert cols == ["geo_value", "time_value", "measure", "denom", "value", "noise_var"]
-    rows = cur.fetchall()
-    assert len(rows) == 5
-
-    for geo, time, measure, denom, value, noise_var in rows:
-        key = (geo, time, measure)
-        assert value == long_rows[key], f"value drift at {key}"
-        assert noise_var == long_rows.get((geo, time, f"{measure}_noise_var"))
-    by_key = {row[:3]: row for row in rows}
-    assert by_key[("06001", "2025-07-01", "total")][3:] == (100.0, 100.0, None)
-    assert by_key[("06001", "2025-07-02", "covid")][3] == 90.0
 
 
 def test_validation_rejects_unlisted_measure(pg_cursor):

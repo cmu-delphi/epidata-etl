@@ -11,8 +11,9 @@ from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.pipeline.operators.geomap_operator import run_geomap
 from dags.common.pipeline.utils.crosswalk import CROSSWALK_SCHEMA, resolve_crosswalk_table
 from dags.common.pipeline.utils.dp_noise import (
+    NOISE_VAR_SUFFIX,
     derive_source_secret,
-    noise_measure_rows,
+    noise_long_table,
     raise_on_invalid_measures,
     resolve_dp_config,
 )
@@ -148,8 +149,11 @@ def nickel_geomapping_county(
         context=context,
     )
 
-    # Stats for the one-scan DP read; no index needed.
-    pg_hook.run(f"ANALYZE {CONST.PIPELINE_ID}.{county_table_name};")
+    # Index + stats for the DP step's self-joins on the key.
+    pg_hook.run(
+        f"CREATE INDEX ON {CONST.PIPELINE_ID}.{county_table_name} (signal, geo_value, time_value, age_group);\n"
+        f"ANALYZE {CONST.PIPELINE_ID}.{county_table_name};"
+    )
 
     # Staging rows == rows per signal.
     log_rows(pg_hook, CONST.PIPELINE_ID, staging_wide, step="geomapped_county_per_signal")
@@ -263,15 +267,22 @@ def dp_noise_nickel_table(county_table_name: str, noised_table_name: str, source
         measure_col="signal",
         key_cols=CONST.DP_KEY_COLS,
     )
-    # One pass: each row keeps denom and gains its noised value and noise_var
-    # (NULL for passthrough).
-    noise_sql, params = noise_measure_rows(
+    noise_sql, params = noise_long_table(
         full_table,
         secret_key=derive_source_secret(f"{CONST.DP_SOURCE_KEY_BASE}-{config.key_epoch}"),
-        select_cols=[c for c in CONST.LONG_TABLE_COLUMN_TYPES if c not in ("value", "noise_var")],
+        key_version=config.key_version,
         algo=config.algo,
         **dp_kwargs,
     )
+
+    # noise_long_table emits long rows plus a <signal>_noise_var row per noised
+    # row; join both back onto the county rows to keep denom.
+    long_cols = ", ".join(
+        "n.value" if c == "value" else "nv.value AS noise_var" if c == "noise_var" else f"t.{c}"
+        for c in CONST.LONG_TABLE_COLUMN_TYPES
+    )
+    join_cond = " AND ".join(f"t.{c} = n.{c}" for c in (*CONST.DP_KEY_COLS, "signal"))
+    nv_join_cond = " AND ".join(f"t.{c} = nv.{c}" for c in CONST.DP_KEY_COLS)
 
     conn = pg_hook.get_conn()
     try:
@@ -280,7 +291,10 @@ def dp_noise_nickel_table(county_table_name: str, noised_table_name: str, source
             cur.execute(f"DROP TABLE IF EXISTS {CONST.PIPELINE_ID}.{noised_table_name}")
             cur.execute(
                 f"CREATE TABLE {CONST.PIPELINE_ID}.{noised_table_name} WITH (autovacuum_enabled = false) AS "
-                f"SELECT {', '.join(CONST.LONG_TABLE_COLUMN_TYPES)} FROM ({noise_sql}) noised",
+                f"WITH n AS ({noise_sql}) "
+                f"SELECT {long_cols} FROM {full_table} t "
+                f"JOIN n ON {join_cond} "
+                f"LEFT JOIN n nv ON {nv_join_cond} AND nv.signal = t.signal || '{NOISE_VAR_SUFFIX}'",
                 params,
             )
             # Stats for the other-geos crosswalk joins.

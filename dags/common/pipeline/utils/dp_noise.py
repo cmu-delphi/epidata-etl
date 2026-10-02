@@ -198,19 +198,14 @@ _U_FOLD = "( ('x' || encode(substring(d from 1 for 6), 'hex'))::bit(48)::bigint:
 _NOISE = "( -b * sign(u - 0.5e0) * ln(1e0 - 2e0 * abs(u - 0.5e0)) )"
 
 
-def _key_sql(key_cols: Sequence[str], measure_sql: str, eps_tok_sql: str) -> str:
-    """Canonical key string: identity fields ascending by column name, then
-    measure, then epsilon token -- a frozen serialization
+def _key_expr(key_cols: Sequence[str], measure_param: str, eps_tok_param: str) -> str:
+    """Canonical key string for one measure's rows: identity fields ascending by
+    column name, then measure, then epsilon token -- a frozen serialization
     (docs/DIFFERENTIAL_PRIVACY.md appendix C). The no-'|'-in-fields guard is
     enforced by `raise_on_invalid_measures`."""
     sep = f" || '{_KEY_SEPARATOR}' || "
     fields = sep.join(f"{c}::text" for c in sorted(key_cols))
-    return f"{fields}{sep}{measure_sql}{sep}{eps_tok_sql}"
-
-
-def _key_expr(key_cols: Sequence[str], measure_param: str, eps_tok_param: str) -> str:
-    """`_key_sql` for one measure's rows, with measure and epsilon token as bind parameters."""
-    return _key_sql(key_cols, f"%({measure_param})s", f"%({eps_tok_param})s")
+    return f"{fields}{sep}%({measure_param})s{sep}%({eps_tok_param})s"
 
 
 def noise_counts_prf(
@@ -349,78 +344,6 @@ WHERE {measure_col} = ANY(%(passthrough)s)
     if not branches:
         raise ValueError("measure_epsilons and passthrough_measures are both empty")
     return "\nUNION ALL\n".join(branches), params
-
-
-def noise_measure_rows(
-    from_table: str,
-    *,
-    secret_key: bytes,
-    measure_epsilons: "Mapping[str, Fraction | int | float]",
-    passthrough_measures: Collection[str],
-    select_cols: Sequence[str],
-    measure_col: str = "measure",
-    key_cols: Sequence[str] = ("geo_value", "time_value"),
-    value_col: str = "value",
-    noise_var_col: str = "noise_var",
-    algo: str = DEFAULT_ALGO,
-) -> tuple[str, dict]:
-    """Build (sql, params) noising a long count table in one pass, keeping its other columns.
-
-    The noise is the same as `noise_long_table`'s: the same canonical key, fold,
-    and Laplace term, so each row gets the same `u` and noised value. The
-    difference is the output shape. Each row keeps `select_cols` unchanged
-    and carries its count-space variance `2b^2` in `noise_var_col`, instead of
-    a separate `<measure>_noise_var` measure row. One scan of `from_table`
-    with no self-join, for consumers that would otherwise join
-    `noise_long_table`'s output back onto the source rows.
-
-    Output columns: `select_cols`, `value_col`, `noise_var_col`. Passthrough
-    rows keep their value with a NULL `noise_var_col`. Rows whose measure is in
-    neither set are dropped; run `raise_on_invalid_measures` first. No
-    provenance columns are emitted.
-    """
-    if algo != DEFAULT_ALGO:
-        raise NotImplementedError(f"algo {algo!r} not implemented; only {DEFAULT_ALGO!r}")
-    if not measure_epsilons:
-        raise ValueError("measure_epsilons is empty")
-    params: dict = {"secret_key": secret_key}
-    eps_rows = []
-    for ii, (measure, epsilon) in enumerate(sorted(measure_epsilons.items())):
-        scale = count_noise_scale(epsilon)
-        params.update(
-            {
-                f"measure_{ii}": measure,
-                f"eps_tok_{ii}": _epsilon_token(epsilon),
-                f"b_{ii}": scale,
-                f"noise_var_{ii}": 2.0 * scale * scale,
-            }
-        )
-        eps_rows.append(
-            f"(%(measure_{ii})s, %(eps_tok_{ii})s, %(b_{ii})s::double precision, %(noise_var_{ii})s::double precision)"
-        )
-    for ii, measure in enumerate(sorted(passthrough_measures)):
-        params[f"passthrough_{ii}"] = measure
-        eps_rows.append(f"(%(passthrough_{ii})s, NULL, NULL::double precision, NULL::double precision)")
-
-    carried = ", ".join(select_cols)
-    key = _key_sql(key_cols, measure_col, "_dp_eps_tok")
-    sql = f"""
-SELECT {carried},
-       CASE WHEN b IS NULL THEN {value_col} ELSE ({value_col} + {_NOISE}) END AS {value_col},
-       _dp_noise_var AS {noise_var_col}
-FROM (
-    SELECT {carried}, {value_col}, _dp_b AS b, _dp_noise_var, {_U_FOLD} AS u
-    FROM (
-        SELECT {carried}, {value_col}, _dp_b, _dp_noise_var,
-               CASE WHEN _dp_eps_tok IS NOT NULL
-                    THEN hmac(convert_to({key}, 'UTF8'), %(secret_key)s, 'sha256') END AS d
-        FROM {from_table}
-        JOIN (VALUES {", ".join(eps_rows)}) AS _dp_eps(_dp_measure, _dp_eps_tok, _dp_b, _dp_noise_var)
-            ON {measure_col} = _dp_measure
-    ) hashed
-) folded
-"""
-    return sql, params
 
 
 def raise_on_invalid_measures(
