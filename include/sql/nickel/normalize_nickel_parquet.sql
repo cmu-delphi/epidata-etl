@@ -26,6 +26,10 @@ WITH filtered AS (
         -- Future dates and junk sentinels (README § Data quality).
         AND parquet_source.reference_date <= strptime('{{ params.now }}', '%Y%m%d')::DATE
         AND parquet_source.reference_date >= GREATEST('2010-01-01'::DATE, '{{ params.reference_date_cutoff }}'::DATE)
+        -- time_window_days < 0 keeps the full history (README § Time window).
+        {% if params.time_window_days >= 0 -%}
+        AND parquet_source.reference_date >= strptime('{{ params.now }}', '%Y%m%d')::DATE - {{ params.time_window_days }}
+        {% endif -%}
 )
 SELECT
     state,

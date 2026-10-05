@@ -120,6 +120,14 @@ KEEP_GEOS_LIST_PATH = files(f"dags.delphi_{PIPELINE_ID}.utils") / "geo_keep_list
 # TODO TEMPORARY scaffolding -- see docs/README.md § Temporary scaffolding.
 REFERENCE_DATE_CUTOFF = "2025-01-01"
 
+# Days back from the source date that normalize keeps and versioning scans.
+# The smoother drops each series' first SMOOTHING_WINDOW_DAYS - 1 days, so the
+# warm-up gives the oldest published day a full window. See README § Time window.
+SMOOTHING_WINDOW_DAYS = 7
+WARMUP_DAYS = SMOOTHING_WINDOW_DAYS - 1
+PUBLISH_WINDOW_DAYS = 90
+TIME_WINDOW_DAYS = PUBLISH_WINDOW_DAYS + WARMUP_DAYS
+
 # Vendor queries were finalized on this date; the backfill skips earlier drops.
 FIRST_VALID_SOURCE_DATE = "2026-07-30"
 

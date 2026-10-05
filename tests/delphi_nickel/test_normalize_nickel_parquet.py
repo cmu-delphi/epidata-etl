@@ -8,7 +8,7 @@ the "<1" + "1-4" -> "0-4" merge, the "All" stratum (unknown age included, then
 dropped as its own stratum), and the encountertype pivot.
 """
 
-from datetime import date
+from datetime import date, timedelta
 
 import jinja2
 import polars as pl
@@ -39,7 +39,7 @@ def _raw_row(state="PA", zip_code="15213", age_group="18-49", encountertype="del
 def normalize(pg_hook_delphi, tmp_path):
     """Write raw rows to a parquet, normalize it into Postgres, return the table as polars."""
 
-    def _normalize(rows: list[dict]) -> pl.DataFrame:
+    def _normalize(rows: list[dict], time_window_days: int = -1) -> pl.DataFrame:
         parquet_path = tmp_path / "raw.parquet"
         pl.DataFrame(
             rows,
@@ -56,6 +56,7 @@ def normalize(pg_hook_delphi, tmp_path):
             params={
                 "now": SOURCE_DATE,
                 "reference_date_cutoff": CONST.REFERENCE_DATE_CUTOFF,
+                "time_window_days": time_window_days,
                 "geo_cols": list(CONST.RAW_LOCATION_COLUMNS) + ["age_group"],
                 "encountertypes_to_keep": tuple(CONST.ENCOUNTERTYPES_MAP),
                 "encountertype_map": list(CONST.ENCOUNTERTYPES_MAP.items()),
@@ -133,6 +134,26 @@ def test_filters_dates(normalize):
         ]
     )
     assert result["time_value"].unique().to_list() == [DAY]
+
+
+def test_time_window_keeps_window_days_back_from_source_date(normalize):
+    source = date(2026, 8, 1)
+    window_start = source - timedelta(days=CONST.TIME_WINDOW_DAYS)
+    result = normalize(
+        [
+            _raw_row(day=source),
+            _raw_row(day=window_start),
+            _raw_row(day=window_start - timedelta(days=1), count=100),
+        ],
+        time_window_days=CONST.TIME_WINDOW_DAYS,
+    )
+    assert sorted(result["time_value"].unique().to_list()) == [window_start, source]
+
+
+def test_negative_time_window_keeps_history_back_to_cutoff(normalize):
+    cutoff = date.fromisoformat(CONST.REFERENCE_DATE_CUTOFF)
+    result = normalize([_raw_row(day=cutoff), _raw_row(day=DAY)], time_window_days=-1)
+    assert sorted(result["time_value"].unique().to_list()) == [cutoff, DAY]
 
 
 def test_drops_rows_with_every_key_null(normalize):

@@ -19,7 +19,21 @@ from dags.common.asset.utils.helper_functions import (
 )
 from dags.common.core import constants as GLOBAL_CONST
 
-DAG_PARAMS = GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS | GLOBAL_CONST.DAG_CONTROL_PARAMS
+DAG_PARAMS = (
+    GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS
+    | GLOBAL_CONST.DAG_CONTROL_PARAMS
+    | {
+        # Overrides the global -1: each pull carries all of history, so the pipeline narrows it.
+        "time_window_days": Param(
+            default=CONST.TIME_WINDOW_DAYS,
+            type="integer",
+            description=(
+                "Days of history, back from the source date, that normalize keeps and "
+                "that versioning scans for previous versions. -1 processes the pull in full."
+            ),
+        )
+    }
+)
 
 
 @dag(

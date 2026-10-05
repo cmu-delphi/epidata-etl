@@ -4,7 +4,7 @@ from datetime import datetime
 
 import pendulum
 import structlog
-from airflow.sdk import Metadata, dag, task
+from airflow.sdk import Metadata, Param, dag, task
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nickel.utils.constants as CONST
@@ -16,7 +16,22 @@ from dags.common.asset.utils.helper_functions import (
 )
 
 DAG_PARAMS = (
-    GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS | GLOBAL_CONST.DAG_CONTROL_PARAMS | GLOBAL_CONST.BACKFILL_DAG_RUN_PARAMS
+    GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS
+    | GLOBAL_CONST.DAG_CONTROL_PARAMS
+    | GLOBAL_CONST.BACKFILL_DAG_RUN_PARAMS
+    | {
+        # apply_backfill_order_flags stamps this per entry (forcing -1 on the
+        # first), and it rides to the pipeline in the asset event extra.
+        "time_window_days": Param(
+            default=CONST.TIME_WINDOW_DAYS,
+            type="integer",
+            description=(
+                "Days of history each replayed pull contributes, counting back from its "
+                "source date. -1 processes a pull in full; the first entry of the backfill "
+                "always gets -1 so the bootstrap ingests all of history."
+            ),
+        )
+    }
 )
 
 
@@ -80,7 +95,7 @@ def nickel_backfill_dag():
         result = sorted(
             (s3_file.__dict__ for s3_file in s3_files), key=lambda f: (f["source_date"], str(f["delphi_ts"]))
         )
-        apply_backfill_order_flags(result, context)
+        apply_backfill_order_flags(result, context, date_key="source_date")
 
         if not result:
             logger.warning("No nickel files in date range; nothing to backfill")
