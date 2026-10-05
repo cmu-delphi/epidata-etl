@@ -68,7 +68,7 @@ def raise_on_non_nested_geos(pg_hook: PostgresHookDelphi, crosswalk_table_name: 
 def nickel_geomapping_county(
     from_table_name: str,
     county_table_name: str,
-    source_date_str: str,
+    table_suffix: str,
     crosswalk_version_id: int,
     **context,
 ):
@@ -99,7 +99,7 @@ def nickel_geomapping_county(
     # fill_zero, not fill_ave: see docs/README.md § Assumptions and contracts.
     fill_type = "zero"
 
-    staging_wide = f"nickel_geo_staging_wide_{source_date_str}"
+    staging_wide = f"nickel_geo_staging_wide_{table_suffix}"
 
     measure_cols = list(CONST.SIGNAL_ENCOUNTERTYPE_COLUMNS)
     run_geomap(
@@ -164,7 +164,7 @@ def nickel_geomapping_county(
 def nickel_geomapping_other_geos(
     noised_table_name: str,
     all_geos_table_name: str,
-    source_date_str: str,
+    table_suffix: str,
     crosswalk_version_id: int,
     **context,
 ):
@@ -197,7 +197,7 @@ def nickel_geomapping_other_geos(
     )
 
     def geoagg_table_name(geo_res: str) -> str:
-        return f"nickel_geoagg_fz__{geo_res}__{source_date_str}"
+        return f"nickel_geoagg_fz__{geo_res}__{table_suffix}"
 
     from_county = [geo for geo in CONST.GEOS if geo != "county" and geo not in CONST.STATE_NESTED_GEOS]
     # State first: the nested geos read its output table.

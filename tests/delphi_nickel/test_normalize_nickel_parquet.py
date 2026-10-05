@@ -15,6 +15,7 @@ import polars as pl
 import pytest
 
 import dags.delphi_nickel.utils.constants as CONST
+from dags.delphi_nickel.utils.history_chunks import normalize_date_bounds
 from tests.conftest import CONSTS, get_table_data_query
 
 SQL = CONSTS.SQL_ROOT / "nickel" / "normalize_nickel_parquet.sql"
@@ -39,7 +40,7 @@ def _raw_row(state="PA", zip_code="15213", age_group="18-49", encountertype="del
 def normalize(pg_hook_delphi, tmp_path):
     """Write raw rows to a parquet, normalize it into Postgres, return the table as polars."""
 
-    def _normalize(rows: list[dict], time_window_days: int = -1) -> pl.DataFrame:
+    def _normalize(rows: list[dict], time_window_days: int = -1, chunk_end: str | None = None) -> pl.DataFrame:
         parquet_path = tmp_path / "raw.parquet"
         pl.DataFrame(
             rows,
@@ -54,9 +55,9 @@ def normalize(pg_hook_delphi, tmp_path):
         ).write_parquet(parquet_path)
         select_sql = jinja2.Template(SQL.read_text()).render(
             params={
-                "now": SOURCE_DATE,
-                "reference_date_cutoff": CONST.REFERENCE_DATE_CUTOFF,
-                "time_window_days": time_window_days,
+                **dict(
+                    zip(("date_from", "date_to"), normalize_date_bounds(SOURCE_DATE, time_window_days, chunk_end))
+                ),
                 "geo_cols": list(CONST.RAW_LOCATION_COLUMNS) + ["age_group"],
                 "encountertypes_to_keep": tuple(CONST.ENCOUNTERTYPES_MAP),
                 "encountertype_map": list(CONST.ENCOUNTERTYPES_MAP.items()),
@@ -154,6 +155,30 @@ def test_negative_time_window_keeps_history_back_to_cutoff(normalize):
     cutoff = date.fromisoformat(CONST.REFERENCE_DATE_CUTOFF)
     result = normalize([_raw_row(day=cutoff), _raw_row(day=DAY)], time_window_days=-1)
     assert sorted(result["time_value"].unique().to_list()) == [cutoff, DAY]
+
+
+def test_history_chunk_keeps_only_its_span(normalize):
+    chunk_start, chunk_end = date(2016, 3, 1), date(2016, 8, 27)
+    window = (date(2026, 8, 1) - chunk_start).days + CONST.CHUNK_PAD_DAYS
+    warmup_start = chunk_start - timedelta(days=CONST.CHUNK_PAD_DAYS)
+    result = normalize(
+        [
+            _raw_row(day=warmup_start),
+            _raw_row(day=chunk_end),
+            _raw_row(day=warmup_start - timedelta(days=1), count=100),
+            _raw_row(day=chunk_end + timedelta(days=CONST.CHUNK_PAD_DAYS)),
+            _raw_row(day=chunk_end + timedelta(days=CONST.CHUNK_PAD_DAYS + 1), count=100),
+        ],
+        time_window_days=window,
+        chunk_end="20160827",
+    )
+    pad_end = chunk_end + timedelta(days=CONST.CHUNK_PAD_DAYS)
+    assert sorted(result["time_value"].unique().to_list()) == [warmup_start, chunk_end, pad_end]
+
+
+def test_history_chunk_still_drops_junk_dates_before_2010(normalize):
+    result = normalize([_raw_row(day=date(2009, 12, 31)), _raw_row(day=date(2010, 1, 1))], time_window_days=7000)
+    assert result["time_value"].unique().to_list() == [date(2010, 1, 1)]
 
 
 def test_drops_rows_with_every_key_null(normalize):

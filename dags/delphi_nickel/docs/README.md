@@ -65,7 +65,28 @@ Versioning never deletes, so those days keep their previous value.
 Why 90 days: comparing the 08-07 and 08-28 pulls, reporting lag settled within about 30 days, so 90 leaves margin.
 The vendor also shifts older history by about 1% per pull at every age, which no window captures.
 A full-history run (`time_window_days = -1`) refreshes it, back to `REFERENCE_DATE_CUTOFF`.
-Backfills always run their first pull this way to bootstrap history.
+Backfills run their first pull this way to bootstrap history, unless `bootstrap_full_history` is off.
+
+### History load
+
+A history load fills in all of history from one pull, as one version.
+Later pulls only re-version the last `PUBLISH_WINDOW_DAYS`, so older dates keep that single version.
+One pipeline run over the whole pull is too big, so the load splits it into date chunks.
+
+Run `nickel_asset_backfill` with `history_chunk_days > 0`, for example 180.
+It takes only the latest pull in `start_date`..`end_date` and emits one asset event per chunk, from the pull's source date back to `history_start_date`.
+Every chunk is versioned under the pull's source date.
+Chunks of one pull get their own table suffix (`{source_date}_{chunk_start}`) and run-queue key, so they can not collide.
+
+Each chunk reads `CHUNK_PAD_DAYS` (28) extra days on each side, clamped to the pull date, and `calculate_7d_sums` cuts the smoothed rows back to the chunk.
+The smoother starts and ends each series at its own first and last real day.
+Without the pad, a series with a hole at a chunk edge would lose its first day or two in that chunk.
+With the pad, chunked output equals one full run, except for a series that resumes after a gap longer than the pad, right at a chunk edge.
+That series loses at most 2 days at the resume (see `test_history_chunk_smoothing.py`).
+
+Chunks go newest first.
+The versioning ledger check fails if the first ingest into an empty versioned table writes no rows, and the oldest chunks are almost empty: vendor coverage starts in 2015.
+Keep `max_concurrent_pipeline_runs` at 1 so that order holds.
 
 ### Only published series are smoothed
 

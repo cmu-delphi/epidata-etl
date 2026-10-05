@@ -127,6 +127,11 @@ SMOOTHING_WINDOW_DAYS = 7
 WARMUP_DAYS = SMOOTHING_WINDOW_DAYS - 1
 PUBLISH_WINDOW_DAYS = 90
 TIME_WINDOW_DAYS = PUBLISH_WINDOW_DAYS + WARMUP_DAYS
+# History-load chunks read this many extra days on each side and cut the
+# smoothed rows back to the chunk. The smoother starts and ends each series at
+# its own first and last real day, so without the pad a series with a hole at a
+# chunk edge would lose days there. See README § History load.
+CHUNK_PAD_DAYS = 4 * SMOOTHING_WINDOW_DAYS
 
 # Vendor queries were finalized on this date; the backfill skips earlier drops.
 FIRST_VALID_SOURCE_DATE = "2026-07-30"

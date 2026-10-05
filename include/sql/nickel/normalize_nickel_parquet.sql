@@ -23,13 +23,10 @@ WITH filtered AS (
     WHERE
         NOT ({% for key in params.geo_cols %}parquet_source.{{ key }} IS NULL{{ " AND " if not loop.last }}{% endfor %})
         AND parquet_source.encountertype IN {{ params.encountertypes_to_keep }}
-        -- Future dates and junk sentinels (README § Data quality).
-        AND parquet_source.reference_date <= strptime('{{ params.now }}', '%Y%m%d')::DATE
-        AND parquet_source.reference_date >= GREATEST('2010-01-01'::DATE, '{{ params.reference_date_cutoff }}'::DATE)
-        -- time_window_days < 0 keeps the full history (README § Time window).
-        {% if params.time_window_days >= 0 -%}
-        AND parquet_source.reference_date >= strptime('{{ params.now }}', '%Y%m%d')::DATE - {{ params.time_window_days }}
-        {% endif -%}
+        -- The run's date span (README § Time window), which also drops future dates.
+        AND parquet_source.reference_date BETWEEN '{{ params.date_from }}'::DATE AND '{{ params.date_to }}'::DATE
+        -- Junk sentinels (README § Data quality).
+        AND parquet_source.reference_date >= '2010-01-01'::DATE
 )
 SELECT
     state,
