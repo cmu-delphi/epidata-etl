@@ -133,7 +133,9 @@ def extract_present(
 
 
 def merge_nhsn_into_long_table(from_table_name, signal, geo_res, load_table_prefix, file_ts, **context):
-    insert_fill_type = "source"
+    # Extract-only geos pass through from the source. The other geos come from
+    # run_geomap with missing_fill_ave=False, so missing states are zero-filled.
+    insert_fill_type = "source" if geo_res in CONST.EXTRACT_ONLY_GEOS else "zero"
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     pg_hook.run_template(
         sql=f"""
