@@ -57,8 +57,15 @@ def nickel():
         versioning_config = resolve_config_bundle(
             GLOBAL_CONST.VERSIONING_CONFIG, triggering_asset_events, CONST.ASSET, context
         )
+        # An event from before this param existed carries an explicit null, and
+        # resolve_config_bundle only fills ABSENT keys. Use this source's default.
+        if versioning_config.get("time_window_days") is None:
+            versioning_config["time_window_days"] = CONST.TIME_WINDOW_DAYS
         return {
             **{k: v for k, v in asset_metadata.items() if k not in versioning_config},
+            # Top-level on purpose: XComArg.__getitem__ replaces the key instead of
+            # nesting, so config["versioning_config"]["time_window_days"] is None.
+            "time_window_days": versioning_config["time_window_days"],
             "normalized_table_name": f"pull_data_normalized_{source_date}",
             "perc_pos_std_table_name": f"derived_perc_pos_and_std_{source_date}",
             "sum_7d_table_name": f"summed_pull_data_normalized_{source_date}",
@@ -76,7 +83,7 @@ def nickel():
     # The s3-to-sql queue runs one task per worker, so DuckDB's ~1GB is not
     # shared. See docs/README.md § Normalize in DuckDB, before Postgres.
     @task(pool="postgres_pool", queue="s3-to-sql", trigger_rule="none_failed_min_one_success")
-    def load_normalized_table(filename, normalized_table_name, source_date, **context):
+    def load_normalized_table(filename, normalized_table_name, source_date, time_window_days, **context):
         hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
         select_sql = hook.render_sql(
             sql=Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/{CONST.PIPELINE_ID}/normalize_nickel_parquet.sql"),
@@ -84,6 +91,8 @@ def nickel():
                 "now": source_date,
                 # TEMPORARY scaffolding -- see docs/README.md § Temporary scaffolding.
                 "reference_date_cutoff": CONST.REFERENCE_DATE_CUTOFF,
+                # Same span versioning scans, so normalize never emits a row outside it.
+                "time_window_days": time_window_days,
                 "geo_cols": list(CONST.RAW_LOCATION_COLUMNS.keys()) + ["age_group"],
                 "encountertypes_to_keep": tuple(CONST.ENCOUNTERTYPES_MAP.keys()),
                 # Rename delphi_* buckets to the ip/op/ed signal suffixes.
@@ -104,7 +113,9 @@ def nickel():
         )
         log_rows(hook, CONST.PIPELINE_ID, normalized_table_name, step="normalized")
 
-    load_normalized = load_normalized_table(config["filename"], config["normalized_table_name"], config["source_date"])
+    load_normalized = load_normalized_table(
+        config["filename"], config["normalized_table_name"], config["source_date"], config["time_window_days"]
+    )
 
     # Percent positive + Wilson CI + publish gate; see postprocess_to_percent.sql.
     @task
@@ -161,7 +172,7 @@ def nickel():
                 "partition_cols": ["signal", "geo_type", "geo_value", "age_group", "fill_method"],
                 "value_cols": ["value", "denom", "noise_var"],
                 "agg": "sum",
-                "window_periods": 7,
+                "window_periods": CONST.SMOOTHING_WINDOW_DAYS,
                 "min_required": 5,
             },
             context=context,

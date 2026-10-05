@@ -51,6 +51,22 @@ The published output is the percent-positive table
 (`derived_perc_pos_and_std_{source_date}`, `PERC_POS_TABLE_COLUMN_TYPES`), not
 the count tables.
 
+### Time window
+
+Every vendor pull carries all of history, but a run only processes `time_window_days` days back from the pull's source date.
+Normalize drops older rows, and versioning compares only that span, so older rows keep their last published version.
+The default, `TIME_WINDOW_DAYS`, is 90 published days plus 6 warm-up days.
+The smoother drops each series' first 6 days, so the warm-up gives the oldest published day a full 7-day window.
+
+Inside the window, values match a full-history run: DP noise is keyed per row, and smoothing and geo aggregation work per series and per day.
+One exception: a series with no data on the window's first day loses up to 6 more days at the oldest edge.
+Versioning never deletes, so those days keep their previous value.
+
+Why 90 days: comparing the 08-07 and 08-28 pulls, reporting lag settled within about 30 days, so 90 leaves margin.
+The vendor also shifts older history by about 1% per pull at every age, which no window captures.
+A full-history run (`time_window_days = -1`) refreshes it, back to `REFERENCE_DATE_CUTOFF`.
+Backfills always run their first pull this way to bootstrap history.
+
 ### Only published series are smoothed
 
 The percent step publishes every series of the uncensored geos (hhs, census_region, census_division, nation) plus the series listed in `utils/geo_keep_list.csv` (county, msa, hrr and state keys that are published anyway).
@@ -255,6 +271,7 @@ The `reference_date_cutoff` filter in `normalize_nickel_parquet.sql` and
 `CONST.REFERENCE_DATE_CUTOFF` exist only so an oversized ~203M-row snapshot
 fits through the pipeline in one run.
 Backfill the older `reference_date`s separately, then delete both.
+With the time window in place, the cutoff only bounds full-history runs (`time_window_days = -1`).
 
 ## Raw parquet schema
 
