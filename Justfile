@@ -402,3 +402,19 @@ regression-test revision dag_id="" respawn="false" base="development":
     maybe_respawn
     clean_run
     compare
+
+#
+# Raw buckets: dev and prod pull independently, so dev's raw files drift from prod's.
+# s3-promote and s3-reset-dev are dry runs unless you pass --no-dry-run.
+#
+# Per-source dev vs prod key counts.
+s3-drift *args:
+    uv run tools/etl_utils.py s3-drift {{args}}
+
+# Copy dev's raw files for a source into prod, once, when its DAG goes to prod. Only adds.
+s3-promote source *args:
+    uv run tools/etl_utils.py s3-sync dev:{{source}}/ prod:{{source}}/ {{args}}
+
+# Replace dev's raw files for a source with prod's. Rebuild the dev tables for it afterwards.
+s3-reset-dev source *args:
+    uv run tools/etl_utils.py s3-sync prod:{{source}}/ dev:{{source}}/ --delete {{args}}
