@@ -61,7 +61,6 @@ def insert_all_signals(
     long_table_name: str,
     crosswalk_table_name: str,
     signal_prefix: str,
-    today_date: str,
     **context,
 ):
     """Insert raw + smoothed signals for every geo_res.
@@ -80,20 +79,11 @@ def insert_all_signals(
     compute yet regardless. `signal_prefix` ("covid_ag" / "flu_ag") picks
     which assay's signals this run inserts.
 
-    `today_date`: `geo_table_names` can now span more than one time_value in
-    one run (raw_records accumulation folds a whole drop's affected dates
-    into aggregate_by_zip.sql -- see quartz_pipeline.py's get_affected_dates),
-    but the smoothed signal is NOT yet safe to compute for more than one date
-    per run: its history window is anchored to MIN(today_counts.time_value)
-    (a pre-existing, separately-flagged issue -- see
-    docs/raw_accumulation_proposal.md), which breaks if today_counts spans
-    several disjoint dates at once. So insert_raw_signal.sql gets every
-    affected date (that's the actual accumulation fix), while the smoothed
-    templates get an explicit `today_date` filter restricting them to just
-    this run's own most-recent date, same as before this change -- older
-    affected dates get their raw counts corrected but not yet a re-smoothed
-    value; re-triggering smoothing for those is deliberately deferred (see
-    the proposal doc's open scope question).
+    `geo_table_names` span every date this drop touched (see
+    quartz_pipeline.py's get_affected_dates). Raw signals are inserted for
+    each of those dates; smoothed signals are re-computed for each of them
+    plus the following POOL_DAYS - 1 days, since a straggler changes every
+    smoothed value whose window contains its date.
     """
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     # Each template below commits on its own; empty the table so a retry
@@ -135,7 +125,6 @@ def insert_all_signals(
             "smoothed_signal": CONST.signal_name(signal_prefix, "smoothed_pct_positive"),
             "min_obs": CONST.MIN_OBS,
             "pool_window_days": _POOL_WINDOW_DAYS,
-            "today_date": today_date,
         }
         if geo_res in CONST.BORROWING_GEO_LEVELS:
             pg_hook.run_template(
