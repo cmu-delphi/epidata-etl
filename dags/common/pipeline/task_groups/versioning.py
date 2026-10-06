@@ -346,7 +346,8 @@ def run_versioning_ingest(pg_hook, params, context):
     ingest-insert, and (if metadata_keys is set) metadata.sql. ingest-setup
     commits on its own so it releases the shared advisory lock early; the
     remaining steps share one transaction. metadata.sql reads the ingest delta
-    from `_enriched`, so it must run on every ingest.
+    from the `_enriched` and `_inserted` temp tables, so it must run on every
+    ingest.
 
     DDL (initialize.sql + triggers.sql) is handled by the upstream
     versioning_setup_task, which runs in its own transaction before this.

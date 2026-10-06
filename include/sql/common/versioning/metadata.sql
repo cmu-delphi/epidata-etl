@@ -5,11 +5,14 @@
 -- until the ingest transaction commits.
 --
 -- Two modes:
--- * incremental (default): upsert the keys of the `_enriched` temp table made
---   by ingest-enrich.sql. Run in the same transaction as the ingest.
+-- * incremental (default): upsert the ingest delta, read from the temp tables
+--   `_enriched` (ingest-enrich.sql: every changed source row, with its keys)
+--   and `_inserted` (ingest-insert.sql: keys and version start of every row
+--   the ingest inserted). Run in the same transaction as the ingest.
 -- * rebuild (metadata_rebuild = true): delete all rows and repopulate from a
 --   full scan of the versioned table. Use it after a pipeline_runs rollback
---   or an ingest-delete, which the incremental mode cannot see.
+--   or any migration that edits versioned rows, which the incremental mode
+--   cannot see (see ../../migrations/AGENTS.md).
 --
 -- The incremental mode is correct because the versioned table only grows:
 -- every row in `_enriched` becomes (or already is) a row in the versioned
@@ -25,6 +28,7 @@
 {% set meta_name = 'metadata_' ~ params.version_table_name -%}
 {% set has_signal = "signal" in params.primary_keys -%}
 {% set source = table if rebuild else '_enriched' -%}
+{% set versions_source = table if rebuild else '_inserted' -%}
 {% set groupby_keys = params.primary_keys | reject("equalto", "time_value") | reject("equalto", "sample_index") | list -%}
 
 -- Create the tables with the column types of the versioned table.
@@ -75,19 +79,11 @@ SELECT DISTINCT {% if has_signal %}signal, {% endif %}time_value
 FROM {{ source }}
 ON CONFLICT DO NOTHING;
 
+-- Version starts come from the rows the ingest actually inserted, so this
+-- needs no copy of ingest-insert.sql's case logic.
 INSERT INTO {{ meta }}_all_versions
-{% if rebuild -%}
 SELECT DISTINCT report_ts_nominal_start{% if has_signal %}, signal{% endif %}
-FROM {{ source }}
-{% else -%}
--- Every `_enriched` row has a version that starts at t2 after the ingest.
--- Rows that split a later version also make a version that starts at t2p.
--- See ingest-insert.sql.
-SELECT t2{% if has_signal %}, signal{% endif %} FROM _enriched
-UNION
-SELECT t2p{% if has_signal %}, signal{% endif %} FROM _enriched
-WHERE case_type IN ('split_right', 'split_middle')
-{% endif -%}
+FROM {{ versions_source }}
 ON CONFLICT DO NOTHING;
 
 INSERT INTO {{ meta }}_other_keys
