@@ -394,3 +394,30 @@ def test_write_s3_file_to_postgres_parquet_nulls_drop_create(mock_download_file,
     result = get_table_data(pg_hook_delphi, f"{schema}.{table_name}", "records")
     expected = [(1, "Alice", 95.5), (2, None, 87.2), (3, "Charlie", None)]
     assert result == expected
+
+
+@patch("airflow.providers.amazon.aws.hooks.s3.S3Hook.download_file")
+def test_write_s3_file_to_postgres_parquet_select_sql(mock_download_file, pg_hook_delphi, sample_csv_data):
+    """select_sql runs in DuckDB over the parquet_source view, and only its result reaches Postgres."""
+    schema = "test_schema"
+    table_name = "test_table"
+
+    def write_parquet_to_path(**kwargs):
+        local_path = kwargs["local_path"]
+        pl.read_csv(io.StringIO(sample_csv_data)).write_parquet(local_path + "data.parquet")
+        return local_path + "data.parquet"
+
+    mock_download_file.side_effect = write_parquet_to_path
+
+    pg_hook_delphi.write_s3_file_to_postgres(
+        aws_conn_id="aws_default",
+        s3_bucket="test-bucket",
+        s3_key="test/data.parquet",
+        postgres_table_name=f"{schema}.{table_name}",
+        schema_types={"name": "text", "doubled_age": "int4"},
+        mode="create",
+        select_sql="SELECT name, age * 2 AS doubled_age FROM parquet_source WHERE age > 25",
+    )
+
+    result = get_table_data(pg_hook_delphi, f"{schema}.{table_name}", "records")
+    assert sorted(result) == [("Bob", 60), ("Charlie", 70)]

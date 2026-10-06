@@ -264,7 +264,7 @@ def standardize_csv_columns(dest_parent_path, csv_file):
     date_str = date_match.group(1).split("T")[0]
     dest_path = dest_parent_path / date_str
     dest_path.mkdir(exist_ok=True, parents=True)
-    df.to_csv(dest_path / f"{filename}.csv.gz", index=False, compression="gzip")
+    df.to_csv(dest_path / f"{filename}.csv.gz", index=False, compression={"method": "gzip", "mtime": 0})
 
 
 def _latest_processed_file_per_day() -> list[Path]:
@@ -434,7 +434,9 @@ def fetch(dry_run: bool = True):
                 print(f"  ✗ Error downloading {output_filename}: {e}")
                 continue
 
-    downloaded_files = sorted(GITHUB_DOWNLOAD_OUTPUT_DIR.glob("*.csv.gz")) if GITHUB_DOWNLOAD_OUTPUT_DIR.exists() else []
+    downloaded_files = (
+        sorted(GITHUB_DOWNLOAD_OUTPUT_DIR.glob("*.csv.gz")) if GITHUB_DOWNLOAD_OUTPUT_DIR.exists() else []
+    )
     print("\nSummary:")
     print(f"  Downloaded files: {len(downloaded_files)}")
     if dry_run:

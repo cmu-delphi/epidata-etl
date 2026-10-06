@@ -96,6 +96,9 @@ def insert_all_signals(
     the proposal doc's open scope question).
     """
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+    # Each template below commits on its own; empty the table so a retry
+    # does not collide with rows from a failed earlier attempt.
+    pg_hook.run(f"TRUNCATE {CONST.PIPELINE_ID}.{long_table_name}")
     versioned_table_exists = (
         pg_hook.get_first(f"SELECT to_regclass('{CONST.PIPELINE_ID}_versioned.main')")[0] is not None
     )

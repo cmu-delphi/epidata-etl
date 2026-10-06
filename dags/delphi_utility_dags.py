@@ -4,11 +4,12 @@
 - drop_versioning_tables: drop and recreate a pipeline's versioned schema (or a single versioned table), clearing the matching versioning.pipeline_runs entries.
 - cleanup_pipeline_runs: delete orphaned pipeline_runs (no referencing row in any versioned table).
 - refresh_metadata_tables: rebuild a pipeline table's metadata tables from a full scan. Ingests keep them current incrementally; run this after a pipeline_runs rollback.
-- grant_schema_permissions: grant SELECT on a pipeline's versioned schema + versioning to a role.
+- grant_schema_permissions: grant SELECT on a pipeline's versioned schema + versioning (or nowcasts schema + nowcast_registry) to a role.
 - clear_run_queue: delete rows from versioning.run_queue, optionally filtering by dag_id and/or queue_key, or drop the table entirely.
 - build_versioning_indices: build primary key and foreign key constraints, and create necessary indexes on versioned tables and their audit tables.
 - drop_versioning_indices: drop the PK/FK constraints and indexes built by build_versioning_indices. Useful if scheduling a large backfill on an existing versioning table.
 - build_audit_table_indices: build the on-demand forensic key index on an audit table. Not maintained on the ingest write path, so build it only when audit-history lookups are needed.
+- drop_nowcasts: delete one nowcast artifact's predictions and registry rows for a source over a date range, so that the nowcast backfill reruns those dates.
 
 Manual trigger only — schedule=None.
 """
@@ -22,6 +23,7 @@ from airflow.sdk import Param, dag, task
 import dags.common.core.constants as GLOBAL_CONST
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.pipeline.task_groups.versioning import (
+    SHARED_SCHEMA_BY_KIND,
     build_audit_table_indices,
     build_versioning_indices,
     drop_versioning_indices,
@@ -345,7 +347,15 @@ refresh_metadata_tables()
             None,
             type=["string", "null"],
             enum=[None, *PIPELINE_IDS],
-            description="Which pipeline's versioned schema to grant permissions on.",
+            description="Which pipeline's schema to grant permissions on.",
+        ),
+        "schema_kind": Param(
+            "versioned",
+            type="string",
+            enum=list(SHARED_SCHEMA_BY_KIND),
+            description=(
+                "Target `{pipeline_id}_versioned` (+ versioning) or `{pipeline_id}_nowcasts` (+ nowcast_registry)."
+            ),
         ),
         "role": Param(
             "cast_api_read",
@@ -359,7 +369,12 @@ def _grant_schema_permissions():
     def grant(**context):
         params = context["params"]
         pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-        grant_schema_permissions(pg_hook, dag_schema=params["pipeline_id"], role=params["role"])
+        grant_schema_permissions(
+            pg_hook,
+            dag_schema=params["pipeline_id"],
+            role=params["role"],
+            schema_kind=params["schema_kind"],
+        )
         print("Done.")
 
     grant()
@@ -578,3 +593,42 @@ def _drop_versioning_indices():
 
 
 _drop_versioning_indices()
+
+
+@dag(
+    dag_id="drop_nowcasts",
+    schedule=None,
+    start_date=datetime(2025, 1, 1),
+    catchup=False,
+    tags=[GLOBAL_CONST.TAG_UTILS, GLOBAL_CONST.TAG_NOWCAST],
+    params={
+        "source": Param(
+            type="string",
+            minLength=1,
+            description="Registry source label (e.g. 'nhsn', 'inpatient_adm', 'outpatient_ov').",
+        ),
+        "artifact_id": Param(type="string", pattern="^[0-9a-f]{16}$"),
+        "start_date": Param(type="string", format="date"),
+        "end_date": Param(type="string", format="date", description="Inclusive. Set equal to start_date for one date."),
+        "dry_run": Param(True, type="boolean", description="Only log the number of rows that match."),
+    },
+)
+def _drop_nowcasts():
+    @task
+    def drop(**context) -> dict[str, int]:
+        from dags.common.pipeline.nowcast.registry import drop_nowcasts
+
+        params = context["params"]
+        return drop_nowcasts(
+            PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID),
+            source=params["source"],
+            artifact_id=params["artifact_id"],
+            start_date=params["start_date"],
+            end_date=params["end_date"],
+            dry_run=params["dry_run"],
+        )
+
+    drop()
+
+
+_drop_nowcasts()

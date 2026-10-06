@@ -1,10 +1,10 @@
 "Each run represents a backfill of the nickel files in the S3 bucket."
 
-from datetime import datetime
+from datetime import date, datetime
 
 import pendulum
 import structlog
-from airflow.sdk import Metadata, dag, task
+from airflow.sdk import Metadata, Param, dag, task
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nickel.utils.constants as CONST
@@ -14,9 +14,49 @@ from dags.common.asset.utils.helper_functions import (
     get_s3_all_files_metadata,
     throttle_asset_event,
 )
+from dags.delphi_nickel.utils.history_chunks import plan_history_chunks, run_key
 
 DAG_PARAMS = (
-    GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS | GLOBAL_CONST.DAG_CONTROL_PARAMS | GLOBAL_CONST.BACKFILL_DAG_RUN_PARAMS
+    GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS
+    | GLOBAL_CONST.DAG_CONTROL_PARAMS
+    | GLOBAL_CONST.BACKFILL_DAG_RUN_PARAMS
+    | {
+        # apply_backfill_order_flags stamps this per entry, and it rides to the
+        # pipeline in the asset event extra.
+        "time_window_days": Param(
+            default=CONST.TIME_WINDOW_DAYS,
+            type="integer",
+            description=(
+                "Days of history each replayed pull contributes, counting back from its "
+                "source date. -1 processes a pull in full."
+            ),
+        ),
+        "bootstrap_full_history": Param(
+            default=True,
+            type="boolean",
+            description=(
+                "Run the first pull of the backfill with time_window_days=-1 so it ingests all of "
+                "history. Turn off to window every pull, for example when the full run is too big "
+                "and the history will come from a history load instead."
+            ),
+        ),
+        "history_chunk_days": Param(
+            default=0,
+            type="integer",
+            minimum=0,
+            description=(
+                "History load. When > 0, take only the latest pull in the date range and process its "
+                "full history in chunks of this many days, newest first, all versioned under the "
+                "source date of that pull. 0 runs a normal backfill. See README § History load."
+            ),
+        ),
+        "history_start_date": Param(
+            default="2010-01-01",
+            type="string",
+            format="date",
+            description="History load only: the oldest reference_date to process.",
+        ),
+    }
 )
 
 
@@ -80,7 +120,22 @@ def nickel_backfill_dag():
         result = sorted(
             (s3_file.__dict__ for s3_file in s3_files), key=lambda f: (f["source_date"], str(f["delphi_ts"]))
         )
-        apply_backfill_order_flags(result, context)
+        history_chunk_days = context["params"]["history_chunk_days"]
+        if history_chunk_days > 0 and result:
+            latest_pull = result[-1]
+            result = plan_history_chunks(
+                latest_pull, date.fromisoformat(context["params"]["history_start_date"]), history_chunk_days
+            )
+            logger.info("History load: one pull split into chunks", s3_key=latest_pull["filename"], chunks=len(result))
+            # No date_key: each chunk already carries its own time_window_days.
+            apply_backfill_order_flags(result, context)
+        else:
+            apply_backfill_order_flags(
+                result,
+                context,
+                date_key="source_date",
+                first_entry_full_scan=context["params"]["bootstrap_full_history"],
+            )
 
         if not result:
             logger.warning("No nickel files in date range; nothing to backfill")
@@ -91,6 +146,8 @@ def nickel_backfill_dag():
                 position=position,
                 s3_key=file_dict["filename"],
                 source_date=file_dict["source_date"],
+                chunk_start=file_dict.get("chunk_start"),
+                chunk_end=file_dict.get("chunk_end"),
                 build_metadata_tables=file_dict.get("build_metadata_tables"),
                 finalize_versioning_with_indices=file_dict.get("finalize_versioning_with_indices"),
             )
@@ -104,7 +161,7 @@ def nickel_backfill_dag():
 
     @task(
         outlets=[CONST.ASSET],
-        map_index_template="{{ file_dict.filename }}",
+        map_index_template="{{ file_dict.filename }} {{ file_dict.chunk_start or '' }}",
         max_active_tis_per_dag=1,
     )
     def create_asset_events(file_dict, **context):
@@ -123,7 +180,7 @@ def nickel_backfill_dag():
             dag_id=CONST.PIPELINE_ID,
             # One queue: one file source, one versioning table.
             sources=["main"],
-            queue_key=merged_file["filename"],
+            queue_key=run_key(merged_file["filename"], merged_file.get("chunk_start"), merged_file.get("chunk_end")),
             report_ts_nominal=pendulum.from_format(merged_file["source_date"], "YYYYMMDD"),
         )
         logger.info("Emitting asset event")
