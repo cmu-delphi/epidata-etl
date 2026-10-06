@@ -56,7 +56,7 @@ def make_versioning_tasks(
         - column_types: {col: type} for all columns (key + value)
         - primary_keys: list of key columns (e.g. geo_value, time_value)
         - value_columns: list of value columns; any diff → row-change
-        - metadata_keys: columns for metadata materialized views; None to skip
+        - metadata_keys: columns for the metadata tables; None to skip
     - source_table_name: the name of the final staging table before versioning
     - report_ts_nominal: the nominal timestamp for the report
     - raw_file_name: the name of the raw data file (e.g. s3 key), used for auditing
@@ -199,7 +199,6 @@ def make_versioning_tasks(
         report_ts_actual = queue_ts_from_key(raw_file_name)
 
         init_versioning_with_indices = versioning_config.get("init_versioning_with_indices", True)
-        make_metadata_tables = versioning_config.get("build_metadata_tables", True)
 
         params = {
             "pipeline_run_schema": pipeline_run_schema,
@@ -221,7 +220,7 @@ def make_versioning_tasks(
             **versioning_config,
         }
 
-        run_versioning_ingest(pg_hook, params, context, make_metadata_tables=make_metadata_tables)
+        run_versioning_ingest(pg_hook, params, context)
 
     versioning_ingest = versioning_ingest_task(
         source_table_name,
@@ -361,13 +360,15 @@ def _check_versioning_ledger(pg_hook, params):
     logger.info("Versioning ledger check passed", table=versioned_table, prior_runs=prior_runs)
 
 
-def run_versioning_ingest(pg_hook, params, context, make_metadata_tables: bool = True):
+def run_versioning_ingest(pg_hook, params, context):
     """Run the versioning ingest pipeline, timing each SQL step.
 
     Executes ingest-setup, ingest-previous-version, ingest-enrich, ingest-update,
-    ingest-insert, and optionally metadata.sql. ingest-setup commits on its own
-    so it releases the shared advisory lock early; the remaining steps share one
-    transaction.
+    ingest-insert, and (if metadata_keys is set) metadata.sql. ingest-setup
+    commits on its own so it releases the shared advisory lock early; the
+    remaining steps share one transaction. metadata.sql reads the ingest delta
+    from the `_enriched` and `_inserted` temp tables, so it must run on every
+    ingest.
 
     DDL (initialize.sql + triggers.sql) is handled by the upstream
     versioning_setup_task, which runs in its own transaction before this.
@@ -457,10 +458,8 @@ def run_versioning_ingest(pg_hook, params, context, make_metadata_tables: bool =
                 f"SET finished_at = clock_timestamp() AT TIME ZONE 'UTC' WHERE pipeline_run_id = {int(current_pipeline_id)}",
             )
 
-            if make_metadata_tables and params.get("metadata_keys") is not None:
+            if params.get("metadata_keys") is not None:
                 _timed(cursor, "metadata", _render(_SQL_DIR / "metadata.sql"))
-            elif params.get("metadata_keys") is not None:
-                logger.info("Skipping metadata tables (make_metadata_tables=False)")
 
         conn.commit()
     except Exception:

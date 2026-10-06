@@ -237,7 +237,7 @@ def test_select_new_files_dedupes_and_windows_from_ledger(mocker):
     keys = [d["source_timestamp_key"] for d in result]
     assert loaded["source_timestamp_key"] not in keys
     assert [d["time_window_days"] for d in result] == [365, -1]
-    assert [d["build_metadata_tables"] for d in result] == [False, True]
+    assert [d["finalize_versioning_with_indices"] for d in result] == [False, True]
 
 
 def test_select_new_files_skips_when_all_loaded(mocker):

@@ -497,6 +497,9 @@ def migrate_enum(
                 print(f"  Not found (skipping): {view}")
                 continue
             kind = row[0]
+            if kind == "r":
+                print(f"  Plain table, does not block the ALTER (skipping): {view}")
+                continue
             drop_cmd = "DROP MATERIALIZED VIEW" if kind == "m" else "DROP VIEW"
             cur.execute(f"{drop_cmd} {view} CASCADE")
             print(f"  Dropped: {view}")
