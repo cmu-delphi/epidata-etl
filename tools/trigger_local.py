@@ -131,8 +131,6 @@ PIPELINES: list[Pipeline] = [
             ),
             # Triggers 1 Asset event from your latest socrata snapshot in the lake
             DagRun(dag_id="nssp_socrata_asset_ingestion", params=COMMON_PARAMS),
-            # Triggers 1 Asset event from your latest github snapshot in the lake
-            DagRun(dag_id="nssp_github_asset_ingestion", params=COMMON_PARAMS),
         ],
     ),
     Pipeline(

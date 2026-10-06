@@ -49,15 +49,16 @@ GITHUB_DOWNLOAD_OUTPUT_DIR = OUTPUT_DIR / "github_archive"
 ORGANIZED_DATA_DIR = OUTPUT_DIR / "organized_data"
 MANIFEST_PATH = OUTPUT_DIR / "manifest.csv"
 
-S3_BUCKETS = {
-    "development": "delphi-forecasting-s3-development",
-    "production": "delphi-forecasting-s3-production",
-}
+# Upload target -> tools/etl_utils.py profile (see PROFILE_AWS there for the buckets).
+S3_TARGETS = {"local": "local", "development": "dev", "production": "prod"}
 S3_NSSP_PREFIX = "nssp/"
-S3_LOCAL_BUCKET = "localdev"
+ETL_UTILS = PROJECT_DIR / "etl_utils.py"
 
 # Data Processing Configuration
 SCHEMA_OVERRIDES = {"hsa_nci_id": pl.Utf8, "fips": pl.Utf8, "county": pl.Utf8, "hsa": pl.Utf8}
+
+# Columns that identify one row of an NSSP file; prune treats repeats as corruption.
+ROW_KEY_COLUMNS = ["week_end", "geography", "county", "fips", "hsa_nci_id", "trend_source"]
 
 FILE_INPUT_REGEX = r"([\w\d]+)(\d{8}|\d{8}T\d{6})\.(csv|parquet)$"
 FILE_OUTPUT_TEMPLATE = "{metadata}{timestamp}.{ext}"
@@ -382,6 +383,59 @@ def do_all():
     process_covidcast_indicators(dry_run=False)
 
 
+def _file_profile(f: Path) -> tuple[str, int]:
+    """Return (latest week_end, number of rows that repeat a row key) for a raw NSSP file."""
+    frame = pl.scan_parquet(f) if f.suffix == ".parquet" else pl.scan_csv(f, infer_schema_length=0)
+    names = {name.lower(): name for name in frame.collect_schema().names()}
+    keys = frame.select(pl.col(names[col]).cast(pl.Utf8).alias(col) for col in ROW_KEY_COLUMNS if col in names)
+    keys = keys.with_columns(pl.col("week_end").str.slice(0, 10)).collect()
+    return keys["week_end"].max(), keys.height - keys.unique().height
+
+
+def _prune_plan(data_dir: Path) -> list[tuple[Path, str]]:
+    """Find the files to delete in each date directory that holds more than one file.
+
+    A file is corrupted if a row key repeats, and stale if its latest week_end is older
+    than the latest week_end of another file in the same directory.
+    """
+    plan = []
+    for date_dir in sorted(path for path in data_dir.iterdir() if path.is_dir()):
+        files = sorted(path for path in date_dir.iterdir() if path.is_file())
+        if len(files) < 2:
+            continue
+        profiles = {f: _file_profile(f) for f in files}
+        newest_week = max(latest for latest, _ in profiles.values())
+        for f, (latest, n_repeated) in profiles.items():
+            if n_repeated:
+                plan.append((f, f"corrupted: {n_repeated:,} rows repeat a row key"))
+            elif latest < newest_week:
+                plan.append((f, f"stale: latest week {latest}, another file has {newest_week}"))
+    return plan
+
+
+@app.command()
+def prune(
+    data_dir: Path = ORGANIZED_DATA_DIR,
+    dry_run: bool = True,
+):
+    """Delete stale and corrupted files from date directories that hold more than one file.
+
+    A backfill that loads all files then ingests only the current, valid data for each date.
+    Files in single-file directories are never deleted.
+    Defaults to dry-run; pass --no-dry-run to apply.
+    """
+    if not data_dir.exists():
+        print(f"Error: data directory not found: {data_dir}")
+        raise typer.Exit(1)
+
+    plan = _prune_plan(data_dir)
+    for f, reason in plan:
+        print(f"{'Dry run: would delete' if dry_run else 'Deleting'} {f.relative_to(data_dir)} ({reason})")
+        if not dry_run:
+            f.unlink()
+    print(f"\n{len(plan)} file(s) {'to delete' if dry_run else 'deleted'}.")
+
+
 @app.command()
 def geo_stability(
     data_dir: Path = ORGANIZED_DATA_DIR,
@@ -468,60 +522,48 @@ def upload(
 
     Downloads the current remote nssp/ prefix to tools/nssp_raw_data/remote_backup_TIMESTAMP/
     before syncing, so the previous state can be restored locally if needed.
+    Both steps use `etl_utils.py s3-sync`, which compares file content and handles credentials.
     Defaults to dry-run; pass --no-dry-run to apply.
     """
-    valid = [*S3_BUCKETS.keys(), "both", "local"]
+    valid = [*S3_TARGETS.keys(), "both"]
     if target not in valid:
         if target is not None:
             print(f"Error: unknown target '{target}'.")
         print(f"Valid targets: {', '.join(valid)}")
-        print(f"  Buckets: { {k: v for k, v in S3_BUCKETS.items()} }")
-        print(f"  Local bucket: {S3_LOCAL_BUCKET} (uses $AWS_ENDPOINT_URL)")
+        print(f"  etl_utils profiles: {S3_TARGETS}")
         raise typer.Exit(1)
 
     if not data_dir.exists():
         print(f"Error: data directory not found: {data_dir}")
         raise typer.Exit(1)
 
-    targets = list(S3_BUCKETS.keys()) if target == "both" else [target]
+    targets = ["development", "production"] if target == "both" else [target]
     timestamp = datetime.now().strftime("%Y%m%dT%H%M%S")
 
-    minio_vars = {
-        "AWS_ENDPOINT_URL",
-        "AWS_ENDPOINT_URL_S3",
-        "AWS_ACCESS_KEY_ID",
-        "AWS_SECRET_ACCESS_KEY",
-        "AWS_SESSION_TOKEN",
-    }
-    aws_env = {k: v for k, v in os.environ.items() if k not in minio_vars}
-
     for env_name in targets:
-        bucket = S3_LOCAL_BUCKET if env_name == "local" else S3_BUCKETS[env_name]
-        target_env = os.environ.copy() if env_name == "local" else aws_env
-        remote = f"s3://{bucket}/{S3_NSSP_PREFIX}"
+        remote = f"{S3_TARGETS[env_name]}:{S3_NSSP_PREFIX}"
         backup_dir = OUTPUT_DIR / f"remote_backup_{env_name}_{timestamp}"
 
         print(f"\n{'=' * 60}")
-        print(f"Target: {env_name} ({bucket})")
+        print(f"Target: {env_name} ({remote})")
 
-        backup_cmd = ["aws", "s3", "sync", remote, str(backup_dir) + "/"]
-        upload_cmd = ["aws", "s3", "sync", str(data_dir) + "/", remote, "--delete"]
+        backup_cmd = ["uv", "run", str(ETL_UTILS), "s3-sync", remote, f"{backup_dir}/", "--no-dry-run"]
+        upload_cmd = ["uv", "run", str(ETL_UTILS), "s3-sync", f"{data_dir}/", remote, "--delete"]
 
         if dry_run:
             if env_name != "local":
                 print(f"  Dry run: would back up {remote} -> {backup_dir}/")
-            print(f"  Dry run: would sync --delete {data_dir}/ -> {remote}")
+            subprocess.run(upload_cmd, check=True)
         else:
             if env_name != "local":
                 print(f"  Backing up {remote} -> {backup_dir}/")
-                backup_dir.mkdir(parents=True, exist_ok=True)
-                result = subprocess.run(backup_cmd, env=target_env)
+                result = subprocess.run(backup_cmd)
                 if result.returncode != 0:
                     print(f"  Error: backup failed (exit {result.returncode}), aborting upload.")
                     raise typer.Exit(1)
 
             print(f"  Uploading {data_dir}/ -> {remote} (--delete)")
-            subprocess.run(upload_cmd, check=True, env=target_env)
+            subprocess.run(upload_cmd + ["--no-dry-run"], check=True)
 
     print("\nDone.")
 

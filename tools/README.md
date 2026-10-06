@@ -466,6 +466,7 @@ nssp_raw_data
 | `process-covidcast-indicators` | Convert CovidCast indicators backup files directly into `organized_data/` |
 | `process-github` | Convert GitHub archive files directly into `organized_data/` |
 | `do-all` | Run fetch-github and all three process commands |
+| `prune` | Delete stale and corrupted files from date directories that hold more than one file |
 | `upload` | Back up remote and sync `organized_data/` to a target S3 bucket |
 | `analyze-nssp` | Analyse column/schema changes and plot row counts over time |
 | `geo-stability` | Report which geography keys are present across all versions |
@@ -479,17 +480,43 @@ content; `dedup-archive` hashes each file's data (numeric columns normalised so
 string- vs numeric-typed copies match) and, within a set of duplicates, keeps the
 richest copy at the earliest date. It defaults to `--dry-run`; pass `--no-dry-run` to apply.
 
+#### Prune behaviour
+
+`prune` makes the archive safe for a backfill that loads all files (`load_all_files=True`).
+All files in one date directory share a `report_ts_nominal`, so each file must hold current, valid data for that date.
+`prune` looks only at date directories that hold more than one file, and deletes a file if:
+
+- **corrupted**: a row key (`week_end`, `geography`, `county`, `fips`, `hsa_nci_id`, `trend_source`) occurs more than once.
+- **stale**: its latest `week_end` is older than the latest `week_end` of another file in the same directory.
+  For example, a pull that ran before CDC published the new build.
+
+Files that have the same latest week are kept, even if their columns are different.
+For example, a GitHub file (with ARI) and a Socrata file (with the smoothed signals) from the same build are both kept.
+Do not use `buildnumber` to find stale files: CDC sometimes increments it before the data changes.
+It defaults to `--dry-run`; pass `--no-dry-run` to apply.
+
 #### Upload behaviour
 
-`upload` takes a target (`development`, `production`, or `both`) and:
+`upload` takes a target (`local`, `development`, `production`, or `both`) and:
 
 1. Downloads the current remote `nssp/` prefix to `tools/nssp_raw_data/remote_backup_TIMESTAMP/` as a local safety copy.
 2. Aborts if the backup download fails — the remote is never touched.
 3. Syncs `organized_data/` to `s3://{bucket}/nssp/` with `--delete`, so the remote is an overwrite.
 
-The command strips `AWS_ENDPOINT_URL`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_SESSION_TOKEN` from the subprocess environment so it targets the actual S3 bucket rather than a local MinIO instance.
+Both the backup and the upload run `tools/etl_utils.py s3-sync`.
+The targets map to the `etl_utils.py` profiles, which select the buckets that the pipeline reads:
 
-To restore from the backup: `env -u AWS_ENDPOINT_URL -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_SESSION_TOKEN aws s3 sync tools/nssp_raw_data/remote_backup_TIMESTAMP/ s3://{bucket}/nssp/`
+| Target | Profile | Bucket |
+|---|---|---|
+| `local` | `local` | `localdev` (MinIO) |
+| `development` | `dev` | `delphi-source-stash-test` |
+| `production` | `prod` | `delphi-data-ops-s3-production` |
+
+`s3-sync` compares file content (size and ETag/md5), not modification times, so a freshly downloaded archive does not cause every file to upload again.
+It also handles credentials: for dev/prod it clears the MinIO `AWS_*` variables and uses the AWS profile.
+The dry run lists each add, update, and delete.
+
+To restore from the backup: `uv run tools/etl_utils.py s3-sync tools/nssp_raw_data/remote_backup_TIMESTAMP/ prod:nssp/ --delete --no-dry-run`
 
 ### Usage
 
@@ -502,6 +529,8 @@ uv run tools/nssp_cli.py fetch-github
 uv run tools/nssp_cli.py process-github --no-dry-run
 uv run tools/etl_utils.py dedup-archive tools/nssp_raw_data/organized_data
 uv run tools/etl_utils.py dedup-archive tools/nssp_raw_data/organized_data --no-dry-run
+uv run tools/nssp_cli.py prune
+uv run tools/nssp_cli.py prune --no-dry-run
 # Dry-run first to preview what will be uploaded
 uv run tools/nssp_cli.py upload development
 uv run tools/nssp_cli.py upload development --no-dry-run

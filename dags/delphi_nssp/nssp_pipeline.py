@@ -144,15 +144,15 @@ def nssp():
 
     @task
     def notify_slack(table_prefix: str) -> None:
-        """Post the API query to Slack when a github run lands on the notify weekday."""
+        """Post the API query to Slack when a socrata run lands on the notify weekday."""
         logger = structlog.get_logger("airflow.task")
         if not CONST.SLACK_CHANNEL:
             raise AirflowSkipException("NSSP_SLACK_CHANNEL not set; skipping slack notification")
-        if table_prefix != CONST.GITHUB_PREFIX:
-            raise AirflowSkipException(f"{table_prefix} run; slack is only notified for github runs")
+        if table_prefix != CONST.SOCRATA_PREFIX:
+            raise AirflowSkipException(f"{table_prefix} run; slack is only notified for socrata runs")
         if pendulum.now(CONST.SLACK_NOTIFY_TZ).day_of_week != CONST.SLACK_NOTIFY_WEEKDAY:
             raise AirflowSkipException("Not the notify weekday; skipping slack notification")
-        text = f"NSSP github data is ingested and available in the API:\n```{CONST.SLACK_API_CURL}```"
+        text = f"NSSP socrata data is ingested and available in the API:\n```{CONST.SLACK_API_CURL}```"
         logger.info("Sending slack notification for nssp", channel=CONST.SLACK_CHANNEL)
         SlackNotifier(slack_conn_id=CONST.NSSP_SLACK_CONN_ID, channel=CONST.SLACK_CHANNEL, text=text).notify({})
 
