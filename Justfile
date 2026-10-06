@@ -182,6 +182,11 @@ pytest:
 astro-pytest:
     astro dev pytest --env .env/.dev.env
 
+# Seconds, versus the image rebuild `astro dev parse` does (see tests/common/test_dag_parse.py).
+# Parse every DAG on the host with CI's os.getenv mocking.
+parse:
+    uv run pytest tests/common/test_dag_parse.py -q
+
 #
 # Environment variables
 #
