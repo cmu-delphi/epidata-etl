@@ -2907,5 +2907,55 @@ def migrate_claims_fill_method(
     conn.close()
 
 
+def _strip_delphi_ts(key: str) -> str:
+    """Drop the _YYYYMMDDTHHMMSS pull timestamp so parallel pulls of one day compare equal."""
+    return re.sub(r"_\d{8}T\d{6}", "", key)
+
+
+@app.command()
+def s3_drift(
+    prefix: str = typer.Option("", help="Restrict to one source prefix (e.g. nhsn)."),
+    show_keys: bool = typer.Option(False, help="Also print the one-sided keys per prefix."),
+):
+    """Per-source table of dev vs prod raw keys.
+
+    same_day_pairs counts one-sided keys that differ only by pull timestamp,
+    i.e. both environments pulled the same day independently.
+    """
+    with _aws_session(Profile.dev) as (_s, client, bucket):
+        dev = set(_remote_objects(client, bucket, prefix))
+    with _aws_session(Profile.prod) as (_s, client, bucket):
+        prod = set(_remote_objects(client, bucket, prefix))
+
+    by_prefix: dict[str, tuple[set[str], set[str]]] = defaultdict(lambda: (set(), set()))
+    for k in dev:
+        by_prefix[k.split("/", 1)[0]][0].add(k)
+    for k in prod:
+        by_prefix[k.split("/", 1)[0]][1].add(k)
+
+    header = ("prefix", "common", "dev_only", "prod_only", "same_day_pairs")
+    rows, one_sided = [], []
+    for pre, (d, p) in sorted(by_prefix.items()):
+        dev_only, prod_only = d - p, p - d
+        pairs = len({_strip_delphi_ts(k) for k in dev_only} & {_strip_delphi_ts(k) for k in prod_only})
+        rows.append((pre, *(f"{n:,}" for n in (len(d & p), len(dev_only), len(prod_only), pairs))))
+        one_sided += [("dev-only ", k) for k in sorted(dev_only)] + [("prod-only", k) for k in sorted(prod_only)]
+
+    # Markdown table padded to column width; prefix left-aligned, counts right-aligned.
+    widths = [max(len(r[i]) for r in [header, *rows]) for i in range(len(header))]
+
+    def fmt(cells):
+        return "| " + " | ".join(c.ljust(w) if i == 0 else c.rjust(w) for i, (c, w) in enumerate(zip(cells, widths))) + " |"
+
+    print(fmt(header))
+    print("| " + " | ".join("-" * w if i == 0 else "-" * (w - 1) + ":" for i, w in enumerate(widths)) + " |")
+    for r in rows:
+        print(fmt(r))
+    if show_keys and one_sided:
+        print()
+        for side, k in one_sided:
+            print(f"{side}  {k}")
+
+
 if __name__ == "__main__":
     app()
