@@ -404,9 +404,9 @@ def get_relevant_file_dicts(date_range: tuple[pendulum.DateTime, pendulum.DateTi
     """Discover FTP source files for a backfill run.
 
     Returns fully-annotated file dicts. This task sets all position-dependent
-    flags (time_window_days, build_metadata_tables,
-    finalize_versioning_with_indices), grouped per source, so only the last file
-    per inpatient/outpatient builds metadata tables. create_asset_events only
+    flags (time_window_days, finalize_versioning_with_indices), grouped per
+    source, so only the last file per inpatient/outpatient builds indices.
+    create_asset_events only
     adds init_versioning_with_indices and DAG-level params.
 
     With skip_already_loaded on, files already in the versioning ledger are
