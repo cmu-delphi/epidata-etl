@@ -4,8 +4,9 @@
 -- censor_ratio_insert.sql stamped fill_method as '{{ params.fill_method }}',
 -- but the claims DAG never passed that param, so Jinja rendered an empty
 -- string. Every claims row therefore carries fill_method = ''. The SQL now
--- labels county rows 'source' and every geomapped geo 'zero' (missing
--- counties are zero-filled by map_count_like.sql). This migration rewrites
+-- labels county and hrr rows 'source' (both come directly from raw columns)
+-- and every geomapped geo 'zero' (missing counties are zero-filled by
+-- map_count_like.sql). This migration rewrites
 -- the existing rows to match so old and new versions share one key.
 --
 -- No collision check: every row is '' today and the PK already holds, and the
@@ -33,16 +34,16 @@ ALTER TABLE claims_data_versioned.inpatient_adm DISABLE TRIGGER USER;
 ALTER TABLE claims_data_versioned.outpatient_ov DISABLE TRIGGER USER;
 
 UPDATE claims_data_versioned.inpatient_adm
-    SET fill_method = CASE WHEN geo_type = 'county' THEN 'source' ELSE 'zero' END
+    SET fill_method = CASE WHEN geo_type IN ('county', 'hrr') THEN 'source' ELSE 'zero' END
     WHERE fill_method = '';
 UPDATE claims_data_versioned.inpatient_adm_audit
-    SET fill_method = CASE WHEN geo_type = 'county' THEN 'source' ELSE 'zero' END
+    SET fill_method = CASE WHEN geo_type IN ('county', 'hrr') THEN 'source' ELSE 'zero' END
     WHERE fill_method = '';
 UPDATE claims_data_versioned.outpatient_ov
-    SET fill_method = CASE WHEN geo_type = 'county' THEN 'source' ELSE 'zero' END
+    SET fill_method = CASE WHEN geo_type IN ('county', 'hrr') THEN 'source' ELSE 'zero' END
     WHERE fill_method = '';
 UPDATE claims_data_versioned.outpatient_ov_audit
-    SET fill_method = CASE WHEN geo_type = 'county' THEN 'source' ELSE 'zero' END
+    SET fill_method = CASE WHEN geo_type IN ('county', 'hrr') THEN 'source' ELSE 'zero' END
     WHERE fill_method = '';
 
 ALTER TABLE claims_data_versioned.inpatient_adm ENABLE TRIGGER USER;
