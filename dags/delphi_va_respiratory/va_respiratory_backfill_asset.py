@@ -60,9 +60,13 @@ def va_respiratory_backfill_asset():
                 )
             )
 
-        # Latest file per (reference date, data type) within the requested window.
+        # Files within the requested window; latest_file_per_date keeps one per (reference date, data type).
         result = select_backfill_files(
-            s3_files, context["params"]["start_date"], context["params"]["end_date"], per_metadata=True
+            s3_files,
+            context["params"]["start_date"],
+            context["params"]["end_date"],
+            per_metadata=True,
+            latest_per_date=context["params"]["latest_file_per_date"],
         )
 
         logger.info("Backfill candidates: %d files", len(result))

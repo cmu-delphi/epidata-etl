@@ -81,12 +81,13 @@ def fluview_backfill_asset():
             entry["delphi_ts"] = entry["delphi_ts"].isoformat()
             result.append(entry)
 
-        latest_by_source_date = {}
-        for entry in result:
-            existing = latest_by_source_date.get(entry["source_date"])
-            if existing is None or entry["delphi_ts"] > existing["delphi_ts"]:
-                latest_by_source_date[entry["source_date"]] = entry
-        result = list(latest_by_source_date.values())
+        if context["params"]["latest_file_per_date"]:
+            latest_by_source_date = {}
+            for entry in result:
+                existing = latest_by_source_date.get(entry["source_date"])
+                if existing is None or entry["delphi_ts"] > existing["delphi_ts"]:
+                    latest_by_source_date[entry["source_date"]] = entry
+            result = list(latest_by_source_date.values())
 
         result.sort(key=lambda e: (e["source_date"], e["delphi_ts"]))
         apply_backfill_order_flags(result, context)

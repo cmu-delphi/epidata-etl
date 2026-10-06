@@ -30,6 +30,14 @@ DROP_TEMP_TABLES_PARAM_KEY = "drop_temp_tables"
 MAX_CONCURRENT_PIPELINE_RUNS_KEY = "max_concurrent_pipeline_runs"
 # Params specific to backfill asset DAGs (not pipeline DAGs).
 BACKFILL_DAG_RUN_PARAMS = {
+    "latest_file_per_date": Param(
+        False,
+        type="boolean",
+        description=(
+            "Load only the latest file per source date (per data type where a DAG has several) instead of "
+            "every file, as the live pipeline would have. Trades fidelity for fewer runs."
+        ),
+    ),
     "patching": Param(
         False,
         type="boolean",

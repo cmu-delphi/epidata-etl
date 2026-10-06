@@ -40,9 +40,13 @@ def nssp_backfill_dag():
         logger.info("Starting to get files list for backfill.")
 
         s3_files = get_s3_all_files_metadata(GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID)
-        # "socrata" and "github" compete for each source date; whichever landed later wins.
+        # "socrata" and "github" both load; with latest_file_per_date whichever landed later wins.
         result = select_backfill_files(
-            s3_files, context["params"]["start_date"], context["params"]["end_date"], CONST.IGNORED_FILES
+            s3_files,
+            context["params"]["start_date"],
+            context["params"]["end_date"],
+            CONST.IGNORED_FILES,
+            latest_per_date=context["params"]["latest_file_per_date"],
         )
         apply_backfill_order_flags(result, context)
         return result

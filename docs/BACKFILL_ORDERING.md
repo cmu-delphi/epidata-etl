@@ -64,19 +64,23 @@ queue forever.
 
 ## Known limitations
 
-- **One file per day.** Backfill loads only the latest pull per `source_date`
-  (per source or data type where a DAG has several; see `select_backfill_files`)
-  and emits in `source_date` order, so versioning moves forward one release at a time. A patch that lands
-  after later dates is not replayed in historical order; its date just shows the
-  patched file. Replaying it would make versions zigzag and rule out the
-  latest-version fast path, which needs only a small index.
-- **No `load_all_files`.** Loading every pull needs non-fast-path inserts
-  without indices, which is too slow to finish on real history, so the option
-  is gone. Same-day pulls share a `report_ts_nominal` (the release date) and
-  the later one overwrites the earlier in place. In practice, these patching
-  events are exceedingly rare in our data source history. If we really want
-  this feature, we could implement it and speed it up, but it would take time we
-  don't currently have.
+- **Every file loads, in `(source_date, pull timestamp)` order.** This is the
+  order the live pipeline ingested them, except for patches (below), so a
+  backfill reproduces live state. It also keeps every run on the fast path:
+  `ingest-setup.sql` sets `is_latest=1` whenever the incoming release date is
+  at or after every prior run's, and same-day files tie. Same-day pulls share a
+  `report_ts_nominal`, so a later pull overwrites the earlier one's rows in
+  place (`update_exact_match`) and the audit table keeps the old values. Keys
+  only the earlier pull touched stay as it left them. See docs/REPORT_TIME.md.
+  `latest_file_per_date` loads only the latest pull per `source_date` (per
+  data type where a DAG has several; see `select_backfill_files`) for fewer
+  runs, at the cost of dropping same-day files the live run ingested (NHSN
+  `prelim` next to `main`, NSSP `github` next to `socrata`).
+- **Patches replay under their release date.** A file for day D pulled on D+3
+  loads right after D's other files, before D+1, so it never zigzags the
+  version chain. The as-of answers match what the live order produced, since
+  the release date is the version key either way; only the row layout can
+  differ (the live order can leave two adjacent intervals with equal values).
 - **Queue order can differ from emission order.** The queue orders by pull
   timestamp, emission by `source_date`. They differ only when a patch is pulled
   after later dates, and then only with `max_concurrent_pipeline_runs > 1`.

@@ -63,7 +63,11 @@ def sleepcycle_backfill_dag():
 
         s3_files = get_s3_all_files_metadata(GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID)
         result = select_backfill_files(
-            s3_files, context["params"]["start_date"], context["params"]["end_date"], CONST.IGNORED_FILES
+            s3_files,
+            context["params"]["start_date"],
+            context["params"]["end_date"],
+            CONST.IGNORED_FILES,
+            latest_per_date=context["params"]["latest_file_per_date"],
         )
         # date_key is what enables per-entry time windowing: the first snapshot
         # replayed gets time_window_days=-1 (full history), the rest the param.

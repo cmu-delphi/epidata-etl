@@ -97,7 +97,12 @@ def nickel_backfill_dag():
             earliest_in_s3=min((f.source_date for f in all_s3_files), default=None),
             latest_in_s3=max((f.source_date for f in all_s3_files), default=None),
         )
-        result = select_backfill_files(all_s3_files, start_date.to_date_string(), end_date.to_date_string())
+        result = select_backfill_files(
+            all_s3_files,
+            start_date.to_date_string(),
+            end_date.to_date_string(),
+            latest_per_date=context["params"]["latest_file_per_date"],
+        )
         history_chunk_days = context["params"]["history_chunk_days"]
         if history_chunk_days > 0 and result:
             latest_pull = result[-1]

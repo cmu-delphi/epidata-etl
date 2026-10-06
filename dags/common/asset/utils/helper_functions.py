@@ -317,29 +317,36 @@ def select_backfill_files(
     end_date: str,
     ignored_files=(),
     per_metadata: bool = False,
+    latest_per_date: bool = False,
 ) -> list[dict]:
-    """Backfill candidates as dicts, sorted by (source_date, metadata).
+    """Backfill candidates as dicts, sorted by (source_date, delphi_ts, metadata).
 
     Keeps files whose source_date is in [start_date, end_date] (YYYY-MM-DD) and not
-    in ignored_files, then the latest delphi_ts per source_date, or per
-    (source_date, metadata) with per_metadata. See docs/BACKFILL_ORDERING.md.
+    in ignored_files. By default every file is kept, in the order the live
+    pipeline would have ingested them. With latest_per_date only the latest
+    delphi_ts per source_date survives, or per (source_date, metadata) with
+    per_metadata. See docs/BACKFILL_ORDERING.md.
     """
     start, end = start_date.replace("-", ""), end_date.replace("-", "")
     ignored = set(ignored_files)
     in_window = [f for f in s3_files if start <= f.source_date <= end and f.filename not in ignored]
-    latest: dict = {}
-    for f in in_window:
-        key = (f.source_date, f.metadata) if per_metadata else f.source_date
-        if key not in latest or f.delphi_ts > latest[key].delphi_ts:
-            latest[key] = f
+    if latest_per_date:
+        latest: dict = {}
+        for f in in_window:
+            key = (f.source_date, f.metadata) if per_metadata else f.source_date
+            if key not in latest or f.delphi_ts > latest[key].delphi_ts:
+                latest[key] = f
+        selected = list(latest.values())
+    else:
+        selected = in_window
     logger.info(
         "Selected backfill files",
         listed=len(s3_files),
         in_window=len(in_window),
-        superseded=len(in_window) - len(latest),
-        selected=len(latest),
+        superseded=len(in_window) - len(selected),
+        selected=len(selected),
     )
-    return sorted((dict(f.__dict__) for f in latest.values()), key=lambda f: (f["source_date"], f["metadata"]))
+    return sorted((dict(f.__dict__) for f in selected), key=lambda f: (f["source_date"], f["delphi_ts"], f["metadata"]))
 
 
 def apply_backfill_order_flags(

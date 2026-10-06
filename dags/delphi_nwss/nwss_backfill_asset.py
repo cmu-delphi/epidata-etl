@@ -74,13 +74,14 @@ def nwss_backfill_dag():
                 file_suffix=".csv.gz",
             )
 
-        # One file per (source_date, pathogen): the one with the latest delphi_ts.
+        # latest_file_per_date keeps one file per (source_date, pathogen).
         result = select_backfill_files(
             s3_files,
             context["params"]["start_date"],
             context["params"]["end_date"],
             CONST.IGNORED_FILES,
             per_metadata=True,
+            latest_per_date=context["params"]["latest_file_per_date"],
         )
         apply_backfill_order_flags(result, context, source_key="metadata")
         return result

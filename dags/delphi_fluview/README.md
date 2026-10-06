@@ -173,9 +173,9 @@ issue added to the name: `fluview/<YYYYMMDD>/<tier>_<issue>_<YYYYMMDDTHHMMSS>.zi
 prefix between the `start_date` and `end_date` params, groups the zips by
 `(source_date, pull timestamp)`, orders the keys `nat, hhs, cen, sta` and emits
 one `fluview/pull` event per pull through the run queue, so the pipeline runs
-once per pull in date order. Only the last pull per
-`source_date` is emitted. Zips for issues before 201839 lack lab
-members; the pipeline creates header-only raw tables for those sheets.
+once per pull in date order, then pull order. With `latest_file_per_date` only
+the last pull per `source_date` is emitted. Zips for issues before 201839 lack
+lab members; the pipeline creates header-only raw tables for those sheets.
 
 Issues before 201740 are partial snapshots, often a single season. Replaying
 them is safe because the versioning system only closes absent rows on patch

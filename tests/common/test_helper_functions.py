@@ -261,16 +261,33 @@ def _files(*keys):
     return [S3FileMetadata.from_s3_filename(k) for k in keys]
 
 
-def test_select_backfill_files_keeps_latest_per_date_in_window():
-    s3_files = _files(
+_WINDOW_FILES = (
+    "p/20250102/prelim_20250102T100000.csv",
+    "p/20250101/main_20250101T090000.csv",
+    "p/20250102/main_20250102T090000.csv",
+    "p/20250103/main_20250103T090000.csv",  # ignored
+    "p/20250104/main_20250104T090000.csv",  # past end_date
+)
+
+
+def test_select_backfill_files_keeps_every_file_in_window_in_pull_order():
+    result = select_backfill_files(
+        _files(*_WINDOW_FILES), "2025-01-01", "2025-01-03", ignored_files=["p/20250103/main_20250103T090000.csv"]
+    )
+    assert [f["filename"] for f in result] == [
         "p/20250101/main_20250101T090000.csv",
         "p/20250102/main_20250102T090000.csv",
-        "p/20250102/prelim_20250102T100000.csv",  # later pull on the same date wins
-        "p/20250103/main_20250103T090000.csv",  # ignored
-        "p/20250104/main_20250104T090000.csv",  # past end_date
-    )
+        "p/20250102/prelim_20250102T100000.csv",
+    ]
+
+
+def test_select_backfill_files_latest_per_date_keeps_the_later_pull():
     result = select_backfill_files(
-        s3_files, "2025-01-01", "2025-01-03", ignored_files=["p/20250103/main_20250103T090000.csv"]
+        _files(*_WINDOW_FILES),
+        "2025-01-01",
+        "2025-01-03",
+        ignored_files=["p/20250103/main_20250103T090000.csv"],
+        latest_per_date=True,
     )
     assert [f["filename"] for f in result] == [
         "p/20250101/main_20250101T090000.csv",
@@ -278,14 +295,14 @@ def test_select_backfill_files_keeps_latest_per_date_in_window():
     ]
 
 
-def test_select_backfill_files_per_metadata_sorts_by_date_then_metadata():
+def test_select_backfill_files_per_metadata_keeps_latest_per_date_and_metadata():
     s3_files = _files(
         "p/20250102/flu_20250102T120000.csv",
         "p/20250102/covid_20250102T090000.csv",
         "p/20250102/covid_20250102T080000.csv",
         "p/20250101/flu_20250101T090000.csv",
     )
-    result = select_backfill_files(s3_files, "2025-01-01", "2025-01-02", per_metadata=True)
+    result = select_backfill_files(s3_files, "2025-01-01", "2025-01-02", per_metadata=True, latest_per_date=True)
     assert [f["filename"] for f in result] == [
         "p/20250101/flu_20250101T090000.csv",
         "p/20250102/covid_20250102T090000.csv",
