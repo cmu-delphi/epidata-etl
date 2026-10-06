@@ -2,7 +2,11 @@
 -- ingest steps.
 --
 -- Returns a single row:
---   (is_latest INT, current_pipeline_id BIGINT, current_pipeline_ts TIMESTAMP, next_pipeline_ts TIMESTAMP)
+--   (is_latest INT, current_pipeline_id BIGINT, next_pipeline_ts TIMESTAMP)
+--
+-- report_ts_actual is the file's pull stamp, the same value the versioned rows
+-- get. started_at is the ingest start; run_versioning_ingest sets finished_at
+-- when the ingest commits (docs/REPORT_TIME.md).
 --
 -- CTE snapshot semantics ensure is_latest_cte reads the pre-INSERT state of
 -- pipeline_runs, which is what we want for the is_patch calculation.
@@ -55,10 +59,11 @@ has_later_rows AS (
 ),
 inserted AS (
     INSERT INTO {{ params.pipeline_run_schema }}.pipeline_runs
-        (report_ts_nominal, report_ts_actual, dag_name, version_table_name, dag_run_id, raw_file_name, is_patch, userid, comments)
+        (report_ts_nominal, report_ts_actual, started_at, dag_name, version_table_name, dag_run_id, raw_file_name, is_patch, userid, comments)
     SELECT
         '{{ params.report_ts_nominal }}'::timestamp,
         '{{ params.report_ts_actual }}'::timestamp,
+        now() AT TIME ZONE 'UTC',
         '{{ params.dag_schema }}',
         '{{ params.version_table_name }}',
         '{{ params.dag_run_id }}',
@@ -67,7 +72,7 @@ inserted AS (
         '{{ params.userid }}',
         '{{ params.version_history_comment }}'
     FROM is_latest_cte, has_later_rows
-    RETURNING pipeline_run_id, report_ts_actual
+    RETURNING pipeline_run_id
 ),
 next_pipeline AS (
     SELECT report_ts_nominal
@@ -84,7 +89,6 @@ SELECT
     -- with disjoint keys return 1 and take the fast open-versions path.
     CASE WHEN has_later_rows.has_later THEN 0 ELSE 1 END AS is_latest,
     inserted.pipeline_run_id AS current_pipeline_id,
-    inserted.report_ts_actual AS current_pipeline_ts,
     next_pipeline.report_ts_nominal AS next_pipeline_ts
 FROM is_latest_cte, inserted, has_later_rows
 LEFT JOIN next_pipeline ON TRUE;

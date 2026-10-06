@@ -102,7 +102,10 @@ def va_respiratory():
         # same file get isolated tables instead of clobbering each other.
         run_token = re.sub(r"\W+", "", context["run_id"])[-12:]
         run_suffix = f"{source_date}_{file_ts}_{run_token}"
-        report_ts_nominal = upload_ts_from_s3_key(asset_metadata["filename"])
+        upload_ts = upload_ts_from_s3_key(asset_metadata["filename"])
+        # Versions on the upload date, VA's release (docs/REPORT_TIME.md); the exact
+        # upload time still bounds which S3 files this run may read.
+        report_ts_nominal = upload_ts[:10]
         return {
             **{k: v for k, v in asset_metadata.items() if k not in versioning_config},
             "file_ts": file_ts,
@@ -110,6 +113,7 @@ def va_respiratory():
             "time_value": time_value,
             "window_start_time_value": window_start_time_value,
             "report_ts_nominal": report_ts_nominal,
+            "upload_ts": upload_ts,
             "normalized_table_name": f"{table_prefix}_normalized_{run_suffix}",
             "derived_table_name": f"{table_prefix}_derived_{run_suffix}",
             "delta_table_name": f"{table_prefix}_delta_{run_suffix}",
@@ -154,7 +158,7 @@ def va_respiratory():
         normalized_table_name=config["normalized_table_name"],
         anchor_time_value=config["time_value"],
         window_start_time_value=config["window_start_time_value"],
-        as_of=config["report_ts_nominal"],
+        as_of=config["upload_ts"],
     )
 
     derivative = temporal_derivatives(

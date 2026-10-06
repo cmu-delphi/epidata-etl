@@ -6,13 +6,13 @@ import sys
 import time
 from pathlib import Path
 
-import pendulum
 import structlog
 from airflow.sdk import Asset, PokeReturnValue, task, task_group
 from airflow.sdk.exceptions import AirflowFailException
 from airflow.task.trigger_rule import TriggerRule
 
 from dags.common.core.constants import STALE_QUEUE_ENTRY_HOURS
+from dags.common.core.queue_ts import queue_ts_from_key
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 
 logger = structlog.get_logger("versioning_task_group")
@@ -78,8 +78,10 @@ def make_versioning_tasks(
     all_columns = list(column_types.keys())
 
     @task.sensor(poke_interval=10, timeout=24 * 60 * 60, mode="poke")
-    def wait_for_queue_ordering(report_ts_nominal, version_table_name):
+    def wait_for_queue_ordering(raw_file_name, version_table_name):
         """Pipeline-side dequeue check (consumer).
+
+        Orders by the pull timestamp in raw_file_name (see dags/common/core/queue_ts.py).
 
         Regular runs do not use this (queue is empty, so they pass through
         immediately); backfill DAGs use this queue by default (unless
@@ -122,11 +124,11 @@ def make_versioning_tasks(
               AND report_ts_nominal < %s::timestamp
               AND created_at > NOW() - INTERVAL '{STALE_QUEUE_ENTRY_HOURS} hours'
             LIMIT 1""",
-            parameters=(DAG_ID, version_table_name, str(report_ts_nominal)),
+            parameters=(DAG_ID, version_table_name, queue_ts_from_key(raw_file_name)),
         )
         return PokeReturnValue(is_done=blocking is None)
 
-    _wait_for_earlier_runs = wait_for_queue_ordering(report_ts_nominal, version_table_name)
+    _wait_for_earlier_runs = wait_for_queue_ordering(raw_file_name, version_table_name)
 
     @task(max_active_tis_per_dag=1)
     def versioning_setup_task(version_table_name, versioning_config, **context):
@@ -192,10 +194,9 @@ def make_versioning_tasks(
     ):
         pg_hook = PostgresHookDelphi(postgres_conn_id=PG_CONN_ID)
 
-        # report_ts_actual is the wall-clock ingest time, so pipeline_runs rows for
-        # the same report_ts_nominal are ordered by ingest (ingest-setup.sql breaks
-        # ties on report_ts_actual DESC).
-        report_ts_actual = pendulum.now(tz="UTC").to_datetime_string()
+        # The key's pull stamp, so backfills record when the file was pulled rather
+        # than when they ran (docs/REPORT_TIME.md).
+        report_ts_actual = queue_ts_from_key(raw_file_name)
 
         init_versioning_with_indices = versioning_config.get("init_versioning_with_indices", True)
         make_metadata_tables = versioning_config.get("build_metadata_tables", True)
@@ -338,7 +339,7 @@ def _check_versioning_ledger(pg_hook, params):
     fix_hint = (
         f"Fix: run drop_versioning_tables with pipeline_id={dag_schema}, "
         f"version_table_name={version_table_name} (it clears pipeline_runs), or use the "
-        "cleanup_pipeline_runs DAG. Override with allow_ledger_mismatch=True."
+        "cleanup_pipeline_runs or sweep_unfinished_pipeline_runs DAG. Override with allow_ledger_mismatch=True."
     )
 
     if prior_runs > 0 and not has_rows:
@@ -403,12 +404,12 @@ def run_versioning_ingest(pg_hook, params, context, make_metadata_tables: bool =
 
     # Transaction 1: register the pipeline run. Short and committed immediately
     # so the shared advisory lock in ingest-setup.sql is released before the
-    # bulk ingest begins. Note that a failed ingest leaves a dangling
-    # pipeline_runs row.
+    # bulk ingest begins. A failed ingest leaves the row behind with
+    # finished_at NULL; the sweep_unfinished_pipeline_runs DAG removes those.
     setup_conn = pg_hook.get_conn()
     try:
         with setup_conn.cursor() as cur:
-            is_latest, current_pipeline_id, current_pipeline_ts, next_pipeline_ts = _timed(
+            is_latest, current_pipeline_id, next_pipeline_ts = _timed(
                 cur, "ingest_setup", _render(_SQL_DIR / "ingest-setup.sql"), fetch_one=True
             )
         setup_conn.commit()
@@ -428,7 +429,6 @@ def run_versioning_ingest(pg_hook, params, context, make_metadata_tables: bool =
     merge_extra = {
         "is_latest": is_latest,
         "current_pipeline_id": current_pipeline_id,
-        "current_pipeline_ts": str(current_pipeline_ts),
         "next_pipeline_ts": str(next_pipeline_ts) if next_pipeline_ts is not None else None,
     }
 
@@ -448,6 +448,14 @@ def run_versioning_ingest(pg_hook, params, context, make_metadata_tables: bool =
             }
             for step, file_name in step_file_mapping.items():
                 _timed(cursor, step, _render(file_name, extra_params=merge_extra))
+            # Stamped in the same transaction as the data so readers never see
+            # a finished run whose rows are not yet visible.
+            _timed(
+                cursor,
+                "ingest_finish",
+                f"UPDATE {params['pipeline_run_schema']}.pipeline_runs "
+                f"SET finished_at = clock_timestamp() AT TIME ZONE 'UTC' WHERE pipeline_run_id = {int(current_pipeline_id)}",
+            )
 
             if make_metadata_tables and params.get("metadata_keys") is not None:
                 _timed(cursor, "metadata", _render(_SQL_DIR / "metadata.sql"))

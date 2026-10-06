@@ -3,6 +3,7 @@
 - drop_temp_tables: drop temp tables from a pipeline schema, optionally filtering by date string in table name.
 - drop_versioning_tables: drop and recreate a pipeline's versioned schema (or a single versioned table), clearing the matching versioning.pipeline_runs entries.
 - cleanup_pipeline_runs: delete orphaned pipeline_runs (no referencing row in any versioned table).
+- sweep_unfinished_pipeline_runs: delete pipeline_runs whose ingest never committed (finished_at NULL and started more than max_age_hours ago).
 - refresh_metadata_tables: recompute materialized metadata views for a pipeline table.
 - grant_schema_permissions: grant SELECT on a pipeline's versioned schema + versioning (or nowcasts schema + nowcast_registry) to a role.
 - clear_run_queue: delete rows from versioning.run_queue, optionally filtering by dag_id and/or queue_key, or drop the table entirely.
@@ -283,6 +284,77 @@ def cleanup_pipeline_runs():
 
 
 cleanup_pipeline_runs()
+
+
+@dag(
+    dag_id="sweep_unfinished_pipeline_runs",
+    schedule=None,
+    start_date=datetime(2025, 1, 1),
+    catchup=False,
+    tags=[GLOBAL_CONST.TAG_UTILS],
+    params={
+        "max_age_hours": Param(
+            24,
+            type="number",
+            minimum=1,
+            description="Only sweep runs that started more than this many hours ago. No ingest should take this long.",
+        ),
+        "dry_run": Param(False, type="boolean", description="Report what would be deleted without deleting."),
+    },
+)
+def sweep_unfinished_pipeline_runs():
+    """Remove pipeline_runs left behind by ingests that never committed.
+
+    run_versioning_ingest registers the run in one transaction and stamps
+    finished_at in the transaction that commits the data, so a run that is
+    old and still has finished_at NULL died in between. Rows that do have
+    referencing versioned rows are reported but never deleted, since backfill
+    tables run without the FK that would otherwise block the delete.
+    """
+
+    @task
+    def sweep(**context):
+        params = context["params"]
+        pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+        tables = _versioned_tables_referencing_pipeline_runs(pg_hook)
+        if not tables:
+            print("No versioned tables with pipeline_run_id found; skipping.")
+            return
+        _ensure_pipeline_runs_index(pg_hook, tables)
+        stale = "pr.finished_at IS NULL AND pr.started_at < (now() AT TIME ZONE 'UTC') - make_interval(hours => %s)"
+        unreferenced = " AND ".join(
+            f"NOT EXISTS (SELECT 1 FROM {schema}.{table} ref WHERE ref.pipeline_run_id = pr.pipeline_run_id)"
+            for schema, table in tables
+        )
+        cols = "pr.pipeline_run_id, pr.dag_name, pr.version_table_name, pr.dag_run_id, pr.started_at"
+        age = params["max_age_hours"]
+
+        referenced = pg_hook.get_records(
+            f"SELECT {cols} FROM versioning.pipeline_runs pr WHERE {stale} AND NOT ({unreferenced}) ORDER BY 1",
+            parameters=(age,),
+        )
+        for row in referenced:
+            print(f"WARNING: unfinished run has versioned rows, leaving it alone: {row}")
+
+        victims = pg_hook.get_records(
+            f"SELECT {cols} FROM versioning.pipeline_runs pr WHERE {stale} AND {unreferenced} ORDER BY 1",
+            parameters=(age,),
+        )
+        for row in victims:
+            print(f"{'Would delete' if params['dry_run'] else 'Deleting'}: {row}")
+        if params["dry_run"] or not victims:
+            print(f"{len(victims)} unfinished run(s) older than {age}h; dry_run={params['dry_run']}.")
+            return
+        pg_hook.run(
+            f"DELETE FROM versioning.pipeline_runs pr WHERE {stale} AND {unreferenced}",
+            parameters=(age,),
+        )
+        print(f"Deleted {len(victims)} unfinished run(s) older than {age}h.")
+
+    sweep()
+
+
+sweep_unfinished_pipeline_runs()
 
 
 @dag(

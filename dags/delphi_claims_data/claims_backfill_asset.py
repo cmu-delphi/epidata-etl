@@ -83,7 +83,6 @@ def backfill_dag():
             # One queue per source: inpatient and outpatient write to different versioning tables.
             sources=[merged_file["source"]],
             queue_key=merged_file["source_timestamp_key"],
-            report_ts_nominal=merged_file["date"],
         )
         yield Metadata(asset=CONST.ASSET, extra=merged_file)
 

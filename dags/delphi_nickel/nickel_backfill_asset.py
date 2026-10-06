@@ -12,6 +12,7 @@ from dags.common.asset.utils.helper_functions import (
     apply_backfill_order_flags,
     ensure_dag_params,
     get_s3_all_files_metadata,
+    select_backfill_files,
     throttle_asset_event,
 )
 from dags.delphi_nickel.utils.history_chunks import plan_history_chunks, run_key
@@ -74,7 +75,6 @@ def nickel_backfill_dag():
         logger = structlog.get_logger("airflow.task")
         start_date = pendulum.from_format(context["params"]["start_date"], "YYYY-MM-DD")
         end_date = pendulum.from_format(context["params"]["end_date"], "YYYY-MM-DD")
-        load_all_files = context["params"]["load_all_files"]
         first_valid_date = pendulum.from_format(CONST.FIRST_VALID_SOURCE_DATE, "YYYY-MM-DD")
         if start_date < first_valid_date:
             logger.warning(
@@ -87,38 +87,21 @@ def nickel_backfill_dag():
             "Listing nickel files in S3",
             start_date=start_date.to_date_string(),
             end_date=end_date.to_date_string(),
-            load_all_files=load_all_files,
         )
 
         all_s3_files = get_s3_all_files_metadata(
             GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID
         )
-        s3_files = [
-            s3_file
-            for s3_file in all_s3_files
-            if start_date <= pendulum.from_format(s3_file.source_date, "YYYYMMDD", tz="UTC") <= end_date
-        ]
         logger.info(
-            "Filtered S3 files to date range",
-            files_in_s3=len(all_s3_files),
-            files_in_range=len(s3_files),
+            "Listed nickel files in S3",
             earliest_in_s3=min((f.source_date for f in all_s3_files), default=None),
             latest_in_s3=max((f.source_date for f in all_s3_files), default=None),
         )
-
-        if not load_all_files:
-            latest_file_by_date = {}
-            for s3_file in s3_files:
-                existing_file = latest_file_by_date.get(s3_file.source_date)
-                if existing_file is None or s3_file.delphi_ts > existing_file.delphi_ts:
-                    latest_file_by_date[s3_file.source_date] = s3_file
-            superseded = sorted({f.filename for f in s3_files} - {f.filename for f in latest_file_by_date.values()})
-            if superseded:
-                logger.info("Skipping files superseded by a later pull on the same date", files=superseded)
-            s3_files = list(latest_file_by_date.values())
-
-        result = sorted(
-            (s3_file.__dict__ for s3_file in s3_files), key=lambda f: (f["source_date"], str(f["delphi_ts"]))
+        result = select_backfill_files(
+            all_s3_files,
+            start_date.to_date_string(),
+            end_date.to_date_string(),
+            latest_per_date=context["params"]["latest_file_per_date"],
         )
         history_chunk_days = context["params"]["history_chunk_days"]
         if history_chunk_days > 0 and result:
@@ -181,7 +164,6 @@ def nickel_backfill_dag():
             # One queue: one file source, one versioning table.
             sources=["main"],
             queue_key=run_key(merged_file["filename"], merged_file.get("chunk_start"), merged_file.get("chunk_end")),
-            report_ts_nominal=pendulum.from_format(merged_file["source_date"], "YYYYMMDD"),
         )
         logger.info("Emitting asset event")
         yield Metadata(asset=CONST.ASSET, extra=merged_file)
