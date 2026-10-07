@@ -11,12 +11,18 @@
 -- branch) + _geographical_pooling + geo_maps.add_parent_state. This is the
 -- most intricate piece of this port and the least exercised by synthetic
 -- data -- treat it as the top candidate for review once real data exists.
+--
+-- Re-smooths every date whose window holds an affected date -- see
+-- insert_smoothed_signal.sql's target_dates CTE.
 WITH county_today AS (
-    -- Restricted to today_date -- see insert_smoothed_signal.sql's
-    -- today_counts CTE / insert_all_signals' today_date docstring.
     SELECT geo_value, age_group, time_value, num_tests, num_positive
     FROM {{ params.pipeline_id }}.{{ params.from_table_name }}
-    WHERE time_value = '{{ params.today_date }}'
+),
+target_dates AS (
+    SELECT DISTINCT (affected.time_value + offset_days)::date AS time_value
+    FROM (SELECT DISTINCT time_value FROM county_today) affected,
+        generate_series(0, {{ params.pool_window_days }}) offset_days
+    WHERE affected.time_value + offset_days <= (SELECT MAX(time_value) FROM county_today)
 ),
 county_history AS (
     -- Read main's own open rows, not the main_latest matview -- see
@@ -28,8 +34,9 @@ county_history AS (
     FROM {{ params.pipeline_id }}_versioned.main
     WHERE is_deleted IS FALSE AND report_ts_nominal_end IS NULL
       AND geo_type = 'county' AND signal IN ('{{ params.tests_signal }}', '{{ params.positive_signal }}')
-      AND time_value >= (SELECT MIN(time_value) FROM county_today) - INTERVAL '{{ params.pool_window_days }} days'
-      AND time_value < (SELECT MIN(time_value) FROM county_today)
+      AND time_value >= (SELECT MIN(time_value) FROM target_dates) - INTERVAL '{{ params.pool_window_days }} days'
+      AND time_value <= (SELECT MAX(time_value) FROM target_dates)
+      AND time_value NOT IN (SELECT DISTINCT time_value FROM county_today)
     GROUP BY geo_value, age_group, time_value
 ),
 county_combined AS (
@@ -65,10 +72,8 @@ parent_state AS (
     ORDER BY cw_county.to_val, cw_state.pop DESC
 ),
 state_today AS (
-    -- Restricted to today_date -- same reasoning as county_today above.
     SELECT geo_value AS state_id, age_group, time_value, num_tests, num_positive
     FROM {{ params.pipeline_id }}.{{ params.state_staging_table }}
-    WHERE time_value = '{{ params.today_date }}'
 ),
 state_history AS (
     -- Same reasoning as county_history above.
@@ -78,8 +83,9 @@ state_history AS (
     FROM {{ params.pipeline_id }}_versioned.main
     WHERE is_deleted IS FALSE AND report_ts_nominal_end IS NULL
       AND geo_type = 'state' AND signal IN ('{{ params.tests_signal }}', '{{ params.positive_signal }}')
-      AND time_value >= (SELECT MIN(time_value) FROM state_today) - INTERVAL '{{ params.pool_window_days }} days'
-      AND time_value < (SELECT MIN(time_value) FROM state_today)
+      AND time_value >= (SELECT MIN(time_value) FROM target_dates) - INTERVAL '{{ params.pool_window_days }} days'
+      AND time_value <= (SELECT MAX(time_value) FROM target_dates)
+      AND time_value NOT IN (SELECT DISTINCT time_value FROM state_today)
     GROUP BY geo_value, age_group, time_value
 ),
 state_combined AS (
@@ -108,7 +114,7 @@ borrowed AS (
             ELSE LEAST(LEAST(GREATEST({{ params.min_obs }} - cp.pooled_tests, 0), cp.pooled_tests) / sp.pooled_tests, 1)
         END AS borrow_prop
     FROM county_pooled cp
-    JOIN county_today ct ON cp.geo_value = ct.geo_value AND cp.age_group = ct.age_group AND cp.time_value = ct.time_value
+    JOIN target_dates td ON td.time_value = cp.time_value
     LEFT JOIN parent_state ps ON ps.county_fips = cp.geo_value
     LEFT JOIN state_pooled sp ON sp.state_id = ps.state_id AND sp.age_group = cp.age_group AND sp.time_value = cp.time_value
 ),

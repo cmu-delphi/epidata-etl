@@ -7,19 +7,24 @@
 -- (geo_value, age_group) -- age_group rides along through every CTE as an
 -- extra grouping/partition key, same shape as geo_value, since it's a row
 -- dimension now rather than a signal-name suffix -- then apply the same
--- Jeffreys correction as the raw signal. "Today"'s counts come from this
--- run's own staging table; the rest of the window is read back from
--- already-versioned history, since quartz data arrives one day at a time
--- (see INDICATOR_ANALYSIS_SUMMARY.md's "why read from the versioned table"
--- note).
+-- Jeffreys correction as the raw signal. Counts for this run's affected
+-- dates come from its own staging table; the rest of each window is read
+-- back from already-versioned history (see INDICATOR_ANALYSIS_SUMMARY.md's
+-- "why read from the versioned table" note).
+--
+-- Re-smooths every date whose window holds an affected date (each affected
+-- date plus the POOL_DAYS - 1 days after it, up to the latest affected date),
+-- so a straggler for an old date also corrects that date's smoothed value
+-- and the smoothed values whose windows contain it.
 WITH today_counts AS (
-    -- Restricted to today_date even though from_table_name can now span
-    -- several affected dates in one run (raw_records accumulation) -- see
-    -- insert_all_signals' today_date docstring for why this stays
-    -- single-date for now.
     SELECT geo_value, age_group, time_value, num_tests, num_positive
     FROM {{ params.pipeline_id }}.{{ params.from_table_name }}
-    WHERE time_value = '{{ params.today_date }}'
+),
+target_dates AS (
+    SELECT DISTINCT (affected.time_value + offset_days)::date AS time_value
+    FROM (SELECT DISTINCT time_value FROM today_counts) affected,
+        generate_series(0, {{ params.pool_window_days }}) offset_days
+    WHERE affected.time_value + offset_days <= (SELECT MAX(time_value) FROM today_counts)
 ),
 history_counts AS (
     -- Read the versioned table's own open rows directly rather than the
@@ -38,8 +43,10 @@ history_counts AS (
     WHERE is_deleted IS FALSE AND report_ts_nominal_end IS NULL
       AND geo_type = '{{ params.geo_res }}'
       AND signal IN ('{{ params.tests_signal }}', '{{ params.positive_signal }}')
-      AND time_value >= (SELECT MIN(time_value) FROM today_counts) - INTERVAL '{{ params.pool_window_days }} days'
-      AND time_value < (SELECT MIN(time_value) FROM today_counts)
+      AND time_value >= (SELECT MIN(time_value) FROM target_dates) - INTERVAL '{{ params.pool_window_days }} days'
+      AND time_value <= (SELECT MAX(time_value) FROM target_dates)
+      -- Affected dates come from today_counts, which holds this run's newer counts.
+      AND time_value NOT IN (SELECT DISTINCT time_value FROM today_counts)
     GROUP BY geo_value, age_group, time_value
 ),
 combined AS (
@@ -69,8 +76,5 @@ INSERT INTO {{ params.pipeline_id }}.{{ params.long_table_name }} (signal, geo_t
 SELECT '{{ params.smoothed_signal }}', '{{ params.geo_res }}', pooled.geo_value, pooled.age_group, 'source', pooled.time_value,
        100.0 * (pooled_positive + 0.5) / (pooled_tests + 1)
 FROM pooled
--- only emit for the day(s) actually present in this run's own staging table --
--- older days in the window were already (or will be) inserted by the runs
--- that first saw them as "today".
-JOIN today_counts USING (geo_value, age_group, time_value)
+JOIN target_dates USING (time_value)
 WHERE pooled_tests IS NOT NULL AND pooled_tests >= {{ params.min_obs }};

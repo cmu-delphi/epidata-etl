@@ -204,9 +204,6 @@ def quartz():
         usually just one date, sometimes several if this drop carried
         stragglers for older dates too (real drops have spanned up to 90
         days back). See docs/raw_accumulation_proposal.md.
-
-        `today_date` (the max of these) is what the smoothed-signal step
-        stays restricted to -- see insert_all_signals' today_date docstring.
         """
         pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
         rows = pg_hook.get_records(
@@ -216,7 +213,7 @@ def quartz():
         dates = [row[0].isoformat() for row in rows]
         if not dates:
             raise AirflowFailException(f"No valid time_value rows found in {norm_table_name}; nothing to aggregate.")
-        return {"affected_dates": dates, "today_date": dates[-1]}
+        return {"affected_dates": dates}
 
     affected = get_affected_dates(norm_table_name=config["norm_table_name"])
 
@@ -259,7 +256,6 @@ def quartz():
         long_table_name=config["long_table_name"],
         crosswalk_table_name=crosswalk_table_name,
         signal_prefix=config["signal_prefix"],
-        today_date=affected["today_date"],
     )
 
     versioning_tasks = make_versioning_tasks(
