@@ -1,5 +1,5 @@
 -- =============================================================================
--- 0010: nhsn fill_method 'source' -> 'zero' for geomapped geos
+-- 0011: nhsn fill_method 'source' -> 'zero' for geomapped geos
 --
 -- merge_nhsn_into_long_table stamped every row 'source', including
 -- census_region and census_division, which run_geomap builds from state with

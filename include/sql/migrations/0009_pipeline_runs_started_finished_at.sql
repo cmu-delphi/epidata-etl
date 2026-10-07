@@ -1,5 +1,5 @@
 -- =============================================================================
--- 0010: add pipeline_runs.started_at and pipeline_runs.finished_at
+-- 0009: add pipeline_runs.started_at and pipeline_runs.finished_at
 --
 -- pipeline_runs now records three times (docs/REPORT_TIME.md):
 -- - report_ts_actual: when Delphi pulled the file, read from the S3 key.
