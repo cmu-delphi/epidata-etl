@@ -324,3 +324,51 @@ def test_discover_scenarios():
     print(f"\nDiscovered {len(scenarios)} scenarios:")
     for scenario in scenarios:
         print(f"  - {scenario.name}: {len(scenario.files)} files, {scenario.description}")
+
+
+def _clip_cutoff(files: list[FileInfo]) -> str | None:
+    """Latest nominal date that splits the insertion order into before/after, as clip.sql requires."""
+    for cutoff in sorted({f.report_ts_nominal for f in files}, reverse=True):
+        before = [f.report_ts_nominal < cutoff for f in files]
+        if any(before) and before == sorted(before, reverse=True):
+            return cutoff
+    return None
+
+
+def _snapshot(pg_hook, params: dict) -> dict[str, pl.DataFrame]:
+    p = params["params"]
+    table = f"{p['dag_schema']}_versioned.{p['version_table_name']}"
+    return {
+        t: cast("pl.DataFrame", get_table_data(pg_hook, t, "polars")).sort(pl.all())
+        for t in (table, f"{table}_audit", f"{p['pipeline_run_schema']}.pipeline_runs")
+    }
+
+
+@pytest.mark.parametrize("scenario", SCENARIOS, ids=SCENARIO_IDS)
+def test_clip_restores_state_before_cutoff(pg_hook_delphi, scenario: Scenario):
+    """Ingesting every file and clipping at a cutoff matches ingesting only the files before it."""
+    cutoff = _clip_cutoff(scenario.files)
+    if cutoff is None:
+        pytest.skip("no cutoff splits the insertion order")
+    params = SHARED_PARAMS
+
+    for f in scenario.files:
+        if f.report_ts_nominal >= cutoff:
+            break
+        run_insert_procedure(pg_hook_delphi, f.path, params, f.report_ts_nominal, f.report_ts_actual)
+    expected = _snapshot(pg_hook_delphi, params)
+
+    for f in scenario.files:
+        if f.report_ts_nominal >= cutoff:
+            run_insert_procedure(pg_hook_delphi, f.path, params, f.report_ts_nominal, f.report_ts_actual)
+    clip_params = {"params": params["params"] | {"cutoff": cutoff}}
+
+    full = _snapshot(pg_hook_delphi, params)
+    run_sql_file(pg_hook_delphi, SQL_DIR / "clip.sql", {"params": clip_params["params"] | {"dry_run": True}})
+    after_dry_run = _snapshot(pg_hook_delphi, params)
+    assert all(after_dry_run[t].equals(full[t]) for t in full), "dry run must not change anything"
+
+    run_sql_file(pg_hook_delphi, SQL_DIR / "clip.sql", {"params": clip_params["params"] | {"dry_run": False}})
+    actual = _snapshot(pg_hook_delphi, params)
+    for t in expected:
+        assert actual[t].equals(expected[t]), f"{t} differs after clipping at {cutoff}"
