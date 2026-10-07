@@ -30,6 +30,13 @@ There are two separate Postgres instances locally:
 - `postgres` (port 5432) — Airflow's own metadata DB
 - `data-postgres` (port 5433) — the ETL data DB (matches Amazon RDS version)
 
+### Inspecting the data lake and databases
+
+Use `uv run tools/etl_utils.py` for S3 and Postgres access across environments (`--profile local|dev|prod`).
+It handles credentials and clears the local minio `AWS_*` env vars for dev/prod, so do not call `aws` directly.
+Common commands: `s3-list-keys`, `s3-download`, `read-s3-file`, `execute-on-postgres`.
+See `tools/README.md` for more.
+
 ## Formatting
 ### SQL in Python
 - use jinja templating and avoid f-strings and parameters

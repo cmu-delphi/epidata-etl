@@ -20,11 +20,6 @@ SCHEDULE = SCHEDULE_OVERRIDE or (None if RUNTIME_ENVIRONMENT == "local" else "@c
 POKE_INTERVAL_IN_MIN = 10
 TIMEOUT_IN_DAYS = 8
 
-# Github endpoint variables
-OWNER = "CDCgov"
-REPO = "covid19-forecast-hub"
-PATH = "auxiliary-data/nssp-raw-data"
-
 LONG_TABLE_NAME = "long"
 
 # Slack notifications are skipped unless NSSP_SLACK_CHANNEL is set to a channel.
@@ -33,6 +28,8 @@ SLACK_CHANNEL = os.getenv("NSSP_SLACK_CHANNEL")
 SOCRATA_PREFIX = "socrata"
 DATASET_MAPPING = {SOCRATA_PREFIX: "rdmq-nq56"}
 
+# The github ingestion DAG is removed, but the lake still holds github files for
+# dates with no socrata file, so backfills must accept this prefix.
 GITHUB_PREFIX = "github"
 VALID_PREFIXES = [SOCRATA_PREFIX, GITHUB_PREFIX]
 
@@ -43,7 +40,7 @@ EXTRACT_ONLY_GEOS = ["nation", "county", "hsa_nci"]
 CROSSWALK_VERSION = 20251017
 
 NSSP_SLACK_CONN_ID = "nssp_slack_conn_id"
-# Slack is notified when a github run finishes on this weekday, in SLACK_NOTIFY_TZ.
+# Slack is notified when a socrata run finishes on this weekday, in SLACK_NOTIFY_TZ.
 SLACK_NOTIFY_WEEKDAY = pendulum.WEDNESDAY
 SLACK_NOTIFY_TZ = "America/New_York"
 SLACK_API_CURL = (
