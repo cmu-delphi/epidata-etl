@@ -12,7 +12,7 @@ each ingest. The incremental update only ever adds, because a normal ingest
 only inserts rows or closes them. It cannot see a migration that:
 
 - rewrites a key column (`signal`, `geo_type`, `geo_value`, `fill_method`,
-  `time_value`, ...) — e.g. 0001, 0009,
+  `time_value`, ...) — e.g. 0001, 0011, 0012,
 - deletes or de-duplicates versioned rows, or rolls back `pipeline_runs`,
 - changes `report_ts_nominal_start`.
 

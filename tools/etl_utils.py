@@ -2586,8 +2586,8 @@ def merge_archives(
 
 
 # ---------------------------------------------------------------------------
-# Migration 0009: claims fill_method '' -> 'source' / 'zero'
-# See include/sql/migrations/0009_claims_fill_method_source.sql for the intent.
+# Migration 0012: claims fill_method '' -> 'source' / 'zero'
+# See include/sql/migrations/0012_claims_fill_method_source.sql for the intent.
 # This driver exists because the tables are billions of rows: it walks ctid
 # block ranges in small transactions, drops the fill_method indexes first so
 # they are rebuilt once instead of doubling, and prints progress.
@@ -2786,7 +2786,7 @@ def migrate_claims_fill_method(
     ),
     yes: bool = typer.Option(False, "--yes", help="Skip the confirmation prompt in run mode."),
 ):
-    """Migration 0009: rewrite claims fill_method '' -> 'source'/'zero' in resumable ctid batches.
+    """Migration 0012: rewrite claims fill_method '' -> 'source'/'zero' in resumable ctid batches.
 
     Rows are relabelled with `WHERE fill_method = ''`, so a batch is idempotent and a killed run
     resumes with --start-block. Index definitions are saved to _local/migrations/ before dropping.
@@ -2800,7 +2800,7 @@ def migrate_claims_fill_method(
     conn.rollback()
     # On a resume the indexes are already dropped, so merge in the definitions saved by the first run.
     for t in tables:
-        plan_path = FM_PLAN_DIR / f"0009_{t}_indexes.json"
+        plan_path = FM_PLAN_DIR / f"0012_{t}_indexes.json"
         if plan_path.exists():
             live = {d["name"] for d in idx_defs[t]}
             saved = [d for d in json.loads(plan_path.read_text()) if d["name"] not in live]
@@ -2846,7 +2846,7 @@ def migrate_claims_fill_method(
     if blocked:
         typer.echo(f"Refusing to run: this role cannot ALTER {blocked}.", err=True)
         raise typer.Exit(1)
-    if not yes and not typer.confirm(f"Run migration 0009 on profile '{profile.value}' for {tables}?"):
+    if not yes and not typer.confirm(f"Run migration 0012 on profile '{profile.value}' for {tables}?"):
         raise typer.Exit(1)
 
     conn.autocommit = True
@@ -2854,7 +2854,7 @@ def migrate_claims_fill_method(
     FM_PLAN_DIR.mkdir(parents=True, exist_ok=True)
     for t in tables:
         i = infos[t]
-        plan_path = FM_PLAN_DIR / f"0009_{t}_indexes.json"
+        plan_path = FM_PLAN_DIR / f"0012_{t}_indexes.json"
         if idx_defs[t]:
             plan_path.write_text(json.dumps(idx_defs[t], indent=2))
         print(f"\n##### {t}: {len(idx_defs[t])} index definitions saved to {plan_path}")

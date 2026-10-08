@@ -134,7 +134,7 @@ invalidate its metadata cache.
 
 - Make sure no pipeline runs are in flight during the deploy.
 - Run the `cleanup_pipeline_runs` DAG, then migration
-  `0010_pipeline_runs_started_finished_at.sql`. Older runs stored their ingest
+  `0009_pipeline_runs_started_finished_at.sql`. Older runs stored their ingest
   start in `pipeline_runs.report_ts_actual`, so the migration copies it into
   both `started_at` and `finished_at` and leaves `report_ts_actual` alone.
   Those rows keep ingest time as Delphi time, matching the versioned rows they
