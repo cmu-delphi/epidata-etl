@@ -59,7 +59,6 @@ def geomap_all_levels(agg_table_name: str, geo_table_names: dict, crosswalk_tabl
 def insert_all_signals(
     geo_table_names: dict,
     long_table_name: str,
-    crosswalk_table_name: str,
     signal_prefix: str,
     **context,
 ):
@@ -84,6 +83,11 @@ def insert_all_signals(
     each of those dates; smoothed signals are re-computed for each of them
     plus the following POOL_DAYS - 1 days, since a straggler changes every
     smoothed value whose window contains its date.
+
+    Smoothed values do not borrow from a parent geo: an undersampled region
+    is suppressed (fewer than MIN_OBS pooled tests), the same way this repo's
+    other pipelines censor small regions. Legacy quartz_covidtest borrowed
+    for county/hrr/msa; see INDICATOR_ANALYSIS_SUMMARY.md.
     """
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     # Each template below commits on its own; empty the table so a retry
@@ -117,35 +121,20 @@ def insert_all_signals(
         if not versioned_table_exists:
             continue
 
-        smoothed_params = {
-            "pipeline_id": CONST.PIPELINE_ID,
-            "long_table_name": long_table_name,
-            "tests_signal": tests_signal,
-            "positive_signal": positive_signal,
-            "smoothed_signal": CONST.signal_name(signal_prefix, "smoothed_pct_positive"),
-            "min_obs": CONST.MIN_OBS,
-            "pool_window_days": _POOL_WINDOW_DAYS,
-        }
-        if geo_res in CONST.BORROWING_GEO_LEVELS:
-            pg_hook.run_template(
-                sql=Path("include/sql/quartz/insert_smoothed_signal_county.sql"),
-                params={
-                    **smoothed_params,
-                    "from_table_name": geo_table_names["county"],
-                    "state_staging_table": geo_table_names["state"],
-                    "crosswalk_table_name": crosswalk_table_name,
-                },
-                context=context,
-            )
-        else:
-            pg_hook.run_template(
-                sql=Path("include/sql/quartz/insert_smoothed_signal.sql"),
-                params={
-                    **smoothed_params,
-                    "from_table_name": geo_table_names[geo_res],
-                    "geo_res": geo_res,
-                },
-                context=context,
-            )
+        pg_hook.run_template(
+            sql=Path("include/sql/quartz/insert_smoothed_signal.sql"),
+            params={
+                "pipeline_id": CONST.PIPELINE_ID,
+                "long_table_name": long_table_name,
+                "from_table_name": geo_table_names[geo_res],
+                "geo_res": geo_res,
+                "tests_signal": tests_signal,
+                "positive_signal": positive_signal,
+                "smoothed_signal": CONST.signal_name(signal_prefix, "smoothed_pct_positive"),
+                "min_obs": CONST.MIN_OBS,
+                "pool_window_days": _POOL_WINDOW_DAYS,
+            },
+            context=context,
+        )
 
     log_rows(pg_hook, CONST.PIPELINE_ID, long_table_name, step="long_total")
