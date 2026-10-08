@@ -32,11 +32,14 @@ The SQL is `include/sql/common/versioning/clip.sql`.
 For a cutoff `c`, the clipped runs are this table's `pipeline_runs` with
 `report_ts_nominal >= c`. Then:
 
-1. **Reopen rows the clipped runs closed** (`start < c <= end`). Each one is
-   restored from its latest audit entry written by an earlier run, which brings
-   back its `report_ts_nominal_end`, `pipeline_run_id` and `report_ts_actual`.
-   `comments` is left alone because the audit triggers don't record it. It is
-   empty except when debug comments are on.
+1. **Reopen rows the clipped runs closed** (`start < c <= end`). Closing a
+   row only rewrites its `report_ts_nominal_end`, `pipeline_run_id` and
+   `report_ts_actual`; the values stay as they were. So the clip sets the end
+   back to NULL and takes the other two from the latest finished run with
+   `report_ts_nominal <= start`, read from `pipeline_runs`. That is the run
+   that wrote the row, except after a pre-cutoff patch or a same-date re-pull,
+   where it can be a neighbouring run. Only the row's lineage is off in that
+   case; its values and interval are exact. The audit table isn't read.
 2. **Delete rows the clipped runs created** (`start >= c`).
 3. **Delete the audit rows the clipped runs wrote.**
 4. **Delete the clipped `pipeline_runs`.**
@@ -44,7 +47,8 @@ For a cutoff `c`, the clipped runs are this table's `pipeline_runs` with
 The user triggers on the table and its partitions are disabled during the
 clip, so the restore isn't itself audited. Disabling them also locks out
 concurrent writers. The result matches what ingesting only the pre-cutoff files
-would have produced. `test_clip_restores_state_before_cutoff` in
+would have produced, up to the lineage caveat in step 1.
+`test_clip_restores_state_before_cutoff` in
 `tests/common/test_versioning_scenarios.py` checks this for every versioning
 scenario.
 
@@ -52,19 +56,18 @@ scenario.
 
 Each guard raises and rolls the whole transaction back.
 
-- **A run before the cutoff was ingested after a clipped run.** The audit
-  restore assumes runs were applied in release-date order around the cutoff.
-  This trips when older history was backfilled after live runs past the
-  cutoff. For those tables, pick a later cutoff or rebuild the table with
-  `drop_versioning_tables` and a full backfill.
-- **A row to reopen has no earlier audit entry.** This usually means
-  something rewrote key columns in the versioned table without also rewriting
-  the audit table, for example a migration that relabels `fill_method` with
-  triggers disabled. The audit join then misses. Run the clip *before* such a
-  relabel, or make the relabel also update the audit table.
-- **An earlier audit entry already ends after the cutoff**, or **rows after
-  the cutoff belong to runs that are not clipped.** The table is inconsistent
-  in a way the clip can't reason about, so look before forcing anything.
+- **A run before the cutoff was ingested after a clipped run.** The restore
+  assumes runs were applied in release-date order around the cutoff. Otherwise
+  a late pre-cutoff run may have closed rows past the cutoff or rewritten rows
+  the clipped runs created. This trips when older history was backfilled after
+  live runs past the cutoff. For those tables, pick a later cutoff or rebuild
+  the table with `drop_versioning_tables` and a full backfill.
+- **Rows after the cutoff belong to runs that are not clipped.** A pre-cutoff
+  run wrote a version starting past the cutoff, so step 2 would delete real
+  data. Look before forcing anything.
+- **A row to reopen has no finished run at or before its version start.**
+  Every version start is some run's release date, so this only happens if
+  `pipeline_runs` rows were deleted by hand.
 
 ## Cutoff and replay windows
 
@@ -76,6 +79,10 @@ skip or double-ingest files at the boundary.
 
 ## Runtime
 
-Step 1 scans the audit table once for the rows being reopened. On dev claims
-`outpatient_ov` (about 4B audit rows) this takes over an hour. Live ingests for
-that table must stay paused for the whole run.
+Step 1 reads the rows to reopen through the `report_ts_nominal_end` index and
+looks their runs up in `pipeline_runs`. Step 3 finds the clipped runs' audit
+rows through the BRIN index on `<table>_audit(pipeline_run_id)`; they sit at
+the end of the heap because the audit table is append-only. The `VACUUM` in
+the last task then truncates the emptied tail, so later inserts keep the heap
+in `pipeline_run_id` order. Live ingests for the table must stay paused for
+the whole run.

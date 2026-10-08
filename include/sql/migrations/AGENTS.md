@@ -33,6 +33,4 @@ audit tables or value columns do not need this.
 
 To undo the runs since some date so a backfill can replay them on new code, use
 the `clip_versioned_table` utility DAG ([docs/CLIP_VERSIONS.md](../../../docs/CLIP_VERSIONS.md))
-instead of a one-off migration. Its restore matches audit rows on key columns, so a
-migration that rewrites key columns in a versioned table must also rewrite them in
-the `_audit` table, or later clips across that change will refuse to run.
+instead of a one-off migration.
