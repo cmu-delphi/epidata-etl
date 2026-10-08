@@ -3,6 +3,7 @@
 DAG factories and helpers for running the nowcast R image (`nowcast/run_nowcast.R`) against versioned data.
 
 - `dag.py` — `make_nowcast_dag`: asset-triggered DAG that runs every config for one report date.
+  If Airflow groups several events into one run (for example, after the DAG was paused), `latest_event_for_source` keeps only the latest event for the DAG's source; the backfill DAG fills the dropped dates.
 - `registry.py` — queries on `nowcast_registry.model_artifacts`:
   - `registry_params` reproduces the params JSON that `run_nowcast.R` stores, so that configs can be matched to registry rows.
   - `missing_report_dates` is used by `../versioned_asset_backfill_dag.py` to emit only report dates that were not attempted.

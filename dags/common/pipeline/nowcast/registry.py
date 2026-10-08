@@ -66,8 +66,8 @@ def missing_report_dates(
     nowcast_configs_by_source: dict[str, list[dict]],
     preferred_dow: str,
     training_exclusions: list[dict] | None,
-) -> list[str]:
-    """Return the dates in *report_dates* that at least one config has not attempted.
+) -> dict[str, list[str]]:
+    """Return, for each source, the dates in *report_dates* that at least one config of that source has not attempted.
 
     *nowcast_configs_by_source* maps each registry source label to its configs.
     A date is attempted when the registry has a row for the config and source with
@@ -78,10 +78,11 @@ def missing_report_dates(
     """
     if not _registry_exists(hook):
         logger.info("%s does not exist; all %d report dates are missing", REGISTRY_TABLE, len(report_dates))
-        return report_dates
+        return {source: report_dates for source in nowcast_configs_by_source}
 
-    missing: set[str] = set()
+    missing_by_source: dict[str, list[str]] = {}
     for source, nowcast_configs in nowcast_configs_by_source.items():
+        missing: set[str] = set()
         for nowcast_config in nowcast_configs:
             rows = hook.get_records(
                 f"SELECT DISTINCT train_data_end::text FROM {REGISTRY_TABLE}"
@@ -104,7 +105,8 @@ def missing_report_dates(
                 len(report_dates),
             )
             missing |= config_missing
-    return [report_date for report_date in report_dates if report_date in missing]
+        missing_by_source[source] = [report_date for report_date in report_dates if report_date in missing]
+    return missing_by_source
 
 
 def _prediction_table(hook, table_name: str) -> str | None:
