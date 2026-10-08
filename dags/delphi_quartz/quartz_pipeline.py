@@ -3,9 +3,9 @@
 Normalizes the raw daily Instrument test-record export, folds it into the
 persistent `quartz_raw_records` table, re-aggregates whatever TestDates the
 drop touched from the *whole* accumulated pile (not just this drop's own
-rows), geomaps those counts to nation/hhs/state/county, then computes both
-the Jeffreys-corrected raw percent-positive and a 7-day-pooled (with
-parent-state borrowing at county level) smoothed percent-positive -- all
+rows), geomaps those counts to nation/hhs/state/county/hrr/msa, then computes
+both the Jeffreys-corrected raw percent-positive and a 7-day-pooled smoothed
+percent-positive -- all
 ported from covidcast-indicators' `quartz_covidtest` package. See
 INDICATOR_ANALYSIS_SUMMARY.md for the full design.
 
@@ -254,7 +254,6 @@ def quartz():
     signals_inserted = insert_all_signals(
         geo_table_names=config["geo_table_names"],
         long_table_name=config["long_table_name"],
-        crosswalk_table_name=crosswalk_table_name,
         signal_prefix=config["signal_prefix"],
     )
 

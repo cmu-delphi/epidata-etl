@@ -54,7 +54,7 @@ class QuartzSource(NamedTuple):
     """Per-assay config for the two Instrument tests sharing this pipeline.
 
     Everything else (raw schema, age groups, geo levels, MIN_OBS/POOL_DAYS,
-    borrowing logic, Postgres schema) is shared -- only where each assay is
+    Postgres schema) is shared -- only where each assay is
     watched in the stash bucket, how its lake files are named/found, and its
     signal name prefix differ.
     """
@@ -154,14 +154,10 @@ AGE_GROUPS = [
 # Geography
 # ============================================================================
 #
-# All levels come from zip through the shared geomap. Only county borrows
-# from its parent state (BORROWING_GEO_LEVELS). The zip->hrr weighting
-# differs from upstream; see INDICATOR_ANALYSIS_SUMMARY.md.
+# All levels come from zip through the shared geomap. No level borrows from a
+# parent geo (legacy did for county/hrr/msa). The zip->hrr weighting differs
+# from upstream; see INDICATOR_ANALYSIS_SUMMARY.md.
 GEO_LEVELS = ["nation", "hhs", "state", "county", "hrr", "msa"]
-# Geo levels that borrow from a parent state when undersampled (matches
-# upstream: state/hhs/nation have no parent to borrow from). hrr/msa are
-# undersampled too but don't borrow here yet -- see the comment above.
-BORROWING_GEO_LEVELS = ["county"]
 
 CROSSWALK_VERSION = 20251017
 
