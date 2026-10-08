@@ -90,22 +90,23 @@ def _prediction_dates(pg_hook):
 
 def test_missing_report_dates_uses_registry_attempts(registry):
     report_dates = ["2026-04-15 00:00:00", "2026-04-22 00:00:00", "2026-05-06 00:00:00"]
-    assert missing_report_dates(registry, report_dates, {PIPELINE_ID: [CONFIG]}, "Wed", EXCLUSIONS) == [
-        "2026-05-06 00:00:00"
-    ]
+    assert missing_report_dates(registry, report_dates, {PIPELINE_ID: [CONFIG]}, "Wed", EXCLUSIONS) == {
+        PIPELINE_ID: ["2026-05-06 00:00:00"]
+    }
 
 
-def test_missing_report_dates_unions_sources(registry):
+def test_missing_report_dates_is_per_source(registry):
     report_dates = ["2026-04-15 00:00:00", "2026-05-06 00:00:00"]
-    assert (
-        missing_report_dates(registry, report_dates, {PIPELINE_ID: [CONFIG], "other_source": [CONFIG]}, "Wed", EXCLUSIONS)
-        == report_dates
-    )
+    assert missing_report_dates(
+        registry, report_dates, {PIPELINE_ID: [CONFIG], "other_source": [CONFIG]}, "Wed", EXCLUSIONS
+    ) == {PIPELINE_ID: ["2026-05-06 00:00:00"], "other_source": report_dates}
 
 
 def test_missing_report_dates_treats_other_exclusions_as_a_new_artifact(registry):
     report_dates = ["2026-04-15 00:00:00"]
-    assert missing_report_dates(registry, report_dates, {PIPELINE_ID: [CONFIG]}, "Wed", None) == report_dates
+    assert missing_report_dates(registry, report_dates, {PIPELINE_ID: [CONFIG]}, "Wed", None) == {
+        PIPELINE_ID: report_dates
+    }
 
 
 def test_drop_nowcasts_dry_run_changes_nothing(registry):
@@ -125,9 +126,9 @@ def test_drop_nowcasts_keeps_registry_rows_still_referenced(registry):
 def test_drop_nowcasts_then_dates_are_missing(registry):
     drop_nowcasts(registry, PIPELINE_ID, ARTIFACT_ID, "2026-04-15", "2026-04-15", dry_run=False)
     report_dates = ["2026-04-15 00:00:00", "2026-04-22 00:00:00"]
-    assert missing_report_dates(registry, report_dates, {PIPELINE_ID: [CONFIG]}, "Wed", EXCLUSIONS) == [
-        "2026-04-15 00:00:00"
-    ]
+    assert missing_report_dates(registry, report_dates, {PIPELINE_ID: [CONFIG]}, "Wed", EXCLUSIONS) == {
+        PIPELINE_ID: ["2026-04-15 00:00:00"]
+    }
 
 
 def test_drop_nowcasts_unknown_artifact(registry):

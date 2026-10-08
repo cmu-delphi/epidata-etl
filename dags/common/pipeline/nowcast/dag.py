@@ -123,6 +123,6 @@ def make_nowcast_dag(
         expanded = run_nowcast.partial(report_ts_nominal=config["report_ts_nominal"]).expand(
             nowcast_config=nowcast_configs
         )
-        registry_ready >> expanded
+        config >> registry_ready >> expanded
 
     return dag_obj
