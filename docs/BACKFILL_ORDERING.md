@@ -40,11 +40,12 @@ default:
 - **Producer** (`throttle_asset_event` → `enqueue_and_wait_for_capacity`,
   `dags/common/asset/utils/helper_functions.py`): before emitting, it waits
   until fewer than `max_concurrent_pipeline_runs` runs are queued for every
-  source, then inserts a row keyed by `report_ts_nominal`. `map_index=0` skips
+  source, then inserts a row keyed by the pull timestamp in the filename
+  (`queue_ts_from_key`). `map_index=0` skips
   the wait.
 - **Consumer** (`wait_for_queue_ordering`,
   `dags/common/pipeline/task_groups/versioning.py`): before versioning, each
-  run waits until no earlier-`report_ts_nominal` row for the same DAG and
+  run waits until no earlier-pull-timestamp row for the same DAG and
   source is queued. `dequeue_run` deletes the row once versioning finishes.
 
 `sources` in `throttle_asset_event` must match the pipeline's
@@ -60,3 +61,26 @@ file would wait for capacity until the later run finished versioning, so the
 inversion would go through unnoticed. Queue rows older than
 `STALE_QUEUE_ENTRY_HOURS` are ignored, so a crashed run does not block the
 queue forever.
+
+## Known limitations
+
+- **Every file loads, in `(source_date, pull timestamp)` order.** This is the
+  order the live pipeline ingested them, except for patches (below), so a
+  backfill reproduces live state. It also keeps every run on the fast path:
+  `ingest-setup.sql` sets `is_latest=1` whenever the incoming release date is
+  at or after every prior run's, and same-day files tie. Same-day pulls share a
+  `report_ts_nominal`, so a later pull overwrites the earlier one's rows in
+  place (`update_exact_match`) and the audit table keeps the old values. Keys
+  only the earlier pull touched stay as it left them. See docs/REPORT_TIME.md.
+  `latest_file_per_date` loads only the latest pull per `source_date` (per
+  data type where a DAG has several; see `select_backfill_files`) for fewer
+  runs, at the cost of dropping same-day files the live run ingested (NHSN
+  `prelim` next to `main`, NSSP `github` next to `socrata`).
+- **Patches replay under their release date.** A file for day D pulled on D+3
+  loads right after D's other files, before D+1, so it never zigzags the
+  version chain. The as-of answers match what the live order produced, since
+  the release date is the version key either way; only the row layout can
+  differ (the live order can leave two adjacent intervals with equal values).
+- **Queue order can differ from emission order.** The queue orders by pull
+  timestamp, emission by `source_date`. They differ only when a patch is pulled
+  after later dates, and then only with `max_concurrent_pipeline_runs > 1`.

@@ -94,7 +94,6 @@ def make_claims_asset(source: str, schedule=CONST.SCHEDULE):
                 dag_id=CONST.PIPELINE_ID,
                 sources=[merged_file["source"]],
                 queue_key=merged_file["source_timestamp_key"],
-                report_ts_nominal=merged_file["date"],
             )
             yield Metadata(
                 asset=CONST.ASSET,

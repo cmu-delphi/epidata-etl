@@ -9,7 +9,6 @@ dataset download, so `pull_from_api` below is a plain `@task` that drives
 import re
 from datetime import datetime
 
-import pendulum
 import requests
 import structlog
 from airflow.sdk import Label, Metadata, Param, dag, task
@@ -140,7 +139,6 @@ def flusurv_asset():
             dag_id=CONST.PIPELINE_ID,
             sources=["main"],
             queue_key=merged_file["filename"],
-            report_ts_nominal=pendulum.from_format(merged_file["source_date"], "YYYYMMDD"),
         )
         yield Metadata(asset=CONST.ASSET, extra=merged_file)
 

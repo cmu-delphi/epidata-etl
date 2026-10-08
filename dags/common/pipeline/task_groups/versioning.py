@@ -6,13 +6,13 @@ import sys
 import time
 from pathlib import Path
 
-import pendulum
 import structlog
-from airflow.sdk import PokeReturnValue, task, task_group
+from airflow.sdk import Asset, PokeReturnValue, task, task_group
 from airflow.sdk.exceptions import AirflowFailException
 from airflow.task.trigger_rule import TriggerRule
 
 from dags.common.core.constants import STALE_QUEUE_ENTRY_HOURS
+from dags.common.core.queue_ts import queue_ts_from_key
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 
 logger = structlog.get_logger("versioning_task_group")
@@ -33,6 +33,7 @@ def make_versioning_tasks(
     # sqrt(double-precision epsilon) is ~1e-08. https://docs.python.org/3/library/sys.html#sys.float_info
     value_tolerance: float = math.sqrt(sys.float_info.epsilon),
     pipeline_run_schema: str = "versioning",
+    versioned_asset: Asset | None = None,
 ):  # pragma: no cover
     """Create versioning tasks for a pipeline.
 
@@ -55,7 +56,7 @@ def make_versioning_tasks(
         - column_types: {col: type} for all columns (key + value)
         - primary_keys: list of key columns (e.g. geo_value, time_value)
         - value_columns: list of value columns; any diff → row-change
-        - metadata_keys: columns for metadata materialized views; None to skip
+        - metadata_keys: columns for the metadata tables; None to skip
     - source_table_name: the name of the final staging table before versioning
     - report_ts_nominal: the nominal timestamp for the report
     - raw_file_name: the name of the raw data file (e.g. s3 key), used for auditing
@@ -77,8 +78,10 @@ def make_versioning_tasks(
     all_columns = list(column_types.keys())
 
     @task.sensor(poke_interval=10, timeout=24 * 60 * 60, mode="poke")
-    def wait_for_queue_ordering(report_ts_nominal, version_table_name):
+    def wait_for_queue_ordering(raw_file_name, version_table_name):
         """Pipeline-side dequeue check (consumer).
+
+        Orders by the pull timestamp in raw_file_name (see dags/common/core/queue_ts.py).
 
         Regular runs do not use this (queue is empty, so they pass through
         immediately); backfill DAGs use this queue by default (unless
@@ -121,11 +124,11 @@ def make_versioning_tasks(
               AND report_ts_nominal < %s::timestamp
               AND created_at > NOW() - INTERVAL '{STALE_QUEUE_ENTRY_HOURS} hours'
             LIMIT 1""",
-            parameters=(DAG_ID, version_table_name, str(report_ts_nominal)),
+            parameters=(DAG_ID, version_table_name, queue_ts_from_key(raw_file_name)),
         )
         return PokeReturnValue(is_done=blocking is None)
 
-    _wait_for_earlier_runs = wait_for_queue_ordering(report_ts_nominal, version_table_name)
+    _wait_for_earlier_runs = wait_for_queue_ordering(raw_file_name, version_table_name)
 
     @task(max_active_tis_per_dag=1)
     def versioning_setup_task(version_table_name, versioning_config, **context):
@@ -191,13 +194,11 @@ def make_versioning_tasks(
     ):
         pg_hook = PostgresHookDelphi(postgres_conn_id=PG_CONN_ID)
 
-        # report_ts_actual is the wall-clock ingest time, so pipeline_runs rows for
-        # the same report_ts_nominal are ordered by ingest (ingest-setup.sql breaks
-        # ties on report_ts_actual DESC).
-        report_ts_actual = pendulum.now(tz="UTC").to_datetime_string()
+        # The key's pull stamp, so backfills record when the file was pulled rather
+        # than when they ran (docs/REPORT_TIME.md).
+        report_ts_actual = queue_ts_from_key(raw_file_name)
 
         init_versioning_with_indices = versioning_config.get("init_versioning_with_indices", True)
-        make_metadata_tables = versioning_config.get("build_metadata_tables", True)
 
         params = {
             "pipeline_run_schema": pipeline_run_schema,
@@ -219,7 +220,7 @@ def make_versioning_tasks(
             **versioning_config,
         }
 
-        run_versioning_ingest(pg_hook, params, context, make_metadata_tables=make_metadata_tables)
+        run_versioning_ingest(pg_hook, params, context)
 
     versioning_ingest = versioning_ingest_task(
         source_table_name,
@@ -267,6 +268,25 @@ def make_versioning_tasks(
     _dequeue = dequeue_run(raw_file_name, version_table_name)
 
     (_wait_for_earlier_runs >> versioning_setup >> versioning_ingest >> [_dequeue, _rebuild])
+    if versioned_asset is not None:
+
+        @task(outlets=[versioned_asset])
+        def emit_versioned_asset_task(report_ts_nominal, versioning_config, source, **context):
+            if not versioning_config.get("emit_versioned_asset", True):
+                from airflow.exceptions import AirflowSkipException
+
+                raise AirflowSkipException("Skipping versioned_asset emit (emit_versioned_asset=False)")
+            from airflow.sdk import Metadata
+
+            yield Metadata(
+                asset=versioned_asset,
+                extra={"report_ts_nominal": str(report_ts_nominal), "source": str(source)},
+                alias=versioned_asset,
+            )
+
+        _emit = emit_versioned_asset_task(report_ts_nominal, versioning_config, version_table_name)
+        versioning_ingest >> _emit
+
     return {
         "before": versioning_setup,
         "after": versioning_ingest,
@@ -318,7 +338,7 @@ def _check_versioning_ledger(pg_hook, params):
     fix_hint = (
         f"Fix: run drop_versioning_tables with pipeline_id={dag_schema}, "
         f"version_table_name={version_table_name} (it clears pipeline_runs), or use the "
-        "cleanup_pipeline_runs DAG. Override with allow_ledger_mismatch=True."
+        "cleanup_pipeline_runs or sweep_unfinished_pipeline_runs DAG. Override with allow_ledger_mismatch=True."
     )
 
     if prior_runs > 0 and not has_rows:
@@ -340,13 +360,15 @@ def _check_versioning_ledger(pg_hook, params):
     logger.info("Versioning ledger check passed", table=versioned_table, prior_runs=prior_runs)
 
 
-def run_versioning_ingest(pg_hook, params, context, make_metadata_tables: bool = True):
+def run_versioning_ingest(pg_hook, params, context):
     """Run the versioning ingest pipeline, timing each SQL step.
 
     Executes ingest-setup, ingest-previous-version, ingest-enrich, ingest-update,
-    ingest-insert, and optionally metadata.sql. ingest-setup commits on its own
-    so it releases the shared advisory lock early; the remaining steps share one
-    transaction.
+    ingest-insert, and (if metadata_keys is set) metadata.sql. ingest-setup
+    commits on its own so it releases the shared advisory lock early; the
+    remaining steps share one transaction. metadata.sql reads the ingest delta
+    from the `_enriched` and `_inserted` temp tables, so it must run on every
+    ingest.
 
     DDL (initialize.sql + triggers.sql) is handled by the upstream
     versioning_setup_task, which runs in its own transaction before this.
@@ -383,12 +405,12 @@ def run_versioning_ingest(pg_hook, params, context, make_metadata_tables: bool =
 
     # Transaction 1: register the pipeline run. Short and committed immediately
     # so the shared advisory lock in ingest-setup.sql is released before the
-    # bulk ingest begins. Note that a failed ingest leaves a dangling
-    # pipeline_runs row.
+    # bulk ingest begins. A failed ingest leaves the row behind with
+    # finished_at NULL; the sweep_unfinished_pipeline_runs DAG removes those.
     setup_conn = pg_hook.get_conn()
     try:
         with setup_conn.cursor() as cur:
-            is_latest, current_pipeline_id, current_pipeline_ts, next_pipeline_ts = _timed(
+            is_latest, current_pipeline_id, next_pipeline_ts = _timed(
                 cur, "ingest_setup", _render(_SQL_DIR / "ingest-setup.sql"), fetch_one=True
             )
         setup_conn.commit()
@@ -408,7 +430,6 @@ def run_versioning_ingest(pg_hook, params, context, make_metadata_tables: bool =
     merge_extra = {
         "is_latest": is_latest,
         "current_pipeline_id": current_pipeline_id,
-        "current_pipeline_ts": str(current_pipeline_ts),
         "next_pipeline_ts": str(next_pipeline_ts) if next_pipeline_ts is not None else None,
     }
 
@@ -428,11 +449,17 @@ def run_versioning_ingest(pg_hook, params, context, make_metadata_tables: bool =
             }
             for step, file_name in step_file_mapping.items():
                 _timed(cursor, step, _render(file_name, extra_params=merge_extra))
+            # Stamped in the same transaction as the data so readers never see
+            # a finished run whose rows are not yet visible.
+            _timed(
+                cursor,
+                "ingest_finish",
+                f"UPDATE {params['pipeline_run_schema']}.pipeline_runs "
+                f"SET finished_at = clock_timestamp() AT TIME ZONE 'UTC' WHERE pipeline_run_id = {int(current_pipeline_id)}",
+            )
 
-            if make_metadata_tables and params.get("metadata_keys") is not None:
+            if params.get("metadata_keys") is not None:
                 _timed(cursor, "metadata", _render(_SQL_DIR / "metadata.sql"))
-            elif params.get("metadata_keys") is not None:
-                logger.info("Skipping metadata tables (make_metadata_tables=False)")
 
         conn.commit()
     except Exception:
@@ -619,14 +646,21 @@ def drop_versioning_indices(pg_hook, dag_schema: str, version_table_name: str):
     logger.info("Constraints and indexes dropped", table=table)
 
 
-def grant_schema_permissions(pg_hook, dag_schema: str, role: str = "cast_api_read"):
-    """Grant SELECT on a pipeline's versioned schema (and versioning) to `role`.
+SHARED_SCHEMA_BY_KIND = {"versioned": "versioning", "nowcasts": "nowcast_registry"}
+
+
+def grant_schema_permissions(pg_hook, dag_schema: str, role: str = "cast_api_read", schema_kind: str = "versioned"):
+    """Grant SELECT on `{dag_schema}_{schema_kind}` (and its shared schema) to `role`.
+
+    The shared schema is `versioning` for `versioned` and `nowcast_registry`
+    for `nowcasts`, per `SHARED_SCHEMA_BY_KIND`.
 
     Shared between the in-pipeline finalize step (so a fresh backfill is
     immediately readable by the API role) and the `grant_schema_permissions`
     utility DAG (manual recovery / one-off role grants).
     """
-    schema = f"{dag_schema}_versioned"
+    schema = f"{dag_schema}_{schema_kind}"
+    shared_schema = SHARED_SCHEMA_BY_KIND[schema_kind]
     # Local dev environments often don't have the API role provisioned; skip
     # rather than failing the finalize step.
     if not pg_hook.get_first("SELECT 1 FROM pg_roles WHERE rolname = %s", parameters=(role,)):
@@ -653,18 +687,18 @@ def grant_schema_permissions(pg_hook, dag_schema: str, role: str = "cast_api_rea
         name=f"grant SELECT on {schema} to {role}",
     )
 
-    # The versioning schema is shared across all pipelines. Multiple pipelines
+    # The shared schema is shared across all pipelines. Multiple pipelines
     # finalizing concurrently all attempt this grant simultaneously, which causes
     # deadlocks on pg_class as each holds row locks in a different order.
     # check_sql skips the grant when already applied; the advisory lock in
     # ddl_sql serialises the rare case where two pipelines both see it as needed.
     pg_hook.run_locked(
-        check_sql=f"SELECT 1 WHERE has_schema_privilege('{role}', 'versioning', 'USAGE')",
+        check_sql=f"SELECT 1 WHERE has_schema_privilege('{role}', '{shared_schema}', 'USAGE')",
         ddl_sql=f"""
-            SELECT pg_advisory_xact_lock(hashtext('grant_schema:versioning'));
-            GRANT USAGE ON SCHEMA versioning TO {role};
-            GRANT SELECT ON ALL TABLES IN SCHEMA versioning TO {role};
-            ALTER DEFAULT PRIVILEGES IN SCHEMA versioning GRANT SELECT ON TABLES TO {role};
+            SELECT pg_advisory_xact_lock(hashtext('grant_schema:{shared_schema}'));
+            GRANT USAGE ON SCHEMA {shared_schema} TO {role};
+            GRANT SELECT ON ALL TABLES IN SCHEMA {shared_schema} TO {role};
+            ALTER DEFAULT PRIVILEGES IN SCHEMA {shared_schema} GRANT SELECT ON TABLES TO {role};
         """,
-        name=f"grant SELECT on versioning to {role}",
+        name=f"grant SELECT on {shared_schema} to {role}",
     )

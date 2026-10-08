@@ -132,7 +132,7 @@ def make_quartz_backfill_asset(source: CONST.QuartzSource):
                 for drop_folder in in_range
             ]
 
-            # Sets build_metadata_tables/finalize_versioning_with_indices: False on
+            # Sets finalize_versioning_with_indices: False on
             # every entry but the group's last, True on the last -- same ordering
             # flags every other backfill in this repo sets.
             apply_backfill_order_flags(result, context)
@@ -168,7 +168,6 @@ def make_quartz_backfill_asset(source: CONST.QuartzSource):
                 dag_id=CONST.PIPELINE_ID,
                 sources=["main"],
                 queue_key=merged_file["filename"],
-                report_ts_nominal=merged_file["delphi_ts"],
             )
             yield Metadata(asset=CONST.ASSET, extra=merged_file)
 

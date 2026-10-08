@@ -72,11 +72,9 @@ def sleepcycle():
         if source_date is None:
             raise AirflowFailException("Expected 'source_date' in asset metadata. Check upstream asset events.")
         file_ts = re.search(r"(\d{8}T\d{6})", asset_metadata["filename"]).group(1).lower()
-        # Full-timestamp report_ts_nominal, matching what the asset producers
-        # enqueue: the FIFO gate's strict < needs same-date files to differ, and
-        # is_latest in ingest-setup.sql needs them ordered. Its ::date anchors
-        # the normalize and versioning time windows, so both get the same value.
-        report_ts_nominal = datetime.strptime(file_ts, "%Y%m%dt%H%M%S").isoformat(sep=" ")
+        # The release date, like every other pipeline (docs/REPORT_TIME.md). Same-day
+        # pulls share it, so a later one overwrites the earlier in place.
+        report_ts_nominal = source_date
 
         versioning_config = resolve_config_bundle(
             GLOBAL_CONST.VERSIONING_CONFIG, triggering_asset_events, CONST.ASSET, context

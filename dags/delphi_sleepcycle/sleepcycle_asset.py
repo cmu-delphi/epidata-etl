@@ -142,9 +142,6 @@ def sleep_cycle_asset():
             dag_id=CONST.PIPELINE_ID,
             sources=["main"],  # Must match the pipeline's version_table_name.
             queue_key=merged_file["filename"],
-            # Full file timestamp, not source_date: same-date files must have
-            # distinct values for the FIFO gate's strict < comparison.
-            report_ts_nominal=merged_file["delphi_ts"],
         )
         yield Metadata(asset=CONST.ASSET, extra=merged_file)
 

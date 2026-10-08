@@ -1,0 +1,101 @@
+"""Factory for the versioned-asset backfill DAG."""
+
+import time
+from datetime import datetime
+
+from airflow.sdk import DAG, Asset, Metadata, Param, task
+
+import dags.common.core.constants as GLOBAL_CONST
+
+
+def make_versioned_asset_backfill_dag(
+    pipeline_id: str,
+    versioned_asset: Asset,
+    date_query: str,
+    nowcast_configs_by_source: dict[str, list[dict]],
+    preferred_dow: str,
+    training_exclusions: list[dict] | None = None,
+    extra_tags: list[str] | None = None,
+) -> DAG:
+    """Return a ``{pipeline_id}_nowcast_backfill`` DAG object.
+
+    Emits one *versioned_asset* event for each report date in [start_date, end_date]
+    returned by *date_query* and each source in *nowcast_configs_by_source*.
+    The event carries the source, so only the nowcast DAG with that source runs it.
+    *date_query* must accept two ``%s`` positional parameters (start_date, end_date)
+    and return one date column.
+
+    With the ``only_missing`` param (default on), emits a date for a source only
+    if at least one config of that source has not attempted it yet (see
+    ``missing_report_dates``).  *nowcast_configs_by_source* maps each registry
+    source label to the configs of the nowcast DAG with that source.  *preferred_dow* and *training_exclusions* must
+    match the downstream nowcast DAG, because they are part of the artifact ID.
+
+    Assign the return value to a module-level variable so Airflow's file
+    scanner can discover it.
+    """
+    tags = [
+        GLOBAL_CONST.TAG_BACKFILL,
+        GLOBAL_CONST.TAG_ASSET_CONSUMER,
+        pipeline_id,
+    ] + (extra_tags or [])
+
+    with DAG(
+        dag_id=f"{pipeline_id}_nowcast_backfill",
+        schedule=None,
+        start_date=datetime(2020, 2, 1),
+        catchup=False,
+        tags=tags,
+        params={
+            "start_date": Param(type="string", format="date"),
+            "end_date": Param(type="string", format="date"),
+            "only_missing": Param(
+                type="boolean",
+                default=True,
+                description="Emit only report dates that some nowcast config has not attempted.",
+            ),
+        },
+    ) as dag_obj:
+
+        @task
+        def get_report_events(**context) -> list[dict[str, str]]:
+            from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
+
+            hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+            rows = hook.get_records(
+                date_query,
+                parameters=(context["params"]["start_date"], context["params"]["end_date"]),
+            )
+            report_dates = [str(row[0]) for row in rows]
+            if context["params"]["only_missing"]:
+                from dags.common.pipeline.nowcast.registry import missing_report_dates
+
+                dates_by_source = missing_report_dates(
+                    hook,
+                    report_dates,
+                    nowcast_configs_by_source,
+                    preferred_dow=preferred_dow,
+                    training_exclusions=training_exclusions,
+                )
+            else:
+                dates_by_source = {source: report_dates for source in nowcast_configs_by_source}
+
+            events = [
+                {"report_date": report_date, "source": source}
+                for source, dates in dates_by_source.items()
+                for report_date in dates
+            ]
+            return sorted(events, key=lambda event: event["report_date"])
+
+        @task(
+            outlets=[versioned_asset],
+            max_active_tis_per_dag=1,
+            map_index_template="{{ report_date }} {{ source }}",
+        )
+        def emit_versioned_asset(report_date: str, source: str):
+            yield Metadata(versioned_asset, extra={"report_ts_nominal": report_date, "source": source})
+            time.sleep(5)
+
+        emit_versioned_asset.expand_kwargs(get_report_events())
+
+    return dag_obj

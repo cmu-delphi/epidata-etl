@@ -1,0 +1,147 @@
+"""Tests for the nowcast registry lookups and deletes in dags/common/pipeline/nowcast/registry.py."""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from dags.common.pipeline.nowcast.registry import (
+    DEFAULT_PROBS,
+    drop_nowcasts,
+    missing_report_dates,
+    registry_params,
+)
+
+PIPELINE_ID = "pytest_nowcast_registry"
+PREDICTIONS_SCHEMA = f"{PIPELINE_ID}_nowcasts"
+ARTIFACT_ID = "0123456789abcdef"
+PREDICTION_TABLE = f"{PREDICTIONS_SCHEMA}.delphirf_{ARTIFACT_ID}"
+EXCLUSIONS = [{"reason": "shutdown", "start": "2025-09-27", "end": "2025-11-13", "geo_type": None, "geo_values": None}]
+CONFIG = {
+    "model": "delphirf",
+    "signal": "sig_a",
+    "params": {"temporal_resol": ["weekly"], "lag_pad": 1, "exogenous_signals": ["sig_b"]},
+}
+
+
+def test_registry_params_matches_run_nowcast_r_serialization():
+    assert registry_params(CONFIG, "Wed", EXCLUSIONS) == {
+        "probs": DEFAULT_PROBS,
+        "preferred_dow": 3,
+        "temporal_resol": "weekly",
+        "lag_pad": 1,
+        "exogenous_signals": ["sig_b"],
+        "exclusions": [
+            {"reason": "shutdown", "start": "2025-09-27", "end": "2025-11-13", "geo_type": {}, "geo_values": {}}
+        ],
+    }
+
+
+def test_registry_params_without_exclusions():
+    assert registry_params(CONFIG, "Sun", None)["exclusions"] == []
+    assert registry_params(CONFIG, "Sun", None)["preferred_dow"] == 0
+
+
+def _cleanup(pg_hook):
+    pg_hook.run(f"DROP SCHEMA IF EXISTS {PREDICTIONS_SCHEMA} CASCADE")
+    pg_hook.run("DELETE FROM nowcast_registry.model_artifacts WHERE source = %s", parameters=(PIPELINE_ID,))
+
+
+@pytest.fixture
+def registry(pg_hook_delphi):
+    """Registry rows for CONFIG at two dates and one shared run, with a prediction table."""
+    pg_hook_delphi.run(Path("include/sql/nowcasting/init_registry_ddl.sql").read_text())
+    _cleanup(pg_hook_delphi)
+    params_json = json.dumps(registry_params(CONFIG, "Wed", EXCLUSIONS))
+    run_ids = {}
+    for train_data_end, data_hash in [("2026-04-15", "a"), ("2026-04-22", "b"), ("2026-04-29", "c")]:
+        run_ids[train_data_end] = pg_hook_delphi.get_first(
+            "INSERT INTO nowcast_registry.model_artifacts"
+            " (source, signal, nowcaster, artifact_id, train_data_start, train_data_end, data_hash, params)"
+            " VALUES (%s, 'sig_a', 'delphirf', %s, '2025-01-01', %s, %s, %s::jsonb) RETURNING run_id",
+            parameters=(PIPELINE_ID, ARTIFACT_ID, train_data_end, data_hash * 64, params_json),
+        )[0]
+    pg_hook_delphi.run(f"CREATE SCHEMA {PREDICTIONS_SCHEMA}")
+    pg_hook_delphi.run(f"CREATE TABLE {PREDICTION_TABLE} (run_id BIGINT, report_time DATE)")
+    # Identical training data at 2026-05-06 reuses the 2026-04-29 registry row.
+    for report_time, run_date in [
+        ("2026-04-15", "2026-04-15"),
+        ("2026-04-29", "2026-04-29"),
+        ("2026-05-06", "2026-04-29"),
+    ]:
+        pg_hook_delphi.run(
+            f"INSERT INTO {PREDICTION_TABLE} VALUES (%s, %s)", parameters=(run_ids[run_date], report_time)
+        )
+    yield pg_hook_delphi
+    _cleanup(pg_hook_delphi)
+
+
+def _registry_dates(pg_hook):
+    rows = pg_hook.get_records(
+        "SELECT train_data_end::text FROM nowcast_registry.model_artifacts WHERE source = %s ORDER BY 1",
+        parameters=(PIPELINE_ID,),
+    )
+    return [row[0] for row in rows]
+
+
+def _prediction_dates(pg_hook):
+    return [row[0] for row in pg_hook.get_records(f"SELECT report_time::text FROM {PREDICTION_TABLE} ORDER BY 1")]
+
+
+def test_missing_report_dates_uses_registry_attempts(registry):
+    report_dates = ["2026-04-15 00:00:00", "2026-04-22 00:00:00", "2026-05-06 00:00:00"]
+    assert missing_report_dates(registry, report_dates, {PIPELINE_ID: [CONFIG]}, "Wed", EXCLUSIONS) == {
+        PIPELINE_ID: ["2026-05-06 00:00:00"]
+    }
+
+
+def test_missing_report_dates_is_per_source(registry):
+    report_dates = ["2026-04-15 00:00:00", "2026-05-06 00:00:00"]
+    assert missing_report_dates(
+        registry, report_dates, {PIPELINE_ID: [CONFIG], "other_source": [CONFIG]}, "Wed", EXCLUSIONS
+    ) == {PIPELINE_ID: ["2026-05-06 00:00:00"], "other_source": report_dates}
+
+
+def test_missing_report_dates_treats_other_exclusions_as_a_new_artifact(registry):
+    report_dates = ["2026-04-15 00:00:00"]
+    assert missing_report_dates(registry, report_dates, {PIPELINE_ID: [CONFIG]}, "Wed", None) == {
+        PIPELINE_ID: report_dates
+    }
+
+
+def test_drop_nowcasts_dry_run_changes_nothing(registry):
+    counts = drop_nowcasts(registry, PIPELINE_ID, ARTIFACT_ID, "2026-04-15", "2026-04-29", dry_run=True)
+    assert counts == {"predictions": 2, "registry": 2}
+    assert _registry_dates(registry) == ["2026-04-15", "2026-04-22", "2026-04-29"]
+    assert _prediction_dates(registry) == ["2026-04-15", "2026-04-29", "2026-05-06"]
+
+
+def test_drop_nowcasts_keeps_registry_rows_still_referenced(registry):
+    counts = drop_nowcasts(registry, PIPELINE_ID, ARTIFACT_ID, "2026-04-15", "2026-04-29", dry_run=False)
+    assert counts == {"predictions": 2, "registry": 2}
+    assert _registry_dates(registry) == ["2026-04-29"]
+    assert _prediction_dates(registry) == ["2026-05-06"]
+
+
+def test_drop_nowcasts_then_dates_are_missing(registry):
+    drop_nowcasts(registry, PIPELINE_ID, ARTIFACT_ID, "2026-04-15", "2026-04-15", dry_run=False)
+    report_dates = ["2026-04-15 00:00:00", "2026-04-22 00:00:00"]
+    assert missing_report_dates(registry, report_dates, {PIPELINE_ID: [CONFIG]}, "Wed", EXCLUSIONS) == {
+        PIPELINE_ID: ["2026-04-15 00:00:00"]
+    }
+
+
+def test_drop_nowcasts_unknown_artifact(registry):
+    with pytest.raises(ValueError, match="No registry rows"):
+        drop_nowcasts(registry, "other_source", ARTIFACT_ID, "2026-04-15", "2026-04-15", dry_run=True)
+
+
+def test_drop_nowcasts_rejects_ambiguous_prediction_table(registry):
+    other_schema = "pytest_nowcast_registry_other_nowcasts"
+    registry.run(f"CREATE SCHEMA {other_schema}")
+    try:
+        registry.run(f"CREATE TABLE {other_schema}.delphirf_{ARTIFACT_ID} (run_id BIGINT, report_time DATE)")
+        with pytest.raises(ValueError, match="more than one nowcasts schema"):
+            drop_nowcasts(registry, PIPELINE_ID, ARTIFACT_ID, "2026-04-15", "2026-04-15", dry_run=True)
+    finally:
+        registry.run(f"DROP SCHEMA {other_schema} CASCADE")

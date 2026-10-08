@@ -16,6 +16,7 @@ TAG_ASSET_CONSUMER = "asset_consumer"
 TAG_ASSET_GENERATOR = "asset_generator"
 TAG_BACKFILL = "backfill"
 TAG_REAL_INDICATOR = "indicator"
+TAG_NOWCAST = "nowcast"
 TAG_UNDER_CONSTRUCTION = "under_construction"
 TAG_DEPRECATED = "deprecated"
 TAG_UTILS = "utils"
@@ -29,10 +30,13 @@ DROP_TEMP_TABLES_PARAM_KEY = "drop_temp_tables"
 MAX_CONCURRENT_PIPELINE_RUNS_KEY = "max_concurrent_pipeline_runs"
 # Params specific to backfill asset DAGs (not pipeline DAGs).
 BACKFILL_DAG_RUN_PARAMS = {
-    "load_all_files": Param(
+    "latest_file_per_date": Param(
         False,
         type="boolean",
-        description="[Note: this is inconsistently implemented. https://github.com/cmu-delphi/epidata-etl/issues/672] True if we should add every file associated with each logical date. If False then only load the latest file.",
+        description=(
+            "Load only the latest file per source date (per data type where a DAG has several) instead of "
+            "every file, as the live pipeline would have. Trades fidelity for fewer runs."
+        ),
     ),
     "patching": Param(
         False,
@@ -62,6 +66,11 @@ BACKFILL_DAG_RUN_PARAMS = {
         type="string",
         minLength=1,
         description="Backfill override: required, no default. Identifies the user who ran the backfill.",
+    ),
+    "emit_versioned_asset": Param(
+        False,
+        type="boolean",
+        description="Backfill default override: suppress versioned_asset events so nowcast DAGs don't fire for every historical date. Use the nowcast_backfill DAG after loading data.",
     ),
     "start_date": Param("0001-01-01", type="string", format="date"),
     "end_date": Param("9999-01-01", type="string", format="date"),
@@ -100,9 +109,6 @@ DEFAULT_VERSIONING_CONFIG_BUNDLE = {
     # Controls whether to create the versioning table with or without indices.
     # Backfill runs overwrite this to False for faster ingest.
     "init_versioning_with_indices": True,
-    # Controls whether to create the versioning table with PK/FK constraints.
-    # Backfill runs overwrite this to False for faster ingest.
-    "build_metadata_tables": True,
     # Controls whether to create the versioning table with final PK/FK indices.
     # Backfill runs overwrite this to False to skip the time-consuming index
     # build, then set it to True on the final backfill event to build the
@@ -118,6 +124,10 @@ DEFAULT_VERSIONING_CONFIG_BUNDLE = {
     # windowing (time_window_days=-1); subsequent drops in the same month use a
     # 365-day window.
     "monthly_snapshots": False,
+    # When False, the versioned_asset event is not emitted after versioning ingest.
+    # Backfill runs set this to False to avoid triggering nowcast DAGs for every
+    # historical date; use the nowcast_backfill DAG to run nowcasts after data is loaded.
+    "emit_versioned_asset": True,
 }
 VERSIONING_CONFIG = {name: p.value for name, p in VERSIONING_DAG_RUN_PARAMS.items()} | DEFAULT_VERSIONING_CONFIG_BUNDLE
 

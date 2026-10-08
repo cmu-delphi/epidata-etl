@@ -12,7 +12,6 @@ import re
 from datetime import datetime
 from pathlib import Path
 
-import pendulum
 from airflow.exceptions import AirflowFailException
 from airflow.sdk import dag, task
 
@@ -67,7 +66,11 @@ def fluview():
         if ts_match is None:
             raise AirflowFailException(f"Could not parse a timestamp from key: {s3_keys[0]!r}")
         file_ts = ts_match.group(1).lower()
-        report_ts_nominal = pendulum.from_format(ts_match.group(1), "YYYYMMDDTHHmmss").to_datetime_string()
+        # The release date is the key's folder (docs/REPORT_TIME.md).
+        date_match = re.search(r"/(\d{8})/", s3_keys[0])
+        if date_match is None:
+            raise AirflowFailException(f"Could not parse a source date from key: {s3_keys[0]!r}")
+        report_ts_nominal = date_match.group(1)
 
         versioning_config = resolve_config_bundle(GLOBAL_CONST.VERSIONING_CONFIG, events, CONST.PULL_ASSET, context)
 

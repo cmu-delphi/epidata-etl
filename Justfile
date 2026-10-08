@@ -20,9 +20,24 @@ conn_file := ".airflow_connections.local.yaml"
 
 
 start-astro-all: start-registry touch-env
+    just build-nowcast-image
     astro dev start --env {{env_dir}}/{{env_file}}
+    docker network connect delphi-etl-network registry 2>/dev/null || true
     just load-minio-test-data
     just load-airflow-connections
+
+# Build the nowcast R image and push it to the local registry, so the DinD
+# sidecar (which has its own empty image store) can pull it. Re-run after any change to nowcast/.
+# Build the nowcast R image; skipped with a message if the delphi-api-nowcasters submodule isn't initialized.
+build-nowcast-image:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ ! -f nowcast/delphi-api-nowcasters/DESCRIPTION ]; then
+        echo "Skipping nowcast image build: the delphi-api-nowcasters submodule is not initialized."
+        exit 0
+    fi
+    docker build -t localhost:5002/nowcast_r:latest nowcast/
+    docker push localhost:5002/nowcast_r:latest
 
 # Start up Astronomer stack with local registry running and console logging.
 start-astro-all-debug: start-registry touch-env
@@ -44,6 +59,10 @@ kill-astro-all: kill-registry
 respawn-astro-all: kill-astro-all
     docker volume prune -f
     just start-astro-all
+
+# Restart, just rebuilding the container-- useful for dependency updates
+restart-astro-all:
+    astro dev restart --env .env/.dev.env
 
 # Drop and recreate the data Postgres database.
 clear-data-postgres:
@@ -116,6 +135,12 @@ load-minio-test-data:
         exit 1
     fi
 
+    # Wait for MinIO to accept the localdev credentials before uploading.
+    echo "Waiting for MinIO to be ready..."
+    until aws s3 ls s3://localdev/ &>/dev/null; do
+        sleep 2
+    done
+
     # Quartz-specific
     current_timestamp=$(date +"%Y_%m_%d_%H_%M")
     aws s3 cp tests/data/sample/quartz/fakequartzdata.csv "s3://localdev/quartz-sars/${current_timestamp}/"
@@ -156,6 +181,11 @@ pytest:
 # Run pytest with Astronomer.
 astro-pytest:
     astro dev pytest --env .env/.dev.env
+
+# Seconds, versus the image rebuild `astro dev parse` does (see tests/common/test_dag_parse.py).
+# Parse every DAG on the host with CI's os.getenv mocking.
+parse:
+    uv run pytest tests/common/test_dag_parse.py -q
 
 #
 # Environment variables
@@ -261,6 +291,35 @@ outdated:
     echo "See https://www.astronomer.io/docs/runtime/runtime-release-notes/ for Astro Runtime updates."
     echo "See https://airflow.apache.org/docs/apache-airflow/stable/release_notes.html for Airflow updates."
 
+#
+# Nowcast R image
+#
+# Regenerate nowcast/renv.lock. Run when R package dependencies change.
+build-nowcast-renv:
+    docker run --rm -it -v "$(pwd)/nowcast:/app" -w /app rocker/tidyverse:4.5.3 Rscript install_packages.R
+
+build-nowcast-r:
+    docker build -t nowcast_r:latest nowcast
+
+# Run a nowcast model locally against the dev Postgres instance.
+# Usage: just run-nowcast epinowcast
+#        just run-nowcast delphirf --signal confirmed_admissions_flu_ew
+# Run a nowcast model locally. All args are forwarded to run_nowcast.R.
+# Examples:
+#   just run-nowcast --help
+#   just run-nowcast --model delphirf
+#   just run-nowcast --model epinowcast --signal confirmed_admissions_flu_ew
+run-nowcast *args="--model epinowcast":
+    nowcast/run_local.sh {{args}}
+
+# Fast iteration variant (epinowcast only): 1 chain, 50 warmup, 100 sampling.
+run-nowcast-fast *args="--model epinowcast":
+    NOWCAST_FAST_MODE=1 nowcast/run_local.sh {{args}}
+
+load-nssp-full-minio:
+    #!/usr/bin/env bash
+    aws s3 cp "tools/nssp_raw_data/nssp_joined/" "s3://localdev/nssp" --recursive
+
 # Regression test revisions: end-to-end versioning regression check between two
 # commits. Builds a baseline from `base`, snapshots its versioning tables, then
 # rebuilds from `revision` and diffs against that snapshot. Surfaces regressions
@@ -343,3 +402,19 @@ regression-test revision dag_id="" respawn="false" base="development":
     maybe_respawn
     clean_run
     compare
+
+#
+# Raw buckets: dev and prod pull independently, so dev's raw files drift from prod's.
+# s3-promote and s3-reset-dev are dry runs unless you pass --no-dry-run.
+#
+# Per-source dev vs prod key counts.
+s3-drift *args:
+    uv run tools/etl_utils.py s3-drift {{args}}
+
+# Copy dev's raw files for a source into prod, once, when its DAG goes to prod. Only adds.
+s3-promote source *args:
+    uv run tools/etl_utils.py s3-sync dev:{{source}}/ prod:{{source}}/ {{args}}
+
+# Replace dev's raw files for a source with prod's. Rebuild the dev tables for it afterwards.
+s3-reset-dev source *args:
+    uv run tools/etl_utils.py s3-sync prod:{{source}}/ dev:{{source}}/ --delete {{args}}

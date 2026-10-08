@@ -359,7 +359,9 @@ def load(
 @app.command()
 def dump_table(
     table: str = typer.Argument(..., help="Schema-qualified table, e.g. sleepcycle.sleepcycle_long_<file_ts>"),
-    output: Optional[Path] = typer.Option(None, "--output", "-o", help="Output path (default: <schema>_<table>.parquet)"),
+    output: Optional[Path] = typer.Option(
+        None, "--output", "-o", help="Output path (default: <schema>_<table>.parquet)"
+    ),
     query: Optional[str] = typer.Option(None, help="Override the SELECT (default: SELECT * FROM <table>)"),
     profile: Profile = PROFILE_OPTION,
 ):
@@ -495,6 +497,9 @@ def migrate_enum(
                 print(f"  Not found (skipping): {view}")
                 continue
             kind = row[0]
+            if kind == "r":
+                print(f"  Plain table, does not block the ALTER (skipping): {view}")
+                continue
             drop_cmd = "DROP MATERIALIZED VIEW" if kind == "m" else "DROP VIEW"
             cur.execute(f"{drop_cmd} {view} CASCADE")
             print(f"  Dropped: {view}")
@@ -780,13 +785,12 @@ def bench_write(
             cur.execute(setup_sql)
             row = cur.fetchone()
             elapsed = (time.perf_counter() - t) * 1000
-            is_latest, current_pipeline_id, current_pipeline_ts, next_pipeline_ts = row
+            is_latest, current_pipeline_id, next_pipeline_ts = row
             print(f"  setup: {elapsed:.1f} ms")
             print(f"    is_latest={is_latest}, pipeline_id={current_pipeline_id}, next_ts={next_pipeline_ts}")
 
             params = base_params | {
                 "current_pipeline_id": current_pipeline_id,
-                "current_pipeline_ts": str(current_pipeline_ts),
                 "next_pipeline_ts": str(next_pipeline_ts) if next_pipeline_ts is not None else None,
             }
 
@@ -1008,12 +1012,12 @@ def size_breakdown(profile: Profile = PROFILE_OPTION):
 
 @app.command()
 def dequeue(
-    before: str = typer.Argument(help="Delete entries with report_ts_nominal before this datetime (YYYYMMDDTHHMM)"),
+    before: str = typer.Argument(help="Delete entries with a pull timestamp before this datetime (YYYYMMDDTHHMM)"),
     dag_id: str = typer.Option(None, help="Filter by dag_id (default: all)"),
     dry_run: bool = typer.Option(True, help="Print matching rows without deleting"),
     profile: Profile = PROFILE_OPTION,
 ):
-    """Delete run_queue entries with report_ts_nominal before a given datetime.
+    """Delete run_queue entries with a pull timestamp (stored in report_ts_nominal) before a given datetime.
 
     Defaults to a dry run — pass --no-dry-run to actually delete.
     """
@@ -2389,7 +2393,9 @@ def dedup_archive(
     per_source: bool = typer.Option(
         True, help="Dedup each top-level subdir independently so unrelated schemas never interact."
     ),
-    superset: bool = typer.Option(True, help="Match on shared column subsets (union-find), not just identical schemas."),
+    superset: bool = typer.Option(
+        True, help="Match on shared column subsets (union-find), not just identical schemas."
+    ),
     normalize_numeric: bool = typer.Option(True, help="Coerce numeric-looking columns to float before hashing."),
     string_col: list[str] = typer.Option(
         sorted(DEDUP_STRING_COLUMNS), "--string-col", help="Column(s) kept as text (never numeric-normalized)."
@@ -2580,15 +2586,15 @@ def merge_archives(
 
 
 # ---------------------------------------------------------------------------
-# Migration 0009: claims fill_method '' -> 'source' / 'zero'
-# See include/sql/migrations/0009_claims_fill_method_source.sql for the intent.
+# Migration 0012: claims fill_method '' -> 'source' / 'zero'
+# See include/sql/migrations/0012_claims_fill_method_source.sql for the intent.
 # This driver exists because the tables are billions of rows: it walks ctid
 # block ranges in small transactions, drops the fill_method indexes first so
 # they are rebuilt once instead of doubling, and prints progress.
 # ---------------------------------------------------------------------------
 FM_SCHEMA = "claims_data_versioned"
 FM_TABLES = ["inpatient_adm", "inpatient_adm_audit", "outpatient_ov", "outpatient_ov_audit"]
-FM_CASE = "CASE WHEN geo_type = 'county' THEN 'source' ELSE 'zero' END"
+FM_CASE = "CASE WHEN geo_type IN ('county', 'hrr') THEN 'source' ELSE 'zero' END"
 FM_PLAN_DIR = Path(__file__).parents[1] / "_local" / "migrations"
 
 
@@ -2761,18 +2767,26 @@ def _fm_trial_once(conn, table: str, lo: int, hi: int, drop_indexes: bool, has_t
 
 @app.command()
 def migrate_claims_fill_method(
-    mode: MigrateMode = typer.Argument(..., help="plan: print what would run. trial: timed rolled-back batches. run: do it."),
+    mode: MigrateMode = typer.Argument(
+        ..., help="plan: print what would run. trial: timed rolled-back batches. run: do it."
+    ),
     profile: Profile = PROFILE_OPTION,
     tables: list[str] = typer.Option(FM_TABLES, "--table", help="Tables to process (repeatable). Default: all four."),
     batch_blocks: int = typer.Option(20_000, help="Heap blocks per UPDATE transaction (8 kB each)."),
     vacuum_every: int = typer.Option(100, help="VACUUM after this many batches (0 = never)."),
     start_block: int = typer.Option(0, help="Resume a run from this heap block."),
-    keep_indexes: bool = typer.Option(False, help="Do not drop/rebuild the fill_method indexes (much slower, ~2x index growth)."),
-    take_ownership: bool = typer.Option(False, help="ALTER TABLE ... OWNER TO current role first, so VACUUM is not skipped."),
-    final_owner: Optional[str] = typer.Option(None, help="Hand each table to this role once it is done (e.g. postgres)."),
+    keep_indexes: bool = typer.Option(
+        False, help="Do not drop/rebuild the fill_method indexes (much slower, ~2x index growth)."
+    ),
+    take_ownership: bool = typer.Option(
+        False, help="ALTER TABLE ... OWNER TO current role first, so VACUUM is not skipped."
+    ),
+    final_owner: Optional[str] = typer.Option(
+        None, help="Hand each table to this role once it is done (e.g. postgres)."
+    ),
     yes: bool = typer.Option(False, "--yes", help="Skip the confirmation prompt in run mode."),
 ):
-    """Migration 0009: rewrite claims fill_method '' -> 'source'/'zero' in resumable ctid batches.
+    """Migration 0012: rewrite claims fill_method '' -> 'source'/'zero' in resumable ctid batches.
 
     Rows are relabelled with `WHERE fill_method = ''`, so a batch is idempotent and a killed run
     resumes with --start-block. Index definitions are saved to _local/migrations/ before dropping.
@@ -2786,7 +2800,7 @@ def migrate_claims_fill_method(
     conn.rollback()
     # On a resume the indexes are already dropped, so merge in the definitions saved by the first run.
     for t in tables:
-        plan_path = FM_PLAN_DIR / f"0009_{t}_indexes.json"
+        plan_path = FM_PLAN_DIR / f"0012_{t}_indexes.json"
         if plan_path.exists():
             live = {d["name"] for d in idx_defs[t]}
             saved = [d for d in json.loads(plan_path.read_text()) if d["name"] not in live]
@@ -2794,13 +2808,17 @@ def migrate_claims_fill_method(
                 print(f"{t}: {len(saved)} index definition(s) loaded from {plan_path}")
                 idx_defs[t] = idx_defs[t] + saved
 
-    print(f"profile={profile.value}  mode={mode.value}  batch_blocks={batch_blocks} ({batch_blocks * 8 // 1024} MB)  vacuum_every={vacuum_every}")
+    print(
+        f"profile={profile.value}  mode={mode.value}  batch_blocks={batch_blocks} ({batch_blocks * 8 // 1024} MB)  vacuum_every={vacuum_every}"
+    )
     blocked = []
     for t in tables:
         i = infos[t]
-        print(f"\n{FM_SCHEMA}.{t}: owner={i['owner']} owned_by_me={i['is_owner']} can_alter={i['can_alter']} "
-              f"relpages={i['relpages']:,} rows~{i['reltuples']:,} triggers={i['triggers']} "
-              f"batches={-(-i['relpages'] // batch_blocks):,}")
+        print(
+            f"\n{FM_SCHEMA}.{t}: owner={i['owner']} owned_by_me={i['is_owner']} can_alter={i['can_alter']} "
+            f"relpages={i['relpages']:,} rows~{i['reltuples']:,} triggers={i['triggers']} "
+            f"batches={-(-i['relpages'] // batch_blocks):,}"
+        )
         for idx in idx_defs[t]:
             print(f"  {'PK ' if idx['is_primary'] else 'idx'} {idx['name']}  {idx['size'] / 2**30:,.1f} GB")
         if not i["can_alter"]:
@@ -2828,7 +2846,7 @@ def migrate_claims_fill_method(
     if blocked:
         typer.echo(f"Refusing to run: this role cannot ALTER {blocked}.", err=True)
         raise typer.Exit(1)
-    if not yes and not typer.confirm(f"Run migration 0009 on profile '{profile.value}' for {tables}?"):
+    if not yes and not typer.confirm(f"Run migration 0012 on profile '{profile.value}' for {tables}?"):
         raise typer.Exit(1)
 
     conn.autocommit = True
@@ -2836,7 +2854,7 @@ def migrate_claims_fill_method(
     FM_PLAN_DIR.mkdir(parents=True, exist_ok=True)
     for t in tables:
         i = infos[t]
-        plan_path = FM_PLAN_DIR / f"0009_{t}_indexes.json"
+        plan_path = FM_PLAN_DIR / f"0012_{t}_indexes.json"
         if idx_defs[t]:
             plan_path.write_text(json.dumps(idx_defs[t], indent=2))
         print(f"\n##### {t}: {len(idx_defs[t])} index definitions saved to {plan_path}")
@@ -2883,8 +2901,60 @@ def migrate_claims_fill_method(
             print(f"[{t}] owner set to {final_owner}")
         tc = time.perf_counter()
         cur.execute(f"SELECT count(*) FROM {FM_SCHEMA}.{t} WHERE fill_method = ''")
-        print(f"[{t}] remaining fill_method='' rows: {cur.fetchone()[0]}  (full scan, {_fmt_secs(time.perf_counter() - tc)})")
+        print(
+            f"[{t}] remaining fill_method='' rows: {cur.fetchone()[0]}  (full scan, {_fmt_secs(time.perf_counter() - tc)})"
+        )
     conn.close()
+
+
+def _strip_delphi_ts(key: str) -> str:
+    """Drop the _YYYYMMDDTHHMMSS pull timestamp so parallel pulls of one day compare equal."""
+    return re.sub(r"_\d{8}T\d{6}", "", key)
+
+
+@app.command()
+def s3_drift(
+    prefix: str = typer.Option("", help="Restrict to one source prefix (e.g. nhsn)."),
+    show_keys: bool = typer.Option(False, help="Also print the one-sided keys per prefix."),
+):
+    """Per-source table of dev vs prod raw keys.
+
+    same_day_pairs counts one-sided keys that differ only by pull timestamp,
+    i.e. both environments pulled the same day independently.
+    """
+    with _aws_session(Profile.dev) as (_s, client, bucket):
+        dev = set(_remote_objects(client, bucket, prefix))
+    with _aws_session(Profile.prod) as (_s, client, bucket):
+        prod = set(_remote_objects(client, bucket, prefix))
+
+    by_prefix: dict[str, tuple[set[str], set[str]]] = defaultdict(lambda: (set(), set()))
+    for k in dev:
+        by_prefix[k.split("/", 1)[0]][0].add(k)
+    for k in prod:
+        by_prefix[k.split("/", 1)[0]][1].add(k)
+
+    header = ("prefix", "common", "dev_only", "prod_only", "same_day_pairs")
+    rows, one_sided = [], []
+    for pre, (d, p) in sorted(by_prefix.items()):
+        dev_only, prod_only = d - p, p - d
+        pairs = len({_strip_delphi_ts(k) for k in dev_only} & {_strip_delphi_ts(k) for k in prod_only})
+        rows.append((pre, *(f"{n:,}" for n in (len(d & p), len(dev_only), len(prod_only), pairs))))
+        one_sided += [("dev-only ", k) for k in sorted(dev_only)] + [("prod-only", k) for k in sorted(prod_only)]
+
+    # Markdown table padded to column width; prefix left-aligned, counts right-aligned.
+    widths = [max(len(r[i]) for r in [header, *rows]) for i in range(len(header))]
+
+    def fmt(cells):
+        return "| " + " | ".join(c.ljust(w) if i == 0 else c.rjust(w) for i, (c, w) in enumerate(zip(cells, widths))) + " |"
+
+    print(fmt(header))
+    print("| " + " | ".join("-" * w if i == 0 else "-" * (w - 1) + ":" for i, w in enumerate(widths)) + " |")
+    for r in rows:
+        print(fmt(r))
+    if show_keys and one_sided:
+        print()
+        for side, k in one_sided:
+            print(f"{side}  {k}")
 
 
 if __name__ == "__main__":

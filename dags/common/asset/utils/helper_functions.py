@@ -1,5 +1,6 @@
 """module for commonly used functions"""
 
+import datetime
 import gzip
 import hashlib
 import re
@@ -17,6 +18,7 @@ import dags.common.core.constants as GLOBAL_CONST
 from dags.common.asset.hooks.socrata_hook import SocrataHook
 from dags.common.core import http_retry
 from dags.common.core.constants import TIMESTAMP_FORMAT, TIMESTAMP_REGEX
+from dags.common.core.queue_ts import queue_ts_from_key
 
 logger = structlog.get_logger("airflow.task")
 
@@ -302,11 +304,49 @@ def make_asset_result(pipeline_id, file_prefix, file_ext=".csv.gz", source_date:
     exposes its own report date (e.g. GRASP's loaddatetime); otherwise it
     defaults to today, same as delphi_ts's date.
     """
-    now = pendulum.now()
+    now = pendulum.now(tz="UTC")
     date_segment = source_date or now.format("YYYYMMDD")
     filename = f"{pipeline_id}/{date_segment}/{file_prefix}_{now.format(GLOBAL_CONST.TIMESTAMP_FORMAT)}{file_ext}"
     result_dict = {"filename": filename}
     return result_dict
+
+
+def select_backfill_files(
+    s3_files: list[S3FileMetadata],
+    start_date: str,
+    end_date: str,
+    ignored_files=(),
+    per_metadata: bool = False,
+    latest_per_date: bool = False,
+) -> list[dict]:
+    """Backfill candidates as dicts, sorted by (source_date, delphi_ts, metadata).
+
+    Keeps files whose source_date is in [start_date, end_date] (YYYY-MM-DD) and not
+    in ignored_files. By default every file is kept, in the order the live
+    pipeline would have ingested them. With latest_per_date only the latest
+    delphi_ts per source_date survives, or per (source_date, metadata) with
+    per_metadata. See docs/BACKFILL_ORDERING.md.
+    """
+    start, end = start_date.replace("-", ""), end_date.replace("-", "")
+    ignored = set(ignored_files)
+    in_window = [f for f in s3_files if start <= f.source_date <= end and f.filename not in ignored]
+    if latest_per_date:
+        latest: dict = {}
+        for f in in_window:
+            key = (f.source_date, f.metadata) if per_metadata else f.source_date
+            if key not in latest or f.delphi_ts > latest[key].delphi_ts:
+                latest[key] = f
+        selected = list(latest.values())
+    else:
+        selected = in_window
+    logger.info(
+        "Selected backfill files",
+        listed=len(s3_files),
+        in_window=len(in_window),
+        superseded=len(in_window) - len(selected),
+        selected=len(selected),
+    )
+    return sorted((dict(f.__dict__) for f in selected), key=lambda f: (f["source_date"], f["delphi_ts"], f["metadata"]))
 
 
 def apply_backfill_order_flags(
@@ -321,7 +361,6 @@ def apply_backfill_order_flags(
     """Set position-dependent control flags for a backfill asset sequence.
 
     Per source group (or globally if source_key is None):
-    - Sets build_metadata_tables=True on the last entry (False for all others).
     - Sets finalize_versioning_with_indices=True on the last entry (False for all
       others), unless finalize_indices is False, in which case it's False on every
       entry. Set finalize_indices=False when running a backfill in multiple parts,
@@ -359,7 +398,6 @@ def apply_backfill_order_flags(
     # Pre-seed every entry so ensure_dag_params can't propagate global DAG param
     # values to non-final entries.
     for entry in result:
-        entry["build_metadata_tables"] = False
         entry["finalize_versioning_with_indices"] = False
 
     for group_key, group in groups.items():
@@ -371,17 +409,34 @@ def apply_backfill_order_flags(
                 seen_months=(seen_months or {}).get(group_key),
                 first_entry_full_scan=first_entry_full_scan,
             )
-        group[-1]["build_metadata_tables"] = True
         group[-1]["finalize_versioning_with_indices"] = finalize_indices
 
 
+def _json_safe(value):
+    """VALUE with datetimes as ISO strings: aware ones in UTC with a Z suffix, naive ones as-is."""
+    if isinstance(value, datetime.datetime):
+        if value.tzinfo is None:
+            return value.isoformat()
+        return value.astimezone(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+    if isinstance(value, datetime.date):
+        return value.isoformat()
+    if isinstance(value, dict):
+        return {k: _json_safe(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(v) for v in value]
+    return value
+
+
 def ensure_dag_params(metadata: dict, dag_params, context) -> dict:
-    """Merge DAG run params into metadata without overwriting existing keys."""
+    """Merge DAG run params into metadata without overwriting existing keys.
+
+    Datetimes become UTC ISO strings, since asset event extras must be JSON (docs/REPORT_TIME.md).
+    """
     new_metadata = deepcopy(metadata)
     for k in dag_params:
         if k not in metadata:
             new_metadata[k] = context["params"].get(k)
-    return new_metadata
+    return _json_safe(new_metadata)
 
 
 def enqueue_and_wait_for_capacity(
@@ -461,9 +516,11 @@ def throttle_asset_event(
     dag_id: str,
     sources: list[str],
     queue_key: str,
-    report_ts_nominal,
 ) -> None:
     """Three-tier throttle applied before each asset event is emitted.
+
+    The queue orders by the pull timestamp embedded in `queue_key` (see
+    dags/common/core/queue_ts.py).
 
     Tier 1 — base delay (always): sleep ASSET_EVENT_BASE_DELAY_SECONDS to prevent
     Airflow from coalescing consecutive events into a single DAG run (upstream
@@ -493,7 +550,7 @@ def throttle_asset_event(
             dag_id=dag_id,
             sources=sources,
             queue_key=queue_key,
-            report_ts_nominal=report_ts_nominal,
+            report_ts_nominal=queue_ts_from_key(queue_key),
             max_concurrent=context["params"].get("max_concurrent_pipeline_runs", 1),
         )
     elif "delay_assets" in context["params"] and context["ti"].map_index != 0:
