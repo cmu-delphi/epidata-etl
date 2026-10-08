@@ -1,11 +1,33 @@
 """Factory for the nowcast DAG."""
 
+import logging
 from datetime import datetime
 from pathlib import Path
 
 from airflow.sdk import DAG, Asset, task
 
 import dags.common.core.constants as GLOBAL_CONST
+
+logger = logging.getLogger(__name__)
+
+
+def latest_event_for_source(event_extras: list[dict], source: str | None) -> dict | None:
+    """Return the extra of the last event in *event_extras* that is for *source*, or None if there is none.
+
+    Airflow puts all events since the previous run into one run (for example, after
+    the DAG was paused). Only the latest event runs; use the nowcast backfill DAG
+    with ``only_missing`` to run the dropped report dates.
+    Events without a ``source`` match all sources.
+    """
+    matching = [extra for extra in event_extras if source is None or extra.get("source") in (None, source)]
+    if len(matching) > 1:
+        logger.warning(
+            "%d events for source %s; running only the latest. Dropped report dates: %s",
+            len(matching),
+            source,
+            [extra.get("report_ts_nominal") for extra in matching[:-1]],
+        )
+    return matching[-1] if matching else None
 
 
 def make_nowcast_dag(
@@ -45,21 +67,20 @@ def make_nowcast_dag(
         def resolve_config(**context):
             from airflow.exceptions import AirflowSkipException
 
-            from dags.common.pipeline.utils.helper_functions import (
-                get_asset_metadata,
-                print_asset_metadata,
-            )
+            from dags.common.pipeline.utils.helper_functions import print_asset_metadata
 
             triggering_asset_events = context["triggering_asset_events"]
             print_asset_metadata(triggering_asset_events, versioned_asset)
-            asset_metadata = get_asset_metadata(triggering_asset_events, versioned_asset)
+            event_extras = [event.extra for event in triggering_asset_events[versioned_asset]]
+            if not event_extras:
+                raise ValueError(
+                    f"There are no events for this asset, {versioned_asset}. "
+                    "Run the dag that generates this asset or manually add one."
+                )
 
-            if source is not None:
-                event_source = asset_metadata.get("source")
-                if event_source is not None and event_source != source:
-                    raise AirflowSkipException(
-                        f"asset source '{event_source}' != configured source '{source}' — skipping"
-                    )
+            asset_metadata = latest_event_for_source(event_extras, source)
+            if asset_metadata is None:
+                raise AirflowSkipException(f"no asset events for configured source '{source}' — skipping")
 
             return {"report_ts_nominal": asset_metadata["report_ts_nominal"]}
 
