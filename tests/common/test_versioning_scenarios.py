@@ -324,3 +324,60 @@ def test_discover_scenarios():
     print(f"\nDiscovered {len(scenarios)} scenarios:")
     for scenario in scenarios:
         print(f"  - {scenario.name}: {len(scenario.files)} files, {scenario.description}")
+
+
+def _clip_cutoffs(files: list[FileInfo]) -> list[str]:
+    """Nominal dates that split the insertion order into before/after, as clip.sql requires."""
+    cutoffs = []
+    for cutoff in sorted({f.report_ts_nominal for f in files}):
+        before = [f.report_ts_nominal < cutoff for f in files]
+        if any(before) and before == sorted(before, reverse=True):
+            cutoffs.append(cutoff)
+    return cutoffs
+
+
+CLIP_CASES = [(s, c) for s in SCENARIOS for c in _clip_cutoffs(s.files)]
+
+
+def _snapshot(pg_hook, params: dict) -> dict[str, pl.DataFrame]:
+    p = params["params"]
+    table = f"{p['dag_schema']}_versioned.{p['version_table_name']}"
+    return {
+        t: cast("pl.DataFrame", get_table_data(pg_hook, t, "polars")).sort(pl.all())
+        for t in (table, f"{table}_audit", f"{p['pipeline_run_schema']}.pipeline_runs")
+    }
+
+
+@pytest.mark.parametrize(("scenario", "cutoff"), CLIP_CASES, ids=[f"{s.name}-{c[:10]}" for s, c in CLIP_CASES])
+def test_clip_restores_state_before_cutoff(pg_hook_delphi, scenario: Scenario, cutoff: str):
+    """Ingesting every file and clipping at a cutoff matches ingesting only the files before it."""
+    params = SHARED_PARAMS
+
+    for f in scenario.files:
+        if f.report_ts_nominal >= cutoff:
+            break
+        run_insert_procedure(pg_hook_delphi, f.path, params, f.report_ts_nominal, f.report_ts_actual)
+    expected = _snapshot(pg_hook_delphi, params)
+
+    for f in scenario.files:
+        if f.report_ts_nominal >= cutoff:
+            run_insert_procedure(pg_hook_delphi, f.path, params, f.report_ts_nominal, f.report_ts_actual)
+    clip_params = {"params": params["params"] | {"cutoff": cutoff}}
+
+    full = _snapshot(pg_hook_delphi, params)
+    run_sql_file(pg_hook_delphi, SQL_DIR / "clip.sql", {"params": clip_params["params"] | {"dry_run": True}})
+    after_dry_run = _snapshot(pg_hook_delphi, params)
+    assert all(after_dry_run[t].equals(full[t]) for t in full), "dry run must not change anything"
+
+    run_sql_file(pg_hook_delphi, SQL_DIR / "clip.sql", {"params": clip_params["params"] | {"dry_run": False}})
+    actual = _snapshot(pg_hook_delphi, params)
+
+    # After a pre-cutoff patch or same-date re-pull, a reopened row can be credited to a neighbouring run.
+    pre = [f.report_ts_nominal for f in scenario.files if f.report_ts_nominal < cutoff]
+    if not all(a < b for a, b in zip(pre, pre[1:])):
+        main = next(iter(expected))
+        expected[main], actual[main] = (
+            df.drop("pipeline_run_id", "report_ts_actual").sort(pl.all()) for df in (expected[main], actual[main])
+        )
+    for t in expected:
+        assert actual[t].equals(expected[t]), f"{t} differs after clipping at {cutoff}"

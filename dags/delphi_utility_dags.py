@@ -5,6 +5,7 @@
 - cleanup_pipeline_runs: delete orphaned pipeline_runs (no referencing row in any versioned table).
 - sweep_unfinished_pipeline_runs: delete pipeline_runs whose ingest never committed (finished_at NULL and started more than max_age_hours ago).
 - refresh_metadata_tables: rebuild a pipeline table's metadata tables from a full scan. Ingests keep them current incrementally; run this after a pipeline_runs rollback.
+- clip_versioned_table: roll a versioned table back to its state before a cutoff report date, so a backfill can replay from there. See docs/CLIP_VERSIONS.md.
 - grant_schema_permissions: grant SELECT on a pipeline's versioned schema + versioning (or nowcasts schema + nowcast_registry) to a role.
 - clear_run_queue: delete rows from versioning.run_queue, optionally filtering by dag_id and/or queue_key, or drop the table entirely.
 - build_versioning_indices: build primary key and foreign key constraints, and create necessary indexes on versioned tables and their audit tables.
@@ -394,18 +395,131 @@ sweep_unfinished_pipeline_runs()
 def refresh_metadata_tables():
     @task
     def refresh(**context):
-        params = context["params"]
-        pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-        sql_path = Path(GLOBAL_CONST.BASE_SQL_PATH) / "common" / "versioning" / "metadata.sql"
-        sql = PostgresHookDelphi.render_sql(sql_path, params | {"metadata_rebuild": True}, context)
-        print(f"Rebuilding metadata tables for {params['dag_schema']}_versioned.{params['version_table_name']}")
-        pg_hook.run(sql)
+        _rebuild_metadata_tables(PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID), context)
         print("Done.")
 
     refresh()
 
 
 refresh_metadata_tables()
+
+
+def _rebuild_metadata_tables(pg_hook, context):
+    params = context["params"]
+    sql_path = Path(GLOBAL_CONST.BASE_SQL_PATH) / "common" / "versioning" / "metadata.sql"
+    sql = PostgresHookDelphi.render_sql(sql_path, params | {"metadata_rebuild": True}, context)
+    print(f"Rebuilding metadata tables for {params['dag_schema']}_versioned.{params['version_table_name']}")
+    pg_hook.run(sql)
+
+
+@dag(
+    dag_id="clip_versioned_table",
+    schedule=None,
+    start_date=datetime(2025, 1, 1),
+    catchup=False,
+    tags=[GLOBAL_CONST.TAG_UTILS],
+    params={
+        "dag_schema": Param(
+            None,
+            type=["string", "null"],
+            enum=[None, *PIPELINE_IDS],
+            description="The pipeline schema prefix (e.g. 'nhsn' → nhsn_versioned).",
+        ),
+        "version_table_name": Param(
+            "main",
+            type="string",
+            description=f"Name of the versioned table (typically 'main'). Common values: {VERSION_TABLE_NAMES}.",
+        ),
+        "primary_keys": Param(
+            ["signal", "geo_type", "geo_value", "fill_method", "time_value"],
+            type="array",
+            description="Primary key columns for the versioned table.",
+        ),
+        "metadata_keys": Param(
+            ["signal", "fill_method", "geo_type", "geo_value"],
+            type="array",
+            description="Columns projected into the other_keys metadata table, for the rebuild after the clip.",
+        ),
+        "cutoff": Param(
+            None,
+            type=["string", "null"],
+            format="date",
+            description="Every run with report_ts_nominal on or after this date (YYYY-MM-DD) is removed. "
+            "Rerun the pipeline's backfill with start_date set to this date afterwards.",
+        ),
+        "dry_run": Param(
+            True,
+            type="boolean",
+            description="Check the guards and log what would change, without changing anything.",
+        ),
+        "i_understand_this_is_destructive": Param(
+            False,
+            type="boolean",
+            title="I have paused the pipeline and its backfill, and I understand this deletes versioned data",
+            description="Red button cover: must be checked when dry_run is off.",
+        ),
+    },
+)
+def clip_versioned_table():
+    """Remove every run at or after a cutoff from one versioned table.
+
+    Pause the pipeline DAG and its backfill DAG first. The preflight refuses to
+    run while the pipeline has queued or unfinished ingests, but it cannot stop a
+    run that starts after the check. See docs/CLIP_VERSIONS.md.
+    """
+
+    @task
+    def clip(**context):
+        params = context["params"]
+        pipeline_id = params["dag_schema"]
+        table = params["version_table_name"]
+        if not pipeline_id or not params["cutoff"]:
+            raise ValueError("dag_schema and cutoff are required.")
+        if not params["dry_run"] and not params["i_understand_this_is_destructive"]:
+            raise ValueError("Refusing to run: check the confirmation box, or turn dry_run on.")
+        pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID, enable_log_db_messages=True)
+
+        unfinished = pg_hook.get_first(
+            """SELECT count(*) FROM versioning.pipeline_runs
+            WHERE dag_name = %s AND version_table_name = %s AND finished_at IS NULL
+              AND started_at > (now() AT TIME ZONE 'UTC') - make_interval(hours => %s)""",
+            parameters=(pipeline_id, table, GLOBAL_CONST.STALE_QUEUE_ENTRY_HOURS),
+        )[0]
+        queued = 0
+        if pg_hook.get_first("SELECT to_regclass('versioning.run_queue')")[0]:
+            queued = pg_hook.get_first(
+                """SELECT count(*) FROM versioning.run_queue
+                WHERE dag_id = %s AND created_at > NOW() - make_interval(hours => %s)""",
+                parameters=(pipeline_id, GLOBAL_CONST.STALE_QUEUE_ENTRY_HOURS),
+            )[0]
+        if unfinished or queued:
+            raise ValueError(
+                f"{pipeline_id}: {unfinished} unfinished ingest(s) and {queued} run_queue entries. "
+                "Pause the pipeline and its backfill and let them drain (or clear_run_queue) first."
+            )
+
+        sql_path = Path(GLOBAL_CONST.BASE_SQL_PATH) / "common" / "versioning" / "clip.sql"
+        print(f"Clipping {pipeline_id}_versioned.{table} from {params['cutoff']} (dry_run={params['dry_run']})")
+        pg_hook.run(PostgresHookDelphi.render_sql(sql_path, params, context))
+
+    @task
+    def finish(**context):
+        params = context["params"]
+        if params["dry_run"]:
+            print("Dry run; nothing to vacuum or rebuild.")
+            return
+        pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+        table = f"{params['dag_schema']}_versioned.{params['version_table_name']}"
+        for t in (table, f"{table}_audit"):
+            print(f"VACUUM (ANALYZE) {t}")
+            pg_hook.run(f"VACUUM (ANALYZE) {t}", autocommit=True)
+        _rebuild_metadata_tables(pg_hook, context)
+        print(f"Done. Now rerun the {params['dag_schema']} backfill with start_date={params['cutoff']}.")
+
+    clip() >> finish()
+
+
+clip_versioned_table()
 
 
 @dag(

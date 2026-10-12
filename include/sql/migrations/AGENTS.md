@@ -28,3 +28,9 @@ of the metadata tables of every table it touched. Either:
 
 Say which one in the migration header. Migrations that only touch indexes,
 audit tables or value columns do not need this.
+
+## Rolling data back for a replay
+
+To undo the runs since some date so a backfill can replay them on new code, use
+the `clip_versioned_table` utility DAG ([docs/CLIP_VERSIONS.md](../../../docs/CLIP_VERSIONS.md))
+instead of a one-off migration.
