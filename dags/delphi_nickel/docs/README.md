@@ -1,8 +1,11 @@
 # Nickel
 
-The indicator is called **Nickel**. The code, S3 prefix, Postgres schema, and
-DAG ids still use the vendor name `nickel`; renaming is a separate
-migration. Read `nickel` in code as "nickel".
+The indicator is called **Nickel**; the vendor is Nickel. The code, Postgres
+schemas, and DAG ids use `nickel` (migration 0013 moved the schemas). Three
+things keep the vendor name on purpose, see `utils/constants.py`: the S3 prefix
+`nickel/`, the SFTP connection id `nickel_default`, and the DP source key.
+The source queries under `queries/` run on the vendor's side and keep its column
+names.
 
 High-level design goals, publishing restrictions, and the source queries are in
 [the spec doc](../INDICATOR_ANALYSIS_SUMMARY.md). Repo-wide mechanics are in
