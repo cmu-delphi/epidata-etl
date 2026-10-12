@@ -104,7 +104,7 @@ BEGIN
     RAISE NOTICE '{{ table }}: % % rows', CASE WHEN dry_run THEN 'would delete' ELSE 'deleted' END, n;
 
     -- 3. Delete the audit rows the clipped runs wrote. By the ordering guard, they are the
-    -- audit rows from first_clipped on; the range lets the BRIN index find them at the heap's tail.
+    -- audit rows from first_clipped on; the range keeps the scan to the end of the pipeline_run_id index.
     IF dry_run THEN
         SELECT count(*) INTO n FROM {{ audit }}
         WHERE pipeline_run_id >= first_clipped AND pipeline_run_id IN (SELECT pipeline_run_id FROM clip_runs);

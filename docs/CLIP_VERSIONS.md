@@ -81,8 +81,8 @@ skip or double-ingest files at the boundary.
 
 Step 1 reads the rows to reopen through the `report_ts_nominal_end` index and
 looks their runs up in `pipeline_runs`. Step 3 finds the clipped runs' audit
-rows through the BRIN index on `<table>_audit(pipeline_run_id)`; they sit at
-the end of the heap because the audit table is append-only. The `VACUUM` in
+rows through the `<table>_audit(pipeline_run_id)` index; they sit at the end
+of the heap because the audit table is append-only. The `VACUUM` in
 the last task then truncates the emptied tail, so later inserts keep the heap
 in `pipeline_run_id` order. Live ingests for the table must stay paused for
 the whole run.
