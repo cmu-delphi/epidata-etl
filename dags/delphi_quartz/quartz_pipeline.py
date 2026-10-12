@@ -79,6 +79,7 @@ from dags.delphi_quartz.utils.quartz_tasks import geomap_all_levels, insert_all_
         f"{GLOBAL_CONST.BASE_SQL_PATH}/common/versioning",
     ],
     max_active_runs=1000,
+    default_args=CONST.DEFAULT_ARGS,
 )
 def quartz():
     @task(inlets=[CONST.ASSET], multiple_outputs=True)
