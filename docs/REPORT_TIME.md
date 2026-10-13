@@ -9,7 +9,7 @@ There are three timestamps. Two come from the S3 key, and the third, the
 pipeline run time, is the wall clock at ingest:
 
 ```
-nssp/20240418/socrata_20240418T090000.csv.gz
+nssp/20260417/socrata_20260417T161052.csv.gz
      ^^^^^^^^         ^^^^^^^^^^^^^^^
    release date         Delphi time
  (report_ts_nominal)  (report_ts_actual)
@@ -110,11 +110,8 @@ delivery time in UTC. All `report_ts_*` columns are
 `TIMESTAMP WITHOUT TIME ZONE` holding UTC.
 
 Archive tools gave many legacy files made-up stamps. See
-[Fixing raw file timestamps](#fixing-raw-file-timestamps). One of them is
-special-cased in code: `queue_ts_from_key` reads `nssp/.../socrata_` stamps of
-exactly `T090000` dated on or before 20260116 as `America/New_York`, so they
-become 13:00 or 14:00 UTC. Live socrata pulls start 20251230, so the two kinds
-interleave for three weeks.
+[Fixing raw file timestamps](#fixing-raw-file-timestamps). `queue_ts_from_key`
+reads every stamp as UTC.
 
 Assets pass datetimes to pipelines through the asset event's `extra`, which must
 be JSON. `ensure_dag_params` (`helper_functions.py`), which every asset calls
@@ -173,7 +170,7 @@ Archive tools that copy real UTC stamps:
 | rvdss | 457 | 0 | 20261006 |
 | flusurv | 424 | 0 | 20260908 |
 | nhsn | 136 | 0 | 20241204 |
-| nssp | 3 | 70 | 20250613 |
+| nssp | 4 | 70 | 20250613 |
 | google_symptoms | 30 | 0 | 20251024 |
 | nickel | 2 | 0 | 20260724 |
 | quartz | 1 | 0 | 20210601 |
@@ -186,27 +183,41 @@ Archive tools that copy real UTC stamps:
   summer, 10am in winter), inside its usual 13:30 to 16:00 UTC publishing
   window. Other datasets publish at different times, so each one needs its own
   time.
-- **Rename the keys** in S3 and in `_local/prod_bucket_mirror`, then remove the
-  `T090000` case from `queue_ts_from_key`. That special case is also
-  inconsistent today. `queue_ts_from_key` reads these stamps as Eastern, but
-  `S3FileMetadata.from_s3_filename` (`helper_functions.py:51`) reads them as
-  UTC, so `delphi_ts` and the queue order disagree for these files.
+- **Rename the keys** in S3 and in `_local/prod_bucket_mirror`.
 - **Check order before renaming.** The time of day alone can't say whether a
   made-up file came before or after a real pull on the same date. Settle that
   from the file contents, then pick a stamp that sorts on the right side. Today
   21 folders mix made-up and real stamps (20 NHSN, 1 NSSP). For NHSN, every made-up
   file that shares its date with a live pull turns out to be a copy of a live
-  pull, so all 18 are deleted. Each generator checks that
-  its renamed stamps sort before every real stamp on the same date, and refuses
-  to write a manifest that breaks it.
+  pull, so all 18 are deleted. Each generator checks its renamed stamps against
+  the real stamps on the same date and refuses to write a manifest that puts
+  them in the wrong order.
 - **Freeze the tools** above. They record how the archives were first built.
   Later fixes go in `tools/raw_fixes/` as manifests (see below), not in the
   tools.
 
 By source:
 
-- **NSSP.** Rename the 70 `T090000` and 3 `T000000` files (socrata 20251119
-  and 20251201, github 20251119).
+- **NSSP.** The made-up time is `T170000` UTC (noon Eastern in winter, 1pm in
+  summer). Live socrata pulls land around noon Eastern: 16:00 to 16:30 UTC in
+  summer, 17:10 to 17:50 UTC in winter. `nssp_cli.py`'s `T090000` meant 9am
+  Eastern. The new stamps keep
+  the order the old ones had against the two real github pulls that share a
+  date (20250613 at 19:13, 20251119 at 17:00:09). github and socrata files write
+  the same signals into one version table, so that order matters. The generator
+  checks it.
+  - Rename the 70 socrata `T090000` files and the socrata `T000000` files on
+    20251119 and 20251201.
+  - Delete `github_20251119T000000.parquet`. It is the socrata 20251119 release
+    in a different export format (socrata column names, fips written as
+    `1,001`), filed as github.
+  - Delete `socrata_20251205T000000.csv.gz`. It was pulled while socrata was
+    replacing the dataset: its first 300,000 rows match the 20251201 release and
+    the rest match the 20251205 release. `normalize_nssp_table` keeps only the
+    latest `buildnumber`, so ingesting it would load a partial release.
+  - Six legacy socrata files sit in a folder one to four days after their
+    `buildnumber` (20241123, 20241203, 20241207, 20250203, 20251003, 20260106).
+    The prod server pulled them late. Their folders stay as they are.
 - **NHSN.** In 17 mixed folders (20260227 to 20260515), the `T000000` copy is
   identical to the live pull on every value. Only `weekendingdate` formatting
   differs (`2026-02-21` vs `2026-02-21T00:00:00.000`). Delete those copies.
@@ -259,6 +270,7 @@ server-side copy and a delete.
 | Date | Manifest | Rows | Applied |
 |---|---|---|---|
 | 2026-10-13 | `2026-10-13_nhsn_stamps.csv` | 117 renames, 19 deletes | not yet |
+| 2026-10-13 | `2026-10-13_nssp_stamps.csv` | 72 renames, 2 deletes | not yet |
 
 #### Backups
 
@@ -292,11 +304,11 @@ run first.
 
 | Pipeline | Value | Example |
 |---|---|---|
-| nssp, nwss, nrevss, nndss, rvdss, nickel, pophive, flusurv, nchs_mortality, quartz | Key folder, midnight UTC | `2026-08-19 00:00` |
+| nwss, nrevss, nndss, rvdss, nickel, pophive, flusurv, nchs_mortality, quartz | Key folder, midnight UTC | `2026-08-19 00:00` |
 | fluview | Key folder, which is the pull date. Midnight UTC | `2026-08-19 00:00` |
 | va_respiratory (cases, vaccinations) | Upload stamp.| `2026-08-21 20:24:44` |
 | sleepcycle | Key stamp, which always falls on the folder date | `2026-10-13 16:27:52` |
-| nhsn | Key stamp. A file stamped after its folder date gets 23:59:59 on the folder date ([Late files](#late-files)) | `2026-09-18 14:03:22`, `2024-12-11 23:59:59` |
+| nhsn, nssp | Key stamp. A file stamped after its folder date gets 23:59:59 on the folder date ([Late files](#late-files)) | `2026-09-18 14:03:22`, `2024-12-11 23:59:59` |
 | claims (inpatient_adm, outpatient_ov) | Delivery time from the Vendor filename, in UTC | `2020-11-25 20:51` |
 
 Pipeline notes:
@@ -309,6 +321,8 @@ Pipeline notes:
   pull time on the folder date (checked 2026-10-13).
 - **nhsn.** Main and prelim share one version table, `main`. The nowcast
   backfill takes its report dates from `report_ts_nominal_start::date`.
+- **nssp.** github and socrata files share one version table, `main`, so a
+  same-day github pull and socrata pull are two versions, in stamp order.
 - **claims.** Claims versions on the delivery stamp. That's where the other
   pipelines are heading, so it stays as it is.
 
@@ -354,12 +368,15 @@ invalidate its metadata cache.
   both `started_at` and `finished_at` and leaves `report_ts_actual` alone.
   Those rows keep ingest time as Delphi time, matching the versioned rows they
   wrote, until a backfill replaces them.
-- Rerun the backfills for fluview and NSSP.
+- Rerun the backfill for fluview.
 - Sleepcycle: rebuild from scratch.
 - va_respiratory: move the raw keys to the new layout and rebuild from scratch.
 - NHSN: apply `tools/raw_fixes/2026-10-13_nhsn_stamps.csv` to prod, then
   rebuild NHSN from scratch. Old rows have midnight nominals, so they can't be
   mixed with stamp nominals.
+- NSSP: apply `tools/raw_fixes/2026-10-13_nssp_stamps.csv` to prod, then
+  rebuild NSSP from scratch, for the same reason. Until the manifest is
+  applied, the legacy `T090000` stamps read as 09:00 UTC.
 
 ## What cast-api users see
 
