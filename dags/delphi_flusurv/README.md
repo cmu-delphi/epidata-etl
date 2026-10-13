@@ -103,9 +103,9 @@ built from the legacy `epidata.flusurv` table.
    `tools/legacy_data/data/duckfile.db` (needs the `EPIDATA_PROD_*` env vars).
 2. `uv run python tools/legacy_data/flusurv_to_pseudo_raw.py` writes one gzipped
    CSV per legacy `release_date`, shaped exactly like a live asset file, under
-   `_local/bucket_merge/flusurv/<YYYYMMDD>/grasp_<YYYYMMDD>T000000.csv.gz`.
+   `_local/prod_bucket_mirror/flusurv/<YYYYMMDD>/grasp_<YYYYMMDD>T000000.csv.gz`.
    `--dry-run` prints the plan.
-3. `uv run tools/etl_utils.py s3-sync _local/bucket_merge/flusurv <profile>:flusurv/ --no-dry-run`
+3. `uv run tools/etl_utils.py s3-sync _local/prod_bucket_mirror/flusurv <profile>:flusurv/ --no-dry-run`
    uploads them next to the live files.
 4. Run `flusurv_backfill_asset` over the date range.
 

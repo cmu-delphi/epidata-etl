@@ -20,7 +20,7 @@ import typer
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parent.parent
 DEFAULT_DB = SCRIPT_DIR / "data" / "duckfile.db"
-DEFAULT_OUT_DIR = REPO_ROOT / "_local" / "bucket_merge"
+DEFAULT_OUT_DIR = REPO_ROOT / "_local" / "prod_bucket_mirror"
 
 sys.path.insert(0, str(REPO_ROOT))
 from dags.delphi_flusurv.utils.constants import CSV_COLUMNS, EXPECTED_GROUPS  # noqa: E402

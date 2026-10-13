@@ -2389,7 +2389,7 @@ def _dedup_apply(to_delete: list[Path], to_move: list[tuple[Path, Path]], data_d
 
 @app.command()
 def dedup_archive(
-    data_dir: Path = typer.Argument(..., help="Root of the archive (e.g. _local/bucket_merge)."),
+    data_dir: Path = typer.Argument(..., help="Root of the archive (e.g. _local/prod_bucket_mirror)."),
     per_source: bool = typer.Option(
         True, help="Dedup each top-level subdir independently so unrelated schemas never interact."
     ),
@@ -2531,7 +2531,7 @@ def _merge_plan(
 
 @app.command()
 def merge_archives(
-    data_dir: Path = typer.Argument(..., help="Root of the deduped merge tree (e.g. _local/bucket_merge)."),
+    data_dir: Path = typer.Argument(..., help="Root of the prod bucket mirror (e.g. _local/prod_bucket_mirror)."),
     dry_run: bool = typer.Option(True, help="Plan only. Pass --no-dry-run to apply."),
 ):
     """Collapse the per-bucket level: <source>/<bucket>/<date>/file -> <source>/<date>/file.
