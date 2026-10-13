@@ -1,7 +1,7 @@
 # Report time
 
 The three timestamps the versioning system records, how each pipeline fills
-them, and what cast-api users see. Last updated 2026-10-01.
+them, and what cast-api users see. Last updated 2026-10-13.
 
 ## Design
 
@@ -54,24 +54,152 @@ the drop time, not our pull time. Claims' `source_timestamp_key` is the Vendor
 delivery time in UTC. All `report_ts_*` columns are
 `TIMESTAMP WITHOUT TIME ZONE` holding UTC.
 
-Some legacy stamps aren't UTC pull times:
-
-- NSSP's legacy socrata files (70 files, 20240418 to 20260116) carry a made-up
-  `T090000` meant as 9am Eastern. `queue_ts_from_key` reads
-  `nssp/.../socrata_` stamps of exactly `T090000` dated on or before 20260116 as
-  `America/New_York`, so they become 13:00 or 14:00 UTC. Live socrata pulls
-  start 20251230, so the two kinds interleave for three weeks. The bucket keeps
-  the original keys, so `raw_file_name` still names the real object.
-- Four NSSP files from Nov to Dec 2025 (socrata 20251119, 20251201, 20251205;
-  github 20251119) are stamped `T000000`, midnight UTC.
-- Other pipelines' legacy files may also carry Eastern stamps. Nobody has
-  audited them.
+Archive tools gave many legacy files made-up stamps. See
+[Fixing raw file timestamps](#fixing-raw-file-timestamps). One of them is
+special-cased in code: `queue_ts_from_key` reads `nssp/.../socrata_` stamps of
+exactly `T090000` dated on or before 20260116 as `America/New_York`, so they
+become 13:00 or 14:00 UTC. Live socrata pulls start 20251230, so the two kinds
+interleave for three weeks.
 
 Assets pass datetimes to pipelines through the asset event's `extra`, which must
 be JSON. `ensure_dag_params` (`helper_functions.py`), which every asset calls
 before emitting, turns datetimes into ISO strings. Aware ones become UTC with a
 `Z` suffix, and naive ones stay as they are. Fluview's pull asset is the one
 emitter that skips it, and it emits only S3 keys.
+
+## Fixing raw file timestamps
+
+Every stamp in a raw file key should be a real UTC time. When an archive tool
+made a stamp up, we fix the key in S3 rather than special-case it in parsing
+code. Audited 2026-10-13 against a listing of the prod bucket.
+
+### How each asset builds its key
+
+| DAG | Key builder | Folder date | Stamp | UTC |
+|---|---|---|---|---|
+| nssp, nhsn, nwss, nrevss, nndss, nchs_mortality, rvdss, pophive, sleepcycle | `make_asset_result` (`helper_functions.py:300`) | Pull date | Pull time, `pendulum.now(tz="UTC")` | yes |
+| fluview | `fluview_asset.py:61`, `:74` | Date of the stamp | `pendulum.now("UTC")` at the sensor poke, shared by all tiers | yes |
+| flusurv | `make_asset_result(source_date=...)`, `flusurv_asset.py:117` | GRASP `loaddatetime`, a calendar date with no zone (`grasp_client.py:109`) | Pull time | yes. Folder and stamp can fall on different days |
+| nickel | `make_asset_result(source_date=...)`, `nickel_asset.py:142` | SFTP directory name, no zone | Pull time | yes |
+| va_respiratory | `va_respiratory_asset.py:168`, `:202` | VA reference date from the file name | Upload time, `pendulum.now("UTC")` | yes |
+| quartz | `build_lake_filename`, `quartz_stash_client.py:115` | Stash drop folder, read as UTC (`:49`) | Same drop time | yes, see below |
+| claims | No raw S3 file. `source_timestamp_key`, `claims_utils.py:26` | n/a | Vendor delivery time, `America/Chicago` converted to UTC | yes, apart from the open `CDT` question |
+
+The quartz code only asserts that drop folders are UTC, but the prod stamps
+confirm it. Hour 08 UTC shows up every April to October and never December to
+February. Quartz drops at a fixed US local time, and the folder name records
+that time in UTC. Folder names in local time wouldn't shift with DST.
+
+Archive tools that write made-up stamps:
+
+| Tool | Stamp |
+|---|---|
+| `tools/nssp_cli.py:270` | `T090000`, meant as 9am Eastern. Bumps to `T090001` and up on conflicts |
+| `tools/nhsn_cli.py:190` (`format_prod_archive`) | `T000000` |
+| `tools/nchs_cli.py:302` | `T000000` |
+| `dags/delphi_rvdss/rvdss_backfill_asset.py:83` | `T000000` |
+| `tools/legacy_data/flusurv_to_pseudo_raw.py:121` | `T000000` |
+| `tools/legacy_data/fluview_to_pseudo_raw.py:164`, `fluview_archive_to_raw.py:120` | `T000000`. With `--all-pulls`, `fluview_archive_to_raw.py:102` keeps the archive's own time, zone unknown |
+
+Archive tools that copy real UTC stamps:
+
+- `nhsn_cli.py format_archive` copies the forecasting team's file names. These
+  are Socrata's `rowsUpdatedAt` in UTC (`build_nhsn_archive.R` and
+  `R/data/data_freshness.R:47` in exploration-tooling), so they record when the
+  source published, not when we pulled.
+- `nssp_cli.py` (github archive) and `pophive_cli.py` use the GitHub commit time.
+
+### Made-up stamps in prod
+
+| Source | `T000000` | `T090000` | Live (real) stamps begin |
+|---|---:|---:|---:|
+| fluview | 2854 | 0 | 20260908 |
+| nchs_mortality | 791 | 0 | 20260824 |
+| rvdss | 457 | 0 | 20261006 |
+| flusurv | 424 | 0 | 20260908 |
+| nhsn | 136 | 0 | 20241204 |
+| nssp | 3 | 70 | 20250613 |
+| google_symptoms | 30 | 0 | 20251024 |
+| nickel | 2 | 0 | 20260724 |
+| quartz | 1 | 0 | 20210601 |
+
+### Plan
+
+- **Convention.** A made-up stamp should use the time of day the source
+  usually publishes, so it's a fair guess for when the release was out. The
+  stamp's date doesn't change. For NHSN that's `T150000` UTC (11am Eastern in
+  summer, 10am in winter), inside its usual 13:30 to 16:00 UTC publishing
+  window. Other datasets publish at different times, so each one needs its own
+  time.
+- **Rename the keys** in S3 and in `_local/prod_bucket_mirror`, then remove the
+  `T090000` case from `queue_ts_from_key`. That special case is also
+  inconsistent today. `queue_ts_from_key` reads these stamps as Eastern, but
+  `S3FileMetadata.from_s3_filename` (`helper_functions.py:51`) reads them as
+  UTC, so `delphi_ts` and the queue order disagree for these files.
+- **Check order before renaming.** The time of day alone can't say whether a
+  made-up file came before or after a real pull on the same date. Settle that
+  from the file contents, then pick a stamp that sorts on the right side. Today
+  21 folders mix made-up and real stamps (20 NHSN, 1 NSSP). For NHSN, every made-up
+  file that shares its date with a live pull turns out to be a copy of a live
+  pull, so all 18 are deleted. Each generator checks that
+  its renamed stamps sort before every real stamp on the same date, and refuses
+  to write a manifest that breaks it.
+- **Freeze the tools** above. They record how the archives were first built.
+  Later fixes go in `tools/raw_fixes/` as manifests (see below), not in the
+  tools.
+
+By source:
+
+- **NSSP.** Rename the 70 `T090000` and 3 `T000000` files (socrata 20251119
+  and 20251201, github 20251119).
+- **NHSN.** In 17 mixed folders (20260227 to 20260515), the `T000000` copy is
+  identical to the live pull on every value. Only `weekendingdate` formatting
+  differs (`2026-02-21` vs `2026-02-21T00:00:00.000`). Delete those copies.
+  - In 20260225 (prelim), the `T000000` copy is identical to the previous
+    week's live pull (`prelim_20260218T162301`). It was fetched before that
+    day's release came out, so it adds nothing. Delete it too. The generator
+    checks each made-up file against the latest earlier live pull of its kind
+    as well as against the live pulls in its own folder.
+  - 27 files sit in an earlier folder than their stamp date.
+    `etl_utils dedup-archive --move-to-earliest` moved them there. It keeps the
+    richest copy of a duplicate set in the set's earliest folder. In the two
+    folders checked (20250117, 20260105), the moved file has revised values on
+    80 and 15 rows compared with the live pull in the same folder. It is a later
+    state of that day's data, not the same file. Keep their stamp dates, which
+    are later than the folder, and set the time to `T150000`.
+  - Rename the remaining `T000000` files.
+- **fluview, flusurv, nchs_mortality, rvdss.** Rename every `T000000` file.
+  None of their folders mix made-up and real stamps.
+- **TODO: nickel, google_symptoms, quartz.** Their `T000000` files fall in
+  or near the live period: nickel 20260723 and 20260731, google_symptoms
+  20251009 onward, quartz 20220729. Find out where they came from before
+  renaming. This repo has no google_symptoms DAG. If doing every source at once
+  gets to be too much, go one source at a time.
+
+### Manifests
+
+A fix is a CSV manifest in `tools/raw_fixes/`, next to the script that
+generated it. Each row is a `rename` or `delete` of one key, with the size and
+md5 the generator saw and a reason. The manifest and the script are the record
+of what changed in the bucket and why. The archive tools stay as they are.
+
+1. Sync the source into the mirror:
+   `uv run tools/etl_utils.py s3-sync prod:nhsn/ _local/prod_bucket_mirror/nhsn --no-dry-run`.
+2. Run the generator, e.g. `uv run tools/raw_fixes/2026-10-13_nhsn_stamps.py`,
+   and review the CSV.
+3. Apply it to the mirror, then to prod:
+   `uv run tools/etl_utils.py s3-apply-manifest <manifest> _local/prod_bucket_mirror --no-dry-run`,
+   then the same with `prod:` as the target. Without `--no-dry-run` it only
+   prints the plan.
+
+`s3-apply-manifest` checks every row before changing anything. A key must still
+have its recorded size and md5, and a rename's new key must be free. Rows
+already applied count as done, so a rerun is safe. On S3 a rename is a
+server-side copy and a delete.
+
+| Date | Manifest | Rows | Applied |
+|---|---|---|---|
+| 2026-10-13 | `2026-10-13_nhsn_stamps.csv` | 119 renames, 17 deletes | not yet |
 
 ## What each pipeline writes
 
