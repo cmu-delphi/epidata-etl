@@ -47,13 +47,11 @@ def nwss_socrata_asset():
     def branch_on_run_type(**context):
         if re.search("manual", context["run_id"]):
             disease = context["params"].get("manual_dataset_id")
-            # "flu_2" distinguishes flu from flu_h5 when searching S3
-            metadata_prefix = "flu_2" if disease == "flu" else disease
             latest_file = get_s3_latest_file_metadata(
                 GLOBAL_CONST.AWS_CONN_ID,
                 GLOBAL_CONST.AWS_S3_BUCKET,
                 CONST.PIPELINE_ID,
-                metadata_prefix=metadata_prefix,
+                metadata_prefix=CONST.S3_METADATA_PREFIX[disease],
                 file_suffix=".csv.gz",
             )
             if context["params"].get("force_download_new") or not latest_file:
@@ -82,7 +80,7 @@ def nwss_socrata_asset():
                 aws_conn_id=GLOBAL_CONST.AWS_CONN_ID,
                 s3_bucket=GLOBAL_CONST.AWS_S3_BUCKET,
                 pipeline_id=CONST.PIPELINE_ID,
-                socrata_prefix=disease,
+                socrata_prefix=CONST.S3_METADATA_PREFIX[disease],
                 dataset_id=dataset_id,
             ):
                 result = make_asset_result(CONST.PIPELINE_ID, disease)
