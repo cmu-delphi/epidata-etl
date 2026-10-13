@@ -161,6 +161,8 @@ def run_nowcast_container(
             name=safe_task_id,
             namespace=NOWCAST_K8S_NAMESPACE,
             image=NOWCAST_R_IMAGE,
+            # NOWCAST_R_IMAGE is a mutable branch tag, so nodes must check the registry each run.
+            image_pull_policy="Always",
             cmds=command[:2],
             arguments=command[2:],
             env_vars=pg_env,
