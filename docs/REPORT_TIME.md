@@ -223,7 +223,7 @@ server-side copy and a delete.
 |---|---|---|
 | nhsn, nssp, nwss, nrevss, nndss, rvdss, nickel, pophive, flusurv, nchs_mortality, quartz | Key folder, midnight UTC | `2026-08-19 00:00` |
 | sleepcycle, fluview | Key folder, which is the pull date. Midnight UTC | `2026-08-19 00:00` |
-| va_respiratory | Date of the upload stamp, midnight UTC. The folder is the reference date, not the release | `2026-08-19 00:00` |
+| va_respiratory | Upload stamp. The folder is the reference date, not the release | `2026-08-21 20:24:44` |
 | claims (inpatient_adm, outpatient_ov) | Delivery time from the Vendor filename, in UTC | `2020-11-25 20:51` |
 
 Pipeline notes:
@@ -233,8 +233,9 @@ Pipeline notes:
   a date, or one silently overwrites the other.
 - **sleepcycle.** The source only revises the last day or two and we pull
   daily, so collapsing same-day pulls loses nothing.
-- **va_respiratory.** `stage_window` gets the full upload time as `as_of`, so a
-  run reads only uploads up to its own.
+- **va_respiratory.** Each upload is its own version. `stage_window` gets the
+  same stamp as `as_of`, so a run reads only uploads up to its own. Its keys
+  need no stamp fixes: the stamp is a real UTC upload time.
 - **claims.** Claims versions on the delivery stamp. That's where the other
   pipelines are heading, so it stays as it is.
 
@@ -280,7 +281,8 @@ invalidate its metadata cache.
   both `started_at` and `finished_at` and leaves `report_ts_actual` alone.
   Those rows keep ingest time as Delphi time, matching the versioned rows they
   wrote, until a backfill replaces them.
-- Rerun the backfills for sleepcycle, fluview, va_respiratory and NSSP.
+- Rerun the backfills for sleepcycle, fluview and NSSP.
+- va_respiratory: rebuild from scratch.
 
 ## What cast-api users see
 

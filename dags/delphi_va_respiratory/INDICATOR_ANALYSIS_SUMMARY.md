@@ -170,7 +170,7 @@ The sequence, for a run triggered by the file for reference date `X`:
 
 The window reaches forward as well as back so that revising an old reference date also repairs the later 7-day averages that depend on its cumulative. 
 
-The versioning issue is the date of the file's S3 upload timestamp; same-day uploads share one version.
+The versioning issue is the file's S3 upload timestamp, so each upload is its own version.
 
 ### Indicator sets
 

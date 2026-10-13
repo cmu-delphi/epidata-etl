@@ -103,9 +103,9 @@ def va_respiratory():
         run_token = re.sub(r"\W+", "", context["run_id"])[-12:]
         run_suffix = f"{source_date}_{file_ts}_{run_token}"
         upload_ts = upload_ts_from_s3_key(asset_metadata["filename"])
-        # Versions on the upload date, VA's release (docs/REPORT_TIME.md); the exact
-        # upload time still bounds which S3 files this run may read.
-        report_ts_nominal = upload_ts[:10]
+        # Versions on the upload stamp, VA's release (docs/REPORT_TIME.md). The key's folder is the
+        # reference date, so nominal_ts_from_key doesn't apply.
+        report_ts_nominal = upload_ts
         return {
             **{k: v for k, v in asset_metadata.items() if k not in versioning_config},
             "file_ts": file_ts,
