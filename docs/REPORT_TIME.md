@@ -37,6 +37,20 @@ re-pulls collapse into one version the same way. This matches legacy epidata
 `issue`. The cost is that a patch to D pulled on D+3 shows up in an "as of D+1"
 query. See [Why the release date](#why-the-release-date).
 
+Some pipelines version on the key stamp instead (`nominal_ts_from_key` in
+`dags/common/core/queue_ts.py`; which ones is in
+[What each pipeline writes](#release-date-report_ts_nominal)). Each pull is its
+own version, including same-day pulls. A file stamped after its folder date is
+a late file for that day. It versions at 23:59:59 on the folder date, after the
+day's other pulls, and a second late file for the same day overwrites the
+first. Its `report_ts_actual` keeps the real stamp. A query by date sees the
+late file as part of its folder day. A query with a time earlier than 23:59:59
+on that day doesn't. The other pipelines will move to this one source at a
+time, after their raw file stamps are fixed (see
+[Fixing raw file timestamps](#fixing-raw-file-timestamps)). A pipeline that
+moves has to be rebuilt from scratch, since its old rows have midnight
+nominals and can't be mixed with stamp nominals.
+
 `run_queue` uses neither column. It orders runs by the pull stamp in the key,
 read by `queue_ts_from_key` (`dags/common/core/queue_ts.py`), so same-day pulls
 ingest in pull order even though they share a release date. The asset side
@@ -221,9 +235,8 @@ Pipeline notes:
   daily, so collapsing same-day pulls loses nothing.
 - **va_respiratory.** `stage_window` gets the full upload time as `as_of`, so a
   run reads only uploads up to its own.
-- **claims.** Claims is the one pipeline that doesn't version on a release date.
-  It would take the UTC date of the delivery stamp, at midnight. Nobody has
-  switched it yet.
+- **claims.** Claims versions on the delivery stamp. That's where the other
+  pipelines are heading, so it stays as it is.
 
 Claims' path for `EDI_AGG_INPATIENT_20201125_1451CDT.csv.gz`:
 
@@ -310,7 +323,9 @@ displays and the precision the timestamp implies.
 
 ## Why the release date
 
-Decided 2026-09-23.
+Decided 2026-09-23. Partly reversed 2026-10-13: pipelines are moving to the key
+stamp one at a time (see [Design](#design)). The reasons below still hold for
+the pipelines that haven't moved yet.
 
 **Release date (chosen).** Day resolution. Patches overwrite their release in
 place, and same-day re-pulls collapse into one version. As-of queries rewrite
