@@ -255,8 +255,17 @@ By source:
   - The first live pull, `20260908T171229`, has the same sheets as the
     made-up `20260904` zips (issue 202634). It is a real pull, so it stays,
     and versioning finds no changes in it.
-- **flusurv, nchs_mortality, rvdss.** Rename every `T000000` file.
+- **nchs_mortality, rvdss.** Rename every `T000000` file.
   None of their folders mix made-up and real stamps.
+- **flusurv.** Rename all 424 `T000000` files to `T160000` UTC (noon Eastern in
+  summer, 11am in winter). They are the legacy pseudo-raw files, 20121102 to
+  20260814, one per legacy `release_date`, and 399 of them fall on a Friday.
+  Live pulls land on Fridays at 14:51 to 14:55 UTC (10:51 to 10:55 EDT), within
+  one 10-minute poke of GRASP updating `loaddatetime`. `T160000` is after that
+  in either season. The stamp date stays the folder date, so none of them is a
+  late file. No made-up file shares a folder with a live pull (those begin
+  20260904), and none is identical to the file before it, so nothing is
+  deleted.
 - **TODO: nickel, google_symptoms, quartz.** Their `T000000` files fall in
   or near the live period: nickel 20260723 and 20260731, google_symptoms
   20251009 onward, quartz 20220729. Find out where they came from before
@@ -292,6 +301,7 @@ server-side copy and a delete.
 | 2026-10-13 | `2026-10-13_nhsn_stamps.csv` | 117 renames, 19 deletes | not yet |
 | 2026-10-13 | `2026-10-13_nssp_stamps.csv` | 72 renames, 2 deletes | not yet |
 | 2026-10-13 | `2026-10-13_fluview_stamps.csv` | 2854 renames | not yet |
+| 2026-10-13 | `2026-10-13_flusurv_stamps.csv` | 424 renames | not yet |
 
 #### Backups
 
@@ -325,10 +335,10 @@ run first.
 
 | Pipeline | Value | Example |
 |---|---|---|
-| nwss, nrevss, nndss, rvdss, nickel, pophive, flusurv, nchs_mortality, quartz | Key folder, midnight UTC | `2026-08-19 00:00` |
+| nwss, nrevss, nndss, rvdss, nickel, pophive, nchs_mortality, quartz | Key folder, midnight UTC | `2026-08-19 00:00` |
 | va_respiratory (cases, vaccinations) | Upload stamp.| `2026-08-21 20:24:44` |
 | sleepcycle | Key stamp, which always falls on the folder date | `2026-10-13 16:27:52` |
-| nhsn, nssp, fluview | Key stamp. A file stamped after its folder date gets 23:59:59 on the folder date ([Late files](#late-files)) | `2026-09-18 14:03:22`, `2024-12-11 23:59:59` |
+| nhsn, nssp, fluview, flusurv | Key stamp. A file stamped after its folder date gets 23:59:59 on the folder date ([Late files](#late-files)) | `2026-09-18 14:03:22`, `2024-12-11 23:59:59` |
 | claims (inpatient_adm, outpatient_ov) | Delivery time from the Vendor filename, in UTC | `2020-11-25 20:51` |
 
 Pipeline notes:
@@ -343,6 +353,10 @@ Pipeline notes:
   backfill takes its report dates from `report_ts_nominal_start::date`.
 - **nssp.** github and socrata files share one version table, `main`, so a
   same-day github pull and socrata pull are two versions, in stamp order.
+- **flusurv.** One version table, `main`. The folder is GRASP's `loaddatetime`
+  for live pulls and Delphi's legacy fetch date for the pseudo-raw files. A
+  live pull made days after its load date (`20260904/grasp_20260908T174144`)
+  versions at 23:59:59 on the load date.
 - **claims.** Claims versions on the delivery stamp. That's where the other
   pipelines are heading, so it stays as it is.
 
@@ -399,6 +413,8 @@ invalidate its metadata cache.
 - fluview: apply `tools/raw_fixes/2026-10-13_fluview_stamps.csv` to prod, then
   rebuild fluview from scratch, for the same reason. Until the manifest is
   applied, replay zips version at midnight.
+- flusurv: apply `tools/raw_fixes/2026-10-13_flusurv_stamps.csv` to prod, then
+  rebuild flusurv from scratch, for the same reason.
 
 ## What cast-api users see
 
