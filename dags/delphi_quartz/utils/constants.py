@@ -17,6 +17,7 @@ See INDICATOR_ANALYSIS_SUMMARY.md for the full background.
 import os
 from typing import NamedTuple
 
+import pendulum
 from airflow.sdk import Asset
 
 from dags.common.core.constants import ASSET_SUFFIX, RUNTIME_ENVIRONMENT
@@ -73,6 +74,17 @@ SOURCES_BY_LAKE_PREFIX = {source.lake_prefix: source for source in SOURCES}
 
 POKE_INTERVAL_IN_MIN = 30
 TIMEOUT_IN_DAYS = 10
+
+# Retries for every task in the quartz DAGs, against transient Postgres/S3
+# connection drops. Each task is safe to repeat. Without a retry, a failed
+# pipeline run holds its run_queue entry for STALE_QUEUE_ENTRY_HOURS, which
+# stalls a backfill for that long and then skips the drop.
+DEFAULT_ARGS = {
+    "retries": 4,
+    "retry_delay": pendulum.duration(minutes=1),
+    "retry_exponential_backoff": True,
+    "max_retry_delay": pendulum.duration(minutes=10),
+}
 
 
 def asset_schedule(key: str) -> str | None:
