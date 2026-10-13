@@ -235,7 +235,27 @@ By source:
     state of that day's data, not the same file. Keep their stamp dates, which
     are later than the folder, and set the time to `T150000`.
   - Rename the remaining `T000000` files.
-- **fluview, flusurv, nchs_mortality, rvdss.** Rename every `T000000` file.
+- **fluview.** Rename all 2854 `T000000` zips to `T150000` UTC (11am Eastern in
+  summer, 10am in winter). No folder mixes made-up and real stamps, and no
+  made-up zip has the same sheets as the latest earlier zip of its geo tier, so
+  nothing is deleted. Prod has no `--all-pulls` output.
+  - Why `T150000`: CDC publishes FluView on Fridays. The live sensor pokes
+    hourly and saw the release by 15:00 to 15:30 UTC on three of four Fridays
+    (20260911, 20260925, 20261009; 20260918 came at 20:21). In the legacy
+    archive (issues 201740 to 202634), the first pull carrying a new issue was
+    at 16:00 UTC for almost every issue since 2023, and the pull before it, at
+    12:00 or 13:00 UTC, still had the old issue. Before 2023 the first pull was
+    mostly at 12:00 to 14:00 UTC.
+  - A replay zip's date is the issue's first pull date (the legacy
+    `release_date`), but its bytes come from the issue's last complete pull,
+    up to a week later. For 7 issues the two differ (`_local/notes/FLUVIEW.md`).
+    The stamp still says when the release first came out.
+  - Pseudo-raw zips (issues up to 201739) come from the legacy table, so
+    nothing records when they were published. They get the same time.
+  - The first live pull, `20260908T171229`, has the same sheets as the
+    made-up `20260904` zips (issue 202634). It is a real pull, so it stays,
+    and versioning finds no changes in it.
+- **flusurv, nchs_mortality, rvdss.** Rename every `T000000` file.
   None of their folders mix made-up and real stamps.
 - **TODO: nickel, google_symptoms, quartz.** Their `T000000` files fall in
   or near the live period: nickel 20260723 and 20260731, google_symptoms
@@ -271,6 +291,7 @@ server-side copy and a delete.
 |---|---|---|---|
 | 2026-10-13 | `2026-10-13_nhsn_stamps.csv` | 117 renames, 19 deletes | not yet |
 | 2026-10-13 | `2026-10-13_nssp_stamps.csv` | 72 renames, 2 deletes | not yet |
+| 2026-10-13 | `2026-10-13_fluview_stamps.csv` | 2854 renames | not yet |
 
 #### Backups
 
@@ -305,17 +326,16 @@ run first.
 | Pipeline | Value | Example |
 |---|---|---|
 | nwss, nrevss, nndss, rvdss, nickel, pophive, flusurv, nchs_mortality, quartz | Key folder, midnight UTC | `2026-08-19 00:00` |
-| fluview | Key folder, which is the pull date. Midnight UTC | `2026-08-19 00:00` |
 | va_respiratory (cases, vaccinations) | Upload stamp.| `2026-08-21 20:24:44` |
 | sleepcycle | Key stamp, which always falls on the folder date | `2026-10-13 16:27:52` |
-| nhsn, nssp | Key stamp. A file stamped after its folder date gets 23:59:59 on the folder date ([Late files](#late-files)) | `2026-09-18 14:03:22`, `2024-12-11 23:59:59` |
+| nhsn, nssp, fluview | Key stamp. A file stamped after its folder date gets 23:59:59 on the folder date ([Late files](#late-files)) | `2026-09-18 14:03:22`, `2024-12-11 23:59:59` |
 | claims (inpatient_adm, outpatient_ov) | Delivery time from the Vendor filename, in UTC | `2020-11-25 20:51` |
 
 Pipeline notes:
 
-- **fluview.** Same-day pulls collapse, and the later one overwrites the
-  earlier. Before replaying, check that no archive zip and pseudo-raw zip share
-  a date, or one silently overwrites the other.
+- **fluview.** The four geo tier zips of a pull share one stamp, and the
+  pipeline versions all three sheet tables on the first key's stamp. Same-day
+  pulls are separate versions.
 - **sleepcycle.** We pull about six times a day, and each pull is its own
   version. Its keys need no stamp fixes: every prod key's stamp is a real UTC
   pull time on the folder date (checked 2026-10-13).
@@ -368,7 +388,6 @@ invalidate its metadata cache.
   both `started_at` and `finished_at` and leaves `report_ts_actual` alone.
   Those rows keep ingest time as Delphi time, matching the versioned rows they
   wrote, until a backfill replaces them.
-- Rerun the backfill for fluview.
 - Sleepcycle: rebuild from scratch.
 - va_respiratory: move the raw keys to the new layout and rebuild from scratch.
 - NHSN: apply `tools/raw_fixes/2026-10-13_nhsn_stamps.csv` to prod, then
@@ -377,6 +396,9 @@ invalidate its metadata cache.
 - NSSP: apply `tools/raw_fixes/2026-10-13_nssp_stamps.csv` to prod, then
   rebuild NSSP from scratch, for the same reason. Until the manifest is
   applied, the legacy `T090000` stamps read as 09:00 UTC.
+- fluview: apply `tools/raw_fixes/2026-10-13_fluview_stamps.csv` to prod, then
+  rebuild fluview from scratch, for the same reason. Until the manifest is
+  applied, replay zips version at midnight.
 
 ## What cast-api users see
 

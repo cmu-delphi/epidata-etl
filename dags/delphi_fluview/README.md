@@ -24,9 +24,9 @@ so rather than repeating the argument.
   runs once per issue; the backfill runs once per pull.
 - **source_date**: the `YYYYMMDD` folder in the S3 key. Live pulls use the pull
   date; pseudo-raw files use the issue's earliest legacy `release_date`.
-- **report_ts_nominal**: the `source_date`; the versioning system uses it as the
-  version time. Pulls on the same `source_date` share one version, and the later
-  one overwrites the earlier (see `docs/REPORT_TIME.md`).
+- **report_ts_nominal**: the key's stamp, read by `nominal_ts_from_key`; the
+  versioning system uses it as the version time. Every pull is its own version,
+  including same-day pulls (see `docs/REPORT_TIME.md`).
 - **Raw table**: one all-text Postgres table per sheet, `fluview.<sheet>_raw_<ts>`,
   holding the CDC rows with safe column names.
 - **Normalized table**: `fluview.<sheet>_norm_<ts>`, the raw table with typed
@@ -161,7 +161,9 @@ issue added to the name: `fluview/<YYYYMMDD>/<tier>_<issue>_<YYYYMMDDTHHMMSS>.zi
   first pull date. This reproduces legacy's final state with about one
   fifteenth of the runs; repeated pulls would add versions and `pipeline_runs`
   rows without changing the final state. `--all-pulls` replays every pull, one version
-  per pull date.
+  per pull. In the bucket, the replay zips' `T000000` stamps are replaced with
+  `T150000` UTC by `tools/raw_fixes/2026-10-13_fluview_stamps.csv` (see
+  `docs/REPORT_TIME.md`, "Fixing raw file timestamps").
 - `tools/legacy_data/fluview_to_pseudo_raw.py` writes ILINet-only zips for
   issues at or before 201739 from the legacy table (a local DuckDB copy made by
   `tools/legacy_data/copy_fluview.py`), national, HHS and census geo tiers only.
