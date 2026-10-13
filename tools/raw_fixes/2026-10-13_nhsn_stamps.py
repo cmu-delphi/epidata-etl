@@ -88,6 +88,12 @@ def _same_content(con: duckdb.DuckDBPyConnection, a: RawFile, b: RawFile) -> boo
     return diff == 0
 
 
+def _missing_dates(con: duckdb.DuckDBPyConnection, f: RawFile) -> bool:
+    """True when every row of F has a null weekendingdate."""
+    _, sel = _normalized(con, f)
+    return con.sql(f"SELECT count(weekendingdate) = 0 FROM ({sel})").fetchone()[0]
+
+
 @app.command()
 def main(
     mirror: Path = typer.Option(Path("_local/prod_bucket_mirror"), help="Local copy of the bucket root."),
@@ -109,6 +115,9 @@ def main(
     rows, problems = [], []
 
     for f in (f for f in files if f.fake):
+        if _missing_dates(con, f):
+            rows.append(("delete", f.key, "", "weekendingdate is null in every row"))
+            continue
         same_day_real = [r for r in real if r.folder == f.folder and r.kind == f.kind and r.date == f.folder]
         # A copy of the latest earlier pull is a fetch made before the new release came out.
         prior_real = max((r for r in real if r.kind == f.kind and r.date < f.date), key=lambda r: (r.date, r.time), default=None)
