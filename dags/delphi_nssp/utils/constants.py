@@ -28,9 +28,13 @@ SLACK_CHANNEL = os.getenv("NSSP_SLACK_CHANNEL")
 SOCRATA_PREFIX = "socrata"
 DATASET_MAPPING = {SOCRATA_PREFIX: "rdmq-nq56"}
 
-# The github ingestion DAG is removed, but the lake still holds github files for
-# dates with no socrata file, so backfills must accept this prefix.
+GITHUB_SCHEDULE_OVERRIDE = os.getenv("NSSP_GITHUB_ASSET_SCHEDULE", None)
+GITHUB_SCHEDULE = GITHUB_SCHEDULE_OVERRIDE or (None if RUNTIME_ENVIRONMENT == "local" else "@continuous")
+
 GITHUB_PREFIX = "github"
+GITHUB_OWNER = "CDCgov"
+GITHUB_REPO = "covid19-forecast-hub"
+GITHUB_PATH = "auxiliary-data/nssp-raw-data"
 VALID_PREFIXES = [SOCRATA_PREFIX, GITHUB_PREFIX]
 
 DATE_COLUMN_NAME = "week_end"
@@ -40,7 +44,7 @@ EXTRACT_ONLY_GEOS = ["nation", "county", "hsa_nci"]
 CROSSWALK_VERSION = 20251017
 
 NSSP_SLACK_CONN_ID = "nssp_slack_conn_id"
-# Slack is notified when a socrata run finishes on this weekday, in SLACK_NOTIFY_TZ.
+# Slack is notified when a run finishes on this weekday, in SLACK_NOTIFY_TZ.
 SLACK_NOTIFY_WEEKDAY = pendulum.WEDNESDAY
 SLACK_NOTIFY_TZ = "America/New_York"
 SLACK_API_CURL = (
