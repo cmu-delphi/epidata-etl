@@ -368,10 +368,10 @@ run first.
 
 | Pipeline | Value | Example |
 |---|---|---|
-| nndss, nickel, quartz | Key folder, midnight UTC | `2026-08-19 00:00` |
+| nickel, quartz | Key folder, midnight UTC | `2026-08-19 00:00` |
 | va_respiratory (cases, vaccinations) | Upload stamp.| `2026-08-21 20:24:44` |
 | sleepcycle | Key stamp, which always falls on the folder date | `2026-10-13 16:27:52` |
-| nhsn, nssp, fluview, flusurv, nwss, nchs_mortality, rvdss, pophive, nrevss | Key stamp. A file stamped after its folder date gets 23:59:59 on the folder date ([Late files](#late-files)) | `2026-09-18 14:03:22`, `2024-12-11 23:59:59` |
+| nhsn, nssp, fluview, flusurv, nwss, nchs_mortality, rvdss, pophive, nrevss, nndss | Key stamp. A file stamped after its folder date gets 23:59:59 on the folder date ([Late files](#late-files)) | `2026-09-18 14:03:22`, `2024-12-11 23:59:59` |
 | claims (inpatient_adm, outpatient_ov) | Delivery time from the Vendor filename, in UTC | `2020-11-25 20:51` |
 
 Pipeline notes:
@@ -403,6 +403,10 @@ Pipeline notes:
   2026-10-13). Two pulls on 20260904 are two versions.
 - **nrevss.** One version table, `main`. Its keys need no stamp fixes: all 36
   prod keys have a real UTC pull time on the folder date (checked 2026-10-14).
+- **nndss.** One version table, `main`. Its keys need no stamp fixes: all 42
+  prod keys have a real UTC pull time on the folder date (checked 2026-10-14).
+  20260225 has two pulls and 20260331 has three, and each pull is its own
+  version.
 - **claims.** Claims versions on the delivery stamp. That's where the other
   pipelines are heading, so it stays as it is.
 
@@ -468,6 +472,7 @@ invalidate its metadata cache.
   rebuild rvdss from scratch, for the same reason.
 - pophive: rebuild from scratch, for the same reason.
 - nrevss: rebuild from scratch, for the same reason.
+- nndss: rebuild from scratch, for the same reason.
 
 ## What cast-api users see
 
