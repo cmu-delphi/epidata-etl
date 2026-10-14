@@ -84,6 +84,7 @@ def nwss_socrata_asset():
                 pipeline_id=CONST.PIPELINE_ID,
                 socrata_prefix=disease,
                 dataset_id=dataset_id,
+                exclude_columns=CONST.HASH_EXCLUDE_COLUMNS,
             ):
                 result = make_asset_result(CONST.PIPELINE_ID, disease)
                 context["ti"].xcom_push(key="filename", value=result["filename"])

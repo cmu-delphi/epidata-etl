@@ -304,6 +304,44 @@ def test_check_if_socrata_updated_exclude_columns_integration(
     )
 
 
+INTEG_PARQUET_FILE = S3FileMetadata.from_s3_filename("test/20240102/main_20240102T000000.parquet")
+INTEG_AS_OF_CSV = b"week_end,state,deaths,data_as_of\n2026-10-03,PA,,2026-10-01\n2026-10-03,US,12,2026-10-01\n"
+
+
+@pytest.mark.parametrize(
+    "socrata_content,expected",
+    [
+        (INTEG_AS_OF_CSV.replace(b"2026-10-01", b"2026-10-08"), False),
+        (INTEG_AS_OF_CSV.replace(b"PA,,", b"PA,3,"), True),
+    ],
+    ids=["data_as_of_only", "value_filled_in"],
+)
+@mock.patch("dags.common.asset.utils.helper_functions.get_updates_socrata", return_value=FRESH_API_TS)
+@mock.patch("dags.common.asset.utils.helper_functions.get_s3_latest_file_metadata", return_value=INTEG_PARQUET_FILE)
+@mock.patch("dags.common.asset.hooks.socrata_hook.SocrataHook.get_data")
+def test_check_if_socrata_updated_exclude_columns_parquet_integration(
+    mock_get_data, mock_latest, mock_api_ts, socrata_content, expected, minio_client
+):
+    from dags.common.asset.utils.data_loading import load_from_socrata_to_s3_parquet
+
+    create_minio_bucket(minio_client, INTEG_BUCKET)
+    stored_response, live_response = MagicMock(), MagicMock()
+    stored_response.iter_content.return_value = [INTEG_AS_OF_CSV]
+    live_response.iter_content.return_value = [socrata_content]
+    mock_get_data.side_effect = [stored_response, live_response]
+
+    load_from_socrata_to_s3_parquet(
+        "aws_default", "socrata_default", INTEG_DATASET_ID, INTEG_BUCKET, INTEG_PARQUET_FILE.filename
+    )
+
+    assert (
+        check_if_socrata_updated(
+            "aws_default", INTEG_BUCKET, "test", "main", INTEG_DATASET_ID, exclude_columns=("data_as_of",)
+        )
+        is expected
+    )
+
+
 def _files(*keys):
     return [S3FileMetadata.from_s3_filename(k) for k in keys]
 

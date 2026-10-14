@@ -66,6 +66,7 @@ def nchs_mortality_asset():
             pipeline_id=CONST.PIPELINE_ID,
             socrata_prefix="main",
             dataset_id=CONST.DATASET_ID,
+            exclude_columns=CONST.HASH_EXCLUDE_COLUMNS,
         ):
             result = make_asset_result(CONST.PIPELINE_ID, "main", file_ext=".parquet")
             context["ti"].xcom_push(key="filename", value=result["filename"])

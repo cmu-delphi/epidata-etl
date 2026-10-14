@@ -26,6 +26,8 @@ DATASET_MAPPING = {
     "mpox": "xpxn-rzgz",
     "flu_h5": "mtpu-urpp",
 }
+# CDC can publish the same data again with only a new date_updated; ignore it when we look for new data.
+HASH_EXCLUDE_COLUMNS = ("date_updated",)
 
 PCR_TARGET_SIGNAL_MAP = {
     "fluav": "flu",

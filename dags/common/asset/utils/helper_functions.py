@@ -17,7 +17,11 @@ import structlog
 
 import dags.common.core.constants as GLOBAL_CONST
 from dags.common.asset.hooks.socrata_hook import SocrataHook
-from dags.common.asset.utils.content_hash import get_s3_csv_gz_md5_without_columns, get_socrata_md5_without_columns
+from dags.common.asset.utils.content_hash import (
+    get_s3_csv_gz_md5_without_columns,
+    get_s3_parquet_md5_without_columns,
+    get_socrata_md5_without_columns,
+)
 from dags.common.core import http_retry
 from dags.common.core.constants import TIMESTAMP_FORMAT, TIMESTAMP_REGEX
 from dags.common.core.queue_ts import queue_ts_from_key
@@ -261,8 +265,8 @@ def check_if_socrata_updated(
     """Return True if the Socrata dataset has content that is not in the latest S3 file.
 
     EXCLUDE_COLUMNS are not part of the content comparison. Use it for build stamp
-    columns that change when the source publishes the same data again. This is only
-    for csv.gz files, and it parses both copies instead of using the S3 ETag.
+    columns that change when the source publishes the same data again. It parses
+    both copies instead of using the S3 ETag or the `raw-csv-md5` parquet metadata.
     """
     latest_s3_file = get_s3_latest_file_metadata(
         aws_conn_id, s3_bucket, pipeline_id, metadata_prefix=socrata_prefix, file_suffix=file_suffix
@@ -296,10 +300,8 @@ def check_if_socrata_updated(
             return False
         raise
     if exclude_columns:
-        content_matches = (
-            get_s3_csv_gz_md5_without_columns(aws_conn_id, s3_bucket, latest_s3_file.filename, exclude_columns)
-            == current_hash
-        )
+        get_s3_md5 = get_s3_parquet_md5_without_columns if is_parquet else get_s3_csv_gz_md5_without_columns
+        content_matches = get_s3_md5(aws_conn_id, s3_bucket, latest_s3_file.filename, exclude_columns) == current_hash
     elif is_parquet:
         # Parquet objects carry the raw CSV MD5 as metadata; a missing value
         # (e.g. seeded historical files) just means "assume updated".

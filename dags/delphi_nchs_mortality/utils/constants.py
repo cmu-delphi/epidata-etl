@@ -22,6 +22,8 @@ ASSET = Asset(ASSET_NAME)
 
 # NCHS "Provisional COVID-19 Death Counts by Week Ending Date and State".
 DATASET_ID: str = "r8kw-7aab"
+# CDC can publish the same data again with only a new data_as_of; ignore it when we look for new data.
+HASH_EXCLUDE_COLUMNS = ("data_as_of",)
 # Used only for the population join in build_long_table.sql (_geo_pop); the
 # data is already state/nation so nothing is geomapped.
 CROSSWALK_VERSION: int = 20251017
