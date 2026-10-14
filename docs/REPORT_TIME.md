@@ -41,14 +41,10 @@ Some pipelines version on the key stamp instead (`nominal_ts_from_key` in
 `dags/common/core/queue_ts.py`; which ones is in
 [What each pipeline writes](#release-date-report_ts_nominal)). Each pull is its
 own version, including same-day pulls. A file stamped after its folder date is
-a late file for that day. It versions at 23:59:59 on the folder date, after the
-day's other pulls, and a second late file for the same day overwrites the
-first. Its `report_ts_actual` keeps the real stamp. A query by date sees the
-late file as part of its folder day. A query with a time earlier than 23:59:59
-on that day doesn't. The other pipelines will move to this one source at a
-time, after their raw file stamps are fixed (see
-[Fixing raw file timestamps](#fixing-raw-file-timestamps)). A pipeline that
-moves has to be rebuilt from scratch, since its old rows have midnight
+a late file for that day (see [Late files](#late-files)). The other pipelines
+will move to this one source at a time, after their raw file stamps are fixed
+(see [Fixing raw file timestamps](#fixing-raw-file-timestamps)). A pipeline
+that moves has to be rebuilt from scratch, since its old rows have midnight
 nominals and can't be mixed with stamp nominals.
 
 `run_queue` uses neither column. It orders runs by the pull stamp in the key,
@@ -57,6 +53,51 @@ ingest in pull order even though they share a release date. The asset side
 enqueues under `queue_key` and the pipeline side checks `raw_file_name`. Both
 are the same key, so neither side passes a separate timestamp.
 `versioning_ingest_task` reads the same stamp as Delphi time.
+
+### Late files
+
+For pipelines that version on the key stamp, `nominal_ts_from_key` picks the
+version time from the folder date and the stamp:
+
+| Stamp | `report_ts_nominal` |
+|---|---|
+| On the folder date | The stamp |
+| After the folder date (a late file) | 23:59:59 on the folder date |
+| Before the folder date | Error |
+
+`report_ts_actual` always keeps the real stamp, so a late file's audit trail
+still shows when we pulled it.
+
+A late file versions after every on-time pull in its folder, since no real
+stamp on that date is later than 23:59:59. A query by date sees it as part of
+its folder day. A query with a time before 23:59:59 on that day doesn't.
+
+Several late files in one folder all get the same 23:59:59 nominal, so they
+behave like same-day pulls under a release-date pipeline. They don't each get
+a version. For example, with this folder:
+
+```
+nhsn/20250117/main_20250117T120112.parquet  -> 2025-01-17 12:01:12
+nhsn/20250117/main_20250118T150000.csv.gz   -> 2025-01-17 23:59:59
+nhsn/20250117/main_20250120T150000.csv.gz   -> 2025-01-17 23:59:59
+```
+
+- `run_queue` orders by the real stamp, so the 0118 file ingests before the
+  0120 file.
+- The 0120 file collides with the 0118 file's version (`update_exact_match`)
+  and overwrites it in place. Only the last late file's values are visible at
+  23:59:59, and the earlier ones survive only in the audit table.
+- The overwrite is per row. A row whose value the 0120 file changes takes the
+  0120 file's value and stamp. A row it leaves unchanged keeps the 0118 file's
+  `report_ts_actual`. A row only in the 0118 file stays, since
+  `ingest-delete.sql` isn't wired in.
+
+A late file can also arrive after a later folder's pull. If the 0120 file
+above ingests after `nhsn/20250119/main_20250119T150000.csv.gz`, its nominal
+(2025-01-17 23:59:59) is older than one already recorded. It goes in as a
+patch that splits the existing interval, and `run_versioning_ingest` logs an
+out-of-order warning. A rebuild from scratch ingests in stamp order, so this
+happens whenever a late file's stamp is later than the next folder's pull.
 
 ## Timestamps in keys
 
@@ -221,10 +262,11 @@ server-side copy and a delete.
 
 | Pipeline | Value | Example |
 |---|---|---|
-| nhsn, nssp, nwss, nrevss, nndss, rvdss, nickel, pophive, flusurv, nchs_mortality, quartz | Key folder, midnight UTC | `2026-08-19 00:00` |
+| nssp, nwss, nrevss, nndss, rvdss, nickel, pophive, flusurv, nchs_mortality, quartz | Key folder, midnight UTC | `2026-08-19 00:00` |
 | fluview | Key folder, which is the pull date. Midnight UTC | `2026-08-19 00:00` |
 | va_respiratory | Upload stamp. The folder is the reference date, not the release | `2026-08-21 20:24:44` |
 | sleepcycle | Key stamp, which always falls on the folder date | `2026-10-13 16:27:52` |
+| nhsn | Key stamp. A file stamped after its folder date gets 23:59:59 on the folder date ([Late files](#late-files)) | `2026-09-18 14:03:22`, `2024-12-11 23:59:59` |
 | claims (inpatient_adm, outpatient_ov) | Delivery time from the Vendor filename, in UTC | `2020-11-25 20:51` |
 
 Pipeline notes:
@@ -238,6 +280,8 @@ Pipeline notes:
 - **va_respiratory.** Each upload is its own version. `stage_window` gets the
   same stamp as `as_of`, so a run reads only uploads up to its own. Its keys
   need no stamp fixes: the stamp is a real UTC upload time.
+- **nhsn.** Main and prelim share one version table, `main`. The nowcast
+  backfill takes its report dates from `report_ts_nominal_start::date`.
 - **claims.** Claims versions on the delivery stamp. That's where the other
   pipelines are heading, so it stays as it is.
 
@@ -286,6 +330,9 @@ invalidate its metadata cache.
 - Rerun the backfills for fluview and NSSP.
 - Sleepcycle: rebuild from scratch.
 - va_respiratory: rebuild from scratch.
+- NHSN: apply `tools/raw_fixes/2026-10-13_nhsn_stamps.csv` to prod, then
+  rebuild NHSN from scratch. Old rows have midnight nominals, so they can't be
+  mixed with stamp nominals.
 
 ## What cast-api users see
 
