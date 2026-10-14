@@ -49,28 +49,24 @@ def nwss_backfill_dag():
         logger = logging.getLogger("nwss_backfill_dag.get_files_list")
         logger.info("Starting to get files list for backfill.")
 
-        metadata_prefix = context["params"].get("dataset_id")
+        dataset = context["params"].get("dataset_id")
         s3_files = list()
-        if metadata_prefix == "all":
-            for disease in CONST.DATASET_MAPPING.keys():
+        if dataset == "all":
+            for metadata_prefix in CONST.S3_METADATA_PREFIX.values():
                 sublist = get_s3_all_files_metadata(
                     GLOBAL_CONST.AWS_CONN_ID,
                     GLOBAL_CONST.AWS_S3_BUCKET,
                     CONST.PIPELINE_ID,
-                    metadata_prefix=disease,
+                    metadata_prefix=metadata_prefix,
                     file_suffix=".csv.gz",
                 )
                 s3_files.extend(sublist)
         else:
-            # "flu*" also matches flu_h5_*; delphi_ts starts with "2", so "flu_2"
-            # matches only flu files.
-            if metadata_prefix == "flu":
-                metadata_prefix = "flu_2"
             s3_files = get_s3_all_files_metadata(
                 GLOBAL_CONST.AWS_CONN_ID,
                 GLOBAL_CONST.AWS_S3_BUCKET,
                 CONST.PIPELINE_ID,
-                metadata_prefix=metadata_prefix,
+                metadata_prefix=CONST.S3_METADATA_PREFIX[dataset],
                 file_suffix=".csv.gz",
             )
 
