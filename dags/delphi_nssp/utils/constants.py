@@ -27,6 +27,8 @@ SLACK_CHANNEL = os.getenv("NSSP_SLACK_CHANNEL")
 
 SOCRATA_PREFIX = "socrata"
 DATASET_MAPPING = {SOCRATA_PREFIX: "rdmq-nq56"}
+# CDC can publish the same data again with only a new buildnumber; ignore it when we look for new data.
+HASH_EXCLUDE_COLUMNS = ("buildnumber",)
 
 # The github ingestion DAG is removed, but the lake still holds github files for
 # dates with no socrata file, so backfills must accept this prefix.

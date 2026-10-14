@@ -70,6 +70,7 @@ def nssp_socrata_asset():
             CONST.SOCRATA_PREFIX,
             dataset_id,
             "*.csv.gz",
+            exclude_columns=CONST.HASH_EXCLUDE_COLUMNS,
         ):
             result = make_asset_result(CONST.PIPELINE_ID, CONST.SOCRATA_PREFIX)
             context["ti"].xcom_push(key="filename", value=result["filename"])

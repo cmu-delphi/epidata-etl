@@ -257,6 +257,53 @@ def test_check_if_socrata_updated_content_integration(
     assert check_if_socrata_updated("aws_default", INTEG_BUCKET, "nhsn", "main", INTEG_DATASET_ID) is expected
 
 
+@mock.patch("dags.common.asset.utils.helper_functions.get_socrata_content_hash")
+@mock.patch("dags.common.asset.utils.helper_functions.get_s3_csv_gz_md5_without_columns", return_value="samehash")
+@mock.patch("dags.common.asset.utils.helper_functions.get_socrata_md5_without_columns", return_value="samehash")
+@mock.patch("dags.common.asset.utils.helper_functions.get_updates_socrata", return_value=FRESH_API_TS)
+@mock.patch("dags.common.asset.utils.helper_functions.get_s3_latest_file_metadata", return_value=SAMPLE_S3_FILE)
+def test_check_if_socrata_updated_exclude_columns_uses_parsed_hash(
+    mock_latest, mock_api_ts, mock_socrata_md5, mock_s3_md5, mock_raw_hash
+):
+    exclude = ("buildnumber",)
+    assert check_if_socrata_updated("aws_default", "bucket", "nhsn", "main", "dataset-id", exclude_columns=exclude) is False
+    mock_socrata_md5.assert_called_once_with("dataset-id", exclude)
+    mock_s3_md5.assert_called_once_with("aws_default", "bucket", SAMPLE_S3_FILE.filename, exclude)
+    mock_raw_hash.assert_not_called()
+
+
+INTEG_BUILD_CSV = b"week_end,value,buildnumber\n2026-10-03,1.5,2026-10-07\n"
+
+
+@pytest.mark.parametrize(
+    "socrata_content,expected",
+    [
+        (INTEG_BUILD_CSV.replace(b"2026-10-07", b"2026-10-14"), False),
+        (INTEG_BUILD_CSV + b"2026-10-10,1.7,2026-10-14\n", True),
+    ],
+    ids=["buildnumber_only", "new_week"],
+)
+@mock.patch("dags.common.asset.utils.helper_functions.get_updates_socrata", return_value=FRESH_API_TS)
+@mock.patch("dags.common.asset.utils.helper_functions.get_s3_latest_file_metadata", return_value=INTEG_S3_FILE)
+@mock.patch("dags.common.asset.hooks.socrata_hook.SocrataHook.get_data")
+def test_check_if_socrata_updated_exclude_columns_integration(
+    mock_get_data, mock_latest, mock_api_ts, socrata_content, expected, minio_client
+):
+    create_minio_bucket(minio_client, INTEG_BUCKET)
+    add_minio_files(minio_client, INTEG_BUCKET, {INTEG_S3_FILE.filename: _make_gzip_bytes(INTEG_BUILD_CSV)})
+
+    mock_response = MagicMock()
+    mock_response.iter_content.return_value = [socrata_content]
+    mock_get_data.return_value = mock_response
+
+    assert (
+        check_if_socrata_updated(
+            "aws_default", INTEG_BUCKET, "test", "main", INTEG_DATASET_ID, exclude_columns=("buildnumber",)
+        )
+        is expected
+    )
+
+
 def _files(*keys):
     return [S3FileMetadata.from_s3_filename(k) for k in keys]
 
