@@ -84,6 +84,22 @@ opts <- parse_args(OptionParser(
   )
 ))
 
+# Log container memory use from the cgroup (v2, then v1). Peak includes forked
+# workers. Use it to size the pod; the last line before an OOM kill shows the stage.
+log_memory <- function(stage) {
+  cgroup_files <- list(
+    c(current = "/sys/fs/cgroup/memory.current", peak = "/sys/fs/cgroup/memory.peak"),
+    c(current = "/sys/fs/cgroup/memory/memory.usage_in_bytes", peak = "/sys/fs/cgroup/memory/memory.max_usage_in_bytes")
+  )
+  for (paths in cgroup_files) {
+    if (all(file.exists(paths))) {
+      mib <- vapply(paths, function(path) as.numeric(readLines(path, n = 1L)) / 2^20, numeric(1))
+      message(sprintf("memory stage=%s current_mib=%.0f peak_mib=%.0f", stage, mib[["current"]], mib[["peak"]]))
+      return(invisible())
+    }
+  }
+}
+
 model <- opts$model
 signal <- opts$signal
 report_date <- as.Date(opts$`report-date`)
@@ -155,6 +171,7 @@ aux_triangles <- if (!is.null(exogenous_signal_names)) {
 } else {
   NULL
 }
+log_memory("import")
 
 artifact <- register_artifact(
   con, pipeline, model, signal, model_args, exclusions, raw_data,
@@ -170,6 +187,7 @@ results <- do.call(model_fn, c(
        signal = signal, aux_triangles = aux_triangles, verbose = opts$verbose),
   model_args[names(model_args) != "exogenous_signals"]
 ))
+log_memory("fit")
 if (nrow(results) == 0) {
   message(sprintf(
     paste(
@@ -204,3 +222,4 @@ cat(sprintf(
   paste(sort(unique(as.character(results$report_time))), collapse = ", "),
   model, signal, artifact$artifact_id
 ))
+log_memory("write")
