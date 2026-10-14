@@ -242,10 +242,13 @@ of what changed in the bucket and why. The archive tools stay as they are.
    `uv run tools/etl_utils.py s3-sync prod:nhsn/ _local/prod_bucket_mirror/nhsn --no-dry-run`.
 2. Run the generator, e.g. `uv run tools/raw_fixes/2026-10-13_nhsn_stamps.py`,
    and review the CSV.
-3. Apply it to the mirror, then to prod:
-   `uv run tools/etl_utils.py s3-apply-manifest <manifest> _local/prod_bucket_mirror --no-dry-run`,
-   then the same with `prod:` as the target. Without `--no-dry-run` it only
-   prints the plan.
+3. Apply it to the mirror:
+   `uv run tools/etl_utils.py s3-apply-manifest <manifest> _local/prod_bucket_mirror --no-dry-run`.
+   Without `--no-dry-run` it only prints the plan.
+4. Back up the source's prefix in prod, named after the manifest, with a
+   README next to it (see [Backups](#backups)):
+   `uv run tools/etl_utils.py s3-sync prod:nhsn/ prod:backups/2026-10-13_nhsn_stamps/nhsn/ --no-dry-run`.
+5. Apply it to prod: the same command as step 3 with `prod:` as the target.
 
 `s3-apply-manifest` checks every row before changing anything. A key must still
 have its recorded size and md5, and a rename's new key must be free. Rows
@@ -255,6 +258,32 @@ server-side copy and a delete.
 | Date | Manifest | Rows | Applied |
 |---|---|---|---|
 | 2026-10-13 | `2026-10-13_nhsn_stamps.csv` | 117 renames, 19 deletes | not yet |
+
+#### Backups
+
+`s3-apply-manifest` makes no backup itself. A rename can be undone from the
+manifest, but a deleted file is gone, so step 4 copies the whole prefix to
+`backups/<manifest stem>/<source>/` in the same bucket first. Within one
+bucket `s3-sync` copies server side, so the copy doesn't pass through your
+machine. No pipeline reads `backups/`.
+
+Upload a README to `backups/<manifest stem>/` so anyone browsing the bucket
+knows what the copy is:
+
+```markdown
+# Backup of nhsn/ before 2026-10-13_nhsn_stamps
+
+The state of `nhsn/` in this bucket just before the manifest
+`tools/raw_fixes/2026-10-13_nhsn_stamps.csv` (cmu-delphi/epidata-etl, commit
+<hash>) was applied on <date> by <name>. See docs/REPORT_TIME.md, "Manifests".
+```
+
+`uv run tools/etl_utils.py s3-upload README.md backups/2026-10-13_nhsn_stamps/README.md --profile prod`
+
+To roll back, sync the backup over the source with `--delete`:
+`uv run tools/etl_utils.py s3-sync prod:backups/2026-10-13_nhsn_stamps/nhsn/ prod:nhsn/ --delete`.
+That also removes anything the pipeline wrote since the backup, so read the dry
+run first.
 
 ## What each pipeline writes
 

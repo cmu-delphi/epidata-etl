@@ -1706,13 +1706,21 @@ def _sync_down(profile: Profile, prefix: str, dest: Path, *, delete: bool, dry_r
 
 
 def _sync_across(src: Profile, src_prefix: str, dst: Profile, dst_prefix: str, *, delete: bool, dry_run: bool) -> None:
-    """Sync one bucket prefix to another (staged through a temp file per object)."""
+    """Sync one bucket prefix to another.
+
+    Within one bucket each object is a server-side copy. Across buckets it is staged
+    through a temp file, since the two profiles have separate credentials.
+    """
     import tempfile
 
     src_prefix, dst_prefix = _norm_prefix(src_prefix), _norm_prefix(dst_prefix)
     with _aws_session(src) as (_s, src_client, src_bucket):
         src_objs = _remote_objects(src_client, src_bucket, src_prefix)
         with _aws_session(dst) as (_s2, dst_client, dst_bucket):
+            same_bucket = src_bucket == dst_bucket
+            if same_bucket and (dst_prefix.startswith(src_prefix) or src_prefix.startswith(dst_prefix)):
+                typer.echo(f"{src_prefix!r} and {dst_prefix!r} overlap in one bucket.", err=True)
+                raise typer.Exit(1)
             dst_objs = _remote_objects(dst_client, dst_bucket, dst_prefix)
             wanted: set[str] = set()
             for key, obj in sorted(src_objs.items()):
@@ -1726,7 +1734,11 @@ def _sync_across(src: Profile, src_prefix: str, dst: Profile, dst_prefix: str, *
                     print(f"  skip   {dst_key}")
                     continue
                 print(f"  copy   {key} -> {dst_key}")
-                if not dry_run:
+                if dry_run:
+                    continue
+                if same_bucket:
+                    dst_client.copy({"Bucket": src_bucket, "Key": key}, dst_bucket, dst_key)
+                else:
                     with tempfile.NamedTemporaryFile() as tmp:
                         src_client.download_file(src_bucket, key, tmp.name)
                         dst_client.upload_file(tmp.name, dst_bucket, dst_key)
