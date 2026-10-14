@@ -9,6 +9,7 @@ from airflow.sdk import Asset, dag, task
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_pophive.utils.constants as CONST
+from dags.common.core.queue_ts import nominal_ts_from_key
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.pipeline.operators.geomap_operator import run_geomap
 from dags.common.pipeline.operators.s3_postgres_operator import S3ToPostgresOperator
@@ -63,6 +64,7 @@ def pophive():
         return {
             **{k: v for k, v in asset_metadata.items() if k not in versioning_config},
             "file_ts": file_ts,
+            "report_ts_nominal": nominal_ts_from_key(asset_metadata["filename"]),
             "load_table_name": f"{CONST.SOURCE_TABLE_PREFIX}_{file_ts}",
             "normalized_table_name": f"pull_data_normalized_{file_ts}",
             "long_table_name": f"{CONST.LONG_TABLE_PREFIX}_{file_ts}",
@@ -143,7 +145,7 @@ def pophive():
         CONST.PIPELINE_ID,
         schema=CONST.VERSIONING_SCHEMA,
         source_table_name=config["long_table_name"],
-        report_ts_nominal=config["source_date"],
+        report_ts_nominal=config["report_ts_nominal"],
         raw_file_name=config["filename"],
         versioning_config=config["versioning_config"],
     )
