@@ -149,7 +149,7 @@ Archive tools that write made-up stamps:
 | `tools/raw_fixes/2026-06-18_nssp_archive.py` | `T090000`, meant as 9am Eastern. Bumps to `T090001` and up on conflicts |
 | `tools/raw_fixes/2026-06-12_nhsn_archive.py` (`format_prod_archive`) | `T000000` |
 | `tools/raw_fixes/2026-08-31_nchs_backfill.py` | `T000000` |
-| `dags/delphi_rvdss/rvdss_backfill_asset.py:83` | `T000000` |
+| `dags/delphi_rvdss/rvdss_backfill_asset.py:84` | `T160000`. Its older output used `T000000` |
 | `tools/legacy_data/flusurv_to_pseudo_raw.py:121` | `T000000` |
 | `tools/legacy_data/fluview_to_pseudo_raw.py:164`, `fluview_archive_to_raw.py:120` | `T000000`. With `--all-pulls`, `fluview_archive_to_raw.py:102` keeps the archive's own time, zone unknown |
 
@@ -274,8 +274,20 @@ By source:
     stay as they are.
   - The live pull `20260824T225110` has the same `data_as_of` as the made-up
     `20260820` file. It is a real pull, so it stays.
-- **rvdss.** Rename every `T000000` file.
-  None of its folders mix made-up and real stamps.
+- **rvdss.** Rename all 457 `T000000` files to `T160000` UTC (noon Eastern
+  in summer, 11am in winter). They are `rvdss_backfill_asset`'s output,
+  20150910 to 20240829, one file per legacy `issue` date, holding the rows
+  whose latest confirmed issue is that date. 421 fall on a Thursday and most
+  of the rest on a Wednesday or Friday. No made-up file shares a folder with
+  a live pull (those begin 20261006), and none is identical to the file before
+  it, so nothing is deleted.
+  - Why `T160000`: PHAC publishes the dashboard on Thursdays or Fridays. On
+    20261009 its `RVD_UpdateDate.csv` read `2026-10-09 9:35:6`, with no zone,
+    and the sensor (30-minute pokes) pulled the update at 16:27 UTC. That is
+    the only live release so far, so the time is a rough guess.
+  - `rvdss_backfill_asset` is a DAG, not a frozen tool. It rewrites these
+    files from the epidata API on every run, so it writes `T160000` too and a
+    rerun overwrites the renamed keys instead of adding midnight copies.
 - **flusurv.** Rename all 424 `T000000` files to `T160000` UTC (noon Eastern in
   summer, 11am in winter). They are the legacy pseudo-raw files, 20121102 to
   20260814, one per legacy `release_date`, and 399 of them fall on a Friday.
@@ -322,6 +334,7 @@ server-side copy and a delete.
 | 2026-10-13 | `2026-10-13_fluview_stamps.csv` | 2854 renames | not yet |
 | 2026-10-13 | `2026-10-13_flusurv_stamps.csv` | 424 renames | not yet |
 | 2026-10-13 | `2026-10-13_nchs_mortality_stamps.csv` | 266 renames, 525 deletes | not yet |
+| 2026-10-13 | `2026-10-13_rvdss_stamps.csv` | 457 renames | not yet |
 
 #### Backups
 
@@ -355,10 +368,10 @@ run first.
 
 | Pipeline | Value | Example |
 |---|---|---|
-| nrevss, nndss, rvdss, nickel, pophive, quartz | Key folder, midnight UTC | `2026-08-19 00:00` |
+| nrevss, nndss, nickel, pophive, quartz | Key folder, midnight UTC | `2026-08-19 00:00` |
 | va_respiratory (cases, vaccinations) | Upload stamp.| `2026-08-21 20:24:44` |
 | sleepcycle | Key stamp, which always falls on the folder date | `2026-10-13 16:27:52` |
-| nhsn, nssp, fluview, flusurv, nwss, nchs_mortality | Key stamp. A file stamped after its folder date gets 23:59:59 on the folder date ([Late files](#late-files)) | `2026-09-18 14:03:22`, `2024-12-11 23:59:59` |
+| nhsn, nssp, fluview, flusurv, nwss, nchs_mortality, rvdss | Key stamp. A file stamped after its folder date gets 23:59:59 on the folder date ([Late files](#late-files)) | `2026-09-18 14:03:22`, `2024-12-11 23:59:59` |
 | claims (inpatient_adm, outpatient_ov) | Delivery time from the Vendor filename, in UTC | `2020-11-25 20:51` |
 
 Pipeline notes:
@@ -445,6 +458,8 @@ invalidate its metadata cache.
 - nwss: rebuild from scratch, for the same reason.
 - nchs_mortality: apply `tools/raw_fixes/2026-10-13_nchs_mortality_stamps.csv`
   to prod, then rebuild nchs_mortality from scratch, for the same reason.
+- rvdss: apply `tools/raw_fixes/2026-10-13_rvdss_stamps.csv` to prod, then
+  rebuild rvdss from scratch, for the same reason.
 
 ## What cast-api users see
 
