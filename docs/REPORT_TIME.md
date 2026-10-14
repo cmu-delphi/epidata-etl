@@ -129,7 +129,7 @@ code. Audited 2026-10-13 against a listing of the prod bucket.
 
 | DAG | Key builder | Folder date | Stamp | UTC |
 |---|---|---|---|---|
-| nssp, nhsn, nwss, nrevss, nndss, nchs_mortality, rvdss, pophive, sleepcycle | `make_asset_result` (`helper_functions.py:300`) | Pull date | Pull time, `pendulum.now(tz="UTC")` | yes |
+| nssp, nhsn, nrevss, nndss, nchs_mortality, rvdss, pophive, sleepcycle | `make_asset_result` (`helper_functions.py:300`) | Pull date | Pull time, `pendulum.now(tz="UTC")` | yes |
 | fluview | `fluview_asset.py:61`, `:74` | Date of the stamp | `pendulum.now("UTC")` at the sensor poke, shared by all tiers | yes |
 | flusurv | `make_asset_result(source_date=...)`, `flusurv_asset.py:117` | GRASP `loaddatetime`, a calendar date with no zone (`grasp_client.py:109`) | Pull time | yes. Folder and stamp can fall on different days |
 | nickel | `make_asset_result(source_date=...)`, `nickel_asset.py:144` | SFTP directory name, no zone | Pull time | yes |
@@ -335,10 +335,10 @@ run first.
 
 | Pipeline | Value | Example |
 |---|---|---|
-| nwss, nrevss, nndss, rvdss, nickel, pophive, nchs_mortality, quartz | Key folder, midnight UTC | `2026-08-19 00:00` |
+| nrevss, nndss, rvdss, nickel, pophive, nchs_mortality, quartz | Key folder, midnight UTC | `2026-08-19 00:00` |
 | va_respiratory (cases, vaccinations) | Upload stamp.| `2026-08-21 20:24:44` |
 | sleepcycle | Key stamp, which always falls on the folder date | `2026-10-13 16:27:52` |
-| nhsn, nssp, fluview, flusurv | Key stamp. A file stamped after its folder date gets 23:59:59 on the folder date ([Late files](#late-files)) | `2026-09-18 14:03:22`, `2024-12-11 23:59:59` |
+| nhsn, nssp, fluview, flusurv, nwss | Key stamp. A file stamped after its folder date gets 23:59:59 on the folder date ([Late files](#late-files)) | `2026-09-18 14:03:22`, `2024-12-11 23:59:59` |
 | claims (inpatient_adm, outpatient_ov) | Delivery time from the Vendor filename, in UTC | `2020-11-25 20:51` |
 
 Pipeline notes:
@@ -357,6 +357,11 @@ Pipeline notes:
   for live pulls and Delphi's legacy fetch date for the pseudo-raw files. A
   live pull made days after its load date (`20260904/grasp_20260908T174144`)
   versions at 23:59:59 on the load date.
+- **nwss.** Every pathogen's files write to the same two version tables,
+  `main` and `aux_data`. Both keys include `pcr_target`, so a covid pull and a
+  flu pull on the same day are two versions that touch different rows. Its
+  keys need no stamp fixes: all 218 prod keys have a real UTC pull time on the
+  folder date (checked 2026-10-13).
 - **claims.** Claims versions on the delivery stamp. That's where the other
   pipelines are heading, so it stays as it is.
 
@@ -415,6 +420,7 @@ invalidate its metadata cache.
   applied, replay zips version at midnight.
 - flusurv: apply `tools/raw_fixes/2026-10-13_flusurv_stamps.csv` to prod, then
   rebuild flusurv from scratch, for the same reason.
+- nwss: rebuild from scratch, for the same reason.
 
 ## What cast-api users see
 
