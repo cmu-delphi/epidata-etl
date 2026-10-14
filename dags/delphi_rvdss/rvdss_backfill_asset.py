@@ -10,19 +10,16 @@ already did once).
 Fetches every (geo_type, geo_value, epiweek) row production has in the
 requested date range, groups rows by their reported `issue` date, and emits
 one asset event per issue group -- so backfilled rows get a real historical
-`report_ts_nominal` (the date production itself last confirmed that value),
+`report_ts_nominal` (the issue date production published that value under),
 not "today" for everything, mirroring nrevss/nhsn's "one event per historical
 snapshot" backfill shape. Each group's rows are reshaped back into
 RVD_CurrentWeekTable.csv's raw column shape (see
 rvdss_client.reconstruct_raw_row) so they flow through the exact same
 normalize_table.sql as live-scraped data -- no second code path needed.
 
-This does NOT reconstruct production's full revision history -- only each
-key's most-recently-confirmed value as of the requested range, tagged with
-the issue it was confirmed under (production's API only exposes the current
-best-known issue per key unless every intermediate issue is requested
-individually, which isn't practical at ~450 issues x 4 geo levels). See
-INDICATOR_ANALYSIS_SUMMARY.md for the full tradeoffs.
+The API returns every issue of every key, so this replays production's full
+revision history. `issue` is a calendar date (usually a Thursday), not an
+epiweek. See INDICATOR_ANALYSIS_SUMMARY.md for the full tradeoffs.
 """
 
 from datetime import datetime
