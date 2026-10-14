@@ -254,7 +254,7 @@ server-side copy and a delete.
 
 | Date | Manifest | Rows | Applied |
 |---|---|---|---|
-| 2026-10-13 | `2026-10-13_nhsn_stamps.csv` | 119 renames, 17 deletes | not yet |
+| 2026-10-13 | `2026-10-13_nhsn_stamps.csv` | 117 renames, 19 deletes | not yet |
 
 ## What each pipeline writes
 

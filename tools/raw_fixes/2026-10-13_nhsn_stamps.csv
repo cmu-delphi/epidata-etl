@@ -108,7 +108,7 @@ rename,nhsn/20260107/prelim_20260107T000000.csv.gz,nhsn/20260107/prelim_20260107
 rename,nhsn/20260109/main_20260109T000000.csv.gz,nhsn/20260109/main_20260109T150000.csv.gz,2720496,e2fd5b79e0e8408319325ce6c9a568f1,made-up midnight stamp
 rename,nhsn/20260114/prelim_20260116T000000.csv.gz,nhsn/20260114/prelim_20260116T150000.csv.gz,2736023,0c061392aa51b314af0e73c358c8afcb,stamp date is after the folder; moved there by dedup-archive --move-to-earliest
 rename,nhsn/20260116/main_20260121T000000.csv.gz,nhsn/20260116/main_20260121T150000.csv.gz,4438204,bd75f54d96eed08fcb9c3ed685216908,stamp date is after the folder; moved there by dedup-archive --move-to-earliest
-rename,nhsn/20260116/main_20260121T000000.parquet,nhsn/20260116/main_20260121T150000.parquet,7628940,e86c90b52ae182030f9e33536bb4c1e3,stamp date is after the folder; moved there by dedup-archive --move-to-earliest
+delete,nhsn/20260116/main_20260121T000000.parquet,,7628940,e86c90b52ae182030f9e33536bb4c1e3,weekendingdate is null in every row
 rename,nhsn/20260121/prelim_20260121T000000.csv.gz,nhsn/20260121/prelim_20260121T150000.csv.gz,4561968,5e7b62620c443168f2081dfdaa0dfb87,made-up midnight stamp
 rename,nhsn/20260123/main_20260123T000000.csv.gz,nhsn/20260123/main_20260123T150000.csv.gz,4447854,f0cf8b714c28177fb7b3a75457d9b9ca,made-up midnight stamp
 rename,nhsn/20260128/prelim_20260128T000000.csv.gz,nhsn/20260128/prelim_20260128T150000.csv.gz,4530171,575f71ba2adabd640bf58164b082a39a,made-up midnight stamp
