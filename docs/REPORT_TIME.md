@@ -255,8 +255,27 @@ By source:
   - The first live pull, `20260908T171229`, has the same sheets as the
     made-up `20260904` zips (issue 202634). It is a real pull, so it stays,
     and versioning finds no changes in it.
-- **nchs_mortality, rvdss.** Rename every `T000000` file.
-  None of their folders mix made-up and real stamps.
+- **nchs_mortality.** Rename the made-up files to `T170000` UTC (1pm Eastern
+  in summer, noon in winter) and delete the daily repeats. No folder mixes
+  made-up and real stamps.
+  - Why `T170000`: NCHS updates the dataset on Thursdays. The live sensor pokes
+    every 10 minutes and saw the update at 13:20 to 19:35 UTC on seven
+    Thursdays (20260827 to 20261008), with a median around 16:50.
+  - The 195 `nchs_from_v4` files (20201210 to 20241212, all Thursdays) are
+    as-of snapshots built from the legacy table by `nchs_cli.py fetch-split`,
+    one per legacy issue. All are renamed.
+  - The 596 `main` files (20241216 to 20260820) are daily pulls of the
+    socrata dataset, one per day. Their `data_as_of` column moves once a
+    week, so 525 of them are identical to the file the day before and are
+    deleted. The other 71 are the first file carrying each new `data_as_of`
+    and are renamed. Most fall on the release day. A few land one to five
+    days after it (20250207, 20260224, 20260417), because the daily pull
+    missed the release day. So does the first one, 20241216. Their folders
+    stay as they are.
+  - The live pull `20260824T225110` has the same `data_as_of` as the made-up
+    `20260820` file. It is a real pull, so it stays.
+- **rvdss.** Rename every `T000000` file.
+  None of its folders mix made-up and real stamps.
 - **flusurv.** Rename all 424 `T000000` files to `T160000` UTC (noon Eastern in
   summer, 11am in winter). They are the legacy pseudo-raw files, 20121102 to
   20260814, one per legacy `release_date`, and 399 of them fall on a Friday.
@@ -302,6 +321,7 @@ server-side copy and a delete.
 | 2026-10-13 | `2026-10-13_nssp_stamps.csv` | 72 renames, 2 deletes | not yet |
 | 2026-10-13 | `2026-10-13_fluview_stamps.csv` | 2854 renames | not yet |
 | 2026-10-13 | `2026-10-13_flusurv_stamps.csv` | 424 renames | not yet |
+| 2026-10-13 | `2026-10-13_nchs_mortality_stamps.csv` | 266 renames, 525 deletes | not yet |
 
 #### Backups
 
@@ -335,10 +355,10 @@ run first.
 
 | Pipeline | Value | Example |
 |---|---|---|
-| nrevss, nndss, rvdss, nickel, pophive, nchs_mortality, quartz | Key folder, midnight UTC | `2026-08-19 00:00` |
+| nrevss, nndss, rvdss, nickel, pophive, quartz | Key folder, midnight UTC | `2026-08-19 00:00` |
 | va_respiratory (cases, vaccinations) | Upload stamp.| `2026-08-21 20:24:44` |
 | sleepcycle | Key stamp, which always falls on the folder date | `2026-10-13 16:27:52` |
-| nhsn, nssp, fluview, flusurv, nwss | Key stamp. A file stamped after its folder date gets 23:59:59 on the folder date ([Late files](#late-files)) | `2026-09-18 14:03:22`, `2024-12-11 23:59:59` |
+| nhsn, nssp, fluview, flusurv, nwss, nchs_mortality | Key stamp. A file stamped after its folder date gets 23:59:59 on the folder date ([Late files](#late-files)) | `2026-09-18 14:03:22`, `2024-12-11 23:59:59` |
 | claims (inpatient_adm, outpatient_ov) | Delivery time from the Vendor filename, in UTC | `2020-11-25 20:51` |
 
 Pipeline notes:
@@ -362,6 +382,8 @@ Pipeline notes:
   flu pull on the same day are two versions that touch different rows. Its
   keys need no stamp fixes: all 218 prod keys have a real UTC pull time on the
   folder date (checked 2026-10-13).
+- **nchs_mortality.** One version table, `main`, shared by the legacy
+  `nchs_from_v4` snapshots and the socrata `main` files.
 - **claims.** Claims versions on the delivery stamp. That's where the other
   pipelines are heading, so it stays as it is.
 
@@ -421,6 +443,8 @@ invalidate its metadata cache.
 - flusurv: apply `tools/raw_fixes/2026-10-13_flusurv_stamps.csv` to prod, then
   rebuild flusurv from scratch, for the same reason.
 - nwss: rebuild from scratch, for the same reason.
+- nchs_mortality: apply `tools/raw_fixes/2026-10-13_nchs_mortality_stamps.csv`
+  to prod, then rebuild nchs_mortality from scratch, for the same reason.
 
 ## What cast-api users see
 
