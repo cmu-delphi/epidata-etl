@@ -67,7 +67,11 @@ The DB connection is read from the environment, not CLI flags:
 
 `NOWCAST_FAST_MODE=1` overrides chain/iteration counts to minimal values, for smoke-testing.
 
-After the import, fit, and write stages, the script logs `memory stage=<stage> current_mib=<n> peak_mib=<n>` from the container's cgroup.
+After the import, fit, and write stages, the script logs `memory stage=<stage> current_mib=<n> peak_mib=<n> limit_mib=<n>` from the container's cgroup.
+`limit_mib` is `unlimited` when the container has no memory limit, as in local Docker.
+It also logs `cpu stage=<stage> cores_avg=<n> limit=<n> throttled_pct=<n>` for the time since the previous stage.
+`throttled_pct` is the percent of wall time in which the CPU limit stopped the container: if it is high, more CPU makes the stage faster.
+The R code is single-threaded, so more than 1 CPU does not help.
 Use the peak to size the pod with the `nowcast_pod_resources` Airflow Variable (see the `Nowcasting` wiki page).
 If the pod is OOM-killed, the last logged stage shows how far it got.
 

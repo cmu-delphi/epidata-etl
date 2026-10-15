@@ -84,21 +84,77 @@ opts <- parse_args(OptionParser(
   )
 ))
 
-# Log container memory use from the cgroup (v2, then v1). Peak includes forked
-# workers. Use it to size the pod; the last line before an OOM kill shows the stage.
+# Log container memory use and limit from the cgroup (v2, then v1). Peak includes
+# forked workers and the page cache of files the container reads, which is what the
+# OOM killer compares to the limit. Use it to size the pod; the last line before an
+# OOM kill shows the stage.
 log_memory <- function(stage) {
   cgroup_files <- list(
-    c(current = "/sys/fs/cgroup/memory.current", peak = "/sys/fs/cgroup/memory.peak"),
-    c(current = "/sys/fs/cgroup/memory/memory.usage_in_bytes", peak = "/sys/fs/cgroup/memory/memory.max_usage_in_bytes")
+    c(
+      current = "/sys/fs/cgroup/memory.current",
+      peak = "/sys/fs/cgroup/memory.peak",
+      limit = "/sys/fs/cgroup/memory.max"
+    ),
+    c(
+      current = "/sys/fs/cgroup/memory/memory.usage_in_bytes",
+      peak = "/sys/fs/cgroup/memory/memory.max_usage_in_bytes",
+      limit = "/sys/fs/cgroup/memory/memory.limit_in_bytes"
+    )
   )
+  # cgroup v2 writes "max" for no limit; cgroup v1 writes a value near 2^63.
+  read_mib <- function(path) {
+    value <- readLines(path, n = 1L)
+    if (value == "max" || as.numeric(value) >= 2^62) NA_real_ else as.numeric(value) / 2^20
+  }
   for (paths in cgroup_files) {
     if (all(file.exists(paths))) {
-      mib <- vapply(paths, function(path) as.numeric(readLines(path, n = 1L)) / 2^20, numeric(1))
-      message(sprintf("memory stage=%s current_mib=%.0f peak_mib=%.0f", stage, mib[["current"]], mib[["peak"]]))
+      mib <- vapply(paths, read_mib, numeric(1))
+      limit <- if (is.na(mib[["limit"]])) "unlimited" else sprintf("%.0f", mib[["limit"]])
+      message(sprintf(
+        "memory stage=%s current_mib=%.0f peak_mib=%.0f limit_mib=%s",
+        stage, mib[["current"]], mib[["peak"]], limit
+      ))
       return(invisible())
     }
   }
 }
+
+# Log container CPU use from the cgroup (v2 only) since the previous call: average
+# cores used, the CPU limit, and the percent of wall time in which the limit stopped
+# the container. A high throttled_pct means more CPU makes the stage faster; a low
+# one means more CPU is not used.
+log_cpu <- local({
+  read_cpu_stat <- function() {
+    path <- "/sys/fs/cgroup/cpu.stat"
+    if (!file.exists(path)) {
+      return(NULL)
+    }
+    fields <- strsplit(readLines(path), " ", fixed = TRUE)
+    stats <- stats::setNames(
+      as.numeric(vapply(fields, `[`, character(1), 2L)),
+      vapply(fields, `[`, character(1), 1L)
+    )
+    c(stats[c("usage_usec", "throttled_usec")], wall_usec = as.numeric(Sys.time()) * 1e6)
+  }
+  previous <- read_cpu_stat()
+
+  function(stage) {
+    current <- read_cpu_stat()
+    if (is.null(current)) {
+      return(invisible())
+    }
+    delta <- current - previous
+    previous <<- current
+    # cpu.max is "<quota> <period>" in microseconds, with quota "max" for no limit.
+    cpu_max <- strsplit(readLines("/sys/fs/cgroup/cpu.max", n = 1L), " ", fixed = TRUE)[[1]]
+    limit <- if (cpu_max[1] == "max") "unlimited" else sprintf("%.2f", as.numeric(cpu_max[1]) / as.numeric(cpu_max[2]))
+    message(sprintf(
+      "cpu stage=%s cores_avg=%.2f limit=%s throttled_pct=%.0f",
+      stage, delta[["usage_usec"]] / delta[["wall_usec"]], limit,
+      100 * delta[["throttled_usec"]] / delta[["wall_usec"]]
+    ))
+  }
+})
 
 model <- opts$model
 signal <- opts$signal
@@ -171,6 +227,7 @@ aux_triangles <- if (!is.null(exogenous_signal_names)) {
   NULL
 }
 log_memory("import")
+log_cpu("import")
 
 artifact <- register_artifact(
   con, pipeline, model, signal, model_args, exclusions, raw_data,
@@ -188,6 +245,7 @@ results <- do.call(model_fn, c(
   model_args[names(model_args) != "exogenous_signals"]
 ))
 log_memory("fit")
+log_cpu("fit")
 if (nrow(results) == 0) {
   message(sprintf(
     paste(
@@ -225,3 +283,4 @@ cat(sprintf(
   model, signal, artifact$artifact_id
 ))
 log_memory("write")
+log_cpu("write")
