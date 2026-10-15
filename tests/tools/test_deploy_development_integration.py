@@ -164,7 +164,7 @@ def test_reparse_bumps_last_parsed_time_even_without_code_changes(airflow_api):
 # the batch dagRuns/list query behind the quiet-window gate, the asset_consumer
 # tag filter behind get_current_pipeline_dags, the dagRun-state field behind
 # wait_for_run_terminal, the GET-404 behind wait_for_dag_registered, and the
-# is_paused PATCH behind unpause_dag.
+# is_paused PATCH behind set_dag_paused.
 
 
 def test_dags_tag_filter_returns_only_tagged_dags_with_tag_names(airflow_api):
@@ -223,7 +223,7 @@ def test_unknown_dag_get_returns_404(airflow_api):
 
 
 def test_patch_is_paused_is_supported(airflow_api):
-    """unpause_dag PATCHes is_paused. PATCH it to its *current* value (a no-op that
+    """set_dag_paused PATCHes is_paused. PATCH it to its *current* value (a no-op that
     leaves the DAG's pause state untouched) and confirm the field round-trips.
     """
     headers, dag_id = airflow_api
