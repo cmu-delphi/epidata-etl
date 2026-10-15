@@ -59,8 +59,9 @@ def registry(pg_hook_delphi):
     for train_data_end, data_hash in [("2026-04-15", "a"), ("2026-04-22", "b"), ("2026-04-29", "c")]:
         run_ids[train_data_end] = pg_hook_delphi.get_first(
             "INSERT INTO nowcast_registry.model_artifacts"
-            " (source, signal, nowcaster, artifact_id, train_data_start, train_data_end, data_hash, params)"
-            " VALUES (%s, 'sig_a', 'delphirf', %s, '2025-01-01', %s, %s, %s::jsonb) RETURNING run_id",
+            " (source, signal, nowcaster, artifact_id, train_data_start, train_data_end, data_hash, params, geo_types)"
+            " VALUES (%s, 'sig_a', 'delphirf', %s, '2025-01-01', %s, %s, %s::jsonb, ARRAY['nation', 'state'])"
+            " RETURNING run_id",
             parameters=(PIPELINE_ID, ARTIFACT_ID, train_data_end, data_hash * 64, params_json),
         )[0]
     pg_hook_delphi.run(f"CREATE SCHEMA {PREDICTIONS_SCHEMA}")
@@ -108,13 +109,6 @@ def test_missing_report_dates_treats_other_exclusions_as_a_new_artifact(registry
     report_dates = ["2026-04-15 00:00:00"]
     assert missing_report_dates(registry, report_dates, {PIPELINE_ID: [CONFIG]}, "Wed", None) == {
         PIPELINE_ID: report_dates
-    }
-
-
-def test_missing_report_dates_counts_rows_from_before_geo_groups_for_every_group(registry):
-    report_dates = ["2026-04-15 00:00:00", "2026-05-06 00:00:00"]
-    assert missing_report_dates(registry, report_dates, {PIPELINE_ID: [SPLIT_CONFIG]}, "Wed", EXCLUSIONS) == {
-        PIPELINE_ID: ["2026-05-06 00:00:00"]
     }
 
 

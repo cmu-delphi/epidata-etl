@@ -72,8 +72,7 @@ def missing_report_dates(
 
     *nowcast_configs_by_source* maps each registry source label to its configs.
     A date is attempted when the registry has a row for the config, source, and geo
-    group with ``train_data_end`` on that date. Rows without ``geo_types`` are from
-    before geo groups and count for every group. run_nowcast.R registers the artifact before
+    group with ``train_data_end`` on that date. run_nowcast.R registers the artifact before
     the model runs, so dates that produce zero predictions (too little training
     history, or reference values not yet final) count as attempted and are not
     re-run.
@@ -89,7 +88,7 @@ def missing_report_dates(
             rows = hook.get_records(
                 f"SELECT DISTINCT train_data_end::text FROM {REGISTRY_TABLE}"
                 " WHERE nowcaster = %s AND signal = %s AND source = %s AND params = %s::jsonb"
-                " AND (geo_types IS NULL OR geo_types = %s::text[])",
+                " AND geo_types = %s::text[]",
                 parameters=(
                     nowcast_config["model"],
                     nowcast_config["signal"],

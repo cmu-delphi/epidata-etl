@@ -80,8 +80,10 @@ _NOWCAST_BASE = {
     },
 }
 
+# ref_lag 28 is the target lag that AutoDelphiRF diagnoses for NHSN. Both target lags run until evaluation selects one.
 NOWCAST_CONFIGS = [
-    {**_NOWCAST_BASE, "signal": signal}
+    {**_NOWCAST_BASE, "params": {**_NOWCAST_BASE["params"], "ref_lag": ref_lag}, "signal": signal}
+    for ref_lag in [182, 28]
     for signal in [
         "confirmed_admissions_covid_ew",
         "confirmed_admissions_flu_ew",
