@@ -233,7 +233,7 @@ def nrevss():
                 insert into {CONST.PIPELINE_ID}.{processed_table_name}
                     (geo_type, geo_value, pathogen, time_value, fill_method, percent_pos_3wma)
                 select '{geo}', geo_value, pathogen, time_value, 'ave',
-                       round(least(greatest(percent_pos_3wma, 0), 100)::numeric, 2)
+                       round(least(greatest(value, 0), 100)::numeric, 2)
                 from {CONST.PIPELINE_ID}.{pct_staging};
                 """
             )
