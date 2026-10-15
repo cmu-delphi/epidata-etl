@@ -9,7 +9,7 @@ For interior runs bounded by missing or suppressed weeks ('*' -> NULL),
 all reported values are full 3-week centered averages. We solve these
 by assuming the last three values of the padded run are equal
 (x_{k-1} = x_k = x_{k+1}), forming a square, well-conditioned (k+2) x (k+2)
-linear system solved via matrix inversion (np.linalg.solve).
+banded linear system (scipy.linalg.solve_banded).
 """
 
 from __future__ import annotations
@@ -17,6 +17,17 @@ from __future__ import annotations
 from datetime import datetime
 
 import numpy as np
+from scipy.linalg import solve_banded
+
+
+def _solve(A: np.ndarray, b: np.ndarray, lower: int, upper: int) -> list[float]:
+    """Solve the banded system A u = b without going through multithreaded BLAS."""
+    n = A.shape[0]
+    ab = np.zeros((lower + upper + 1, n))
+    for i in range(n):
+        for j in range(max(0, i - lower), min(n, i + upper + 1)):
+            ab[upper + i - j, j] = A[i, j]
+    return solve_banded((lower, upper), ab, b).tolist()
 
 
 def solve_terminal_run(m: list[float]) -> list[float]:
@@ -40,16 +51,15 @@ def solve_terminal_run(m: list[float]) -> list[float]:
     # Endpoint: 2-value average (no following week).
     A[k, k - 1] = A[k, k] = 1.0
     b[k] = 2.0 * m[k - 1]
-    u = np.linalg.solve(A, b)
-    return u.tolist()
+    return _solve(A, b, lower=1, upper=1)
 
 
 def solve_interior_run(m: list[float]) -> list[float]:
     """Estimate weekly values for an interior contiguous run of centered 3-week averages.
 
     All elements of ``m`` are 3-value centered averages. Assuming the last three
-    values of the padded run are equal (x_{k-1} = x_k = x_{k+1}), the system is
-    solved via matrix inversion (np.linalg.solve).
+    values of the padded run are equal (x_{k-1} = x_k = x_{k+1}), the banded system
+    is solved directly.
     Returns k+2 estimated weekly values (x at weeks r_1 - 1, r_1, ..., r_k, r_k + 1),
     including the pre- and post-boundary weeks.
     """
@@ -75,8 +85,7 @@ def solve_interior_run(m: list[float]) -> list[float]:
     A[k, k - 1], A[k, k] = 1.0, -1.0
     A[k + 1, k], A[k + 1, k + 1] = 1.0, -1.0
 
-    u = np.linalg.solve(A, b)
-    return u.tolist()
+    return _solve(A, b, lower=1, upper=2)
 
 
 def estimate_all_runs(times: list[datetime], values: list[float | None]) -> list[float | None]:
