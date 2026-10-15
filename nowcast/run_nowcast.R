@@ -139,7 +139,8 @@ exclusions <- jsonlite::fromJSON(opts$`exclude-dates`, simplifyVector = FALSE)
 con <- pg_connect()
 on.exit(DBI::dbDisconnect(con))
 
-if (opts$`skip-existing` && prediction_exists(con, pipeline, model, signal, model_args, exclusions, report_date)) {
+if (opts$`skip-existing` &&
+    prediction_exists(con, pipeline, model, signal, model_args, exclusions, report_date, geo_types)) {
   cat(sprintf(
     "Predictions already exist [model=%s signal=%s report_date=%s]; skipping\n",
     model, signal, format(report_date)
@@ -148,23 +149,21 @@ if (opts$`skip-existing` && prediction_exists(con, pipeline, model, signal, mode
 }
 
 raw_data <- import_versioned_signal(
-  con, signal, report_date, start_date,
+  con, signal, report_date, start_date, geo_types,
   versioned_schema = opts$`versioned-schema`,
   versioned_table = opts$`versioned-table`,
   exclusions = exclusions
 )
-raw_data <- raw_data[raw_data$geo_type %in% geo_types, ]
 
 aux_triangles <- if (!is.null(exogenous_signal_names)) {
   stats::setNames(
     lapply(exogenous_signal_names, function(sig) {
-      aux_raw <- import_versioned_signal(
-        con, sig, report_date, start_date,
+      import_versioned_signal(
+        con, sig, report_date, start_date, geo_types,
         versioned_schema = opts$`versioned-schema`,
         versioned_table = opts$`versioned-table`,
         exclusions = exclusions
       )
-      aux_raw[aux_raw$geo_type %in% geo_types, ]
     }),
     exogenous_signal_names
   )
@@ -177,6 +176,7 @@ artifact <- register_artifact(
   con, pipeline, model, signal, model_args, exclusions, raw_data,
   train_data_start = start_date,
   train_data_end = report_date,
+  geo_types = geo_types,
   source = source
 )
 cat(sprintf("artifact_id=%s run_id=%s table=%s.%s\n",
@@ -202,11 +202,13 @@ if (nrow(results) == 0) {
 }
 results$run_id <- artifact$run_id
 
+# Other geo groups of this configuration write to the same table, so delete
+# only the rows of this group.
 for (od in as.character(unique(results$report_time))) {
   DBI::dbExecute(con, sprintf(
-    "DELETE FROM %s.%s WHERE report_time = '%s' AND signal = '%s'",
-    artifact$schema, artifact$table, od, signal
-  ))
+    "DELETE FROM %s.%s WHERE report_time = $1 AND signal = $2 AND geo_type IN (%s)",
+    artifact$schema, artifact$table, paste(DBI::dbQuoteString(con, geo_types), collapse = ", ")
+  ), params = list(od, signal))
 }
 DBI::dbWriteTable(
   con,

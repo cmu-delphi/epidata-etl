@@ -30,6 +30,15 @@ def latest_event_for_source(event_extras: list[dict], source: str | None) -> dic
     return matching[-1] if matching else None
 
 
+def split_geo_groups(nowcast_configs: list[dict]) -> list[dict]:
+    """Return one config per geo group of each config in *nowcast_configs*, with that group as ``geo_type``."""
+    return [
+        {**{key: value for key, value in nowcast_config.items() if key != "geo_groups"}, "geo_type": geo_group}
+        for nowcast_config in nowcast_configs
+        for geo_group in nowcast_config["geo_groups"]
+    ]
+
+
 def make_nowcast_dag(
     pipeline_id: str,
     versioned_asset: Asset,
@@ -46,6 +55,8 @@ def make_nowcast_dag(
 
     Triggered by *versioned_asset* events; runs each config in *nowcast_configs*
     via the nowcast R image on Docker (local) or Kubernetes (non-local).
+    Each config runs one container per list of geo types in its ``geo_groups``,
+    so a large geo type can get its own pod and pod resources.
 
     Assign the return value to a module-level variable so Airflow's file
     scanner can discover it.
@@ -100,7 +111,10 @@ def make_nowcast_dag(
 
         @task(
             pool="nowcast_containers",
-            map_index_template="{{ nowcast_config['model'] }}__{{ nowcast_config['signal'] }}",
+            map_index_template=(
+                "{{ nowcast_config['model'] }}__{{ nowcast_config['signal'] }}"
+                "__{{ nowcast_config['geo_type'] | join('+') }}"
+            ),
         )
         def run_nowcast(nowcast_config: dict, report_ts_nominal: str, **context):
             from dags.common.pipeline.utils.nowcast_container import run_nowcast_container
@@ -121,7 +135,7 @@ def make_nowcast_dag(
         config = resolve_config()
         registry_ready = init_nowcast_registry()
         expanded = run_nowcast.partial(report_ts_nominal=config["report_ts_nominal"]).expand(
-            nowcast_config=nowcast_configs
+            nowcast_config=split_geo_groups(nowcast_configs)
         )
         config >> registry_ready >> expanded
 

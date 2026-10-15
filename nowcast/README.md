@@ -68,7 +68,7 @@ The DB connection is read from the environment, not CLI flags:
 `NOWCAST_FAST_MODE=1` overrides chain/iteration counts to minimal values, for smoke-testing.
 
 After the import, fit, and write stages, the script logs `memory stage=<stage> current_mib=<n> peak_mib=<n>` from the container's cgroup.
-Use the peak to size the pod.
+Use the peak to size the pod with the `nowcast_pod_resources` Airflow Variable (see the `Nowcasting` wiki page).
 If the pod is OOM-killed, the last logged stage shows how far it got.
 
 ## Local dev notes

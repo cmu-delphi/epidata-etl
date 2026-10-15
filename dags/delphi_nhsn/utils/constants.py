@@ -66,7 +66,8 @@ CROSSWALK_VERSION: int = 20251017
 # see delphi-api-nowcasters/R/model_* for available models and params
 _NOWCAST_BASE = {
     "model": "delphirf",
-    "geo_type": ["census_division", "census_region", "hhs", "nation", "state"],
+    # One nowcast pod per geo group; see make_nowcast_dag.
+    "geo_groups": [["census_division", "census_region", "hhs", "nation", "state"]],
     "params": {
         "temporal_resol": "weekly",
         "ref_lag": 182,
