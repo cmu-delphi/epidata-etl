@@ -61,8 +61,26 @@ def test_quantities_compare_by_value_not_text():
     assert resolve_pod_resources(rules, CLAIMS_POD, ["state"]) == {"memory": "1Gi"}
 
 
+def test_parallel_cores_resolves_like_a_resource():
+    rules = [
+        {"match": {}, "cpu": "1", "parallel_cores": 2},
+        {"match": {"geo_type": "state"}, "cpu": "2", "parallel_cores": 6},
+        {"match": {"geo_type": "nation"}, "parallel_cores": 1},
+    ]
+    assert resolve_pod_resources(rules, CLAIMS_POD, ["nation", "state"]) == {"cpu": "2", "parallel_cores": 6}
+    assert resolve_pod_resources(rules, CLAIMS_POD, ["nation"]) == {"cpu": "1", "parallel_cores": 1}
+
+
 def test_valid_rules_are_returned():
-    rules = [{"match": {"geo_type": "county"}, "memory": "6Gi", "cpu": "1", "ephemeral-storage": "2Gi"}]
+    rules = [
+        {
+            "match": {"geo_type": "county"},
+            "memory": "6Gi",
+            "cpu": "1",
+            "ephemeral-storage": "2Gi",
+            "parallel_cores": 3,
+        }
+    ]
     assert validate_rules(rules) is rules
 
 
@@ -74,6 +92,10 @@ def test_valid_rules_are_returned():
         ([{"match": {"geo_level": "county"}, "memory": "1Gi"}], r"unknown keys \['geo_level'\]"),
         ([{"match": {}, "mem": "1Gi"}], r"unknown resources \['mem'\]"),
         ([{"match": {}, "memory": "1.5GB"}], "not a Kubernetes quantity"),
+        ([{"match": {}, "parallel_cores": "4"}], "must be a positive integer"),
+        ([{"match": {}, "parallel_cores": 0}], "must be a positive integer"),
+        ([{"match": {}, "parallel_cores": 1.5}], "must be a positive integer"),
+        ([{"match": {}, "parallel_cores": True}], "must be a positive integer"),
     ],
 )
 def test_invalid_rules_are_rejected(rules, message):

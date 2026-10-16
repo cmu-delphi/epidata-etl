@@ -6,6 +6,7 @@ from datetime import datetime
 from airflow.sdk import DAG, Asset, Metadata, Param, task
 
 import dags.common.core.constants as GLOBAL_CONST
+from dags.common.pipeline.nowcast.dag import run_queue_dag_id
 
 
 def make_versioned_asset_backfill_dag(
@@ -31,6 +32,10 @@ def make_versioned_asset_backfill_dag(
     source label to the configs of the nowcast DAG with that source.  *preferred_dow* and *training_exclusions* must
     match the downstream nowcast DAG, because they are part of the artifact ID.
 
+    Each emit waits until fewer than ``max_concurrent_pipeline_runs`` nowcast runs
+    of its source are active, through ``versioning.run_queue``. The nowcast DAG
+    dequeues when its run ends (see ``dequeue_events``).
+
     Assign the return value to a module-level variable so Airflow's file
     scanner can discover it.
     """
@@ -53,6 +58,12 @@ def make_versioned_asset_backfill_dag(
                 type="boolean",
                 default=True,
                 description="Emit only report dates that some nowcast config has not attempted.",
+            ),
+            GLOBAL_CONST.MAX_CONCURRENT_PIPELINE_RUNS_KEY: Param(
+                10,
+                type="integer",
+                minimum=1,
+                description="Max nowcast runs per source that can be active before the next report date is emitted.",
             ),
         },
     ) as dag_obj:
@@ -92,7 +103,17 @@ def make_versioned_asset_backfill_dag(
             max_active_tis_per_dag=1,
             map_index_template="{{ report_date }} {{ source }}",
         )
-        def emit_versioned_asset(report_date: str, source: str):
+        def emit_versioned_asset(report_date: str, source: str, **context):
+            from dags.common.asset.utils.helper_functions import enqueue_and_wait_for_capacity
+
+            enqueue_and_wait_for_capacity(
+                pg_conn_id=GLOBAL_CONST.PG_CONN_ID,
+                dag_id=run_queue_dag_id(pipeline_id),
+                sources=[source],
+                queue_key=report_date,
+                report_ts_nominal=report_date,
+                max_concurrent=context["params"][GLOBAL_CONST.MAX_CONCURRENT_PIPELINE_RUNS_KEY],
+            )
             yield Metadata(versioned_asset, extra={"report_ts_nominal": report_date, "source": source})
             time.sleep(5)
 
