@@ -46,14 +46,13 @@ def dequeue_events(hook, pipeline_id: str, event_extras: list[dict], source: str
     The nowcast backfill DAG adds these entries to limit how many nowcast runs are active.
     Events that ``latest_event_for_source`` dropped are also deleted, because they do not run.
     """
+    from dags.common.asset.utils.helper_functions import remove_from_run_queue
+
     matching = events_for_source(event_extras, source)
     if not matching or hook.get_first("SELECT to_regclass('versioning.run_queue')")[0] is None:
         return
     for extra in matching:
-        hook.run(
-            "DELETE FROM versioning.run_queue WHERE dag_id = %s AND source = %s AND queue_key = %s",
-            parameters=(run_queue_dag_id(pipeline_id), extra.get("source"), extra["report_ts_nominal"]),
-        )
+        remove_from_run_queue(hook, run_queue_dag_id(pipeline_id), extra.get("source"), extra["report_ts_nominal"])
 
 
 def split_geo_groups(nowcast_configs: list[dict]) -> list[dict]:
