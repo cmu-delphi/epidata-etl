@@ -4,8 +4,7 @@ import logging
 from datetime import datetime
 from pathlib import Path
 
-from airflow.sdk import DAG, Asset, task
-from airflow.task.trigger_rule import TriggerRule
+from airflow.sdk import DAG, Asset, task, teardown
 
 import dags.common.core.constants as GLOBAL_CONST
 
@@ -157,8 +156,8 @@ def make_nowcast_dag(
                 source=source,
             )
 
-        # ALL_DONE: a failed or skipped run must also free its backfill slot.
-        @task(trigger_rule=TriggerRule.ALL_DONE)
+        # Teardown: it also frees the backfill slot when the run fails, and the run state ignores it.
+        @teardown
         def dequeue_backfill_events(**context):
             from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 
@@ -171,6 +170,6 @@ def make_nowcast_dag(
         expanded = run_nowcast.partial(report_ts_nominal=config["report_ts_nominal"]).expand(
             nowcast_config=split_geo_groups(nowcast_configs)
         )
-        config >> registry_ready >> expanded >> dequeue_backfill_events()
+        config >> registry_ready >> expanded >> dequeue_backfill_events().as_teardown(setups=config)
 
     return dag_obj
