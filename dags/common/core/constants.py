@@ -193,3 +193,9 @@ STALE_QUEUE_ENTRY_HOURS = 24
 # Base delay before each asset event, to stop Airflow coalescing consecutive
 # events into one DAG run. See https://github.com/apache/airflow/issues/54659.
 ASSET_EVENT_BASE_DELAY_SECONDS = 5
+
+# Pool that limits concurrent nowcast containers across all nowcast DAGs.
+# The deploy workflows and airflow_settings.yaml create it; tests/common/test_pool_config.py
+# makes sure that they use these values.
+NOWCAST_POOL = "nowcast_containers"
+NOWCAST_POOL_SLOTS = 4
