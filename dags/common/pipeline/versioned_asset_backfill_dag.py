@@ -60,7 +60,7 @@ def make_versioned_asset_backfill_dag(
                 description="Emit only report dates that some nowcast config has not attempted.",
             ),
             GLOBAL_CONST.MAX_CONCURRENT_PIPELINE_RUNS_KEY: Param(
-                GLOBAL_CONST.NOWCAST_POOL_SLOTS,
+                10,
                 type="integer",
                 minimum=1,
                 description="Max nowcast runs per source that can be active before the next report date is emitted.",

@@ -136,7 +136,7 @@ def make_nowcast_dag(
             grant_schema_permissions(hook, dag_schema=pipeline_id, schema_kind="nowcasts")
 
         @task(
-            pool=GLOBAL_CONST.NOWCAST_POOL,
+            pool="nowcast_containers",
             map_index_template=(
                 "{{ nowcast_config['model'] }}__{{ nowcast_config['signal'] }}"
                 "__{{ nowcast_config['geo_type'] | join('+') }}"
