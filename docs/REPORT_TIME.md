@@ -136,7 +136,7 @@ code. Audited 2026-10-13 against a listing of the prod bucket.
 | fluview | `fluview_asset.py:61`, `:74` | Date of the stamp | `pendulum.now("UTC")` at the sensor poke, shared by all tiers | yes |
 | flusurv | `make_asset_result(source_date=...)`, `flusurv_asset.py:117` | GRASP `loaddatetime`, a calendar date with no zone (`grasp_client.py:109`) | Pull time | yes. Folder and stamp can fall on different days |
 | nickel | `make_asset_result(source_date=...)`, `nickel_asset.py:142` | SFTP directory name, no zone | Pull time | yes |
-| va_respiratory | `va_respiratory_asset.py:168`, `:202` | VA reference date from the file name | Upload time, `pendulum.now("UTC")` | yes |
+| va_respiratory (cases, vaccinations) | `va_respiratory_asset.py` | Upload date | Upload time, `pendulum.now("UTC")` | yes. The filename leads with the VA reference date (`{ref}_{stamp}`) |
 | quartz | `build_lake_filename`, `quartz_stash_client.py:115` | Stash drop folder, read as UTC (`:49`) | Same drop time | yes, see below |
 | claims | No raw S3 file. `source_timestamp_key`, `claims_utils.py:26` | n/a | Vendor delivery time, `America/Chicago` converted to UTC | yes, apart from the open `CDT` question |
 
@@ -293,7 +293,7 @@ run first.
 |---|---|---|
 | nssp, nwss, nrevss, nndss, rvdss, nickel, pophive, flusurv, nchs_mortality, quartz | Key folder, midnight UTC | `2026-08-19 00:00` |
 | fluview | Key folder, which is the pull date. Midnight UTC | `2026-08-19 00:00` |
-| va_respiratory | Upload stamp. The folder is the reference date, not the release | `2026-08-21 20:24:44` |
+| va_respiratory (cases, vaccinations) | Upload stamp.| `2026-08-21 20:24:44` |
 | sleepcycle | Key stamp, which always falls on the folder date | `2026-10-13 16:27:52` |
 | nhsn | Key stamp. A file stamped after its folder date gets 23:59:59 on the folder date ([Late files](#late-files)) | `2026-09-18 14:03:22`, `2024-12-11 23:59:59` |
 | claims (inpatient_adm, outpatient_ov) | Delivery time from the Vendor filename, in UTC | `2020-11-25 20:51` |
@@ -306,9 +306,6 @@ Pipeline notes:
 - **sleepcycle.** We pull about six times a day, and each pull is its own
   version. Its keys need no stamp fixes: every prod key's stamp is a real UTC
   pull time on the folder date (checked 2026-10-13).
-- **va_respiratory.** Each upload is its own version. `stage_window` gets the
-  same stamp as `as_of`, so a run reads only uploads up to its own. Its keys
-  need no stamp fixes: the stamp is a real UTC upload time.
 - **nhsn.** Main and prelim share one version table, `main`. The nowcast
   backfill takes its report dates from `report_ts_nominal_start::date`.
 - **claims.** Claims versions on the delivery stamp. That's where the other
@@ -358,7 +355,7 @@ invalidate its metadata cache.
   wrote, until a backfill replaces them.
 - Rerun the backfills for fluview and NSSP.
 - Sleepcycle: rebuild from scratch.
-- va_respiratory: rebuild from scratch.
+- va_respiratory: move the raw keys to the new layout and rebuild from scratch.
 - NHSN: apply `tools/raw_fixes/2026-10-13_nhsn_stamps.csv` to prod, then
   rebuild NHSN from scratch. Old rows have midnight nominals, so they can't be
   mixed with stamp nominals.

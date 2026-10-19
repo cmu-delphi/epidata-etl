@@ -89,13 +89,15 @@ Published cumulative values remain unchanged.
 
 ### Order of processing
 
-Each run stages a window of raw files around reference date `X` (`[X - 9, X + 6]`) to compute daily differences and smoothed averages.
+Cases and vaccinations are processed by separate, independent DAGs.
+
+Each run stages a window of raw files around reference date `X` (`[X - 9, X + 6]`) to compute daily differences and smoothed averages:
 
 1. Clean and normalize staged files into a single table, casting counts and imputing censored values (`< 11`) as 5.
 2. Compute daily incidence from successive cumulative snapshots at facility level.
 3. Disaggregate facility daily counts to counties using enrollee weights, then aggregate to standard geographies (state, MSA, HHS region, census region, census division, nation).
 4. Compute trailing 7-day averages on daily counts.
-5. Normalize counts by VHA enrollment to obtain rates per 100,000 enrolled veterans and compute 90% Wilson score confidence intervals.
+5. Normalize counts by VHA enrollment to obtain rates per 100,000 enrolled veterans and compute 90% Wilson score confidence intervals. Rates and interval bounds are stored to 4 decimals.
 
 The versioning issue is the file's S3 upload timestamp, so each upload is its own version.
 
@@ -114,7 +116,7 @@ TODO
 
 ### Source and indicator names for API
 
-Source name: `va_respiratory`
+Source names: `va_respiratory_cases` (case indicators) and `va_respiratory_vaccinations` (vaccination indicators).
 
 #### Indicators
 

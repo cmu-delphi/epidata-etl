@@ -52,7 +52,7 @@ def _discover_versioned_pipeline_ids() -> list[str]:
 
 PIPELINE_IDS = _discover_versioned_pipeline_ids()
 
-VERSION_TABLE_NAMES = ["main", "aux_data", "inpatient_adm", "outpatient_ov"]
+VERSION_TABLE_NAMES = ["main", "aux_data", "inpatient_adm", "outpatient_ov", "cases", "vaccinations"]
 
 
 @dag(

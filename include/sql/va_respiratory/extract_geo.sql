@@ -7,7 +7,8 @@
 -- Cumulative counts are rounded, because the enrollee-weighted crosswalk splits each facility's
 -- count fractionally across counties, so aggregates come back non-integer. A cumulative aggregate is
 -- also withheld for a (signal, date) where an expected child geo didn't report at all, so a season
--- total is never built from an imputed child; delta keeps the ave fill outright.
+-- total is never built from an imputed child; delta keeps the ave fill outright. Without a
+-- delta_table_name (vaccinations publish cumulative only) only the cumulative rows are routed.
 -- A child "reported" if it has a row in from_table, even a NULL one (a missing, non-numeric value).
 -- normalize_cases.sql/normalize_vaccines.sql inner-join the raw file, so an absent child has no row.
 {% set passthrough = params.geo_res == params.from_code %}
@@ -41,10 +42,12 @@ WHERE signal ~ '_cumulative$'
   )
 {%- endif %};
 
+{% if params.delta_table_name %}
 INSERT INTO {{ params.source }}.{{ params.delta_table_name }} (signal, geo_type, geo_value, fill_method, time_value, value)
 SELECT signal, '{{ params.geo_res }}', geo_value, '{{ fill_method }}', time_value, value
 FROM {{ src }}
 WHERE signal ~ '{{ params.delta_suffix }}$';
+{% endif %}
 {% if not passthrough %}
 TRUNCATE TABLE {{ staging_table }};
 {% endif %}

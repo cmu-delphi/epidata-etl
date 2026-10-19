@@ -31,32 +31,20 @@ VA_HTTP_URL = "https://www.accesstocare.va.gov"
 USER_AGENT = "Mozilla/5.0 (Windows; U; Windows NT 5.1; en-US; rv:1.9.0.7) Gecko/2009021910 Firefox/3.0.7"
 
 RAW_FILE_TYPE_MAPPING = {"cases": "SeasonalReviewCases", "vaccines": "SeasonalReviewVaccines"}
-PIPELINE_ID = "va_respiratory"
+# Each data type is its own pipeline, with its own S3 prefix.
+PIPELINE_IDS = {"cases": "va_respiratory_cases", "vaccines": "va_respiratory_vaccinations"}
 TIMESTAMP_FORMAT = "YYYYMMDDTHHmmss"
 
 
 @app.command()
 def grab(
-    start_date: str = typer.Option(
-        "2025-01-01",
-        help="Start date of lookback window (YYYY-MM-DD)."
-    ),
-    end_date: str = typer.Option(
-        None,
-        help="End date of lookback window (YYYY-MM-DD). Defaults to today."
-    ),
-    bucket: str = typer.Option(
-        None,
-        help="S3 bucket name. Defaults to $AWS_S3_BUCKET or 'localdev' if unset."
-    ),
+    start_date: str = typer.Option("2025-01-01", help="Start date of lookback window (YYYY-MM-DD)."),
+    end_date: str = typer.Option(None, help="End date of lookback window (YYYY-MM-DD). Defaults to today."),
+    bucket: str = typer.Option(None, help="S3 bucket name. Defaults to $AWS_S3_BUCKET or 'localdev' if unset."),
     endpoint_url: str = typer.Option(
-        None,
-        help="Custom S3 endpoint URL (useful for local development with LocalStack)."
+        None, help="Custom S3 endpoint URL (useful for local development with LocalStack)."
     ),
-    aws_profile: str = typer.Option(
-        None,
-        help="AWS profile name."
-    ),
+    aws_profile: str = typer.Option(None, help="AWS profile name."),
 ):
     """Scrape the VA website for a date range, download existing files, and upload them to S3 if changed."""
     # Parse dates
@@ -69,8 +57,7 @@ def grab(
     # Setup boto3 session & S3 client
     session = boto3.Session(profile_name=aws_profile)
     s3_client = session.client(
-        "s3",
-        endpoint_url=endpoint_url or os.getenv("AWS_ENDPOINT_URL_S3") or os.getenv("AWS_ENDPOINT_URL")
+        "s3", endpoint_url=endpoint_url or os.getenv("AWS_ENDPOINT_URL_S3") or os.getenv("AWS_ENDPOINT_URL")
     )
 
     typer.echo(f"Scanning dates from {start.format('YYYY-MM-DD')} to {end.format('YYYY-MM-DD')}...")
@@ -113,14 +100,21 @@ def grab(
             gzipped_data[9] = 255
             current_hash = hashlib.md5(gzipped_data).hexdigest()
 
-            # 4. Check if S3 already has a file with this hash
-            s3_prefix = f"{PIPELINE_ID}/{source_date_key}/{data_type}_"
+            # 4. Check if S3 already has a file with this hash. Keys are
+            # {pipeline_id}/{upload date}/{reference date}_{stamp}.csv.gz, so one reference
+            # date's uploads spread across folders: list the prefix and filter on the filename.
             try:
-                list_resp = s3_client.list_objects_v2(Bucket=s3_bucket, Prefix=s3_prefix)
+                paginator = s3_client.get_paginator("list_objects_v2")
+                matching = [
+                    obj
+                    for page in paginator.paginate(Bucket=s3_bucket, Prefix=f"{PIPELINE_IDS[data_type]}/")
+                    for obj in page.get("Contents", [])
+                    if obj["Key"].rsplit("/", 1)[-1].startswith(f"{source_date_key}_")
+                ]
                 already_exists = False
-                if "Contents" in list_resp:
-                    # Sort files in S3 by Key to get the latest one
-                    sorted_contents = sorted(list_resp["Contents"], key=lambda x: x["Key"], reverse=True)
+                if matching:
+                    # The stamp orders uploads; the filename tail sorts by it.
+                    sorted_contents = sorted(matching, key=lambda x: x["Key"].rsplit("/", 1)[-1], reverse=True)
                     latest_key = sorted_contents[0]["Key"]
 
                     # ETag fast path (strip quotes)
@@ -146,14 +140,10 @@ def grab(
 
             # 5. Upload to S3
             timestamp_str = pendulum.now("UTC").format(TIMESTAMP_FORMAT)
-            s3_key = f"{PIPELINE_ID}/{source_date_key}/{data_type}_{timestamp_str}.csv.gz"
+            s3_key = f"{PIPELINE_IDS[data_type]}/{timestamp_str[:8]}/{source_date_key}_{timestamp_str}.csv.gz"
             typer.echo(f"  Uploading new/changed file to S3: {s3_key}...")
             try:
-                s3_client.put_object(
-                    Bucket=s3_bucket,
-                    Key=s3_key,
-                    Body=bytes(gzipped_data)
-                )
+                s3_client.put_object(Bucket=s3_bucket, Key=s3_key, Body=bytes(gzipped_data))
                 typer.echo("Uploaded successfully!")
             except Exception as e:
                 typer.echo(f"Upload failed: {e}", err=True)

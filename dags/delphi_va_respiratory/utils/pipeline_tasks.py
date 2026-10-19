@@ -1,16 +1,20 @@
 """Pipeline (asset-consumer) tasks for delphi_va_respiratory."""
 
+import re
+from datetime import datetime
 from pathlib import Path
 
 import pendulum
-from airflow.exceptions import AirflowFailException
+from airflow.exceptions import AirflowFailException, AirflowSkipException
 from airflow.sdk import task
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_va_respiratory.utils.constants as CONST
 from dags.common.asset.utils.helper_functions import S3FileMetadata, get_s3_all_files_metadata
+from dags.common.core.queue_ts import nominal_ts_from_key, queue_ts_from_key
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.pipeline.operators.geomap_operator import run_geomap
+from dags.common.pipeline.utils.helper_functions import get_asset_metadata, print_asset_metadata, resolve_config_bundle
 
 _SQL_DIR = Path("include/sql/va_respiratory")
 _COMMON_SQL_DIR = Path("include/sql/common")
@@ -19,15 +23,71 @@ _COMMON_SQL_DIR = Path("include/sql/common")
 _LONG_COLS = "signal, geo_type, geo_value, fill_method, time_value, value"
 
 
+def resolve_run_config(source: str, context: dict) -> dict:
+    """Asset-event metadata plus this run's dates and temp-table names, for either pipeline.
+
+    Keys are va_respiratory_{source}/{upload date}/{reference date}_{stamp}.csv.gz, so the reference date
+    arrives in the event's `metadata` field. Vaccinations use only the normalized and long tables.
+    """
+    asset = CONST.ASSETS[source]
+    triggering_asset_events = context["triggering_asset_events"]
+    # Zero events means the DAG was triggered without an asset event (e.g. a manual/direct
+    # trigger). There's nothing to process, and print/get would index an empty list.
+    if len(triggering_asset_events[asset]) == 0:
+        raise AirflowSkipException("No triggering asset events (manual trigger?); nothing to process.")
+    print_asset_metadata(triggering_asset_events, asset)
+    asset_metadata = get_asset_metadata(triggering_asset_events, asset)
+
+    # The asset DAG's emit task carries outlets=[asset], so Airflow fires an asset event even on a
+    # no-op run that found no changed files (extra={}). That's "nothing new", not an error.
+    if not asset_metadata or asset_metadata.get("filename") is None:
+        raise AirflowSkipException("Asset event carried no filename (no new data); nothing to process.")
+
+    source_date = asset_metadata.get("metadata")
+    if source_date is None:
+        raise AirflowFailException("Expected the reference date ('metadata') in asset metadata.")
+    time_value = datetime.strptime(source_date, "%Y%m%d").strftime("%Y-%m-%d")
+    # Earliest sibling of a merged same-issue event; a single-file event's own reference date.
+    window_start_source_date = asset_metadata.get("window_start_source_date", source_date)
+    window_start_time_value = datetime.strptime(window_start_source_date, "%Y%m%d").strftime("%Y-%m-%d")
+    file_ts = re.search(r"(\d{8}T\d{6})", asset_metadata["filename"]).group(1).lower()
+
+    overwrite_flag = asset_metadata.get("overwrite_flag", False) or CONST.RUNTIME_ENVIRONMENT == "local"
+    versioning_config = resolve_config_bundle(GLOBAL_CONST.VERSIONING_CONFIG, triggering_asset_events, asset, context)
+    # run_id token makes the suffix unique per run, so replayed events for the same file get
+    # isolated tables instead of clobbering each other.
+    run_token = re.sub(r"\W+", "", context["run_id"])[-12:]
+    run_suffix = f"{source_date}_{file_ts}_{run_token}"
+    # The run token already makes every name unique within the shared work schema.
+    return {
+        **{k: v for k, v in asset_metadata.items() if k not in versioning_config},
+        "file_ts": file_ts,
+        "time_value": time_value,
+        "window_start_time_value": window_start_time_value,
+        # Versions on the upload stamp, VA's release (docs/REPORT_TIME.md).
+        "report_ts_nominal": nominal_ts_from_key(asset_metadata["filename"]),
+        # The same stamp bounds which S3 files this run may read.
+        "upload_ts": queue_ts_from_key(asset_metadata["filename"]),
+        "normalized_table_name": f"normalized_{run_suffix}",
+        "derived_table_name": f"derived_{run_suffix}",
+        "delta_table_name": f"delta_{run_suffix}",
+        "smoothed_table_name": f"smoothed_{run_suffix}",
+        "long_table_name": f"{CONST.LONG_TABLE_NAME}_{run_suffix}",
+        "temp_table_pattern": f"%{run_suffix}",
+        "overwrite_flag": overwrite_flag,
+        "versioning_config": versioning_config,
+    }
+
+
 def run_va_geomapping(
     pg_hook: PostgresHookDelphi,
     context: dict,
     from_table_name: str,
     long_table_name: str,
-    delta_table_name: str,
     from_code: str,
     geos: list[str],
     crosswalk_table_name: str,
+    delta_table_name: str | None = None,
 ) -> None:
     """Aggregate counts from ``from_code`` up to each published geo, splitting the two signals.
 
@@ -36,7 +96,8 @@ def run_va_geomapping(
     the rest are geomapped with ave fill (a missing child takes the enrollee-weighted average of
     those that reported). Cumulative aggregates are rounded to whole counts and withheld for a
     (signal, date) where an expected child geo didn't report at all; delta keeps the ave fill
-    outright (see extract_geo.sql). Everything runs in one transaction.
+    outright (see extract_geo.sql). Without a delta_table_name (vaccinations publish cumulative
+    only) just the cumulative rows are extracted. Everything runs in one transaction.
     """
     staging_table_name = f"{from_table_name}_geomap_staging"
 
@@ -146,16 +207,13 @@ def run_take_7dav(
     delta_table_name: str,
     smoothed_table_name: str,
     long_table_name: str,
-    table_prefix: str,
 ) -> None:
-    """Smooth the daily delta into the published ``*_7dav`` rows.
+    """Smooth the daily delta into the published ``*_7dav`` rows (cases only).
 
     The delta lives in its own table, so the shared trailing-window smoother can run over it
     untouched. The result is renamed ``_delta`` -> ``_7dav`` on the way into the long table, where
     it cannot collide with the cumulative rows already there.
     """
-    if table_prefix != "cases":
-        return
     pg_hook.run_template(
         sql=_COMMON_SQL_DIR / "smooth_long_table.sql",
         params={
@@ -185,10 +243,20 @@ def run_take_7dav(
 
 
 @task(pool="postgres_pool")
-def take_7dav(delta_table_name: str, smoothed_table_name: str, long_table_name: str, table_prefix: str, **context):
-    """Task wrapper for :func:`run_take_7dav`."""
+def smooth_and_trim(
+    delta_table_name: str,
+    smoothed_table_name: str,
+    long_table_name: str,
+    window_start_time_value: str,
+    **context,
+):
+    """Smooth the delta into the *_7dav rows, then drop the warmup rows (cases only).
+
+    One task, since the trim only exists to drop what the smoothing window needed.
+    """
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-    run_take_7dav(pg_hook, context, delta_table_name, smoothed_table_name, long_table_name, table_prefix)
+    run_take_7dav(pg_hook, context, delta_table_name, smoothed_table_name, long_table_name)
+    run_trim_to_publish_window(pg_hook, long_table_name, window_start_time_value)
 
 
 def run_trim_to_publish_window(pg_hook: PostgresHookDelphi, long_table_name: str, window_start_time_value: str) -> None:
@@ -205,20 +273,32 @@ def run_trim_to_publish_window(pg_hook: PostgresHookDelphi, long_table_name: str
 
 
 @task
-def trim_to_publish_window(long_table_name: str, anchor_time_value: str, **context):
-    """Task wrapper for :func:`run_trim_to_publish_window`. anchor_time_value is the window start."""
+def create_run_tables(long_table_name: str, overwrite: bool, delta_table_name: str | None = None, **context):
+    """Create this run's long table, and the cases delta table, in one task."""
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-    run_trim_to_publish_window(pg_hook, long_table_name, anchor_time_value)
+    tables = [(long_table_name, overwrite)] + ([(delta_table_name, True)] if delta_table_name else [])
+    for table_name, table_overwrite in tables:
+        pg_hook.run_template(
+            sql=_COMMON_SQL_DIR / "create_and_overwrite_tables.sql",
+            params={
+                "source": CONST.PIPELINE_ID,
+                "table_name": table_name,
+                "columns": CONST.LONG_TABLE_COLUMN_TYPES,
+                "primary_keys": CONST.LONG_TABLE_PRIMARY_KEYS,
+                "overwrite": table_overwrite,
+            },
+            context=context,
+        )
 
 
 @task(pool="postgres_pool", retries=3, retry_delay=pendulum.duration(minutes=2))
 def va_geomapping(
     from_table_name: str,
     long_table_name: str,
-    delta_table_name: str,
     from_code: str,
     geos: list[str],
     crosswalk_table_name: str,
+    delta_table_name: str | None = None,
     **context,
 ):
     """Task wrapper for :func:`run_va_geomapping`."""
@@ -238,18 +318,18 @@ def va_geomapping(
 def run_normalize_one(
     pg_hook: PostgresHookDelphi,
     context: dict,
-    table_prefix: str,
+    source: str,
     from_table_name: str,
     to_table_name: str,
     time_value: str,
 ) -> None:
-    """Append one raw file's rows to the normalized table, dispatching on data type."""
-    if table_prefix == "cases":
+    """Append one raw file's rows to the normalized table, dispatching on the source."""
+    if source == CONST.CASES:
         sql, extra = (
             "normalize_cases.sql",
             {"pathogen_pairs": list(CONST.PATHOGENS.items())},
         )
-    elif table_prefix == "vaccines":
+    elif source == CONST.VACCINATIONS:
         sql, extra = (
             "normalize_vaccines.sql",
             {
@@ -258,7 +338,7 @@ def run_normalize_one(
             },
         )
     else:
-        raise ValueError(f"Unknown table_prefix {table_prefix!r}; expected 'cases' or 'vaccines'.")
+        raise ValueError(f"Unknown VA source {source!r}.")
     pg_hook.run_template(
         sql=_SQL_DIR / sql,
         params={
@@ -296,20 +376,21 @@ def select_window_files(
 
     latest: dict[str, S3FileMetadata] = {}
     for f in files:
-        if not lo <= pendulum.from_format(f.source_date, "YYYYMMDD").date() <= hi:
+        # f.metadata is the reference date; f.source_date is the upload-date folder.
+        if not lo <= pendulum.from_format(f.metadata, "YYYYMMDD").date() <= hi:
             continue
         if f.delphi_ts > cutoff:
             continue
-        seen = latest.get(f.source_date)
+        seen = latest.get(f.metadata)
         if seen is None or f.delphi_ts > seen.delphi_ts:
-            latest[f.source_date] = f
+            latest[f.metadata] = f
     return [latest[key] for key in sorted(latest)]
 
 
 def run_stage_window(
     pg_hook: PostgresHookDelphi,
     context: dict,
-    table_prefix: str,
+    source: str,
     normalized_table_name: str,
     window: list[S3FileMetadata],
 ) -> None:
@@ -337,39 +418,42 @@ def run_stage_window(
         run_normalize_one(
             pg_hook,
             context,
-            table_prefix,
+            source,
             scratch,
             normalized_table_name,
-            pendulum.from_format(f.source_date, "YYYYMMDD").to_date_string(),
+            pendulum.from_format(f.metadata, "YYYYMMDD").to_date_string(),
         )
     pg_hook.run(f"DROP TABLE IF EXISTS {CONST.PIPELINE_ID}.{scratch};")
 
 
 @task(pool="postgres_pool", retries=3, retry_delay=pendulum.duration(minutes=2))
 def stage_window(
-    table_prefix: str,
+    source: str,
     normalized_table_name: str,
     anchor_time_value: str,
     as_of: str,
     window_start_time_value: str | None = None,
+    warmup_days: int = CONST.WARMUP_DAYS,
+    forward_days: int = CONST.FORWARD_DAYS,
     **context,
 ) -> list[str]:
-    """Stage the window of raw files this run derives from, and normalize them into one table."""
+    """Stage the window of raw files this run derives from, and normalize them into one table.
+
+    The defaults are the cases window (differencing + smoothing need warmup and forward days);
+    vaccinations publish cumulative only and stage just their own dates (0, 0).
+    """
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     files = get_s3_all_files_metadata(
         GLOBAL_CONST.AWS_CONN_ID,
         GLOBAL_CONST.AWS_S3_BUCKET,
-        CONST.PIPELINE_ID,
-        metadata_prefix=table_prefix,
+        CONST.S3_PREFIXES[source],
         file_suffix=".csv.gz",
     )
-    window = select_window_files(
-        files, anchor_time_value, CONST.WARMUP_DAYS, CONST.FORWARD_DAYS, as_of, window_start_time_value
-    )
+    window = select_window_files(files, anchor_time_value, warmup_days, forward_days, as_of, window_start_time_value)
     if not window:
         raise AirflowFailException(
-            f"No {table_prefix} files in S3 for the window around {anchor_time_value}; "
+            f"No VA {source} files in S3 for the window around {anchor_time_value}; "
             "expected at least the triggering file."
         )
-    run_stage_window(pg_hook, context, table_prefix, normalized_table_name, window)
+    run_stage_window(pg_hook, context, source, normalized_table_name, window)
     return [f.filename for f in window]

@@ -48,12 +48,14 @@ bounds AS (
         1.645 * SQRT(p * (1 - p) / n + POWER(1.645, 2) / (4 * n * n)) / (1 + POWER(1.645, 2) / n) AS margin
     FROM rates
 )
+-- Stored to 4 decimals: one case smoothed over 7 days at the nation (~9.1M enrollees) is ~0.0016
+-- per 100k, the smallest rate worth keeping; more digits are float noise.
 SELECT
     signal, geo_type, geo_value, fill_method, time_value,
-    value / n * 100000,
-    (center - margin) * 100000,
-    (center + margin) * 100000
+    ROUND((value / n * 100000)::numeric, 4),
+    ROUND(((center - margin) * 100000)::numeric, 4),
+    ROUND(((center + margin) * 100000)::numeric, 4)
 FROM bounds;
 
 DELETE FROM {{ params.source }}.{{ params.long_table_name }}
-WHERE signal ~ '_cases_7dav$' OR signal ~ '_vaccines_(season|lifetime)_7dav$';
+WHERE signal ~ '_cases_7dav$';

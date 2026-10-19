@@ -10,7 +10,7 @@ import requests
 from airflow.sdk.exceptions import AirflowFailException
 
 from dags.common.core import http_retry
-from dags.common.core.constants import TIMESTAMP_FORMAT, TIMESTAMP_REGEX
+from dags.common.core.queue_ts import queue_ts_from_key
 from dags.delphi_va_respiratory.utils import constants as CONST
 
 
@@ -27,66 +27,43 @@ def gzip_normalized(content: bytes) -> bytes:
     return bytes(gzipped)
 
 
-def upload_ts_from_s3_key(s3_key: str) -> str:
-    """The upload timestamp encoded in an S3 key, as a naive UTC string.
-
-    This is VA's issue date. The key's folder is the reference date instead (mirroring VA's own
-    per-reference-date file naming (see the S3 key construction in va_respiratory_asset.py).
-    """
-    return pendulum.from_format(
-        re.search(TIMESTAMP_REGEX, s3_key).group(0), TIMESTAMP_FORMAT, tz="UTC"
-    ).to_datetime_string()
+# Keys are va_respiratory_{source}/{upload date}/{reference date}_{stamp}.csv.gz, so a parsed file's
+# `metadata` field holds the reference date and queue_ts_from_key gives its upload stamp.
 
 
 def bundle_files_by_time(files: List[dict], window_seconds: int) -> List[dict]:
-    """Bundle files of one data type uploaded within window_seconds of each other into a single
-    issue, so a batch of adjacent reference dates published in the same few minutes becomes one run
-    staging their union window.
+    """Bundle files uploaded within window_seconds of each other into a single issue, so a batch
+    of adjacent reference dates published in the same few minutes becomes one run staging their
+    union window. A repeated reference date starts a new bundle: it is a revision, its own issue.
     """
     bundled: list[dict] = []
-    by_meta: dict[str, list[dict]] = {}
-    for f in files:
-        by_meta.setdefault(f["metadata"], []).append(f)
-    for group in by_meta.values():
-        current: list[dict] = []
-        seen_dates: set[str] = set()
-        start_ts = None
-        for f in sorted(group, key=lambda f: upload_ts_from_s3_key(f["filename"])):
-            ts = pendulum.parse(upload_ts_from_s3_key(f["filename"]))
-            past_window = start_ts is not None and (ts - start_ts).total_seconds() > window_seconds
-            if current and (past_window or f["source_date"] in seen_dates):
-                bundled.append(_bundle_event(current))
-                current, seen_dates, start_ts = [], set(), None
-            if not current:
-                start_ts = ts
-            current.append(f)
-            seen_dates.add(f["source_date"])
-        if current:
-            bundled.append(_bundle_event(current))
+    current: list[dict] = []
+    start_ts = None
+    for f in sorted(files, key=lambda f: queue_ts_from_key(f["filename"])):
+        ts = pendulum.parse(queue_ts_from_key(f["filename"]))
+        past_window = start_ts is not None and (ts - start_ts).total_seconds() > window_seconds
+        if current and (past_window or f["metadata"] in {c["metadata"] for c in current}):
+            bundled.append(bundle_event(current))
+            current, start_ts = [], None
+        if not current:
+            start_ts = ts
+        current.append(f)
+    if current:
+        bundled.append(bundle_event(current))
     return bundled
 
 
-def merge_files_by_type(files: List[dict]) -> List[dict]:
-    """Every file an asset run ingests merges into a single event spanning
-    its min..max reference date. The asset downloads a whole batch in one pass, so all its files are
-    the same issue
-    """
-    by_meta: dict[str, list[dict]] = {}
-    for f in files:
-        by_meta.setdefault(f["metadata"], []).append(f)
-    return [_bundle_event(group) for group in by_meta.values()]
-
-
-def _bundle_event(group: List[dict]) -> dict:
-    """Turn a group of files into one event."""
-    event = dict(max(group, key=lambda f: upload_ts_from_s3_key(f["filename"])))
-    event["source_date"] = max(f["source_date"] for f in group)
-    event["window_start_source_date"] = min(f["source_date"] for f in group)
+def bundle_event(group: List[dict]) -> dict:
+    """Turn a group of files into one event: the latest upload, anchored on the newest reference
+    date, with window_start_source_date reaching back to the oldest."""
+    event = dict(max(group, key=lambda f: queue_ts_from_key(f["filename"])))
+    event["metadata"] = max(f["metadata"] for f in group)
+    event["window_start_source_date"] = min(f["metadata"] for f in group)
     return event
 
 
-def build_recap_events(files: List[dict], recap_ts: str) -> List[dict]:
-    """One healing recap event per data type, stamped.
+def recap_event(files: List[dict], recap_ts: str, s3_prefix: str) -> dict:
+    """One healing recap event covering every reference date, stamped at recap_ts.
 
     The recap stages the whole range (window_start = earliest date, anchor = latest) and publishes
     every time_value. Because it carries the highest report_ts_nominal, the versioning queue runs it
@@ -95,19 +72,13 @@ def build_recap_events(files: List[dict], recap_ts: str) -> List[dict]:
     Built from the raw file list, so a re-run whose historical files are all
     already versioned still emits the recap and heals.
     """
-    recaps = []
-    for md in sorted({f["metadata"] for f in files}):
-        group = [f for f in files if f["metadata"] == md]
-        latest = max(group, key=lambda f: upload_ts_from_s3_key(f["filename"]))
-        recaps.append(
-            {
-                "filename": re.sub(TIMESTAMP_REGEX, recap_ts, latest["filename"]),
-                "source_date": max(f["source_date"] for f in group),
-                "metadata": md,
-                "window_start_source_date": min(f["source_date"] for f in group),
-            }
-        )
-    return recaps
+    anchor = max(f["metadata"] for f in files)
+    return {
+        "filename": f"{s3_prefix}/{recap_ts[:8]}/{anchor}_{recap_ts}.csv.gz",
+        "source_date": recap_ts[:8],
+        "metadata": anchor,
+        "window_start_source_date": min(f["metadata"] for f in files),
+    }
 
 
 def scrape_csv_filename(raw_file_suffix, log) -> List[str]:
