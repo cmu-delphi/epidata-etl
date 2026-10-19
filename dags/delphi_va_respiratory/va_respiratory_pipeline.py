@@ -42,7 +42,7 @@ from dags.delphi_va_respiratory.utils.pipeline_tasks import (
 )
 
 # Per-data-type geo aggregation config.
-_FROM_CODE = {"cases": "va_facility", "vaccines": "state"}
+_FROM_CODE = {"cases": "va_catchment", "vaccines": "state"}
 _GEOS = {"cases": CONST.CASE_GEOS, "vaccines": CONST.VACCINE_GEOS}
 
 

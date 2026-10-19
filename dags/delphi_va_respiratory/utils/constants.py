@@ -22,6 +22,10 @@ LOOKBACK_DAYS = 60
 # Dedup window: compare a candidate against the last N files of the same reference day.
 N_DEDUP_FILES = 4
 
+# Backfill bundles files of a single data type uploaded within this many seconds of
+# each other, replaying as one issue for each distinct reference date.
+BUNDLE_WINDOW_SECONDS = 300
+
 # website info
 BASE_URL = "https://www.accesstocare.va.gov"
 REVIEW_PAGE_URL = f"{BASE_URL}/Healthcare/SeasonalDiseaseReview"
@@ -37,10 +41,10 @@ LONG_TABLE_NAME = "long"
 
 CROSSWALK_VERSION = "va"
 
-# Case geos are county-derived (via va_facility) and vaccine geos are state-derived
-# va_facility is the source grain and is published directly.
+# Case geos are county-derived (via va_catchment) and vaccine geos are state-derived
+# va_catchment is the source grain and is published directly.
 # msa and the rest are enrollee-weighted aggregations.
-CASE_GEOS = ["va_facility", "state", "msa", "hhs", "nation", "census_region", "census_division"]
+CASE_GEOS = ["va_catchment", "state", "msa", "hhs", "nation", "census_region", "census_division"]
 VACCINE_GEOS = ["state", "hhs", "nation", "census_region", "census_division"]
 
 # Raw pathogen/vaccine label
@@ -50,9 +54,9 @@ VACCINES = {"flu": "flu", "rsv": "rsv", "covid": "covid"}
 # Long Beach and New York Harbor own no catchment polygon: the shapefile hands each a copy of a
 # neighbour's geometry, so the generator can't place them by spatial join. fips_va_facility instead
 # gives each its own campus counties (Long Beach -> LA + Orange and New York Harbor -> Manhattan +
-# Brooklyn), duplicated with whichever facilities already own them, so both publish at va_facility
+# Brooklyn), duplicated with whichever facilities already own them, so both publish at va_catchment
 # grain and their cases add during aggregation.
-# run_rate_and_ci uses it to subtract their shared-county enrollees back out of the aggregate
+# rate_and_ci.sql uses it to subtract their shared-county enrollees back out of the aggregate
 # _geo_pop denominator. Lowercased to match the data.
 COLOCATED_FACILITIES = (
     "long beach, ca hcs",
@@ -61,6 +65,9 @@ COLOCATED_FACILITIES = (
 
 # Non-US vaccine facility codes to drop before aggregation.
 DROP_STATE_CODES = ["ph", "other"]
+
+# VA censors counts below 11 as '< 11'; they're imputed as 5, the midpoint of 0-10.
+CENSORED_VALUE = 5
 
 # --- staged window + smoothing ---
 #

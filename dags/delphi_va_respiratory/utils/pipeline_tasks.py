@@ -11,68 +11,12 @@ import dags.delphi_va_respiratory.utils.constants as CONST
 from dags.common.asset.utils.helper_functions import S3FileMetadata, get_s3_all_files_metadata
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.pipeline.operators.geomap_operator import run_geomap
-from dags.common.pipeline.utils.wilson import wilson_interval
-
-_PER_100K = 100_000
 
 _SQL_DIR = Path("include/sql/va_respiratory")
 _COMMON_SQL_DIR = Path("include/sql/common")
 
 # Columns every INSERT targets; ci_lower/ci_upper are filled only by the rate+CI step.
 _LONG_COLS = "signal, geo_type, geo_value, fill_method, time_value, value"
-
-
-# Routes the two signals temporal_derivatives.sql emits to their two destinations.
-_CUMULATIVE_ONLY = "signal ~ '_cumulative$'"
-_DELTA_ONLY = f"signal ~ '{CONST.DELTA_SUFFIX}$'"
-
-
-def _extract_sql(from_table: str, to_table: str, geo_res: str, fill_method: str, where: str) -> str:
-    """Copy rows matching ``where`` into ``to_table``, stamping geo_type and fill_method."""
-    return (
-        f"INSERT INTO {to_table} ({_LONG_COLS})\n"
-        f"SELECT signal, '{geo_res}' AS geo_type, geo_value, '{fill_method}' AS fill_method, time_value, value\n"
-        f"FROM {from_table}\n"
-        f"WHERE {where};"
-    )
-
-
-def _extract_complete_cumulative_sql(
-    staging_table: str, long_table: str, from_table: str, crosswalk_pairs: str, from_code: str, geo_res: str
-) -> str:
-    """Insert zero-filled cumulative aggregates, skipping any (signal, date) where an expected
-    child geo didn't report at all that day. A partial rollup would read as a real (misleadingly
-    low) total, unlike a rate, which can absorb a missing contributor by just dropping it from the
-    weighted average. So this only gates the cumulative extraction, not the delta one.
-
-    A facility "reported" if it has a row in ``from_table`` at all, even with a NULL value
-    (suppressed '< 11'). normalize_cases.sql/normalize_vaccines.sql inner-join the raw file, so a
-    facility absent from that day's file has no row, not just a NULL one.
-    """
-    return f"""
-INSERT INTO {long_table} ({_LONG_COLS})
-SELECT signal, '{geo_res}' AS geo_type, geo_value, 'zero' AS fill_method, time_value, value
-FROM {staging_table} s
-WHERE {_CUMULATIVE_ONLY}
-  AND NOT EXISTS (
-      SELECT 1 FROM (
-          SELECT d.signal, d.time_value, cw.to_val AS geo_value
-          FROM {from_table} d
-          JOIN {crosswalk_pairs} cw
-            ON d.geo_value = cw.from_val
-           AND cw.from_type = '{from_code}' AND cw.to_type = '{geo_res}'
-          WHERE d.signal ~ '_cumulative$'
-          GROUP BY d.signal, d.time_value, cw.to_val
-          HAVING COUNT(DISTINCT d.geo_value) < (
-              SELECT COUNT(DISTINCT from_val) FROM {crosswalk_pairs}
-              WHERE from_type = '{from_code}' AND to_type = '{geo_res}' AND to_val = cw.to_val
-          )
-      ) incomplete
-      WHERE incomplete.signal = s.signal
-        AND incomplete.time_value = s.time_value
-        AND incomplete.geo_value = s.geo_value
-  );
-"""
 
 
 def run_va_geomapping(
@@ -89,47 +33,51 @@ def run_va_geomapping(
 
     Counts sum, and the VA-enrollee crosswalk makes each facility's split enrollee-weighted. A geo
     that is already the source grain (state for vaccines) passes through as fill_method='source';
-    the rest are geomapped with zero-fill. Delta keeps that zero-fill outright, but a cumulative
-    aggregate is withheld entirely for a (signal, date) where an expected child geo didn't report
-    at all. Everything runs in one transaction.
+    the rest are geomapped with ave fill (a missing child takes the enrollee-weighted average of
+    those that reported). Cumulative aggregates are rounded to whole counts and withheld for a
+    (signal, date) where an expected child geo didn't report at all; delta keeps the ave fill
+    outright (see extract_geo.sql). Everything runs in one transaction.
     """
-    from_table = f"{CONST.PIPELINE_ID}.{from_table_name}"
-    long_table = f"{CONST.PIPELINE_ID}.{long_table_name}"
-    delta_table = f"{CONST.PIPELINE_ID}.{delta_table_name}"
-    staging_table = f"{CONST.PIPELINE_ID}.{from_table_name}_geomap_staging"
+    staging_table_name = f"{from_table_name}_geomap_staging"
 
     statements = []
     for geo_res in geos:
-        if geo_res == from_code:
-            statements.append(_extract_sql(from_table, long_table, geo_res, "source", _CUMULATIVE_ONLY))
-            statements.append(_extract_sql(from_table, delta_table, geo_res, "source", _DELTA_ONLY))
-            continue
+        if geo_res != from_code:
+            statements.append(
+                run_geomap(
+                    pg_hook=pg_hook,
+                    context=context,
+                    source=CONST.PIPELINE_ID,
+                    rate_like=False,
+                    missing_fill_ave=True,
+                    from_table_name=from_table_name,
+                    to_table_name=staging_table_name,
+                    from_code=from_code,
+                    to_code=geo_res,
+                    data_col="value",
+                    group_by_cols=["time_value", "signal"],
+                    crosswalk_table_name=crosswalk_table_name,
+                    from_geo_col="geo_value",
+                    return_sql=True,
+                )
+            )
         statements.append(
-            run_geomap(
-                pg_hook=pg_hook,
+            pg_hook.render_sql(
+                sql=_SQL_DIR / "extract_geo.sql",
+                params={
+                    "source": CONST.PIPELINE_ID,
+                    "from_table_name": from_table_name,
+                    "staging_table_name": staging_table_name,
+                    "long_table_name": long_table_name,
+                    "delta_table_name": delta_table_name,
+                    "crosswalk_table_name": crosswalk_table_name,
+                    "from_code": from_code,
+                    "geo_res": geo_res,
+                    "delta_suffix": CONST.DELTA_SUFFIX,
+                },
                 context=context,
-                source=CONST.PIPELINE_ID,
-                rate_like=False,
-                missing_fill_ave=False,
-                from_table_name=from_table_name,
-                to_table_name=f"{from_table_name}_geomap_staging",
-                from_code=from_code,
-                to_code=geo_res,
-                data_col="value",
-                group_by_cols=["time_value", "signal"],
-                crosswalk_table_name=crosswalk_table_name,
-                from_geo_col="geo_value",
-                return_sql=True,
             )
         )
-        statements.append(
-            _extract_complete_cumulative_sql(
-                staging_table, long_table, from_table, f"{crosswalk_table_name}_pairs", from_code, geo_res
-            )
-        )
-        statements.append(_extract_sql(staging_table, delta_table, geo_res, "zero", _DELTA_ONLY))
-        # Truncate after BOTH destinations have read the staging table.
-        statements.append(f"TRUNCATE TABLE {staging_table};")
 
     # The planner underestimates the geo_value/crosswalk overlap and picks a slow nested loop, so
     # force a hash join. statement_timeout turns a runaway bad plan into a normal, retryable task
@@ -142,78 +90,22 @@ def run_va_geomapping(
     )
 
 
-def _rate_and_ci(value, n):
-    """(rate, ci_lower, ci_upper) per 100k, or all-None if value/n can't support one."""
-    if n is None or n <= 0 or value is None:
-        return None, None, None
-    rate = value / n * _PER_100K
-    wl, wh = wilson_interval(value, n)
-    return rate, wl * _PER_100K, wh * _PER_100K
-
-
 def run_rate_and_ci(
     pg_hook: PostgresHookDelphi,
+    context: dict,
     long_table_name: str,
     crosswalk_table_name: str,
 ) -> None:
-    """Add the published rate signals and drop their redundant intermediates.
-
-    Cases: *_cases_7dav -> *_cases_per_100k_7dav. Vaccines: every *_vaccines_..._cumulative
-    (season for all three pathogens, plus RSV's lifetime) keeps its count and gains a parallel
-    *_per_100k, the same _per_100k suffix cases use. Vaccines never publish an incidence signal,
-    so take_7dav skips them. Rate = value / enrollees(geo) * 100k.
-    """
-    long_table = f"{CONST.PIPELINE_ID}.{long_table_name}"
-    pop = {
-        (gt, gv): float(p)
-        for gt, gv, p in pg_hook.get_records(f"SELECT geo_type, geo_val, pop FROM {crosswalk_table_name}_geo_pop")
-    }
-    # Co-located facilities (Long Beach, New York Harbor) are assigned counties they share with
-    # another facility, so those counties' enrollees land in _geo_pop twice for every aggregate geo
-    # they roll up to. Each child's own _pairs population into a geo IS that excess, so subtract it
-    # to leave one enrollee count per county. Facility-grain pop is per-facility and already correct
-    colocated = tuple(CONST.COLOCATED_FACILITIES)
-    if colocated:
-        for gt, gv, excess in pg_hook.get_records(
-            f"SELECT to_type, to_val, SUM(pop) FROM {crosswalk_table_name}_pairs "
-            f"WHERE from_type = 'va_facility' AND from_val IN %s GROUP BY to_type, to_val",
-            parameters=(colocated,),
-        ):
-            if (gt, gv) in pop:
-                pop[(gt, gv)] -= float(excess)
-
-    rows = pg_hook.get_records(
-        f"SELECT signal, geo_type, geo_value, fill_method, time_value, value "
-        f"FROM {long_table} WHERE signal ~ '_cases_7dav$' OR signal ~ '_vaccines_(season|lifetime)_cumulative$'"
-    )
-
-    inserts = []
-    for signal, geo_type, geo_value, fill_method, time_value, value in rows:
-        if signal.endswith("_cases_7dav"):
-            new_signal = signal.replace("_cases_7dav", "_cases_per_100k_7dav")
-        else:
-            new_signal = signal + "_per_100k"
-        rate, lo, hi = _rate_and_ci(value, pop.get((geo_type, geo_value)))
-        inserts.append((new_signal, geo_type, geo_value, fill_method, time_value, rate, lo, hi))
-
-    if inserts:
-        pg_hook.insert_rows(
-            table=long_table,
-            rows=inserts,
-            target_fields=[
-                "signal",
-                "geo_type",
-                "geo_value",
-                "fill_method",
-                "time_value",
-                "value",
-                "ci_lower",
-                "ci_upper",
-            ],
-            commit_every=1000,
-        )
-    pg_hook.run(
-        f"DELETE FROM {long_table} WHERE signal ~ '_cases_7dav$' OR signal ~ '_vaccines_(season|lifetime)_7dav$'"
+    """Add the published per-100k rate signals (with Wilson CI) and drop their intermediates."""
+    pg_hook.run_template(
+        sql=_SQL_DIR / "rate_and_ci.sql",
+        params={
+            "source": CONST.PIPELINE_ID,
+            "long_table_name": long_table_name,
+            "crosswalk_table_name": crosswalk_table_name,
+            "colocated": list(CONST.COLOCATED_FACILITIES),
+        },
+        context=context,
     )
 
 
@@ -221,7 +113,7 @@ def run_rate_and_ci(
 def normalize_and_ci(long_table_name: str, crosswalk_table_name: str, **context):
     """Task wrapper for :func:`run_rate_and_ci`."""
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-    run_rate_and_ci(pg_hook, long_table_name, crosswalk_table_name)
+    run_rate_and_ci(pg_hook, context, long_table_name, crosswalk_table_name)
 
 
 def run_temporal_derivatives(
@@ -270,7 +162,7 @@ def run_take_7dav(
             "source": CONST.PIPELINE_ID,
             "from_table_name": delta_table_name,
             "to_table_name": smoothed_table_name,
-            # fill_method matters: 'source' (passthrough) and 'zero' (aggregated) are distinct series.
+            # fill_method matters: 'source' (passthrough) and 'ave' (aggregated) are distinct series.
             "partition_cols": ["signal", "geo_type", "geo_value", "fill_method"],
             "value_col": "value",
             "agg": "avg",
@@ -374,6 +266,7 @@ def run_normalize_one(
             "from_table_name": from_table_name,
             "to_table_name": to_table_name,
             "time_value": time_value,
+            "censored_value": CONST.CENSORED_VALUE,
             **extra,
         },
         context=context,

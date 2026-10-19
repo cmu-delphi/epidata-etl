@@ -9,7 +9,8 @@ archived in S3, emits one Asset Event per file in upload order (throttled throug
 import logging
 from datetime import datetime
 
-from airflow.sdk import Metadata, dag, task
+import pendulum
+from airflow.sdk import Metadata, Param, dag, task
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_va_respiratory.utils.constants as CONST
@@ -22,10 +23,29 @@ from dags.common.asset.utils.helper_functions import (
     select_backfill_files,
     throttle_asset_event,
 )
-from dags.delphi_va_respiratory.utils.helper_functions import upload_ts_from_s3_key
+from dags.delphi_va_respiratory.utils.helper_functions import (
+    already_versioned_report_timestamps,
+    build_recap_events,
+    bundle_files_by_time,
+    upload_ts_from_s3_key,
+)
 
 DAG_PARAMS = (
-    GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS | GLOBAL_CONST.DAG_CONTROL_PARAMS | GLOBAL_CONST.BACKFILL_DAG_RUN_PARAMS
+    GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS
+    | GLOBAL_CONST.DAG_CONTROL_PARAMS
+    | GLOBAL_CONST.BACKFILL_DAG_RUN_PARAMS
+    | {
+        "full_season_recap": Param(
+            True,
+            type="boolean",
+            description=(
+                "Append one recap event per data type covering ALL ingested dates (earliest to latest in "
+                "S3), stamped at the current time so the versioning queue runs it last. Its is_latest fast "
+                "path reopens any key an out-of-order backfill (or an earlier live run) left closed, healing "
+                "main_latest. On by default; re-derives the whole archive per recap -- see build_recap_events."
+            ),
+        )
+    }
 )
 
 
@@ -74,7 +94,7 @@ def va_respiratory_backfill_asset():
 
     @task
     def dedup_files(files: list[dict], **context) -> list[dict]:
-        """Drop duplicate-content uploads before replay, then order and flag what's left."""
+        """Drop duplicate-content and already-versioned uploads before replay, then order and flag what's left."""
         logger = logging.getLogger("va_respiratory_backfill_asset.dedup_files")
         groups: dict[tuple[str, str], list[dict]] = {}
         for f in sorted(files, key=lambda f: f["delphi_ts"]):
@@ -91,12 +111,41 @@ def va_respiratory_backfill_asset():
                         f["filename"],
                         get_s3_etag(GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET, k["filename"]),
                     )
-                    for k in kept_in_group
+                    for k in kept_in_group[-CONST.N_DEDUP_FILES :]
                 ):
                     kept_in_group.append(f)
             kept.extend(kept_in_group)
 
+        # Bundle files uploaded within BUNDLE_WINDOW_SECONDS (distinct reference dates) into one
+        # issue
+        kept = bundle_files_by_time(kept, CONST.BUNDLE_WINDOW_SECONDS)
+
+        # Drop bundles whose report_ts_nominal is already committed
+        report_ts = {b["filename"]: upload_ts_from_s3_key(b["filename"]) for b in kept}
+        already_versioned = already_versioned_report_timestamps(
+            GLOBAL_CONST.PG_CONN_ID, CONST.PIPELINE_ID, "main", list(report_ts.values())
+        )
+        if already_versioned:
+            skipped = [name for name, ts in report_ts.items() if ts in already_versioned]
+            logger.info("Skipping %d already-versioned issues: %s", len(skipped), skipped)
+        kept = [b for b in kept if report_ts[b["filename"]] not in already_versioned]
+
         kept.sort(key=lambda f: upload_ts_from_s3_key(f["filename"]))
+        # Append one recap per data type stamped
+        if context["params"].get("full_season_recap"):
+            all_files = [
+                f.__dict__
+                for metadata in CONST.RAW_FILE_TYPE_MAPPING
+                for f in get_s3_all_files_metadata(
+                    GLOBAL_CONST.AWS_CONN_ID,
+                    GLOBAL_CONST.AWS_S3_BUCKET,
+                    CONST.PIPELINE_ID,
+                    metadata_prefix=metadata,
+                    file_suffix=".csv.gz",
+                )
+            ]
+            recap_ts = pendulum.now("UTC").format(GLOBAL_CONST.TIMESTAMP_FORMAT)
+            kept = kept + build_recap_events(all_files, recap_ts)
         # Default grouping (single group): cases and vaccines both land in the one
         # `main` versioned table, so metadata/index finalization fires once on the
         # overall last event rather than per data type.
@@ -110,7 +159,7 @@ def va_respiratory_backfill_asset():
         max_active_tis_per_dag=1,
     )
     def create_asset_events(file_dict, **context):
-        """Emit one throttled asset event per file (consumed by the va_respiratory pipeline)."""
+        """Emit one throttled asset event per issue (consumed by the va_respiratory pipeline)."""
         file_dict["init_versioning_with_indices"] = False
         merged_file = ensure_dag_params(file_dict, DAG_PARAMS, context)
         throttle_asset_event(

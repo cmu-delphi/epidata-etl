@@ -38,6 +38,34 @@ def upload_ts_from_s3_key(s3_key: str) -> str:
     ).to_datetime_string()
 
 
+def bundle_files_by_time(files: List[dict], window_seconds: int) -> List[dict]:
+    """Bundle files of one data type uploaded within window_seconds of each other into a single
+    issue, so a batch of adjacent reference dates published in the same few minutes becomes one run
+    staging their union window.
+    """
+    bundled: list[dict] = []
+    by_meta: dict[str, list[dict]] = {}
+    for f in files:
+        by_meta.setdefault(f["metadata"], []).append(f)
+    for group in by_meta.values():
+        current: list[dict] = []
+        seen_dates: set[str] = set()
+        start_ts = None
+        for f in sorted(group, key=lambda f: upload_ts_from_s3_key(f["filename"])):
+            ts = pendulum.parse(upload_ts_from_s3_key(f["filename"]))
+            past_window = start_ts is not None and (ts - start_ts).total_seconds() > window_seconds
+            if current and (past_window or f["source_date"] in seen_dates):
+                bundled.append(_bundle_event(current))
+                current, seen_dates, start_ts = [], set(), None
+            if not current:
+                start_ts = ts
+            current.append(f)
+            seen_dates.add(f["source_date"])
+        if current:
+            bundled.append(_bundle_event(current))
+    return bundled
+
+
 def merge_files_by_type(files: List[dict]) -> List[dict]:
     """Every file an asset run ingests merges into a single event spanning
     its min..max reference date. The asset downloads a whole batch in one pass, so all its files are
@@ -55,6 +83,31 @@ def _bundle_event(group: List[dict]) -> dict:
     event["source_date"] = max(f["source_date"] for f in group)
     event["window_start_source_date"] = min(f["source_date"] for f in group)
     return event
+
+
+def build_recap_events(files: List[dict], recap_ts: str) -> List[dict]:
+    """One healing recap event per data type, stamped.
+
+    The recap stages the whole range (window_start = earliest date, anchor = latest) and publishes
+    every time_value. Because it carries the highest report_ts_nominal, the versioning queue runs it
+    last, and it takes the is_latest fast path, which joins only open rows.
+
+    Built from the raw file list, so a re-run whose historical files are all
+    already versioned still emits the recap and heals.
+    """
+    recaps = []
+    for md in sorted({f["metadata"] for f in files}):
+        group = [f for f in files if f["metadata"] == md]
+        latest = max(group, key=lambda f: upload_ts_from_s3_key(f["filename"]))
+        recaps.append(
+            {
+                "filename": re.sub(TIMESTAMP_REGEX, recap_ts, latest["filename"]),
+                "source_date": max(f["source_date"] for f in group),
+                "metadata": md,
+                "window_start_source_date": min(f["source_date"] for f in group),
+            }
+        )
+    return recaps
 
 
 def scrape_csv_filename(raw_file_suffix, log) -> List[str]:
@@ -82,6 +135,45 @@ def scrape_csv_filename(raw_file_suffix, log) -> List[str]:
 
     log.info("Found filename matches on VA website", matches=matches)
     return matches
+
+
+def already_versioned_report_timestamps(
+    pg_conn_id: str,
+    dag_id: str,
+    version_table_name: str,
+    report_ts_nominals: list,
+    pipeline_run_schema: str = "versioning",
+) -> set:
+    """Which of these report_ts_nominal values are already committed for this dag + version table.
+
+    Backfills that re-select a file already fully versioned re-derive rows for the same
+    report_ts_nominal from a possibly-different staged window, which can race the versioning
+    engine's single-flag is_latest fast path and raise a duplicate-key error. Callers use this to
+    drop already-versioned files before emitting their asset events.
+    """
+    from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
+
+    if not report_ts_nominals:
+        return set()
+    pg_hook = PostgresHookDelphi(postgres_conn_id=pg_conn_id)
+
+    audit_table_exists = pg_hook.get_first(
+        "SELECT 1 FROM information_schema.tables WHERE table_schema = %s AND table_name = %s",
+        parameters=(f"{dag_id}_versioned", f"{version_table_name}_audit"),
+    )
+    if not audit_table_exists:
+        return set()
+    rows = pg_hook.get_records(
+        f"""SELECT DISTINCT pr.report_ts_nominal FROM {pipeline_run_schema}.pipeline_runs pr
+        WHERE pr.dag_name = %s AND pr.version_table_name = %s AND pr.report_ts_nominal = ANY(%s::timestamp[])
+          AND EXISTS (
+              SELECT 1 FROM {dag_id}_versioned.{version_table_name}_audit a
+              WHERE a.pipeline_run_id = pr.pipeline_run_id
+          )""",
+        parameters=(dag_id, version_table_name, list(report_ts_nominals)),
+    )
+
+    return {str(r[0]) for r in rows}
 
 
 def get_va_content_hash(filename: str, log) -> str | None:

@@ -23,7 +23,7 @@ LIT_GEO_KEY_TYPES = Literal[
     "census_region",
     "census_division",
     "nation",
-    "va_facility",
+    "va_catchment",
 ]
 LIT_GEO_VALUE_TYPES = Literal[
     "state_num",
@@ -34,7 +34,7 @@ LIT_GEO_VALUE_TYPES = Literal[
     "hsa_dha_name",
     "hsa_nci_name",
     "hrr_name",
-    "va_facility_name",
+    "va_catchment_name",
 ]
 LIT_GEO_TYPES = LIT_GEO_KEY_TYPES | LIT_GEO_VALUE_TYPES
 geo_key_types = get_args(LIT_GEO_KEY_TYPES)
