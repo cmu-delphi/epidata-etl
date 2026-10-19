@@ -24,6 +24,9 @@ LIT_GEO_KEY_TYPES = Literal[
     "census_division",
     "nation",
     "va_facility",
+    "sewershed",
+    # The intersection of one msa and one state. Only pipeline-built crosswalks have it.
+    "msa_state",
 ]
 LIT_GEO_VALUE_TYPES = Literal[
     "state_num",

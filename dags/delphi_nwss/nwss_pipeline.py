@@ -318,6 +318,19 @@ def nwss():
                 name=f"drop {CONST.PIPELINE_ID}.{table_name}",
             )
 
+    upsert_sewershed_population = run_sql.override(task_id="upsert_sewershed_population")(
+        postgres_conn_id=GLOBAL_CONST.PG_CONN_ID,
+        sql=Path(GLOBAL_CONST.UPSERT_SEWERSHED_POPULATION_SQL),
+        params={
+            "table_name": GLOBAL_CONST.SEWERSHED_POPULATION_TABLE,
+            "from_table": f"{CONST.PIPELINE_ID}.{config['aux_data_table_name']}",
+            "site_expr": "geo_value",
+            "date_expr": "time_value",
+            "pop_expr": "population_served",
+            "source": CONST.PIPELINE_ID,
+        },
+    )
+
     cleanup = drop_temp_tables_task(
         config["drop_temp_tables"],
         config["pull_table_name"],
@@ -329,6 +342,7 @@ def nwss():
     config >> create_schemas >> pull_nwss_from_s3 >> normalize_table >> [data_validation, process_tasks]
     data_validation >> dont_mark_dag_as_failure
     process_tasks >> [signal_versioning_tasks["after"], aux_data_versioning_tasks["after"]]
+    process_tasks >> upsert_sewershed_population >> cleanup
     signal_versioning_tasks["after"] >> cleanup
     ensure_aux_data_filter_indices = run_sql.override(task_id="ensure_aux_data_filter_indices")(
         postgres_conn_id=GLOBAL_CONST.PG_CONN_ID,

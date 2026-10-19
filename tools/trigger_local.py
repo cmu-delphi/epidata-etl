@@ -148,6 +148,13 @@ PIPELINES: list[Pipeline] = [
         ],
     ),
     Pipeline(
+        "nwss_wval",
+        [
+            # Triggers 1 Asset event from your latest snapshot in the lake
+            DagRun(dag_id="nwss_wval_socrata_asset_ingestion", params=COMMON_PARAMS),
+        ],
+    ),
+    Pipeline(
         "pophive",
         [
             # Triggers 2 Asset events: pophive/20260107/* and pophive/20260123/*
@@ -257,6 +264,7 @@ VERSIONED_TABLES: list[VersionedTable] = [
     VersionedTable("nssp_versioned.main"),
     VersionedTable("pophive_versioned.main", extra_keys=["age_group"]),
     VersionedTable("nwss_versioned.main", extra_keys=["nwss_source", "pcr_target", "sample_index"]),
+    VersionedTable("nwss_wval_versioned.main"),
     VersionedTable("nrevss_versioned.main"),
     VersionedTable("flusurv_versioned.main"),
     VersionedTable("rvdss_versioned.main"),
