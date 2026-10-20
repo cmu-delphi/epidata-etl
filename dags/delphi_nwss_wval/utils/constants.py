@@ -35,15 +35,25 @@ SITE_ID_PREFIX = "ID:"
 GEO_TYPE = "sewershed"
 
 CROSSWALK_VERSION = 20251017
-# Built by delphi_nwss from nwss_versioned.aux_data.
+# Built by delphi_nwss from nwss_versioned.aux_data. Only read here: it gives the
+# county FIPS, and WVAL counties_served selects which of them a site keeps.
 NWSS_SEWERSHED_CROSSWALK = "geomap.nwss_sewershed_crosswalk"
 # State aggregates from msa_state pieces, so msas that cross state lines do not mix states.
 MSA_STATE_GEO = "msa_state"
-# Prefix of the msa_state piece for jurisdictions that the crosswalk does not have (for example GU and VI).
-TERRITORY_PIECE_PREFIX = "territory_"
+# Prefix of the msa_state piece for sites with no county: counties_served is NULL, no name
+# matches, or the jurisdiction has no counties in the crosswalk (for example GU and VI).
+STATE_ONLY_PIECE_PREFIX = "state_only_"
 # Geos that aggregate straight from sewershed. State does not use them.
 SEWERSHED_ROLLUP_GEOS = ["msa", "hsa_nci"]
 STATE_ROLLUP_GEOS = ["nation", "hhs", "census_region", "census_division"]
+# The sewershed weights change with each WVAL row, so these columns also join the crosswalk.
+TIME_VARYING_CROSSWALK_KEYS = ["time_value", "signal"]
+
+# Sewershed rows keep the base signal (<disease>_wval). Aggregates add a suffix per method.
+POP_WEIGHTED_SUFFIX = "_msa_pop_weighted"
+MEDIAN_SUFFIX = "_median"
+# The median does not fill sites that are missing.
+MEDIAN_FILL_METHOD = "none"
 
 LONG_TABLE_PK_TYPED = {
     "signal": "TEXT",
@@ -67,6 +77,33 @@ VERSIONING_SCHEMA = {
     "metadata_keys": ["signal", "fill_method", "geo_type", "geo_value"],
     "partition_values": None,
 }
+
+# One row per WVAL row: the site metadata that the main table does not keep.
+# date_updated is left out; it is the as-of stamp and changes on every release.
+AUX_DATA_PK_TYPED = {
+    "signal": "TEXT",
+    "geo_value": "TEXT",
+    "time_value": "DATE",
+}
+AUX_DATA_PK = list(AUX_DATA_PK_TYPED.keys())
+AUX_DATA_VALUE_COLUMNS_TYPED = {
+    "state_territory": "TEXT",
+    "counties_served": "TEXT",
+    "population_served": "DOUBLE PRECISION",
+    "source": "TEXT",
+    "date_included_in_wval": "DATE",
+}
+AUX_DATA_COLUMNS = AUX_DATA_PK_TYPED | AUX_DATA_VALUE_COLUMNS_TYPED
+
+AUX_DATA_VERSIONING_SCHEMA = {
+    "column_types": AUX_DATA_COLUMNS,
+    "primary_keys": AUX_DATA_PK,
+    "value_columns": list(AUX_DATA_VALUE_COLUMNS_TYPED.keys()),
+    "metadata_keys": None,
+    "partition_values": None,
+}
+# One versioned table per name; the asset DAGs queue each of them.
+VERSION_TABLE_NAMES = ["main", "aux_data"]
 
 # Ignore these files during backfill. These can either be temporary or permanent
 # workarounds. Try to annotate a quick reason why files are ignored.

@@ -18,9 +18,17 @@ SQL_DIR = Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/nwss_wval")
 
 
 def _geomap_sql(
-    pg_hook, context, from_table_name, to_table_name, from_code, to_code, crosswalk_table_name, filter_conditions
+    pg_hook,
+    context,
+    from_table_name,
+    to_table_name,
+    from_code,
+    to_code,
+    crosswalk_table_name,
+    filter_conditions,
+    crosswalk_keys=None,
 ):
-    """Render a rate-like, average-filled geomap of the long table's value column."""
+    """Render a rate-like, average-filled geomap of the value column."""
     return run_geomap(
         pg_hook=pg_hook,
         context=context,
@@ -35,11 +43,12 @@ def _geomap_sql(
         group_by_cols=["time_value", "signal"],
         crosswalk_table_name=crosswalk_table_name,
         filter_conditions=filter_conditions,
+        crosswalk_keys=crosswalk_keys,
         return_sql=True,
     )
 
 
-def _merge_sql(pg_hook, context, long_table_name, staging_table_name, geo_type):
+def _merge_sql(pg_hook, context, long_table_name, staging_table_name, geo_type, signal_suffix):
     return pg_hook.render_sql(
         SQL_DIR / "merge_geomapped.sql",
         {
@@ -48,6 +57,7 @@ def _merge_sql(pg_hook, context, long_table_name, staging_table_name, geo_type):
             "staging_table_name": staging_table_name,
             "geo_type": geo_type,
             "fill_method": "ave",
+            "signal_suffix": signal_suffix,
         },
         context,
     )
@@ -56,6 +66,7 @@ def _merge_sql(pg_hook, context, long_table_name, staging_table_name, geo_type):
 @task(pool="postgres_pool")
 def nwss_wval_geomapping(
     long_table_name: str,
+    aux_table_name: str,
     sewershed_crosswalk_name: str,
     piece_table_name: str,
     staging_table_name: str,
@@ -64,35 +75,40 @@ def nwss_wval_geomapping(
 ):
     """Aggregate sewershed values to msa, hsa_nci, state, and the geos above state.
 
-    The order is:
-      1. sewershed -> SEWERSHED_ROLLUP_GEOS, weighted by population_served.
-      2. sewershed -> msa_state piece, weighted by population_served.
+    <disease>_wval_msa_pop_weighted, all average-filled:
+      1. sewershed -> SEWERSHED_ROLLUP_GEOS, weighted by the population_served of each WVAL row.
+      2. sewershed -> msa_state piece, weighted the same way.
       3. msa_state -> state, weighted by the census population of the piece.
       4. state -> STATE_ROLLUP_GEOS, weighted by the census population of the state.
-    All steps are average-filled, so a missing geo gets the average of the present geos.
+    <disease>_wval_median:
+      5. state: median of the sites in the state. nation: median of the state medians.
     One transaction runs all steps, so a failure leaves no partial geomapped rows.
     """
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+    pairs_table_name = f"{sewershed_crosswalk_name}_pairs"
     sewershed_crosswalk = f"{CONST.PIPELINE_ID}.{sewershed_crosswalk_name}"
     sewershed_filter = f"data_table.geo_type = '{CONST.GEO_TYPE}'"
+    pop_weighted_state_filter = (
+        f"data_table.geo_type = 'state' AND data_table.signal LIKE '%{CONST.POP_WEIGHTED_SUFFIX}'"
+    )
 
     statements = [
         pg_hook.render_sql(
             SQL_DIR / "build_sewershed_pairs.sql",
             {
                 "pipeline_id": CONST.PIPELINE_ID,
-                "pairs_table_name": f"{sewershed_crosswalk_name}_pairs",
-                "sewershed_population_table": GLOBAL_CONST.SEWERSHED_POPULATION_TABLE,
+                "pairs_table_name": pairs_table_name,
+                "aux_table_name": aux_table_name,
                 "crosswalk_table_name": crosswalk_table_name,
                 "sewershed_crosswalk_table": CONST.NWSS_SEWERSHED_CROSSWALK,
                 "msa_state_geo": CONST.MSA_STATE_GEO,
-                "territory_piece_prefix": CONST.TERRITORY_PIECE_PREFIX,
+                "state_only_piece_prefix": CONST.STATE_ONLY_PIECE_PREFIX,
             },
             context,
         ),
     ]
     for geo_type in CONST.SEWERSHED_ROLLUP_GEOS:
-        statements.append(
+        statements += [
             _geomap_sql(
                 pg_hook,
                 context,
@@ -102,9 +118,10 @@ def nwss_wval_geomapping(
                 geo_type,
                 sewershed_crosswalk,
                 sewershed_filter,
-            )
-        )
-        statements.append(_merge_sql(pg_hook, context, long_table_name, staging_table_name, geo_type))
+                CONST.TIME_VARYING_CROSSWALK_KEYS,
+            ),
+            _merge_sql(pg_hook, context, long_table_name, staging_table_name, geo_type, CONST.POP_WEIGHTED_SUFFIX),
+        ]
     statements += [
         _geomap_sql(
             pg_hook,
@@ -115,6 +132,7 @@ def nwss_wval_geomapping(
             CONST.MSA_STATE_GEO,
             sewershed_crosswalk,
             sewershed_filter,
+            CONST.TIME_VARYING_CROSSWALK_KEYS,
         ),
         _geomap_sql(
             pg_hook,
@@ -126,10 +144,11 @@ def nwss_wval_geomapping(
             sewershed_crosswalk,
             "TRUE",
         ),
-        _merge_sql(pg_hook, context, long_table_name, staging_table_name, "state"),
+        _merge_sql(pg_hook, context, long_table_name, staging_table_name, "state", CONST.POP_WEIGHTED_SUFFIX),
     ]
+    # The state rows already carry the suffix.
     for geo_type in CONST.STATE_ROLLUP_GEOS:
-        statements.append(
+        statements += [
             _geomap_sql(
                 pg_hook,
                 context,
@@ -138,10 +157,24 @@ def nwss_wval_geomapping(
                 "state",
                 geo_type,
                 crosswalk_table_name,
-                "data_table.geo_type = 'state'",
-            )
+                pop_weighted_state_filter,
+            ),
+            _merge_sql(pg_hook, context, long_table_name, staging_table_name, geo_type, ""),
+        ]
+    statements.append(
+        pg_hook.render_sql(
+            SQL_DIR / "median_by_state.sql",
+            {
+                "pipeline_id": CONST.PIPELINE_ID,
+                "long_table_name": long_table_name,
+                "pairs_table_name": pairs_table_name,
+                "geo_type": CONST.GEO_TYPE,
+                "signal_suffix": CONST.MEDIAN_SUFFIX,
+                "fill_method": CONST.MEDIAN_FILL_METHOD,
+            },
+            context,
         )
-        statements.append(_merge_sql(pg_hook, context, long_table_name, staging_table_name, geo_type))
+    )
 
     pg_hook.run("\n".join(statements))
 
@@ -153,11 +186,16 @@ def nwss_wval_geomapping(
 
 
 @task
-def validate_sewershed_coverage(long_table_name: str, sewershed_crosswalk_name: str, **context):
-    """Fail if a sewershed in the feed has no msa_state piece, because then no geo above sewershed has it.
+def validate_sewershed_coverage(
+    aux_table_name: str, sewershed_crosswalk_name: str, crosswalk_table_name: str, **context
+):
+    """Fail if a sewershed cannot be placed in a county.
 
-    Usual causes: the site is not yet in the delphi_nwss sewershed crosswalk, all of
-    its county FIPS are junk, or it has no positive population_served.
+    Two cases: the site has no msa_state piece at all (it is not in the delphi_nwss
+    sewershed crosswalk, so it has no home state), or counties_served has names but
+    none of them matches a delphi_nwss county, so the site fell back to a state-only
+    piece. A NULL counties_served, and jurisdictions with no counties in the crosswalk
+    (for example GU and VI), are expected and are not reported.
     """
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     unmapped = [
@@ -167,9 +205,11 @@ def validate_sewershed_coverage(long_table_name: str, sewershed_crosswalk_name: 
                 SQL_DIR / "unmapped_sewersheds.sql",
                 {
                     "pipeline_id": CONST.PIPELINE_ID,
-                    "long_table_name": long_table_name,
+                    "aux_table_name": aux_table_name,
                     "pairs_table_name": f"{sewershed_crosswalk_name}_pairs",
                     "msa_state_geo": CONST.MSA_STATE_GEO,
+                    "state_only_piece_prefix": CONST.STATE_ONLY_PIECE_PREFIX,
+                    "crosswalk_table_name": crosswalk_table_name,
                 },
                 context,
             )
@@ -177,5 +217,6 @@ def validate_sewershed_coverage(long_table_name: str, sewershed_crosswalk_name: 
     ]
     if unmapped:
         raise AirflowFailException(
-            f"{len(unmapped)} sewersheds have no msa_state mapping and are absent from every aggregate geo: {unmapped}"
+            f"{len(unmapped)} sewersheds have no county: they are in no pop-weighted msa or hsa_nci, "
+            f"and in the state aggregates only through a state-only piece, if any: {unmapped}"
         )

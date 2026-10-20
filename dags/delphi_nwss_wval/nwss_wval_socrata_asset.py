@@ -93,7 +93,8 @@ def nwss_wval_socrata_asset():
         throttle_asset_event(
             context,
             dag_id=CONST.PIPELINE_ID,
-            sources=["main"],
+            # One queue per versioned table.
+            sources=CONST.VERSION_TABLE_NAMES,
             queue_key=merged_file["filename"],
         )
         yield Metadata(asset=CONST.ASSET, extra=merged_file)

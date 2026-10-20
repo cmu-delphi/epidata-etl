@@ -174,10 +174,6 @@ TIMESTAMP_REGEX = r"\d{4}\d{2}\d{2}T\d{2}\d{2}\d{2}"
 AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
 BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
 
-# Latest population_served per sewershed. delphi_nwss and delphi_nwss_wval both update it.
-SEWERSHED_POPULATION_TABLE = "geomap.nwss_sewershed_population"
-UPSERT_SEWERSHED_POPULATION_SQL = f"{BASE_SQL_PATH}/common/sewershed/upsert_sewershed_population.sql"
-
 # connection ids
 AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET", "localdev")
 PG_CONN_ID = "postgres_default"

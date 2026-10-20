@@ -60,6 +60,7 @@ def nwss_wval():
             "file_ts": file_ts,
             "pull_table_name": f"{CONST.S3_METADATA_PREFIX}_{file_ts}",
             "long_table_name": f"{CONST.S3_METADATA_PREFIX}_long_{file_ts}",
+            "aux_table_name": f"{CONST.S3_METADATA_PREFIX}_aux_{file_ts}",
             "sewershed_crosswalk_name": f"{CONST.S3_METADATA_PREFIX}_sewershed_crosswalk_{file_ts}",
             "piece_table_name": f"{CONST.S3_METADATA_PREFIX}_msa_state_{file_ts}",
             "staging_table_name": f"{CONST.S3_METADATA_PREFIX}_geomap_staging_{file_ts}",
@@ -94,6 +95,18 @@ def nwss_wval():
         },
     )
 
+    create_aux_table = run_sql.override(task_id="create_aux_table")(
+        postgres_conn_id=GLOBAL_CONST.PG_CONN_ID,
+        sql=Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/common/create_and_overwrite_tables.sql"),
+        params={
+            "source": CONST.PIPELINE_ID,
+            "table_name": config["aux_table_name"],
+            "columns": CONST.AUX_DATA_COLUMNS,
+            "overwrite": True,
+            "primary_keys": CONST.AUX_DATA_PK,
+        },
+    )
+
     @task(pool="postgres_pool")
     def parse_wval_table(from_table_name, to_table_name, **context):
         pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
@@ -113,6 +126,24 @@ def nwss_wval():
         log_rows(pg_hook, CONST.PIPELINE_ID, to_table_name, step="long")
 
     parse_table = parse_wval_table(config["pull_table_name"], config["long_table_name"])
+
+    @task(pool="postgres_pool")
+    def parse_aux_data(from_table_name, to_table_name, **context):
+        pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+        pg_hook.run_template(
+            sql=Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/nwss_wval/parse_aux_data.sql"),
+            params={
+                "pipeline_id": CONST.PIPELINE_ID,
+                "to_table_name": to_table_name,
+                "from_table_name": from_table_name,
+                "site_id_prefix": CONST.SITE_ID_PREFIX,
+                "pathogen_signal_map": CONST.PATHOGEN_SIGNAL_MAP,
+            },
+            context=context,
+        )
+        log_rows(pg_hook, CONST.PIPELINE_ID, to_table_name, step="aux_data")
+
+    parse_aux = parse_aux_data(config["pull_table_name"], config["aux_table_name"])
 
     @task
     def validate_raw_data(pull_table_name):
@@ -139,21 +170,9 @@ def nwss_wval():
 
     crosswalk_table_name = resolve_crosswalk_table_task(version_id=CONST.CROSSWALK_VERSION)
 
-    upsert_sewershed_population = run_sql.override(task_id="upsert_sewershed_population")(
-        postgres_conn_id=GLOBAL_CONST.PG_CONN_ID,
-        sql=Path(GLOBAL_CONST.UPSERT_SEWERSHED_POPULATION_SQL),
-        params={
-            "table_name": GLOBAL_CONST.SEWERSHED_POPULATION_TABLE,
-            "from_table": f"{CONST.PIPELINE_ID}.{config['pull_table_name']}",
-            "site_expr": f"REGEXP_REPLACE(site, '^{CONST.SITE_ID_PREFIX}', '')",
-            "date_expr": "week_end",
-            "pop_expr": "population_served",
-            "source": CONST.PIPELINE_ID,
-        },
-    )
-
     geomapping = nwss_wval_geomapping(
         long_table_name=config["long_table_name"],
+        aux_table_name=config["aux_table_name"],
         sewershed_crosswalk_name=config["sewershed_crosswalk_name"],
         piece_table_name=config["piece_table_name"],
         staging_table_name=config["staging_table_name"],
@@ -161,11 +180,12 @@ def nwss_wval():
     )
 
     coverage_validation = validate_sewershed_coverage(
-        long_table_name=config["long_table_name"],
+        aux_table_name=config["aux_table_name"],
         sewershed_crosswalk_name=config["sewershed_crosswalk_name"],
+        crosswalk_table_name=crosswalk_table_name,
     )
 
-    versioning_tasks = make_versioning_tasks(
+    versioning_tasks = make_versioning_tasks.override(group_id="signal_versioning")(
         GLOBAL_CONST.PG_CONN_ID,
         CONST.PIPELINE_ID,
         schema=CONST.VERSIONING_SCHEMA,
@@ -176,17 +196,29 @@ def nwss_wval():
         versioning_config=config["versioning_config"],
     )
 
+    aux_data_versioning_tasks = make_versioning_tasks.override(group_id="aux_data_versioning")(
+        GLOBAL_CONST.PG_CONN_ID,
+        CONST.PIPELINE_ID,
+        schema=CONST.AUX_DATA_VERSIONING_SCHEMA,
+        source_table_name=config["aux_table_name"],
+        report_ts_nominal=config["source_date"],
+        raw_file_name=config["filename"],
+        version_table_name="aux_data",
+        versioning_config=config["versioning_config"],
+    )
+
     cleanup = drop_temp_tables_by_pattern(
         CONST.PIPELINE_ID, GLOBAL_CONST.PG_CONN_ID, config["drop_temp_tables"], config["file_ts"]
     )
 
     config >> create_schemas >> [pull_wval_from_s3, create_long_table] >> parse_table
+    [pull_wval_from_s3, create_aux_table] >> parse_aux
     pull_wval_from_s3 >> data_validation
-    pull_wval_from_s3 >> upsert_sewershed_population
-    [parse_table, upsert_sewershed_population] >> geomapping >> versioning_tasks["before"]
+    [parse_table, parse_aux] >> geomapping >> versioning_tasks["before"]
+    parse_aux >> aux_data_versioning_tasks["before"]
     geomapping >> coverage_validation
     # The validator reads the run's crosswalk pairs table, so it must finish before cleanup drops it.
-    [versioning_tasks["after"], coverage_validation] >> cleanup
+    [versioning_tasks["after"], aux_data_versioning_tasks["after"], coverage_validation] >> cleanup
 
 
 nwss_wval()
