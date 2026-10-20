@@ -20,7 +20,7 @@ The source key is `(site, week_end, pathogen_target)`.
 |---|---|---|
 | `<disease>_wval` | sewershed | the WVAL of the site, with `wval_category` |
 | `<disease>_wval_msa_pop_weighted` | msa, hsa_nci, state, nation, hhs, census_region, census_division | weighted mean, `fill_method = 'ave'` |
-| `<disease>_wval_median` | state, nation | median, `fill_method = 'none'` |
+| `<disease>_wval_median` | state, nation | median, `fill_method = 'source'` |
 
 Disease names come from `delphi_nwss`.
 Sewershed `geo_value` is the site id without the `ID:` prefix, so it joins to the `delphi_nwss` sewershed geo_value.

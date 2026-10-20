@@ -52,8 +52,8 @@ TIME_VARYING_CROSSWALK_KEYS = ["time_value", "signal"]
 # Sewershed rows keep the base signal (<disease>_wval). Aggregates add a suffix per method.
 POP_WEIGHTED_SUFFIX = "_msa_pop_weighted"
 MEDIAN_SUFFIX = "_median"
-# The median does not fill sites that are missing.
-MEDIAN_FILL_METHOD = "none"
+# The median takes the sites as reported and does not fill missing ones.
+MEDIAN_FILL_METHOD = "source"
 
 LONG_TABLE_PK_TYPED = {
     "signal": "TEXT",
