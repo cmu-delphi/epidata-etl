@@ -93,7 +93,7 @@ LEGACY_CROSSWALK_YEARS = (2019, 2020)
 BACKDATE_CROSSWALK_VERSIONS = True
 
 # VA-enrollee crosswalk: a non-census crosswalk (population = VA enrollment,
-# va_facility populated) built by this DAG from a base census crosswalk plus two
+# va_catchment populated) built by this DAG from a base census crosswalk plus two
 # VA source files under geomap/sources/va/. The enrollees workbook is fetched from
 # VA_ENROLLEES_URL and cached here on first run; the facility map is internally
 # produced (no public URL) and must be uploaded by hand. Produced here -- not by an
@@ -404,7 +404,7 @@ def ensure_va_crosswalk_task(
     the enrollees workbook (fetched from VA_ENROLLEES_URL and cached in S3 on first
     run, so no manual upload is needed), and the facility map from S3 (internally
     produced, no public URL). Rebases `population` onto VA enrollment with
-    va_facility populated, and writes geomapper_crosswalk_{VA_CROSSWALK_VERSION}.parquet.
+    va_catchment populated, and writes geomapper_crosswalk_{VA_CROSSWALK_VERSION}.parquet.
     The loader branch then validates, registers, and builds aggregates like any other
     version. Rebuilt (overwriting) every run so logic/source changes take effect on deploy.
     """

@@ -64,7 +64,7 @@ def test_output_conforms_to_canonical_schema():
     df = _build()
     assert df.schema == pl.Schema(CROSSWALK_PARQUET_SCHEMA)
     # Census crosswalks carry no VA facilities (empty "" -> NULL after normalize).
-    assert df["va_facility"].null_count() == df.height
+    assert df["va_catchment"].null_count() == df.height
 
 
 def test_gzipped_geocorr_builds_identically():
@@ -226,8 +226,8 @@ VA_BASE_GEOCORR = (
 VA_FACILITY_DF = pl.DataFrame(
     {
         "county": ["04013", "04012", "04021"],
-        "va_facility": ["phoenix va", "tucson va", "prescott va"],
-        "va_facility_name": ["phoenix va", "tucson va", "prescott va"],
+        "va_catchment": ["phoenix va", "tucson va", "prescott va"],
+        "va_catchment_name": ["phoenix va", "tucson va", "prescott va"],
     }
 )
 VA_ENROLLEES_DF = pl.DataFrame({"county": ["04013", "04012", "04021"], "vetpop": [100.0, 50.0, 30.0]})
@@ -243,15 +243,19 @@ def test_build_va_crosswalk():
     )
     df = build_va_crosswalk(base, VA_FACILITY_DF, VA_ENROLLEES_DF)
 
-    # va_facility populated (the defining VA property; census versions leave it NULL).
-    assert df["va_facility"].null_count() == 0
+    # va_catchment populated (the defining VA property; census versions leave it NULL).
+    assert df["va_catchment"].null_count() == 0
     # Enrollees land on tracts proportionally to census pop, preserving county
     # totals (60+40=100, 50); a zero-census-pop county splits equally (15+15=30).
     by_zip = {r["zip"]: r["population"] for r in df.iter_rows(named=True)}
     assert by_zip == {"85001": 60, "85002": 40, "85300": 50, "85501": 15, "85502": 15}
 
+    # Census parquets already in S3 predate the rename and still carry va_facility columns.
+    old_base = base.rename({"va_catchment": "va_facility", "va_catchment_name": "va_facility_name"})
+    assert build_va_crosswalk(old_base, VA_FACILITY_DF, VA_ENROLLEES_DF).equals(df)
+
 
 def test_load_fips_va_facility():
     # fips zero-padded to 5; the facility string fills both the code and name column.
     out = load_fips_va_facility("fips,facility\n4013,phoenix va\n".encode())
-    assert out.row(0, named=True) == {"county": "04013", "va_facility": "phoenix va", "va_facility_name": "phoenix va"}
+    assert out.row(0, named=True) == {"county": "04013", "va_catchment": "phoenix va", "va_catchment_name": "phoenix va"}

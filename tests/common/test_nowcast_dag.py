@@ -1,6 +1,8 @@
 """Tests for the event selection in dags/common/pipeline/nowcast/dag.py."""
 
-from dags.common.pipeline.nowcast.dag import latest_event_for_source, split_geo_groups
+from unittest.mock import MagicMock
+
+from dags.common.pipeline.nowcast.dag import dequeue_events, latest_event_for_source, split_geo_groups
 
 OUTPATIENT_1 = {"report_ts_nominal": "2026-09-30", "source": "outpatient_ov"}
 INPATIENT_1 = {"report_ts_nominal": "2026-09-30", "source": "inpatient_adm"}
@@ -37,3 +39,31 @@ def test_split_geo_groups_gives_one_config_per_group():
         {"model": "delphirf", "signal": "sig", "params": {}, "geo_type": ["nation", "hhs"]},
         {"model": "delphirf", "signal": "sig", "params": {}, "geo_type": ["state"]},
     ]
+
+
+def queue_hook(table_exists: bool = True) -> MagicMock:
+    hook = MagicMock()
+    hook.get_first.return_value = ("versioning.run_queue" if table_exists else None,)
+    return hook
+
+
+def test_dequeue_deletes_every_event_for_source():
+    hook = queue_hook()
+    dequeue_events(hook, "claims_data", [OUTPATIENT_1, INPATIENT_1, OUTPATIENT_2], "outpatient_ov")
+    assert [call.kwargs["parameters"] for call in hook.run.call_args_list] == [
+        ("claims_data_nowcast", "outpatient_ov", "2026-09-30"),
+        ("claims_data_nowcast", "outpatient_ov", "2026-10-01"),
+    ]
+
+
+def test_dequeue_skips_other_sources():
+    hook = queue_hook()
+    dequeue_events(hook, "claims_data", [INPATIENT_1], "outpatient_ov")
+    hook.get_first.assert_not_called()
+    hook.run.assert_not_called()
+
+
+def test_dequeue_without_queue_table_does_nothing():
+    hook = queue_hook(table_exists=False)
+    dequeue_events(hook, "nhsn", [OUTPATIENT_1], None)
+    hook.run.assert_not_called()
