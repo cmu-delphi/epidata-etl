@@ -34,7 +34,7 @@ def make_claims_asset(source: str, schedule=CONST.SCHEDULE):
                 "Must be smaller than lookback_days to be meaningful.",
             ),
             "time_window_days": Param(
-                default=365,
+                default=60,
                 type="integer",
                 description="Restricts versioning's previous-version scan to this many days before the report date. -1 means scan all data.",
             ),
