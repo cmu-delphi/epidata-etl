@@ -17,7 +17,7 @@ DAG_PARAMS = (
     | GLOBAL_CONST.BACKFILL_DAG_RUN_PARAMS
     | {
         "time_window_days": Param(
-            default=365,
+            default=60,
             type="integer",
             description="Restricts versioning's previous-version scan to this many days before the report date. -1 means scan all data.",
         ),
