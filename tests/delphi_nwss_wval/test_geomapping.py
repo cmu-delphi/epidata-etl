@@ -62,6 +62,8 @@ TABLES = {
     "long": "wval_long_test",
     "aux": "wval_aux_test",
     "sewershed_crosswalk": "wval_sewershed_crosswalk_test",
+    "caps": "wval_caps_test",
+    "clipped": "wval_clipped_test",
     "piece": "wval_msa_state_test",
     "staging": "wval_geomap_staging_test",
 }
@@ -162,7 +164,7 @@ def wval_data(pg_hook_delphi):
         pg_hook_delphi.insert_rows(
             f"test_schema.{TABLES['aux']}",
             [
-                (signal, site, week, state_territory, counties_served, population, "State_Territory", W1)
+                (signal, site, week, state_territory, counties_served, population, "State_Territory", W1, None)
                 for (week, signal), (population, _) in rows.items()
             ],
             target_fields=list(CONST.AUX_DATA_COLUMNS),
@@ -170,7 +172,7 @@ def wval_data(pg_hook_delphi):
         pg_hook_delphi.insert_rows(
             f"test_schema.{TABLES['long']}",
             [
-                (signal, "sewershed", site, "source", week, value, None)
+                (signal, "sewershed", site, "source", week, value)
                 for (week, signal), (_, value) in rows.items()
             ],
             target_fields=list(CONST.LONG_TABLE_COLUMNS),
@@ -183,6 +185,8 @@ def geomapped(pg_hook_delphi, mini_crosswalk, wval_data, mock_context):
         long_table_name=TABLES["long"],
         aux_table_name=TABLES["aux"],
         sewershed_crosswalk_name=TABLES["sewershed_crosswalk"],
+        caps_table_name=TABLES["caps"],
+        clipped_table_name=TABLES["clipped"],
         piece_table_name=TABLES["piece"],
         staging_table_name=TABLES["staging"],
         crosswalk_table_name=mini_crosswalk,
@@ -237,13 +241,12 @@ def test_median_counts_cross_state_sites_in_each_state(pg_hook_delphi):
 
 
 @pytest.mark.usefixtures("geomapped")
-def test_fill_methods_and_category(pg_hook_delphi):
+def test_fill_methods(pg_hook_delphi):
     out = _aggregates(pg_hook_delphi)
     fill_by_method = dict(
         out.select(pl.col("signal").str.replace("^[a-z]+_wval", ""), "fill_method").unique().iter_rows()
     )
     assert fill_by_method == {PW: "ave", MEDIAN: CONST.MEDIAN_FILL_METHOD}
-    assert out["wval_category"].is_null().all()
 
 
 @pytest.mark.usefixtures("geomapped")
@@ -277,3 +280,40 @@ def test_sites_without_counties_skip_msa_and_hsa_nci(pg_hook_delphi):
         .iter_rows()
     )
     assert piece_weights == {f"{CONST.STATE_ONLY_PIECE_PREFIX}sa": 700.0, f"{CONST.STATE_ONLY_PIECE_PREFIX}gu": 50.0}
+
+
+def test_pop_weighted_uses_clipped_values_and_median_does_not(pg_hook_delphi, mini_crosswalk, wval_data, mock_context):
+    # One covid value more than a year before W1 gives the 2026-10-01 period a cap: the
+    # p99 of that single value, 8. W1 is in that period, so s1 (10) is clipped to 8.
+    early_week = date(2025, 9, 27)
+    pg_hook_delphi.insert_rows(
+        f"test_schema.{TABLES['aux']}",
+        [("covid_wval", "g1", early_week, "Guam", "Guam", 50, "State_Territory", W1, None)],
+        target_fields=list(CONST.AUX_DATA_COLUMNS),
+    )
+    pg_hook_delphi.insert_rows(
+        f"test_schema.{TABLES['long']}",
+        [("covid_wval", "sewershed", "g1", "source", early_week, 8.0)],
+        target_fields=list(CONST.LONG_TABLE_COLUMNS),
+    )
+
+    nwss_wval_tasks.nwss_wval_geomapping.function(
+        long_table_name=TABLES["long"],
+        aux_table_name=TABLES["aux"],
+        sewershed_crosswalk_name=TABLES["sewershed_crosswalk"],
+        caps_table_name=TABLES["caps"],
+        clipped_table_name=TABLES["clipped"],
+        piece_table_name=TABLES["piece"],
+        staging_table_name=TABLES["staging"],
+        crosswalk_table_name=mini_crosswalk,
+        **mock_context,
+    )
+
+    pop_weighted = _values(pg_hook_delphi, W1, f"covid_wval{PW}")
+    assert pop_weighted[("msa", "m1")] == pytest.approx(8.0)
+    assert pop_weighted[("state", "sb")] == pytest.approx(8.0)
+    assert _values(pg_hook_delphi, W1, f"covid_wval{MEDIAN}")[("state", "sb")] == pytest.approx(10.0)
+    site_values = get_table_data(pg_hook_delphi, f"test_schema.{TABLES['long']}", "polars").filter(
+        (pl.col("geo_type") == "sewershed") & (pl.col("geo_value") == "s1") & (pl.col("time_value") == W1)
+    )
+    assert site_values["value"].to_list() == [10.0]

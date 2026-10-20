@@ -76,7 +76,6 @@ def test_maps_raw_row_to_long_row(pg_hook_delphi):
             "fill_method": "source",
             "time_value": date(2026, 10, 10),
             "value": pytest.approx(9.44),
-            "wval_category": "very high",
         }
     ]
 
@@ -124,6 +123,7 @@ def test_maps_raw_row_to_aux_row(pg_hook_delphi):
             "population_served": 30000.0,
             "source": "CDC_Verily, WastewaterSCAN",
             "date_included_in_wval": date(2022, 10, 21),
+            "wval_category": "very high",
         }
     ]
 

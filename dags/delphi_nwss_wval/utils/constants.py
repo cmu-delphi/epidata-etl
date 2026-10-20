@@ -55,6 +55,16 @@ MEDIAN_SUFFIX = "_median"
 # The median takes the sites as reported and does not fill missing ones.
 MEDIAN_FILL_METHOD = "source"
 
+# The pop-weighted aggregates use site values clipped at this quantile of all site values
+# before the last CDC baseline reset. The site signal and the median are not clipped.
+CAP_QUANTILE = 0.99
+# (month, day) on which CDC recalculates the WVAL baseline, and with it the full history.
+BASELINE_RESETS = {
+    "covid": [(4, 1), (10, 1)],
+    "flu": [(8, 1)],
+    "rsv": [(8, 1)],
+}
+
 LONG_TABLE_PK_TYPED = {
     "signal": "TEXT",
     "geo_type": "TEXT",
@@ -63,10 +73,8 @@ LONG_TABLE_PK_TYPED = {
     "time_value": "DATE",
 }
 LONG_TABLE_PK = list(LONG_TABLE_PK_TYPED.keys())
-# wval_category comes from CDC pathogen-specific cut-offs, which can change independently of the value.
 VALUE_COLUMNS_TYPED = {
     "value": "DOUBLE PRECISION",
-    "wval_category": "TEXT",
 }
 LONG_TABLE_COLUMNS = LONG_TABLE_PK_TYPED | VALUE_COLUMNS_TYPED
 
@@ -92,6 +100,8 @@ AUX_DATA_VALUE_COLUMNS_TYPED = {
     "population_served": "DOUBLE PRECISION",
     "source": "TEXT",
     "date_included_in_wval": "DATE",
+    # CDC bins the site value with pathogen-specific cut-offs, which can change independently of the value.
+    "wval_category": "TEXT",
 }
 AUX_DATA_COLUMNS = AUX_DATA_PK_TYPED | AUX_DATA_VALUE_COLUMNS_TYPED
 

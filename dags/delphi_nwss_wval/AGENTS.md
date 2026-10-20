@@ -18,14 +18,14 @@ The source key is `(site, week_end, pathogen_target)`.
 
 | signal | geos | method |
 |---|---|---|
-| `<disease>_wval` | sewershed | the WVAL of the site, with `wval_category` |
-| `<disease>_wval_msa_pop_weighted` | msa, hsa_nci, state, nation, hhs, census_region, census_division | weighted mean, `fill_method = 'ave'` |
+| `<disease>_wval` | sewershed | the WVAL of the site |
+| `<disease>_wval_msa_pop_weighted` | msa, hsa_nci, state, nation, hhs, census_region, census_division | weighted mean of clipped site values, `fill_method = 'ave'` |
 | `<disease>_wval_median` | state, nation | median, `fill_method = 'source'` |
 
 Disease names come from `delphi_nwss`.
 Sewershed `geo_value` is the site id without the `ID:` prefix, so it joins to the `delphi_nwss` sewershed geo_value.
 
-`aux_data`: one row per WVAL row, keyed `(signal, geo_value, time_value)`, with `state_territory`, `counties_served`, `population_served`, `source`, and `date_included_in_wval`.
+`aux_data`: one row per WVAL row, keyed `(signal, geo_value, time_value)`, with `state_territory`, `counties_served`, `population_served`, `source`, `date_included_in_wval`, and `wval_category` (the CDC level of the site, lowercase).
 
 ## Geomapping
 
@@ -38,6 +38,12 @@ Sewershed `geo_value` is the site id without the `ID:` prefix, so it joins to th
 
 `_wval_msa_pop_weighted`, all with the common rate-like, average-filled geomap:
 
+0. `clip_sewershed_values.sql` clips each sewershed value at the cap of its period.
+   A period starts on each CDC baseline reset (`BASELINE_RESETS`: covid Apr 1 and Oct 1, flu and RSV Aug 1), when CDC recalculates the full history.
+   The cap is the `CAP_QUANTILE` (p99) of all sewershed values of the signal before the period starts.
+   A period that starts less than one year after the first value takes the next cap; with less than one year of data there is no clipping.
+   A few sites report values up to 1e21, and one of them would control a pop-weighted mean.
+   The `_wval` site rows and `_wval_median` use the unclipped values.
 1. sewershed -> msa and sewershed -> hsa_nci. State does not use hsa_nci.
 2. sewershed -> msa_state piece -> state. Pieces are weighted by census population, so msas that cross state lines do not mix states.
 3. state -> nation, hhs, census_region, census_division.
