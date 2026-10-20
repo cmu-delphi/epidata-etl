@@ -46,7 +46,8 @@ keyed by `source_timestamp_key`:
 windowing (`monthly_snapshots=True`) is judged against the months already in
 `pipeline_runs` for each source, and the unconditional full scan of a run's first
 file (`first_entry_full_scan`) is off. A normal one-file daily run therefore uses
-the 365-day window unless it really is the first drop of its calendar month.
+the `time_window_days` window (60 days by default) unless it really is the first
+drop of its calendar month.
 
 Backfill keeps the older per-run semantics: the flags reference only the run's
 own file list, and the range's first file always scans full history. That is the

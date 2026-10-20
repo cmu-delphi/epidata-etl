@@ -41,7 +41,7 @@ def make_claims_asset(source: str, schedule=CONST.SCHEDULE):
             "monthly_snapshots": Param(
                 True,
                 type="boolean",
-                description="When True, only the first data drop of each calendar month skips time windowing (time_window_days=-1); subsequent drops in the same month use a 365-day window.",
+                description="When True, only the first data drop of each calendar month skips time windowing (time_window_days=-1); subsequent drops in the same month use the time_window_days window.",
             ),
             GLOBAL_CONST.QUEUE_THROTTLE_ASSETS_PARAM_KEY: Param(
                 default=True,

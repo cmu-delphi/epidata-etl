@@ -24,7 +24,7 @@ DAG_PARAMS = (
         "monthly_snapshots": Param(
             True,
             type="boolean",
-            description="When True, only the first data drop of each calendar month skips time windowing (time_window_days=-1); subsequent drops in the same month use a 365-day window.",
+            description="When True, only the first data drop of each calendar month skips time windowing (time_window_days=-1); subsequent drops in the same month use the time_window_days window.",
         ),
         "source_filter": Param(
             default="both",
