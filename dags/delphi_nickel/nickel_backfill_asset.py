@@ -90,7 +90,7 @@ def nickel_backfill_dag():
         )
 
         all_s3_files = get_s3_all_files_metadata(
-            GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID
+            GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET, CONST.S3_KEY_PREFIX
         )
         logger.info(
             "Listed nickel files in S3",
