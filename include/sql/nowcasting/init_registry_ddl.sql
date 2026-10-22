@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS nowcast_registry.model_artifacts (
     data_hash        CHAR(64)     NOT NULL,
     s3_model_uri     TEXT,
     params           JSONB        NOT NULL,
+    geo_types        TEXT[]       NOT NULL,
     UNIQUE (artifact_id, data_hash)
 );
 

@@ -1,0 +1,137 @@
+action,key,new_key,size,md5,reason
+rename,nhsn/20241119/main_20241119T000000.csv.gz,nhsn/20241119/main_20241119T150000.csv.gz,71197,71e3ec653b91a6b4f08107ff426ebd2e,made-up midnight stamp
+rename,nhsn/20241120/prelim_20241120T000000.csv.gz,nhsn/20241120/prelim_20241120T150000.csv.gz,71548,503625366419236750582fa717d54858,made-up midnight stamp
+rename,nhsn/20241121/prelim_20241121T000000.csv.gz,nhsn/20241121/prelim_20241121T150000.csv.gz,71536,94aa9fd24352873132f0171fd11c8cb9,made-up midnight stamp
+rename,nhsn/20241122/main_20241122T000000.csv.gz,nhsn/20241122/main_20241122T150000.csv.gz,71535,7a78452355fc782678045abbcada8821,made-up midnight stamp
+rename,nhsn/20241127/prelim_20241127T000000.csv.gz,nhsn/20241127/prelim_20241127T150000.csv.gz,71837,78993f96800d0bb656ae81fbec323442,made-up midnight stamp
+rename,nhsn/20241129/main_20241129T000000.csv.gz,nhsn/20241129/main_20241129T150000.csv.gz,71855,79ccbf1ecc45c047573b2227728f69bc,made-up midnight stamp
+rename,nhsn/20241211/prelim_20241216T000000.csv.gz,nhsn/20241211/prelim_20241216T150000.csv.gz,1739382,673bd023b920383701733c504f4c6e11,stamp date is after the folder; moved there by dedup-archive --move-to-earliest
+rename,nhsn/20241213/main_20241216T000000.csv.gz,nhsn/20241213/main_20241216T150000.csv.gz,1740088,bf4f4ad3a201c7cb109483677a0b5272,stamp date is after the folder; moved there by dedup-archive --move-to-earliest
+rename,nhsn/20241218/prelim_20241219T000000.csv.gz,nhsn/20241218/prelim_20241219T150000.csv.gz,1798664,07868b77ef5a17317cd4cde3140c1c0d,stamp date is after the folder; moved there by dedup-archive --move-to-earliest
+rename,nhsn/20241219/main_20241219T000000.csv.gz,nhsn/20241219/main_20241219T150000.csv.gz,1798546,cbd9361c462dc0a2c30608145fdff6c8,made-up midnight stamp
+rename,nhsn/20241220/main_20241224T000000.csv.gz,nhsn/20241220/main_20241224T150000.csv.gz,2032198,095eaceb1cebda5f300e1fc1bce672fe,stamp date is after the folder; moved there by dedup-archive --move-to-earliest
+rename,nhsn/20241226/prelim_20241226T000000.csv.gz,nhsn/20241226/prelim_20241226T150000.csv.gz,1986741,441ad81387bc6ce77fdaf919a08f1e97,made-up midnight stamp
+rename,nhsn/20241227/main_20241228T000000.csv.gz,nhsn/20241227/main_20241228T150000.csv.gz,1986799,9963fd3e04990844b14fdffec58573c3,stamp date is after the folder; moved there by dedup-archive --move-to-earliest
+rename,nhsn/20250102/prelim_20250102T000000.csv.gz,nhsn/20250102/prelim_20250102T150000.csv.gz,2028213,44f8c890f22fec3c84e991318d94aa2a,made-up midnight stamp
+rename,nhsn/20250103/main_20250104T000000.csv.gz,nhsn/20250103/main_20250104T150000.csv.gz,2028256,67ccc3167be32e83aedac73eeb8009cc,stamp date is after the folder; moved there by dedup-archive --move-to-earliest
+rename,nhsn/20250108/prelim_20250109T000000.csv.gz,nhsn/20250108/prelim_20250109T150000.csv.gz,2015516,3833911cca84adcfd1d6edb858b9f8ea,stamp date is after the folder; moved there by dedup-archive --move-to-earliest
+rename,nhsn/20250110/main_20250111T000000.csv.gz,nhsn/20250110/main_20250111T150000.csv.gz,2015049,3417eb031839e82b127635442b96c6ba,stamp date is after the folder; moved there by dedup-archive --move-to-earliest
+rename,nhsn/20250115/prelim_20250116T000000.csv.gz,nhsn/20250115/prelim_20250116T150000.csv.gz,2092523,88191799ef6bdfe0153025efa8fdce25,stamp date is after the folder; moved there by dedup-archive --move-to-earliest
+rename,nhsn/20250117/main_20250118T000000.csv.gz,nhsn/20250117/main_20250118T150000.csv.gz,2573410,104f40a0b29124e2a05cbe3baaf27bfa,stamp date is after the folder; moved there by dedup-archive --move-to-earliest
+rename,nhsn/20250124/main_20250125T000000.csv.gz,nhsn/20250124/main_20250125T150000.csv.gz,2595184,26da703781040f13048bdeecbeae44ec,stamp date is after the folder; moved there by dedup-archive --move-to-earliest
+rename,nhsn/20250129/prelim_20250130T000000.csv.gz,nhsn/20250129/prelim_20250130T150000.csv.gz,2058394,45f087907fa4ef74f264723c1082138b,stamp date is after the folder; moved there by dedup-archive --move-to-earliest
+rename,nhsn/20250131/main_20250201T000000.csv.gz,nhsn/20250131/main_20250201T150000.csv.gz,2608729,c89f4c9f1b08c1e8d11fa4179fd4b898,stamp date is after the folder; moved there by dedup-archive --move-to-earliest
+rename,nhsn/20250205/prelim_20250208T000000.csv.gz,nhsn/20250205/prelim_20250208T150000.csv.gz,2137206,27fa7bd24bf7c4d338d10d20941e1bea,stamp date is after the folder; moved there by dedup-archive --move-to-earliest
+rename,nhsn/20250207/main_20250208T000000.csv.gz,nhsn/20250207/main_20250208T150000.csv.gz,2575585,43b2b62cd268528fe6f819ede8cc0be9,stamp date is after the folder; moved there by dedup-archive --move-to-earliest
+rename,nhsn/20250212/prelim_20250213T000000.csv.gz,nhsn/20250212/prelim_20250213T150000.csv.gz,2147796,999a9abc0bd3365ba19c66bfd2c629f6,stamp date is after the folder; moved there by dedup-archive --move-to-earliest
+rename,nhsn/20250215/main_20250215T000000.csv.gz,nhsn/20250215/main_20250215T150000.csv.gz,2644964,e3a2f17f9ac904d7e6e05f99dd7c9223,made-up midnight stamp
+rename,nhsn/20250220/prelim_20250220T000000.csv.gz,nhsn/20250220/prelim_20250220T150000.csv.gz,2169035,4e46129d1f7ec50f3f448de9420c665f,made-up midnight stamp
+rename,nhsn/20250222/main_20250222T000000.csv.gz,nhsn/20250222/main_20250222T150000.csv.gz,2671508,9c3455b3460503a4bf132abd5bc8fc47,made-up midnight stamp
+rename,nhsn/20250226/prelim_20250226T000000.csv.gz,nhsn/20250226/prelim_20250226T150000.csv.gz,2171901,310773021ae48b7f77c23f6a5eb29e32,made-up midnight stamp
+rename,nhsn/20250228/main_20250228T000000.csv.gz,nhsn/20250228/main_20250228T150000.csv.gz,2674275,2a5d9769d1f40b53feac188ad2d4d665,made-up midnight stamp
+rename,nhsn/20250305/prelim_20250305T000000.csv.gz,nhsn/20250305/prelim_20250305T150000.csv.gz,2132745,d07ff126c43150d30b866b57efae56d5,made-up midnight stamp
+rename,nhsn/20250307/main_20250307T000000.csv.gz,nhsn/20250307/main_20250307T150000.csv.gz,2628350,6c2e732bc1b3cc74a1d569436fbe1df5,made-up midnight stamp
+rename,nhsn/20250312/prelim_20250312T000000.csv.gz,nhsn/20250312/prelim_20250312T150000.csv.gz,2147308,6d5021fed1ddae3f1eca0bb0b79d2679,made-up midnight stamp
+rename,nhsn/20250314/main_20250314T000000.csv.gz,nhsn/20250314/main_20250314T150000.csv.gz,2716086,7eb78662d26c1068bec5009f8ab50267,made-up midnight stamp
+rename,nhsn/20250319/prelim_20250321T000000.csv.gz,nhsn/20250319/prelim_20250321T150000.csv.gz,2184560,1ad7d0b1a66343bfe75b45ffec9be8f8,stamp date is after the folder; moved there by dedup-archive --move-to-earliest
+rename,nhsn/20250321/main_20250321T000000.csv.gz,nhsn/20250321/main_20250321T150000.csv.gz,2732811,47ca1ce80960b7afda6711ed2eff4d9b,made-up midnight stamp
+rename,nhsn/20250326/prelim_20250326T000000.csv.gz,nhsn/20250326/prelim_20250326T150000.csv.gz,2174540,9b6dcb8a81deeb164cac680d60f941ad,made-up midnight stamp
+rename,nhsn/20250328/main_20250328T000000.csv.gz,nhsn/20250328/main_20250328T150000.csv.gz,2742767,50cc9c440f69b8a0d41bdc6ca130262b,made-up midnight stamp
+rename,nhsn/20250402/prelim_20250402T000000.csv.gz,nhsn/20250402/prelim_20250402T150000.csv.gz,2244667,5a3c6f8e2953cad81e35f89dd089245e,made-up midnight stamp
+rename,nhsn/20250404/main_20250409T000000.csv.gz,nhsn/20250404/main_20250409T150000.csv.gz,2765903,30edb91383155a969184f236dcbc16fc,stamp date is after the folder; moved there by dedup-archive --move-to-earliest
+rename,nhsn/20250409/prelim_20250409T000000.csv.gz,nhsn/20250409/prelim_20250409T150000.csv.gz,2161182,7c5f69b6fc7f9608709bd4165ccb5e39,made-up midnight stamp
+rename,nhsn/20250411/main_20250411T000000.csv.gz,nhsn/20250411/main_20250411T150000.csv.gz,2678680,3f9adf4287c914bd12b1bb2c7259157b,made-up midnight stamp
+rename,nhsn/20250416/prelim_20250416T000000.csv.gz,nhsn/20250416/prelim_20250416T150000.csv.gz,2268152,ba557eb04d6ee7bedae9643a8b213759,made-up midnight stamp
+rename,nhsn/20250418/main_20250418T000000.csv.gz,nhsn/20250418/main_20250418T150000.csv.gz,2682267,6f7c3c970f69303b3d1da44166cd3d29,made-up midnight stamp
+rename,nhsn/20250423/prelim_20250423T000000.csv.gz,nhsn/20250423/prelim_20250423T150000.csv.gz,2236038,776abf2112ed0630f012be3b55491f69,made-up midnight stamp
+rename,nhsn/20250425/main_20250425T000000.csv.gz,nhsn/20250425/main_20250425T150000.csv.gz,2734565,7da9e78da337e179898ac9cc1af9a80a,made-up midnight stamp
+rename,nhsn/20250430/prelim_20250430T000000.csv.gz,nhsn/20250430/prelim_20250430T150000.csv.gz,2211575,7fcde793ab4990a180b29fb970eb8537,made-up midnight stamp
+rename,nhsn/20250502/main_20250502T000000.csv.gz,nhsn/20250502/main_20250502T150000.csv.gz,2790006,8784032c9d338c9212d34a4fc96dd1c1,made-up midnight stamp
+rename,nhsn/20250507/prelim_20250507T000000.csv.gz,nhsn/20250507/prelim_20250507T150000.csv.gz,2271415,f75b3ef21366105d748d14bbd5d1e9b2,made-up midnight stamp
+rename,nhsn/20250509/main_20250509T000000.csv.gz,nhsn/20250509/main_20250509T150000.csv.gz,2725620,f100ba46c354de891255a66f800ad87c,made-up midnight stamp
+rename,nhsn/20250514/prelim_20250514T000000.csv.gz,nhsn/20250514/prelim_20250514T150000.csv.gz,2278720,5e81b2389e7bbc53bf57ed40b1fb4515,made-up midnight stamp
+rename,nhsn/20250516/main_20250516T000000.csv.gz,nhsn/20250516/main_20250516T150000.csv.gz,2809875,27bb74f99369fe55b2ff94059182402f,made-up midnight stamp
+rename,nhsn/20250521/prelim_20250521T000000.csv.gz,nhsn/20250521/prelim_20250521T150000.csv.gz,2318271,a07ed0c112b9d44582557cab27bfcecc,made-up midnight stamp
+rename,nhsn/20250523/main_20250523T000000.csv.gz,nhsn/20250523/main_20250523T150000.csv.gz,2819761,bbd5626e3979bbb1be717bf3d7526e94,made-up midnight stamp
+rename,nhsn/20250528/prelim_20250528T000000.csv.gz,nhsn/20250528/prelim_20250528T150000.csv.gz,2243190,7fb08448332bedf1331b9950f6a4b645,made-up midnight stamp
+rename,nhsn/20250530/main_20250530T000000.csv.gz,nhsn/20250530/main_20250530T150000.csv.gz,2764901,86eb602f1f7fcdabfcf361c3a946985b,made-up midnight stamp
+rename,nhsn/20250604/prelim_20250604T000000.csv.gz,nhsn/20250604/prelim_20250604T150000.csv.gz,2346345,03c581c460045c1796ec21f5c89d1f3b,made-up midnight stamp
+rename,nhsn/20250606/main_20250606T000000.csv.gz,nhsn/20250606/main_20250606T150000.csv.gz,2777912,907de8832e8c7ef961fcef85f3103e18,made-up midnight stamp
+rename,nhsn/20250611/prelim_20250611T000000.csv.gz,nhsn/20250611/prelim_20250611T150000.csv.gz,2320524,5cff44be68aaf43adaac59fdd08f96cd,made-up midnight stamp
+rename,nhsn/20250613/main_20250613T000000.csv.gz,nhsn/20250613/main_20250613T150000.csv.gz,2782876,77e2f6ca0d436b62954efb41ace9aa3f,made-up midnight stamp
+rename,nhsn/20250618/prelim_20250618T000000.csv.gz,nhsn/20250618/prelim_20250618T150000.csv.gz,2262117,18cbec769ae5fdaeef64d2279620f10a,made-up midnight stamp
+rename,nhsn/20250620/main_20250620T000000.csv.gz,nhsn/20250620/main_20250620T150000.csv.gz,2800899,81f1ef87388813ace23d2c1db8ea0eb5,made-up midnight stamp
+rename,nhsn/20250625/prelim_20250625T000000.csv.gz,nhsn/20250625/prelim_20250625T150000.csv.gz,2290246,8067637201a9d313ea55a952811985f3,made-up midnight stamp
+rename,nhsn/20250627/main_20250627T000000.csv.gz,nhsn/20250627/main_20250627T150000.csv.gz,2825354,1dd7cccf3b269c2745bd2d2d484cc83a,made-up midnight stamp
+rename,nhsn/20250702/prelim_20250704T000000.csv.gz,nhsn/20250702/prelim_20250704T150000.csv.gz,2303826,0d927318937e1d579218b1346115b187,stamp date is after the folder; moved there by dedup-archive --move-to-earliest
+rename,nhsn/20250707/main_20250709T000000.csv.gz,nhsn/20250707/main_20250709T150000.csv.gz,2849393,5113f3bd88269c8567827564b3f689b1,stamp date is after the folder; moved there by dedup-archive --move-to-earliest
+rename,nhsn/20250709/prelim_20250709T000000.csv.gz,nhsn/20250709/prelim_20250709T150000.csv.gz,2367245,e9435bdda0c2e3bab1a3ab28cbc0a532,made-up midnight stamp
+rename,nhsn/20250711/main_20250711T000000.csv.gz,nhsn/20250711/main_20250711T150000.csv.gz,2849488,56bce51bc99c244ca6ae6f6c19a245e1,made-up midnight stamp
+rename,nhsn/20250716/prelim_20250716T000000.csv.gz,nhsn/20250716/prelim_20250716T150000.csv.gz,2327921,b9b29455526bc25e518d7132f0e5d4bd,made-up midnight stamp
+rename,nhsn/20250718/main_20250718T000000.csv.gz,nhsn/20250718/main_20250718T150000.csv.gz,2858294,d84a20a9f367e55c6c526a794bcd175f,made-up midnight stamp
+rename,nhsn/20250723/prelim_20250723T000000.csv.gz,nhsn/20250723/prelim_20250723T150000.csv.gz,2333862,512d0c98b9db139ad66f0829ddecf96a,made-up midnight stamp
+rename,nhsn/20250725/main_20250725T000000.csv.gz,nhsn/20250725/main_20250725T150000.csv.gz,2868629,b9372d247416915bc512d4e975f27cb8,made-up midnight stamp
+rename,nhsn/20250730/prelim_20250730T000000.csv.gz,nhsn/20250730/prelim_20250730T150000.csv.gz,2345213,7e2eb401800028ec09fee2c34de49afe,made-up midnight stamp
+rename,nhsn/20250801/main_20250801T000000.csv.gz,nhsn/20250801/main_20250801T150000.csv.gz,2963599,d2a73ccd05e1a731e4189c680ff0cdc6,made-up midnight stamp
+rename,nhsn/20250806/prelim_20250806T000000.csv.gz,nhsn/20250806/prelim_20250806T150000.csv.gz,2345083,efa84b9d3241e5fd5aee920ad5997259,made-up midnight stamp
+rename,nhsn/20250808/main_20250808T000000.csv.gz,nhsn/20250808/main_20250808T150000.csv.gz,2904331,e13a060318964bc6d8044e5251a5ca72,made-up midnight stamp
+rename,nhsn/20250813/prelim_20250813T000000.csv.gz,nhsn/20250813/prelim_20250813T150000.csv.gz,2358009,33fd6c31ce11fbe5da0805fa5b1b7af1,made-up midnight stamp
+rename,nhsn/20250815/main_20250815T000000.csv.gz,nhsn/20250815/main_20250815T150000.csv.gz,2938831,4a038446b635c4f6bd7a1ba1fdd619e7,made-up midnight stamp
+rename,nhsn/20250820/prelim_20250820T000000.csv.gz,nhsn/20250820/prelim_20250820T150000.csv.gz,2438820,bd8fa6ca292926d5fed252d6bde407b3,made-up midnight stamp
+rename,nhsn/20250822/main_20250822T000000.csv.gz,nhsn/20250822/main_20250822T150000.csv.gz,3045142,082664c2f5c702e9dfe540535c946867,made-up midnight stamp
+rename,nhsn/20250827/prelim_20250827T000000.csv.gz,nhsn/20250827/prelim_20250827T150000.csv.gz,2390053,b7ea43228b1db3a513c32f7671f16fee,made-up midnight stamp
+rename,nhsn/20250829/main_20250829T000000.csv.gz,nhsn/20250829/main_20250829T150000.csv.gz,2954150,bc7762229e355c2f4afbb9b52eb04112,made-up midnight stamp
+rename,nhsn/20250903/prelim_20250903T000000.csv.gz,nhsn/20250903/prelim_20250903T150000.csv.gz,2401521,f566c29a5f4c6e088884e7ab7d340d3d,made-up midnight stamp
+rename,nhsn/20250905/main_20250905T000000.csv.gz,nhsn/20250905/main_20250905T150000.csv.gz,2961741,9064f282b7db5fb5883cba930778c9c8,made-up midnight stamp
+rename,nhsn/20250910/prelim_20250912T000000.csv.gz,nhsn/20250910/prelim_20250912T150000.csv.gz,3013163,f8e8992c2f98f4cd114b3e742abb9b68,stamp date is after the folder; moved there by dedup-archive --move-to-earliest
+rename,nhsn/20250912/main_20250912T000000.csv.gz,nhsn/20250912/main_20250912T150000.csv.gz,2969347,09e64bc2254fda751541ba6e9c88bf9d,made-up midnight stamp
+rename,nhsn/20250917/prelim_20250917T000000.csv.gz,nhsn/20250917/prelim_20250917T150000.csv.gz,3012767,a17d24acffd567967c8d9765dc3b6e87,made-up midnight stamp
+rename,nhsn/20250919/main_20250919T000000.csv.gz,nhsn/20250919/main_20250919T150000.csv.gz,2983282,35433f8e0fd37389770e284a52ef6487,made-up midnight stamp
+rename,nhsn/20250924/prelim_20250924T000000.csv.gz,nhsn/20250924/prelim_20250924T150000.csv.gz,3039657,a10c1c5a6a8f0748a2574127186d1faa,made-up midnight stamp
+rename,nhsn/20250926/main_20250926T000000.csv.gz,nhsn/20250926/main_20250926T150000.csv.gz,2514600,cbcabca4847e97dcc0d6c0bc6da5bde5,made-up midnight stamp
+rename,nhsn/20251114/main_20251114T000000.csv.gz,nhsn/20251114/main_20251114T150000.csv.gz,2612925,ecbb1bf527411c98e4e43a62fe7c5232,made-up midnight stamp
+rename,nhsn/20251119/prelim_20251119T000000.csv.gz,nhsn/20251119/prelim_20251119T150000.csv.gz,2622161,ebe2b5cd40523f0a718bf3424259165f,made-up midnight stamp
+rename,nhsn/20251121/main_20251121T000000.csv.gz,nhsn/20251121/main_20251121T150000.csv.gz,2621833,204f89256741b57052f0481ece290968,made-up midnight stamp
+rename,nhsn/20251126/prelim_20251126T000000.csv.gz,nhsn/20251126/prelim_20251126T150000.csv.gz,2635451,1fe288ed2e792d101e857edf3f0c4871,made-up midnight stamp
+rename,nhsn/20251201/main_20251203T000000.csv.gz,nhsn/20251201/main_20251203T150000.csv.gz,2635279,66ac10bcd09f9bc81f1949c3b0c46a07,stamp date is after the folder; moved there by dedup-archive --move-to-earliest
+rename,nhsn/20251203/prelim_20251203T000000.csv.gz,nhsn/20251203/prelim_20251203T150000.csv.gz,2648682,200eab886c33e5d595a898df59cf77db,made-up midnight stamp
+rename,nhsn/20251205/main_20251205T000000.csv.gz,nhsn/20251205/main_20251205T150000.csv.gz,2648053,59a3f3bdefa272150d3526746ff3475d,made-up midnight stamp
+rename,nhsn/20251210/prelim_20251210T000000.csv.gz,nhsn/20251210/prelim_20251210T150000.csv.gz,2661579,1aae3154552e140695ca0f20df557f5c,made-up midnight stamp
+rename,nhsn/20251212/main_20251212T000000.csv.gz,nhsn/20251212/main_20251212T150000.csv.gz,2661056,4283a40edd6795b49e3116d233a1663f,made-up midnight stamp
+rename,nhsn/20251217/prelim_20251217T000000.csv.gz,nhsn/20251217/prelim_20251217T150000.csv.gz,2675256,6ec696b92d203d5b53d16fadf4a13ef4,made-up midnight stamp
+rename,nhsn/20251219/main_20251219T000000.csv.gz,nhsn/20251219/main_20251219T150000.csv.gz,2674945,5269a1e55d0b2b12a7e1a0f6cd8840cb,made-up midnight stamp
+rename,nhsn/20251224/prelim_20251224T000000.csv.gz,nhsn/20251224/prelim_20251224T150000.csv.gz,2689755,9385eacd30659dc025c08bfb212cad3d,made-up midnight stamp
+rename,nhsn/20251230/main_20251231T000000.csv.gz,nhsn/20251230/main_20251231T150000.csv.gz,2689787,0ee3dc842d03fb6fa45fb3fd575082bd,stamp date is after the folder; moved there by dedup-archive --move-to-earliest
+rename,nhsn/20251231/prelim_20251231T000000.csv.gz,nhsn/20251231/prelim_20251231T150000.csv.gz,2705531,2bd0afa2dcfb0e0a1d68f21469ad1f9d,made-up midnight stamp
+rename,nhsn/20260105/main_20260107T000000.csv.gz,nhsn/20260105/main_20260107T150000.csv.gz,2704931,df9d398a0b2fb52e936144a9ab8f3e07,stamp date is after the folder; moved there by dedup-archive --move-to-earliest
+rename,nhsn/20260107/prelim_20260107T000000.csv.gz,nhsn/20260107/prelim_20260107T150000.csv.gz,2721070,fe8a37d48c84fe36fef08780bc1a666b,made-up midnight stamp
+rename,nhsn/20260109/main_20260109T000000.csv.gz,nhsn/20260109/main_20260109T150000.csv.gz,2720496,e2fd5b79e0e8408319325ce6c9a568f1,made-up midnight stamp
+rename,nhsn/20260114/prelim_20260116T000000.csv.gz,nhsn/20260114/prelim_20260116T150000.csv.gz,2736023,0c061392aa51b314af0e73c358c8afcb,stamp date is after the folder; moved there by dedup-archive --move-to-earliest
+rename,nhsn/20260116/main_20260121T000000.csv.gz,nhsn/20260116/main_20260121T150000.csv.gz,4438204,bd75f54d96eed08fcb9c3ed685216908,stamp date is after the folder; moved there by dedup-archive --move-to-earliest
+delete,nhsn/20260116/main_20260121T000000.parquet,,7628940,e86c90b52ae182030f9e33536bb4c1e3,weekendingdate is null in every row
+rename,nhsn/20260121/prelim_20260121T000000.csv.gz,nhsn/20260121/prelim_20260121T150000.csv.gz,4561968,5e7b62620c443168f2081dfdaa0dfb87,made-up midnight stamp
+rename,nhsn/20260123/main_20260123T000000.csv.gz,nhsn/20260123/main_20260123T150000.csv.gz,4447854,f0cf8b714c28177fb7b3a75457d9b9ca,made-up midnight stamp
+rename,nhsn/20260128/prelim_20260128T000000.csv.gz,nhsn/20260128/prelim_20260128T150000.csv.gz,4530171,575f71ba2adabd640bf58164b082a39a,made-up midnight stamp
+rename,nhsn/20260130/main_20260130T000000.csv.gz,nhsn/20260130/main_20260130T150000.csv.gz,4528769,678f62eb5207da7f2efba04113f94fc2,made-up midnight stamp
+rename,nhsn/20260211/prelim_20260211T000000.csv.gz,nhsn/20260211/prelim_20260211T150000.csv.gz,4422341,cd2a7f8dacc04b0b4ad306873d8fa937,made-up midnight stamp
+delete,nhsn/20260225/prelim_20260225T000000.csv.gz,,4446003,cd23295f562976caf71e98201d035751,identical to nhsn/20260218/prelim_20260218T162301.csv.gz apart from formatting
+delete,nhsn/20260227/main_20260227T000000.csv.gz,,4469046,0014afc1eacbd1f980c2ca10b5df101c,identical to nhsn/20260227/main_20260227T162451.csv.gz apart from formatting
+delete,nhsn/20260304/prelim_20260304T000000.csv.gz,,4493294,d057b28bc4fd176484c769491e9a4075,identical to nhsn/20260304/prelim_20260304T170138.csv.gz apart from formatting
+delete,nhsn/20260306/main_20260306T000000.csv.gz,,4510053,814ec134c3cc5bd29fa6d4030fc538a3,identical to nhsn/20260306/main_20260306T161230.csv.gz apart from formatting
+delete,nhsn/20260313/main_20260313T000000.csv.gz,,4533776,56cd227cb186deef42987297242bc130,identical to nhsn/20260313/main_20260313T165045.csv.gz apart from formatting
+delete,nhsn/20260318/prelim_20260318T000000.csv.gz,,4601286,8c00b96d646b17d57eef39e6624af4f0,identical to nhsn/20260318/prelim_20260318T161700.csv.gz apart from formatting
+delete,nhsn/20260320/main_20260320T000000.csv.gz,,4600477,d79038a875e048aa2b06d526010e5eff,identical to nhsn/20260320/main_20260320T142726.csv.gz apart from formatting
+rename,nhsn/20260325/prelim_20260325T000000.csv.gz,nhsn/20260325/prelim_20260325T150000.csv.gz,4580935,1c5768c0dd48a785586b50c01a05b588,made-up midnight stamp
+delete,nhsn/20260327/main_20260327T000000.csv.gz,,4580028,179b3f127f3c1a253e1f16448ff9b43a,identical to nhsn/20260327/main_20260327T133253.csv.gz apart from formatting
+delete,nhsn/20260401/prelim_20260401T000000.csv.gz,,4602999,aaaeeca3ecf6c922a484c765d2062f1c,identical to nhsn/20260401/prelim_20260401T160110.csv.gz apart from formatting
+delete,nhsn/20260403/main_20260403T000000.csv.gz,,4602710,deef92ee29f38943faec388b36908c5b,identical to nhsn/20260403/main_20260403T141047.csv.gz apart from formatting
+delete,nhsn/20260410/main_20260410T000000.csv.gz,,4703754,63c7adfec94f17c0c7f4a009bb33706d,identical to nhsn/20260410/main_20260410T163316.csv.gz apart from formatting
+delete,nhsn/20260415/prelim_20260415T000000.csv.gz,,4725359,ac51d90ac6c882a84a8c74d8fb7089de,identical to nhsn/20260415/prelim_20260415T154711.csv.gz apart from formatting
+rename,nhsn/20260417/main_20260417T000000.csv.gz,nhsn/20260417/main_20260417T150000.csv.gz,4724782,5e51281cc00ef225eaaaa210a5829e08,made-up midnight stamp
+delete,nhsn/20260422/prelim_20260422T000000.csv.gz,,4653536,da054a5fa07c0401596744b1641a4c23,identical to nhsn/20260422/prelim_20260422T153210.csv.gz apart from formatting
+delete,nhsn/20260424/main_20260424T000000.csv.gz,,4652974,9b68eecf0c9ae29ae1f53149de04e729,identical to nhsn/20260424/main_20260424T135229.csv.gz apart from formatting
+delete,nhsn/20260501/main_20260501T000000.csv.gz,,4669720,fc43bc4c38e95fe43c52dc94e3edfc7e,identical to nhsn/20260501/main_20260501T135036.csv.gz apart from formatting
+delete,nhsn/20260506/prelim_20260506T000000.csv.gz,,4691513,f2abc4d3199a35f865726f34306020c9,identical to nhsn/20260506/prelim_20260506T142820.csv.gz apart from formatting
+delete,nhsn/20260508/main_20260508T000000.csv.gz,,4690895,362a325c8856744869fc702ed4d79272,identical to nhsn/20260508/main_20260508T133300.csv.gz apart from formatting
+rename,nhsn/20260513/prelim_20260513T000000.csv.gz,nhsn/20260513/prelim_20260513T150000.csv.gz,4709725,1fb8f4f305e44ebe8b9fb6b56ee5909b,made-up midnight stamp
+delete,nhsn/20260515/main_20260515T000000.csv.gz,,4709445,5fb79c592b383963a0761bbce63698e1,identical to nhsn/20260515/main_20260515T135149.csv.gz apart from formatting

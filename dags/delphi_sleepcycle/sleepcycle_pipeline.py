@@ -17,10 +17,10 @@ from datetime import datetime
 from pathlib import Path
 
 from airflow.sdk import dag, task
-from airflow.sdk.exceptions import AirflowFailException
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_sleepcycle.utils.constants as CONST
+from dags.common.core.queue_ts import nominal_ts_from_key
 from dags.common.pipeline.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
 from dags.common.pipeline.utils.crosswalk import resolve_crosswalk_table_task
@@ -68,13 +68,9 @@ def sleepcycle():
         # the table prefix is just the pipeline id.
         table_prefix = CONST.PIPELINE_ID
 
-        source_date = asset_metadata.get("source_date", None)
-        if source_date is None:
-            raise AirflowFailException("Expected 'source_date' in asset metadata. Check upstream asset events.")
         file_ts = re.search(r"(\d{8}T\d{6})", asset_metadata["filename"]).group(1).lower()
-        # The release date, like every other pipeline (docs/REPORT_TIME.md). Same-day
-        # pulls share it, so a later one overwrites the earlier in place.
-        report_ts_nominal = source_date
+        # The key stamp, so each of the day's pulls is its own version (docs/REPORT_TIME.md).
+        report_ts_nominal = nominal_ts_from_key(asset_metadata["filename"])
 
         versioning_config = resolve_config_bundle(
             GLOBAL_CONST.VERSIONING_CONFIG, triggering_asset_events, CONST.ASSET, context

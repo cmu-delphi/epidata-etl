@@ -511,6 +511,14 @@ def enqueue_and_wait_for_capacity(
     )
 
 
+def remove_from_run_queue(pg_hook, dag_id: str, source: str, queue_key: str, pipeline_run_schema: str = "versioning"):
+    """Delete the run_queue entry that `enqueue_and_wait_for_capacity` added."""
+    pg_hook.run(
+        f"DELETE FROM {pipeline_run_schema}.run_queue WHERE dag_id = %s AND source = %s AND queue_key = %s",
+        parameters=(dag_id, source, queue_key),
+    )
+
+
 def throttle_asset_event(
     context,
     dag_id: str,

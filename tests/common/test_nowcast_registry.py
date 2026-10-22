@@ -21,7 +21,9 @@ CONFIG = {
     "model": "delphirf",
     "signal": "sig_a",
     "params": {"temporal_resol": ["weekly"], "lag_pad": 1, "exogenous_signals": ["sig_b"]},
+    "geo_groups": [["nation", "state"]],
 }
+SPLIT_CONFIG = {**CONFIG, "geo_groups": [["nation"], ["state"]]}
 
 
 def test_registry_params_matches_run_nowcast_r_serialization():
@@ -57,8 +59,9 @@ def registry(pg_hook_delphi):
     for train_data_end, data_hash in [("2026-04-15", "a"), ("2026-04-22", "b"), ("2026-04-29", "c")]:
         run_ids[train_data_end] = pg_hook_delphi.get_first(
             "INSERT INTO nowcast_registry.model_artifacts"
-            " (source, signal, nowcaster, artifact_id, train_data_start, train_data_end, data_hash, params)"
-            " VALUES (%s, 'sig_a', 'delphirf', %s, '2025-01-01', %s, %s, %s::jsonb) RETURNING run_id",
+            " (source, signal, nowcaster, artifact_id, train_data_start, train_data_end, data_hash, params, geo_types)"
+            " VALUES (%s, 'sig_a', 'delphirf', %s, '2025-01-01', %s, %s, %s::jsonb, ARRAY['nation', 'state'])"
+            " RETURNING run_id",
             parameters=(PIPELINE_ID, ARTIFACT_ID, train_data_end, data_hash * 64, params_json),
         )[0]
     pg_hook_delphi.run(f"CREATE SCHEMA {PREDICTIONS_SCHEMA}")
@@ -107,6 +110,23 @@ def test_missing_report_dates_treats_other_exclusions_as_a_new_artifact(registry
     assert missing_report_dates(registry, report_dates, {PIPELINE_ID: [CONFIG]}, "Wed", None) == {
         PIPELINE_ID: report_dates
     }
+
+
+def test_missing_report_dates_is_per_geo_group(registry):
+    params_json = json.dumps(registry_params(SPLIT_CONFIG, "Wed", EXCLUSIONS))
+    registry.run(
+        "INSERT INTO nowcast_registry.model_artifacts"
+        " (source, signal, nowcaster, artifact_id, train_data_start, train_data_end, data_hash, params, geo_types)"
+        " VALUES (%s, 'sig_a', 'delphirf', %s, '2025-01-01', '2026-05-06', %s, %s::jsonb, ARRAY['nation'])",
+        parameters=(PIPELINE_ID, ARTIFACT_ID, "d" * 64, params_json),
+    )
+    report_dates = ["2026-05-06 00:00:00"]
+    assert missing_report_dates(registry, report_dates, {PIPELINE_ID: [SPLIT_CONFIG]}, "Wed", EXCLUSIONS) == {
+        PIPELINE_ID: report_dates
+    }
+    assert missing_report_dates(
+        registry, report_dates, {PIPELINE_ID: [{**CONFIG, "geo_groups": [["nation"]]}]}, "Wed", EXCLUSIONS
+    ) == {PIPELINE_ID: []}
 
 
 def test_drop_nowcasts_dry_run_changes_nothing(registry):

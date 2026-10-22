@@ -29,6 +29,7 @@ Default profile is local.
 """
 
 import contextlib
+import csv
 import datetime
 import gzip
 import hashlib
@@ -1705,13 +1706,21 @@ def _sync_down(profile: Profile, prefix: str, dest: Path, *, delete: bool, dry_r
 
 
 def _sync_across(src: Profile, src_prefix: str, dst: Profile, dst_prefix: str, *, delete: bool, dry_run: bool) -> None:
-    """Sync one bucket prefix to another (staged through a temp file per object)."""
+    """Sync one bucket prefix to another.
+
+    Within one bucket each object is a server-side copy. Across buckets it is staged
+    through a temp file, since the two profiles have separate credentials.
+    """
     import tempfile
 
     src_prefix, dst_prefix = _norm_prefix(src_prefix), _norm_prefix(dst_prefix)
     with _aws_session(src) as (_s, src_client, src_bucket):
         src_objs = _remote_objects(src_client, src_bucket, src_prefix)
         with _aws_session(dst) as (_s2, dst_client, dst_bucket):
+            same_bucket = src_bucket == dst_bucket
+            if same_bucket and (dst_prefix.startswith(src_prefix) or src_prefix.startswith(dst_prefix)):
+                typer.echo(f"{src_prefix!r} and {dst_prefix!r} overlap in one bucket.", err=True)
+                raise typer.Exit(1)
             dst_objs = _remote_objects(dst_client, dst_bucket, dst_prefix)
             wanted: set[str] = set()
             for key, obj in sorted(src_objs.items()):
@@ -1725,7 +1734,11 @@ def _sync_across(src: Profile, src_prefix: str, dst: Profile, dst_prefix: str, *
                     print(f"  skip   {dst_key}")
                     continue
                 print(f"  copy   {key} -> {dst_key}")
-                if not dry_run:
+                if dry_run:
+                    continue
+                if same_bucket:
+                    dst_client.copy({"Bucket": src_bucket, "Key": key}, dst_bucket, dst_key)
+                else:
                     with tempfile.NamedTemporaryFile() as tmp:
                         src_client.download_file(src_bucket, key, tmp.name)
                         dst_client.upload_file(tmp.name, dst_bucket, dst_key)
@@ -1779,6 +1792,130 @@ def s3_sync(
     else:
         _sync_across(src_profile, src_loc, dst_profile, dst_loc, delete=delete, dry_run=dry_run)
     print("\n(Dry run — nothing changed.)" if dry_run else "\nDone.")
+
+
+# ---------------------------------------------------------------------------
+# Raw-file manifests — renames and deletes recorded as a CSV in tools/raw_fixes/
+# (action, key, new_key, size, md5, reason) and applied to a bucket or a local
+# mirror. See docs/REPORT_TIME.md, "Fixing raw file timestamps".
+# ---------------------------------------------------------------------------
+class _LocalStore:
+    """A local directory laid out like the bucket (e.g. _local/prod_bucket_mirror)."""
+
+    def __init__(self, root: Path):
+        self.root = root
+
+    def stat(self, keys: set[str]) -> dict[str, tuple[int, str]]:
+        """{key: (size, md5)} for the KEYS that exist."""
+        return {k: (p.stat().st_size, _local_md5(p)) for k in keys if (p := self.root / k).is_file()}
+
+    def rename(self, key: str, new_key: str) -> None:
+        (self.root / new_key).parent.mkdir(parents=True, exist_ok=True)
+        (self.root / key).rename(self.root / new_key)
+
+    def delete(self, key: str) -> None:
+        (self.root / key).unlink()
+
+
+class _S3Store:
+    """A profile's bucket. A rename is a server-side copy followed by a delete."""
+
+    def __init__(self, client, bucket: str):
+        self.client, self.bucket = client, bucket
+
+    def stat(self, keys: set[str]) -> dict[str, tuple[int, str]]:
+        """{key: (size, ETag)} for the KEYS that exist. Multipart ETags contain a '-'."""
+        out = {}
+        for prefix in sorted({k.split("/", 1)[0] + "/" for k in keys}):
+            for key, obj in _remote_objects(self.client, self.bucket, prefix).items():
+                if key in keys:
+                    out[key] = (obj["Size"], obj["ETag"].strip('"'))
+        return out
+
+    def rename(self, key: str, new_key: str) -> None:
+        self.client.copy({"Bucket": self.bucket, "Key": key}, self.bucket, new_key)
+        self.client.delete_object(Bucket=self.bucket, Key=key)
+
+    def delete(self, key: str) -> None:
+        self.client.delete_object(Bucket=self.bucket, Key=key)
+
+
+def _matches(found: tuple[int, str] | None, size: int, md5: str) -> bool:
+    """True when FOUND is the object the manifest row describes (size, and md5 unless multipart)."""
+    return found is not None and found[0] == size and ("-" in found[1] or found[1] == md5)
+
+
+def _plan_manifest(rows: list[dict], found: dict[str, tuple[int, str]], *, allow_missing: bool) -> list[tuple[str, dict]]:
+    """Classify each row as do, done, missing or error. Done rows make a rerun safe."""
+    plan = []
+    for row in rows:
+        size, md5 = int(row["size"]), row["md5"]
+        src, dst = found.get(row["key"]), found.get(row["new_key"]) if row["new_key"] else None
+        if row["action"] not in ("rename", "delete"):
+            status = "error: unknown action"
+        elif src is not None and not _matches(src, size, md5):
+            status = "error: object changed since the manifest was written"
+        elif row["action"] == "delete":
+            status = "do" if src else "done"
+        elif src and dst:
+            status = "error: both key and new_key exist"
+        elif src:
+            status = "do"
+        elif _matches(dst, size, md5):
+            status = "done"
+        elif dst:
+            status = "error: new_key exists with other content"
+        else:
+            status = "missing" if allow_missing else "error: key not found"
+        plan.append((status, row))
+    return plan
+
+
+@app.command()
+def s3_apply_manifest(
+    manifest: Path = typer.Argument(..., help="Manifest CSV, e.g. tools/raw_fixes/2026-10-13_nhsn_stamps.csv."),
+    target: str = typer.Argument(..., help="Local bucket root (e.g. _local/prod_bucket_mirror) or '<profile>:'."),
+    allow_missing: bool = typer.Option(False, help="Skip rows whose key isn't at TARGET, e.g. in a partial mirror."),
+    dry_run: bool = typer.Option(True, help="Plan only. Pass --no-dry-run to apply."),
+):
+    """Apply a raw-file manifest of renames and deletes to a bucket or a local mirror.
+
+    Every row is checked before anything changes. A key must still have the size and
+    md5 the manifest recorded, so the change only touches the files the generator
+    looked at. Rows already applied count as done, so a rerun is safe.
+    """
+    with open(manifest, newline="") as fh:
+        rows = list(csv.DictReader(fh))
+    profile, loc = _parse_s3_location(target)
+
+    with contextlib.ExitStack() as stack:
+        if profile is None:
+            store = _LocalStore(Path(loc))
+        else:
+            _s, client, bucket = stack.enter_context(_aws_session(profile))
+            store = _S3Store(client, bucket)
+        found = store.stat({r["key"] for r in rows} | {r["new_key"] for r in rows if r["new_key"]})
+        plan = _plan_manifest(rows, found, allow_missing=allow_missing)
+
+        for status, row in plan:
+            arrow = f" -> {row['new_key']}" if row["new_key"] else ""
+            print(f"  {status:8} {row['action']:6} {row['key']}{arrow}")
+        counts = Counter(s.split(":")[0] for s, _ in plan)
+        print("\n  " + "  ".join(f"{s}={counts[s]}" for s in ("do", "done", "missing", "error")))
+        if counts["error"]:
+            typer.echo("Errors found; nothing changed.", err=True)
+            raise typer.Exit(1)
+        if dry_run:
+            print("\n(Dry run — nothing changed.)")
+            return
+        for status, row in plan:
+            if status != "do":
+                continue
+            if row["action"] == "rename":
+                store.rename(row["key"], row["new_key"])
+            else:
+                store.delete(row["key"])
+        print(f"\nApplied {counts['do']} change(s).")
 
 
 CROSSWALK_DIR = Path(__file__).parents[1] / "tests" / "data" / "full" / "geomap"
@@ -2389,7 +2526,7 @@ def _dedup_apply(to_delete: list[Path], to_move: list[tuple[Path, Path]], data_d
 
 @app.command()
 def dedup_archive(
-    data_dir: Path = typer.Argument(..., help="Root of the archive (e.g. _local/bucket_merge)."),
+    data_dir: Path = typer.Argument(..., help="Root of the archive (e.g. _local/prod_bucket_mirror)."),
     per_source: bool = typer.Option(
         True, help="Dedup each top-level subdir independently so unrelated schemas never interact."
     ),
@@ -2531,7 +2668,7 @@ def _merge_plan(
 
 @app.command()
 def merge_archives(
-    data_dir: Path = typer.Argument(..., help="Root of the deduped merge tree (e.g. _local/bucket_merge)."),
+    data_dir: Path = typer.Argument(..., help="Root of the prod bucket mirror (e.g. _local/prod_bucket_mirror)."),
     dry_run: bool = typer.Option(True, help="Plan only. Pass --no-dry-run to apply."),
 ):
     """Collapse the per-bucket level: <source>/<bucket>/<date>/file -> <source>/<date>/file.

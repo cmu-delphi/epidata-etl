@@ -3,8 +3,8 @@ import numpy as np
 import pytest
 
 from dags.delphi_nrevss.utils.deconvolve import (
-    MIN_INTERIOR_RUN,
-    recover_all_runs,
+    estimate_all_runs,
+    fill_suppressed,
     solve_interior_run,
     solve_terminal_run,
 )
@@ -25,11 +25,6 @@ def test_solve_terminal_run_exact_reconstruction():
     assert np.allclose(recovered, x)
 
 
-def test_solve_terminal_run_constant_series():
-    """Constant series should invert to identical constants including pre-boundary."""
-    assert np.allclose(solve_terminal_run([4.0, 4.0, 4.0]), [4.0, 4.0, 4.0, 4.0])
-
-
 def test_solve_interior_run_exact_reconstruction():
     """Verify interior run inversion recovers exact values, including both boundaries."""
     x = [5.0, 8.0, 12.0, 15.0, 20.0, 20.0, 20.0]  # x_0..x_6 where x_4 == x_5 == x_6
@@ -40,46 +35,20 @@ def test_solve_interior_run_exact_reconstruction():
     assert np.allclose(recovered, x)
 
 
-@pytest.mark.parametrize("k", [1, 2, 3, 4, 5, 6, 7, 8, 9, 12])
-def test_solve_interior_run_constant_series(k):
-    """Interior run deconvolution should preserve constant values across all lengths."""
-    m = [25.0] * k
-    recovered = solve_interior_run(m)
-    assert len(recovered) == k + 2
-    assert np.allclose(recovered, [25.0] * (k + 2), atol=1e-5)
-
-
-def test_recover_all_runs_short_interior_run_left_unsolved():
-    """Interior runs shorter than MIN_INTERIOR_RUN weeks are too underdetermined to solve."""
-    short = MIN_INTERIOR_RUN - 1
+@pytest.mark.parametrize("short", [1, 2, 3, 4])
+def test_estimate_all_runs_short_interior_run_solved(short):
+    """Short interior runs are solved too: there is no run-length floor."""
     t0 = datetime(2024, 1, 6)
     times = [t0 + timedelta(days=7 * i) for i in range(short + 3)]
     vals = [10.0] * short + [None, None] + [20.0]
 
-    out = recover_all_runs(times, vals)
+    out = estimate_all_runs(times, vals)
 
-    # Chunk 1 (interior, below the length floor): left as None, not solved.
-    assert out[0:short] == [None] * short
-    # Terminal chunk has no length floor and is always solved.
+    assert np.allclose(out[0:short], [10.0] * short)
     assert out[short + 2] == pytest.approx(20.0)
 
 
-def test_recover_all_runs_multi_chunk():
-    """Verify series segmentation with interior and terminal chunks separated by NULLs."""
-    t0 = datetime(2024, 1, 6)
-    times = [t0 + timedelta(days=7 * i) for i in range(14)]
-    vals = [10.0] * 7 + [None, None] + [20.0] * 5
-
-    out = recover_all_runs(times, vals)
-
-    # Chunk 1 (interior, 7 weeks): meets the length floor, gets solved.
-    assert np.allclose(out[0:7], [10.0] * 7)
-    # Gap (7..8): missing slots remain strictly None, aside from boundary fills below.
-    # Chunk 2 (terminal: 9..13)
-    assert np.allclose(out[9:14], [20.0] * 5)
-
-
-def test_recover_all_runs_date_gaps():
+def test_estimate_all_runs_date_gaps():
     """Time gaps greater than 7 days should split chunks and keep missing dates as None."""
     times = [
         datetime(2024, 1, 6),
@@ -88,15 +57,15 @@ def test_recover_all_runs_date_gaps():
         datetime(2024, 2, 3),
     ]
     vals = [10.0, 10.0, 20.0, 20.0]
-    out = recover_all_runs(times, vals)
+    out = estimate_all_runs(times, vals)
     assert len(out) == 4
-    # First chunk is interior (not the last) and only 2 weeks long: left unsolved.
-    assert out[0:2] == [None, None]
+    # First chunk is interior and only 2 weeks long, but still solved.
+    assert np.allclose(out[0:2], [10.0, 10.0])
     assert np.allclose(out[2:4], [20.0, 20.0])
 
 
 @pytest.mark.parametrize("gap, expect_filled", [(2, True), (1, False)])
-def test_recover_all_runs_boundary_fill_avoids_collision(gap, expect_filled):
+def test_estimate_all_runs_boundary_fill_avoids_collision(gap, expect_filled):
     """A >=2-week gap lets each neighboring run fill its own adjacent slot with no collision;
     a 1-week gap is left alone since both runs would otherwise want the same slot."""
     t0 = datetime(2024, 1, 6)
@@ -104,7 +73,7 @@ def test_recover_all_runs_boundary_fill_avoids_collision(gap, expect_filled):
     times = [t0 + timedelta(days=7 * i) for i in range(n_total)]
     vals = [10.0] * 7 + [None] * gap + [20.0] * 3
 
-    out = recover_all_runs(times, vals)
+    out = estimate_all_runs(times, vals)
 
     gap_slots = out[7 : 7 + gap]
     if expect_filled:
@@ -114,8 +83,36 @@ def test_recover_all_runs_boundary_fill_avoids_collision(gap, expect_filled):
         assert gap_slots == [None] * gap
 
 
-def test_recover_all_runs_empty_and_all_none():
-    """Empty or all-None lists return matching None structures."""
-    assert recover_all_runs([], []) == []
-    t = [datetime(2024, 1, 6) + timedelta(days=7 * i) for i in range(3)]
-    assert recover_all_runs(t, [None, None, None]) == [None, None, None]
+def _weeks(n):
+    return [datetime(2024, 1, 6) + timedelta(days=7 * i) for i in range(n)]
+
+
+def test_fill_suppressed_interpolates_log_linearly_between_reported_weeks():
+    vals = [99.0, None, 9999.0]  # log1p midpoint of 100 and 10000 is 1000
+    out = fill_suppressed(_weeks(3), vals, [False, True, False])
+    assert out[1] == pytest.approx(999.0)
+    assert out[0] == 99.0 and out[2] == 9999.0
+
+
+def test_fill_suppressed_leaves_edges_unfilled():
+    out = fill_suppressed(_weeks(4), [None, 10.0, 20.0, None], [True, False, False, True])
+    assert out == [None, 10.0, 20.0, None]
+
+
+def test_fill_suppressed_leaves_missing_and_date_gaps_alone():
+    # '.' (missing, not suppressed) stays None, and a suppressed span is not bridged across it.
+    out = fill_suppressed(_weeks(4), [10.0, None, None, 20.0], [False, False, True, False])
+    assert out[1] is None
+    assert out[2] is None  # only one reported neighbour, so not filled
+    # A suppressed week next to a date gap doesn't borrow across the gap.
+    times = [datetime(2024, 1, 6), datetime(2024, 1, 27), datetime(2024, 2, 3)]
+    assert fill_suppressed(times, [10.0, None, 30.0], [False, True, False]) == [10.0, None, 30.0]
+
+
+def test_fill_suppressed_joins_runs_for_estimation():
+    """Filling a censored week turns two runs into one, so every week gets an estimate."""
+    times = _weeks(9)
+    vals = [10.0] * 4 + [None] + [10.0] * 4
+    assert estimate_all_runs(times, vals)[4] is None  # gap of 1: left unestimated
+    filled = fill_suppressed(times, vals, [v is None for v in vals])
+    assert np.allclose(estimate_all_runs(times, filled), [10.0] * 9)

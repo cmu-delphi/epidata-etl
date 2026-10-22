@@ -10,6 +10,7 @@ from airflow.configuration import conf
 from airflow.providers.cncf.kubernetes.operators.pod import KubernetesPodOperator
 
 import dags.common.core.constants as GLOBAL_CONST
+from dags.common.pipeline.nowcast.resources import PARALLEL_CORES_KEY, load_rules, resolve_pod_resources
 
 logger = logging.getLogger("airflow.task")
 
@@ -93,6 +94,15 @@ def run_nowcast_container(
         "PGUSER": conn.login,
         "PGPASSWORD": conn.password or "",
     }
+    pod_attributes = {
+        "pipeline": pipeline_id,
+        "source": source or pipeline_id,
+        "model": nowcast_config["model"],
+        "signal": nowcast_config["signal"],
+    }
+    resources = resolve_pod_resources(load_rules(), pod_attributes, nowcast_config["geo_type"])
+    parallel_cores = resources.pop(PARALLEL_CORES_KEY, None)
+    env_vars = pg_env | ({"NOWCAST_PARALLEL_CORES": str(parallel_cores)} if parallel_cores else {})
 
     if GLOBAL_CONST.RUNTIME_ENVIRONMENT == "local":
         import docker
@@ -105,6 +115,7 @@ def run_nowcast_container(
                 "signal": nowcast_config["signal"],
                 "image": NOWCAST_R_IMAGE,
                 "report_ts_nominal": report_ts_nominal,
+                "parallel_cores": parallel_cores or 1,
             },
         )
         logger.info("Nowcast command: %s", " ".join(command))
@@ -114,7 +125,7 @@ def run_nowcast_container(
         container = client.containers.run(
             image=NOWCAST_R_IMAGE,
             command=command,
-            environment=pg_env,
+            environment=env_vars,
             network_mode="host",
             volumes={
                 "/nowcast-src/delphi-api-nowcasters": {
@@ -139,6 +150,14 @@ def run_nowcast_container(
         task_id = f"nowcast_{pipeline_id}_{nowcast_config['model']}_{nowcast_config['signal']}"
         safe_task_id = "".join(ch if ch.isalnum() or ch == "_" else "_" for ch in task_id).lower()[:250]
         pull_secrets = _parse_image_pull_secrets() or None
+        # Requests equal limits, like the deployment default, so pods keep the Guaranteed QoS class.
+        container_resources = (
+            importlib.import_module("kubernetes.client.models").V1ResourceRequirements(
+                requests=resources, limits=resources
+            )
+            if resources
+            else None
+        )
 
         logger.info(
             "Launching nowcast KubernetesPodOperator task",
@@ -153,6 +172,8 @@ def run_nowcast_container(
                 "command": command,
                 "image_pull_secret_name": NOWCAST_K8S_IMAGE_PULL_SECRET_NAME,
                 "has_image_pull_secrets": bool(pull_secrets),
+                "resources": resources or "deployment default",
+                "parallel_cores": parallel_cores or 1,
             },
         )
 
@@ -161,13 +182,16 @@ def run_nowcast_container(
             name=safe_task_id,
             namespace=NOWCAST_K8S_NAMESPACE,
             image=NOWCAST_R_IMAGE,
+            # NOWCAST_R_IMAGE is a mutable branch tag, so nodes must check the registry each run.
+            image_pull_policy="Always",
             cmds=command[:2],
             arguments=command[2:],
-            env_vars=pg_env,
+            env_vars=env_vars,
             in_cluster=True,
             get_logs=True,
             log_events_on_failure=True,
             image_pull_secrets=pull_secrets,
+            container_resources=container_resources,
             labels={
                 "app.kubernetes.io/name": "epidata-etl",
                 "app.kubernetes.io/component": "nowcast",

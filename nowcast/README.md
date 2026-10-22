@@ -7,11 +7,11 @@ Used by the `nhsn_nowcast` Airflow DAG.
 - DelphiRF: see [their paper](https://journals.plos.org/ploscompbiol/article?id=10.1371/journal.pcbi.1013709) for discussion
 ## Contents
 
-See `install_packages.R` for a list of the packages installed beyond tidyverse.
+See `install_packages.R` for the list of installed packages.
 
 - **epinowcast** + **cmdstanr** + CmdStan — Bayesian nowcasting via Stan
 - **RPostgres** — reads from and writes to the ETL data DB
-- **tidyverse** — via the `rocker/tidyverse` base image
+- **dplyr**, **tidyr**, **purrr** — data munging; the base image is the minimal `rocker/r-ver`
 
 ## Building
 
@@ -37,7 +37,7 @@ CmdStan is compiled from source — this is unavoidable and slow on first build,
 Regenerate the lockfile using the same base image as the Dockerfile, from the `nowcast/` directory:
 
 ```bash
-docker run --rm -v "$PWD:/app" -w /app rocker/tidyverse:4.5.3 Rscript install_packages.R
+docker run --rm -v "$PWD:/app" -w /app rocker/r-ver:4.5.3 Rscript install_packages.R
 ```
 
 This writes a fresh `renv.lock`. Commit it, then rebuild the image.
@@ -66,6 +66,14 @@ The DB connection is read from the environment, not CLI flags:
 | `PGPASSWORD` | Database password |
 
 `NOWCAST_FAST_MODE=1` overrides chain/iteration counts to minimal values, for smoke-testing.
+
+After the import, fit, and write stages, the script logs `memory stage=<stage> current_mib=<n> peak_mib=<n> limit_mib=<n>` from the container's cgroup.
+`limit_mib` is `unlimited` when the container has no memory limit, as in local Docker.
+It also logs `cpu stage=<stage> cores_avg=<n> limit=<n> throttled_pct=<n>` for the time since the previous stage.
+`throttled_pct` is the percent of wall time in which the CPU limit stopped the container: if it is high, more CPU makes the stage faster.
+The R code is single-threaded, so more than 1 CPU does not help.
+Use the peak to size the pod with the `nowcast_pod_resources` Airflow Variable (see the `Nowcasting` wiki page).
+If the pod is OOM-killed, the last logged stage shows how far it got.
 
 ## Local dev notes
 

@@ -1,19 +1,20 @@
 """Pipeline (asset-consumer) tasks for delphi_va_respiratory."""
 
+import re
+from datetime import datetime
 from pathlib import Path
 
 import pendulum
-from airflow.exceptions import AirflowFailException
+from airflow.exceptions import AirflowFailException, AirflowSkipException
 from airflow.sdk import task
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_va_respiratory.utils.constants as CONST
 from dags.common.asset.utils.helper_functions import S3FileMetadata, get_s3_all_files_metadata
+from dags.common.core.queue_ts import nominal_ts_from_key, queue_ts_from_key
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.pipeline.operators.geomap_operator import run_geomap
-from dags.common.pipeline.utils.wilson import wilson_interval
-
-_PER_100K = 100_000
+from dags.common.pipeline.utils.helper_functions import get_asset_metadata, print_asset_metadata, resolve_config_bundle
 
 _SQL_DIR = Path("include/sql/va_respiratory")
 _COMMON_SQL_DIR = Path("include/sql/common")
@@ -22,57 +23,60 @@ _COMMON_SQL_DIR = Path("include/sql/common")
 _LONG_COLS = "signal, geo_type, geo_value, fill_method, time_value, value"
 
 
-# Routes the two signals temporal_derivatives.sql emits to their two destinations.
-_CUMULATIVE_ONLY = "signal ~ '_cumulative$'"
-_DELTA_ONLY = f"signal ~ '{CONST.DELTA_SUFFIX}$'"
+def resolve_run_config(source: str, context: dict) -> dict:
+    """Asset-event metadata plus this run's dates and temp-table names, for either pipeline.
 
-
-def _extract_sql(from_table: str, to_table: str, geo_res: str, fill_method: str, where: str) -> str:
-    """Copy rows matching ``where`` into ``to_table``, stamping geo_type and fill_method."""
-    return (
-        f"INSERT INTO {to_table} ({_LONG_COLS})\n"
-        f"SELECT signal, '{geo_res}' AS geo_type, geo_value, '{fill_method}' AS fill_method, time_value, value\n"
-        f"FROM {from_table}\n"
-        f"WHERE {where};"
-    )
-
-
-def _extract_complete_cumulative_sql(
-    staging_table: str, long_table: str, from_table: str, crosswalk_pairs: str, from_code: str, geo_res: str
-) -> str:
-    """Insert zero-filled cumulative aggregates, skipping any (signal, date) where an expected
-    child geo didn't report at all that day. A partial rollup would read as a real (misleadingly
-    low) total, unlike a rate, which can absorb a missing contributor by just dropping it from the
-    weighted average. So this only gates the cumulative extraction, not the delta one.
-
-    A facility "reported" if it has a row in ``from_table`` at all, even with a NULL value
-    (suppressed '< 11'). normalize_cases.sql/normalize_vaccines.sql inner-join the raw file, so a
-    facility absent from that day's file has no row, not just a NULL one.
+    Keys are va_respiratory_{source}/{upload date}/{reference date}_{stamp}.csv.gz, so the reference date
+    arrives in the event's `metadata` field. Vaccinations use only the normalized and long tables.
     """
-    return f"""
-INSERT INTO {long_table} ({_LONG_COLS})
-SELECT signal, '{geo_res}' AS geo_type, geo_value, 'zero' AS fill_method, time_value, value
-FROM {staging_table} s
-WHERE {_CUMULATIVE_ONLY}
-  AND NOT EXISTS (
-      SELECT 1 FROM (
-          SELECT d.signal, d.time_value, cw.to_val AS geo_value
-          FROM {from_table} d
-          JOIN {crosswalk_pairs} cw
-            ON d.geo_value = cw.from_val
-           AND cw.from_type = '{from_code}' AND cw.to_type = '{geo_res}'
-          WHERE d.signal ~ '_cumulative$'
-          GROUP BY d.signal, d.time_value, cw.to_val
-          HAVING COUNT(DISTINCT d.geo_value) < (
-              SELECT COUNT(DISTINCT from_val) FROM {crosswalk_pairs}
-              WHERE from_type = '{from_code}' AND to_type = '{geo_res}' AND to_val = cw.to_val
-          )
-      ) incomplete
-      WHERE incomplete.signal = s.signal
-        AND incomplete.time_value = s.time_value
-        AND incomplete.geo_value = s.geo_value
-  );
-"""
+    asset = CONST.ASSETS[source]
+    triggering_asset_events = context["triggering_asset_events"]
+    # Zero events means the DAG was triggered without an asset event (e.g. a manual/direct
+    # trigger). There's nothing to process, and print/get would index an empty list.
+    if len(triggering_asset_events[asset]) == 0:
+        raise AirflowSkipException("No triggering asset events (manual trigger?); nothing to process.")
+    print_asset_metadata(triggering_asset_events, asset)
+    asset_metadata = get_asset_metadata(triggering_asset_events, asset)
+
+    # The asset DAG's emit task carries outlets=[asset], so Airflow fires an asset event even on a
+    # no-op run that found no changed files (extra={}). That's "nothing new", not an error.
+    if not asset_metadata or asset_metadata.get("filename") is None:
+        raise AirflowSkipException("Asset event carried no filename (no new data); nothing to process.")
+
+    source_date = asset_metadata.get("metadata")
+    if source_date is None:
+        raise AirflowFailException("Expected the reference date ('metadata') in asset metadata.")
+    time_value = datetime.strptime(source_date, "%Y%m%d").strftime("%Y-%m-%d")
+    # Earliest sibling of a merged same-issue event; a single-file event's own reference date.
+    window_start_source_date = asset_metadata.get("window_start_source_date", source_date)
+    window_start_time_value = datetime.strptime(window_start_source_date, "%Y%m%d").strftime("%Y-%m-%d")
+    file_ts = re.search(r"(\d{8}T\d{6})", asset_metadata["filename"]).group(1).lower()
+
+    overwrite_flag = asset_metadata.get("overwrite_flag", False) or CONST.RUNTIME_ENVIRONMENT == "local"
+    versioning_config = resolve_config_bundle(GLOBAL_CONST.VERSIONING_CONFIG, triggering_asset_events, asset, context)
+    # run_id token makes the suffix unique per run, so replayed events for the same file get
+    # isolated tables instead of clobbering each other.
+    run_token = re.sub(r"\W+", "", context["run_id"])[-12:]
+    run_suffix = f"{source_date}_{file_ts}_{run_token}"
+    # The run token already makes every name unique within the shared work schema.
+    return {
+        **{k: v for k, v in asset_metadata.items() if k not in versioning_config},
+        "file_ts": file_ts,
+        "time_value": time_value,
+        "window_start_time_value": window_start_time_value,
+        # Versions on the upload stamp, VA's release (docs/REPORT_TIME.md).
+        "report_ts_nominal": nominal_ts_from_key(asset_metadata["filename"]),
+        # The same stamp bounds which S3 files this run may read.
+        "upload_ts": queue_ts_from_key(asset_metadata["filename"]),
+        "normalized_table_name": f"normalized_{run_suffix}",
+        "derived_table_name": f"derived_{run_suffix}",
+        "delta_table_name": f"delta_{run_suffix}",
+        "smoothed_table_name": f"smoothed_{run_suffix}",
+        "long_table_name": f"{CONST.LONG_TABLE_NAME}_{run_suffix}",
+        "temp_table_pattern": f"%{run_suffix}",
+        "overwrite_flag": overwrite_flag,
+        "versioning_config": versioning_config,
+    }
 
 
 def run_va_geomapping(
@@ -80,56 +84,61 @@ def run_va_geomapping(
     context: dict,
     from_table_name: str,
     long_table_name: str,
-    delta_table_name: str,
     from_code: str,
     geos: list[str],
     crosswalk_table_name: str,
+    delta_table_name: str | None = None,
 ) -> None:
     """Aggregate counts from ``from_code`` up to each published geo, splitting the two signals.
 
     Counts sum, and the VA-enrollee crosswalk makes each facility's split enrollee-weighted. A geo
     that is already the source grain (state for vaccines) passes through as fill_method='source';
-    the rest are geomapped with zero-fill. Delta keeps that zero-fill outright, but a cumulative
-    aggregate is withheld entirely for a (signal, date) where an expected child geo didn't report
-    at all. Everything runs in one transaction.
+    the rest are geomapped with ave fill (a missing child takes the enrollee-weighted average of
+    those that reported). Cumulative aggregates are rounded to whole counts and withheld for a
+    (signal, date) where an expected child geo didn't report at all; delta keeps the ave fill
+    outright (see extract_geo.sql). Without a delta_table_name (vaccinations publish cumulative
+    only) just the cumulative rows are extracted. Everything runs in one transaction.
     """
-    from_table = f"{CONST.PIPELINE_ID}.{from_table_name}"
-    long_table = f"{CONST.PIPELINE_ID}.{long_table_name}"
-    delta_table = f"{CONST.PIPELINE_ID}.{delta_table_name}"
-    staging_table = f"{CONST.PIPELINE_ID}.{from_table_name}_geomap_staging"
+    staging_table_name = f"{from_table_name}_geomap_staging"
 
     statements = []
     for geo_res in geos:
-        if geo_res == from_code:
-            statements.append(_extract_sql(from_table, long_table, geo_res, "source", _CUMULATIVE_ONLY))
-            statements.append(_extract_sql(from_table, delta_table, geo_res, "source", _DELTA_ONLY))
-            continue
+        if geo_res != from_code:
+            statements.append(
+                run_geomap(
+                    pg_hook=pg_hook,
+                    context=context,
+                    source=CONST.PIPELINE_ID,
+                    rate_like=False,
+                    missing_fill_ave=True,
+                    from_table_name=from_table_name,
+                    to_table_name=staging_table_name,
+                    from_code=from_code,
+                    to_code=geo_res,
+                    data_col="value",
+                    group_by_cols=["time_value", "signal"],
+                    crosswalk_table_name=crosswalk_table_name,
+                    from_geo_col="geo_value",
+                    return_sql=True,
+                )
+            )
         statements.append(
-            run_geomap(
-                pg_hook=pg_hook,
+            pg_hook.render_sql(
+                sql=_SQL_DIR / "extract_geo.sql",
+                params={
+                    "source": CONST.PIPELINE_ID,
+                    "from_table_name": from_table_name,
+                    "staging_table_name": staging_table_name,
+                    "long_table_name": long_table_name,
+                    "delta_table_name": delta_table_name,
+                    "crosswalk_table_name": crosswalk_table_name,
+                    "from_code": from_code,
+                    "geo_res": geo_res,
+                    "delta_suffix": CONST.DELTA_SUFFIX,
+                },
                 context=context,
-                source=CONST.PIPELINE_ID,
-                rate_like=False,
-                missing_fill_ave=False,
-                from_table_name=from_table_name,
-                to_table_name=f"{from_table_name}_geomap_staging",
-                from_code=from_code,
-                to_code=geo_res,
-                data_col="value",
-                group_by_cols=["time_value", "signal"],
-                crosswalk_table_name=crosswalk_table_name,
-                from_geo_col="geo_value",
-                return_sql=True,
             )
         )
-        statements.append(
-            _extract_complete_cumulative_sql(
-                staging_table, long_table, from_table, f"{crosswalk_table_name}_pairs", from_code, geo_res
-            )
-        )
-        statements.append(_extract_sql(staging_table, delta_table, geo_res, "zero", _DELTA_ONLY))
-        # Truncate after BOTH destinations have read the staging table.
-        statements.append(f"TRUNCATE TABLE {staging_table};")
 
     # The planner underestimates the geo_value/crosswalk overlap and picks a slow nested loop, so
     # force a hash join. statement_timeout turns a runaway bad plan into a normal, retryable task
@@ -142,78 +151,22 @@ def run_va_geomapping(
     )
 
 
-def _rate_and_ci(value, n):
-    """(rate, ci_lower, ci_upper) per 100k, or all-None if value/n can't support one."""
-    if n is None or n <= 0 or value is None:
-        return None, None, None
-    rate = value / n * _PER_100K
-    wl, wh = wilson_interval(value, n)
-    return rate, wl * _PER_100K, wh * _PER_100K
-
-
 def run_rate_and_ci(
     pg_hook: PostgresHookDelphi,
+    context: dict,
     long_table_name: str,
     crosswalk_table_name: str,
 ) -> None:
-    """Add the published rate signals and drop their redundant intermediates.
-
-    Cases: *_cases_7dav -> *_cases_per_100k_7dav. Vaccines: every *_vaccines_..._cumulative
-    (season for all three pathogens, plus RSV's lifetime) keeps its count and gains a parallel
-    *_per_100k, the same _per_100k suffix cases use. Vaccines never publish an incidence signal,
-    so take_7dav skips them. Rate = value / enrollees(geo) * 100k.
-    """
-    long_table = f"{CONST.PIPELINE_ID}.{long_table_name}"
-    pop = {
-        (gt, gv): float(p)
-        for gt, gv, p in pg_hook.get_records(f"SELECT geo_type, geo_val, pop FROM {crosswalk_table_name}_geo_pop")
-    }
-    # Co-located facilities (Long Beach, New York Harbor) are assigned counties they share with
-    # another facility, so those counties' enrollees land in _geo_pop twice for every aggregate geo
-    # they roll up to. Each child's own _pairs population into a geo IS that excess, so subtract it
-    # to leave one enrollee count per county. Facility-grain pop is per-facility and already correct
-    colocated = tuple(CONST.COLOCATED_FACILITIES)
-    if colocated:
-        for gt, gv, excess in pg_hook.get_records(
-            f"SELECT to_type, to_val, SUM(pop) FROM {crosswalk_table_name}_pairs "
-            f"WHERE from_type = 'va_facility' AND from_val IN %s GROUP BY to_type, to_val",
-            parameters=(colocated,),
-        ):
-            if (gt, gv) in pop:
-                pop[(gt, gv)] -= float(excess)
-
-    rows = pg_hook.get_records(
-        f"SELECT signal, geo_type, geo_value, fill_method, time_value, value "
-        f"FROM {long_table} WHERE signal ~ '_cases_7dav$' OR signal ~ '_vaccines_(season|lifetime)_cumulative$'"
-    )
-
-    inserts = []
-    for signal, geo_type, geo_value, fill_method, time_value, value in rows:
-        if signal.endswith("_cases_7dav"):
-            new_signal = signal.replace("_cases_7dav", "_cases_per_100k_7dav")
-        else:
-            new_signal = signal + "_per_100k"
-        rate, lo, hi = _rate_and_ci(value, pop.get((geo_type, geo_value)))
-        inserts.append((new_signal, geo_type, geo_value, fill_method, time_value, rate, lo, hi))
-
-    if inserts:
-        pg_hook.insert_rows(
-            table=long_table,
-            rows=inserts,
-            target_fields=[
-                "signal",
-                "geo_type",
-                "geo_value",
-                "fill_method",
-                "time_value",
-                "value",
-                "ci_lower",
-                "ci_upper",
-            ],
-            commit_every=1000,
-        )
-    pg_hook.run(
-        f"DELETE FROM {long_table} WHERE signal ~ '_cases_7dav$' OR signal ~ '_vaccines_(season|lifetime)_7dav$'"
+    """Add the published per-100k rate signals (with Wilson CI) and drop their intermediates."""
+    pg_hook.run_template(
+        sql=_SQL_DIR / "rate_and_ci.sql",
+        params={
+            "source": CONST.PIPELINE_ID,
+            "long_table_name": long_table_name,
+            "crosswalk_table_name": crosswalk_table_name,
+            "colocated": list(CONST.COLOCATED_FACILITIES),
+        },
+        context=context,
     )
 
 
@@ -221,7 +174,7 @@ def run_rate_and_ci(
 def normalize_and_ci(long_table_name: str, crosswalk_table_name: str, **context):
     """Task wrapper for :func:`run_rate_and_ci`."""
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-    run_rate_and_ci(pg_hook, long_table_name, crosswalk_table_name)
+    run_rate_and_ci(pg_hook, context, long_table_name, crosswalk_table_name)
 
 
 def run_temporal_derivatives(
@@ -254,23 +207,20 @@ def run_take_7dav(
     delta_table_name: str,
     smoothed_table_name: str,
     long_table_name: str,
-    table_prefix: str,
 ) -> None:
-    """Smooth the daily delta into the published ``*_7dav`` rows.
+    """Smooth the daily delta into the published ``*_7dav`` rows (cases only).
 
     The delta lives in its own table, so the shared trailing-window smoother can run over it
     untouched. The result is renamed ``_delta`` -> ``_7dav`` on the way into the long table, where
     it cannot collide with the cumulative rows already there.
     """
-    if table_prefix != "cases":
-        return
     pg_hook.run_template(
         sql=_COMMON_SQL_DIR / "smooth_long_table.sql",
         params={
             "source": CONST.PIPELINE_ID,
             "from_table_name": delta_table_name,
             "to_table_name": smoothed_table_name,
-            # fill_method matters: 'source' (passthrough) and 'zero' (aggregated) are distinct series.
+            # fill_method matters: 'source' (passthrough) and 'ave' (aggregated) are distinct series.
             "partition_cols": ["signal", "geo_type", "geo_value", "fill_method"],
             "value_col": "value",
             "agg": "avg",
@@ -293,10 +243,20 @@ def run_take_7dav(
 
 
 @task(pool="postgres_pool")
-def take_7dav(delta_table_name: str, smoothed_table_name: str, long_table_name: str, table_prefix: str, **context):
-    """Task wrapper for :func:`run_take_7dav`."""
+def smooth_and_trim(
+    delta_table_name: str,
+    smoothed_table_name: str,
+    long_table_name: str,
+    window_start_time_value: str,
+    **context,
+):
+    """Smooth the delta into the *_7dav rows, then drop the warmup rows (cases only).
+
+    One task, since the trim only exists to drop what the smoothing window needed.
+    """
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-    run_take_7dav(pg_hook, context, delta_table_name, smoothed_table_name, long_table_name, table_prefix)
+    run_take_7dav(pg_hook, context, delta_table_name, smoothed_table_name, long_table_name)
+    run_trim_to_publish_window(pg_hook, long_table_name, window_start_time_value)
 
 
 def run_trim_to_publish_window(pg_hook: PostgresHookDelphi, long_table_name: str, window_start_time_value: str) -> None:
@@ -313,20 +273,32 @@ def run_trim_to_publish_window(pg_hook: PostgresHookDelphi, long_table_name: str
 
 
 @task
-def trim_to_publish_window(long_table_name: str, anchor_time_value: str, **context):
-    """Task wrapper for :func:`run_trim_to_publish_window`. anchor_time_value is the window start."""
+def create_run_tables(long_table_name: str, overwrite: bool, delta_table_name: str | None = None, **context):
+    """Create this run's long table, and the cases delta table, in one task."""
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-    run_trim_to_publish_window(pg_hook, long_table_name, anchor_time_value)
+    tables = [(long_table_name, overwrite)] + ([(delta_table_name, True)] if delta_table_name else [])
+    for table_name, table_overwrite in tables:
+        pg_hook.run_template(
+            sql=_COMMON_SQL_DIR / "create_and_overwrite_tables.sql",
+            params={
+                "source": CONST.PIPELINE_ID,
+                "table_name": table_name,
+                "columns": CONST.LONG_TABLE_COLUMN_TYPES,
+                "primary_keys": CONST.LONG_TABLE_PRIMARY_KEYS,
+                "overwrite": table_overwrite,
+            },
+            context=context,
+        )
 
 
 @task(pool="postgres_pool", retries=3, retry_delay=pendulum.duration(minutes=2))
 def va_geomapping(
     from_table_name: str,
     long_table_name: str,
-    delta_table_name: str,
     from_code: str,
     geos: list[str],
     crosswalk_table_name: str,
+    delta_table_name: str | None = None,
     **context,
 ):
     """Task wrapper for :func:`run_va_geomapping`."""
@@ -346,18 +318,18 @@ def va_geomapping(
 def run_normalize_one(
     pg_hook: PostgresHookDelphi,
     context: dict,
-    table_prefix: str,
+    source: str,
     from_table_name: str,
     to_table_name: str,
     time_value: str,
 ) -> None:
-    """Append one raw file's rows to the normalized table, dispatching on data type."""
-    if table_prefix == "cases":
+    """Append one raw file's rows to the normalized table, dispatching on the source."""
+    if source == CONST.CASES:
         sql, extra = (
             "normalize_cases.sql",
             {"pathogen_pairs": list(CONST.PATHOGENS.items())},
         )
-    elif table_prefix == "vaccines":
+    elif source == CONST.VACCINATIONS:
         sql, extra = (
             "normalize_vaccines.sql",
             {
@@ -366,7 +338,7 @@ def run_normalize_one(
             },
         )
     else:
-        raise ValueError(f"Unknown table_prefix {table_prefix!r}; expected 'cases' or 'vaccines'.")
+        raise ValueError(f"Unknown VA source {source!r}.")
     pg_hook.run_template(
         sql=_SQL_DIR / sql,
         params={
@@ -374,6 +346,7 @@ def run_normalize_one(
             "from_table_name": from_table_name,
             "to_table_name": to_table_name,
             "time_value": time_value,
+            "censored_value": CONST.CENSORED_VALUE,
             **extra,
         },
         context=context,
@@ -403,20 +376,21 @@ def select_window_files(
 
     latest: dict[str, S3FileMetadata] = {}
     for f in files:
-        if not lo <= pendulum.from_format(f.source_date, "YYYYMMDD").date() <= hi:
+        # f.metadata is the reference date; f.source_date is the upload-date folder.
+        if not lo <= pendulum.from_format(f.metadata, "YYYYMMDD").date() <= hi:
             continue
         if f.delphi_ts > cutoff:
             continue
-        seen = latest.get(f.source_date)
+        seen = latest.get(f.metadata)
         if seen is None or f.delphi_ts > seen.delphi_ts:
-            latest[f.source_date] = f
+            latest[f.metadata] = f
     return [latest[key] for key in sorted(latest)]
 
 
 def run_stage_window(
     pg_hook: PostgresHookDelphi,
     context: dict,
-    table_prefix: str,
+    source: str,
     normalized_table_name: str,
     window: list[S3FileMetadata],
 ) -> None:
@@ -444,39 +418,42 @@ def run_stage_window(
         run_normalize_one(
             pg_hook,
             context,
-            table_prefix,
+            source,
             scratch,
             normalized_table_name,
-            pendulum.from_format(f.source_date, "YYYYMMDD").to_date_string(),
+            pendulum.from_format(f.metadata, "YYYYMMDD").to_date_string(),
         )
     pg_hook.run(f"DROP TABLE IF EXISTS {CONST.PIPELINE_ID}.{scratch};")
 
 
 @task(pool="postgres_pool", retries=3, retry_delay=pendulum.duration(minutes=2))
 def stage_window(
-    table_prefix: str,
+    source: str,
     normalized_table_name: str,
     anchor_time_value: str,
     as_of: str,
     window_start_time_value: str | None = None,
+    warmup_days: int = CONST.WARMUP_DAYS,
+    forward_days: int = CONST.FORWARD_DAYS,
     **context,
 ) -> list[str]:
-    """Stage the window of raw files this run derives from, and normalize them into one table."""
+    """Stage the window of raw files this run derives from, and normalize them into one table.
+
+    The defaults are the cases window (differencing + smoothing need warmup and forward days);
+    vaccinations publish cumulative only and stage just their own dates (0, 0).
+    """
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     files = get_s3_all_files_metadata(
         GLOBAL_CONST.AWS_CONN_ID,
         GLOBAL_CONST.AWS_S3_BUCKET,
-        CONST.PIPELINE_ID,
-        metadata_prefix=table_prefix,
+        CONST.S3_PREFIXES[source],
         file_suffix=".csv.gz",
     )
-    window = select_window_files(
-        files, anchor_time_value, CONST.WARMUP_DAYS, CONST.FORWARD_DAYS, as_of, window_start_time_value
-    )
+    window = select_window_files(files, anchor_time_value, warmup_days, forward_days, as_of, window_start_time_value)
     if not window:
         raise AirflowFailException(
-            f"No {table_prefix} files in S3 for the window around {anchor_time_value}; "
+            f"No VA {source} files in S3 for the window around {anchor_time_value}; "
             "expected at least the triggering file."
         )
-    run_stage_window(pg_hook, context, table_prefix, normalized_table_name, window)
+    run_stage_window(pg_hook, context, source, normalized_table_name, window)
     return [f.filename for f in window]

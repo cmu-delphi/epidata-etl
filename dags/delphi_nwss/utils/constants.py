@@ -26,6 +26,9 @@ DATASET_MAPPING = {
     "mpox": "xpxn-rzgz",
     "flu_h5": "mtpu-urpp",
 }
+# S3 glob prefix per dataset. "flu*" also matches flu_h5_* files. Each
+# delphi_ts starts with "2", thus "flu_2" matches only flu files.
+S3_METADATA_PREFIX = {disease: disease for disease in DATASET_MAPPING} | {"flu": "flu_2"}
 
 PCR_TARGET_SIGNAL_MAP = {
     "fluav": "flu",
