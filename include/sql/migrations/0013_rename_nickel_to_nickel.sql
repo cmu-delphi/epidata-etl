@@ -22,21 +22,73 @@
 --   check in make_versioning_tasks does not find after_insert_nickel_main and
 --   renders triggers.sql again on the next ingest.
 --
--- Pause the nickel DAGs before this runs. A run of the old DAG after the
--- rename recreates an empty nickel_versioned.main through initialize.sql.
+-- The target schemas can already exist when this runs: the renamed DAGs ran
+-- before the migration (initialize.sql creates nickel_versioned on the first
+-- ingest, make_create_schema_task creates nickel), or an earlier test of the
+-- rename left them behind. That is handled per schema:
+-- - nickel (per-run intermediates): tables left in nickel move into it. A
+--   same-named table already in nickel wins, since it is the newer run of the
+--   same suffix. nickel is dropped once empty.
+-- - nickel_versioned: dropped when it is an empty shell (no rows in main and
+--   no pipeline_runs rows with dag_name = 'nickel'). When it holds data the
+--   migration stops and the error says how to reconcile, because choosing
+--   what to keep is not a decision for a migration to make on its own.
 --
--- Run by hand at merge time against the pipeline database, before the first
--- run of the renamed DAGs. Safe to re-run: every step checks for the old name
--- first. No versioned rows change, so the metadata tables need no rebuild.
+-- Pause the nickel DAGs before this runs, and run it before the renamed
+-- DAGs' first run. A run of the old DAG after the rename recreates an empty
+-- nickel_versioned.main through initialize.sql.
+--
+-- Run by hand at merge time against the pipeline database. One transaction:
+-- it either completes or changes nothing. Safe to re-run: every step checks
+-- for the old name first. No versioned rows change, so the metadata tables
+-- need no rebuild.
 -- =============================================================================
 
 DO $$
+DECLARE
+    leftover record;
+    nickel_rows bigint := 0;
+    nickel_ledger bigint := 0;
 BEGIN
+    -- Per-run intermediates.
     IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'nickel') THEN
-        ALTER SCHEMA nickel RENAME TO nickel;
+        IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'nickel') THEN
+            FOR leftover IN SELECT tablename FROM pg_tables WHERE schemaname = 'nickel' LOOP
+                IF to_regclass(format('nickel.%I', leftover.tablename)) IS NULL THEN
+                    EXECUTE format('ALTER TABLE nickel.%I SET SCHEMA nickel', leftover.tablename);
+                ELSE
+                    EXECUTE format('DROP TABLE nickel.%I', leftover.tablename);
+                END IF;
+            END LOOP;
+            -- No CASCADE: anything other than tables left in nickel stops the migration.
+            DROP SCHEMA nickel;
+        ELSE
+            ALTER SCHEMA nickel RENAME TO nickel;
+        END IF;
     END IF;
 
+    -- Versioned history.
     IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'nickel_versioned') THEN
+        IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'nickel_versioned') THEN
+            IF to_regclass('nickel_versioned.main') IS NOT NULL THEN
+                EXECUTE 'SELECT count(*) FROM nickel_versioned.main' INTO nickel_rows;
+            END IF;
+            SELECT count(*) INTO nickel_ledger FROM versioning.pipeline_runs WHERE dag_name = 'nickel';
+            IF nickel_rows > 0 OR nickel_ledger > 0 THEN
+                RAISE EXCEPTION USING
+                    MESSAGE = format(
+                        'nickel_versioned already holds data: %s rows in main, %s pipeline_runs rows with dag_name = nickel. Nothing was changed.',
+                        nickel_rows, nickel_ledger
+                    ),
+                    HINT = 'Something ran as nickel before this migration (a DAG run after the deploy, or an earlier test of the rename). '
+                        'Pause nickel and nickel_asset_ingestion and note the report_ts_nominal of those runs. If their rows are disposable: '
+                        'DROP SCHEMA nickel_versioned CASCADE; DELETE FROM versioning.pipeline_runs WHERE dag_name = ''nickel''; '
+                        'DELETE FROM versioning.run_queue WHERE dag_id = ''nickel''; re-run this migration; then replay those source dates '
+                        'with nickel_asset_backfill so they version on top of the moved history.';
+            END IF;
+            RAISE NOTICE 'Dropping empty nickel_versioned, created before this migration ran';
+            DROP SCHEMA nickel_versioned CASCADE;
+        END IF;
         ALTER SCHEMA nickel_versioned RENAME TO nickel_versioned;
     END IF;
 
