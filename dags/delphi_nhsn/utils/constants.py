@@ -80,15 +80,44 @@ _NOWCAST_BASE = {
     },
 }
 
+NOWCAST_SIGNALS = [
+    "confirmed_admissions_covid_ew",
+    "confirmed_admissions_flu_ew",
+    "confirmed_admissions_rsv_ew",
+]
+
+# AutoDelphiRF (RevRoute-pooled DelphiRF). The params are the AutoDelphiRF
+# diagnosis for NHSN: target lag 28, 189 training days, lag terms 7 and 14, and
+# Wed/Fri report-day groups. Daily needs smoothed=True because the daily grid
+# holds weekly totals.
+AUTODELPHIRF_PARAMS = {
+    "weekly": {
+        "temporal_resol": "weekly",
+        "ref_lag": 28,
+        "training_days": 189,
+        "lagged_term_list": [7, 14],
+        "pool_by_geo_type": True,
+    },
+    "daily": {
+        "temporal_resol": "daily",
+        "ref_lag": 28,
+        "training_days": 189,
+        "lagged_term_list": [7, 14],
+        "smoothed": True,
+        "weekday_groups": {"wed": ["Wed"], "fri": ["Fri"]},
+        "pool_by_geo_type": True,
+    },
+}
+
 # ref_lag 28 is the target lag that AutoDelphiRF diagnoses for NHSN. Both target lags run until evaluation selects one.
 NOWCAST_CONFIGS = [
     {**_NOWCAST_BASE, "params": {**_NOWCAST_BASE["params"], "ref_lag": ref_lag}, "signal": signal}
     for ref_lag in [182, 28]
-    for signal in [
-        "confirmed_admissions_covid_ew",
-        "confirmed_admissions_flu_ew",
-        "confirmed_admissions_rsv_ew",
-    ]
+    for signal in NOWCAST_SIGNALS
+] + [
+    {"model": "autodelphirf", "geo_groups": _NOWCAST_BASE["geo_groups"], "params": params, "signal": signal}
+    for params in AUTODELPHIRF_PARAMS.values()
+    for signal in NOWCAST_SIGNALS
 ]
 
 # Ignore these files during backfill. These can either be temporary or permanent

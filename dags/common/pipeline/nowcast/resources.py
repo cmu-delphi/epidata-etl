@@ -11,7 +11,7 @@ A rule applies to a pod when each key in its ``match`` equals the attribute of t
 Pods without a matching rule get the default pod size of the Astro deployment.
 ``parallel_cores`` is not a Kubernetes resource: the container gets it as the
 ``NOWCAST_PARALLEL_CORES`` environment variable, the number of worker processes
-that fit geos in parallel (only delphirf uses it). Set it together with ``cpu``. The workers do not
+that fit geos (delphirf) or pools (autodelphirf) in parallel. Set it together with ``cpu``. The workers do not
 use a full core each, so ``parallel_cores`` can be larger than ``cpu``.
 """
 

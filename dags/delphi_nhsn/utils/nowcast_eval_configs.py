@@ -9,6 +9,8 @@ equality ignores key order and numeric formatting, so only the set of key/value
 pairs matters.
 """
 
+from dags.delphi_nhsn.utils.constants import AUTODELPHIRF_PARAMS
+
 # Scaffolding shared by every candidate; not part of the tuned parameter set.
 _BASE = {
     "model": "delphirf",
@@ -38,6 +40,16 @@ EXCLUDE_GEOS: list[tuple[str, str]] = [
 ]
 
 EVAL_CONFIGS = [
+    # --- AutoDelphiRF: weekly/daily x pools per geo type/across geo types -----
+    *[
+        {
+            **_UNIVERSAL,
+            "model": "autodelphirf",
+            "params": {**params, "pool_by_geo_type": pool_by_geo_type},
+        }
+        for params in AUTODELPHIRF_PARAMS.values()
+        for pool_by_geo_type in [True, False]
+    ],
     # --- Weekly candidates ---------------------------------------------------
     {
         **_UNIVERSAL,
