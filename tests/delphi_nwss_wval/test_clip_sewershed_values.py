@@ -24,7 +24,7 @@ PARAMS = {
         "clipped_table_name": CLIPPED,
         "geo_type": CONST.GEO_TYPE,
         "cap_quantile": 1.0,
-        "baseline_resets": [("flu_wval", 8, 1), ("covid_wval", 4, 1), ("covid_wval", 10, 1)],
+        "baseline_resets": [("flu", 8, 1), ("covid", 4, 1), ("covid", 10, 1)],
     }
 }
 FIRST_WEEK = date(2023, 1, 7)
@@ -50,12 +50,12 @@ WEEKS = [FIRST_WEEK + timedelta(weeks=ii) for ii in range((LAST_WEEK - FIRST_WEE
 def _tables(pg_hook_delphi):
     pg_hook_delphi.log_sql = False
     create_postgres_table(pg_hook_delphi, CONST.LONG_TABLE_COLUMNS, f"test_schema.{LONG}")
-    rows = [("flu_wval", CONST.GEO_TYPE, "a", "source", week, _flu_value(week)) for week in WEEKS]
+    rows = [("flu", CONST.GEO_TYPE, "a", "source", week, _flu_value(week)) for week in WEEKS]
     # Less than a year of covid: no cap, so even 1e21 is not clipped.
     rows += [
-        ("covid_wval", CONST.GEO_TYPE, "a", "source", date(2025, 11, 1), 1.0e21),
-        ("covid_wval", CONST.GEO_TYPE, "a", "source", date(2025, 11, 8), 3.0),
-        ("flu_wval", "state", "sa", "ave", date(2025, 11, 8), 1.0e9),
+        ("covid", CONST.GEO_TYPE, "a", "source", date(2025, 11, 1), 1.0e21),
+        ("covid", CONST.GEO_TYPE, "a", "source", date(2025, 11, 8), 3.0),
+        ("flu", "state", "sa", "ave", date(2025, 11, 8), 1.0e9),
     ]
     pg_hook_delphi.insert_rows(f"test_schema.{LONG}", rows, target_fields=list(CONST.LONG_TABLE_COLUMNS))
     run_sql_file(pg_hook_delphi, SQL, PARAMS)
@@ -69,7 +69,7 @@ def _clipped(pg_hook) -> pl.DataFrame:
 
 
 def test_caps_use_all_data_before_each_reset(pg_hook_delphi):
-    caps = get_table_data(pg_hook_delphi, f"test_schema.{CAPS}", "polars").filter(pl.col("signal") == "flu_wval")
+    caps = get_table_data(pg_hook_delphi, f"test_schema.{CAPS}", "polars").filter(pl.col("signal") == "flu")
     # 2022-08-01 and 2023-08-01 start less than a year after the first value, so they
     # take the next cap. 2024-08-01: max before it is 4. 2025-08-01: max before it is 1000.
     assert dict(caps.select("period_start", "cap").iter_rows()) == {
@@ -81,7 +81,7 @@ def test_caps_use_all_data_before_each_reset(pg_hook_delphi):
 
 
 def test_values_are_clipped_at_the_cap_of_their_period(pg_hook_delphi):
-    flu = dict(_clipped(pg_hook_delphi).filter(pl.col("signal") == "flu_wval").select("time_value", "value").iter_rows())
+    flu = dict(_clipped(pg_hook_delphi).filter(pl.col("signal") == "flu").select("time_value", "value").iter_rows())
     assert flu[date(2023, 1, 7)] == 2.0
     assert flu[date(2024, 7, 27)] == 4.0
     # 2024-08-01 period, cap 4.
@@ -94,9 +94,9 @@ def test_values_are_clipped_at_the_cap_of_their_period(pg_hook_delphi):
 
 
 def test_signal_with_less_than_a_year_of_data_is_not_clipped(pg_hook_delphi):
-    covid = _clipped(pg_hook_delphi).filter(pl.col("signal") == "covid_wval")
+    covid = _clipped(pg_hook_delphi).filter(pl.col("signal") == "covid")
     assert sorted(covid["value"].to_list()) == [3.0, 1.0e21]
-    caps = get_table_data(pg_hook_delphi, f"test_schema.{CAPS}", "polars").filter(pl.col("signal") == "covid_wval")
+    caps = get_table_data(pg_hook_delphi, f"test_schema.{CAPS}", "polars").filter(pl.col("signal") == "covid")
     assert caps["cap"].is_null().all()
 
 

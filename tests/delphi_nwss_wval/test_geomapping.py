@@ -21,10 +21,10 @@ delphi_nwss sewershed crosswalk (FIPS) and WVAL counties_served (names):
 
 WVAL rows (population_served, value):
 
-    week  signal      s1       s2      s3      g1     j1      n1
-    W1    covid_wval  400, 10  100, 2  300, 6  50, 7  500, 3  200, 4
-    W2    covid_wval  400, 10  300, 2  300, 6  50, 7  500, 3  200, 4
-    W1    flu_wval    -        100, 4  900, 8  -      -       -
+    week  signal  s1       s2      s3      g1     j1      n1
+    W1    covid   400, 10  100, 2  300, 6  50, 7  500, 3  200, 4
+    W2    covid   400, 10  300, 2  300, 6  50, 7  500, 3  200, 4
+    W1    flu     -        100, 4  900, 8  -      -       -
 
 State-only pieces weigh the summed largest population_served of their sites:
 state_only_sa = 500 + 200 = 700, state_only_gu = 50. They have no msa or hsa_nci.
@@ -72,20 +72,20 @@ MEDIAN = CONST.MEDIAN_SUFFIX
 
 # site: (counties_served, state_territory, {(week, signal): (population_served, value)})
 SITES = {
-    "s1": ("Alpha, Beta", "Alabama", {(W1, "covid_wval"): (400, 10.0), (W2, "covid_wval"): (400, 10.0)}),
+    "s1": ("Alpha, Beta", "Alabama", {(W1, "covid"): (400, 10.0), (W2, "covid"): (400, 10.0)}),
     "s2": (
         "Gamma",
         "Alabama",
-        {(W1, "covid_wval"): (100, 2.0), (W2, "covid_wval"): (300, 2.0), (W1, "flu_wval"): (100, 4.0)},
+        {(W1, "covid"): (100, 2.0), (W2, "covid"): (300, 2.0), (W1, "flu"): (100, 4.0)},
     ),
     "s3": (
         "Gamma",
         "Alabama",
-        {(W1, "covid_wval"): (300, 6.0), (W2, "covid_wval"): (300, 6.0), (W1, "flu_wval"): (900, 8.0)},
+        {(W1, "covid"): (300, 6.0), (W2, "covid"): (300, 6.0), (W1, "flu"): (900, 8.0)},
     ),
-    "g1": ("Guam", "Guam", {(W1, "covid_wval"): (50, 7.0), (W2, "covid_wval"): (50, 7.0)}),
-    "j1": ("Nowhere", "Alabama", {(W1, "covid_wval"): (500, 3.0), (W2, "covid_wval"): (500, 3.0)}),
-    "n1": (None, "Alabama", {(W1, "covid_wval"): (200, 4.0), (W2, "covid_wval"): (200, 4.0)}),
+    "g1": ("Guam", "Guam", {(W1, "covid"): (50, 7.0), (W2, "covid"): (50, 7.0)}),
+    "j1": ("Nowhere", "Alabama", {(W1, "covid"): (500, 3.0), (W2, "covid"): (500, 3.0)}),
+    "n1": (None, "Alabama", {(W1, "covid"): (200, 4.0), (W2, "covid"): (200, 4.0)}),
 }
 
 
@@ -207,7 +207,7 @@ def _values(pg_hook, week, signal):
 
 @pytest.mark.usefixtures("geomapped")
 def test_pop_weighted_week_one(pg_hook_delphi):
-    assert _values(pg_hook_delphi, W1, f"covid_wval{PW}") == {
+    assert _values(pg_hook_delphi, W1, f"covid{PW}") == {
         ("msa", "m1"): pytest.approx(10.0),
         ("msa", "m2"): pytest.approx(5.0),
         ("hsa_nci", "h1"): pytest.approx(6.0),
@@ -220,19 +220,19 @@ def test_pop_weighted_week_one(pg_hook_delphi):
 
 @pytest.mark.usefixtures("geomapped")
 def test_pop_weighted_uses_each_weeks_population(pg_hook_delphi):
-    values = _values(pg_hook_delphi, W2, f"covid_wval{PW}")
+    values = _values(pg_hook_delphi, W2, f"covid{PW}")
     assert values[("msa", "m2")] == pytest.approx(4.0)
     assert values[("state", "sa")] == pytest.approx(57 / 14)
 
 
 @pytest.mark.usefixtures("geomapped")
 def test_pop_weighted_uses_each_signals_population(pg_hook_delphi):
-    assert _values(pg_hook_delphi, W1, f"flu_wval{PW}")[("msa", "m2")] == pytest.approx(7.6)
+    assert _values(pg_hook_delphi, W1, f"flu{PW}")[("msa", "m2")] == pytest.approx(7.6)
 
 
 @pytest.mark.usefixtures("geomapped")
 def test_median_counts_cross_state_sites_in_each_state(pg_hook_delphi):
-    assert _values(pg_hook_delphi, W1, f"covid_wval{MEDIAN}") == {
+    assert _values(pg_hook_delphi, W1, f"covid{MEDIAN}") == {
         ("state", "sa"): pytest.approx(4.0),
         ("state", "sb"): pytest.approx(10.0),
         ("state", "gu"): pytest.approx(7.0),
@@ -244,7 +244,7 @@ def test_median_counts_cross_state_sites_in_each_state(pg_hook_delphi):
 def test_fill_methods(pg_hook_delphi):
     out = _aggregates(pg_hook_delphi)
     fill_by_method = dict(
-        out.select(pl.col("signal").str.replace("^[a-z]+_wval", ""), "fill_method").unique().iter_rows()
+        out.select(pl.col("signal").str.replace("^[a-z]+", ""), "fill_method").unique().iter_rows()
     )
     assert fill_by_method == {PW: "ave", MEDIAN: CONST.MEDIAN_FILL_METHOD}
 
@@ -288,12 +288,12 @@ def test_pop_weighted_uses_clipped_values_and_median_does_not(pg_hook_delphi, mi
     early_week = date(2025, 9, 27)
     pg_hook_delphi.insert_rows(
         f"test_schema.{TABLES['aux']}",
-        [("covid_wval", "g1", early_week, "Guam", "Guam", 50, "State_Territory", W1, None)],
+        [("covid", "g1", early_week, "Guam", "Guam", 50, "State_Territory", W1, None)],
         target_fields=list(CONST.AUX_DATA_COLUMNS),
     )
     pg_hook_delphi.insert_rows(
         f"test_schema.{TABLES['long']}",
-        [("covid_wval", "sewershed", "g1", "source", early_week, 8.0)],
+        [("covid", "sewershed", "g1", "source", early_week, 8.0)],
         target_fields=list(CONST.LONG_TABLE_COLUMNS),
     )
 
@@ -309,10 +309,10 @@ def test_pop_weighted_uses_clipped_values_and_median_does_not(pg_hook_delphi, mi
         **mock_context,
     )
 
-    pop_weighted = _values(pg_hook_delphi, W1, f"covid_wval{PW}")
+    pop_weighted = _values(pg_hook_delphi, W1, f"covid{PW}")
     assert pop_weighted[("msa", "m1")] == pytest.approx(8.0)
     assert pop_weighted[("state", "sb")] == pytest.approx(8.0)
-    assert _values(pg_hook_delphi, W1, f"covid_wval{MEDIAN}")[("state", "sb")] == pytest.approx(10.0)
+    assert _values(pg_hook_delphi, W1, f"covid{MEDIAN}")[("state", "sb")] == pytest.approx(10.0)
     site_values = get_table_data(pg_hook_delphi, f"test_schema.{TABLES['long']}", "polars").filter(
         (pl.col("geo_type") == "sewershed") & (pl.col("geo_value") == "s1") & (pl.col("time_value") == W1)
     )

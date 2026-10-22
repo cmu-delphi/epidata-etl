@@ -22,7 +22,7 @@ TIMEOUT_IN_DAYS = 8
 DATASET_ID = "atcp-73re"
 S3_METADATA_PREFIX = "wval"
 
-# Raw pathogen_target values mapped to the disease names that delphi_nwss uses.
+# Raw pathogen_target values mapped to the disease names that delphi_nwss uses. These are the site signals.
 PATHOGEN_SIGNAL_MAP = {
     "SARS-CoV-2": "covid",
     "Influenza A virus": "flu",
@@ -49,7 +49,7 @@ STATE_ROLLUP_GEOS = ["nation", "hhs", "census_region", "census_division"]
 # The sewershed weights change with each WVAL row, so these columns also join the crosswalk.
 TIME_VARYING_CROSSWALK_KEYS = ["time_value", "signal"]
 
-# Sewershed rows keep the base signal (<disease>_wval). Aggregates add a suffix per method.
+# Sewershed rows have the disease name as the signal. Aggregates add a suffix per method.
 POP_WEIGHTED_SUFFIX = "_msa_pop_weighted"
 MEDIAN_SUFFIX = "_median"
 # The median takes the sites as reported and does not fill missing ones.

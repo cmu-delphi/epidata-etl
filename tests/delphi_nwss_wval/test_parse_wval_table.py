@@ -70,7 +70,7 @@ def test_maps_raw_row_to_long_row(pg_hook_delphi):
     out = get_table_data(pg_hook_delphi, f"test_schema.{LONG}", "polars")
     assert out.to_dicts() == [
         {
-            "signal": "covid_wval",
+            "signal": "covid",
             "geo_type": "sewershed",
             "geo_value": "4",
             "fill_method": "source",
@@ -89,7 +89,7 @@ def test_every_mapped_pathogen_gets_a_signal(pg_hook_delphi):
     run_sql_file(pg_hook_delphi, SQL, PARAMS)
 
     out = get_table_data(pg_hook_delphi, f"test_schema.{LONG}", "polars")
-    assert sorted(out["signal"]) == sorted(f"{disease}_wval" for disease in CONST.PATHOGEN_SIGNAL_MAP.values())
+    assert sorted(out["signal"]) == sorted(f"{disease}" for disease in CONST.PATHOGEN_SIGNAL_MAP.values())
 
 
 def test_drops_unmapped_pathogen(pg_hook_delphi):
@@ -104,7 +104,7 @@ def test_drops_unmapped_pathogen(pg_hook_delphi):
     run_sql_file(pg_hook_delphi, SQL, PARAMS)
 
     out = get_table_data(pg_hook_delphi, f"test_schema.{LONG}", "polars")
-    assert out.select(pl.col("signal")).to_series().to_list() == ["rsv_wval"]
+    assert out.select(pl.col("signal")).to_series().to_list() == ["rsv"]
 
 
 def test_maps_raw_row_to_aux_row(pg_hook_delphi):
@@ -115,7 +115,7 @@ def test_maps_raw_row_to_aux_row(pg_hook_delphi):
     out = get_table_data(pg_hook_delphi, f"test_schema.{AUX}", "polars")
     assert out.to_dicts() == [
         {
-            "signal": "covid_wval",
+            "signal": "covid",
             "geo_value": "4",
             "time_value": date(2026, 10, 10),
             "state_territory": "Virginia",

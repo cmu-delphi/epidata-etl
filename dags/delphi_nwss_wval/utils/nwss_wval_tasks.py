@@ -77,13 +77,13 @@ def nwss_wval_geomapping(
 ):
     """Aggregate sewershed values to msa, hsa_nci, state, and the geos above state.
 
-    <disease>_wval_msa_pop_weighted, all average-filled, from the clipped sewershed values:
+    <disease>_msa_pop_weighted, all average-filled, from the clipped sewershed values:
       0. clip each sewershed value at the cap of its baseline period (clip_sewershed_values.sql).
       1. sewershed -> SEWERSHED_ROLLUP_GEOS, weighted by the population_served of each WVAL row.
       2. sewershed -> msa_state piece, weighted the same way.
       3. msa_state -> state, weighted by the census population of the piece.
       4. state -> STATE_ROLLUP_GEOS, weighted by the census population of the state.
-    <disease>_wval_median:
+    <disease>_median:
       5. state: median of the unclipped sites in the state. nation: median of the state medians.
     One transaction runs all steps, so a failure leaves no partial geomapped rows.
     """
@@ -119,9 +119,7 @@ def nwss_wval_geomapping(
                 "geo_type": CONST.GEO_TYPE,
                 "cap_quantile": CONST.CAP_QUANTILE,
                 "baseline_resets": [
-                    (f"{disease}_wval", month, day)
-                    for disease, resets in CONST.BASELINE_RESETS.items()
-                    for month, day in resets
+                    (disease, month, day) for disease, resets in CONST.BASELINE_RESETS.items() for month, day in resets
                 ],
             },
             context,

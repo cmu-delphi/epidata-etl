@@ -3,7 +3,7 @@ INSERT INTO {{ params.pipeline_id }}.{{ params.to_table_name }}
 (
     SELECT CASE pathogen_target
                 {% for raw, renamed in params.pathogen_signal_map.items() -%}
-                WHEN '{{ raw }}' THEN '{{ renamed }}_wval'
+                WHEN '{{ raw }}' THEN '{{ renamed }}'
                 {% endfor -%}
             END AS signal
           , '{{ params.geo_type }}' AS geo_type

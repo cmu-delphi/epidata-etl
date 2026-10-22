@@ -18,9 +18,9 @@ The source key is `(site, week_end, pathogen_target)`.
 
 | signal | geos | method |
 |---|---|---|
-| `<disease>_wval` | sewershed | the WVAL of the site |
-| `<disease>_wval_msa_pop_weighted` | msa, hsa_nci, state, nation, hhs, census_region, census_division | weighted mean of clipped site values, `fill_method = 'ave'` |
-| `<disease>_wval_median` | state, nation | median, `fill_method = 'source'` |
+| `<disease>` | sewershed | the WVAL of the site |
+| `<disease>_msa_pop_weighted` | msa, hsa_nci, state, nation, hhs, census_region, census_division | weighted mean of clipped site values, `fill_method = 'ave'` |
+| `<disease>_median` | state, nation | median, `fill_method = 'source'` |
 
 Disease names come from `delphi_nwss`.
 Sewershed `geo_value` is the site id without the `ID:` prefix, so it joins to the `delphi_nwss` sewershed geo_value.
@@ -36,19 +36,19 @@ Sewershed `geo_value` is the site id without the `ID:` prefix, so it joins to th
 - Sewershed weights: the `population_served` of each WVAL row times the census share of the site in the target.
   They change with `time_value` and `signal`, so those columns are in the pairs table and join through `crosswalk_keys` in the common geomap SQL.
 
-`_wval_msa_pop_weighted`, all with the common rate-like, average-filled geomap:
+`_msa_pop_weighted`, all with the common rate-like, average-filled geomap:
 
 0. `clip_sewershed_values.sql` clips each sewershed value at the cap of its period.
    A period starts on each CDC baseline reset (`BASELINE_RESETS`: covid Apr 1 and Oct 1, flu and RSV Aug 1), when CDC recalculates the full history.
    The cap is the `CAP_QUANTILE` (p99) of all sewershed values of the signal before the period starts.
    A period that starts less than one year after the first value takes the next cap; with less than one year of data there is no clipping.
    A few sites report values up to 1e21, and one of them would control a pop-weighted mean.
-   The `_wval` site rows and `_wval_median` use the unclipped values.
+   The site rows (`<disease>`) and `_median` use the unclipped values.
 1. sewershed -> msa and sewershed -> hsa_nci. State does not use hsa_nci.
 2. sewershed -> msa_state piece -> state. Pieces are weighted by census population, so msas that cross state lines do not mix states.
 3. state -> nation, hhs, census_region, census_division.
 
-`_wval_median` (`median_by_state.sql`):
+`_median` (`median_by_state.sql`):
 
 - state: median of every site whose home state or one of whose counties is in the state, so a site that crosses a state line counts in each state.
 - nation: median of the state medians, territories included.
