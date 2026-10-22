@@ -2,7 +2,8 @@
 -- Output columns: (signal, geo_type='state', geo_value, time_value, value).
 -- value is ThisSeasonCount (season-to-date) for flu and covid, signal {pathogen}_vaccines_season_cumulative.
 -- RSV also publishes the lifetime count under rsv_vaccines_lifetime_cumulative (AnySeasonCount). 
--- Non-US codes (PH, Other) are dropped. Suppressed counts ('< 11') and any non-numeric value -> NULL.
+-- Non-US codes (PH, Other) are dropped. Censored counts ('< 11') -> params.censored_value (5, the
+-- midpoint of 0-10); any other non-numeric value is missing -> NULL.
 --
 -- See the note in normalize_cases.sql
 INSERT INTO {{ params.source }}.{{ params.to_table_name }} (signal, geo_type, geo_value, time_value, value)
@@ -13,6 +14,7 @@ SELECT
     DATE '{{ params.time_value }}' AS time_value,
     CASE WHEN replace(d.thisseasoncount, ',', '') ~ '^[0-9]+$'
          THEN CAST(replace(d.thisseasoncount, ',', '') AS double precision)
+         WHEN replace(d.thisseasoncount, ' ', '') = '<11' THEN {{ params.censored_value }}
          ELSE NULL END AS value
 FROM {{ params.source }}.{{ params.from_table_name }} d
 JOIN (VALUES
@@ -36,6 +38,7 @@ SELECT
     DATE '{{ params.time_value }}' AS time_value,
     CASE WHEN replace(d.anyseasoncount, ',', '') ~ '^[0-9]+$'
          THEN CAST(replace(d.anyseasoncount, ',', '') AS double precision)
+         WHEN replace(d.anyseasoncount, ' ', '') = '<11' THEN {{ params.censored_value }}
          ELSE NULL END AS value
 FROM {{ params.source }}.{{ params.from_table_name }} d
 WHERE lower(btrim(d.vaccine)) = 'rsv'

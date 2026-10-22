@@ -79,17 +79,20 @@ def nrevss():
 
     @task
     def derive_weekly_from_3wma(norm_table_name, weekly_table_name, **context):
-        """Back out state-level weekly `tests` and `pct_positive` from the 3-week
-        centered moving averages, writing them to a small `_weekly_` table that
-        `join_results` folds into the (otherwise NULL at state) Tests/Percent_pos
-        columns. See dags/delphi_nrevss/utils/deconvolve.py for the math."""
+        """Estimate state-level weekly `tests_est` and `pct_positive_est` from
+        the 3-week centered moving averages using smoothing assumptions. Writes to a
+        staging table that `join_results` joins into `processed_table_name` as distinct
+        estimate signals (leaving raw Tests and Percent_pos as reported by CDC).
+        Censored ('*') `tests_3wma` weeks are filled by interpolation only as input to the
+        estimate, so runs aren't split; the filled averages are never stored or published.
+        See dags/delphi_nrevss/utils/deconvolve.py for details."""
         import polars as pl
 
-        from dags.delphi_nrevss.utils.deconvolve import recover_all_runs
+        from dags.delphi_nrevss.utils.deconvolve import estimate_all_runs, fill_suppressed
 
         pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
         rows = pg_hook.get_records(
-            f"""SELECT geo_value, pathogen, time_value, tests_3wma, percent_pos_3wma
+            f"""SELECT geo_value, pathogen, time_value, tests_3wma, percent_pos_3wma, tests_3wma_suppressed
                 FROM {CONST.PIPELINE_ID}.{norm_table_name}
                 WHERE geo_type = 'state'
                 ORDER BY geo_value, pathogen, time_value"""
@@ -98,10 +101,10 @@ def nrevss():
         for (geo, pathogen), grp in groupby(rows, key=lambda r: (r[0], r[1])):
             grp = list(grp)
             times = [r[2] for r in grp]
-            tests = recover_all_runs(times, [r[3] for r in grp])
-            pct = recover_all_runs(times, [r[4] for r in grp])
+            tests = estimate_all_runs(times, fill_suppressed(times, [r[3] for r in grp], [r[5] for r in grp]))
+            pct = estimate_all_runs(times, [r[4] for r in grp])
             for t, te, pe in zip(times, tests, pct):
-                # Deconvolution overshoots near sharp changes and leaves float noise;
+                # Estimates can overshoot near sharp changes and leave float noise;
                 # clamp to valid ranges and round to the source's own 2 decimals.
                 te = None if te is None else round(max(te, 0.0), 2)
                 pe = None if pe is None else round(min(max(pe, 0.0), 100.0), 2)
@@ -113,8 +116,8 @@ def nrevss():
                 "geo_value": pl.Utf8,
                 "pathogen": pl.Utf8,
                 "time_value": pl.Datetime,
-                "tests": pl.Float64,
-                "percent_pos": pl.Float64,
+                "tests_est": pl.Float64,
+                "pct_positive_est": pl.Float64,
             },
             orient="row",
         )
@@ -125,39 +128,102 @@ def nrevss():
                 "geo_value": "TEXT",
                 "pathogen": "TEXT",
                 "time_value": "TIMESTAMP",
-                "tests": "DOUBLE PRECISION",
-                "percent_pos": "DOUBLE PRECISION",
+                "tests_est": "DOUBLE PRECISION",
+                "pct_positive_est": "DOUBLE PRECISION",
             },
             mode="drop-create",
         )
 
     @task
-    def geomap_census(weekly_table_name, processed_table_name, crosswalk_table_name, **context):
-        """Aggregate the state weekly values up to census regions/divisions with the
-        shared geomapper and insert them into the processed table so process_signals
-        publishes them. States nest cleanly into both, so count-like aggregation is a
-        plain sum; `positive_tests` is derived inline (`tests*pct/100`) only so that
-        `pct_positive` can be recomputed from the summed counts (never averaged).
-        Only tests + pct_positive are populated, mirroring the state level."""
+    def geomap_census(norm_table_name, weekly_table_name, processed_table_name, crosswalk_table_name, **context):
+        """Aggregate state values up to census regions/divisions with the geomapper
+        and insert them into the processed table. Each aggregate is produced twice,
+        labelled by `fill_method`.
+
+        `positive_tests_est` is derived inline (`tests_est*pct_positive_est/100`) only so that
+        `pct_positive_est` can be recomputed from the summed counts.
+        Census `pct_positive_3wav` is a population-weighted average (rate-like, as in NHSN)
+        `ave` fill only."""
         pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-        statements = []
+        # (geo, fill) is a single run_geomap call even on the single-column fill_ave path.
+        long_input = f"{weekly_table_name}_long"
+        staging = f"{weekly_table_name}_geomap"
+        pct_staging = f"{weekly_table_name}_pct_geomap"
+        w, n = f"{CONST.PIPELINE_ID}.{weekly_table_name}", f"{CONST.PIPELINE_ID}.{norm_table_name}"
+        statements = [
+            f"""
+            drop table if exists {CONST.PIPELINE_ID}.{long_input};
+            create table {CONST.PIPELINE_ID}.{long_input} as
+            select * from (
+                select geo_value, pathogen, time_value, 'tests_est' as col, tests_est as value from {w}
+                union all
+                select geo_value, pathogen, time_value, 'positive_tests_est', tests_est * pct_positive_est / 100.0 from {w}
+                union all
+                select geo_value, pathogen, time_value, 'tests_3wma', tests_3wma from {n} where geo_type = 'state'
+                union all
+                select geo_value, pathogen, time_value, 'detections_5wma', detections_5wma from {n} where geo_type = 'state'
+            ) s
+            where value is not null;
+            """
+        ]
         for geo in CONST.CENSUS_GEOS:
-            staging = f"{weekly_table_name}_{geo}"
+            for fill_type in ["zero", "ave"]:
+                statements.append(
+                    run_geomap(
+                        pg_hook=pg_hook,
+                        context=context,
+                        source=CONST.PIPELINE_ID,
+                        rate_like=False,
+                        missing_fill_ave=(fill_type == "ave"),
+                        from_table_name=long_input,
+                        to_table_name=staging,
+                        from_code="state",
+                        to_code=geo,
+                        data_col="value",
+                        group_by_cols=["pathogen", "time_value", "col"],
+                        crosswalk_table_name=crosswalk_table_name,
+                        from_geo_col="geo_value",
+                        return_sql=True,
+                    )
+                )
+                statements.append(
+                    f"""
+                    insert into {CONST.PIPELINE_ID}.{processed_table_name}
+                        (geo_type, geo_value, pathogen, time_value, fill_method,
+                         tests_est, pct_positive_est, tests_3wma, detections_5wma)
+                    select '{geo}', geo_value, pathogen, time_value, '{fill_type}',
+                           round(tests_est::numeric, 2),
+                           case when tests_est > 0
+                                then round(least(greatest(positive_tests_est / tests_est * 100, 0), 100)::numeric, 2)
+                                end,
+                           round(tests_3wma::numeric, 2),
+                           round(detections_5wma::numeric, 2)
+                    from (
+                        select geo_value, pathogen, time_value,
+                               max(value) filter (where col = 'tests_est') as tests_est,
+                               max(value) filter (where col = 'positive_tests_est') as positive_tests_est,
+                               max(value) filter (where col = 'tests_3wma') as tests_3wma,
+                               max(value) filter (where col = 'detections_5wma') as detections_5wma
+                        from {CONST.PIPELINE_ID}.{staging}
+                        group by geo_value, pathogen, time_value
+                    ) s;
+                    """
+                )
             statements.append(
                 run_geomap(
                     pg_hook=pg_hook,
                     context=context,
                     source=CONST.PIPELINE_ID,
-                    rate_like=False,
-                    missing_fill_ave=False,
-                    from_table_name=weekly_table_name,
-                    to_table_name=staging,
+                    rate_like=True,
+                    missing_fill_ave=True,
+                    from_table_name=norm_table_name,
+                    to_table_name=pct_staging,
                     from_code="state",
                     to_code=geo,
-                    data_col=["tests", "tests * percent_pos / 100.0"],
-                    data_col_to=["tests", "positive_tests"],
+                    data_col="percent_pos_3wma",
                     group_by_cols=["pathogen", "time_value"],
                     crosswalk_table_name=crosswalk_table_name,
+                    filter_conditions="data_table.geo_type = 'state'",
                     from_geo_col="geo_value",
                     return_sql=True,
                 )
@@ -165,16 +231,16 @@ def nrevss():
             statements.append(
                 f"""
                 insert into {CONST.PIPELINE_ID}.{processed_table_name}
-                    (geo_type, geo_value, pathogen, time_value, tests, percent_pos)
-                select '{geo}', geo_value, pathogen, time_value,
-                       round(tests::numeric, 2),
-                       case when tests > 0
-                            then round(least(greatest(positive_tests / tests * 100, 0), 100)::numeric, 2)
-                            end
-                from {CONST.PIPELINE_ID}.{staging};
-                drop table if exists {CONST.PIPELINE_ID}.{staging};
+                    (geo_type, geo_value, pathogen, time_value, fill_method, percent_pos_3wma)
+                select '{geo}', geo_value, pathogen, time_value, 'ave',
+                       round(least(greatest(value, 0), 100)::numeric, 2)
+                from {CONST.PIPELINE_ID}.{pct_staging};
                 """
             )
+        statements.append(
+            f"drop table if exists {CONST.PIPELINE_ID}.{staging}; drop table if exists {CONST.PIPELINE_ID}.{long_input};"
+            f" drop table if exists {CONST.PIPELINE_ID}.{pct_staging};"
+        )
         pg_hook.run("\n".join(statements))
 
     config = resolve_pipeline_config()
@@ -212,6 +278,7 @@ def nrevss():
             "columns": CONST.CSV_COLUMNS,
             "signal_columns": list(CONST.SIGNAL_COLUMNS.keys()),
             "time_column": CONST.DATE_COLUMN_NAME,
+            "suppressed_flag_columns": ["Tests_3wma"],
         },
     )
 
@@ -239,17 +306,18 @@ def nrevss():
             f"""
                 drop table if exists {CONST.PIPELINE_ID}.{config["processed_table_name"]};
                 create table {CONST.PIPELINE_ID}.{config["processed_table_name"]} as
-                select source.*, _3wma.Detections AS {smoothed_col} from {CONST.PIPELINE_ID}.{config["norm_table_name"]} source
+                select source.*,
+                       'source'::text AS fill_method,
+                       _3wma.Detections AS {smoothed_col},
+                       w.tests_est,
+                       w.pct_positive_est
+                from {CONST.PIPELINE_ID}.{config["norm_table_name"]} source
                 left join {CONST.PIPELINE_ID}.{config["wma_table_name"]} _3wma
-                on source.geo_value = _3wma.geo_value and source.time_value = _3wma.time_value
-                and source.pathogen = _3wma.pathogen;
-                -- Fill state-level weekly Tests/Percent_pos (NULL from source) with the
-                -- values backed out of the 3-week centered moving averages.
-                update {CONST.PIPELINE_ID}.{config["processed_table_name"]} p
-                set Tests = w.tests, Percent_pos = w.percent_pos
-                from {CONST.PIPELINE_ID}.{config["weekly_table_name"]} w
-                where p.geo_value = w.geo_value and p.pathogen = w.pathogen
-                and p.time_value = w.time_value;
+                    on source.geo_value = _3wma.geo_value and source.time_value = _3wma.time_value
+                    and source.pathogen = _3wma.pathogen
+                left join {CONST.PIPELINE_ID}.{config["weekly_table_name"]} w
+                    on source.geo_value = w.geo_value and source.time_value = w.time_value
+                    and source.pathogen = w.pathogen and source.geo_type = 'state';
             """,
             params={},
         )
@@ -259,7 +327,7 @@ def nrevss():
 
     crosswalk_table_name = resolve_crosswalk_table_task(version_id=CONST.CROSSWALK_VERSION)
     geomap_census_task = geomap_census(
-        config["weekly_table_name"], config["processed_table_name"], crosswalk_table_name
+        config["norm_table_name"], config["weekly_table_name"], config["processed_table_name"], crosswalk_table_name
     )
 
     @task
@@ -317,7 +385,7 @@ def nrevss():
             log_rows(pg_hook, CONST.PIPELINE_ID, long_table_name, step=f"long_{signal}")
 
         process_signal.partial(long_table_name=config["long_table_name"]).expand(
-            signal=list(CONST.SIGNAL_COLUMNS.keys())
+            signal=[s for s in CONST.SIGNAL_COLUMNS if s not in CONST.RESTRICTED_SIGNALS]
         )
 
     process_signals = process_signal_tasks()

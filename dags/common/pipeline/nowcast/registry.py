@@ -3,6 +3,7 @@
 import json
 import logging
 
+from dags.common.pipeline.nowcast.dag import split_geo_groups
 from dags.common.pipeline.utils.nowcast_container import DOW_TO_INT
 
 logger = logging.getLogger(__name__)
@@ -67,11 +68,11 @@ def missing_report_dates(
     preferred_dow: str,
     training_exclusions: list[dict] | None,
 ) -> dict[str, list[str]]:
-    """Return, for each source, the dates in *report_dates* that at least one config of that source has not attempted.
+    """Return, for each source, the dates in *report_dates* that at least one geo group of a config has not attempted.
 
     *nowcast_configs_by_source* maps each registry source label to its configs.
-    A date is attempted when the registry has a row for the config and source with
-    ``train_data_end`` on that date. run_nowcast.R registers the artifact before
+    A date is attempted when the registry has a row for the config, source, and geo
+    group with ``train_data_end`` on that date. run_nowcast.R registers the artifact before
     the model runs, so dates that produce zero predictions (too little training
     history, or reference values not yet final) count as attempted and are not
     re-run.
@@ -83,24 +84,27 @@ def missing_report_dates(
     missing_by_source: dict[str, list[str]] = {}
     for source, nowcast_configs in nowcast_configs_by_source.items():
         missing: set[str] = set()
-        for nowcast_config in nowcast_configs:
+        for nowcast_config in split_geo_groups(nowcast_configs):
             rows = hook.get_records(
                 f"SELECT DISTINCT train_data_end::text FROM {REGISTRY_TABLE}"
-                " WHERE nowcaster = %s AND signal = %s AND source = %s AND params = %s::jsonb",
+                " WHERE nowcaster = %s AND signal = %s AND source = %s AND params = %s::jsonb"
+                " AND geo_types = %s::text[]",
                 parameters=(
                     nowcast_config["model"],
                     nowcast_config["signal"],
                     source,
                     json.dumps(registry_params(nowcast_config, preferred_dow, training_exclusions)),
+                    sorted(set(nowcast_config["geo_type"])),
                 ),
             )
             attempted = {row[0] for row in rows}
             config_missing = {report_date for report_date in report_dates if report_date[:10] not in attempted}
             logger.info(
-                "%s/%s__%s: %d of %d report dates already attempted",
+                "%s/%s__%s__%s: %d of %d report dates already attempted",
                 source,
                 nowcast_config["model"],
                 nowcast_config["signal"],
+                "+".join(nowcast_config["geo_type"]),
                 len(report_dates) - len(config_missing),
                 len(report_dates),
             )

@@ -12,6 +12,9 @@ SELECT {% for key in params.columns.keys() -%}
                 CAST({{ key }} AS {{ params.columns[key] }}) AS {{ key }},
             {% endif -%}
        {% endfor -%}
+       {% for key in params.suppressed_flag_columns -%}
+                COALESCE({{ key }} = '*', FALSE) AS {{ key }}_suppressed, -- '*' = censored, '.' = missing
+       {% endfor -%}
                 CASE WHEN Level LIKE 'Region%' THEN 'hhs'
                      WHEN Level = 'State' THEN 'state'
                      WHEN Level = 'National' THEN 'nation'

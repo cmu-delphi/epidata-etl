@@ -144,7 +144,7 @@ also carries `dc`, `pr`, `vi`, `gu`, `mp` and `as`.
 
 Two tools turn the legacy material into zips in the live S3 layout, with the
 issue added to the name: `fluview/<YYYYMMDD>/<tier>_<issue>_<YYYYMMDDTHHMMSS>.zip`
-(live files omit the issue). Both write under `_local/bucket_merge/` by default.
+(live files omit the issue). Both write under `_local/prod_bucket_mirror/` by default.
 
 - `tools/legacy_data/fluview_archive_to_raw.py` copies archive zips for issues
   at or after 201740 into the live layout without unpacking. By default it keeps,
@@ -316,7 +316,7 @@ suppression at the reporting frontier dominates.
 
 ## Next steps
 
-- Upload `_local/bucket_merge/fluview/` (2,842 zips) to the production bucket
+- Upload `_local/prod_bucket_mirror/fluview/` (2,842 zips) to the production bucket
   and run the backfill DAG in one run; `AIRFLOW__CORE__MAX_MAP_LENGTH` must
   exceed 1,065 mapped events (the default is 1,024).
 - Cut over from the legacy acquisition.

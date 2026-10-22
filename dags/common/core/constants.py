@@ -121,8 +121,8 @@ DEFAULT_VERSIONING_CONFIG_BUNDLE = {
     # The date column used by time_window_days to limit the versioning scan window.
     "time_window_column": "time_value",
     # When True, only the first data drop of each calendar month skips time
-    # windowing (time_window_days=-1); subsequent drops in the same month use a
-    # 365-day window.
+    # windowing (time_window_days=-1); subsequent drops in the same month use the
+    # time_window_days window.
     "monthly_snapshots": False,
     # When False, the versioned_asset event is not emitted after versioning ingest.
     # Backfill runs set this to False to avoid triggering nowcast DAGs for every

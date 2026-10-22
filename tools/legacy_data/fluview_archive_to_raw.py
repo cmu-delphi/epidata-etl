@@ -35,7 +35,7 @@ import typer
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parent.parent
 DEFAULT_ARCHIVE = REPO_ROOT / "_local" / "flu_data_archive.tar.gz"
-DEFAULT_OUT_DIR = REPO_ROOT / "_local" / "bucket_merge"
+DEFAULT_OUT_DIR = REPO_ROOT / "_local" / "prod_bucket_mirror"
 DEFAULT_MIN_ISSUE = 201740
 
 TIERS = ("nat", "hhs", "cen", "sta")

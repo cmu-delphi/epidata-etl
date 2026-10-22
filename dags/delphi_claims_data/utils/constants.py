@@ -64,7 +64,8 @@ VERSIONED_ASSET = Asset(f"{PIPELINE_ID}_versioned_asset")
 
 _NOWCAST_BASE = {
     "model": "delphirf",
-    "geo_type": ["nation", "state"],
+    # One nowcast pod per geo group; see make_nowcast_dag.
+    "geo_groups": [["nation", "state"]],
     "params": {
         "temporal_resol": "daily",
         "snap_output_to_preferred_dow": False,

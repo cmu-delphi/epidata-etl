@@ -257,13 +257,11 @@ def make_versioning_tasks(
     # in claims (inpatient vs outpatient) from dequeueing the active branch's
     # entry. If the active branch fails, the stale entry timeout cleans up.
     @task(trigger_rule=TriggerRule.NONE_FAILED_MIN_ONE_SUCCESS)
-    def dequeue_run(raw_file_name, version_table_name, **context):
+    def dequeue_run(raw_file_name, version_table_name):
+        from dags.common.asset.utils.helper_functions import remove_from_run_queue
+
         pg_hook = PostgresHookDelphi(postgres_conn_id=PG_CONN_ID)
-        pg_hook.run_template(
-            f"DELETE FROM {pipeline_run_schema}.run_queue WHERE dag_id = '{DAG_ID}' AND source = '{version_table_name}' AND queue_key = '{raw_file_name}'",
-            params={},
-            context=context,
-        )
+        remove_from_run_queue(pg_hook, DAG_ID, version_table_name, raw_file_name, pipeline_run_schema)
 
     _dequeue = dequeue_run(raw_file_name, version_table_name)
 

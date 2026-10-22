@@ -88,6 +88,7 @@ def make_quartz_backfill_asset(source: CONST.QuartzSource):
     @dag(
         dag_id=f"{CONST.PIPELINE_ID}_{source.key}_backfill_asset",
         schedule=None,
+        default_args=CONST.DEFAULT_ARGS,
         start_date=datetime(2025, 4, 1),
         catchup=False,
         tags=[

@@ -231,7 +231,7 @@ def build_geocorr_crosswalk(
         .join(nci_hsa, on="county", how="left")
         # Census-population crosswalks carry no VA facilities; the VA-enrollee
         # version supplies them. "" is normalized to NULL by normalize_crosswalk.
-        .with_columns(va_facility=pl.lit(""), va_facility_name=pl.lit(""))
+        .with_columns(va_catchment=pl.lit(""), va_catchment_name=pl.lit(""))
     )
     df = _add_census_columns(df, census_csv)
 
@@ -312,8 +312,8 @@ def build_legacy_crosswalk(
             hsa_dha_name=pl.lit(""),
             hrr_name=pl.lit(""),
             nation=pl.lit("us"),
-            va_facility=pl.lit(""),
-            va_facility_name=pl.lit(""),
+            va_catchment=pl.lit(""),
+            va_catchment_name=pl.lit(""),
         )
         .join(tables["fips_state"], on="fips", how="left")
         .rename(_LEGACY_RENAMES)
@@ -328,7 +328,7 @@ def build_legacy_crosswalk(
 
 # --- VA-enrollee crosswalk ---------------------------------------------------
 # The VA respiratory pipeline needs a crosswalk whose `population` column holds
-# VA county ENROLLMENT rather than census population, and whose `va_facility`
+# VA county ENROLLMENT rather than census population, and whose `va_catchment`
 # columns are populated. That makes the geomap engine's facility->geo splits
 # enrollee-weighted and the derived `_geo_pop` table double as the per-100k
 # denominator.
@@ -371,8 +371,8 @@ def load_fips_va_facility(source: CrosswalkSource) -> pl.DataFrame:
     """
     return pl.read_csv(source).select(
         pl.col("fips").cast(pl.String).str.zfill(5).alias("county"),
-        pl.col("facility").alias("va_facility"),
-        pl.col("facility").alias("va_facility_name"),
+        pl.col("facility").alias("va_catchment"),
+        pl.col("facility").alias("va_catchment_name"),
     )
 
 
@@ -384,7 +384,7 @@ def build_va_crosswalk(
     """Rebase a census crosswalk onto VA enrollment + facilities.
 
     - `base`: a frame conforming to CROSSWALK_PARQUET_SCHEMA (census population).
-    - `county_facility`: columns (county, va_facility, va_facility_name).
+    - `county_facility`: columns (county, va_catchment, va_catchment_name).
     - `county_enrollees`: columns (county, vetpop).
 
     Population per tract = county vetpop * (tract census pop / county census pop),
@@ -397,7 +397,8 @@ def build_va_crosswalk(
         pl.len().alias("n_tracts"),
     )
     df = (
-        base.drop("va_facility", "va_facility_name")
+        # Census parquets built before the va_facility -> va_catchment rename carry the old names.
+        base.select(pl.exclude("^va_.*$"))
         .join(county_census, on="county", how="left")
         .join(county_enrollees, on="county", how="left")
         .join(county_facility, on="county", how="left")

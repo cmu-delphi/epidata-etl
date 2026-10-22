@@ -76,6 +76,7 @@ def make_quartz_asset(source: CONST.QuartzSource):
         start_date=datetime(2025, 4, 1),
         dag_id=f"{CONST.PIPELINE_ID}_{source.key}_asset_ingestion",
         render_template_as_native_obj=True,
+        default_args=CONST.DEFAULT_ARGS,
         tags=[
             GLOBAL_CONST.TAG_REAL_INDICATOR,
             GLOBAL_CONST.TAG_UNDER_CONSTRUCTION,
