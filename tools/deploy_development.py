@@ -379,24 +379,16 @@ def wait_for_run_terminal(
 
 
 def get_current_pipeline_dags() -> list[str]:
-    """
-    Fetches all active pipeline DAGs from the Airflow API, filtered by the
-    asset consumer tag and excluding any DAGs tagged as under construction.
-    """
+    """Fetch all pipeline DAGs tagged as asset consumers from the Airflow API.
 
+    Includes DAGs tagged under construction, since those can still be running in a deployment.
+    """
     response = SESSION.get(
         f"{http}://{DEPLOYMENT_URL}{PORT}/api/v2/dags?tags={GLOBAL_CONST.TAG_ASSET_CONSUMER}",
         headers=DEFAULT_HEADERS,
     )
     response.raise_for_status()
-    current_dags = []
-    for entry in response.json()["dags"]:
-        tags = [tag_entry["name"] for tag_entry in entry["tags"]]
-        if GLOBAL_CONST.TAG_UNDER_CONSTRUCTION in tags:
-            continue
-        else:
-            current_dags.append(entry["dag_id"])
-    return current_dags
+    return [entry["dag_id"] for entry in response.json()["dags"]]
 
 
 def get_in_flight_consumer_dags(exclude_dag_id: str | None = None) -> list[str]:

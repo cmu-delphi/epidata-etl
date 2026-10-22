@@ -81,6 +81,7 @@ class PostgresHookDelphi(PostgresHook):
         postgres_table_name: str,
         schema_types: dict[str, str] | None = None,
         mode: Literal["create", "append", "drop-create"] = "create",
+        select_sql: str | None = None,
     ):
         """From an S3 CSV.GZ file, load into Postgres.
 
@@ -96,6 +97,8 @@ class PostgresHookDelphi(PostgresHook):
             error if the table already exists). If "append", we will just append
             to a table (will error if the table doesn't exist). If
             "drop-create", the table will be dropped before creation.
+        select_sql: str | None = None
+            Parquet only. See write_parquet_file_to_postgres.
         """
         from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 
@@ -104,8 +107,7 @@ class PostgresHookDelphi(PostgresHook):
         if not (s3_key.endswith(".csv.gz") or s3_key.endswith(".csv") or s3_key.endswith(".parquet")):
             raise ValueError(f"Unsupported file type for S3 key: {s3_key}")
 
-        # Download the file from S3 to a temporary directory
-        # Note: S3Hook.download_file expects a directory path, not a file path
+        # S3Hook.download_file expects a directory path, not a file path.
         with tempfile.TemporaryDirectory() as tmpdir:
             downloaded_path = s3_hook.download_file(
                 key=s3_key, bucket_name=s3_bucket, local_path=tmpdir, preserve_file_name=True
@@ -119,6 +121,7 @@ class PostgresHookDelphi(PostgresHook):
                     postgres_table_name=postgres_table_name,
                     schema_types=schema_types,
                     mode=mode,
+                    select_sql=select_sql,
                 )
             else:
                 self.write_csv_file_to_postgres(
@@ -134,20 +137,27 @@ class PostgresHookDelphi(PostgresHook):
         postgres_table_name: str,
         schema_types: dict[str, str] | None = None,
         mode: Literal["create", "append", "drop-create"] = "create",
+        select_sql: str | None = None,
     ) -> None:
         """Stream a parquet file into Postgres with DuckDB's postgres extension.
 
         DuckDB pushes batches over COPY FROM STDIN (FORMAT BINARY) with bounded
-        memory: a 1GB/202M-row nickel parquet peaked at 0.15GB RSS. The
-        previous polars scan_parquet -> sink_csv route decoded row groups
-        using many cores which blew up memory.
+        memory: a 1GB/202M-row nickel parquet peaked at 0.15GB RSS. Do not
+        route this through polars scan_parquet -> sink_csv; that decodes row
+        groups across many cores and is not memory-bounded (17GB on the same
+        file).
 
-        When schema_types is None, all columns are loaded as TEXT to match the
-        behaviour of the old CSV path — downstream normalize steps are
-        responsible for type-casting. When schema_types is given, the table is
-        created with those explicit types and the parquet values are cast on
-        insert. A parquet column absent from schema_types errors; a schema_types
-        column absent from the parquet is NULL-filled.
+        When schema_types is None, all columns are loaded as TEXT, the same as
+        the CSV path, and downstream normalize steps do the type-casting. When
+        schema_types is given, the table is created with those explicit types
+        and the parquet values are cast on insert. A parquet column absent from
+        schema_types errors; a schema_types column absent from the parquet is
+        NULL-filled.
+
+        When select_sql is given, it is a DuckDB SELECT over the view
+        `parquet_source` (the parquet file), and its result is loaded instead
+        of the raw file. Use it to filter or aggregate in DuckDB so that only
+        the rows you need reach Postgres.
         """
         import duckdb
         from psycopg2.extensions import make_dsn
@@ -173,9 +183,18 @@ class PostgresHookDelphi(PostgresHook):
         # The extension download is cached in ~/.duckdb after the first task run.
         duck.execute("INSTALL postgres; LOAD postgres;")
         # preserve_insertion_order=false is what bounds memory; row order in
-        # these load tables is meaningless.
-        duck.execute("SET preserve_insertion_order = false; SET threads = 4; SET memory_limit = '2GB';")
+        # these load tables is meaningless. A plain load stays far below
+        # memory_limit, but a select_sql aggregate fills it before it spills:
+        # nickel's normalize peaks at ~1.1GB RSS with a 1GB limit (~2GB
+        # with 2GB) and fails at 512MB. Workers share their memory between
+        # tasks, so keep the limit low.
+        duck.execute("SET preserve_insertion_order = false; SET threads = 4; SET memory_limit = '1GB';")
+        # Spill next to the parquet, not into DuckDB's default `.tmp` in the
+        # working dir.
+        duck.execute(f"SET temp_directory = '{Path(parquet_filepath).parent / 'duckdb_spill'}'")
         duck.execute(f"ATTACH '{dsn}' AS pg (TYPE postgres)")
+        duck.execute(f"CREATE VIEW parquet_source AS FROM read_parquet('{parquet_filepath}')")
+        source = f"({select_sql})" if select_sql else "parquet_source"
         # Reads only the parquet footer metadata, not the data itself.
         num_rows, num_row_groups = duck.execute(
             "SELECT num_rows, num_row_groups FROM parquet_file_metadata(?)", [parquet_filepath]
@@ -190,14 +209,12 @@ class PostgresHookDelphi(PostgresHook):
             row_groups=num_row_groups,
         )
         if mode in ("create", "drop-create") and schema_types is None:
-            cols = [row[0] for row in duck.execute(f"DESCRIBE FROM read_parquet('{parquet_filepath}')").fetchall()]
+            cols = [row[0] for row in duck.execute(f"DESCRIBE FROM {source}").fetchall()]
             # Quoted so reserved-word columns (e.g. nchs_mortality's "group") survive.
             cast_exprs = ", ".join(f'"{col}"::TEXT AS "{col}"' for col in cols)
-            duck.execute(
-                f"CREATE TABLE pg.{postgres_table_name} AS SELECT {cast_exprs} FROM read_parquet('{parquet_filepath}')"
-            )
+            duck.execute(f"CREATE TABLE pg.{postgres_table_name} AS SELECT {cast_exprs} FROM {source}")
         else:
-            duck.execute(f"INSERT INTO pg.{postgres_table_name} BY NAME FROM read_parquet('{parquet_filepath}')")
+            duck.execute(f"INSERT INTO pg.{postgres_table_name} BY NAME FROM {source}")
 
     def write_csv_file_to_postgres(
         self,
@@ -283,18 +300,11 @@ class PostgresHookDelphi(PostgresHook):
         -------
             None
         """
-        # Check that the table name includes the schema name.
         if "." not in postgres_table_name:
             raise ValueError("postgres_table_name must include the schema name (e.g. 'schema.table')")
 
-        # Get the header from the CSV reader. Real-world exports sometimes
-        # prepend a UTF-8 BOM (U+FEFF) to the first line -- confirmed
-        # directly on Quartz's raw drops -- which would otherwise attach
-        # itself to the first column's parsed name here, breaking any
-        # ALTER/schema_types reference to that column by its clean name.
-        # Only this parsed `header` needs the strip: the raw bytes streamed
-        # to COPY below still contain the BOM, but Postgres's own `HEADER`
-        # option skips that literal line entirely, so it's harmless there.
+        # Some exports (e.g. Quartz) start with a UTF-8 BOM; strip it so the first
+        # column name is clean. COPY's HEADER option skips the raw line below.
         first_line = csv_reader.readline().lstrip("\ufeff")
         header = [col.strip() for col in first_line.split(",")]
         csv_reader.seek(0)
@@ -307,18 +317,15 @@ class PostgresHookDelphi(PostgresHook):
         )
 
         if mode == "append":
-            # Just copy the data into the table.
             sql_to_execute = copy_sql
         elif mode in ["create", "drop-create"]:
-            # Drop table if needed, then copy the data into it.
             if mode == "drop-create":
                 drop_sql = f"DROP TABLE IF EXISTS {postgres_table_name};"
             else:
                 drop_sql = ""
-            # Create the table first with all text columns if it doesn't exist.
+            # Columns are created as TEXT, then ALTERed to schema_types below.
             column_defs = [f"{k} TEXT" for k in header]
             create_table_sql = f"CREATE TABLE {postgres_table_name} ({', '.join(column_defs)});"
-            # Alter the table to have the correct types if schema_types is provided.
             if schema_types is not None:
                 alter_stmts = []
                 for col, col_type in schema_types.items():
@@ -326,7 +333,6 @@ class PostgresHookDelphi(PostgresHook):
                 alter_table_sql = f"ALTER TABLE {postgres_table_name} " + ", ".join(alter_stmts) + ";"
             else:
                 alter_table_sql = ""
-            # Put it all together.
             sql_to_execute = f"{drop_sql}\n{create_table_sql}\n{alter_table_sql}\n{copy_sql}\n"
         else:
             raise NotImplementedError(f"Postgres upload mode {mode} is not implemented")
@@ -336,7 +342,6 @@ class PostgresHookDelphi(PostgresHook):
         conn = self.get_conn()
         cursor = conn.cursor()
         try:
-            # Stream CSV bytes from buffer to postgres.
             self.logger.info(sql_to_execute)
             cursor.copy_expert(sql_to_execute, csv_reader)
             conn.commit()

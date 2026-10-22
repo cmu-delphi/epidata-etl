@@ -18,16 +18,14 @@ def _load_column_map() -> list[tuple[str, str, str, bool]]:
 
 COLUMN_MAP: list[tuple[str, str, str, bool]] = _load_column_map()
 
-# How often the sensor polls for new data
+# Sensor poll interval and give-up timeout.
 POKE_INTERVAL_IN_MIN = 10
 TIMEOUT_IN_DAYS = 8
-# Schedule override based on environment
 SCHEDULE_OVERRIDE = os.getenv("NHSN_SOCRATA_ASSET_SCHEDULE", None)
-# Continuous everywhere except local, where it's manual (set SCHEDULE_OVERRIDE to change).
+# Continuous everywhere except local, where it's manual (set NHSN_SOCRATA_ASSET_SCHEDULE to override).
 SCHEDULE = SCHEDULE_OVERRIDE or (None if RUNTIME_ENVIRONMENT == "local" else "@continuous")
 
 
-# asset and dag information
 PIPELINE_ID = "nhsn"
 ASSET_NAME = f"{PIPELINE_ID}_{ASSET_SUFFIX}"
 ASSET = Asset(ASSET_NAME)
@@ -54,7 +52,6 @@ VERSIONING_SCHEMA = {
     "primary_keys": LONG_TABLE_PRIMARY_KEYS,
     "value_columns": ["value"],
     "metadata_keys": ["signal", "fill_method", "geo_type", "geo_value"],
-    # Partition is disabled for now.
     "partition_values": None,
 }
 
@@ -69,7 +66,8 @@ CROSSWALK_VERSION: int = 20251017
 # see delphi-api-nowcasters/R/model_* for available models and params
 _NOWCAST_BASE = {
     "model": "delphirf",
-    "geo_type": ["census_division", "census_region", "hhs", "nation", "state"],
+    # One nowcast pod per geo group; see make_nowcast_dag.
+    "geo_groups": [["census_division", "census_region", "hhs", "nation", "state"]],
     "params": {
         "temporal_resol": "weekly",
         "ref_lag": 182,
@@ -82,8 +80,10 @@ _NOWCAST_BASE = {
     },
 }
 
+# ref_lag 28 is the target lag that AutoDelphiRF diagnoses for NHSN. Both target lags run until evaluation selects one.
 NOWCAST_CONFIGS = [
-    {**_NOWCAST_BASE, "signal": signal}
+    {**_NOWCAST_BASE, "params": {**_NOWCAST_BASE["params"], "ref_lag": ref_lag}, "signal": signal}
+    for ref_lag in [182, 28]
     for signal in [
         "confirmed_admissions_covid_ew",
         "confirmed_admissions_flu_ew",

@@ -3,13 +3,13 @@
 Consumes the sleepcycle datalake asset (county-grain CSV in S3, produced by
 sleepcycle_asset.py from BigQuery) and runs:
 
-    load raw -> normalize (long) -> DP noise (county) -> geomap (->state)
+    load raw -> normalize (long) -> DP noise (county) -> geomap (county -> CONST.GEOS)
         -> smooth -> post-process to percent
         -> insert into versioning table
 
-Modeled on delphi_nssp. The one step
-that is unique to sleepcycle is the differential-privacy noise applied to
-county-level measures before geomapping -- see common/pipeline/utils/dp_noise.py and docs/DIFFERENTIAL_PRIVACY.md.
+Modeled on delphi_nssp. The step unique to sleepcycle is the differential-privacy
+noise applied to county-level measures before geomapping; see
+common/pipeline/utils/dp_noise.py and docs/DIFFERENTIAL_PRIVACY.md.
 """
 
 import re
@@ -17,10 +17,10 @@ from datetime import datetime
 from pathlib import Path
 
 from airflow.sdk import dag, task
-from airflow.sdk.exceptions import AirflowFailException
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_sleepcycle.utils.constants as CONST
+from dags.common.core.queue_ts import nominal_ts_from_key
 from dags.common.pipeline.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
 from dags.common.pipeline.utils.crosswalk import resolve_crosswalk_table_task
@@ -68,15 +68,9 @@ def sleepcycle():
         # the table prefix is just the pipeline id.
         table_prefix = CONST.PIPELINE_ID
 
-        source_date = asset_metadata.get("source_date", None)
-        if source_date is None:
-            raise AirflowFailException("Expected 'source_date' in asset metadata. Check upstream asset events.")
         file_ts = re.search(r"(\d{8}T\d{6})", asset_metadata["filename"]).group(1).lower()
-        # Full-timestamp report_ts_nominal, matching what the asset producers
-        # enqueue: the FIFO gate's strict < needs same-date files to differ, and
-        # is_latest in ingest-setup.sql needs them ordered. Its ::date anchors
-        # the normalize and versioning time windows, so both get the same value.
-        report_ts_nominal = datetime.strptime(file_ts, "%Y%m%dt%H%M%S").isoformat(sep=" ")
+        # The key stamp, so each of the day's pulls is its own version (docs/REPORT_TIME.md).
+        report_ts_nominal = nominal_ts_from_key(asset_metadata["filename"])
 
         versioning_config = resolve_config_bundle(
             GLOBAL_CONST.VERSIONING_CONFIG, triggering_asset_events, CONST.ASSET, context

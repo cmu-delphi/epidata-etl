@@ -14,9 +14,8 @@
 -- for a date across every drop that's ever touched it, this SUM is additive
 -- across drops for free -- there's no merge/accumulate logic to write,
 -- summing a bigger pile of the same kind of thing is inherently additive
--- (see docs/raw_accumulation_proposal.md for why this mirrors
--- covidcast-indicators' own aggregation, which has the same property for the
--- same reason).
+-- (mirrors covidcast-indicators' own aggregation, which has the same
+-- property for the same reason; see INDICATOR_ANALYSIS_SUMMARY.md's "Bug B").
 DROP TABLE IF EXISTS {{ params.source }}.{{ params.to_table_name }};
 CREATE TABLE IF NOT EXISTS {{ params.source }}.{{ params.to_table_name }} AS
 {% for label, condition in params.age_groups %}

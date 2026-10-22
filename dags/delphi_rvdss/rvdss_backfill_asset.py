@@ -23,10 +23,6 @@ the issue it was confirmed under (production's API only exposes the current
 best-known issue per key unless every intermediate issue is requested
 individually, which isn't practical at ~450 issues x 4 geo levels). See
 INDICATOR_ANALYSIS_SUMMARY.md for the full tradeoffs.
-
-`start_date`/`end_date` (both required, see `BACKFILL_DAG_RUN_PARAMS`) bound
-which epiweeks to pull from production, e.g. "2015-01-01"/"2024-12-31" for
-everything production has.
 """
 
 from datetime import datetime
@@ -110,12 +106,10 @@ def rvdss_backfill_asset():
             dag_id=CONST.PIPELINE_ID,
             sources=["main"],
             queue_key=merged_file["filename"],
-            report_ts_nominal=pendulum.from_format(merged_file["source_date"], "YYYYMMDD"),
         )
         yield Metadata(asset=CONST.ASSET, extra=merged_file)
 
-    # Due to luck, the Assets will be generated in the order of the input list,
-    # but Airflow doesn't guarantee this (see nrevss_backfill_asset.py's identical caveat).
+    # Emits in map_index (list) order, so the list must be sorted; see docs/BACKFILL_ORDERING.md.
     create_asset_events.expand(file_dict=get_issue_groups())
 
 

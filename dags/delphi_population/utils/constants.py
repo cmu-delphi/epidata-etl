@@ -1,14 +1,12 @@
-"""module used to hold constants used by delphi_nssp."""
+"""Constants used by delphi_population."""
 
 from census import Census
 
 CENSUS_CONN_ID = "census_default"
-# unique-ish per dag (some may share constants)
 DAG_ID = "population"
 DATASET_IDS = [{"B01003_001E": "population"}]
-DB_SCHEMA = "geomap"
 KEY_COLUMNS = ("geo_type", "geo_value", "year")
-# tuples of dataset+geo+year that aren't present in the census; these are by names in the table, not the API
+# (dataset, geo short name, year) combos the ACS doesn't publish.
 MISSING = [("population", "zip", 2010), ("population", "zip", 2009)]
 
 POPULATION_COLUMNS = {
@@ -27,9 +25,5 @@ GEOS = [
     ["zip code tabulation area", "zip"],
 ]
 
-DATASET_IDS = [{"B01003_001E": "population"}]
-
 cen = Census("unusedKey")
-# for debugging purposes; some earlier years have different formats
-# YEARS = (2023, 2022, 2015)
 YEARS = cen.acs5.years

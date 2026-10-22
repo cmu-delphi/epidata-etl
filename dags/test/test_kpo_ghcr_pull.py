@@ -1,7 +1,7 @@
 """Smoke test DAG for verifying GHCR image pull auth via KubernetesPodOperator on Astro."""
 
-import os
 import importlib
+import os
 from datetime import datetime
 
 from airflow.configuration import conf

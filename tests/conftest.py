@@ -7,6 +7,10 @@ from pathlib import Path
 from typing import Literal, cast
 from unittest.mock import MagicMock, patch
 
+# Default to the repo root when direnv hasn't set it. Must run before any Airflow
+# or DAG import, or Airflow falls back to ~/airflow.
+os.environ.setdefault("AIRFLOW_HOME", str(Path(__file__).resolve().parents[1]))
+
 import boto3
 import jinja2
 import polars as pl
@@ -139,35 +143,6 @@ def test_dag():
     )
     yield test_dag
     test_dag.clear()
-
-@pytest.fixture
-def dagbag():
-    """Fixture to load the DAGs from the dags folder."""
-    try:
-        # Test if database is available.
-        conn = psycopg2.connect(
-            host="localhost",
-            port=5432,
-            user="postgres",
-            password="postgres",
-            dbname="postgres",
-            connect_timeout=5,
-        )
-
-        # Check if Airflow tables exist (specifically the dag table)
-        with conn.cursor() as cursor:
-            cursor.execute("SELECT * FROM dag LIMIT 1")
-            dag_table_exists = cursor.fetchone() is not None
-            print(dag_table_exists)
-        conn.close()
-
-        if dag_table_exists:
-            # Import DagBag, now that we know the real database is available
-            from airflow.models import DagBag
-            yield DagBag(dag_folder=f"{CONSTS.PROJ_DIR}/dags/", include_examples=False)
-    except psycopg2.OperationalError as e:
-        pytest.skip(f"Could not connect to Postgres database: {e}")
-
 
 @pytest.fixture
 def mock_context():

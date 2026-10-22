@@ -1,6 +1,6 @@
--- Normalize the raw NSSP table: type-cast, clean, and pivot to long format.
--- The output is a long table with (time_value, county, geography, fips,
--- hsa_nci_id, signal, value) — ready for geomapping.
+-- Type-cast, clean, and pivot the raw NSSP table to long format. The output
+-- columns are (time_value, county, geography, fips, hsa_nci_id, signal, value),
+-- ready for geomapping.
 
 DROP TABLE IF EXISTS {{ params.source }}.{{ params.to_table_name }};
 

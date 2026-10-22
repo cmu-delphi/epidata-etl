@@ -3,12 +3,9 @@
 import re
 from datetime import datetime
 
-import pendulum
-import structlog
-from airflow.providers.slack.notifications.slack import SlackNotifier
 from airflow.sdk import Label, Metadata, dag, task
 from airflow.sdk.bases.sensor import PokeReturnValue
-from airflow.sdk.exceptions import AirflowFailException, AirflowSkipException
+from airflow.sdk.exceptions import AirflowFailException
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nssp.utils.constants as CONST
@@ -36,7 +33,7 @@ DAG_PARAMS = GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS | GLOBAL_CONST.DAG_CONTROL_P
         f"{CONST.PIPELINE_ID}_github",
         GLOBAL_CONST.TAG_ASSET_GENERATOR,
     ],
-    schedule=CONST.SCHEDULE,
+    schedule=CONST.GITHUB_SCHEDULE,
     max_active_runs=1,
     params=DAG_PARAMS,
 )
@@ -73,7 +70,7 @@ def nssp_github_asset():
     def check_for_updates(**context):
         if check_if_github_updated(
             GLOBAL_CONST.AWS_CONN_ID,
-            f"repos/{CONST.OWNER}/{CONST.REPO}/commits?path={CONST.PATH}&per_page=1",
+            f"repos/{CONST.GITHUB_OWNER}/{CONST.GITHUB_REPO}/commits?path={CONST.GITHUB_PATH}&per_page=1",
             GLOBAL_CONST.AWS_S3_BUCKET,
             CONST.PIPELINE_ID,
             CONST.GITHUB_PREFIX,
@@ -88,7 +85,7 @@ def nssp_github_asset():
     pull_nssp_from_github = HttpToS3Operator(
         task_id="pull_from_github",
         aws_conn_id=GLOBAL_CONST.AWS_CONN_ID,
-        url=f"{GLOBAL_CONST.GITHUB_RAW_BASE_URL}/{CONST.OWNER}/{CONST.REPO}/refs/heads/main/{CONST.PATH}/latest{FILE_EXT}",
+        url=f"{GLOBAL_CONST.GITHUB_RAW_BASE_URL}/{CONST.GITHUB_OWNER}/{CONST.GITHUB_REPO}/refs/heads/main/{CONST.GITHUB_PATH}/latest{FILE_EXT}",
         s3_bucket=GLOBAL_CONST.AWS_S3_BUCKET,
         s3_key="{{ ti.xcom_pull(task_ids='branch_on_run_type', key='filename') or ti.xcom_pull(task_ids='check_for_updates', key='filename') }}",
         trigger_rule="none_failed_min_one_success",
@@ -109,30 +106,17 @@ def nssp_github_asset():
             dag_id=CONST.PIPELINE_ID,
             sources=["main"],
             queue_key=merged_file["filename"],
-            report_ts_nominal=pendulum.from_format(merged_file["source_date"], "YYYYMMDD"),
         )
-        yield Metadata(asset=CONST.ASSET, extra=merged_file)
+        yield Metadata(asset=CONST.ASSET, extra=merged_file, alias=CONST.ASSET)
 
     branch = branch_on_run_type()
     sensor = check_for_updates()
 
-    @task
-    def notify_slack_task(text: str = "github pull successful", **context) -> None:  # noqa: ARG001
-        logger = structlog.get_logger("airflow.task")
-        if not CONST.SLACK_CHANNEL:
-            logger.info("NSSP_SLACK_CHANNEL not set, skipping slack notification")
-            raise AirflowSkipException("NSSP_SLACK_CHANNEL not set; skipping slack notification")
-        slack_notifier = SlackNotifier(slack_conn_id=CONST.NSSP_SLACK_CONN_ID, channel=CONST.SLACK_CHANNEL, text=text)
-        logger.info("Sending slack notification for nssp github pull", channel=CONST.SLACK_CHANNEL)
-        slack_notifier.notify({})
-
     asset_metadata = add_asset_metadata()
-    notify_slack = notify_slack_task()
 
     branch >> Label("scheduled") >> sensor >> pull_nssp_from_github >> asset_metadata
     branch >> Label("download") >> pull_nssp_from_github >> asset_metadata
     branch >> Label("use cached") >> asset_metadata
-    asset_metadata >> notify_slack
 
 
 nssp_github_asset()

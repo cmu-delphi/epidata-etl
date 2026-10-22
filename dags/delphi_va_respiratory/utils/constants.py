@@ -1,4 +1,4 @@
-"""module used to hold constants used by delphi_va_respiratory."""
+"""Constants for the VA respiratory pipelines (cases, vaccinations)."""
 
 import os
 
@@ -9,25 +9,33 @@ from dags.common.core.constants import ASSET_SUFFIX, RUNTIME_ENVIRONMENT
 POKE_INTERVAL_IN_MIN = 10
 TIMEOUT_IN_DAYS = 8
 SCHEDULE_OVERRIDE = os.getenv("VA_RESPIRATORY_ASSET_SCHEDULE", None)
-# Continuous everywhere except local, where it's manual (set SCHEDULE_OVERRIDE to change).
+# Continuous everywhere except local, where it's manual (set VA_RESPIRATORY_ASSET_SCHEDULE to override).
 SCHEDULE = SCHEDULE_OVERRIDE or (None if RUNTIME_ENVIRONMENT == "local" else "@continuous")
 
-
+# One pipeline, two independent sources: each source has its own DAGs,
+# S3 prefix and versioned table va_respiratory_versioned.{source}, which cast-api
+# serves as source va_respiratory_{source}.
 PIPELINE_ID = "va_respiratory"
-ASSET_NAME = f"{PIPELINE_ID}_{ASSET_SUFFIX}"
-ASSET = Asset(ASSET_NAME)
+CASES = "cases"
+VACCINATIONS = "vaccinations"
+# source -> the VA portal file it ingests
+RAW_FILE_TYPES = {CASES: "SeasonalReviewCases", VACCINATIONS: "SeasonalReviewVaccines"}
+S3_PREFIXES = {source: f"{PIPELINE_ID}_{source}" for source in RAW_FILE_TYPES}
+ASSETS = {source: Asset(f"{PIPELINE_ID}_{source}_{ASSET_SUFFIX}") for source in RAW_FILE_TYPES}
 
 LOOKBACK_DAYS = 60
 
-# Dedup window: compare a candidate against the last N files of the SAME reference day
+# Dedup window: compare a candidate against the last N files of the same reference day.
 N_DEDUP_FILES = 4
+
+# Backfill bundles files uploaded within this many seconds of each other, replaying them as one
+# issue for each distinct reference date.
+BUNDLE_WINDOW_SECONDS = 300
 
 # website info
 BASE_URL = "https://www.accesstocare.va.gov"
 REVIEW_PAGE_URL = f"{BASE_URL}/Healthcare/SeasonalDiseaseReview"
 DOWNLOAD_URL = f"{BASE_URL}/DataFileDownloads?container=seasonal-review&filePath={{filename}}"
-
-RAW_FILE_TYPE_MAPPING = {"cases": "SeasonalReviewCases", "vaccines": "SeasonalReviewVaccines"}
 
 
 # --- pipeline (asset consumer) constants ---
@@ -36,12 +44,11 @@ LONG_TABLE_NAME = "long"
 # VA-enrollee crosswalk version (population column = VA county enrollees).
 
 CROSSWALK_VERSION = "va"
-LEGACY_ACQ_TIME_TYPE = "day"
 
-# Case geos are county-derived (via va_facility) and vaccine geos are state-derived
-# va_facility is the source grain and is published directly.
+# Case geos are county-derived (via va_catchment) and vaccine geos are state-derived
+# va_catchment is the source grain and is published directly.
 # msa and the rest are enrollee-weighted aggregations.
-CASE_GEOS = ["va_facility", "state", "msa", "hhs", "nation", "census_region", "census_division"]
+CASE_GEOS = ["va_catchment", "state", "msa", "hhs", "nation", "census_region", "census_division"]
 VACCINE_GEOS = ["state", "hhs", "nation", "census_region", "census_division"]
 
 # Raw pathogen/vaccine label
@@ -51,9 +58,9 @@ VACCINES = {"flu": "flu", "rsv": "rsv", "covid": "covid"}
 # Long Beach and New York Harbor own no catchment polygon: the shapefile hands each a copy of a
 # neighbour's geometry, so the generator can't place them by spatial join. fips_va_facility instead
 # gives each its own campus counties (Long Beach -> LA + Orange and New York Harbor -> Manhattan +
-# Brooklyn), duplicated with whichever facilities already own them, so both publish at va_facility
+# Brooklyn), duplicated with whichever facilities already own them, so both publish at va_catchment
 # grain and their cases add during aggregation.
-# run_rate_and_ci uses it to subtract their shared-county enrollees back out of the aggregate
+# rate_and_ci.sql uses it to subtract their shared-county enrollees back out of the aggregate
 # _geo_pop denominator. Lowercased to match the data.
 COLOCATED_FACILITIES = (
     "long beach, ca hcs",
@@ -62,6 +69,9 @@ COLOCATED_FACILITIES = (
 
 # Non-US vaccine facility codes to drop before aggregation.
 DROP_STATE_CODES = ["ph", "other"]
+
+# VA censors counts below 11 as '< 11'; they're imputed as 5, the midpoint of 0-10.
+CENSORED_VALUE = 5
 
 # --- staged window + smoothing ---
 #

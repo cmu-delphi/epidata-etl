@@ -16,8 +16,9 @@ Notes on running the DAG:
   that's needed to mint a new crosswalk version. The build also reads
   "geomap/census_regions_divisions.csv" from S3 and the public GitHub/SEER
   tables it needs, which are cached under "geomap/sources/" on first fetch (see
-  `crosswalk_sources` and the refresh_source_cache param). A geocorr file whose
-  output parquet already exists is skipped, so reruns don't refetch/rebuild.
+  `crosswalk_sources` and the refresh_source_cache param). Every geocorr file is
+  rebuilt on every run, overwriting its output parquet, so a rerun always
+  reflects the current build logic; only the remote source fetches are cached.
 - So the minimal starting state is a geomap/ prefix holding one
   geocorr_YYYYMMDD.csv[.gz] plus census_regions_divisions.csv: the DAG builds the
   2019/2020 legacy crosswalks (from cached remote data) and the GeoCorr
@@ -30,8 +31,8 @@ Notes on running the DAG:
 - On subsequent runs the DAG will only load new crosswalk files.
 - The crosswalk files are expected to be in the format
   "geomapper_crosswalk_YYYYMMDD.parquet" where YYYYMMDD is the version id.
-  Pre-built parquets placed directly in S3 are still loaded as before; the
-  GeoCorr build step is just an additional, optional producer.
+  A pre-built parquet placed directly in S3 is loaded the same way; the GeoCorr
+  build step is one optional producer of those parquets.
 - We strongly suggest that every indicator DAG pin the crosswalk version ID and
   migrate it mindfully and intentionally. The pinned id resolves to a
   per-version table via `dags.common.pipeline.utils.crosswalk.resolve_crosswalk_table`.
@@ -76,7 +77,6 @@ AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET", "localdev")
 PG_CONN_ID = "postgres_default"
 AWS_CONN_ID = "aws_default"
 
-# unique-ish per dag (some may share constants)
 DAG_ID = "geomap"
 S3_KEY = DAG_ID
 # Aux input for the GeoCorr build step; lives next to the geocorr_* files under
@@ -93,7 +93,7 @@ LEGACY_CROSSWALK_YEARS = (2019, 2020)
 BACKDATE_CROSSWALK_VERSIONS = True
 
 # VA-enrollee crosswalk: a non-census crosswalk (population = VA enrollment,
-# va_facility populated) built by this DAG from a base census crosswalk plus two
+# va_catchment populated) built by this DAG from a base census crosswalk plus two
 # VA source files under geomap/sources/va/. The enrollees workbook is fetched from
 # VA_ENROLLEES_URL and cached here on first run; the facility map is internally
 # produced (no public URL) and must be uploaded by hand. Produced here -- not by an
@@ -115,9 +115,8 @@ VA_FACILITY_S3_KEY = f"{VA_SOURCE_S3_PREFIX}/fips_va_facility.csv"
         f"{BASE_SQL_PATH}/geo_crosswalk_manager",
         f"{BASE_SQL_PATH}/common",
     ],
-    # We want to process one crosswalk file at a time to avoid load table
-    # contention and overwrites. So we use max_active_tasks=1. See:
-    # https://airflow.apache.org/docs/apache-airflow/2.11.0/_api/airflow/models/dag/index.html#airflow.models.dag.DAG
+    # One run at a time: concurrent runs would contend over the same staging
+    # load tables and overwrite each other.
     max_active_runs=1,
     params={
         "refresh_source_cache": Param(
@@ -143,9 +142,8 @@ def geo_crosswalk_dag():
     create_schemas >> db_init
 
     # Build crosswalk parquets from any raw geocorr_* files in S3. Each one is
-    # converted and written back as geomapper_crosswalk_YYYYMMDD.parquet, which
-    # the existing get_new_crosswalk_files -> load -> register flow then picks
-    # up unchanged.
+    # written back as geomapper_crosswalk_YYYYMMDD.parquet, which the
+    # get_new_crosswalk_files -> load -> register flow below then picks up.
     geocorr_files = get_geocorr_files_task(
         s3_bucket=AWS_S3_BUCKET,
         s3_prefix=S3_KEY,
@@ -171,7 +169,6 @@ def geo_crosswalk_dag():
         aws_conn_id=AWS_CONN_ID,
     )
 
-    # Get the new crosswalk files.
     s3_paths_to_process = get_new_crosswalk_files_task(
         s3_bucket=AWS_S3_BUCKET,
         s3_prefix=S3_KEY,
@@ -180,7 +177,6 @@ def geo_crosswalk_dag():
         aws_conn_id=AWS_CONN_ID,
     )
 
-    # Process each file.
     process_files = process_file_task_group.partial(
         s3_bucket=AWS_S3_BUCKET,
         aws_conn_id=AWS_CONN_ID,
@@ -206,8 +202,6 @@ def process_file_task_group(
     db_schema_name: str,
     db_conn_id: str,
 ):
-    # Get the version id, derive the per-file schema from the parquet header,
-    # name the staging load table, and validate.
     version_id = get_version_id_task(s3_path=s3_path)
     load_table_name = get_load_table_name(version_id, db_schema_name)
     load_schema = derive_load_schema_task(
@@ -217,7 +211,6 @@ def process_file_task_group(
     )
     valid_crosswalk = check_crosswalk_valid(load_table_name)
 
-    # Load crosswalk files into a staging table in the database.
     load_crosswalk_file = S3ToPostgresOperator(
         task_id="load_crosswalk_file",
         aws_conn_id=aws_conn_id,
@@ -250,7 +243,7 @@ def process_file_task_group(
         table_schema=load_schema,
         db_conn_id=db_conn_id,
     )
-    # this is technically redundant, just included to make the dependence above explicit
+    # Redundant with the data dependencies; kept for readability.
     (version_id >> load_table_name >> load_crosswalk_file >> register_crosswalk_version)
     valid_crosswalk >> register_crosswalk_version
     source_file_etag >> register_crosswalk_version
@@ -411,7 +404,7 @@ def ensure_va_crosswalk_task(
     the enrollees workbook (fetched from VA_ENROLLEES_URL and cached in S3 on first
     run, so no manual upload is needed), and the facility map from S3 (internally
     produced, no public URL). Rebases `population` onto VA enrollment with
-    va_facility populated, and writes geomapper_crosswalk_{VA_CROSSWALK_VERSION}.parquet.
+    va_catchment populated, and writes geomapper_crosswalk_{VA_CROSSWALK_VERSION}.parquet.
     The loader branch then validates, registers, and builds aggregates like any other
     version. Rebuilt (overwriting) every run so logic/source changes take effect on deploy.
     """

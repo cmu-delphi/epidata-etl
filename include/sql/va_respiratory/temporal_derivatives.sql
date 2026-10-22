@@ -4,7 +4,8 @@
 --
 -- Two source behaviours this has to absorb, both measured on the real archive:
 --
---  1. Suppressed ('< 11' -> NULL) cells: treated as unreported, so `spread` interpolates across them.
+--  1. Missing (NULL) cells: treated as unreported, so `spread` interpolates across them. Censored
+--     '< 11' cells arrive as the imputed value (5), not NULL (see normalize_cases.sql).
 --
 --  2. Deflated snapshots: a report with a lower season-to-date count than the day before (e.g.
 --     67 -> 26 -> 68), recovering the next day. `guarded` zeroes the dip and folds it into the
@@ -20,7 +21,7 @@ DROP TABLE IF EXISTS {{ params.source }}.{{ params.to_table_name }};
 CREATE TABLE {{ params.source }}.{{ params.to_table_name }} AS
 WITH lagged AS (
     -- Previous reported snapshot per series. NULLs are filtered before the window, so a
-    -- suppressed day is indistinguishable from a missing reference date.
+    -- missing value is indistinguishable from a missing reference date.
     SELECT
         signal, geo_type, geo_value, time_value, value,
         -- Oct 1 of the season time_value falls in. Shifting back 9 months puts Oct-Dec into the

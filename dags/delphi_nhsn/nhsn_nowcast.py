@@ -7,13 +7,14 @@ import dags.delphi_nhsn.utils.constants as CONST
 from dags.common.pipeline.nowcast.dag import make_nowcast_dag
 from dags.common.pipeline.nowcast.evaluation_dag import make_nowcast_evaluation_dag
 from dags.common.pipeline.versioned_asset_backfill_dag import make_versioned_asset_backfill_dag
-from dags.delphi_nhsn.utils.nowcast_eval_configs import EVAL_CONFIGS, EXCLUDE_GEOS as _NHSN_EXCLUDE_GEOS
+from dags.delphi_nhsn.utils.nowcast_eval_configs import EVAL_CONFIGS
+from dags.delphi_nhsn.utils.nowcast_eval_configs import EXCLUDE_GEOS as _NHSN_EXCLUDE_GEOS
 
 _DATE_QUERY = """
-    SELECT DISTINCT report_ts_nominal_start
+    SELECT DISTINCT report_ts_nominal_start::date AS report_date
     FROM nhsn_versioned.metadata_main_all_versions
-    WHERE report_ts_nominal_start BETWEEN %s AND %s
-    ORDER BY report_ts_nominal_start
+    WHERE report_ts_nominal_start::date BETWEEN %s AND %s
+    ORDER BY report_date
 """
 
 _NHSN_LOOKBACK_DAYS = 70  # 10 weeks
@@ -33,6 +34,9 @@ nhsn_nowcast_backfill = make_versioned_asset_backfill_dag(
     CONST.PIPELINE_ID,
     CONST.VERSIONED_ASSET,
     _DATE_QUERY,
+    {CONST.PIPELINE_ID: CONST.NOWCAST_CONFIGS},
+    preferred_dow="Wed",
+    training_exclusions=CONST.TRAINING_EXCLUSIONS,
     extra_tags=[GLOBAL_CONST.TAG_NOWCAST, GLOBAL_CONST.TAG_BACKFILL],
 )
 

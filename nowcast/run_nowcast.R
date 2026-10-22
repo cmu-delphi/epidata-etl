@@ -84,11 +84,83 @@ opts <- parse_args(OptionParser(
   )
 ))
 
+# Log container memory use and limit from the cgroup (v2, then v1). Peak includes
+# forked workers and the page cache of files the container reads, which is what the
+# OOM killer compares to the limit. Use it to size the pod; the last line before an
+# OOM kill shows the stage.
+log_memory <- function(stage) {
+  cgroup_files <- list(
+    c(
+      current = "/sys/fs/cgroup/memory.current",
+      peak = "/sys/fs/cgroup/memory.peak",
+      limit = "/sys/fs/cgroup/memory.max"
+    ),
+    c(
+      current = "/sys/fs/cgroup/memory/memory.usage_in_bytes",
+      peak = "/sys/fs/cgroup/memory/memory.max_usage_in_bytes",
+      limit = "/sys/fs/cgroup/memory/memory.limit_in_bytes"
+    )
+  )
+  # cgroup v2 writes "max" for no limit; cgroup v1 writes a value near 2^63.
+  read_mib <- function(path) {
+    value <- readLines(path, n = 1L)
+    if (value == "max" || as.numeric(value) >= 2^62) NA_real_ else as.numeric(value) / 2^20
+  }
+  for (paths in cgroup_files) {
+    if (all(file.exists(paths))) {
+      mib <- vapply(paths, read_mib, numeric(1))
+      limit <- if (is.na(mib[["limit"]])) "unlimited" else sprintf("%.0f", mib[["limit"]])
+      message(sprintf(
+        "memory stage=%s current_mib=%.0f peak_mib=%.0f limit_mib=%s",
+        stage, mib[["current"]], mib[["peak"]], limit
+      ))
+      return(invisible())
+    }
+  }
+}
+
+# Log container CPU use from the cgroup (v2 only) since the previous call: average
+# cores used, the CPU limit, and the percent of wall time in which the limit stopped
+# the container. A high throttled_pct means more CPU makes the stage faster; a low
+# one means more CPU is not used.
+log_cpu <- local({
+  read_cpu_stat <- function() {
+    path <- "/sys/fs/cgroup/cpu.stat"
+    if (!file.exists(path)) {
+      return(NULL)
+    }
+    fields <- strsplit(readLines(path), " ", fixed = TRUE)
+    stats <- stats::setNames(
+      as.numeric(vapply(fields, `[`, character(1), 2L)),
+      vapply(fields, `[`, character(1), 1L)
+    )
+    c(stats[c("usage_usec", "throttled_usec")], wall_usec = as.numeric(Sys.time()) * 1e6)
+  }
+  previous <- read_cpu_stat()
+
+  function(stage) {
+    current <- read_cpu_stat()
+    if (is.null(current)) {
+      return(invisible())
+    }
+    delta <- current - previous
+    previous <<- current
+    # cpu.max is "<quota> <period>" in microseconds, with quota "max" for no limit.
+    cpu_max <- strsplit(readLines("/sys/fs/cgroup/cpu.max", n = 1L), " ", fixed = TRUE)[[1]]
+    limit <- if (cpu_max[1] == "max") "unlimited" else sprintf("%.2f", as.numeric(cpu_max[1]) / as.numeric(cpu_max[2]))
+    message(sprintf(
+      "cpu stage=%s cores_avg=%.2f limit=%s throttled_pct=%.0f",
+      stage, delta[["usage_usec"]] / delta[["wall_usec"]], limit,
+      100 * delta[["throttled_usec"]] / delta[["wall_usec"]]
+    ))
+  }
+})
+
 model <- opts$model
 signal <- opts$signal
 report_date <- as.Date(opts$`report-date`)
 pipeline <- opts$pipeline
-source   <- opts$source %||% pipeline
+source <- opts$source %||% pipeline
 probs <- as.numeric(strsplit(opts$probs, ",")[[1]])
 model_params <- jsonlite::fromJSON(opts$params, simplifyVector = TRUE)
 if (length(model_params) == 0) model_params <- list()
@@ -118,10 +190,13 @@ model_args <- utils::modifyList(
 
 exogenous_signal_names <- model_params$exogenous_signals
 
+exclusions <- jsonlite::fromJSON(opts$`exclude-dates`, simplifyVector = FALSE)
+
 con <- pg_connect()
 on.exit(DBI::dbDisconnect(con))
 
-if (opts$`skip-existing` && prediction_exists(con, pipeline, model, signal, model_args, report_date)) {
+if (opts$`skip-existing` &&
+    prediction_exists(con, pipeline, model, signal, model_args, exclusions, report_date, geo_types)) {
   cat(sprintf(
     "Predictions already exist [model=%s signal=%s report_date=%s]; skipping\n",
     model, signal, format(report_date)
@@ -129,38 +204,36 @@ if (opts$`skip-existing` && prediction_exists(con, pipeline, model, signal, mode
   quit(save = "no", status = 0)
 }
 
-exclusions <- jsonlite::fromJSON(opts$`exclude-dates`, simplifyVector = FALSE)
-
 raw_data <- import_versioned_signal(
-  con, signal, report_date, start_date,
+  con, signal, report_date, start_date, geo_types,
   versioned_schema = opts$`versioned-schema`,
   versioned_table = opts$`versioned-table`,
   exclusions = exclusions
 )
-raw_data <- raw_data[raw_data$geo_type %in% geo_types, ]
 
 aux_triangles <- if (!is.null(exogenous_signal_names)) {
   stats::setNames(
     lapply(exogenous_signal_names, function(sig) {
-      aux_raw <- import_versioned_signal(
-        con, sig, report_date, start_date,
+      import_versioned_signal(
+        con, sig, report_date, start_date, geo_types,
         versioned_schema = opts$`versioned-schema`,
         versioned_table = opts$`versioned-table`,
         exclusions = exclusions
       )
-      aux_raw[aux_raw$geo_type %in% geo_types, ]
     }),
     exogenous_signal_names
   )
 } else {
   NULL
 }
+log_memory("import")
+log_cpu("import")
 
 artifact <- register_artifact(
-  con, pipeline, model, signal, model_args, raw_data,
+  con, pipeline, model, signal, model_args, exclusions, raw_data,
   train_data_start = start_date,
   train_data_end = report_date,
-  exclusions = exclusions,
+  geo_types = geo_types,
   source = source
 )
 cat(sprintf("artifact_id=%s run_id=%s table=%s.%s\n",
@@ -171,6 +244,8 @@ results <- do.call(model_fn, c(
        signal = signal, aux_triangles = aux_triangles, verbose = opts$verbose),
   model_args[names(model_args) != "exogenous_signals"]
 ))
+log_memory("fit")
+log_cpu("fit")
 if (nrow(results) == 0) {
   message(sprintf(
     paste(
@@ -185,11 +260,13 @@ if (nrow(results) == 0) {
 }
 results$run_id <- artifact$run_id
 
-for (od in as.character(unique(results$origin_date))) {
+# Other geo groups of this configuration write to the same table, so delete
+# only the rows of this group.
+for (od in as.character(unique(results$report_time))) {
   DBI::dbExecute(con, sprintf(
-    "DELETE FROM %s.%s WHERE origin_date = '%s' AND target = '%s'",
-    artifact$schema, artifact$table, od, signal
-  ))
+    "DELETE FROM %s.%s WHERE report_time = $1 AND signal = $2 AND geo_type IN (%s)",
+    artifact$schema, artifact$table, paste(DBI::dbQuoteString(con, geo_types), collapse = ", ")
+  ), params = list(od, signal))
 }
 DBI::dbWriteTable(
   con,
@@ -200,8 +277,10 @@ DBI::dbWriteTable(
 )
 
 cat(sprintf(
-  "Wrote %d rows for %d geos covering origin_dates [%s] [model=%s signal=%s artifact=%s]\n",
+  "Wrote %d rows for %d geos covering report_times [%s] [model=%s signal=%s artifact=%s]\n",
   nrow(results), length(unique(results$geo_value)),
-  paste(sort(unique(as.character(results$origin_date))), collapse = ", "),
+  paste(sort(unique(as.character(results$report_time))), collapse = ", "),
   model, signal, artifact$artifact_id
 ))
+log_memory("write")
+log_cpu("write")

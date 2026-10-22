@@ -1,11 +1,66 @@
 """Factory for the nowcast DAG."""
 
+import logging
 from datetime import datetime
 from pathlib import Path
 
-from airflow.sdk import DAG, Asset, task
+from airflow.sdk import DAG, Asset, task, teardown
 
 import dags.common.core.constants as GLOBAL_CONST
+
+logger = logging.getLogger(__name__)
+
+
+def run_queue_dag_id(pipeline_id: str) -> str:
+    """Return the ``versioning.run_queue`` dag_id of the nowcast backfill DAG and the nowcast DAGs of *pipeline_id*."""
+    return f"{pipeline_id}_nowcast"
+
+
+def events_for_source(event_extras: list[dict], source: str | None) -> list[dict]:
+    """Return the extras in *event_extras* that are for *source*. Events without a ``source`` match all sources."""
+    return [extra for extra in event_extras if source is None or extra.get("source") in (None, source)]
+
+
+def latest_event_for_source(event_extras: list[dict], source: str | None) -> dict | None:
+    """Return the extra of the last event in *event_extras* that is for *source*, or None if there is none.
+
+    Airflow puts all events since the previous run into one run (for example, after
+    the DAG was paused). Only the latest event runs; use the nowcast backfill DAG
+    with ``only_missing`` to run the dropped report dates.
+    """
+    matching = events_for_source(event_extras, source)
+    if len(matching) > 1:
+        logger.warning(
+            "%d events for source %s; running only the latest. Dropped report dates: %s",
+            len(matching),
+            source,
+            [extra.get("report_ts_nominal") for extra in matching[:-1]],
+        )
+    return matching[-1] if matching else None
+
+
+def dequeue_events(hook, pipeline_id: str, event_extras: list[dict], source: str | None) -> None:
+    """Delete the ``versioning.run_queue`` entries of the events in *event_extras* that are for *source*.
+
+    The nowcast backfill DAG adds these entries to limit how many nowcast runs are active.
+    Events that ``latest_event_for_source`` dropped are also deleted, because they do not run.
+    """
+    from dags.common.asset.utils.helper_functions import remove_from_run_queue
+
+    matching = events_for_source(event_extras, source)
+    if not matching or hook.get_first("SELECT to_regclass('versioning.run_queue')")[0] is None:
+        return
+    for extra in matching:
+        remove_from_run_queue(hook, run_queue_dag_id(pipeline_id), extra.get("source"), extra["report_ts_nominal"])
+
+
+def split_geo_groups(nowcast_configs: list[dict]) -> list[dict]:
+    """Return one config per geo group of each config in *nowcast_configs*, with that group as ``geo_type``."""
+    return [
+        {**{key: value for key, value in nowcast_config.items() if key != "geo_groups"}, "geo_type": geo_group}
+        for nowcast_config in nowcast_configs
+        for geo_group in nowcast_config["geo_groups"]
+    ]
 
 
 def make_nowcast_dag(
@@ -24,6 +79,8 @@ def make_nowcast_dag(
 
     Triggered by *versioned_asset* events; runs each config in *nowcast_configs*
     via the nowcast R image on Docker (local) or Kubernetes (non-local).
+    Each config runs one container per list of geo types in its ``geo_groups``,
+    so a large geo type can get its own pod and pod resources.
 
     Assign the return value to a module-level variable so Airflow's file
     scanner can discover it.
@@ -38,33 +95,34 @@ def make_nowcast_dag(
         start_date=datetime(2020, 2, 1),
         catchup=False,
         tags=tags,
+        max_active_runs=1000,
     ) as dag_obj:
 
         @task(inlets=[versioned_asset], multiple_outputs=True)
         def resolve_config(**context):
             from airflow.exceptions import AirflowSkipException
 
-            from dags.common.pipeline.utils.helper_functions import (
-                get_asset_metadata,
-                print_asset_metadata,
-            )
+            from dags.common.pipeline.utils.helper_functions import print_asset_metadata
 
             triggering_asset_events = context["triggering_asset_events"]
             print_asset_metadata(triggering_asset_events, versioned_asset)
-            asset_metadata = get_asset_metadata(triggering_asset_events, versioned_asset)
+            event_extras = [event.extra for event in triggering_asset_events[versioned_asset]]
+            if not event_extras:
+                raise ValueError(
+                    f"There are no events for this asset, {versioned_asset}. "
+                    "Run the dag that generates this asset or manually add one."
+                )
 
-            if source is not None:
-                event_source = asset_metadata.get("source")
-                if event_source is not None and event_source != source:
-                    raise AirflowSkipException(
-                        f"asset source '{event_source}' != configured source '{source}' — skipping"
-                    )
+            asset_metadata = latest_event_for_source(event_extras, source)
+            if asset_metadata is None:
+                raise AirflowSkipException(f"no asset events for configured source '{source}' — skipping")
 
             return {"report_ts_nominal": asset_metadata["report_ts_nominal"]}
 
         @task
         def init_nowcast_registry():
             from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
+            from dags.common.pipeline.task_groups.versioning import grant_schema_permissions
 
             hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
             hook.run_locked(
@@ -73,10 +131,14 @@ def make_nowcast_dag(
                 name="init_nowcast_registry",
             )
             hook.run(f"CREATE SCHEMA IF NOT EXISTS {pipeline_id}_nowcasts")
+            grant_schema_permissions(hook, dag_schema=pipeline_id, schema_kind="nowcasts")
 
         @task(
             pool="nowcast_containers",
-            map_index_template="{{ nowcast_config['model'] }}__{{ nowcast_config['signal'] }}",
+            map_index_template=(
+                "{{ nowcast_config['model'] }}__{{ nowcast_config['signal'] }}"
+                "__{{ nowcast_config['geo_type'] | join('+') }}"
+            ),
         )
         def run_nowcast(nowcast_config: dict, report_ts_nominal: str, **context):
             from dags.common.pipeline.utils.nowcast_container import run_nowcast_container
@@ -94,11 +156,20 @@ def make_nowcast_dag(
                 source=source,
             )
 
+        # Teardown: it also frees the backfill slot when the run fails, and the run state ignores it.
+        @teardown
+        def dequeue_backfill_events(**context):
+            from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
+
+            event_extras = [event.extra for event in context["triggering_asset_events"][versioned_asset]]
+            hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+            dequeue_events(hook, pipeline_id, event_extras, source)
+
         config = resolve_config()
         registry_ready = init_nowcast_registry()
         expanded = run_nowcast.partial(report_ts_nominal=config["report_ts_nominal"]).expand(
-            nowcast_config=nowcast_configs
+            nowcast_config=split_geo_groups(nowcast_configs)
         )
-        registry_ready >> expanded
+        config >> registry_ready >> expanded >> dequeue_backfill_events().as_teardown(setups=config)
 
     return dag_obj

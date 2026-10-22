@@ -13,7 +13,7 @@ name = "delphi_etl"
 version = "0.0.0"
 description = "ETL pipeline"
 readme = "README.md"
-requires-python = "== 3.12.*"
+requires-python = "== 3.13.*"  # Match default for Astro Runtime 32.4: https://www.astronomer.io/docs/runtime/runtime-release-notes#additional-improvements#astro-runtime-32-4
 dynamic = ["dependencies"]
 license = "MIT"
 
@@ -53,10 +53,18 @@ reportUnknownMemberType = false
 reportUnknownArgumentType = false
 reportUnknownVariableType = false
 reportMissingImports = "warning"
+# Airflow types @task results as XComArg without __getitem__, so config["key"] is flagged.
+reportIndexIssue = false
+# DAG wiring like `a >> b` is a statement used for its side effect.
+reportUnusedExpression = false
 
 [tool.ty.environment]
 root = ["./dags"]
 python = "./.venv"
+
+[tool.ty.rules]
+# Airflow types @task results as XComArg without __getitem__, so config["key"] is flagged.
+not-subscriptable = "ignore"
 
 [tool.ruff]
 line-length = 120

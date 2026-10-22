@@ -45,8 +45,8 @@ CROSSWALK_PARQUET_SCHEMA: dict[str, pl.DataType] = {
     "census_division_name": pl.String(),
     # VA Health Care System facility catchment. Only the VA-enrollee crosswalk
     # version populates these; census-population versions emit "" (-> NULL).
-    "va_facility": pl.String(),
-    "va_facility_name": pl.String(),
+    "va_catchment": pl.String(),
+    "va_catchment_name": pl.String(),
     "population": pl.Int64(),
 }
 

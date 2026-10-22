@@ -3,12 +3,15 @@
 - drop_temp_tables: drop temp tables from a pipeline schema, optionally filtering by date string in table name.
 - drop_versioning_tables: drop and recreate a pipeline's versioned schema (or a single versioned table), clearing the matching versioning.pipeline_runs entries.
 - cleanup_pipeline_runs: delete orphaned pipeline_runs (no referencing row in any versioned table).
-- refresh_metadata_tables: recompute materialized metadata views for a pipeline table.
-- grant_schema_permissions: grant SELECT on a pipeline's versioned schema + versioning to a role.
-- clear_run_queue: delete rows from versioning.run_queue, optionally filtering by dag_id and/or queue_key, or drop the table entirely.
+- sweep_unfinished_pipeline_runs: delete pipeline_runs whose ingest never committed (finished_at NULL and started more than max_age_hours ago).
+- refresh_metadata_tables: rebuild a pipeline table's metadata tables from a full scan. Ingests keep them current incrementally; run this after a pipeline_runs rollback.
+- clip_versioned_table: roll a versioned table back to its state before a cutoff report date, so a backfill can replay from there. See docs/CLIP_VERSIONS.md.
+- grant_schema_permissions: grant SELECT on a pipeline's versioned schema + versioning (or nowcasts schema + nowcast_registry) to a role.
+- clear_run_queue: delete a DAG's rows from versioning.run_queue, optionally filtering by source and limiting to the earliest N.
 - build_versioning_indices: build primary key and foreign key constraints, and create necessary indexes on versioned tables and their audit tables.
 - drop_versioning_indices: drop the PK/FK constraints and indexes built by build_versioning_indices. Useful if scheduling a large backfill on an existing versioning table.
 - build_audit_table_indices: build the on-demand forensic key index on an audit table. Not maintained on the ingest write path, so build it only when audit-history lookups are needed.
+- drop_nowcasts: delete one nowcast artifact's predictions and registry rows for a source over a date range, so that the nowcast backfill reruns those dates.
 
 Manual trigger only — schedule=None.
 """
@@ -22,6 +25,7 @@ from airflow.sdk import Param, dag, task
 import dags.common.core.constants as GLOBAL_CONST
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.pipeline.task_groups.versioning import (
+    SHARED_SCHEMA_BY_KIND,
     build_audit_table_indices,
     build_versioning_indices,
     drop_versioning_indices,
@@ -48,7 +52,7 @@ def _discover_versioned_pipeline_ids() -> list[str]:
 
 PIPELINE_IDS = _discover_versioned_pipeline_ids()
 
-VERSION_TABLE_NAMES = ["main", "aux_data", "inpatient_adm", "outpatient_ov"]
+VERSION_TABLE_NAMES = ["main", "aux_data", "inpatient_adm", "outpatient_ov", "cases", "vaccinations"]
 
 
 @dag(
@@ -161,14 +165,18 @@ def drop_versioning_tables():
         if version_table_name:
             table = f"{schema}.{version_table_name}"
             audit_table = f"{schema}.{version_table_name}_audit"
-            # CASCADE also takes the metadata_<table>_* materialized views that depend on it.
-            print(f"Dropping table {table} and {audit_table}")
+            metadata_tables = ", ".join(
+                f"{schema}.metadata_{version_table_name}_{suffix}"
+                for suffix in ("time_value", "all_versions", "other_keys", "coverage_crossref")
+            )
+            print(f"Dropping table {table}, {audit_table}, and its metadata tables")
             pg_hook.run_locked(
                 check_sql="SELECT 1 WHERE FALSE",
                 ddl_sql=f"""
                     SELECT pg_advisory_xact_lock(hashtext('drop_table:{table}'));
                     DROP TABLE IF EXISTS {table} CASCADE;
                     DROP TABLE IF EXISTS {audit_table} CASCADE;
+                    DROP TABLE IF EXISTS {metadata_tables};
                 """,
                 name=f"drop {table} and {audit_table}",
             )
@@ -284,6 +292,77 @@ cleanup_pipeline_runs()
 
 
 @dag(
+    dag_id="sweep_unfinished_pipeline_runs",
+    schedule=None,
+    start_date=datetime(2025, 1, 1),
+    catchup=False,
+    tags=[GLOBAL_CONST.TAG_UTILS],
+    params={
+        "max_age_hours": Param(
+            24,
+            type="number",
+            minimum=1,
+            description="Only sweep runs that started more than this many hours ago. No ingest should take this long.",
+        ),
+        "dry_run": Param(False, type="boolean", description="Report what would be deleted without deleting."),
+    },
+)
+def sweep_unfinished_pipeline_runs():
+    """Remove pipeline_runs left behind by ingests that never committed.
+
+    run_versioning_ingest registers the run in one transaction and stamps
+    finished_at in the transaction that commits the data, so a run that is
+    old and still has finished_at NULL died in between. Rows that do have
+    referencing versioned rows are reported but never deleted, since backfill
+    tables run without the FK that would otherwise block the delete.
+    """
+
+    @task
+    def sweep(**context):
+        params = context["params"]
+        pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+        tables = _versioned_tables_referencing_pipeline_runs(pg_hook)
+        if not tables:
+            print("No versioned tables with pipeline_run_id found; skipping.")
+            return
+        _ensure_pipeline_runs_index(pg_hook, tables)
+        stale = "pr.finished_at IS NULL AND pr.started_at < (now() AT TIME ZONE 'UTC') - make_interval(hours => %s)"
+        unreferenced = " AND ".join(
+            f"NOT EXISTS (SELECT 1 FROM {schema}.{table} ref WHERE ref.pipeline_run_id = pr.pipeline_run_id)"
+            for schema, table in tables
+        )
+        cols = "pr.pipeline_run_id, pr.dag_name, pr.version_table_name, pr.dag_run_id, pr.started_at"
+        age = params["max_age_hours"]
+
+        referenced = pg_hook.get_records(
+            f"SELECT {cols} FROM versioning.pipeline_runs pr WHERE {stale} AND NOT ({unreferenced}) ORDER BY 1",
+            parameters=(age,),
+        )
+        for row in referenced:
+            print(f"WARNING: unfinished run has versioned rows, leaving it alone: {row}")
+
+        victims = pg_hook.get_records(
+            f"SELECT {cols} FROM versioning.pipeline_runs pr WHERE {stale} AND {unreferenced} ORDER BY 1",
+            parameters=(age,),
+        )
+        for row in victims:
+            print(f"{'Would delete' if params['dry_run'] else 'Deleting'}: {row}")
+        if params["dry_run"] or not victims:
+            print(f"{len(victims)} unfinished run(s) older than {age}h; dry_run={params['dry_run']}.")
+            return
+        pg_hook.run(
+            f"DELETE FROM versioning.pipeline_runs pr WHERE {stale} AND {unreferenced}",
+            parameters=(age,),
+        )
+        print(f"Deleted {len(victims)} unfinished run(s) older than {age}h.")
+
+    sweep()
+
+
+sweep_unfinished_pipeline_runs()
+
+
+@dag(
     dag_id="refresh_metadata_tables",
     schedule=None,
     start_date=datetime(2025, 1, 1),
@@ -316,18 +395,131 @@ cleanup_pipeline_runs()
 def refresh_metadata_tables():
     @task
     def refresh(**context):
-        params = context["params"]
-        pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-        sql_path = Path(GLOBAL_CONST.BASE_SQL_PATH) / "common" / "versioning" / "metadata.sql"
-        sql = PostgresHookDelphi.render_sql(sql_path, params, context)
-        print(f"Refreshing metadata tables for {params['dag_schema']}_versioned.{params['version_table_name']}")
-        pg_hook.run(sql)
+        _rebuild_metadata_tables(PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID), context)
         print("Done.")
 
     refresh()
 
 
 refresh_metadata_tables()
+
+
+def _rebuild_metadata_tables(pg_hook, context):
+    params = context["params"]
+    sql_path = Path(GLOBAL_CONST.BASE_SQL_PATH) / "common" / "versioning" / "metadata.sql"
+    sql = PostgresHookDelphi.render_sql(sql_path, params | {"metadata_rebuild": True}, context)
+    print(f"Rebuilding metadata tables for {params['dag_schema']}_versioned.{params['version_table_name']}")
+    pg_hook.run(sql)
+
+
+@dag(
+    dag_id="clip_versioned_table",
+    schedule=None,
+    start_date=datetime(2025, 1, 1),
+    catchup=False,
+    tags=[GLOBAL_CONST.TAG_UTILS],
+    params={
+        "dag_schema": Param(
+            None,
+            type=["string", "null"],
+            enum=[None, *PIPELINE_IDS],
+            description="The pipeline schema prefix (e.g. 'nhsn' → nhsn_versioned).",
+        ),
+        "version_table_name": Param(
+            "main",
+            type="string",
+            description=f"Name of the versioned table (typically 'main'). Common values: {VERSION_TABLE_NAMES}.",
+        ),
+        "primary_keys": Param(
+            ["signal", "geo_type", "geo_value", "fill_method", "time_value"],
+            type="array",
+            description="Primary key columns for the versioned table.",
+        ),
+        "metadata_keys": Param(
+            ["signal", "fill_method", "geo_type", "geo_value"],
+            type="array",
+            description="Columns projected into the other_keys metadata table, for the rebuild after the clip.",
+        ),
+        "cutoff": Param(
+            None,
+            type=["string", "null"],
+            format="date",
+            description="Every run with report_ts_nominal on or after this date (YYYY-MM-DD) is removed. "
+            "Rerun the pipeline's backfill with start_date set to this date afterwards.",
+        ),
+        "dry_run": Param(
+            True,
+            type="boolean",
+            description="Check the guards and log what would change, without changing anything.",
+        ),
+        "i_understand_this_is_destructive": Param(
+            False,
+            type="boolean",
+            title="I have paused the pipeline and its backfill, and I understand this deletes versioned data",
+            description="Red button cover: must be checked when dry_run is off.",
+        ),
+    },
+)
+def clip_versioned_table():
+    """Remove every run at or after a cutoff from one versioned table.
+
+    Pause the pipeline DAG and its backfill DAG first. The preflight refuses to
+    run while the pipeline has queued or unfinished ingests, but it cannot stop a
+    run that starts after the check. See docs/CLIP_VERSIONS.md.
+    """
+
+    @task
+    def clip(**context):
+        params = context["params"]
+        pipeline_id = params["dag_schema"]
+        table = params["version_table_name"]
+        if not pipeline_id or not params["cutoff"]:
+            raise ValueError("dag_schema and cutoff are required.")
+        if not params["dry_run"] and not params["i_understand_this_is_destructive"]:
+            raise ValueError("Refusing to run: check the confirmation box, or turn dry_run on.")
+        pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID, enable_log_db_messages=True)
+
+        unfinished = pg_hook.get_first(
+            """SELECT count(*) FROM versioning.pipeline_runs
+            WHERE dag_name = %s AND version_table_name = %s AND finished_at IS NULL
+              AND started_at > (now() AT TIME ZONE 'UTC') - make_interval(hours => %s)""",
+            parameters=(pipeline_id, table, GLOBAL_CONST.STALE_QUEUE_ENTRY_HOURS),
+        )[0]
+        queued = 0
+        if pg_hook.get_first("SELECT to_regclass('versioning.run_queue')")[0]:
+            queued = pg_hook.get_first(
+                """SELECT count(*) FROM versioning.run_queue
+                WHERE dag_id = %s AND created_at > NOW() - make_interval(hours => %s)""",
+                parameters=(pipeline_id, GLOBAL_CONST.STALE_QUEUE_ENTRY_HOURS),
+            )[0]
+        if unfinished or queued:
+            raise ValueError(
+                f"{pipeline_id}: {unfinished} unfinished ingest(s) and {queued} run_queue entries. "
+                "Pause the pipeline and its backfill and let them drain (or clear_run_queue) first."
+            )
+
+        sql_path = Path(GLOBAL_CONST.BASE_SQL_PATH) / "common" / "versioning" / "clip.sql"
+        print(f"Clipping {pipeline_id}_versioned.{table} from {params['cutoff']} (dry_run={params['dry_run']})")
+        pg_hook.run(PostgresHookDelphi.render_sql(sql_path, params, context))
+
+    @task
+    def finish(**context):
+        params = context["params"]
+        if params["dry_run"]:
+            print("Dry run; nothing to vacuum or rebuild.")
+            return
+        pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+        table = f"{params['dag_schema']}_versioned.{params['version_table_name']}"
+        for t in (table, f"{table}_audit"):
+            print(f"VACUUM (ANALYZE) {t}")
+            pg_hook.run(f"VACUUM (ANALYZE) {t}", autocommit=True)
+        _rebuild_metadata_tables(pg_hook, context)
+        print(f"Done. Now rerun the {params['dag_schema']} backfill with start_date={params['cutoff']}.")
+
+    clip() >> finish()
+
+
+clip_versioned_table()
 
 
 @dag(
@@ -341,7 +533,15 @@ refresh_metadata_tables()
             None,
             type=["string", "null"],
             enum=[None, *PIPELINE_IDS],
-            description="Which pipeline's versioned schema to grant permissions on.",
+            description="Which pipeline's schema to grant permissions on.",
+        ),
+        "schema_kind": Param(
+            "versioned",
+            type="string",
+            enum=list(SHARED_SCHEMA_BY_KIND),
+            description=(
+                "Target `{pipeline_id}_versioned` (+ versioning) or `{pipeline_id}_nowcasts` (+ nowcast_registry)."
+            ),
         ),
         "role": Param(
             "cast_api_read",
@@ -355,7 +555,12 @@ def _grant_schema_permissions():
     def grant(**context):
         params = context["params"]
         pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-        grant_schema_permissions(pg_hook, dag_schema=params["pipeline_id"], role=params["role"])
+        grant_schema_permissions(
+            pg_hook,
+            dag_schema=params["pipeline_id"],
+            role=params["role"],
+            schema_kind=params["schema_kind"],
+        )
         print("Done.")
 
     grant()
@@ -371,72 +576,58 @@ _grant_schema_permissions()
     catchup=False,
     tags=[GLOBAL_CONST.TAG_UTILS],
     params={
-        "drop": Param(
-            False,
-            type="boolean",
-            description="If True, DROP the run_queue table entirely. If False (default), DELETE rows.",
-        ),
         "dag_id": Param(
+            type="string",
+            enum=PIPELINE_IDS,
+            description="Delete rows for this dag_id.",
+        ),
+        "version_table_name": Param(
             None,
             type=["string", "null"],
-            enum=[None, *PIPELINE_IDS],
-            description="If set, only delete rows matching this dag_id. Ignored when drop=True.",
+            enum=[None, *VERSION_TABLE_NAMES],
+            description=(
+                "If set, only delete rows for this source (the run_queue `source` column, which matches the "
+                "pipeline's version_table_name, e.g. claims_data's inpatient_adm)."
+            ),
         ),
-        "queue_key": Param(
-            "",
-            description="If set, delete rows matching this queue_key (optionally scoped by dag_id). Ignored when drop=True.",
+        "earliest_n": Param(
+            None,
+            type=["integer", "null"],
+            minimum=1,
+            description=(
+                "If set, delete only the N matching rows with the earliest pull timestamp (report_ts_nominal). "
+                "Use 1 to unblock a queue whose head run is stuck. Leave null to delete every matching row."
+            ),
         ),
+        "dry_run": Param(False, type="boolean", description="List the rows that would be deleted without deleting."),
     },
 )
 def clear_run_queue():
     @task
     def clear(**context):
+        params = context["params"]
         pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-        dag_id_filter = context["params"].get("dag_id") or None
-        queue_key_filter = context["params"].get("queue_key") or None
-        if context["params"]["drop"]:
-            print("Dropping versioning.run_queue")
-            pg_hook.run_locked(
-                check_sql="SELECT 1 WHERE to_regclass('versioning.run_queue') IS NULL",
-                ddl_sql="""
-                    SELECT pg_advisory_xact_lock(hashtext('create_table:versioning.run_queue'));
-                    DROP TABLE IF EXISTS versioning.run_queue
-                """,
-                name="drop versioning.run_queue",
-            )
-        elif queue_key_filter and dag_id_filter:
-            result = pg_hook.get_first(
-                "SELECT COUNT(*) FROM versioning.run_queue WHERE queue_key = %s AND dag_id = %s",
-                parameters=(queue_key_filter, dag_id_filter),
-            )
-            count = result[0] if result else 0
-            print(
-                f"Deleting {count} rows from versioning.run_queue where queue_key = '{queue_key_filter}' and dag_id = '{dag_id_filter}'"
-            )
-            pg_hook.run(
-                "DELETE FROM versioning.run_queue WHERE queue_key = %s AND dag_id = %s",
-                parameters=(queue_key_filter, dag_id_filter),
-            )
-        elif queue_key_filter:
-            result = pg_hook.get_first(
-                "SELECT COUNT(*) FROM versioning.run_queue WHERE queue_key = %s", parameters=(queue_key_filter,)
-            )
-            count = result[0] if result else 0
-            print(f"Deleting {count} rows from versioning.run_queue where queue_key = '{queue_key_filter}'")
-            pg_hook.run("DELETE FROM versioning.run_queue WHERE queue_key = %s", parameters=(queue_key_filter,))
-        elif dag_id_filter:
-            result = pg_hook.get_first(
-                "SELECT COUNT(*) FROM versioning.run_queue WHERE dag_id = %s", parameters=(dag_id_filter,)
-            )
-            count = result[0] if result else 0
-            print(f"Deleting {count} rows from versioning.run_queue where dag_id = '{dag_id_filter}'")
-            pg_hook.run("DELETE FROM versioning.run_queue WHERE dag_id = %s", parameters=(dag_id_filter,))
-        else:
-            result = pg_hook.get_first("SELECT COUNT(*) FROM versioning.run_queue")
-            count = result[0] if result else 0
-            print(f"Deleting {count} rows from versioning.run_queue")
-            pg_hook.run("DELETE FROM versioning.run_queue")
-        print("Done.")
+        filters = {"dag_id": params["dag_id"], "source": params["version_table_name"]}
+        filters = {col: val for col, val in filters.items() if val}
+        where = " AND ".join(f"{col} = %s" for col in filters)
+        limit = "LIMIT %s" if params["earliest_n"] else ""
+        args = (*filters.values(), *([params["earliest_n"]] if params["earliest_n"] else []))
+        rows = pg_hook.get_records(
+            f"SELECT dag_id, source, queue_key, report_ts_nominal FROM versioning.run_queue "
+            f"WHERE {where} ORDER BY report_ts_nominal {limit}",
+            parameters=args,
+        )
+        for row in rows:
+            print(f"{'Would delete' if params['dry_run'] else 'Deleting'}: {row}")
+        if params["dry_run"] or not rows:
+            print(f"{len(rows)} matching row(s); dry_run={params['dry_run']}.")
+            return
+        # Delete by the listed primary keys so only the printed rows go.
+        pg_hook.run(
+            "DELETE FROM versioning.run_queue WHERE (dag_id, source, queue_key) IN %s",
+            parameters=(tuple(row[:3] for row in rows),),
+        )
+        print(f"Deleted {len(rows)} row(s) from versioning.run_queue.")
 
     clear()
 
@@ -574,3 +765,42 @@ def _drop_versioning_indices():
 
 
 _drop_versioning_indices()
+
+
+@dag(
+    dag_id="drop_nowcasts",
+    schedule=None,
+    start_date=datetime(2025, 1, 1),
+    catchup=False,
+    tags=[GLOBAL_CONST.TAG_UTILS, GLOBAL_CONST.TAG_NOWCAST],
+    params={
+        "source": Param(
+            type="string",
+            minLength=1,
+            description="Registry source label (e.g. 'nhsn', 'inpatient_adm', 'outpatient_ov').",
+        ),
+        "artifact_id": Param(type="string", pattern="^[0-9a-f]{16}$"),
+        "start_date": Param(type="string", format="date"),
+        "end_date": Param(type="string", format="date", description="Inclusive. Set equal to start_date for one date."),
+        "dry_run": Param(True, type="boolean", description="Only log the number of rows that match."),
+    },
+)
+def _drop_nowcasts():
+    @task
+    def drop(**context) -> dict[str, int]:
+        from dags.common.pipeline.nowcast.registry import drop_nowcasts
+
+        params = context["params"]
+        return drop_nowcasts(
+            PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID),
+            source=params["source"],
+            artifact_id=params["artifact_id"],
+            start_date=params["start_date"],
+            end_date=params["end_date"],
+            dry_run=params["dry_run"],
+        )
+
+    drop()
+
+
+_drop_nowcasts()

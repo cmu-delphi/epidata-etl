@@ -4,12 +4,14 @@ import re
 from datetime import datetime
 from pathlib import Path
 
+import pendulum
+import structlog
+from airflow.providers.slack.notifications.slack import SlackNotifier
 from airflow.sdk import dag, task
-from airflow.sdk.exceptions import AirflowFailException
+from airflow.sdk.exceptions import AirflowFailException, AirflowSkipException
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nssp.utils.constants as CONST
-from dags.common.pipeline.operators.acq_operator import AcquisitionOperator
 from dags.common.pipeline.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
 from dags.common.pipeline.utils.crosswalk import resolve_crosswalk_table_task
@@ -21,7 +23,7 @@ from dags.common.pipeline.utils.helper_functions import (
     resolve_config_bundle,
     run_sql,
 )
-from dags.delphi_nssp.utils.nssp_tasks import make_acq_table, normalize_nssp_table, nssp_geomapping
+from dags.delphi_nssp.utils.nssp_tasks import normalize_nssp_table, nssp_geomapping
 
 
 @dag(
@@ -54,12 +56,6 @@ def nssp():
             )
         if table_prefix not in CONST.VALID_PREFIXES:
             raise AirflowFailException(f"{table_prefix} isn't one of the allowed prefixes: {CONST.VALID_PREFIXES}")
-        if table_prefix == CONST.GITHUB_PREFIX:
-            acq_source = "nssp_github"
-        elif table_prefix == CONST.SOCRATA_PREFIX:
-            acq_source = "nssp"
-        else:
-            acq_source = f"nssp_{table_prefix}"
 
         source_date = asset_metadata.get("source_date", None)
         if source_date is None:
@@ -82,7 +78,6 @@ def nssp():
             # files can share file_ts, so a bare file_ts pattern would drop the
             # sibling run's tables mid-flight. `%` is a LIKE wildcard.
             "temp_table_pattern": f"{table_prefix}%{file_ts}",
-            "acq_source_name": acq_source,
             "versioning_config": versioning_config,
         }
 
@@ -123,22 +118,6 @@ def nssp():
         value_col="value",
     )
 
-    acq_table = make_acq_table(config["table_prefix"], config["file_ts"], value_col="value")
-
-    acquisition_task = AcquisitionOperator(
-        postgres_conn_id=GLOBAL_CONST.PG_CONN_ID,
-        ssh_conn_id=GLOBAL_CONST.ACQUISITION_CONN_ID,
-        cronicle_conn_id=GLOBAL_CONST.CRONICLE_CONN_ID,
-        time_type=CONST.LEGACY_ACQ_TIME_TYPE,
-        issue_date=config["source_date"],
-        source=config["acq_source_name"],
-        load_table=acq_table,
-        skip_flag=config["skip_acquisition"],
-    )
-
-    # 1. Create long table of all the data: signal, week_end, geo_value, fill_method, value. (done above)
-    # 2. Setup versioning tables and triggers.
-    # 3. Load everything from the single table into the versioned table.
     versioning_tasks = make_versioning_tasks(
         GLOBAL_CONST.PG_CONN_ID,
         CONST.PIPELINE_ID,
@@ -160,12 +139,22 @@ def nssp():
         >> pull_nssp_from_s3
         >> normalize_load_table
         >> geomapping_task
-        >> [versioning_tasks["before"], acq_table]
+        >> versioning_tasks["before"]
     )
 
-    acq_table >> acquisition_task
-    versioning_tasks["after"] >> _cleanup
-    acquisition_task >> _cleanup
+    @task
+    def notify_slack(table_prefix: str) -> None:
+        """Post the API query to Slack when a run lands on the notify weekday."""
+        logger = structlog.get_logger("airflow.task")
+        if not CONST.SLACK_CHANNEL:
+            raise AirflowSkipException("NSSP_SLACK_CHANNEL not set; skipping slack notification")
+        if pendulum.now(CONST.SLACK_NOTIFY_TZ).day_of_week != CONST.SLACK_NOTIFY_WEEKDAY:
+            raise AirflowSkipException("Not the notify weekday; skipping slack notification")
+        text = f"NSSP {table_prefix} data is ingested and available in the API:\n```{CONST.SLACK_API_CURL}```"
+        logger.info("Sending slack notification for nssp", channel=CONST.SLACK_CHANNEL)
+        SlackNotifier(slack_conn_id=CONST.NSSP_SLACK_CONN_ID, channel=CONST.SLACK_CHANNEL, text=text).notify({})
+
+    versioning_tasks["after"] >> [_cleanup, notify_slack(config["table_prefix"])]
 
 
 nssp()

@@ -7,11 +7,11 @@ Used by the `nhsn_nowcast` Airflow DAG.
 - DelphiRF: see [their paper](https://journals.plos.org/ploscompbiol/article?id=10.1371/journal.pcbi.1013709) for discussion
 ## Contents
 
-See `install_packages.R` for a list of the packages installed beyond tidyverse.
+See `install_packages.R` for the list of installed packages.
 
 - **epinowcast** + **cmdstanr** + CmdStan — Bayesian nowcasting via Stan
 - **RPostgres** — reads from and writes to the ETL data DB
-- **tidyverse** — via the `rocker/tidyverse` base image
+- **dplyr**, **tidyr**, **purrr** — data munging; the base image is the minimal `rocker/r-ver`
 
 ## Building
 
@@ -37,7 +37,7 @@ CmdStan is compiled from source — this is unavoidable and slow on first build,
 Regenerate the lockfile using the same base image as the Dockerfile, from the `nowcast/` directory:
 
 ```bash
-docker run --rm -v "$PWD:/app" -w /app rocker/tidyverse:4.5.3 Rscript install_packages.R
+docker run --rm -v "$PWD:/app" -w /app rocker/r-ver:4.5.3 Rscript install_packages.R
 ```
 
 This writes a fresh `renv.lock`. Commit it, then rebuild the image.
@@ -67,6 +67,14 @@ The DB connection is read from the environment, not CLI flags:
 
 `NOWCAST_FAST_MODE=1` overrides chain/iteration counts to minimal values, for smoke-testing.
 
+After the import, fit, and write stages, the script logs `memory stage=<stage> current_mib=<n> peak_mib=<n> limit_mib=<n>` from the container's cgroup.
+`limit_mib` is `unlimited` when the container has no memory limit, as in local Docker.
+It also logs `cpu stage=<stage> cores_avg=<n> limit=<n> throttled_pct=<n>` for the time since the previous stage.
+`throttled_pct` is the percent of wall time in which the CPU limit stopped the container: if it is high, more CPU makes the stage faster.
+The R code is single-threaded, so more than 1 CPU does not help.
+Use the peak to size the pod with the `nowcast_pod_resources` Airflow Variable (see the `Nowcasting` wiki page).
+If the pod is OOM-killed, the last logged stage shows how far it got.
+
 ## Local dev notes
 
 The Airflow scheduler spawns this container via the Docker SDK, talking to a dedicated
@@ -79,11 +87,3 @@ host's image cache:
 ```bash
 just build-nowcast-image
 ```
-
-See `docs/NOWCAST_GUIDE.md` for the full pipeline architecture (DAG flow, model artifact
-registry, prediction table layout).
-
-
-## TODOs
-- [x] viable testing framework: the `{pipeline}_nowcast_evaluation` DAG (see `dags/common/pipeline/nowcast_evaluation_dag.py`) runs any missing (config, report date) pairs for a date range (prefiltered against the `model_artifacts` registry, with `run_nowcast.R --skip-existing` as the backstop), scores them (WIS, absolute error of the median) into per-artifact `{pipeline}_nowcasts.<prediction_table>_scores` tables, and renders a marimo evaluation notebook to S3
-- [ ] Add model caching in some way; otoh, for nhsn it took literally 20s to run for 52 states. On county data (~3300 geos) that's ~21 minutes. Might be worth it for claims.

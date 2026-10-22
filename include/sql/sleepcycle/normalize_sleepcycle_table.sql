@@ -1,8 +1,10 @@
 -- Normalize the raw sleepcycle table into a long *count* table.
 --
--- The pipeline runs in count space (see constants.py / docs/README.md): every
--- output row is an additive count, so the downstream geo-aggregation and
--- smoothing are exact, commuting linear sums. The source is already typed and
+-- The pipeline runs in count space (see constants.py / docs/README.md
+-- "Count-space pipeline"): every output row is an additive count, so
+-- geo-aggregation and smoothing are exact linear sums, though they do not
+-- commute once min_required censoring applies -- geomap runs before
+-- smoothing. The source is already typed and
 -- clean (county-grain CSV with a Date column and Float64 measures), so the work
 -- here is the pivot plus backing out the numerator count. We emit, per
 -- (time_value, geo_value):
@@ -52,7 +54,7 @@ WHERE {{ params.sample_size_column }} IS NOT NULL
 {%- endif %}
 ;
 
--- Indexes for the county->state geomap join on FIPS and per-measure scans.
+-- Indexes for the county->geo geomap join on FIPS and per-measure scans.
 CREATE INDEX ON {{ params.source }}.{{ params.to_table_name }} (geo_value);
 CREATE INDEX ON {{ params.source }}.{{ params.to_table_name }} (measure, time_value);
 ANALYZE {{ params.source }}.{{ params.to_table_name }};

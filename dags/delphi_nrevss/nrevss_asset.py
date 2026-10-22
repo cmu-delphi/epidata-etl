@@ -3,7 +3,6 @@
 import re
 from datetime import datetime
 
-import pendulum
 from airflow.sdk import Label, Metadata, dag, task
 from airflow.sdk.bases.sensor import PokeReturnValue
 from airflow.sdk.exceptions import AirflowFailException
@@ -103,10 +102,8 @@ def nrevss_socrata_asset():
             dag_id=CONST.PIPELINE_ID,
             sources=["main"],
             queue_key=merged_file["filename"],
-            report_ts_nominal=pendulum.from_format(merged_file["source_date"], "YYYYMMDD"),
         )
-        if file_dict.get("metadata") == "socrata":
-            yield Metadata(asset=CONST.ASSET, extra=merged_file)
+        yield Metadata(asset=CONST.ASSET, extra=merged_file)
 
     branch = branch_on_run_type()
     sensor = check_for_updates()

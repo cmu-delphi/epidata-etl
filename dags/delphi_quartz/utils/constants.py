@@ -1,44 +1,29 @@
 """Constants for the Quartz Instrument antigen-test DAGs (covid + flu).
 
-Quartz Corp privately delivers daily CSV exports of Instrument point-of-care
-antigen test results to Delphi -- both a SARS-CoV-2 assay and a flu assay,
-delivered the same way (same S3 bucket, byte-identical raw CSV schema,
-distinguished only by S3 prefix and the `Assay` column's value). There is no
-live credential access to that private feed in this repo: raw files are
-expected to already be staged in a separate "stash" S3 bucket/connection
-(`quartz_default`) by a process outside Airflow -- see
-INDICATOR_ANALYSIS_SUMMARY.md for the full picture (including why this
-differs from every other pipeline in this repo).
-
-Because the two assays share one raw schema and one transform, they're
-ingested by their own asset/backfill DAGs (so each can be paused/scheduled
-independently -- see `SOURCES` below and `quartz_asset.py`/
-`quartz_backfill_asset.py`) but land in one shared `quartz`/`quartz_versioned`
-Postgres schema via a single `quartz` pipeline DAG, matching
-`delphi_claims_data`'s inpatient/outpatient split (same shape: one raw
-schema, two independently-schedulable sources, one shared transform).
+Quartz Corp delivers daily CSV exports of Instrument point-of-care antigen test
+results for two assays, SARS-CoV-2 and flu, sharing one raw schema, one
+transform, and one Postgres schema. Each assay has its own asset/backfill DAG
+so it can be paused/scheduled independently, but both feed the shared
+`quartz` pipeline DAG. Raw files are staged in a separate "stash" S3 bucket,
+outside Airflow, by a process this repo doesn't manage.
 
 Column mappings and estimator formulas are ported from covidcast-indicators'
-`quartz_covidtest` package (the actively-maintained pipeline that produces
-the real `covid_ag_*` covidcast signals), NOT from delphi-epidata's legacy
-`quartz` MySQL table (a different, much simpler, long-dead flu-only signal).
-The flu side additionally cross-checked against covidcast-indicators PR #181
-("pipeline for Quartz flu test") -- a stale, unmerged, IMAP-email-era draft
-whose acquisition mechanism doesn't apply here, but which confirms the
-MIN_OBS/POOL_DAYS/borrowing math below is the intended design for flu too.
+`quartz_covidtest` package, not from delphi-epidata's legacy `quartz` MySQL
+table (a different, older, flu-only signal).
+
+See INDICATOR_ANALYSIS_SUMMARY.md for the full background.
 """
 
 import os
 from typing import NamedTuple
 
+import pendulum
 from airflow.sdk import Asset
 
 from dags.common.core.constants import ASSET_SUFFIX, RUNTIME_ENVIRONMENT
 
-# The shared pipeline: one dag_id, one Postgres schema/versioned table for
-# both assays (signals are distinguished by the existing `signal` text
-# column, e.g. `covid_ag_*` vs `flu_ag_*` -- no different in kind from how
-# the 28 covid-only signal variants already shared one long table).
+# One pipeline and one Postgres schema for both assays; signal names are
+# prefixed per assay (covid_ag_* / flu_ag_*).
 PIPELINE_ID = "quartz"
 ASSET_NAME = f"{PIPELINE_ID}_{ASSET_SUFFIX}"
 ASSET = Asset(ASSET_NAME)
@@ -53,11 +38,8 @@ STASH_AWS_CONN_ID = "quartz_default"
 def get_stash_bucket() -> str:
     """Bucket name for the `quartz_default` connection.
 
-    Read from the connection's own `extra.bucket_name` -- same place
-    `endpoint_url` already lives for local MinIO -- so the real bucket travels
-    with the real credentials in `.airflow_connections.local.yaml`/the Airflow
-    UI, with nothing bucket-related needed in `.env`. Falls back to the
-    QUARTZ_STASH_S3_BUCKET env var for back-compat, then "localdev".
+    Read from the connection's extra.bucket_name, falling back to the
+    QUARTZ_STASH_S3_BUCKET env var, then "localdev".
 
     Deliberately lazy (called from within task functions, not at DAG-parse
     time) -- fetching a connection hits the metadata DB, which every other
@@ -73,46 +55,44 @@ class QuartzSource(NamedTuple):
     """Per-assay config for the two Instrument tests sharing this pipeline.
 
     Everything else (raw schema, age groups, geo levels, MIN_OBS/POOL_DAYS,
-    borrowing logic, Postgres schema) is shared -- only where each assay is
+    Postgres schema) is shared -- only where each assay is
     watched in the stash bucket, how its lake files are named/found, and its
     signal name prefix differ.
     """
 
     key: str  # "covid" / "flu" -- builds this assay's own asset/backfill dag_id: f"quartz_{key}_..."
     stash_prefix: str  # S3 prefix for this assay under the quartz_default connection's bucket
-    lake_prefix: str  # filename token for the RAW drop, re-homed into our own lake by
-    #                   quartz_asset.py -- only ever read by quartz_asset.py itself now (the
-    #                   accumulate/aggregate step), not by the pipeline DAG anymore.
-    agg_lake_prefix: str  # filename token for the AGGREGATED delivery quartz_asset.py drops after
-    #                       accumulating -- this is what quartz_pipeline.py actually watches and
-    #                       dispatches on now (see docs/raw_accumulation_proposal.md's "two-DAG
-    #                       split" section). Deliberately a different token from lake_prefix so
-    #                       the two file kinds can never be confused by S3FileMetadata parsing.
+    lake_prefix: str  # filename token for raw files in our lake; quartz_pipeline.py dispatches on it
     signal_prefix: str  # e.g. "covid_ag" / "flu_ag"
 
 
 SOURCES = [
-    QuartzSource(
-        key="covid", stash_prefix="quartz-sars", lake_prefix="covid", agg_lake_prefix="covidagg", signal_prefix="covid_ag"
-    ),
-    QuartzSource(
-        key="flu", stash_prefix="quartz-flu", lake_prefix="flu", agg_lake_prefix="fluagg", signal_prefix="flu_ag"
-    ),
+    QuartzSource(key="covid", stash_prefix="quartz-sars", lake_prefix="covid", signal_prefix="covid_ag"),
+    QuartzSource(key="flu", stash_prefix="quartz-flu", lake_prefix="flu", signal_prefix="flu_ag"),
 ]
 SOURCES_BY_LAKE_PREFIX = {source.lake_prefix: source for source in SOURCES}
-SOURCES_BY_AGG_LAKE_PREFIX = {source.agg_lake_prefix: source for source in SOURCES}
 
 POKE_INTERVAL_IN_MIN = 30
 TIMEOUT_IN_DAYS = 10
+
+# Retries for every task in the quartz DAGs, against transient Postgres/S3
+# connection drops. Each task is safe to repeat. Without a retry, a failed
+# pipeline run holds its run_queue entry for STALE_QUEUE_ENTRY_HOURS, which
+# stalls a backfill for that long and then skips the drop.
+DEFAULT_ARGS = {
+    "retries": 4,
+    "retry_delay": pendulum.duration(minutes=1),
+    "retry_exponential_backoff": True,
+    "max_retry_delay": pendulum.duration(minutes=10),
+}
 
 
 def asset_schedule(key: str) -> str | None:
     """Schedule for one assay's asset-ingestion DAG.
 
-    QUARTZ_COVID_ASSET_SCHEDULE / QUARTZ_FLU_ASSET_SCHEDULE env var overrides
-    (the covid one is the exact pre-existing name, so nothing needs
-    reconfiguring); otherwise unscheduled (manual trigger only) locally, or
-    @continuous everywhere else.
+    QUARTZ_COVID_ASSET_SCHEDULE / QUARTZ_FLU_ASSET_SCHEDULE env var overrides;
+    otherwise unscheduled (manual trigger only) locally, or @continuous
+    everywhere else.
 
     The explicit `None` default matters: `.astro/test_dag_integrity_default.py`
     monkeypatches `os.getenv` during DAG-parse tests to return a
@@ -127,37 +107,33 @@ def asset_schedule(key: str) -> str | None:
 # Raw schema
 # ============================================================================
 #
-# Matches the raw CSV columns as currently exported (confirmed against
-# covidcast-indicators' live test fixture, and directly against a real
-# quartz-flu drop -- byte-identical header to the covid assay's); Result3/
-# SCO3/TestNumber are kept here (rather than trimmed to exactly 21 columns)
-# since earlier/combo-assay exports historically included them and nothing
-# breaks by tolerating extra columns -- see INDICATOR_ANALYSIS_SUMMARY.md's
-# "raw schema" note. Shared by both assays.
+# Raw CSV header, shared by both assays. Result3/SCO3/TestNumber are extra
+# columns from older exports and are harmless; see INDICATOR_ANALYSIS_SUMMARY.md.
 ALL_SOURCE_COLUMNS = {
-    "DeviceSerNum": "text",  # Serial number, text-based
-    "TestDate": "text",  # Date of the test TODO: should be converted to date
-    "Facility": "text",  # Facility name, text-based
-    "City": "text",  # City name, text-based
-    "State": "text",  # State name, text-based
-    "Zip": "text",  # Zip code, text-based
-    "PatientAge": "text",  # Age of the patient, text-based, as it can be '<1', etc.
-    "Result1": "text",  # Test result, text-based
-    "Result2": "text",  # Test result, text-based
-    "Result3": "text",  # Test result, text-based
-    "OverallResult": "text",  # Overall test result, text-based
-    "County": "text",  # County name, text-based
-    "FacilityType": "text",  # Type of facility, text-based
-    "Assay": "text",  # Assay type, text-based ("Sars" / "Flu")
-    "SCO1": "float8",  # Numeric score with decimals
-    "SCO2": "float8",  # Numeric score with decimals
-    "SCO3": "float8",  # Numeric score with decimals
-    "CLN": "text",  # Clinical information, text-based
-    "CSN": "text",  # Clinical serial number, text-based
-    "InstrType": "text",  # Instrument type, text-based
-    "StorageDate": "text",  # Date of storage TODO: should be converted to date
-    "ResultId": "text",  # Result ID, text-based
-    "TestNumber": "integer",  # Test number, numeric
+    "DeviceSerNum": "text",
+    "TestDate": "text",  # MM/DD/YYYY; parsed in normalize_table.sql
+    "Facility": "text",
+    "City": "text",
+    "State": "text",
+    "Zip": "text",
+    "PatientAge": "text",  # Text, since values like '<1' occur.
+    "Result1": "text",
+    "Result2": "text",
+    "Result3": "text",
+    "OverallResult": "text",
+    "County": "text",
+    "FacilityType": "text",
+    "Assay": "text",  # "Sars" / "Flu"
+    # Text, since some exports use thousands separators ("240,000,000.00").
+    "SCO1": "text",
+    "SCO2": "text",
+    "SCO3": "text",
+    "CLN": "text",
+    "CSN": "text",
+    "InstrType": "text",
+    "StorageDate": "text",  # MM/DD/YYYY; parsed in normalize_table.sql
+    "ResultId": "text",
+    "TestNumber": "integer",
 }
 
 # ============================================================================
@@ -190,33 +166,17 @@ AGE_GROUPS = [
 # Geography
 # ============================================================================
 #
-# msa/hrr use the same generic zip->geo_res geomap/insert path as every other
-# level here (verified directly against crosswalk_20251017) -- no borrowing,
-# unlike county (see BORROWING_GEO_LEVELS below): kept as a first pass rather
-# than generalizing insert_smoothed_signal_county.sql's parent-state lookup,
-# since neither hrr nor msa need it to produce a real signal. See
-# INDICATOR_ANALYSIS_SUMMARY.md for the known zip->hrr population-weighting
-# deviation from upstream's GeoMapper (msa is unaffected).
-#
-# Shared by both assays. covidcast-indicators PR #181's flu prototype instead
-# used state/hrr/msa (no county/nation/hhs), citing ~2020-era sample-size
-# concerns -- real 2026 flu volume looks comparable to or higher than covid's,
-# so we start with the same full set used for covid and let real-data
-# validation (same process used for covid) tell us if county needs dropping.
+# All levels come from zip through the shared geomap. No level borrows from a
+# parent geo (legacy did for county/hrr/msa). The zip->hrr weighting differs
+# from upstream; see INDICATOR_ANALYSIS_SUMMARY.md.
 GEO_LEVELS = ["nation", "hhs", "state", "county", "hrr", "msa"]
-# Geo levels that borrow from a parent state when undersampled (matches
-# upstream: state/hhs/nation have no parent to borrow from). hrr/msa are
-# undersampled too but don't borrow here yet -- see the comment above.
-BORROWING_GEO_LEVELS = ["county"]
 
 CROSSWALK_VERSION = 20251017
 
 # ============================================================================
 # Estimator constants (ported from quartz_covidtest's constants.py/data_tools.py)
 # ============================================================================
-# Shared by both assays -- also matches covidcast-indicators PR #181's flu
-# prototype (MIN_OBS=50, POOL_DAYS=7, same borrowing formula), independent
-# confirmation this is the right design for flu, not just covid.
+# Shared by both assays.
 MIN_OBS = 50  # Minimum pooled test count to publish a cell (raw or smoothed) at all.
 POOL_DAYS = 7  # Trailing window (inclusive of the current day) for the smoothed signal.
 
@@ -244,39 +204,24 @@ VERSIONING_SCHEMA = {
     "partition_values": None,
 }
 
-# `age_group` is a real column/primary-key member (matches pophive/nickel's
-# shape), not baked into the signal name -- so each geo/day only ever needs
-# these 2 count columns; age is carried as an extra row dimension instead of
-# 7 sets of wide columns. Used as the aggregate-step's output column list and
-# the geomap step's data_col list.
+# Count columns for the aggregate and geomap steps. Age is a row dimension
+# (age_group), not part of the signal name.
 COUNT_COLUMNS = ["num_tests", "num_positive"]
 
 # ============================================================================
-# Persistent raw-record table (accumulates across drops -- see
-# docs/raw_accumulation_proposal.md)
+# Persistent raw-record table (accumulates across drops)
 # ============================================================================
 #
-# A TestDate's true count can arrive split across several drops over time
-# (stragglers) -- confirmed against real data, a 90-day gap observed between
-# a drop's own receipt date and some of its rows' TestDate. Each run used to
-# aggregate only its own drop's rows for whatever dates they covered, so a
-# later drop touching an already-published date replaced that date's count
-# with its own partial view instead of adding to it (see the proposal doc for
-# the concrete before/after: 2.886 -> 0.962, real data lost, confirmed at the
-# individual-record level, not a legitimate correction).
+# Accumulates every raw record across drops, because one TestDate's tests can
+# arrive spread over several drops (up to ~90 days late). Each run
+# re-aggregates the affected dates from here. Background:
+# INDICATOR_ANALYSIS_SUMMARY.md, "Bug B".
 #
-# This table is permanent -- unlike every other table in the `quartz` schema,
-# it is never dropped, and its name deliberately has no `file_ts` in it so it
-# can never collide with drop_temp_tables_by_pattern's per-run cleanup match
-# (see quartz_pipeline.py's cleanup_pattern comment for the covid/flu
-# collision that pattern already caused once).
+# Permanent, never dropped. Its name must not contain file_ts, or the per-run
+# cleanup pattern ({key}_%{file_ts}) could match it.
 #
-# `result_id` (the raw CSV's `ResultId` column) is the dedup key -- checked
-# against all 202 real lake files, 56,246 rows, zero collisions. `TestNumber`
-# looked like a natural candidate too but isn't safe: covid and flu each run
-# their own independent counter, so the same TestNumber legitimately shows up
-# in both assays (5,534 collisions found in the same check) -- kept here for
-# reference/debugging only, never as a key.
+# result_id is the dedup key (unique across both assays in all real files
+# checked). TestNumber is not: covid and flu each keep their own counter.
 RAW_RECORDS_TABLE = "quartz_raw_records"
 RAW_RECORDS_COLUMNS = {
     "result_id": "TEXT",
@@ -290,24 +235,10 @@ RAW_RECORDS_COLUMNS = {
     "time_value": "DATE",
 }
 
-# Schema of the aggregated delivery quartz_asset.py drops after accumulating
-# (one row per zip/date/age_group, already summed from the full raw-record
-# history for whatever dates a drop touched) -- what quartz_pipeline.py pulls
-# in as its own raw input now, the same way it would pull any other vendor's
-# file. Column order matches aggregate_by_zip.sql's own SELECT list.
-AGG_DELIVERY_COLUMNS = {
-    "time_value": "date",
-    "geo_value": "text",  # zip5 -- named geo_value to match run_geomap's from_geo_col default
-    "age_group": "text",
-    "num_tests": "integer",
-    "num_positive": "integer",
-}
-
-
 def signal_name(signal_prefix: str, metric: str) -> str:
     """e.g. signal_name("covid_ag", "raw_pct_positive") -> "covid_ag_raw_pct_positive"
 
-    No age suffix -- age_group is its own column now, not part of the name.
+    No age suffix; age_group is a separate column.
     """
     return f"{signal_prefix}_{metric}"
 

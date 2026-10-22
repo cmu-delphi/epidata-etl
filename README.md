@@ -138,7 +138,6 @@ the relevant changelogs before bumping versions.
     pipelines. These are:
     - [delphi_claims](dags/delphi_claims)
     - [delphi_geomap](dags/delphi_geomap)
-    - [delphi_google_symptoms](dags/delphi_google_symptoms)
     - [delphi_nhsn](dags/delphi_nhsn)
     - [delphi_nwss](dags/delphi_nwss)
     - [delphi_pipeline_init](dags/delphi_pipeline_init)

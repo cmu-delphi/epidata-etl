@@ -24,8 +24,9 @@ so rather than repeating the argument.
   runs once per issue; the backfill runs once per pull.
 - **source_date**: the `YYYYMMDD` folder in the S3 key. Live pulls use the pull
   date; pseudo-raw files use the issue's earliest legacy `release_date`.
-- **report_ts_nominal**: the pull timestamp parsed from the S3 key; the versioning
-  system uses it as the version time.
+- **report_ts_nominal**: the `source_date`; the versioning system uses it as the
+  version time. Pulls on the same `source_date` share one version, and the later
+  one overwrites the earlier (see `docs/REPORT_TIME.md`).
 - **Raw table**: one all-text Postgres table per sheet, `fluview.<sheet>_raw_<ts>`,
   holding the CDC rows with safe column names.
 - **Normalized table**: `fluview.<sheet>_norm_<ts>`, the raw table with typed
@@ -143,7 +144,7 @@ also carries `dc`, `pr`, `vi`, `gu`, `mp` and `as`.
 
 Two tools turn the legacy material into zips in the live S3 layout, with the
 issue added to the name: `fluview/<YYYYMMDD>/<tier>_<issue>_<YYYYMMDDTHHMMSS>.zip`
-(live files omit the issue). Both write under `_local/bucket_merge/` by default.
+(live files omit the issue). Both write under `_local/prod_bucket_mirror/` by default.
 
 - `tools/legacy_data/fluview_archive_to_raw.py` copies archive zips for issues
   at or after 201740 into the live layout without unpacking. By default it keeps,
@@ -159,8 +160,8 @@ issue added to the name: `fluview/<YYYYMMDD>/<tier>_<issue>_<YYYYMMDDTHHMMSS>.zi
   a chosen zip holds a week past its issue. The tool fails if two issues share a
   first pull date. This reproduces legacy's final state with about one
   fifteenth of the runs; repeated pulls would add versions and `pipeline_runs`
-  rows without changing the final state. `--all-pulls` replays every pull as its
-  own version under its real pull timestamp.
+  rows without changing the final state. `--all-pulls` replays every pull, one version
+  per pull date.
 - `tools/legacy_data/fluview_to_pseudo_raw.py` writes ILINet-only zips for
   issues at or before 201739 from the legacy table (a local DuckDB copy made by
   `tools/legacy_data/copy_fluview.py`), national, HHS and census geo tiers only.
@@ -172,9 +173,9 @@ issue added to the name: `fluview/<YYYYMMDD>/<tier>_<issue>_<YYYYMMDDTHHMMSS>.zi
 prefix between the `start_date` and `end_date` params, groups the zips by
 `(source_date, pull timestamp)`, orders the keys `nat, hhs, cen, sta` and emits
 one `fluview/pull` event per pull through the run queue, so the pipeline runs
-once per pull in date order. With `load_all_files=False` (the default) only the
-last pull per `source_date` is emitted. Zips for issues before 201839 lack lab
-members; the pipeline creates header-only raw tables for those sheets.
+once per pull in date order, then pull order. With `latest_file_per_date` only
+the last pull per `source_date` is emitted. Zips for issues before 201839 lack
+lab members; the pipeline creates header-only raw tables for those sheets.
 
 Issues before 201740 are partial snapshots, often a single season. Replaying
 them is safe because the versioning system only closes absent rows on patch
@@ -315,7 +316,7 @@ suppression at the reporting frontier dominates.
 
 ## Next steps
 
-- Upload `_local/bucket_merge/fluview/` (2,842 zips) to the production bucket
+- Upload `_local/prod_bucket_mirror/fluview/` (2,842 zips) to the production bucket
   and run the backfill DAG in one run; `AIRFLOW__CORE__MAX_MAP_LENGTH` must
   exceed 1,065 mapped events (the default is 1,024).
 - Cut over from the legacy acquisition.
