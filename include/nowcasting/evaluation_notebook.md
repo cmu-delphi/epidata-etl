@@ -82,6 +82,12 @@ _COMMENTARY = {
         "`rel_wis` < 1 means the model beats the as-of snapshot null baseline. "
         "Negative horizons are nowcasts (predicting a week not yet fully reported)."
     ),
+    "nssp": (
+        "NSSP emergency department visit percentages are revised as facilities backfill visits. "
+        "Aggregate geos use the average-filled geomapping. "
+        "`rel_wis` < 1 means the model beats the as-of snapshot null baseline. "
+        "Negative horizons are nowcasts (predicting a week not yet fully reported)."
+    ),
 }
 
 VERSIONING_NOTES = os.getenv("NOWCAST_VERSIONING_NOTES")

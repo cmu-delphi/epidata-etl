@@ -7,7 +7,7 @@ import dags.delphi_nhsn.utils.constants as CONST
 from dags.common.pipeline.nowcast.dag import make_nowcast_dag
 from dags.common.pipeline.nowcast.evaluation_dag import make_nowcast_evaluation_dag
 from dags.common.pipeline.versioned_asset_backfill_dag import make_versioned_asset_backfill_dag
-from dags.delphi_nhsn.utils.nowcast_eval_configs import EVAL_CONFIGS
+from dags.delphi_nhsn.utils.nowcast_eval_configs import COVERAGE_HORIZONS, EVAL_CONFIGS
 from dags.delphi_nhsn.utils.nowcast_eval_configs import EXCLUDE_GEOS as _NHSN_EXCLUDE_GEOS
 
 _DATE_QUERY = """
@@ -54,9 +54,10 @@ nhsn_nowcast_evaluation = make_nowcast_evaluation_dag(
     geo_types=_NHSN_GEO_TYPES,
     exclude_geos=_NHSN_EXCLUDE_GEOS,
     extra_tags=[GLOBAL_CONST.TAG_NOWCAST],
+    coverage_horizons=COVERAGE_HORIZONS,
 )
 
-nhsn_nowcast_evaluation = make_nowcast_evaluation_dag(
+nhsn_nowcast_evaluation_sat = make_nowcast_evaluation_dag(
     CONST.PIPELINE_ID,
     EVAL_CONFIGS,
     _DATE_QUERY,
@@ -69,4 +70,5 @@ nhsn_nowcast_evaluation = make_nowcast_evaluation_dag(
     extra_tags=[GLOBAL_CONST.TAG_NOWCAST],
     eval_dag_name="nhsn_nowcast_evaluation_sat",
     versioning_notes="",
+    coverage_horizons=COVERAGE_HORIZONS,
 )

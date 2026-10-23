@@ -45,6 +45,7 @@ def run_nowcast_container(
     extra_args: list[str] | None = None,
     context: dict | None = None,
     source: str | None = None,
+    fill_methods: list[str] | None = None,
 ) -> None:
     """Run one nowcast config for one report date via the nowcast R image.
 
@@ -56,7 +57,8 @@ def run_nowcast_container(
     *preferred_dow* (``"Sun"``…``"Sat"``) sets the preferred day of week for
     resolving duplicate reporting-triangle cells.  *extra_args* are appended to
     the ``run_nowcast.R`` invocation (e.g. ``["--skip-existing"]``).  *source*
-    is the registry source label; it defaults to *pipeline_id*.
+    is the registry source label; it defaults to *pipeline_id*.  *fill_methods*
+    limits the imported rows to these ``fill_method`` values; None imports all rows.
     """
     from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 
@@ -85,6 +87,7 @@ def run_nowcast_container(
         + ["--preferred-dow", str(DOW_TO_INT[preferred_dow])]
         + ["--lookback-weeks", str(lookback_days // 7)]
         + ["--exclude-dates", json.dumps(training_exclusions or [])]
+        + (["--fill-methods", ",".join(fill_methods)] if fill_methods else [])
         + (extra_args or [])
     )
     pg_env = {

@@ -16,5 +16,9 @@ DAG factories and helpers for running the nowcast R image (`nowcast/run_nowcast.
   `../utils/nowcast_container.py` applies them to the KubernetesPodOperator; pods without a matching rule get the Astro default.
   The `parallel_cores` rule key is not a Kubernetes resource; the container gets it as the `NOWCAST_PARALLEL_CORES` environment variable.
 
+`evaluation_dag.py` takes `fill_methods` for pipelines whose geos have more than one `fill_method` (e.g. NSSP).
+`fill_method_filter` turns it into one SQL clause for the truth, null nowcast, versioning summary and context reads, and the container passes it to `run_nowcast.R` as `--fill-methods`.
+The fill methods are not part of the artifact ID.
+
 A config's identity comes from its params, `probs`, `preferred_dow`, and training exclusions (see `.artifact_params` in `delphi-api-nowcasters/R/db.R`).
 If the R side changes how it serializes these, `registry_params` must change with it.

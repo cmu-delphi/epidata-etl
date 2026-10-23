@@ -43,6 +43,7 @@ def score_nowcast_evaluation(
     lookback_days: int,
     artifacts: list[tuple[str, str]],
     truth_query: str,
+    fill_method_filter: str = "",
 ) -> None:
     """Score model predictions and the null nowcast, then compute rel_wis.
 
@@ -67,6 +68,9 @@ def score_nowcast_evaluation(
     truth_query:
         A fully-rendered SQL SELECT that returns ``(target, target_end_date,
         geo_type, geo_value, true_value)`` — built from ``truth_query.sql``.
+    fill_method_filter:
+        An ``AND fill_method IN (...)`` clause for the null nowcast's versioned
+        reads, or an empty string; see ``evaluation_dag.fill_method_filter``.
     """
     date_params = {"start_date": start_date, "end_date": end_date}
     truth_tmp = f"{nowcasts_schema}.truth_tmp"
@@ -129,6 +133,7 @@ def score_nowcast_evaluation(
         start_date=start_date,
         end_date=end_date,
         lookback_days=lookback_days,
+        fill_method_filter=fill_method_filter,
     )
     hook.run([s.strip() for s in setup_sql.split(";") if s.strip()])
 

@@ -34,7 +34,7 @@ def launched_pods(monkeypatch):
     return pods
 
 
-def _run(source=None):
+def _run(source=None, fill_methods=None):
     nowcast_container.run_nowcast_container(
         "claims_data",
         CONFIG,
@@ -44,6 +44,7 @@ def _run(source=None):
         preferred_dow="Wed",
         lookback_days=280,
         source=source,
+        fill_methods=fill_methods,
     )
 
 
@@ -104,3 +105,12 @@ def test_local_container_gets_parallel_cores(launched_pods, monkeypatch):
     _run()
     assert runs[0]["environment"]["NOWCAST_PARALLEL_CORES"] == "3"
     assert not launched_pods
+
+
+def test_fill_methods_pass_to_the_r_script_only_when_set(launched_pods, monkeypatch):
+    monkeypatch.setattr(nowcast_container, "load_rules", lambda: [])
+    _run()
+    _run(fill_methods=["source", "ave"])
+    assert "--fill-methods" not in launched_pods[0]["arguments"]
+    arguments = launched_pods[1]["arguments"]
+    assert arguments[arguments.index("--fill-methods") + 1] == "source,ave"

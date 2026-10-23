@@ -1,0 +1,10 @@
+# delphi_nssp
+
+NSSP emergency department visit percentages, from two sources: Socrata (`rdmq-nq56`) and the CDC forecast hub GitHub repository.
+
+- `nssp_socrata_asset.py`, `nssp_github_asset.py`: poll each source and write raw files to S3, then emit `nssp_asset` events.
+- `nssp_pipeline.py`: on each event, load the file, normalize it to a long table, geomap it (`utils/nssp_tasks.py`), and version it into `nssp_versioned.main`.
+- `nssp_backfill_asset.py`: re-emit asset events for stored files.
+- `nssp_nowcast.py`: nowcast evaluation DAG; configs are in `utils/nowcast_eval_configs.py`.
+  Hhs and census geos have both `zero` and `ave` rows, so every nowcast read filters to `NOWCAST_FILL_METHODS` (`source`, `ave`) from `utils/constants.py`.
+- `utils/constants.py`: schema, signal map, geos, and schedules.

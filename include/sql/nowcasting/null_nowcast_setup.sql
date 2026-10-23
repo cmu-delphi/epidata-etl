@@ -5,7 +5,8 @@
 -- Jinja variables: schema, versioned_schema, versioned_table,
 --                  dow (PostgreSQL DOW int, Sun=0..Sat=6),
 --                  start_date, end_date (date strings, inclusive),
---                  lookback_days (int — limits target_end_date lookback per origin date).
+--                  lookback_days (int — limits target_end_date lookback per origin date),
+--                  fill_method_filter (an "AND fill_method IN (...)" clause, or empty).
 
 DROP TABLE IF EXISTS {{ schema }}.origin_dates_tmp;
 CREATE TABLE {{ schema }}.origin_dates_tmp AS
@@ -27,6 +28,7 @@ JOIN {{ schema }}.origin_dates_tmp r
   ON v.report_ts_nominal_start <= r.report_ts_nominal_start
  AND (v.report_ts_nominal_end IS NULL OR v.report_ts_nominal_end > r.report_ts_nominal_start)
 WHERE v.is_deleted = FALSE
+  {{ fill_method_filter }}
   AND v.time_value::date - mod(EXTRACT(DOW FROM v.time_value::date)::int - {{ dow }} + 7, 7)
       >= (r.report_ts_nominal_start::date
           - mod(EXTRACT(DOW FROM r.report_ts_nominal_start::date)::int - {{ dow }} + 7, 7))

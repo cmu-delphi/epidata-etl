@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from dags.common.pipeline.nowcast.evaluation_dag import fill_method_filter
 from dags.common.pipeline.nowcast.score_evaluation import (
     compute_horizon_bounds,
     score_nowcast_evaluation,
@@ -152,7 +153,7 @@ def _truth_query():
     return (
         Path("include/sql/nowcasting/truth_query.sql")
         .read_text()
-        .format(versioned_schema=_VSCHEMA, versioned_table=_VTABLE, dow=_DOW)
+        .format(versioned_schema=_VSCHEMA, versioned_table=_VTABLE, dow=_DOW, fill_method_filter="")
     )
 
 
@@ -249,3 +250,81 @@ class TestScoreNowcastEvaluation:
         )
         # No predictions → horizon bounds default to (-12, 0), null scored over that range.
         assert rows[0][0] >= 0  # doesn't blow up; null scores may or may not land depending on data coverage
+
+
+# ---------------------------------------------------------------------------
+# fill_method_filter — integration (requires local postgres)
+# ---------------------------------------------------------------------------
+
+_FILL_VSCHEMA = "test_score_eval_fill_versioned"
+_FILL_NSCHEMA = "test_score_eval_fill_nowcasts"
+
+
+@pytest.fixture
+def fill_method_db(pg_hook_delphi):
+    """Set up a versioned table where one geo has both 'ave' and 'zero' rows.
+
+    hhs 1, time_value=2024-01-03:
+        ave:  95.0 (available 2024-01-05, superseded 2024-01-12), then 100.0 (final)
+        zero: 200.0 (available 2024-01-05, final)
+
+    Without a filter, MAX(value) picks the 'zero' row for both as-of and truth.
+    """
+    hook = pg_hook_delphi
+    hook.run(f"CREATE SCHEMA IF NOT EXISTS {_FILL_VSCHEMA}")
+    hook.run(f"CREATE SCHEMA IF NOT EXISTS {_FILL_NSCHEMA}")
+    hook.run(f"""
+        CREATE TABLE {_FILL_VSCHEMA}.{_VTABLE} (
+            signal                   TEXT,
+            time_value               DATE,
+            geo_type                 TEXT,
+            geo_value                TEXT,
+            fill_method              TEXT,
+            value                    DOUBLE PRECISION,
+            is_deleted               BOOLEAN,
+            report_ts_nominal_start  TIMESTAMPTZ,
+            report_ts_nominal_end    TIMESTAMPTZ
+        )
+    """)
+    hook.run(f"CREATE TABLE {_FILL_VSCHEMA}.metadata_{_VTABLE}_all_versions (report_ts_nominal_start TIMESTAMPTZ)")
+    hook.run(f"""
+        INSERT INTO {_FILL_VSCHEMA}.{_VTABLE} VALUES
+            ('pct', '2024-01-03', 'hhs', '1', 'ave',  95.0,  FALSE, '2024-01-05', '2024-01-12'),
+            ('pct', '2024-01-03', 'hhs', '1', 'ave',  100.0, FALSE, '2024-01-12', NULL),
+            ('pct', '2024-01-03', 'hhs', '1', 'zero', 200.0, FALSE, '2024-01-05', NULL)
+    """)
+    hook.run(f"INSERT INTO {_FILL_VSCHEMA}.metadata_{_VTABLE}_all_versions VALUES ('2024-01-10')")
+
+    yield hook
+
+    hook.run(f"DROP SCHEMA IF EXISTS {_FILL_VSCHEMA} CASCADE")
+    hook.run(f"DROP SCHEMA IF EXISTS {_FILL_NSCHEMA} CASCADE")
+
+
+def test_fill_method_filter_scores_only_the_selected_fill(fill_method_db):
+    clause = fill_method_filter(["source", "ave"])
+    score_nowcast_evaluation(
+        fill_method_db,
+        nowcasts_schema=_FILL_NSCHEMA,
+        versioned_schema=_FILL_VSCHEMA,
+        versioned_table=_VTABLE,
+        dow=_DOW,
+        start_date="2024-01-10",
+        end_date="2024-01-10",
+        lookback_days=70,
+        artifacts=[],
+        truth_query=Path("include/sql/nowcasting/truth_query.sql")
+        .read_text()
+        .format(versioned_schema=_FILL_VSCHEMA, versioned_table=_VTABLE, dow=_DOW, fill_method_filter=clause),
+        fill_method_filter=clause,
+    )
+    # ave as-of 95.0 vs ave truth 100.0; the zero row (200.0) would give 0.0.
+    row = fill_method_db.get_first(f"SELECT null_wis FROM {_FILL_NSCHEMA}.null_scores WHERE horizon = -1")
+    assert row is not None
+    assert pytest.approx(row[0]) == 5.0
+
+
+def test_fill_method_filter_clause():
+    assert fill_method_filter(None) == ""
+    assert fill_method_filter([]) == ""
+    assert fill_method_filter(["source", "ave"]) == "AND fill_method IN ('source', 'ave')"

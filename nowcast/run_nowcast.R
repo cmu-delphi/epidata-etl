@@ -52,6 +52,13 @@ option_list <- list(
     type = "character", default = "main",
     help = "Versioned signal table name. Default 'main'."
   ),
+  make_option("--fill-methods",
+    type = "character", default = NULL,
+    help = paste(
+      "Comma-separated fill_method values to import (e.g. source,ave).",
+      "Default: all rows. Use when a geo has more than one fill method."
+    )
+  ),
   make_option("--preferred-dow",
     type = "integer", default = 3L,
     help = paste(
@@ -169,6 +176,7 @@ if (length(model_params) == 0) model_params <- list()
 if (is.null(model)) stop("--model is required (epinowcast, delphirf, or autodelphirf)")
 
 geo_types <- strsplit(opts$`geo-type`, ",")[[1]]
+fill_methods <- if (is.null(opts$`fill-methods`)) NULL else strsplit(opts$`fill-methods`, ",")[[1]]
 
 model_fn <- switch(model,
   epinowcast = run_epinowcast,
@@ -210,7 +218,8 @@ raw_data <- import_versioned_signal(
   con, signal, report_date, start_date, geo_types,
   versioned_schema = opts$`versioned-schema`,
   versioned_table = opts$`versioned-table`,
-  exclusions = exclusions
+  exclusions = exclusions,
+  fill_methods = fill_methods
 )
 
 aux_triangles <- if (!is.null(exogenous_signal_names)) {
@@ -220,7 +229,8 @@ aux_triangles <- if (!is.null(exogenous_signal_names)) {
         con, sig, report_date, start_date, geo_types,
         versioned_schema = opts$`versioned-schema`,
         versioned_table = opts$`versioned-table`,
-        exclusions = exclusions
+        exclusions = exclusions,
+        fill_methods = fill_methods
       )
     }),
     exogenous_signal_names

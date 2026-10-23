@@ -21,6 +21,8 @@ POKE_INTERVAL_IN_MIN = 10
 TIMEOUT_IN_DAYS = 8
 
 LONG_TABLE_NAME = "long"
+# Geomapped geos carry both 'zero' and 'ave' rows; nowcasts read one row per cell.
+NOWCAST_FILL_METHODS = ["source", "ave"]
 
 # Slack notifications are skipped unless NSSP_SLACK_CHANNEL is set to a channel.
 SLACK_CHANNEL = os.getenv("NSSP_SLACK_CHANNEL")

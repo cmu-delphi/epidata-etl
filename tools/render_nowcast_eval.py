@@ -125,6 +125,7 @@ def render(
         sys.path.insert(0, project_root)
 
     from dags.common.pipeline.nowcast.assemble_evaluation import assemble_evaluation_data
+    from dags.common.pipeline.nowcast.evaluation_dag import fill_method_filter
 
     out_dir = Path(output_dir) if output_dir else Path(__file__).parent.parent / "tmp" / "nowcast_eval" / pipeline
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -139,6 +140,8 @@ def render(
         typer.echo(f"No eval configs found at dags.delphi_{pipeline}.utils.nowcast_eval_configs", err=True)
         raise typer.Exit(1)
 
+    constants_mod = importlib.import_module(f"dags.delphi_{pipeline}.utils.constants")
+    _fill_method_filter = fill_method_filter(getattr(constants_mod, "NOWCAST_FILL_METHODS", None))
     eval_configs = _expand_configs(raw_configs)
     dow_int = DOW_TO_INT[preferred_dow]
     nowcasts_schema = f"{pipeline}_nowcasts"
@@ -168,13 +171,19 @@ def render(
                     "signals": eval_signals,
                     "start_date": start_date,
                     "end_date": end_date,
+                    "fill_method_filter": _fill_method_filter,
                 }
             )
         )
         truth_query = (
             Path("include/sql/nowcasting/truth_query.sql")
             .read_text()
-            .format(versioned_schema=versioned_schema, versioned_table=versioned_table, dow=dow_int)
+            .format(
+                versioned_schema=versioned_schema,
+                versioned_table=versioned_table,
+                dow=dow_int,
+                fill_method_filter=_fill_method_filter,
+            )
         )
 
         typer.echo(f"Assembling data for {pipeline} {start_date}–{end_date} ({preferred_dow})")
@@ -193,6 +202,7 @@ def render(
             versioning_sql=versioning_sql,
             truth_query=truth_query,
             max_prediction_value=pipeline_max_prediction_value,
+            fill_method_filter=_fill_method_filter,
         )
     finally:
         conn.close()

@@ -437,6 +437,7 @@ def assemble_evaluation_data(
     versioning_sql: str,
     truth_query: str,
     max_prediction_value: float | None = None,
+    fill_method_filter: str = "",
 ) -> EvaluationData:
     """Assemble all DataFrames needed to render an evaluation notebook.
 
@@ -459,6 +460,9 @@ def assemble_evaluation_data(
     truth_query:
         Pre-rendered truth SELECT returning
         ``(target, target_end_date, geo_type, geo_value, true_value)``.
+    fill_method_filter:
+        An ``AND fill_method IN (...)`` clause for the versioned context read,
+        or an empty string; see ``evaluation_dag.fill_method_filter``.
     """
     # --- Model scores --------------------------------------------------------
     frames = []
@@ -599,6 +603,7 @@ def assemble_evaluation_data(
             FROM {versioned_schema}.{versioned_table}
             WHERE geo_value  = ANY(%s)
               AND is_deleted = FALSE
+              {fill_method_filter}
               AND report_ts_nominal_start <= %s
               AND (time_value::date
                    - mod(EXTRACT(DOW FROM time_value::date)::int - %s + 7, 7)

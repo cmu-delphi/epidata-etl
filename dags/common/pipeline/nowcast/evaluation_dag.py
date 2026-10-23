@@ -9,7 +9,6 @@ from airflow.sdk import DAG, Param, task
 import dags.common.core.constants as GLOBAL_CONST
 from dags.common.pipeline.utils.nowcast_container import DOW_TO_INT
 
-
 # Mirrors the --probs default in nowcast/run_nowcast.R, which merges them into
 # the params that determine an artifact ID; needed to match registry rows.
 DEFAULT_PROBS = [0.05, 0.10, 0.20, 0.50, 0.80, 0.90, 0.95]
@@ -29,6 +28,14 @@ def _simplify_vectors(value):
     if isinstance(value, list) and len(value) == 1 and isinstance(value[0], (str, int, float, bool)):
         return value[0]
     return value
+
+
+def fill_method_filter(fill_methods: list[str] | None) -> str:
+    """Return an ``AND fill_method IN (...)`` clause for *fill_methods*, or an empty string if there are none."""
+    if not fill_methods:
+        return ""
+    quoted = ", ".join(f"'{fill_method}'" for fill_method in fill_methods)
+    return f"AND fill_method IN ({quoted})"
 
 
 def _resolve_artifact_id(hook, config: dict, base_params: dict, source: str) -> str | None:
@@ -86,6 +93,7 @@ def make_nowcast_evaluation_dag(
     max_prediction_value: float | None = None,
     coverage_horizons: list[int] | None = None,
     source: str | None = None,
+    fill_methods: list[str] | None = None,
 ) -> DAG:
     """Return a ``{pipeline_id}_nowcast_evaluation`` DAG object.
 
@@ -101,6 +109,10 @@ def make_nowcast_evaluation_dag(
     A null (as-of snapshot) nowcast is also scored; ``rel_wis`` in model
     score tables is the model WIS divided by the null WIS.
 
+    *fill_methods* limits every versioned read (model input, truth, null
+    nowcast, versioning summary) to these ``fill_method`` values.  Set it when
+    a geo has more than one fill method, so each cell has one row.
+
     Assign the return value to a module-level variable so Airflow's file
     scanner can discover it.
     """
@@ -115,6 +127,7 @@ def make_nowcast_evaluation_dag(
     # as-of snapshot all snap target dates back to it, matching the anchor the
     # models stamp their predictions with (see run_delphirf's preferred_dow).
     dow_int = DOW_TO_INT[preferred_dow]
+    _fill_method_filter = fill_method_filter(fill_methods)
 
     # Non-model-param args run_nowcast.R folds into model_args before hashing the
     # artifact ID. temporal_resol lives in each config's params, so it is not here.
@@ -129,7 +142,12 @@ def make_nowcast_evaluation_dag(
     _truth_query = (
         Path("include/sql/nowcasting/truth_query.sql")
         .read_text()
-        .format(versioned_schema=versioned_schema, versioned_table=versioned_table, dow=dow_int)
+        .format(
+            versioned_schema=versioned_schema,
+            versioned_table=versioned_table,
+            dow=dow_int,
+            fill_method_filter=_fill_method_filter,
+        )
     )
 
     if eval_dag_name is None:
@@ -252,6 +270,7 @@ def make_nowcast_evaluation_dag(
                     lookback_days=lookback_days,
                     context=context,
                     source=_source,
+                    fill_methods=fill_methods,
                 )
 
         @task(trigger_rule="none_failed_min_one_success")
@@ -283,6 +302,7 @@ def make_nowcast_evaluation_dag(
                 lookback_days=lookback_days,
                 artifacts=artifacts,
                 truth_query=_truth_query,
+                fill_method_filter=_fill_method_filter,
             )
 
         @task
@@ -317,6 +337,7 @@ def make_nowcast_evaluation_dag(
                     "signals": active_signals,
                     "start_date": start_date,
                     "end_date": end_date,
+                    "fill_method_filter": _fill_method_filter,
                 },
                 context,
             )
@@ -336,6 +357,7 @@ def make_nowcast_evaluation_dag(
                 versioning_sql=versioning_sql,
                 truth_query=_truth_query,
                 max_prediction_value=max_prediction_value,
+                fill_method_filter=_fill_method_filter,
             )
             scores = eval_data.scores
             versioning = eval_data.versioning
