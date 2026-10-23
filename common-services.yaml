@@ -25,7 +25,8 @@ services:
       - airflow
 
   netdebug:
-    image: jrecord/nettools
+    image: netdebug:local
+    pull_policy: never
     command: /bin/sh -c "sleep infinity"
     networks:
       - airflow
@@ -36,7 +37,7 @@ services:
   # registry rather than relying on the host's image cache (see
   # `just build-nowcast-image`).
   nowcast-docker:
-    image: docker:27-dind
+    image: docker:29-dind
     privileged: true
     # registry:5000 has no TLS, so this daemon needs to be told explicitly
     # to trust it rather than refusing the plain-HTTP connection.
