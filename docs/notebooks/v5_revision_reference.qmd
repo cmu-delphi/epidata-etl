@@ -1,0 +1,420 @@
+---
+title: "Revision Reference: V5 Signals"
+author: "Delphi Group"
+date: today
+format:
+  html:
+    code-fold: true
+    toc: true
+    toc-depth: 3
+    number-sections: true
+    embed-resources: true
+    # No Bootstrap theme, icons or tabset JS: cuts the HTML about 4x.
+    minimal: true
+    max-width: 1280px
+params:
+  # Sources to include; NULL means every V5 source.
+  sources: !expr "NULL"
+  # Signals per source, picked at random with a fixed seed; "all" for every signal.
+  signals_per_source: 1
+  # Each source uses the first of these geo types it has.
+  geo_preference: ["state", "province", "nation", "sewershed"]
+  # Reference dates used: the last `lookback_days` days, or "all".
+  lookback_days: 1825
+  # Lags summarized: 0 to max_lag_days. Each lag uses reference dates at least that old.
+  max_lag_days: 365
+  # Pairs first reported later than this are treated as backfill.
+  max_initial_report_lag_days: 60
+  # Postgres credentials to read with (dev or prod), from .env/.dev.env.
+  db_profile: prod
+  # Recompute cached summaries instead of reusing them.
+  refresh: false
+  # Include the plots section; false gives a much lighter HTML file.
+  show_plots: false
+  
+knitr:
+  opts_chunk:
+    comment: "#>"
+    message: FALSE
+    warning: FALSE
+    out.width: "100%"
+    dev: "png"
+    fig.width: 9
+    fig.height: 3.5
+    fig.align: center
+editor_options:
+  chunk_output_type: console
+execute:
+  cache: false
+---
+
+```{r}
+#| label: setup
+#| include: false
+# When running interactively, fall back to the parameter defaults.
+if (!exists("params")) {
+    params <- list(
+        sources = NULL,
+        signals_per_source = 1,
+        geo_preference = c("state", "province", "nation", "sewershed"),
+        lookback_days = 1825,
+        max_lag_days = 365,
+        max_initial_report_lag_days = 60,
+        db_profile = "prod",
+        refresh = FALSE,
+        show_plots = TRUE
+    )
+}
+
+# Load libraries
+if (!require("pak")) install.packages("pak")
+# The V5 API needs epidatr >= 1.4.0.
+if (!requireNamespace("epidatr", quietly = TRUE) || packageVersion("epidatr") < "1.4.0") {
+    pak::pkg_install("cmu-delphi/epidatr@dev")
+}
+if (!require("pacman")) install.packages("pacman")
+pacman::p_load(epidatr, tidyverse, scales, knitr, here, DT, arrow, DBI, RPostgres, glue)
+
+render_date <- Sys.Date()
+full_history <- identical(params$lookback_days, "all")
+first_reference <- if (full_history) as.Date(NA) else render_date - params$lookback_days
+# Settings are part of the path so changing them does not reuse stale summaries.
+cache_dir <- here::here(
+    "_local", "revision_analysis",
+    sprintf(
+        "%s_lookback%s_maxlag%d_initial%d",
+        params$db_profile, params$lookback_days, params$max_lag_days, params$max_initial_report_lag_days
+    )
+)
+
+colours <- c(
+    "#172431",
+    "#ffffff",
+    "#C41230",
+    "#941120",
+    "#007BC0",
+    "#002676",
+    "#FDB515",
+    "#002145",
+    "#00A7E1",
+    "#8C338F",
+    "#368f33"
+)
+
+dis_pal <- colours[c(3, 5, 7, 10, 11, 9)]
+
+theme_set(
+    theme_minimal(base_family = "sans", base_size = 13) +
+        theme(
+            plot.title = element_text(hjust = 0.5, size = 16, face = "bold"),
+            plot.subtitle = element_text(hjust = 0.5, color = "gray45", size = 12),
+            plot.caption = element_text(hjust = 0, color = "gray50", size = 11),
+            axis.title = element_text(size = 12, face = "bold"),
+            axis.text = element_text(size = 11),
+            legend.title = element_text(size = 11, face = "bold"),
+            legend.text = element_text(size = 11),
+            strip.text = element_text(size = 12, face = "bold"),
+            panel.grid = element_line(linetype = 2, linewidth = 0.3, color = "gray90"),
+            panel.grid.minor = element_blank(),
+            legend.position = "top",
+            strip.background = element_rect(fill = "gray95", linetype = "blank"),
+            panel.border = element_rect(color = "gray95", fill = NA)
+        )
+)
+
+options(
+    ggplot2.discrete.colour = dis_pal,
+    ggplot2.discrete.fill = dis_pal
+)
+```
+
+This notebook shows how much each V5 signal changes after it is first
+published. For every signal it asks how far the value published L days after
+the reference date is from the latest value.
+
+::: {.callout-important icon=false}
+## How to read this notebook {.unnumbered}
+
+A pair is one location on one reference date. If the signal has extra keys,
+such as age group, each combination counts as its own pair. The lag is the
+number of days between the reference date and a report. The value at lag L is
+the last value published for the pair up to that lag.
+
+Relative change at lag L is $|r_L - r_{\text{latest}}| / |r_{\text{latest}}|$.
+It compares the value at lag L with the latest value for the same pair. For
+each signal and lag we report the median and the 90th percentile across pairs.
+
+This render uses `r params$signals_per_source` signal(s) per source and
+reference dates from `r if (full_history) "the start of each source" else first_reference`
+onward, with lags up to `r params$max_lag_days` days. Each lag uses every
+reference date that is at least that many days old. Short lags therefore
+include recent dates, and long lags rest on fewer, older dates. Pairs first
+reported more than
+`r params$max_initial_report_lag_days` days late are dropped as backfill, and
+so are pairs whose latest value is zero.
+
+The summaries are computed in the `r params$db_profile` Postgres database, from
+the versioned tables behind the V5 API, with the query in the `database` chunk. Only the
+per-lag results leave the database. Each signal's summary is saved in
+`_local/revision_analysis/<settings>/<source>/<signal>.parquet` and reused on
+later renders with the same settings. Use `-P signals_per_source:all` to
+include every signal. Only signals not yet saved are queried. Use
+`-P refresh:true` to recompute everything.
+:::
+
+---
+
+```{r}
+#| label: database
+#| include: false
+# Tables and extra key columns behind each V5 source, from cast-api src/config.py.
+source_tables <- c(
+    nssp = "nssp_versioned.main",
+    nhsn = "nhsn_versioned.main",
+    pophive = "pophive_versioned.main",
+    nwss = "nwss_versioned.main",
+    claims_outpatient = "claims_data_versioned.outpatient_ov",
+    claims_inpatient = "claims_data_versioned.inpatient_adm",
+    nickel_beta = "nickel_versioned.main",
+    va_respiratory_cases = "va_respiratory_versioned.cases",
+    va_respiratory_vaccinations = "va_respiratory_versioned.vaccinations",
+    sleepcycle = "sleepcycle_versioned.main",
+    nchs_mortality = "nchs_mortality_versioned.main",
+    rvdss = "rvdss_versioned.main",
+    fluview_ilinet = "fluview_versioned.ilinet",
+    fluview_resp_lab_clinical = "fluview_versioned.resp_lab_clinical",
+    fluview_resp_lab_ph = "fluview_versioned.resp_lab_ph",
+    flusurv = "flusurv_versioned.main",
+    nrevss = "nrevss_versioned.main"
+)
+extra_keys <- list(
+    pophive = "age_group",
+    nwss = c("nwss_source", "sample_index"),
+    nickel_beta = "age_group",
+    fluview_ilinet = "age_group",
+    fluview_resp_lab_clinical = "age_group",
+    fluview_resp_lab_ph = "age_group"
+)
+
+# Same credentials as tools/etl_utils.py. The session is read-only.
+connect_db <- function() {
+    readRenviron(here::here(".env", ".dev.env"))
+    db_env <- function(name, default = "") Sys.getenv(paste0(toupper(params$db_profile), "_", name), default)
+    DBI::dbConnect(
+        RPostgres::Postgres(),
+        host = db_env("HOST"),
+        port = db_env("PORT", "5432"),
+        dbname = db_env("DATABASE", "postgres"),
+        user = db_env("USER"),
+        password = db_env("PASSWORD"),
+        options = "-c default_transaction_read_only=on -c statement_timeout=1800000"
+    )
+}
+
+# Median and p90 relative change by lag for one signal, as a glue_sql template.
+# Each SCD2 row is one version, valid from lag_start until the day before lag_end.
+# Versions that start and end on the same day give an empty series, so the last report of a day wins.
+revision_sql <- r"(
+WITH versions AS (
+    SELECT
+        {`keys`*},
+        time_value,
+        value,
+        report_ts_nominal_start,
+        report_ts_nominal_start::date - time_value AS lag_start,
+        coalesce(report_ts_nominal_end::date - time_value, {max_lag} + 1) AS lag_end
+    FROM {`table`}
+    WHERE NOT is_deleted
+        AND signal = {signal}
+        AND geo_type = {geo_type}
+        AND ({first_reference}::date IS NULL OR time_value >= {first_reference}::date)
+),
+
+pairs AS (
+    SELECT
+        {`keys`*},
+        time_value,
+        min(lag_start) AS first_lag,
+        (array_agg(value ORDER BY report_ts_nominal_start DESC))[1] AS latest
+    FROM versions
+    GROUP BY {`keys`*}, time_value
+)
+
+SELECT
+    lag,
+    count(*)::integer AS n_reported,
+    percentile_cont(0.5) WITHIN GROUP (ORDER BY abs(v.value - p.latest) / abs(p.latest)) AS median_rel_change,
+    percentile_cont(0.9) WITHIN GROUP (ORDER BY abs(v.value - p.latest) / abs(p.latest)) AS p90_rel_change
+FROM versions AS v
+INNER JOIN pairs AS p USING ({`keys`*}, time_value)
+CROSS JOIN LATERAL generate_series(greatest(v.lag_start, 0), least(v.lag_end - 1, {max_lag})) AS lag
+WHERE p.first_lag <= {max_initial_lag}
+    AND p.latest <> 0
+    -- Each lag only uses reference dates at least that old.
+    AND v.time_value + lag <= {render_date}::date
+GROUP BY lag
+ORDER BY lag
+)"
+
+query_revisions <- function(con, source, signal, geo_type) {
+    table <- str_split_1(source_tables[[source]], fixed("."))
+    query <- glue::glue_sql(
+        revision_sql,
+        keys = c("geo_value", "fill_method", extra_keys[[source]]),
+        table = DBI::Id(schema = table[1], table = table[2]),
+        signal = signal,
+        geo_type = geo_type,
+        render_date = render_date,
+        first_reference = first_reference,
+        max_lag = params$max_lag_days,
+        max_initial_lag = params$max_initial_report_lag_days,
+        .con = con
+    )
+    DBI::dbGetQuery(con, query)
+}
+```
+
+```{r}
+#| label: compute
+#| include: false
+meta <- epidata_meta()
+
+signals_tbl <- tibble(source = unlist(params$sources) %||% names(meta)) %>%
+    filter(source %in% names(source_tables)) %>%
+    mutate(
+        geo_type = map_chr(source, ~ intersect(unlist(params$geo_preference), meta[[.x]]$geo_types)[1]),
+        signal = map(source, function(src) {
+            signals <- meta[[src]]$signals
+            if (identical(params$signals_per_source, "all")) {
+                return(signals)
+            }
+            # Fixed seed so the same random signals are picked, and cached, on every render.
+            set.seed(20261022)
+            sample(signals, min(params$signals_per_source, length(signals)))
+        })
+    ) %>%
+    unnest(signal) %>%
+    mutate(cache_file = file.path(cache_dir, source, paste0(signal, ".parquet")))
+
+to_query <- signals_tbl %>%
+    filter(!is.na(geo_type), isTRUE(params$refresh) | !file.exists(cache_file))
+
+# Only connect when some summary is missing; otherwise everything comes from the cache.
+if (nrow(to_query) > 0) {
+    con <- connect_db()
+    for (i in seq_len(nrow(to_query))) {
+        row <- to_query[i, ]
+        cli::cli_inform("{row$source}/{row$signal} ({i}/{nrow(to_query)})")
+        dir.create(dirname(row$cache_file), recursive = TRUE, showWarnings = FALSE)
+        tryCatch(
+            query_revisions(con, row$source, row$signal, row$geo_type) %>%
+                mutate(source = row$source, signal = row$signal, geo_type = row$geo_type, .before = 1) %>%
+                write_parquet(row$cache_file),
+            # Not cached, so the next render retries it.
+            error = function(e) cli::cli_warn("{row$source}/{row$signal} failed: {conditionMessage(e)}")
+        )
+    }
+    DBI::dbDisconnect(con)
+}
+
+lag_summary <- signals_tbl$cache_file %>%
+    keep(file.exists) %>%
+    map(read_parquet) %>%
+    list_rbind()
+```
+
+```{r}
+#| label: coverage
+#| echo: false
+signals_tbl %>%
+    mutate(has_data = paste(source, signal) %in% paste(lag_summary$source, lag_summary$signal)) %>%
+    summarize(geo_type = first(geo_type), n_signals = n(), n_with_data = sum(has_data), .by = source) %>%
+    knitr::kable(
+        col.names = c("Source", "Geo type", "Signals in render", "Signals with revision data"),
+        caption = "Sources in this render. A missing geo type means the source has none of the preferred ones and is skipped."
+    )
+```
+
+```{r}
+#| label: quarto-metadata
+#| results: asis
+#| echo: false
+# Set Quarto metadata so the plots section below can be dropped with content-visible.
+cat(sprintf("\n---\nshow_plots: %s\n---\n", tolower(isTRUE(params$show_plots))))
+```
+
+::: {.content-visible when-meta="show_plots"}
+## Relative change by lag {#by-source}
+
+Each plot shows how far off you would be if you used a signal L days after
+the reference date instead of waiting for the latest value. There is one plot
+per source and one colour per signal. The solid line is the median, the error
+of a typical value at that lag. The dashed line is the 90th percentile, which
+covers the worse cases, since nine in ten pairs are at least this close.
+
+A line stops once fewer than 10% of the signal's pairs are old enough for that
+lag, so thin tails are not shown. The y axis uses a log-like scale.
+
+```{r}
+#| label: lag-plots
+#| echo: false
+#| results: asis
+#| fig-height: 6
+#| eval: !expr isTRUE(params$show_plots)
+plot_source <- function(df) {
+    df %>%
+        # Drop thin tails: lags covered by under 10% of the signal's pairs.
+        filter(n_reported >= 0.1 * max(n_reported), .by = signal) %>%
+        pivot_longer(c(median_rel_change, p90_rel_change), names_to = "stat", values_to = "rel_change") %>%
+        mutate(stat = recode(stat, median_rel_change = "Median", p90_rel_change = "90th percentile")) %>%
+        ggplot(aes(x = lag, y = rel_change, color = signal, linetype = stat)) +
+        geom_line(linewidth = 0.7, na.rm = TRUE) +
+        scale_x_continuous(breaks = c(0, 14, 30, 60, 90, 180, 365, 730, 1095, 1460, 1825)) +
+        scale_y_continuous(
+            transform = pseudo_log_trans(sigma = 0.01, base = 10),
+            breaks = c(0, 0.01, 0.05, 0.2, 1, 5, 20, 100),
+            labels = label_percent()
+        ) +
+        scale_linetype_manual(values = c("Median" = "solid", "90th percentile" = "dashed")) +
+        guides(color = guide_legend(ncol = 2)) +
+        labs(
+            title = sprintf("%s (%s)", df$source[1], df$geo_type[1]),
+            x = "Lag (days)", y = "Relative change", color = NULL, linetype = NULL
+        ) +
+        theme(legend.position = "bottom", legend.box = "vertical")
+}
+
+for (src in unique(lag_summary$source)) {
+    cat(sprintf("### %s\n\n", src))
+    print(plot_source(filter(lag_summary, source == src)))
+    cat("\n\n")
+}
+```
+:::
+
+## Reference table {#table}
+
+The table lists the median and 90th percentile relative change at selected
+lags for every signal. Use the search boxes to filter by source or signal.
+
+```{r}
+#| label: lag-table
+#| echo: false
+lag_table <- lag_summary %>%
+    filter(lag %in% c(0, 7, 14, 30, 60, 90, 180, 365)) %>%
+    select(source, signal, geo_type, lag, median_rel_change, p90_rel_change) %>%
+    pivot_wider(
+        names_from = lag,
+        values_from = c(median_rel_change, p90_rel_change),
+        names_glue = "{lag}d {if_else(.value == 'median_rel_change', 'median', 'p90')}",
+        names_vary = "slowest"
+    )
+
+DT::datatable(
+    lag_table,
+    filter = "top",
+    rownames = FALSE,
+    options = list(scrollX = TRUE, pageLength = 15, dom = "tp")
+) %>%
+    DT::formatPercentage(columns = 4:ncol(lag_table), digits = 1)
+```
