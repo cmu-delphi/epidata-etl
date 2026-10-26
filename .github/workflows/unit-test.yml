@@ -49,13 +49,11 @@ jobs:
       - name: Set up uv Python manager
         uses: astral-sh/setup-uv@v7
         with:
-          version: "0.9.5"
+          version: "0.13.5"
       # uv will respect pyproject.toml's python version.
       - name: Install dependencies
         run: |
-          # Make a venv.
-          uv venv
-          uv pip install -e ".[dev]"
+          uv sync --locked --extra dev
 
       - name: Lint
         run: |
@@ -75,16 +73,14 @@ jobs:
       - name: Set up uv Python manager
         uses: astral-sh/setup-uv@v7
         with:
-          version: "0.9.5"
+          version: "0.13.5"
       - name: Install Astronomer CLI
         run: |
-          curl -sSL install.astronomer.io | sudo bash -s
+          curl -sSL https://install.astronomer.io | sudo bash -s
       # uv will respect pyproject.toml's python version.
       - name: Install dependencies
         run: |
-          # Make a venv.
-          uv venv
-          uv pip install -e ".[dev]"
+          uv sync --locked --extra dev
       - name: Parse DAGs to quickly check for errors
         run: |
           astro dev parse

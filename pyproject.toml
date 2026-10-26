@@ -8,6 +8,10 @@ files = ["requirements.txt"]
 [tool.hatch.build.targets.wheel]
 packages = ["dags", "includes"]
 
+# Dependencies come from requirements.txt, so uv must rebuild metadata when it changes.
+[tool.uv]
+cache-keys = [{ file = "pyproject.toml" }, { file = "requirements.txt" }]
+
 [project]
 name = "delphi_etl"
 version = "0.0.0"

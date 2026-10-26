@@ -29,15 +29,9 @@ jobs:
           fetch-depth: 0
           token: ${{ steps.set_token.outputs.token }}
 
-      - name: Set up Python 3.13
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
-
       - name: Extract version
         id: extract_version
         run: |
-          pip install bump-my-version
           VERSION=$(grep -m1 'current_version' .bumpversion.toml | sed 's/.*= *"\(.*\)"/\1/')
           echo "Current version: $VERSION"
           echo "version=$VERSION" >> $GITHUB_OUTPUT
