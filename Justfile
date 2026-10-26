@@ -302,7 +302,7 @@ outdated:
 build-nowcast-renv:
     docker run --rm -it -v "$(pwd)/nowcast:/app" -w /app rocker/tidyverse:4.5.3 Rscript install_packages.R
 
-build-nowcast-r:
+build-nowcast-r: start-registry
     docker build --pull --no-cache -t nowcast_r:latest nowcast
 
 # Run a nowcast model locally against the dev Postgres instance.

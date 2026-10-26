@@ -1,4 +1,10 @@
 FROM rocker/r-ver:4.5.3
+
+# Upgrade certificates to avoid eMudhra issue
+RUN apt-get update && \
+    apt-get install -y --only-upgrade ca-certificates && \
+    rm -rf /var/lib/apt/lists/*
+
 # see https://rocker-project.org/images/versioned/r-ver.html
 RUN apt-get update && apt-get install -y --no-install-recommends \
         libglpk-dev \
