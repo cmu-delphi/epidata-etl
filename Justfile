@@ -24,7 +24,7 @@ load-pgcrypto:
 start-astro-all: start-registry touch-env && load-pgcrypto
     just build-local-netdebug
     just build-nowcast-image
-    astro dev start --env {{env_dir}}/{{env_file}} --no-cache
+    astro dev start --env {{env_dir}}/{{env_file}}
     docker network connect delphi-etl-network registry 2>/dev/null || true
     just load-minio-test-data
     just load-airflow-connections
@@ -39,7 +39,7 @@ build-nowcast-image:
         echo "Skipping nowcast image build: the delphi-api-nowcasters submodule is not initialized."
         exit 0
     fi
-    docker build --pull --no-cache -t localhost:5002/nowcast_r:latest nowcast/
+    docker build --pull -t localhost:5002/nowcast_r:latest nowcast/
     docker push localhost:5002/nowcast_r:latest
 
 # Start up Astronomer stack with local registry running and console logging.
@@ -303,7 +303,7 @@ build-nowcast-renv:
     docker run --rm -it -v "$(pwd)/nowcast:/app" -w /app rocker/tidyverse:4.5.3 Rscript install_packages.R
 
 build-nowcast-r: start-registry
-    docker build --pull --no-cache -t nowcast_r:latest nowcast
+    docker build --pull -t nowcast_r:latest nowcast
 
 # Run a nowcast model locally against the dev Postgres instance.
 # Usage: just run-nowcast epinowcast
