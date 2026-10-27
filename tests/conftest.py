@@ -66,7 +66,8 @@ def mock_airflow_connections():
                 conn_id="postgres_default",
                 conn_type="postgres",
                 host="localhost",
-                port=int(os.getenv("POSTGRES_PORT", 5432)),
+                # data-postgres (PG 18, matching RDS), not Airflow's metadata Postgres on 5432.
+                port=int(os.getenv("POSTGRES_PORT", 5433)),
                 login="postgres",
                 password="postgres",
                 schema="postgres",

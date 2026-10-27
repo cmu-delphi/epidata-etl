@@ -28,7 +28,7 @@ The workflows do re-create the `postgres_pool` on each deploy since pool config 
 
 There are two separate Postgres instances locally:
 - `postgres` (port 5432) — Airflow's own metadata DB
-- `data-postgres` (port 5433) — the ETL data DB (matches Amazon RDS version)
+- `data-postgres` (port 5433) — the ETL data DB (matches Amazon RDS version); pytest connects here too
 
 ### Inspecting the data lake and databases
 
