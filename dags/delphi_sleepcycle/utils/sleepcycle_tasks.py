@@ -11,7 +11,7 @@ This pipeline runs in *count* space and differs in shape from the other indicato
     geomap       county -> every geo in CONST.GEOS by SUMMING counts over the
                  crosswalk (count-like; SUM(num)/SUM(denom) is the
                  user_count-weighted rate at that geo)
-    smooth       7-day windowed mean of the counts (in addition to the raw counts);
+    smooth       7-day windowed sum of the counts (in addition to the raw counts);
                  the shared smoother drops each series' leading partial-window days
                  itself, so the smoothed signal starts CONST.SMOOTHING_WINDOW_DAYS - 1
                  days later than the raw one
@@ -114,6 +114,17 @@ def normalize_sleepcycle_table(
         },
         context=context,
     )
+    # SUM smoothing needs numerator and denominator present on the same days, or the
+    # ratio is biased low. Every row carries every measure, so no missing values suffices.
+    (missing,) = pg_hook.get_first(
+        f"SELECT count(*) FROM {CONST.PIPELINE_ID}.{table_name_normalized}"
+        " WHERE value IS NULL OR value = 'NaN'::double precision"
+    )
+    if missing:
+        raise ValueError(
+            f"{CONST.PIPELINE_ID}.{table_name_normalized} has {missing} NULL/NaN measure values;"
+            " SUM smoothing requires numerator and denominator present on the same days"
+        )
     log_rows(pg_hook, CONST.PIPELINE_ID, f"{load_table_prefix}_{file_ts}", step="raw_loaded")
     log_rows(pg_hook, CONST.PIPELINE_ID, table_name_normalized, step="normalized")
 
@@ -249,14 +260,12 @@ def sleepcycle_geomapping(file_ts, load_table_prefix, crosswalk_table_name, **co
 
 @task
 def smooth_sleepcycle_counts(file_ts, load_table_prefix, **context) -> str:
-    """7-day windowed mean of the all-geo counts (post-processing, no budget).
+    """7-day windowed sum of the all-geo counts (post-processing, no budget).
 
     Smooths numerator AND denominator counts alike; the ratio of the two
     smoothed counts is computed in post-process and equivalent to the
     denominator-weighted pooled rate. The `<measure>_noise_var` variance rows
-    are just more measures here -- AVG-smoothed like the rest, which leaves
-    AVG(var) = SUM(var)/m; emit_present_count hands post-process the m it needs
-    to finish the var-of-a-mean divide (see postprocess_to_percent.sql).
+    are just more measures here -- SUM-smoothed like the rest and in count units.
     """
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     smoothed_table = f"{load_table_prefix}_counts_smoothed_{file_ts}"
@@ -268,7 +277,7 @@ def smooth_sleepcycle_counts(file_ts, load_table_prefix, **context) -> str:
             "to_table_name": smoothed_table,
             "partition_cols": ["geo_type", "geo_value", "measure"],
             "value_col": "value",
-            "agg": "avg",
+            "agg": "sum",
             "window_periods": CONST.SMOOTHING_WINDOW_DAYS,
             "min_required": CONST.SMOOTHING_MIN_REQUIRED,
             "index_cols": ["measure", "geo_type", "geo_value", "time_value"],

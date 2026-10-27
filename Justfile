@@ -18,8 +18,10 @@ conn_file := ".airflow_connections.local.yaml"
 #
 # Start up Astronomer stack with local registry running.
 
+load-pgcrypto:
+    docker exec -i $(docker ps -qf name=data-postgres) psql -U postgres -d postgres -c "CREATE EXTENSION IF NOT EXISTS pgcrypto;"
 
-start-astro-all: start-registry touch-env
+start-astro-all: start-registry touch-env && load-pgcrypto
     just build-nowcast-image
     astro dev start --env {{env_dir}}/{{env_file}}
     docker network connect delphi-etl-network registry 2>/dev/null || true
@@ -65,7 +67,7 @@ restart-astro-all:
     astro dev restart --env .env/.dev.env
 
 # Drop and recreate the data Postgres database.
-clear-data-postgres:
+clear-data-postgres: && load-pgcrypto
     docker exec "$(just _cid data-postgres)" psql -U postgres -d template1 \
         -c "DROP DATABASE IF EXISTS postgres WITH (FORCE);" \
         -c "CREATE DATABASE postgres;"
