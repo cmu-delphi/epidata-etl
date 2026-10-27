@@ -14,7 +14,7 @@ delivery) matters because Quartz's raw feed isn't a finished aggregate the
 way most vendors' deliveries are: a TestDate's true count can arrive split
 across several drops over time (stragglers observed up to 90 days late), so
 no single drop is ever "the complete picture" for a date on its own. This
-DAG plays the role a vendor like Nickel's own database plays for them: it
+DAG plays the role a vendor's own database plays for the vendor: it
 keeps the growing raw pile and re-derives a date's true value from the
 *whole* pile whenever a new record for it arrives. See
 docs/raw_accumulation_proposal.md for the full history of why this design

@@ -146,7 +146,7 @@ load-minio-test-data:
         sleep 2
     done
 
-    # Quartz-specific
+    # Quartz stash drops
     current_timestamp=$(date +"%Y_%m_%d_%H_%M")
     aws s3 cp tests/data/sample/quartz/fakequartzdata.csv "s3://localdev/quartz-sars/${current_timestamp}/"
     aws s3 cp tests/data/sample/quartz/fakequartzdata.csv "s3://localdev/quartz-flu/${current_timestamp}/"
