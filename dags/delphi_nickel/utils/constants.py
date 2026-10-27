@@ -20,10 +20,14 @@ SCHEDULE = SCHEDULE_OVERRIDE or (None if GLOBAL_CONST.RUNTIME_ENVIRONMENT == "lo
 PIPELINE_ID = "nickel"
 # The lake keeps the vendor name: every pull to date lives under this prefix,
 # and the asset sensor reads S3 as its ledger of loaded dates.
+# TODO: copy nickel/ to nickel/ in the dev and prod buckets, then set this
+# to PIPELINE_ID in the same deploy. See docs/README.md § Vendor name leftovers.
 S3_KEY_PREFIX = "nickel"
 S3_FILEPREFIX = "pull_data"
 
 # Vendor SFTP connection. The id is set per Astro deployment, so it keeps the vendor name.
+# TODO: add nickel_default in the Astro UI of every deployment, then rename here
+# and in airflow_settings.yaml. See docs/README.md § Vendor name leftovers.
 SSH_CONN_ID = "nickel_default"
 SRC_PATH_PREFIX = "/to_cmu"
 SOURCE_TYPE = "encountertype_pathogens"
@@ -164,6 +168,8 @@ DP_CONFIGS = [
 # Non-secret, per-source base label for the PRF source key. It keeps the vendor
 # name on purpose: a different label re-draws every noise value. To start a new
 # noise epoch, bump key_epoch in DP_CONFIGS instead.
+# TODO: decide before release whether to rename this; it is free only while
+# nothing is published. See docs/README.md § Vendor name leftovers.
 DP_SOURCE_KEY_BASE = "nickel"
 
 # Explicit allowlist of signals published without DP noise; a signal in
