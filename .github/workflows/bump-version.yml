@@ -62,7 +62,7 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v7
         with:
-          version: "0.13.5"
+          version: "0.13.6"
 
       - name: Bump version
         id: increment_version

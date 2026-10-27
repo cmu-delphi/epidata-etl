@@ -93,7 +93,7 @@ raw-data archive tools) are documented in [`tools/README.md`](tools/README.md).
     [Linux](https://docs.docker.com/desktop/setup/install/linux/).
 
 You will need a local Python environment for running tests, formatting, etc. We use
-[uv](https://docs.astral.sh/uv/getting-started/installation/) (0.13.5 or newer), which also installs the right
+[uv](https://docs.astral.sh/uv/getting-started/installation/) (0.13.6 or newer), which also installs the right
 Python version.
 
 ```sh
