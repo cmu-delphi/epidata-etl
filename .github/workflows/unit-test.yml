@@ -26,7 +26,8 @@ jobs:
       AIRFLOW_HOME: ${{ github.workspace }}
     services:
       pg:
-        image: postgres:16
+        # Match data-postgres in common-services.yaml and RDS.
+        image: postgres:18.3
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -37,7 +38,7 @@ jobs:
           --health-timeout=5s
           --health-retries=5
         ports:
-          - 5432:5432
+          - 5433:5432
 
     steps:
       - name: Checkout code
