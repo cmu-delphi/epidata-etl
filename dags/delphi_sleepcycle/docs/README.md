@@ -140,6 +140,5 @@ There is a port of that to a Python [Marimo notebook](https://marimo.io)
 for comparing noised against un-noised pipeline output.
 
 ```sh
-uv pip install marimo
-uv run marimo edit dags/delphi_sleepcycle/docs/short_simulations.py --sandbox
+uv run --with marimo marimo edit dags/delphi_sleepcycle/docs/short_simulations.py --sandbox
 ```

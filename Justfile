@@ -178,10 +178,9 @@ reload-minio-test-data:
 #
 # Testing
 #
-# Run tests with host machine's pytest.
-# If you're using uv, you can do 'uv run just pytest'.
+# Run tests in the project's uv environment.
 pytest:
-    pytest tests --cov=dags --cov-config=pyproject.toml --cov-report=term-missing
+    uv run pytest tests --cov=dags --cov-config=pyproject.toml --cov-report=term-missing
 
 # Run pytest with Astronomer.
 astro-pytest:
