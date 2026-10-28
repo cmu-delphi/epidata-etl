@@ -18,12 +18,12 @@ def test_parse_drop_folder():
 
 
 def test_build_lake_filename_embeds_drop_timestamp():
-    filename = build_lake_filename("2026_08_14_11_43", lake_prefix="covid", s3_key_prefix="quartz")
+    filename = build_lake_filename("2026_08_14_11_43", lake_prefix="covid", pipeline_id="quartz")
     assert filename == "quartz/20260814/covid_20260814T114300.csv.gz"
 
 
 def test_build_lake_filename_embeds_drop_timestamp_flu():
-    filename = build_lake_filename("2026_08_14_11_43", lake_prefix="flu", s3_key_prefix="quartz")
+    filename = build_lake_filename("2026_08_14_11_43", lake_prefix="flu", pipeline_id="quartz")
     assert filename == "quartz/20260814/flu_20260814T114300.csv.gz"
 
 
