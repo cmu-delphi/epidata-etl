@@ -8,12 +8,19 @@ files = ["requirements.txt"]
 [tool.hatch.build.targets.wheel]
 packages = ["dags", "includes"]
 
+# Dependencies come from requirements.txt, so uv must rebuild metadata when it changes.
+[tool.uv]
+cache-keys = [{ file = "pyproject.toml" }, { file = "requirements.txt" }]
+
 [project]
 name = "delphi_etl"
 version = "0.0.0"
 description = "ETL pipeline"
 readme = "README.md"
-requires-python = "== 3.13.*"  # Match default for Astro Runtime 32.4: https://www.astronomer.io/docs/runtime/runtime-release-notes#additional-improvements#astro-runtime-32-4
+# Minor version matches the Astro Runtime default: https://www.astronomer.io/docs/runtime/runtime-release-notes/
+# The patch floor excludes builds affected by the eMudhra CA compromise (see tools/emudhra/).
+# When moving to a newer minor version, use >=3.14.10 or >=3.15.2.
+requires-python = ">=3.13.18, <3.14"
 dynamic = ["dependencies"]
 license = "MIT"
 
@@ -23,7 +30,6 @@ dev = [
     "pytest==8.3.4",
     "pytest-cov==6.0.0",
     "pytest-mock==3.14.0",
-    "python-dotenv==1.1.0",
     "importlib_resources==6.5.2",
     "ruff==0.11.12",
     "pre-commit==4.2.0",

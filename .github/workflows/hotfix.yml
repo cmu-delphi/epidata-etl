@@ -41,10 +41,10 @@ jobs:
           fetch-depth: 0
           token: ${{ steps.set_token.outputs.token }}
 
-      - name: Set up Python 3.13
-        uses: actions/setup-python@v5
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v7
         with:
-          python-version: "3.13"
+          version: "0.13.6"
 
       - name: Validate hotfix branch is ahead of main
         run: |
@@ -59,7 +59,7 @@ jobs:
       - name: Get next version (dry run)
         id: get_next_version
         run: |
-          pip install bump-my-version
+          uv tool install bump-my-version==1.6.7
           VERSION=$(bump-my-version bump --config-file=.bumpversion.toml --dry-run patch -v 2>&1 | grep -o 'New version will be [^ ]*' | awk '{print $NF}')
           echo "Bumped to version: $VERSION"
           echo "version=$VERSION" >> $GITHUB_OUTPUT
