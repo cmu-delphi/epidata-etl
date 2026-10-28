@@ -43,9 +43,27 @@
 --   migration stops and the error says how to reconcile, because choosing
 --   what to keep is not a decision for a migration to make on its own.
 --
--- Pause the five quartz DAGs before this runs, and run it before the renamed
--- DAGs' first run. A run of the old DAG after the rename recreates an empty
--- quartz_versioned.main through initialize.sql.
+-- Drain the old DAGs before this runs, in this order:
+-- 1. Pause the producers: quartz_covid_asset_ingestion,
+--    quartz_flu_asset_ingestion, quartz_covid_backfill_asset and
+--    quartz_flu_backfill_asset. Let their running tasks finish.
+-- 2. Let the quartz consumer finish every queued and running run. Pausing
+--    does not stop running tasks, and the renamed quartz DAG listens to
+--    quartz_asset, so a quartz_asset event left unconsumed is never processed.
+--    The lake watermark already counts that drop as copied, so the quartz
+--    sensor does not copy it again.
+-- 3. Check that the newest lake file of each assay under quartz/ has a
+--    pipeline_runs row with dag_name = 'quartz' and finished_at set. Note any
+--    drop that does not, and replay it with quartz_{covid,flu}_backfill_asset
+--    after the deploy.
+-- 4. Pause quartz, then run this migration before the renamed DAGs' first run.
+--    A run of an old DAG after the rename recreates an empty
+--    quartz_versioned.main through initialize.sql.
+--
+-- The migration stops while versioning.run_queue still holds quartz rows.
+-- Backfill events enter that queue when emitted and leave it when versioned,
+-- so a row means a drop that was emitted but not versioned. Renamed to quartz,
+-- it would also hold the quartz queue for STALE_QUEUE_ENTRY_HOURS.
 --
 -- Run by hand at merge time against the pipeline database. One transaction:
 -- it either completes or changes nothing. Safe to re-run: every step checks
@@ -59,7 +77,20 @@ DECLARE
     quartz_raw_rows bigint := 0;
     quartz_rows bigint := 0;
     quartz_ledger bigint := 0;
+    pending_drops text;
 BEGIN
+    IF to_regclass('versioning.run_queue') IS NOT NULL THEN
+        SELECT string_agg(queue_key, ', ' ORDER BY queue_key) INTO pending_drops
+        FROM versioning.run_queue WHERE dag_id = 'quartz';
+        IF pending_drops IS NOT NULL THEN
+            RAISE EXCEPTION USING
+                MESSAGE = format('versioning.run_queue still holds quartz drops: %s. Nothing was changed.', pending_drops),
+                HINT = 'Let the quartz DAG version them, then re-run this migration. '
+                    'For a drop whose run failed: note it, DELETE its run_queue row, re-run this migration, '
+                    'and replay it with quartz_{covid,flu}_backfill_asset after the deploy.';
+        END IF;
+    END IF;
+
     -- Per-run intermediates and the persistent raw-record table.
     IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'quartz') THEN
         IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'quartz') THEN
@@ -145,8 +176,4 @@ BEGIN
     END IF;
 
     UPDATE versioning.pipeline_runs SET dag_name = 'quartz' WHERE dag_name = 'quartz';
-
-    IF to_regclass('versioning.run_queue') IS NOT NULL THEN
-        UPDATE versioning.run_queue SET dag_id = 'quartz' WHERE dag_id = 'quartz';
-    END IF;
 END $$;
