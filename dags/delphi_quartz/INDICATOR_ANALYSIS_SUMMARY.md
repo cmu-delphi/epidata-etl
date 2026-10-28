@@ -157,7 +157,7 @@ However, it's possible that sample size in a region is so tiny or known to be so
 
 There's no fetch to perform: `check_for_updates` polls the `quartz_default` connection's bucket for a drop folder under that assay's own prefix (`quartz-sars/{YYYY_MM_DD_HH_MM}/` for covid, `quartz-flu/{YYYY_MM_DD_HH_MM}/` for flu) newer than the last one already copied, then `pull_from_stash` re-homes that single CSV into our own managed lake (`load_from_s3_to_s3`, a generic helper in `dags/common/asset/utils/data_loading.py`) under our own naming convention. From there it's an ordinary `S3FileMetadata`-tracked asset. The drop folder's own timestamp, not copy time, becomes both the lake file's `source_date` folder and its embedded delphi_ts, so `report_ts_nominal` downstream is the drop's real receipt time.
 
-Both assays get their own dag_id (`make_quartz_asset`, one call per `constants.SOURCES` entry -- mirrors `delphi_claims_data.claims_asset.make_claims_asset`), so either can be paused/scheduled independently, but both write lake files under the same shared `quartz/` lake prefix, tagged with a `lake_prefix` filename token ("covid"/"flu") that the downstream pipeline reads back to tell them apart (below). Both feed the same `CONST.ASSET`.
+Both assays get their own dag_id (`make_quartz_asset`, one call per `constants.SOURCES` entry -- mirrors `delphi_claims_data.claims_asset.make_claims_asset`), so either can be paused/scheduled independently, but both write lake files under the same shared lake prefix, tagged with a `lake_prefix` filename token ("covid"/"flu") that the downstream pipeline reads back to tell them apart (below). Both feed the same `CONST.ASSET`.
 
 #### Pipeline (`quartz`, one dag_id for both assays)
 

@@ -117,9 +117,9 @@ BEGIN
                         'quartz.quartz_raw_records already holds %s rows. Nothing was changed.',
                         quartz_raw_rows
                     ),
-                    HINT = 'The quartz pipeline ran before this migration. Pause the quartz DAGs, then either '
-                        'DROP TABLE quartz.quartz_raw_records and re-run this migration, or merge its rows into '
-                        'quartz_raw_records first (result_id is the key).';
+                    HINT = 'The quartz pipeline ran before this migration. Pause the quartz DAGs. To keep its rows, first '
+                        'INSERT INTO quartz.quartz_raw_records SELECT * FROM quartz.quartz_raw_records ON CONFLICT (result_id) DO NOTHING. '
+                        'Then DROP TABLE quartz.quartz_raw_records and re-run this migration.';
             END IF;
             RAISE NOTICE 'Dropping empty quartz.quartz_raw_records, created before this migration ran';
             DROP TABLE quartz.quartz_raw_records;
