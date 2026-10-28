@@ -25,9 +25,7 @@ PIPELINE_ID = "nickel"
 S3_KEY_PREFIX = "nickel"
 S3_FILEPREFIX = "pull_data"
 
-# Vendor SFTP connection. The id is set per Astro deployment, so it keeps the vendor name.
-# TODO: add nickel_default in the Astro UI of every deployment, then rename here
-# and in airflow_settings.yaml. See docs/README.md § Vendor name leftovers.
+# Vendor SFTP connection, set in each Astro deployment's Environment Manager.
 SSH_CONN_ID = "nickel_default"
 SRC_PATH_PREFIX = "/to_cmu"
 SOURCE_TYPE = "encountertype_pathogens"

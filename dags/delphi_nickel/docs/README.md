@@ -1,9 +1,9 @@
 # Nickel
 
 The indicator is called **Nickel**; the vendor is Nickel. The code, Postgres
-schemas, and DAG ids use `nickel` (migration 0013 moved the schemas). Three
-things still use the vendor name, see [Vendor name leftovers](#vendor-name-leftovers):
-the S3 prefix `nickel/`, the SFTP connection id `nickel_default`, and the DP source key.
+schemas, DAG ids, and SFTP connection id use `nickel` (migration 0013 moved the schemas).
+Two things still use the vendor name, see [Vendor name leftovers](#vendor-name-leftovers):
+the S3 prefix `nickel/` and the DP source key.
 The source queries under `queries/` run on the vendor's side and keep its column
 names.
 
@@ -362,10 +362,6 @@ Each of these needs state outside the repo to change, so the code still uses `ni
   Copy every object from `nickel/` to `nickel/` in the dev and prod buckets, then set `S3_KEY_PREFIX = PIPELINE_ID` in the same deploy.
   Changing the constant first makes the sensor re-pull the last `MAX_LOOKBACK_DAYS` from SFTP and leaves the backfill with nothing to list.
   Update the S3 keys in `tests/delphi_nickel/` and the raw parquet path above at the same time.
-- **SFTP connection id** (`SSH_CONN_ID`).
-  The connection lives in each Astro deployment's UI.
-  Add `nickel_default` with the same host and key on dev, experimental, and prod, rename the constant and the local `airflow_settings.yaml` entry, deploy, then delete `nickel_default`.
-  The host stays `sftp.rwd.nickel.com`.
 - **DP source key** (`DP_SOURCE_KEY_BASE`).
   The label feeds the PRF, so a new label re-draws every noise value.
   While nothing is published, renaming it only costs a full re-version of the history: a history load plus a replay of the later drops.
