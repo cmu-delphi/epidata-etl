@@ -68,7 +68,6 @@ airflow:
       conn_login: sftp-localdev
       conn_password: replace_this
       conn_port: 2222
-    # TODO: rename to nickel_default with SSH_CONN_ID in dags/delphi_nickel/utils/constants.py.
     - conn_id: nickel_default
       conn_type: sftp
       conn_host: sftp.rwd.nickel.com
