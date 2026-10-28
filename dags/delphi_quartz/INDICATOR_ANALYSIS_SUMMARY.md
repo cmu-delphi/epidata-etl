@@ -1,4 +1,8 @@
-# Design choices for Quartz Instrument Antigen Tests (COVID + Flu)
+# Design choices for Quartz (Quartz Instrument Antigen Tests, COVID + Flu)
+
+The indicator is called **Quartz**; the vendor is Quartz.
+The code, Postgres schemas, and DAG ids use `quartz` (migration 0014 moved the schemas).
+Some names still use the vendor name, see [Vendor name leftovers](#vendor-name-leftovers): the lake S3 prefix `quartz/`, the stash connection id `quartz_default`, its `QUARTZ_STASH_S3_BUCKET` fallback, and the stash prefixes `quartz-sars/` and `quartz-flu/`.
 
 <!--
 After filling this out, place in folder with the relevant dag.
@@ -14,7 +18,7 @@ What observations do we get?
 etc
 -->
 
-Quartz sends Delphi daily CSV exports of "Instrument" point-of-care antigen test results -- both a SARS-CoV-2 assay and a flu assay, delivered the same way: same S3 bucket, byte-identical raw CSV schema, distinguished only by S3 prefix and the `Assay` column's value ("Sars" vs "Flu"). This used to arrive over a private IMAP mailbox; covidcast-indicators' current `quartz_covidtest` package reads from a private S3 bucket instead, and that's what this pipeline follows for the covid side. Acquisition itself still happens outside this repo: some external, non-Airflow process drops raw daily CSVs into a "stash" bucket, one prefix per assay (`quartz-sars/{YYYY_MM_DD_HH_MM}/*.csv` for covid, `quartz-flu/{YYYY_MM_DD_HH_MM}/*.csv` for flu), and this DAG just watches for new drops. The connection for that bucket is `quartz_default` (renamed from `quartz_stash` to match the rest of the repo's one-connection-per-source naming), shared by both assays.
+Quartz sends Delphi daily CSV exports of "Instrument" point-of-care antigen test results -- both a SARS-CoV-2 assay and a flu assay, delivered the same way: same S3 bucket, byte-identical raw CSV schema, distinguished only by S3 prefix and the `Assay` column's value ("Sars" vs "Flu"). This used to arrive over a private IMAP mailbox; covidcast-indicators' current `quartz_covidtest` package reads from a private S3 bucket instead, and that's what this pipeline follows for the covid side. Acquisition itself still happens outside this repo: some external, non-Airflow process drops raw daily CSVs into a "stash" bucket, one prefix per assay (`quartz-sars/{YYYY_MM_DD_HH_MM}/*.csv` for covid, `quartz-flu/{YYYY_MM_DD_HH_MM}/*.csv` for flu), and this DAG just watches for new drops. The connection for that bucket is `quartz_default`, shared by both assays.
 
 We got real credentials on 2026-09-02 and have since run the full pipeline against real data for both assays -- see Validation below for what that turned up.
 
@@ -153,7 +157,7 @@ However, it's possible that sample size in a region is so tiny or known to be so
 
 There's no fetch to perform: `check_for_updates` polls the `quartz_default` connection's bucket for a drop folder under that assay's own prefix (`quartz-sars/{YYYY_MM_DD_HH_MM}/` for covid, `quartz-flu/{YYYY_MM_DD_HH_MM}/` for flu) newer than the last one already copied, then `pull_from_stash` re-homes that single CSV into our own managed lake (`load_from_s3_to_s3`, a generic helper in `dags/common/asset/utils/data_loading.py`) under our own naming convention. From there it's an ordinary `S3FileMetadata`-tracked asset. The drop folder's own timestamp, not copy time, becomes both the lake file's `source_date` folder and its embedded delphi_ts, so `report_ts_nominal` downstream is the drop's real receipt time.
 
-Both assays get their own dag_id (`make_quartz_asset`, one call per `constants.SOURCES` entry -- mirrors `delphi_claims_data.claims_asset.make_claims_asset`), so either can be paused/scheduled independently, but both write lake files under the same shared `quartz/` lake prefix, tagged with a `lake_prefix` filename token ("covid"/"flu") that the downstream pipeline reads back to tell them apart (below). Both feed the same `CONST.ASSET`.
+Both assays get their own dag_id (`make_quartz_asset`, one call per `constants.SOURCES` entry -- mirrors `delphi_claims_data.claims_asset.make_claims_asset`), so either can be paused/scheduled independently, but both write lake files under the same shared lake prefix, tagged with a `lake_prefix` filename token ("covid"/"flu") that the downstream pipeline reads back to tell them apart (below). Both feed the same `CONST.ASSET`.
 
 #### Pipeline (`quartz`, one dag_id for both assays)
 
@@ -199,7 +203,7 @@ One dag_id per assay (`make_quartz_backfill_asset`, mirroring `quartz_asset.py`'
 
 With both fixed, a clean run went through end to end: all 17 tasks succeeded, and real signal rows landed in `quartz_covid_versioned.main_latest` (245 `num_tests` rows, `raw_pct_positive` correctly thinned down by `MIN_OBS`, no `smoothed_pct_positive` yet since there's no 7-day history on day one). This was the first time this pipeline produced real output.
 
-**2026-09-02, consolidating covid + flu**: while pulling in [PR #181](https://github.com/cmu-delphi/covidcast-indicators/pull/181) as a reference for a flu pipeline, checked the real bucket directly for a `quartz-flu` prefix rather than assuming the PR's IMAP-email mechanism still applied. It's there, in the same bucket, same shape as `quartz-sars` (178 legacy date-only folders, then modern `YYYY_MM_DD_HH_MM` folders from 2020-12-10 through today, a `backdate/` folder, and a `quartz-historical-raw/` folder holding the original bulk-load `.xlsx` files -- the same files PR #181's `read_historical_data()` expected at `/common/quartz-historical-raw`, now living in S3 instead). Pulled and inspected a real drop directly (`quartz-flu/2026_09_02_09_43/Rosenfeld_MyVirenaFluData_09-01-2026_to_09-01-2026.csv`, 1112 rows): header byte-identical to covid's `ALL_SOURCE_COLUMNS`, `Assay=Flu`, `PatientAge` populated. Given that, consolidated `dags/delphi_quartz_covid` and `dags/delphi_quartz_flu` (previously a 96-line raw-ingest-only skeleton, not on the asset/versioning framework) into this single `dags/delphi_quartz` package -- see "Order of processing" above for the resulting architecture. The covid schema was renamed (`quartz_covid` -> `quartz`, `quartz_covid_versioned` -> `quartz_versioned`) to carry forward the real signal rows validated above rather than losing them; `quartz_covid_asset_ingestion`/`quartz_covid_backfill_asset`'s dag_ids were preserved exactly, so only the (2-run-old) pipeline dag_id's history was orphaned by the rename.
+**2026-09-02, consolidating covid + flu**: while pulling in [PR #181](https://github.com/cmu-delphi/covidcast-indicators/pull/181) as a reference for a flu pipeline, checked the real bucket directly for a `quartz-flu` prefix rather than assuming the PR's IMAP-email mechanism still applied. It's there, in the same bucket, same shape as `quartz-sars` (178 legacy date-only folders, then modern `YYYY_MM_DD_HH_MM` folders from 2020-12-10 through today, a `backdate/` folder, and a `quartz-historical-raw/` folder holding the original bulk-load `.xlsx` files -- the same files PR #181's `read_historical_data()` expected at `/common/quartz-historical-raw`, now living in S3 instead). Pulled and inspected a real drop directly (the `quartz-flu/2026_09_02_09_43/` drop, 1112 rows): header byte-identical to covid's `ALL_SOURCE_COLUMNS`, `Assay=Flu`, `PatientAge` populated. Given that, consolidated `dags/delphi_quartz_covid` and `dags/delphi_quartz_flu` (previously a 96-line raw-ingest-only skeleton, not on the asset/versioning framework) into this single `dags/delphi_quartz` package -- see "Order of processing" above for the resulting architecture. The covid schema was renamed (`quartz_covid` -> `quartz`, `quartz_covid_versioned` -> `quartz_versioned`) to carry forward the real signal rows validated above rather than losing them; `quartz_covid_asset_ingestion`/`quartz_covid_backfill_asset`'s dag_ids were preserved exactly, so only the (2-run-old) pipeline dag_id's history was orphaned by the rename.
 
 **Real data, 2026-09-04, 46-day backfill (2026-07-20 to 2026-09-03), full parity check**: ran a real 46-day backfill for both assays (92 drops total) specifically to stress-test the smoothing/borrowing/versioning-read logic against genuine multi-day data (flu's own real-data validation folds into this same pass), then re-ran the parity notebook's 4 checks against the result. All 4 turned up real mismatches (Check 1: 53, Check 2: 144, Check 3: 53, Check 4: 97), traced to two distinct bugs -- both only surfaced now because this is the first real multi-week dataset, and real drops carry backdated stragglers far outside what a single-day validation can exercise (one drop alone spanned `time_value` from 2026-05-21 to 2026-07-30 -- two months inside one delivery).
 
@@ -272,3 +276,24 @@ Context: after the re-smoothing fix, the remaining smoothed gaps against legacy 
 - **Gap days: filled.** Legacy's `data_tools.fill_dates` zero-fills every missing day before pooling, so it publishes a smoothed value on a day a region had no tests as long as its 7-day window clears `MIN_OBS`. This repo's shared smoother (`docs/SMOOTHING.md`) also emits gap days within window reach. `insert_smoothed_signal.sql` now pools each target date over its calendar window by a range join instead of a window function, so a region gets a value on any target date whose window holds data. Unlike the shared smoother there is no minimum count of real days in the window; the `MIN_OBS` gate alone decides, as in legacy.
 - **Megacounties: not done, out of scope for now.** Legacy's `geo_maps.add_megacounties` publishes a per-state `XX000` rest-of-state county. The claims port in this repo also dropped megacounties.
 
+## Vendor name leftovers
+
+Each of these needs state outside the repo to change, so the code still uses `quartz`.
+
+- **Lake S3 prefix** (`S3_KEY_PREFIX`).
+  `find_next_stash_drop` reads the lake as its watermark of copied drops.
+  Copy every object from `quartz/` to `quartz/` in the dev and prod buckets, then set `S3_KEY_PREFIX = PIPELINE_ID` in the same deploy.
+  Changing the constant first makes the sensor see an empty lake and jump to the newest stash drop, which skips every drop in between for good.
+  Update the S3 keys in `tests/delphi_quartz/` at the same time.
+- **Stash connection id** (`STASH_AWS_CONN_ID`).
+  The connection lives in each Astro deployment's UI.
+  Add `quartz_default` with the same credentials and `bucket_name` extra on dev, experimental, and prod, rename the constant and the local `airflow_settings.yaml` entry and the conn id in `tests/delphi_quartz/`, deploy, then delete `quartz_default`.
+- **Stash bucket env var** (`QUARTZ_STASH_S3_BUCKET`).
+  Only a fallback when the connection has no `bucket_name` extra.
+  Check whether any Astro deployment sets it; if so, add `QUARTZ_STASH_S3_BUCKET` there, rename it in `constants.get_stash_bucket` and the `Justfile`, deploy, then remove the old variable.
+- **Stash prefixes** (`quartz-sars/`, `quartz-flu/` in `SOURCES`).
+  The process that drops files into the stash bucket is outside this repo and owns this layout.
+  Either have its owner write to new prefixes and move the history, or move the prefixes into the connection's extra so they leave the code.
+  Update the `Justfile` seed step, `tools/trigger_local.py`, and `tests/delphi_quartz/` with them.
+
+These keep the vendor name for good: the raw CSV header (`DeviceSerNum` and the rest of `ALL_SOURCE_COLUMNS`) is the vendor's export format; references to other repos (`quartz_covidtest` and PR #181 in covidcast-indicators, the legacy `quartz` table in delphi-epidata) name code that lives there; migration 0014 names the schema as it was.

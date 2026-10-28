@@ -18,12 +18,12 @@ def test_parse_drop_folder():
 
 
 def test_build_lake_filename_embeds_drop_timestamp():
-    filename = build_lake_filename("2026_08_14_11_43", lake_prefix="covid", pipeline_id="quartz")
+    filename = build_lake_filename("2026_08_14_11_43", lake_prefix="covid", s3_key_prefix="quartz")
     assert filename == "quartz/20260814/covid_20260814T114300.csv.gz"
 
 
 def test_build_lake_filename_embeds_drop_timestamp_flu():
-    filename = build_lake_filename("2026_08_14_11_43", lake_prefix="flu", pipeline_id="quartz")
+    filename = build_lake_filename("2026_08_14_11_43", lake_prefix="flu", s3_key_prefix="quartz")
     assert filename == "quartz/20260814/flu_20260814T114300.csv.gz"
 
 
@@ -153,16 +153,16 @@ def test_list_stash_drops_flu_prefix(mock_list_prefixes):
 @mock.patch("airflow.providers.amazon.aws.hooks.s3.S3Hook.list_keys")
 def test_get_stash_csv_keys_returns_every_csv_sorted(mock_list_keys):
     mock_list_keys.return_value = [
-        "quartz-sars/2021_05_20_09_10/Rosenfeld_MyVirenaSARSData_05-19-2021_to_05-19-2021.csv",
+        "quartz-sars/2021_05_20_09_10/daily_export_05-19-2021_to_05-19-2021.csv",
         "quartz-sars/2021_05_20_09_10/notes.txt",
-        "quartz-sars/2021_05_20_09_10/Rosenfeld_MyVirenaSARSData_05-18-2021_to_05-18-2021.csv",
+        "quartz-sars/2021_05_20_09_10/daily_export_05-18-2021_to_05-18-2021.csv",
     ]
 
     keys = get_stash_csv_keys("quartz_default", "localdev", "2021_05_20_09_10", "quartz-sars")
 
     assert keys == [
-        "quartz-sars/2021_05_20_09_10/Rosenfeld_MyVirenaSARSData_05-18-2021_to_05-18-2021.csv",
-        "quartz-sars/2021_05_20_09_10/Rosenfeld_MyVirenaSARSData_05-19-2021_to_05-19-2021.csv",
+        "quartz-sars/2021_05_20_09_10/daily_export_05-18-2021_to_05-18-2021.csv",
+        "quartz-sars/2021_05_20_09_10/daily_export_05-19-2021_to_05-19-2021.csv",
     ]
 
 

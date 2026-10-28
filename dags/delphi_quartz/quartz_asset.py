@@ -111,7 +111,7 @@ def make_quartz_asset(source: CONST.QuartzSource):
                 latest_file = get_s3_latest_file_metadata(
                     GLOBAL_CONST.AWS_CONN_ID,
                     GLOBAL_CONST.AWS_S3_BUCKET,
-                    CONST.PIPELINE_ID,
+                    CONST.S3_KEY_PREFIX,
                     metadata_prefix=source.lake_prefix,
                 )
                 if latest_file is None:
