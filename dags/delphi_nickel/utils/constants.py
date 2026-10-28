@@ -18,11 +18,6 @@ SCHEDULE = SCHEDULE_OVERRIDE or (None if GLOBAL_CONST.RUNTIME_ENVIRONMENT == "lo
 
 
 PIPELINE_ID = "nickel"
-# The lake keeps the vendor name: every pull to date lives under this prefix,
-# and the asset sensor reads S3 as its ledger of loaded dates.
-# TODO: copy nickel/ to nickel/ in the dev and prod buckets, then set this
-# to PIPELINE_ID in the same deploy. See docs/README.md § Vendor name leftovers.
-S3_KEY_PREFIX = "nickel"
 S3_FILEPREFIX = "pull_data"
 
 # Vendor SFTP connection, set in each Astro deployment's Environment Manager.
