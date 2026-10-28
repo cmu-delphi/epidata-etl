@@ -112,7 +112,7 @@ def stash_csv_has_records(stash_aws_conn_id: str, stash_bucket: str, source_key:
     return bool(rest.strip())
 
 
-def build_lake_filename(drop_folder: str, lake_prefix: str, s3_key_prefix: str = CONST.S3_KEY_PREFIX) -> str:
+def build_lake_filename(drop_folder: str, lake_prefix: str, pipeline_id: str = CONST.PIPELINE_ID) -> str:
     """The S3 key this drop gets re-homed to in our own managed lake.
 
     Embeds the drop's own timestamp (not copy time) into both the date folder
@@ -123,10 +123,10 @@ def build_lake_filename(drop_folder: str, lake_prefix: str, s3_key_prefix: str =
 
     `lake_prefix` (e.g. "covid"/"flu") is the filename token that lets the
     shared `quartz` pipeline DAG tell assays apart once both land under the
-    same `s3_key_prefix` lake prefix -- see constants.SOURCES.
+    same `pipeline_id` lake prefix -- see constants.SOURCES.
     """
     ts = parse_drop_folder(drop_folder)
-    return f"{s3_key_prefix}/{ts.format('YYYYMMDD')}/{lake_prefix}_{ts.format(TIMESTAMP_FORMAT)}.csv.gz"
+    return f"{pipeline_id}/{ts.format('YYYYMMDD')}/{lake_prefix}_{ts.format(TIMESTAMP_FORMAT)}.csv.gz"
 
 
 def copy_drop_to_lake(
@@ -164,7 +164,7 @@ def find_next_stash_drop(
     s3_bucket: str,
     lake_prefix: str,
     stash_prefix: str,
-    s3_key_prefix: str = CONST.S3_KEY_PREFIX,
+    pipeline_id: str = CONST.PIPELINE_ID,
 ) -> str | None:
     """Return the oldest stash drop folder not yet copied into our lake, or None.
 
@@ -187,7 +187,7 @@ def find_next_stash_drop(
     if not drops:
         return None
 
-    latest_lake_file = get_s3_latest_file_metadata(aws_conn_id, s3_bucket, s3_key_prefix, metadata_prefix=lake_prefix)
+    latest_lake_file = get_s3_latest_file_metadata(aws_conn_id, s3_bucket, pipeline_id, metadata_prefix=lake_prefix)
     if latest_lake_file is None:
         return drops[-1]
 

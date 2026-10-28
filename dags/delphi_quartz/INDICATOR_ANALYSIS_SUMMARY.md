@@ -1,8 +1,8 @@
 # Design choices for Quartz (Quartz Instrument Antigen Tests, COVID + Flu)
 
 The indicator is called **Quartz**; the vendor is Quartz.
-The code, Postgres schemas, and DAG ids use `quartz` (migration 0014 moved the schemas).
-Some names still use the vendor name, see [Vendor name leftovers](#vendor-name-leftovers): the lake S3 prefix `quartz/` and the stash prefixes `quartz-sars/` and `quartz-flu/`.
+The code, Postgres schemas, DAG ids, lake S3 prefix, and stash connection id use `quartz` (migration 0014 moved the schemas).
+The stash prefixes `quartz-sars/` and `quartz-flu/` still use the vendor name, see [Vendor name leftovers](#vendor-name-leftovers).
 
 <!--
 After filling this out, place in folder with the relevant dag.
@@ -278,16 +278,9 @@ Context: after the re-smoothing fix, the remaining smoothed gaps against legacy 
 
 ## Vendor name leftovers
 
-Each of these needs state outside the repo to change, so the code still uses `quartz`.
-
-- **Lake S3 prefix** (`S3_KEY_PREFIX`).
-  `find_next_stash_drop` reads the lake as its watermark of copied drops.
-  Copy every object from `quartz/` to `quartz/` in the dev and prod buckets, then set `S3_KEY_PREFIX = PIPELINE_ID` in the same deploy.
-  Changing the constant first makes the sensor see an empty lake and jump to the newest stash drop, which skips every drop in between for good.
-  Update the S3 keys in `tests/delphi_quartz/` at the same time.
-- **Stash prefixes** (`quartz-sars/`, `quartz-flu/` in `SOURCES`).
-  The process that drops files into the stash bucket is outside this repo and owns this layout.
-  Either have its owner write to new prefixes and move the history, or move the prefixes into the connection's extra so they leave the code.
-  Update the `Justfile` seed step, `tools/trigger_local.py`, and `tests/delphi_quartz/` with them.
-
-These keep the vendor name for good: the raw CSV header (`DeviceSerNum` and the rest of `ALL_SOURCE_COLUMNS`) is the vendor's export format; references to other repos (`quartz_covidtest` and PR #181 in covidcast-indicators, the legacy `quartz` table in delphi-epidata) name code that lives there; migration 0014 names the schema as it was.
+These keep the vendor name for good:
+- the stash prefixes `quartz-sars/` and `quartz-flu/` in `SOURCES`. The external process that fills the stash bucket owns that layout, so it changes only if that process writes somewhere new;
+- the raw CSV header (`DeviceSerNum` and the rest of `ALL_SOURCE_COLUMNS`), which is the vendor's export format;
+- references to other repos (`quartz_covidtest` and PR #181 in covidcast-indicators, the legacy `quartz` table in delphi-epidata), which name code that lives there;
+- migration 0014, which names the schemas as they were;
+- the `raw_file_name` of ledger rows written before the S3 move, which record the key as it was then.

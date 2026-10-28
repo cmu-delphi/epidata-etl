@@ -28,12 +28,6 @@ PIPELINE_ID = "quartz"
 ASSET_NAME = f"{PIPELINE_ID}_{ASSET_SUFFIX}"
 ASSET = Asset(ASSET_NAME)
 
-# The lake keeps the vendor name: every copied drop to date lives under this
-# prefix, and find_next_stash_drop reads the lake as its watermark.
-# TODO: copy quartz/ to quartz/ in the dev and prod buckets, then set this
-# to PIPELINE_ID in the same deploy. See INDICATOR_ANALYSIS_SUMMARY.md § Vendor name leftovers.
-S3_KEY_PREFIX = "quartz"
-
 # Where the external (non-Airflow) process deposits raw daily exports. Distinct
 # from the main data lake (GLOBAL_CONST.AWS_S3_BUCKET/AWS_CONN_ID) -- this is
 # effectively a mailbox we copy out of, not our own managed storage. Shared by
@@ -73,8 +67,7 @@ class QuartzSource(NamedTuple):
     signal_prefix: str  # e.g. "covid_ag" / "flu_ag"
 
 
-# TODO: the stash prefixes belong to the external process that fills the stash
-# bucket. See INDICATOR_ANALYSIS_SUMMARY.md § Vendor name leftovers.
+# The stash prefixes are set by the external process that fills the stash bucket.
 SOURCES = [
     QuartzSource(key="covid", stash_prefix="quartz-sars", lake_prefix="covid", signal_prefix="covid_ag"),
     QuartzSource(key="flu", stash_prefix="quartz-flu", lake_prefix="flu", signal_prefix="flu_ag"),
