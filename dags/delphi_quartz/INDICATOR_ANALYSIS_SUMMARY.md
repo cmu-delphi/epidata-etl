@@ -2,7 +2,7 @@
 
 The indicator is called **Quartz**; the vendor is Quartz.
 The code, Postgres schemas, and DAG ids use `quartz` (migration 0014 moved the schemas).
-Some names still use the vendor name, see [Vendor name leftovers](#vendor-name-leftovers): the lake S3 prefix `quartz/`, the stash connection id `quartz_default`, its `QUARTZ_STASH_S3_BUCKET` fallback, and the stash prefixes `quartz-sars/` and `quartz-flu/`.
+Some names still use the vendor name, see [Vendor name leftovers](#vendor-name-leftovers): the lake S3 prefix `quartz/` and the stash prefixes `quartz-sars/` and `quartz-flu/`.
 
 <!--
 After filling this out, place in folder with the relevant dag.
@@ -196,7 +196,7 @@ One dag_id per assay (`make_quartz_backfill_asset`, mirroring `quartz_asset.py`'
 3. The full covid pipeline also run for real against the local Airflow/Postgres/MinIO stack, including versioning.
 4. None of this touched real Quartz data or a true multi-day production cadence -- the multi-day smoothing/borrowing tests above used hand-seeded fake history rows, not output from repeated real runs.
 
-**Real data, 2026-09-02, covid**: got real credentials for the `quartz_default` connection and ran the pipeline against them for the first time. Two real bugs turned up, both fixed:
+**Real data, 2026-09-02, covid**: got real credentials for the stash connection and ran the pipeline against them for the first time. Two real bugs turned up, both fixed:
 
 - **Stash-folder parsing.** `list_stash_drops` assumed every folder in the bucket matches `YYYY_MM_DD_HH_MM`, and crashed on the first one that didn't. The real bucket has ~200 legacy `YYYY_MM_DD`-only folders from an initial 2020-05-26..2020-12-09 bulk load (each one CSV covering a multi-week date range, not a single day) plus a stray `backdate/` folder. Since `list_stash_drops` sorts every folder up front, this broke live ingestion (`check_for_updates`) entirely, not just backfill. Fixed to skip non-matching folders with a logged warning; see `quartz_stash_client.py`'s module docstring. Every folder from 2020-12-10 onward, including today's, does match the expected shape. Replaying the 2020 legacy range files is still unimplemented and out of scope -- they don't map onto a single `time_value`/`report_ts_nominal` the way every other drop does.
 - **BOM in the raw CSV.** Once ingestion worked, the first real pipeline run still failed, in the pull-from-S3 step. Quartz's export has a UTF-8 BOM in front of the first header field (`DeviceSerNum`); the shared `PostgresHookDelphi.write_csv_text_to_postgres` didn't strip it, so the table got created with a BOM'd first column name while the `ALTER COLUMN` statements (built from the clean names in `ALL_SOURCE_COLUMNS`) referenced the clean one and failed with `column "devicesernum" does not exist`. This is a bug in shared infrastructure, not anything quartz-specific -- any BOM'd CSV through this hook would hit it. Fixed in `postgres_hook_delphi.py`, with a regression test.
@@ -285,12 +285,6 @@ Each of these needs state outside the repo to change, so the code still uses `qu
   Copy every object from `quartz/` to `quartz/` in the dev and prod buckets, then set `S3_KEY_PREFIX = PIPELINE_ID` in the same deploy.
   Changing the constant first makes the sensor see an empty lake and jump to the newest stash drop, which skips every drop in between for good.
   Update the S3 keys in `tests/delphi_quartz/` at the same time.
-- **Stash connection id** (`STASH_AWS_CONN_ID`).
-  The connection lives in each Astro deployment's UI.
-  Add `quartz_default` with the same credentials and `bucket_name` extra on dev, experimental, and prod, rename the constant and the local `airflow_settings.yaml` entry and the conn id in `tests/delphi_quartz/`, deploy, then delete `quartz_default`.
-- **Stash bucket env var** (`QUARTZ_STASH_S3_BUCKET`).
-  Only a fallback when the connection has no `bucket_name` extra.
-  Check whether any Astro deployment sets it; if so, add `QUARTZ_STASH_S3_BUCKET` there, rename it in `constants.get_stash_bucket` and the `Justfile`, deploy, then remove the old variable.
 - **Stash prefixes** (`quartz-sars/`, `quartz-flu/` in `SOURCES`).
   The process that drops files into the stash bucket is outside this repo and owns this layout.
   Either have its owner write to new prefixes and move the history, or move the prefixes into the connection's extra so they leave the code.

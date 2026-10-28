@@ -22,7 +22,6 @@ airflow:
           "endpoint_url": "http://minio:9000",
           "bucket_name": "localdev"
         }
-    # TODO: rename to quartz_default with STASH_AWS_CONN_ID in dags/delphi_quartz/utils/constants.py.
     - conn_id: quartz_default
       conn_type: aws
       conn_login: localdev

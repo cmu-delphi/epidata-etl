@@ -38,8 +38,7 @@ S3_KEY_PREFIX = "quartz"
 # from the main data lake (GLOBAL_CONST.AWS_S3_BUCKET/AWS_CONN_ID) -- this is
 # effectively a mailbox we copy out of, not our own managed storage. Shared by
 # both assays -- same connection/bucket, different prefix (see SOURCES).
-# TODO: add quartz_default in the Astro UI of every deployment, then rename here
-# and in airflow_settings.yaml. See INDICATOR_ANALYSIS_SUMMARY.md § Vendor name leftovers.
+# Set in each Astro deployment's Environment Manager.
 STASH_AWS_CONN_ID = "quartz_default"
 
 
@@ -56,8 +55,6 @@ def get_stash_bucket() -> str:
     from airflow.hooks.base import BaseHook
 
     extra = BaseHook.get_connection(STASH_AWS_CONN_ID).extra_dejson
-    # TODO: rename to QUARTZ_STASH_S3_BUCKET once no Astro deployment sets the
-    # old name. See INDICATOR_ANALYSIS_SUMMARY.md § Vendor name leftovers.
     return extra.get("bucket_name") or os.getenv("QUARTZ_STASH_S3_BUCKET", "localdev")
 
 
