@@ -73,7 +73,7 @@ def nickel_asset():
     def branch_on_run_type(**context):
         if re.search("manual", context["run_id"]):
             latest_file = get_s3_latest_file_metadata(
-                GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET, CONST.S3_KEY_PREFIX
+                GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID
             )
             if context["params"].get("force_download_new") or not latest_file:
                 return "manual_source_file"
@@ -114,9 +114,7 @@ def nickel_asset():
         # TODO: list only the S3 date folders in the lookback window, not the whole prefix.
         in_s3 = {
             f.source_date
-            for f in get_s3_all_files_metadata(
-                GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET, CONST.S3_KEY_PREFIX
-            )
+            for f in get_s3_all_files_metadata(GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID)
         }
 
         hook = SFTPHook(CONST.SSH_CONN_ID)
@@ -141,7 +139,7 @@ def nickel_asset():
         # Sequential, so pull stamps (which order run_queue) follow source_date order.
         keys = []
         for f in source_files:
-            key = make_asset_result(CONST.S3_KEY_PREFIX, CONST.S3_FILEPREFIX, ".parquet", source_date=f["source_date"])[
+            key = make_asset_result(CONST.PIPELINE_ID, CONST.S3_FILEPREFIX, ".parquet", source_date=f["source_date"])[
                 "filename"
             ]
             source_path = Path(f["source_path"])
