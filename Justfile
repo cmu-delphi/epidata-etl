@@ -148,8 +148,8 @@ load-minio-test-data:
 
     # Quartz stash drops
     current_timestamp=$(date +"%Y_%m_%d_%H_%M")
-    aws s3 cp tests/data/sample/quartz/fakequartzdata.csv "s3://localdev/quartz-sars/${current_timestamp}/"
-    aws s3 cp tests/data/sample/quartz/fakequartzdata.csv "s3://localdev/quartz-flu/${current_timestamp}/"
+    aws s3 cp tests/data/sample/quartz/fakequartzdata.csv "s3://localdev/quartz-stash/covid/${current_timestamp}/"
+    aws s3 cp tests/data/sample/quartz/fakequartzdata.csv "s3://localdev/quartz-stash/flu/${current_timestamp}/"
 
     # Copy all .csv.gz and .parquet files from tests/data/full to Minio. This will preserve the directory structure, so make sure the
     # files there reflect how you want them to be on Minio. For instance:
@@ -204,6 +204,7 @@ touch-env:
         echo "AWS_ACCESS_KEY_ID=localdev" >> {{env_dir}}/{{env_file}}
         echo "AWS_SECRET_ACCESS_KEY=localdev4321!" >> {{env_dir}}/{{env_file}}
         echo "AWS_S3_BUCKET=localdev" >> {{env_dir}}/{{env_file}}
+        echo "NICKEL_DP_SOURCE_KEY_BASE=nickel" >> {{env_dir}}/{{env_file}}
         echo "QUARTZ_STASH_S3_BUCKET=localdev" >> {{env_dir}}/{{env_file}}
         echo "RUNTIME_ENVIRONMENT=local" >> {{env_dir}}/{{env_file}}
         echo "SKIP_ACQUISITION=true" >> {{env_dir}}/{{env_file}}

@@ -97,8 +97,9 @@ nickel shows the same core under a different table shape. The checklist:
    `derive_source_secret(f"{DP_SOURCE_KEY_BASE}-{config.key_epoch}")` with the
    resolved config. The effective PRF secret is
    `HMAC(DP_MASTER_SECRET_KEY, "<source>-<epoch>")`: one master secret for all
-   sources, domain separation structural (the base is hard-coded per source, so
-   two sources cannot share a PRF key even if a config is misconfigured). The
+   sources, domain separation structural (the base is fixed per source, in code
+   or in that source's deployment environment, so two sources cannot share a
+   PRF key even if a config is misconfigured). The
    trailing `key_epoch` is that source's targeted re-release knob, and because it
    lives in the time-varying config it can be scoped to a slice of history
    (appendix A/B).
@@ -150,8 +151,9 @@ nickel shows the same core under a different table shape. The checklist:
   Recorded for the audit trail.
 - **The master secret is the entire privacy guarantee.** `DP_MASTER_SECRET_KEY`
   lives in a secret manager / KMS, never logged, never committed; the
-  per-source `DP_SOURCE_KEY_BASE` label and `key_epoch` are non-secret. Dev
-  never needs the real master.
+  per-source `DP_SOURCE_KEY_BASE` label (nickel reads its label from the
+  `NICKEL_DP_SOURCE_KEY_BASE` environment variable) and `key_epoch` are
+  non-secret. Dev never needs the real master.
 
 ## Appendix: re-noising is possible but never accidental
 

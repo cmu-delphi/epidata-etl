@@ -2,7 +2,7 @@
 -- No geo level borrows from a parent geo; an undersampled region is just
 -- suppressed by the min_obs gate below.
 --
--- Ported from quartz_covidtest's data_tools.smoothed_positive_prop (no-parent
+-- Ported from the legacy indicator's data_tools.smoothed_positive_prop (no-parent
 -- branch): pool num_tests/num_positive over a trailing POOL_DAYS window per
 -- (geo_value, age_group) -- age_group rides along through every CTE as an
 -- extra grouping/partition key, same shape as geo_value, since it's a row

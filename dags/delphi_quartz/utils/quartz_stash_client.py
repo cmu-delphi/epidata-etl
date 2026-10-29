@@ -4,8 +4,8 @@ Quartz data arrives via a private feed (historically IMAP email, now S3 per
 covidcast-indicators) handled entirely outside this repo -- some external
 process deposits one CSV per day under `{stash_prefix}/{YYYY_MM_DD_HH_MM}/*.csv`
 in a separate "stash" bucket, one `stash_prefix` per assay (see
-`constants.SOURCES` -- `quartz-sars` for covid, `quartz-flu` for flu; both
-under the same bucket/connection). These helpers detect new drops and copy
+`constants.get_stash_prefix`; both under the same bucket/connection). These
+helpers detect new drops and copy
 them into our own managed lake (via `copy_drop_to_lake`), after which
 everything downstream works exactly like any other source's
 `S3FileMetadata`/versioning conventions.

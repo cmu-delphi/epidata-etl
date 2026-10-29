@@ -6,7 +6,7 @@ drop touched from the *whole* accumulated pile (not just this drop's own
 rows), geomaps those counts to nation/hhs/state/county/hrr/msa, then computes
 both the Jeffreys-corrected raw percent-positive and a 7-day-pooled smoothed
 percent-positive -- all
-ported from covidcast-indicators' `quartz_covidtest` package. See
+ported from the legacy covidcast-indicators antigen-test package. See
 INDICATOR_ANALYSIS_SUMMARY.md for the full design.
 
 The persistent raw table (rather than treating each drop as a self-contained
