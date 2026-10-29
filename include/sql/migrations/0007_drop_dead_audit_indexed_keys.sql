@@ -14,7 +14,7 @@
 --   claims_data_versioned.outpatient_ov_audit       578 GB   0
 --   nssp_versioned.main_audit                        68 GB   0
 --   claims_data_versioned.inpatient_adm_audit        62 GB   0
---   nickel_versioned.main_audit                   23 GB   0
+--   nickel_versioned.main_audit                      23 GB   0
 --   nwss_versioned.main_audit                        11 GB   0
 --   pophive_versioned.main_audit                   2795 MB   0
 --   nhsn_versioned.main_audit                      2626 MB   0

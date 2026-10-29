@@ -9,7 +9,7 @@
 -- All other panel tests (flu + covid, flu + rsv) were dropped because either they generate subtests with their own LOINCs (which will thus show up anyway) or results by virus were indistinguishable.
 -- So a lot of the complex logic is handling panels.
 --
--- This is run on Nickel's side.
+-- This runs on the vendor's side. patient_id stands for the vendor's patient identifier column.
 WITH cyclo_loincs AS (
     SELECT '41436-7' AS loinc UNION ALL
     SELECT '10659-1' UNION ALL
@@ -137,7 +137,7 @@ flupanel_raw AS (
     	specimendate,
         COALESCE(addr.state, pnt.state) as state,
         COALESCE(addr.zip, pnt.zipcode) as zip,
-        lab.nickel_patient_id,
+        lab.patient_id,
         labloinc,
         resultqual
     FROM rwd_production.emr_lion.labresults lab
@@ -147,21 +147,21 @@ flupanel_raw AS (
     LEFT JOIN rwd_production.claims.dim_npi_hcp_address addr
         ON lab.provider_npi = addr.npi
     LEFT JOIN rwd_production.emr_lion.patient pnt
-        ON lab.nickel_patient_id = pnt.nickel_patient_id
+        ON lab.patient_id = pnt.patient_id
     WHERE
         labloinc IN (SELECT loinc FROM flupanel_loincs)
 ),
 --  The labs on the `flupanel_loincs` list are panels and test for both flu a
 --  and flu b. These particular panels report each subtest as a different obs,
 --  but with the same LOINC. Collapse duplicate LOINCs within a
---  `nickel_patient_id`-`specimendatetime` combo. If any of the duplicate
+--  `patient_id`-`specimendatetime` combo. If any of the duplicate
 --  obs has a positive, count the panel as positive.
 flupanel_deduplicated AS (
     SELECT
     	specimendate,
         state,
         zip,
-        nickel_patient_id,
+        patient_id,
         labloinc,
         CASE WHEN SUM(CASE WHEN resultqual IN ('DETECTED', 'POSITIVE') THEN 1 ELSE 0 END) >= 1
             THEN 'POSITIVE'
@@ -170,14 +170,14 @@ flupanel_deduplicated AS (
     FROM flupanel_raw
     GROUP BY
         labloinc,
-        nickel_patient_id,
+        patient_id,
         specimendate,
         state,
         zip
 ),
 flupanel_counts_pnt AS (
     SELECT
-    	nickel_patient_id,
+    	patient_id,
         specimendate,
         state,
         zip,
@@ -196,7 +196,7 @@ flupanel_counts_pnt AS (
         ) AS flupanel_denom
     FROM flupanel_deduplicated lab
     GROUP by
-    	nickel_patient_id,
+    	patient_id,
         specimendate,
         state,
         zip
@@ -229,7 +229,7 @@ flupanel_counts AS (
 ),
 othervirus_raw AS (
     SELECT
-    	lab.nickel_patient_id,
+    	lab.patient_id,
         lab.specimendate,
         COALESCE(addr.state, pat.state) as state,
         COALESCE(addr.zip, pat.zipcode) as zip,
@@ -239,7 +239,7 @@ othervirus_raw AS (
     LEFT JOIN rwd_production.claims.dim_npi_hcp_address addr
         ON lab.provider_npi = addr.npi
     LEFT JOIN rwd_production.emr_lion.patient pat
-        ON lab.nickel_patient_id = pat.nickel_patient_id
+        ON lab.patient_id = pat.patient_id
     WHERE
         labloinc IN (SELECT loinc FROM covid_loincs)
         OR labloinc IN (SELECT loinc FROM flu_loincs)
@@ -248,7 +248,7 @@ othervirus_raw AS (
 ),
 othervirus_counts_pnt AS (
     SELECT
-    	nickel_patient_id,
+    	patient_id,
         specimendate,
         state,
         zip,
@@ -310,7 +310,7 @@ othervirus_counts_pnt AS (
         ) AS cyclo_denom
     FROM othervirus_raw
     GROUP BY
-    	nickel_patient_id,
+    	patient_id,
         specimendate,
         state,
         zip

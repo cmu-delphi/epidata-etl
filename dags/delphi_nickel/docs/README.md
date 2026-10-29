@@ -1,11 +1,11 @@
 # Nickel
 
-The indicator is called **Nickel**; the vendor is Nickel. The code, Postgres
-schemas, DAG ids, S3 prefix, and SFTP connection id use `nickel` (migration 0013
-moved the schemas). The DP source key still uses the vendor name, see
+The indicator is called **Nickel**. The code, Postgres schemas, DAG ids, S3
+prefix, and SFTP connection id use `nickel` (migration 0013 moved the schemas).
+The vendor's own identifiers live in deployment config, see
 [Vendor name leftovers](#vendor-name-leftovers).
-The source queries under `queries/` run on the vendor's side and keep its column
-names.
+The source queries under `queries/` run on the vendor's side; `patient_id`
+stands for the vendor's patient identifier column.
 
 High-level design goals, publishing restrictions, and the source queries are in
 [the spec doc](../INDICATOR_ANALYSIS_SUMMARY.md). Repo-wide mechanics are in
@@ -218,7 +218,7 @@ wiring:
 - `DP_CONFIGS` is time-varying, keyed on `source_time`, so re-running an old
   snapshot reproduces its original noise. The DP step is stateless:
   output = f(county rows, secret key, resolved config).
-- The PRF source key is `f"{DP_SOURCE_KEY_BASE}-{config.key_epoch}"`:
+- The PRF source key is `f"{get_dp_source_key_base()}-{config.key_epoch}"`:
   domain separation from other sources, with `key_epoch` as the re-release
   counter.
 - Only the `value` (numerator) column is perturbed. Denominator signals (the
@@ -355,10 +355,13 @@ normalization. See `ENCOUNTERTYPES_MAP` in `utils/constants.py` and the
 
 ## Vendor name leftovers
 
-- **DP source key** (`DP_SOURCE_KEY_BASE`).
-  The label feeds the PRF, so a new label re-draws every noise value.
-  While nothing is published, renaming it only costs a full re-version of the history: a history load plus a replay of the later drops.
-  After release it would publish a fresh draw for every row, so decide before release.
-  To re-draw noise without a rename, bump `key_epoch` in `DP_CONFIGS`.
+The vendor's own identifiers are deployment config, not code:
 
-These keep the vendor name for good: the vendor-side queries under `queries/` (`nickel_patient_id` is their column), migrations 0007 and 0013, which name the schema as it was, and the `raw_file_name` of ledger rows written before the S3 move, which record the key as it was then.
+- **DP source key**: `get_dp_source_key_base()` reads the `NICKEL_DP_SOURCE_KEY_BASE` environment variable (Astro Environment Manager per deployment, `.env/.dev.env` locally).
+  The label feeds the PRF, so a different value re-draws every noise value: each deployment keeps the value it already noised with.
+  To re-draw noise on purpose, bump `key_epoch` in `DP_CONFIGS`.
+- **SFTP host**: the `nickel_default` connection.
+- **Vendor-side queries** under `queries/`: `patient_id` stands for the vendor's patient identifier column; substitute their column name when running them on their platform.
+
+Migration 0013 names the schemas as they were; it goes once every environment has run it.
+The `raw_file_name` of ledger rows written before the S3 move records the key as it was then.

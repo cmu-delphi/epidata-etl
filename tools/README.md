@@ -169,7 +169,7 @@ uv run tools/etl_utils.py list-delphi-buckets nssp/20250613/ --profile dev
 uv run tools/etl_utils.py check-buildnumber tools/nssp_raw_data/organized_data
 
 # Read a CSV / CSV.gz / Parquet from the profile's S3 bucket via polars (extension dispatched).
-uv run tools/etl_utils.py read-s3-file quartz-flu/2026_04_16_16_19/fakequartzdata.csv --profile local
+uv run tools/etl_utils.py read-s3-file quartz-stash/flu/2026_04_16_16_19/fakequartzdata.csv --profile local
 uv run tools/etl_utils.py read-s3-file nssp/20260318/pull_data.csv.gz --profile prod
 uv run tools/etl_utils.py read-s3-file geomap/geomapper_crosswalk.parquet --schema --profile dev
 

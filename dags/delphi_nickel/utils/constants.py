@@ -158,12 +158,16 @@ DP_CONFIGS = [
     ),
 ]
 
-# Non-secret, per-source base label for the PRF source key. It keeps the vendor
-# name on purpose: a different label re-draws every noise value. To start a new
-# noise epoch, bump key_epoch in DP_CONFIGS instead.
-# TODO: decide before release whether to rename this; it is free only while
-# nothing is published. See docs/README.md § Vendor name leftovers.
-DP_SOURCE_KEY_BASE = "nickel"
+
+def get_dp_source_key_base() -> str:
+    """Non-secret, per-source base label for the PRF source key.
+
+    Read from the NICKEL_DP_SOURCE_KEY_BASE environment variable, because the
+    value is fixed by history: a different label re-draws every noise value.
+    To start a new noise epoch, bump key_epoch in DP_CONFIGS instead.
+    """
+    return os.environ["NICKEL_DP_SOURCE_KEY_BASE"]
+
 
 # Explicit allowlist of signals published without DP noise; a signal in
 # neither list fails raise_on_invalid_measures. Empty today.

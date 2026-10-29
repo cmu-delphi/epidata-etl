@@ -114,7 +114,8 @@ def make_quartz_backfill_asset(source: CONST.QuartzSource):
             end_date = pendulum.from_format(context["params"]["end_date"], "YYYY-MM-DD", tz="UTC")
 
             stash_bucket = CONST.get_stash_bucket()
-            drops = list_stash_drops(CONST.STASH_AWS_CONN_ID, stash_bucket, source.stash_prefix)
+            stash_prefix = CONST.get_stash_prefix(source.key)
+            drops = list_stash_drops(CONST.STASH_AWS_CONN_ID, stash_bucket, stash_prefix)
             drops = [d for d in drops if d not in CONST.IGNORED_FILES]
             in_range = [d for d in drops if start_date <= parse_drop_folder(d) <= end_date]
 
@@ -122,7 +123,7 @@ def make_quartz_backfill_asset(source: CONST.QuartzSource):
             # header-only drop that create_asset_events skips.
             while in_range and not any(
                 stash_csv_has_records(CONST.STASH_AWS_CONN_ID, stash_bucket, key)
-                for key in get_stash_csv_keys(CONST.STASH_AWS_CONN_ID, stash_bucket, in_range[-1], source.stash_prefix)
+                for key in get_stash_csv_keys(CONST.STASH_AWS_CONN_ID, stash_bucket, in_range[-1], stash_prefix)
             ):
                 logger.warning("Dropping trailing header-only stash drop", drop_folder=in_range.pop())
 
@@ -152,7 +153,7 @@ def make_quartz_backfill_asset(source: CONST.QuartzSource):
                 CONST.STASH_AWS_CONN_ID,
                 CONST.get_stash_bucket(),
                 drop_folder,
-                source.stash_prefix,
+                CONST.get_stash_prefix(source.key),
                 source.lake_prefix,
                 GLOBAL_CONST.AWS_CONN_ID,
                 GLOBAL_CONST.AWS_S3_BUCKET,
