@@ -24,7 +24,7 @@ DATASET_MAPPING = {
 }
 
 CSV_COLUMNS = {
-    "Mmwrweek_end": "TIMESTAMP",
+    "Mmwrweek_end": "DATE",
     "Level": "TEXT",
     "State": "TEXT",
     "Tests": "INT",
@@ -70,7 +70,7 @@ LONG_TABLE_PRIMARY_KEYS = {
     "geo_type": "TEXT",
     "geo_value": "TEXT",
     "fill_method": "TEXT",
-    "time_value": "TIMESTAMP",
+    "time_value": "DATE",
 }
 LONG_TABLE_COLUMNS = {
     **LONG_TABLE_PRIMARY_KEYS,
