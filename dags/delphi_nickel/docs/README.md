@@ -358,7 +358,7 @@ normalization. See `ENCOUNTERTYPES_MAP` in `utils/constants.py` and the
 
 The vendor's own identifiers are deployment config, not code:
 
-- **DP source key**: `get_dp_source_key_base()` reads the `NICKEL_DP_SOURCE_KEY_BASE` environment variable (Astro Environment Manager per deployment, `.env/.dev.env` locally).
+- **DP source key**: `get_dp_source_key_base()` reads the `NICKEL_DP_SOURCE_KEY_BASE` environment variable (the deployment's Environment Variables tab in the Astro UI, `.env/.dev.env` locally).
   The label feeds the PRF, so a different value re-draws every noise value: each deployment keeps the value it already noised with.
   To re-draw noise on purpose, bump `key_epoch` in `DP_CONFIGS`.
 - **SFTP host**: the `nickel_default` connection.
