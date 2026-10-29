@@ -4,8 +4,9 @@ The indicator is called **Nickel**. The code, Postgres schemas, DAG ids, S3
 prefix, and SFTP connection id use `nickel` (migration 0013 moved the schemas).
 The vendor's own identifiers live in deployment config, see
 [Vendor name leftovers](#vendor-name-leftovers).
-The source queries under `queries/` run on the vendor's side; `patient_id`
-stands for the vendor's patient identifier column.
+The source queries under `queries/` run on the vendor's side and fail as
+written: find and replace `patient_id` with the vendor's patient identifier
+column before running them.
 
 High-level design goals, publishing restrictions, and the source queries are in
 [the spec doc](../INDICATOR_ANALYSIS_SUMMARY.md). Repo-wide mechanics are in
@@ -361,7 +362,7 @@ The vendor's own identifiers are deployment config, not code:
   The label feeds the PRF, so a different value re-draws every noise value: each deployment keeps the value it already noised with.
   To re-draw noise on purpose, bump `key_epoch` in `DP_CONFIGS`.
 - **SFTP host**: the `nickel_default` connection.
-- **Vendor-side queries** under `queries/`: `patient_id` stands for the vendor's patient identifier column; substitute their column name when running them on their platform.
+- **Vendor-side queries** under `queries/`: they fail as written; find and replace `patient_id` with the vendor's patient identifier column before running them on their platform.
 
 Migration 0013 names the schemas as they were; it goes once every environment has run it.
 The `raw_file_name` of ledger rows written before the S3 move records the key as it was then.

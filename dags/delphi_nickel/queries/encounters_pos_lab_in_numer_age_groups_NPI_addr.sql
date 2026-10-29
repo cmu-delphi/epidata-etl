@@ -1,6 +1,6 @@
 -- Calculate number of total medical encounters (due to all causes), and number of medical encounters due to RSV, COVID, and influenza.
 -- For each virus, we calculate encounters directly attributed to that virus, and directly-attributable encounters + presumed encounters (when cough and fever are present)
--- We also include positive lab tests for the viruses of interest. This runs on the vendor's side; patient_id stands for the vendor's patient identifier column.
+-- We also include positive lab tests for the viruses of interest. This runs on the vendor's side and FAILS AS WRITTEN: find and replace patient_id with the vendor's patient identifier column before you run it.
 WITH covid_loincs AS (
     SELECT '94500-6' AS loinc UNION ALL
     SELECT '94759-8' UNION ALL

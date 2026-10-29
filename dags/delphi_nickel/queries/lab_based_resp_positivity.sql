@@ -9,7 +9,7 @@
 -- All other panel tests (flu + covid, flu + rsv) were dropped because either they generate subtests with their own LOINCs (which will thus show up anyway) or results by virus were indistinguishable.
 -- So a lot of the complex logic is handling panels.
 --
--- This runs on the vendor's side. patient_id stands for the vendor's patient identifier column.
+-- This runs on the vendor's side and FAILS AS WRITTEN: find and replace patient_id with the vendor's patient identifier column before you run it.
 WITH cyclo_loincs AS (
     SELECT '41436-7' AS loinc UNION ALL
     SELECT '10659-1' UNION ALL
