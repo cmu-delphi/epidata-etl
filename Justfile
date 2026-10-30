@@ -417,6 +417,83 @@ regression-test revision dag_id="" respawn="false" base="dev@origin":
 #
 # Ops CLI
 #
+# Check that the ops tools' prerequisites are installed and credentials are loaded. Prints
+# an install hint per missing tool (macOS/Linux). Never prints a credential value.
+doctor:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    fail=0
+    case "$(uname -s)" in Darwin) os=mac ;; *) os=linux ;; esac
+
+    ok()   { printf '  ok       %s\n' "$1"; }
+    miss() { printf '  MISSING  %s\n           %s\n' "$1" "$2"; fail=1; }
+    opt()  { printf '  unset    %s (optional: %s)\n' "$1" "$2"; }
+
+    # hint <tool>: the install command for this OS.
+    hint() {
+        if [ "$os" = mac ]; then
+            case "$1" in
+                uv|just|awscli|direnv|rclone) echo "brew install $1" ;;
+                astro)  echo "brew install astro" ;;
+                docker) echo "install Docker Desktop (https://docs.docker.com/desktop/)" ;;
+            esac
+        else
+            case "$1" in
+                uv)     echo "curl -LsSf https://astral.sh/uv/install.sh | sh" ;;
+                just)   echo "uv tool install rust-just" ;;
+                awscli) echo "AWS CLI v2 installer: https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html (pip/uv only have v1)" ;;
+                astro)  echo "curl -sSL install.astronomer.io | sudo bash -s" ;;
+                docker) echo "install docker via your package manager and add yourself to the docker group" ;;
+                *)      echo "install $1 via your package manager (apt/dnf/pacman)" ;;
+            esac
+        fi
+    }
+
+    # need <binary> <package> <what it's for>
+    need() {
+        if command -v "$1" >/dev/null 2>&1; then ok "$1 ($3)"; else miss "$1 ($3)" "$(hint "$2")"; fi
+    }
+    # env_set <VAR>: set and non-empty, without printing the value.
+    env_set() { [ -n "${!1:-}" ]; }
+
+    echo "Tools"
+    need uv uv "runs tools/etl.py with its inline deps"
+    need just just "task runner"
+    need aws awscli "S3 recipes in the Justfile"
+    need direnv direnv "loads .envrc credentials"
+    echo
+    echo "Local Airflow stack (regression harness, start-astro-all)"
+    need docker docker "containers"
+    need astro astro "Astronomer CLI"
+    echo
+    echo "Python"
+    if command -v uv >/dev/null 2>&1; then
+        if py="$(uv python find '>=3.12' 2>/dev/null)"; then ok "python >=3.12 ($py)"; else miss "python >=3.12" "uv python install 3.12"; fi
+        if uv run --quiet tools/etl.py --help >/dev/null 2>&1; then ok "tools/etl.py deps resolve"; else miss "tools/etl.py deps resolve" "run: uv run tools/etl.py --help"; fi
+    fi
+    echo
+    echo "Credentials (values are never printed)"
+    if env_set DIRENV_DIR; then ok "direnv has loaded .envrc"; else miss "direnv has loaded .envrc" "run: direnv allow (and hook direnv into your shell)"; fi
+    for p in DEV PROD; do
+        unset_vars=""
+        for k in HOST USER PASSWORD; do env_set "${p}_${k}" || unset_vars="$unset_vars ${p}_${k}"; done
+        if [ -z "$unset_vars" ]; then ok "${p}_HOST/_USER/_PASSWORD"; else opt "${unset_vars# }" "--profile $(echo "$p" | tr A-Z a-z) Postgres"; fi
+    done
+    if command -v aws >/dev/null 2>&1; then
+        profiles="$(aws configure list-profiles 2>/dev/null || true)"
+        for ap in delphi-etl-development delphi-etl-production; do
+            if printf '%s\n' "$profiles" | grep -qx "$ap"; then ok "aws profile $ap"; else opt "aws profile $ap" "dev/prod S3; add it to ~/.aws/credentials"; fi
+        done
+    fi
+    env_set ASTRO_API_TOKEN || env_set EPIDATA_ETL_DATA_OPS_WORKSPACE_AUTHOR_TOKEN \
+        && ok "Astro API token" || opt "ASTRO_API_TOKEN" "etl airflow trigger against Astronomer"
+    claims=""
+    for k in CLAIMS_HOST CLAIMS_USER CLAIMS_PASS; do env_set "$k" || claims="$claims $k"; done
+    if [ -z "$claims" ]; then ok "CLAIMS_HOST/_USER/_PASS"; else opt "${claims# }" "etl sftp"; fi
+    echo
+    if [ "$fail" -ne 0 ]; then echo "Some required items are missing; see hints above."; exit 1; fi
+    echo "All required items present."
+
 # Run tools/etl.py (Postgres, S3, SFTP, Airflow), e.g. `just etl pg sql 'select 1'`.
 [positional-arguments]
 etl *args:

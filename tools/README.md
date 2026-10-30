@@ -12,6 +12,14 @@ So the bar is "is data lost by a documented command used as documented". Hostile
 malformed inputs (path traversal in keys, SQL injection, quoting tricks in ad-hoc SQL) are out
 of scope and not worth hardening; when one comes up in review, note it and move on.
 
+## Prerequisites
+
+Install `uv` and `just`, then run `just doctor`: it checks the remaining tools (direnv, AWS
+CLI v2, Docker, Astronomer CLI), prints an install hint per missing one for macOS or Linux,
+and reports which credentials are loaded without printing their values. The full table is
+in the root [README](../README.md#setup). Nothing here needs a container: `etl.py` declares
+its Python dependencies inline, so `uv` installs them on first run.
+
 ## Regression Harness
 
 `etl regression` (code in `tools/etlkit/regression.py`) is a fully-automated pipeline
