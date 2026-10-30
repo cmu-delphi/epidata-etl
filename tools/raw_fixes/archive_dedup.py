@@ -12,6 +12,7 @@ so per-source dedup can span both buckets; merge drops the <bucket> level to pro
 """
 
 import hashlib
+import json
 import multiprocessing
 import os
 from collections import Counter, defaultdict
@@ -85,7 +86,9 @@ def _dedup_compute_hash(f: Path, cols: list[str], normalize_numeric: bool, strin
     df = df.select(cols).sort(cols)
     sha = hashlib.sha256()
     for row in df.iter_rows():
-        sha.update("|".join("" if v is None else str(v) for v in row).encode())
+        # JSON-encode so field boundaries are unambiguous. NULL and "" stay equal on
+        # purpose: csv writers emit both as an empty field, so csv/parquet copies must match.
+        sha.update(json.dumps(["" if v is None else str(v) for v in row]).encode())
         sha.update(b"\n")
     return sha.hexdigest()
 

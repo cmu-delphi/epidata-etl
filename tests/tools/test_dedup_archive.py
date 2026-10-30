@@ -256,3 +256,15 @@ def test_superset_never_merges_conflicting_richer_files(tmp_path):
     )
     assert any(len(v) == 3 for v in components.values())  # union-find still links all three
     assert to_delete == [tmp_path / prod]
+
+
+def test_pipe_in_values_does_not_collide(tmp_path):
+    """Rows that only match if the field delimiter is ambiguous are not duplicates."""
+    a = {**PROD_ROW, "jurisdiction": "CA|1", "totalconfc19newadm": "00"}
+    b = {**PROD_ROW, "jurisdiction": "CA", "totalconfc19newadm": "1|00"}
+    _, _, _, to_delete, _, _ = _run(
+        tmp_path,
+        [("prod/20241115/main_20241115T000000.csv.gz", a), ("prod/20241122/main_20241122T000000.csv.gz", b)],
+        normalize_numeric=False,
+    )
+    assert to_delete == []
