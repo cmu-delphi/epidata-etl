@@ -8,6 +8,7 @@ import contextlib
 import gzip
 import hashlib
 import math
+import os
 from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Optional
@@ -206,7 +207,8 @@ def sync_down(profile: Profile, prefix: str, dest: Path, *, delete: bool, dry_ru
             rel = key[len(prefix) :]
             if not rel or key.endswith("/"):  # the prefix placeholder, or a zero-byte dir marker
                 continue
-            target = dest / rel
+            # Collapse '..' so the path matches what rglob reports in the --delete pass.
+            target = Path(os.path.normpath(dest / rel))
             if not target.resolve().is_relative_to(dest.resolve()):
                 raise ValueError(f"S3 key {key!r} would write outside {dest}")
             wanted.add(target)
@@ -218,7 +220,7 @@ def sync_down(profile: Profile, prefix: str, dest: Path, *, delete: bool, dry_ru
             else:
                 print(f"  skip     {key}")
         if delete and dest.is_dir():
-            for f in dest.rglob("*"):
+            for f in Path(os.path.normpath(dest)).rglob("*"):
                 if f.is_file() and f not in wanted:
                     print(f"  delete   {f}")
                     if not dry_run:
