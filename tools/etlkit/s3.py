@@ -9,7 +9,15 @@ from pathlib import Path
 
 import typer
 from tools.etlkit import s3_sync
-from tools.etlkit.profiles import LOCAL_MINIO_ENDPOINT, PROFILE_AWS, PROFILE_OPTION, Profile, aws_session
+from tools.etlkit.profiles import (
+    LOCAL_MINIO_ENDPOINT,
+    LOCAL_MINIO_KEY,
+    LOCAL_MINIO_SECRET,
+    PROFILE_AWS,
+    PROFILE_OPTION,
+    Profile,
+    aws_session,
+)
 from tools.etlkit.s3_sync import local_md5, parse_location, remote_objects
 
 app = typer.Typer(help="S3: list, read, transfer, sync, apply manifests.", no_args_is_help=True)
@@ -66,7 +74,13 @@ def cat(
         raise typer.Exit(1)
 
     if profile == Profile.local:
-        df = reader(uri, storage_options={"endpoint_url": LOCAL_MINIO_ENDPOINT})
+        storage_options = {
+            "endpoint_url": LOCAL_MINIO_ENDPOINT,
+            "aws_access_key_id": LOCAL_MINIO_KEY,
+            "aws_secret_access_key": LOCAL_MINIO_SECRET,
+            "aws_allow_http": "true",
+        }
+        df = reader(uri, storage_options=storage_options)
     else:
         # The read must happen inside aws_session: it clears AWS_ENDPOINT_URL
         # (local minio) from the env, which object_store would otherwise pick up.
