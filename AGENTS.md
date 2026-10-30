@@ -9,6 +9,12 @@ in general, for running python in this project use `uv run` rather than the syst
 - `include/sql/common/versioning/` holds the SCD2-style versioning system used across pipelines.
 - Tests live in `tests/` and use pytest.
 
+## Testing
+
+- Focus unit-tests on tricky SQL transformations and tricky Python logic.
+- Test the behaviour of external services (Airflow REST, S3) against the real service in integration tests, never with fakes. A fake encodes our assumptions about the API, and wrong assumptions are where our bugs come from.
+- When a refactor breaks a mock-heavy test of glue code, delete the test rather than port it. Don't suggest restoring such tests.
+
 ## Airflow setup
 
 This project uses [Astronomer](https://www.astronomer.io/) to manage Airflow deployments.
