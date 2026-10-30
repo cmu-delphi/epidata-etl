@@ -66,8 +66,8 @@ def ls(
         day = pendulum.from_format(date, "YYYY-MM-DD").date()
         parsed = [row for row in parsed if row[0].date() == day]
     if start_date:
-        start_dt = pendulum.parse(start_date)
-        parsed = [row for row in parsed if row[0] >= start_dt]
+        start_day = pendulum.from_format(start_date, "YYYY-MM-DD").date()
+        parsed = [row for row in parsed if row[0].date() >= start_day]
     if end_date:
         end_day = pendulum.from_format(end_date, "YYYY-MM-DD").date()
         parsed = [row for row in parsed if row[0].date() <= end_day]
