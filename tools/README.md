@@ -83,8 +83,8 @@ three):
 ## ETL CLI
 
 `tools/etl.py` is a Typer CLI for operating the pipelines: Postgres, S3, SFTP and
-raw-archive commands, grouped as `etl pg`, `etl s3`, `etl sftp`, `etl archive` and
-`etl oneoff`, plus `etl airflow` (§Airflow Trigger) and `etl regression` (§Regression
+raw-archive commands, grouped as `etl pg`, `etl s3`, `etl sftp` and `etl archive`,
+plus `etl airflow` (§Airflow Trigger) and `etl regression` (§Regression
 Harness). The command code lives in `tools/etlkit/`, one module per group. Run it
 with `uv run tools/etl.py ...` or `just etl ...`; `--help` works at every level.
 

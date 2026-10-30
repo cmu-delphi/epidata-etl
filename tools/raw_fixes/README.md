@@ -8,6 +8,8 @@ was last applied; dates before 2026-10 are estimated from shell and git history.
   `etl s3 apply-manifest`; see [docs/REPORT_TIME.md](../../docs/REPORT_TIME.md).
 - `2026-10-19_va_respiratory_split.py`: builds the manifest that moved `va_respiratory/` keys to
   the separate cases and vaccinations prefixes.
+- `2026-10-08_claims_fill_method.py`: the batched driver that applied migration 0012
+  (claims `fill_method` relabel) to the billion-row claims tables.
 - Historical backfills. Each built a source's raw archive once and uploaded it; the
   input data under `tools/` may no longer exist.
   - `2026-06-12_nhsn_archive.py`, `2026-06-18_nssp_archive.py`: NHSN and NSSP archives from prod-server backups,

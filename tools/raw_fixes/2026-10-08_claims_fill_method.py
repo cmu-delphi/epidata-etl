@@ -1,22 +1,40 @@
-"""`etl oneoff`: drivers for one-off data migrations.
+# /// script
+# requires-python = ">=3.12"
+# dependencies = [
+#     "psycopg2-binary",
+#     "typer",
+# ]
+# ///
+"""Driver for migration 0012 (claims fill_method '' -> 'source' / 'zero').
 
-claims-fill-method is migration 0012 (claims fill_method '' -> 'source' / 'zero');
-see include/sql/migrations/0012_claims_fill_method_source.sql for the intent. The
+Historical: a one-time workflow, applied on prod 2026-10-08 and kept for reference;
+see tools/raw_fixes/README.md.
+
+See include/sql/migrations/0012_claims_fill_method_source.sql for the intent. The
 tables are billions of rows, so it walks ctid block ranges in small transactions,
 drops the fill_method indexes first so they are rebuilt once instead of doubling,
 and prints progress.
+
+Only the FM_* constants are specific to claims. The batching, index rebuild, trial and
+resume logic can be reused for other large-table backfills (e.g. as a generic
+`etl pg batch-update`).
+
+    uv run tools/raw_fixes/2026-10-08_claims_fill_method.py plan --profile prod
 """
 
 import json
+import sys
 import time
 from enum import Enum
 from pathlib import Path
 from typing import Optional
 
 import typer
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools.etlkit.profiles import PROFILE_OPTION, Profile, get_conn
 
-app = typer.Typer(help="One-off migration drivers.", no_args_is_help=True)
+app = typer.Typer(no_args_is_help=True)
 
 
 FM_SCHEMA = "claims_data_versioned"
@@ -342,3 +360,7 @@ def claims_fill_method(
             f"[{t}] remaining rows to relabel: {cur.fetchone()[0]}  (full scan, {_fmt_secs(time.perf_counter() - tc)})"
         )
     conn.close()
+
+
+if __name__ == "__main__":
+    app()
