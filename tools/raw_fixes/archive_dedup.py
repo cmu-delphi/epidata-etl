@@ -376,7 +376,7 @@ def merge(
         raise typer.Exit(1)
 
     moves, redundant, conflicts = _merge_plan(data_dir)
-    if not moves and not redundant:
+    if not moves and not redundant and not conflicts:
         print(f"Nothing to flatten under {data_dir}.")
         return
 
