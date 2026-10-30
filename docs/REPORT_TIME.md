@@ -149,8 +149,8 @@ Archive tools that write made-up stamps:
 
 | Tool | Stamp |
 |---|---|
-| `tools/nssp_cli.py:270` | `T090000`, meant as 9am Eastern. Bumps to `T090001` and up on conflicts |
-| `tools/nhsn_cli.py:190` (`format_prod_archive`) | `T000000` |
+| `tools/raw_fixes/nssp_cli.py` | `T090000`, meant as 9am Eastern. Bumps to `T090001` and up on conflicts |
+| `tools/raw_fixes/nhsn_cli.py` (`format_prod_archive`) | `T000000` |
 | `tools/nchs_cli.py:302` | `T000000` |
 | `dags/delphi_rvdss/rvdss_backfill_asset.py:83` | `T000000` |
 | `tools/legacy_data/flusurv_to_pseudo_raw.py:121` | `T000000` |
