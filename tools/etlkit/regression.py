@@ -1,26 +1,18 @@
-# /// script
-# requires-python = ">=3.12"
-# dependencies = [
-#     "requests>=2.33.1",
-#     "typer>=0.24.2",
-#     "psycopg2-binary>=2.9.11",
-# ]
-# ///
-"""Trigger DAG runs and compare versioning tables against a local Airflow/Postgres setup.
+"""`etl local`: trigger DAG runs against the local stack and compare versioning tables.
 
 Commands:
   clean-run  kill everything, clear versioned state, then run (default for clean comparisons)
   run        trigger the DAG runs defined in RUNS
-  snapshot   copy the postgres DB to a snapshot DB for later comparison
-  compare    diff versioning tables between postgres (live) and snapshot
+  snapshot   copy the versioned tables into the snapshot schema for later comparison
+  compare    diff versioning tables between the live tables and the snapshot
   kill       mark all active DAG runs as failed and terminate Postgres queries
   clear      drop _versioned schemas and pipeline_runs entries directly in Postgres
+  drop       trigger drop_versioning_tables for one or all pipelines
 
-Try `uv run tools/trigger_local.py --help` for more usage instructions.
+`just regression-test` runs a baseline and a candidate pass of these.
 """
 
-from __future__ import annotations
-
+import contextlib
 import os
 import time
 from dataclasses import dataclass, field
@@ -29,8 +21,16 @@ from pathlib import Path
 
 import requests
 import typer
+from tools.etlkit.airflow import AirflowClient
+from tools.etlkit.docker import docker_exec
+from tools.etlkit.pg import kill_queries
+from tools.etlkit.profiles import Profile, get_conn, get_creds
 
-_REPO_ROOT = Path(__file__).parent.parent
+app = typer.Typer(help="Local regression harness: trigger runs, snapshot and compare.", no_args_is_help=True)
+
+# The working directory, not this file's location: `just regression-test` runs a pinned
+# copy of tools/ from a temp dir. Run `etl local` from the repo root.
+_REPO_ROOT = Path.cwd()
 _DATA_DIR = _REPO_ROOT / "tests" / "data" / "full"
 
 # ── Airflow connection ────────────────────────────────────────────────────────
@@ -39,14 +39,10 @@ AIRFLOW_HOST = os.getenv("AIRFLOW_HOST", f"localhost:{_airflow_port}")
 BASE_URL = f"http://{AIRFLOW_HOST}"
 
 # ── Postgres connection ───────────────────────────────────────────────────────
-PG_HOST = os.getenv("PG_HOST", "127.0.0.1")
-PG_PORT = int(os.getenv("PG_PORT", "5433"))
-PG_USER = os.getenv("PG_USER", "postgres")
-PG_PASSWORD = os.getenv("PG_PASSWORD", "postgres")
-PG_DB = "postgres"
+# The data Postgres is the `local` profile (see profiles.py).
 SNAPSHOT_SCHEMA = "snapshot"
 
-# Airflow metadata DB — same creds, different port (default 5432).
+# Airflow metadata DB — same creds as the local profile, different port (default 5432).
 AIRFLOW_PG_PORT = int(os.getenv("AIRFLOW_PG_PORT", "5432"))
 
 # ── DAG run config ────────────────────────────────────────────────────────────
@@ -267,8 +263,6 @@ VERSIONED_TABLES: list[VersionedTable] = [
 
 # ─────────────────────────────────────────────────────────────────────────────
 
-app = typer.Typer(add_completion=False)
-
 
 def _has_no_data(pipeline_id: str) -> bool:
     """True if tests/data/full/<pipeline_id>/ exists but contains no files.
@@ -293,156 +287,49 @@ session.close()
 """
 
 
-def _scheduler_container() -> str:
-    """Locate the running Airflow scheduler container by its Compose service label.
-
-    Astro appends a hash to the Compose project, so container names aren't stable —
-    the service label is. Mirrors the `_cid` recipe in the Justfile.
-    """
-    import subprocess
-
-    result = subprocess.run(
-        ["docker", "ps", "-qf", "label=com.docker.compose.service=scheduler", "-f", "name=delphi-etl"],
-        capture_output=True,
-        text=True,
-    )
-    containers = result.stdout.split()
-    if result.returncode != 0 or not containers:
-        typer.echo(
-            "Could not find a running Airflow scheduler container "
-            "(label com.docker.compose.service=scheduler, name match 'delphi-etl').\n"
-            "Is the local Astro stack running? See the Justfile for start commands."
-        )
-        raise typer.Exit(1)
-    return containers[0]
-
-
 def _ftp_creds_status() -> str:
     """Return 'default' if the FTP connection still has the placeholder password, else 'custom'.
 
     Aborts with a message if the scheduler container is unreachable.
     """
-    import subprocess
-
-    container = _scheduler_container()
-    result = subprocess.run(
-        ["docker", "exec", container, "python", "-c", _CHECK_SCRIPT],
-        capture_output=True,
-        text=True,
-    )
+    result = docker_exec("scheduler", "python", "-c", _CHECK_SCRIPT)
     if result.returncode != 0:
         typer.echo(
-            f"Could not check FTP credentials in scheduler container '{container}'.\n"
-            f"docker stderr: {result.stderr.strip()}"
+            f"Could not check FTP credentials in the scheduler container.\ndocker stderr: {result.stderr.strip()}"
         )
         raise typer.Exit(1)
     return result.stdout.strip().splitlines()[-1]
 
 
-def _get_token() -> str:
-    resp = requests.post(
-        f"{BASE_URL}/auth/token",
-        headers={"Content-Type": "application/x-www-form-urlencoded"},
-        data={"username": "admin", "password": "admin"},
-    )
-    resp.raise_for_status()
-    return resp.json()["access_token"]
+def _wait_until_idle(client: AirflowClient, group: str, poll_interval: int = 15) -> None:
+    client.wait_quiet(timeout_min=None, interval_sec=poll_interval, label=group)
 
 
-def _active_run_count(headers: dict) -> int:
-    resp = requests.get(
-        f"{BASE_URL}/api/v2/dags/~/dagRuns",
-        headers=headers,
-        params={"state": ["running", "queued"], "limit": 1},
-    )
-    resp.raise_for_status()
-    return resp.json()["total_entries"]
-
-
-def _wait_until_idle(headers: dict, group: str, poll_interval: int = 15) -> None:
-    while True:
-        active = _active_run_count(headers)
-        if active == 0:
-            break
-        typer.echo(f"  [{group}] {active} run(s) still active, polling again in {poll_interval}s...")
-        time.sleep(poll_interval)
-
-
-def _auth_headers() -> dict:
-    return {"Accept": "application/json", "Authorization": f"Bearer {_get_token()}"}
-
-
-def _task_log_tail(headers: dict, dag_id: str, run_id: str, task_id: str, try_number: int, n: int = 15) -> list[str]:
-    """Last error-ish lines of a task try's log, so failures are debuggable from
-    this script's output without opening the UI. Prefers lines mentioning
-    error/traceback/exception; falls back to the plain tail."""
-    try:
-        resp = requests.get(
-            f"{BASE_URL}/api/v2/dags/{dag_id}/dagRuns/{run_id}/taskInstances/{task_id}/logs/{max(try_number, 1)}",
-            headers=headers,
-        )
-        resp.raise_for_status()
-        content = resp.json().get("content", [])
-    except (requests.RequestException, ValueError):
-        return ["(no log available)"]
-    # The actual exception lives in the structured `error_detail` field of the
-    # "Task failed with exception" event, not in any event's text -- surface
-    # exc_type/exc_value from it first, they beat any text-tail heuristic.
-    details = []
-    for e in content:
-        if isinstance(e, dict):
-            for detail in e.get("error_detail") or []:
-                details.append(f"{detail.get('exc_type', '?')}: {detail.get('exc_value', '?')}")
-    if details:
-        return details[-n:]
-    events = [e.get("event", str(e)) if isinstance(e, dict) else str(e) for e in content]
-    errors = [e for e in events if any(marker in e.lower() for marker in ("error", "traceback", "exception"))]
-    return (errors or events)[-n:]
-
-
-def _report_failed_runs(headers: dict, since: str) -> int:
+def _report_failed_runs(client: AirflowClient, since: str) -> int:
     """Print every failed DAG run started at/after `since` (ISO-8601), with its
     failed task instances and a log tail per task. Returns the failure count so
     callers can bail before comparing garbage."""
-    resp = requests.get(
-        f"{BASE_URL}/api/v2/dags/~/dagRuns",
-        headers=headers,
-        params={"state": ["failed"], "start_date_gte": since, "limit": 100},
-    )
-    resp.raise_for_status()
-    failed_runs = resp.json()["dag_runs"]
+    failed_runs = client.failed_runs(since)
     for run in failed_runs:
         dag_id, run_id = run["dag_id"], run["dag_run_id"]
         typer.echo(f"\nFAILED: {dag_id} / {run_id}")
-        typer.echo(f"  view : {BASE_URL}/dags/{dag_id}/runs/{run_id}")
+        typer.echo(f"  view : {client.run_url(dag_id, run_id)}")
         try:
-            tis = requests.get(
-                f"{BASE_URL}/api/v2/dags/{dag_id}/dagRuns/{run_id}/taskInstances",
-                headers=headers,
-                params={"state": ["failed"], "limit": 100},
-            )
-            tis.raise_for_status()
-            for ti in tis.json()["task_instances"]:
+            for ti in client.task_instances(dag_id, run_id, states=["failed"]):
                 typer.echo(f"  task : {ti['task_id']} (try {ti['try_number']})")
-                for line in _task_log_tail(headers, dag_id, run_id, ti["task_id"], ti["try_number"]):
+                for line in client.task_log_tail(dag_id, run_id, ti["task_id"], ti["try_number"]):
                     typer.echo(f"    {line}")
         except (requests.RequestException, ValueError, KeyError) as e:
             typer.echo(f"  (could not fetch failed task details: {e})")
     return len(failed_runs)
 
 
-def _report_run_durations(headers: dict, since: str, wall_seconds: float) -> None:
+def _report_run_durations(client: AirflowClient, since: str, wall_seconds: float) -> None:
     """Print each session run's duration and the wall-clock total, so runtime
     regressions show up in `just regression-test` output (which runs this once
     per pass), not just output diffs."""
     try:
-        resp = requests.get(
-            f"{BASE_URL}/api/v2/dags/~/dagRuns",
-            headers=headers,
-            params={"start_date_gte": since, "limit": 100, "order_by": "start_date"},
-        )
-        resp.raise_for_status()
-        dag_runs = resp.json()["dag_runs"]
+        dag_runs = client.list_runs(since=since, order_by="start_date")
     except (requests.RequestException, ValueError, KeyError) as e:
         typer.echo(f"(could not fetch run durations: {e})")
         return
@@ -457,89 +344,39 @@ def _report_run_durations(headers: dict, since: str, wall_seconds: float) -> Non
     typer.echo(f"  {str(timedelta(seconds=int(wall_seconds))):>8}  total wall clock")
 
 
-def _unpause(dag_id: str, headers: dict) -> None:
-    resp = requests.patch(
-        f"{BASE_URL}/api/v2/dags/{dag_id}",
-        headers=headers,
-        json={"is_paused": False},
-    )
-    resp.raise_for_status()
-
-
-def _trigger(dag_run: DagRun, headers: dict, offset_sec: int = 0) -> None:
+def _trigger(client: AirflowClient, dag_run: DagRun, offset_sec: int = 0) -> None:
+    """Trigger DAG_RUN, replacing any existing run with the same logical_date."""
     if dag_run.logical_date is not None:
         logical_date = dag_run.logical_date
     else:
         now = datetime.now(tz=timezone.utc) + timedelta(seconds=offset_sec)
         logical_date = now.strftime("%Y-%m-%dT%H:%M:%SZ")
-    body: dict = {"logical_date": logical_date}
-    if dag_run.params:
-        body["conf"] = dag_run.params
-
-    resp = requests.post(
-        f"{BASE_URL}/api/v2/dags/{dag_run.dag_id}/dagRuns",
-        headers=headers,
-        json=body,
-    )
-    if resp.status_code == 409:
-        typer.echo(f"  (already exists for logical_date={logical_date}, clearing and retrying)")
-        existing = requests.get(
-            f"{BASE_URL}/api/v2/dags/{dag_run.dag_id}/dagRuns",
-            headers=headers,
-            params={"logical_date": logical_date},
-        )
-        existing.raise_for_status()
-        run_id = existing.json()["dag_runs"][0]["dag_run_id"]
-        requests.delete(
-            f"{BASE_URL}/api/v2/dags/{dag_run.dag_id}/dagRuns/{run_id}",
-            headers=headers,
-        ).raise_for_status()
-        resp = requests.post(
-            f"{BASE_URL}/api/v2/dags/{dag_run.dag_id}/dagRuns",
-            headers=headers,
-            json=body,
-        )
-    resp.raise_for_status()
-
-    dag_run_id = resp.json().get("dag_run_id", "?")
+    run = client.trigger(dag_run.dag_id, conf=dag_run.params or None, logical_date=logical_date, on_conflict="replace")
+    dag_run_id = run.get("dag_run_id", "?")
     typer.echo(f"  dag_run_id : {dag_run_id}")
-    typer.echo(f"  view       : {BASE_URL}/dags/{dag_run.dag_id}/runs/{dag_run_id}")
+    typer.echo(f"  view       : {client.run_url(dag_run.dag_id, dag_run_id)}")
 
 
 # ── Postgres helpers ──────────────────────────────────────────────────────────
 
 
-def _kill_pg_queries() -> None:
-    """Terminate all active (non-idle) queries on the data postgres, skipping self-introspection."""
-    conn = _pg_connect(PG_DB)
-    conn.autocommit = True
-    with conn.cursor() as cur:
-        cur.execute("""
-            SELECT pg_terminate_backend(pid), pid, left(query, 120)
-            FROM pg_stat_activity
-            WHERE state = 'active'
-              AND pid != pg_backend_pid()
-              AND query NOT LIKE '%%pg_stat_activity%%'
-        """)
-        rows = cur.fetchall()
-        if not rows:
-            typer.echo("  no active queries to kill")
-        for _, pid, q in rows:
-            typer.echo(f"  killed pid={pid}  {q}")
-    conn.close()
-
-
-def _pg_connect(dbname: str, port: int = PG_PORT, connect_timeout: int = 10):
+def _airflow_meta_conn():
     import psycopg2
 
+    creds = get_creds(Profile.local)
     return psycopg2.connect(
-        host=PG_HOST, port=port, user=PG_USER, password=PG_PASSWORD, dbname=dbname, connect_timeout=connect_timeout
+        host=creds["host"],
+        port=AIRFLOW_PG_PORT,
+        user=creds["user"],
+        password=creds["password"],
+        dbname="postgres",
+        connect_timeout=10,
     )
 
 
 def _ensure_schemas(groups: set[str]) -> None:
     """Pre-create versioning schemas to avoid concurrent CREATE SCHEMA races at DAG startup."""
-    conn = _pg_connect(PG_DB)
+    conn = get_conn(Profile.local)
     conn.autocommit = True
     no_geomap = [g for g in groups if g != "geomap"]
     schemas = ["versioning"] + no_geomap + [f"{g}_versioned" for g in no_geomap]
@@ -552,7 +389,7 @@ def _ensure_schemas(groups: set[str]) -> None:
 
 def _geomap_crosswalk_exists() -> bool:
     """Return True if geomap.crosswalk_data has at least one row."""
-    conn = _pg_connect(PG_DB)
+    conn = get_conn(Profile.local)
     try:
         with conn.cursor() as cur:
             if not _table_exists(cur, "geomap.crosswalk_data"):
@@ -618,15 +455,8 @@ def _kill(
 ) -> None:
     """Mark all running/queued DAG runs as failed and terminate active Postgres queries."""
     if kill_dag_runs:
-        headers = _auth_headers()
-
-        resp = requests.get(
-            f"{BASE_URL}/api/v2/dags/~/dagRuns",
-            headers=headers,
-            params={"state": ["running", "queued"], "limit": 100},
-        )
-        resp.raise_for_status()
-        runs = resp.json()["dag_runs"]
+        client = AirflowClient(BASE_URL)
+        runs = client.list_runs(states=["running", "queued"])
         if pipeline:
             runs = [r for r in runs if pipeline in r["dag_id"]]
 
@@ -635,15 +465,12 @@ def _kill(
         else:
             for run in runs:
                 dag_id, run_id, state = run["dag_id"], run["dag_run_id"], run["state"]
-                requests.patch(
-                    f"{BASE_URL}/api/v2/dags/{dag_id}/dagRuns/{run_id}",
-                    headers=headers,
-                    json={"state": "failed"},
-                ).raise_for_status()
+                client.set_run_state(dag_id, run_id, "failed")
                 typer.echo(f"  killed [{state}] {dag_id} / {run_id}")
 
     if kill_postgres_queries:
-        _kill_pg_queries()
+        with contextlib.closing(get_conn(Profile.local)) as conn:
+            kill_queries(conn, dry_run=False)
 
 
 @app.command()
@@ -654,16 +481,16 @@ def drop(pipeline: str = typer.Argument(default=None, help="Pipeline to drop (de
         raise typer.Exit(1)
 
     targets = [pipeline] if pipeline else PIPELINE_IDS
-    headers = _auth_headers()
+    client = AirflowClient(BASE_URL)
 
     for i, pipeline_id in enumerate(targets):
         typer.echo(f"\ndrop_versioning_tables [{pipeline_id}]")
         _trigger(
+            client,
             DagRun(
                 "drop_versioning_tables",
                 params={"pipeline_id": pipeline_id, "i_understand_this_is_destructive": True},
             ),
-            headers,
             offset_sec=i,
         )
 
@@ -678,7 +505,7 @@ def _clear(
     if pipeline and not targets:
         typer.echo(f"No pipelines match '{pipeline}'. Valid: {', '.join(PIPELINE_IDS)}")
         raise typer.Exit(1)
-    conn = _pg_connect(PG_DB)
+    conn = get_conn(Profile.local)
     conn.autocommit = True
     with conn.cursor() as cur:
         for pipeline_id in targets:
@@ -694,7 +521,7 @@ def _clear(
             cur.execute("DROP SCHEMA IF EXISTS geomap CASCADE")
             typer.echo("  dropped geomap")
     conn.close()
-    airflow_conn = _pg_connect(PG_DB, port=AIRFLOW_PG_PORT)
+    airflow_conn = _airflow_meta_conn()
     airflow_conn.autocommit = True
     with airflow_conn.cursor() as cur:
         for pipeline_id in targets:
@@ -730,7 +557,7 @@ def run(
 ) -> None:
     """Trigger the DAG runs defined in RUNS against a local Airflow deployment."""
 
-    headers = _auth_headers()
+    client = AirflowClient(BASE_URL)
 
     # Substring filter.
     if pipeline:
@@ -763,7 +590,7 @@ def run(
     # asset-triggered runs aren't dropped on arrival.
     for dag_id in sorted({r.dag_id for r in runs} | active_pipeline_ids):
         typer.echo(f"Unpausing: {dag_id}")
-        _unpause(dag_id, headers)
+        client.unpause(dag_id)
 
     typer.echo("\nTriggering DAG runs. Take a break, this will take a while...")
 
@@ -783,26 +610,26 @@ def run(
     else:
         for dag_run in geomap_runs:
             typer.echo(f"\n{dag_run.dag_id}")
-            _trigger(dag_run, headers)
+            _trigger(client, dag_run)
             typer.echo(f"\nWaiting for {dag_run.dag_id} to finish before firing the rest...")
-            _wait_until_idle(headers, dag_run.dag_id)
-        if _report_failed_runs(headers, since=session_start):
+            _wait_until_idle(client, dag_run.dag_id)
+        if _report_failed_runs(client, since=session_start):
             typer.echo("\ngeomap failed; not firing downstream runs.")
             raise typer.Exit(1)
 
     for dag_run in other_runs:
         typer.echo(f"\n{dag_run.dag_id}")
-        _trigger(dag_run, headers)
+        _trigger(client, dag_run)
         typer.echo("Waiting 10 seconds...")
         time.sleep(10)  # stagger starts so concurrent asset emits don't bundle
 
     if other_runs:
         typer.echo("\nWaiting for all triggered runs to finish...")
-        _wait_until_idle(headers, "all")
-        _report_run_durations(headers, since=session_start, wall_seconds=time.monotonic() - wall_start)
+        _wait_until_idle(client, "all")
+        _report_run_durations(client, since=session_start, wall_seconds=time.monotonic() - wall_start)
         # Exit nonzero so callers under `set -e` (e.g. `just regression-test`)
         # abort instead of snapshotting/comparing a broken run.
-        if failed_count := _report_failed_runs(headers, since=session_start):
+        if failed_count := _report_failed_runs(client, since=session_start):
             typer.echo(f"\n{failed_count} DAG run(s) failed.")
             raise typer.Exit(1)
 
@@ -829,7 +656,7 @@ def snapshot(
     matching tables are (re)snapshotted; existing snapshots for other tables are preserved.
     """
     tables = _filter_versioned_tables(dag_id)
-    conn = _pg_connect(PG_DB)
+    conn = get_conn(Profile.local)
     conn.autocommit = True
     with conn.cursor() as cur:
         if dag_id is None:
@@ -856,7 +683,7 @@ def compare(
 ) -> None:
     """Diff versioning tables between postgres (live) and snapshot."""
     tables = _filter_versioned_tables(dag_id)
-    conn = _pg_connect(PG_DB)
+    conn = get_conn(Profile.local)
 
     any_diff = False
     for table in tables:
@@ -909,7 +736,3 @@ def compare(
     conn.close()
     if not any_diff:
         typer.echo("\nAll tables identical.")
-
-
-if __name__ == "__main__":
-    app()

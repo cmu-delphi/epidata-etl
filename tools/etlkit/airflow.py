@@ -262,6 +262,47 @@ class AirflowClient:
             params["order_by"] = order_by
         return self._json("GET", "/api/v2/dags/~/dagRuns", params=params)["dag_runs"]
 
+    def failed_runs(self, since: str) -> list[dict]:
+        """Failed runs of any DAG that started at or after SINCE (ISO-8601)."""
+        return self.list_runs(states=["failed"], since=since)
+
+    def set_run_state(self, dag_id: str, run_id: str, state: str) -> None:
+        """Mark a run success/failed/queued, e.g. to stop it."""
+        self._json("PATCH", f"/api/v2/dags/{dag_id}/dagRuns/{run_id}", json={"state": state})
+
+    def task_instances(self, dag_id: str, run_id: str, states: Optional[list[str]] = None) -> list[dict]:
+        params: dict = {"limit": 100}
+        if states:
+            params["state"] = states
+        return self._json("GET", f"/api/v2/dags/{dag_id}/dagRuns/{run_id}/taskInstances", params=params)[
+            "task_instances"
+        ]
+
+    def task_log_tail(self, dag_id: str, run_id: str, task_id: str, try_number: int, n: int = 15) -> list[str]:
+        """The last error-ish lines of one task try's log, so failures can be debugged without the UI.
+
+        Prefers the structured exception details, then lines mentioning
+        error/traceback/exception, then the plain tail.
+        """
+        try:
+            content = self._json(
+                "GET", f"/api/v2/dags/{dag_id}/dagRuns/{run_id}/taskInstances/{task_id}/logs/{max(try_number, 1)}"
+            ).get("content", [])
+        except (requests.RequestException, ValueError):
+            return ["(no log available)"]
+        # The exception is in the `error_detail` field of the "Task failed with exception"
+        # event, not in any event's text.
+        details = []
+        for e in content:
+            if isinstance(e, dict):
+                for detail in e.get("error_detail") or []:
+                    details.append(f"{detail.get('exc_type', '?')}: {detail.get('exc_value', '?')}")
+        if details:
+            return details[-n:]
+        events = [e.get("event", str(e)) if isinstance(e, dict) else str(e) for e in content]
+        errors = [e for e in events if any(marker in e.lower() for marker in ("error", "traceback", "exception"))]
+        return (errors or events)[-n:]
+
     def wait_terminal(
         self,
         dag_id: str,

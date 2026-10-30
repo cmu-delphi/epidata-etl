@@ -340,20 +340,23 @@ load-nssp-full-minio:
 # Uses jj when a local .jj directory is present, otherwise falls back to plain
 # git checkout.
 #
-# The trigger_local.py harness itself is pinned from the invoking revision
-# (copied to a temp path before either checkout) so both passes share
-# identical failure detection and diff logic, regardless of what version of
-# the tool `base` or `revision` happen to contain.
+# The `etl local` harness (tools/etl.py + tools/etlkit/) is pinned from the
+# invoking revision (copied to a temp dir before either checkout) so both passes
+# share identical failure detection and diff logic, regardless of what version
+# of the tool `base` or `revision` happen to contain.
 #
 # Usage: just regression-test <revision> [dag_id] [respawn] [base]
 regression-test revision dag_id="" respawn="false" base="development":
     #!/usr/bin/env bash
     set -euo pipefail
 
-    # Pin the harness before switching revisions: it's self-contained
-    # (stdlib + typer + requests), so a copy survives checkouts untouched.
-    harness="$(mktemp -d)/trigger_local.py"
-    cp tools/trigger_local.py "$harness"
+    # Pin the harness before switching revisions. tools/etl.py only imports
+    # tools/etlkit/, so a copy of the two survives checkouts untouched.
+    pinned="$(mktemp -d)"
+    mkdir -p "$pinned/tools"
+    cp tools/etl.py "$pinned/tools/"
+    cp -r tools/etlkit "$pinned/tools/"
+    harness() { uv run "$pinned/tools/etl.py" local "$@"; }
 
     checkout() {
         if [ -d .jj ]; then
@@ -371,9 +374,9 @@ regression-test revision dag_id="" respawn="false" base="development":
 
     clean_run() {
         if [ -n "{{dag_id}}" ]; then
-            uv run "$harness" clean-run --include-geomap --pipeline "{{dag_id}}"
+            harness clean-run --include-geomap --pipeline "{{dag_id}}"
         else
-            uv run "$harness" clean-run --include-geomap
+            harness clean-run --include-geomap
         fi
     }
 
@@ -381,17 +384,17 @@ regression-test revision dag_id="" respawn="false" base="development":
     # pipeline-name arguments (e.g. "nssp", "claims_data") match both, so this reuses dag_id.
     snapshot() {
         if [ -n "{{dag_id}}" ]; then
-            uv run "$harness" snapshot --dag-id "{{dag_id}}"
+            harness snapshot --dag-id "{{dag_id}}"
         else
-            uv run "$harness" snapshot
+            harness snapshot
         fi
     }
 
     compare() {
         if [ -n "{{dag_id}}" ]; then
-            uv run "$harness" compare --dag-id "{{dag_id}}"
+            harness compare --dag-id "{{dag_id}}"
         else
-            uv run "$harness" compare
+            harness compare
         fi
     }
 

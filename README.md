@@ -61,7 +61,7 @@ just -l
 ### Setup
 
 Follow the instructions at the links below to setup your development environment.
-Operational CLIs (the trigger_local regression harness, the `etl` ops CLI, and the
+Operational CLIs (the `etl` ops CLI, including its `etl local` regression harness, and the
 raw-data archive tools) are documented in [`tools/README.md`](tools/README.md).
 
 - Required Tools
