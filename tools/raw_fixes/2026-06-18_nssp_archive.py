@@ -18,7 +18,7 @@ Kept for reference; see tools/raw_fixes/README.md.
 This script provides commands to fetch, process, and analyze NSSP raw data files
 from the COVID-19 Forecast Hub GitHub repository.
 
-See `uv run tools/raw_fixes/nssp_cli.py --help` for available commands.
+See `uv run tools/raw_fixes/2026-06-18_nssp_archive.py --help` for available commands.
 See README.md for more details.
 """
 

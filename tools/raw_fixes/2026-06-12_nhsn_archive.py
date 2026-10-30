@@ -18,22 +18,22 @@ Kept for reference; see tools/raw_fixes/README.md.
     rsync -avz -e 'ssh -c aes256-gcm@openssh.com -o Compression=no' \\
         delphiProdServer:/common/covidcast/source_backup/nhsn \\
         tools/nhsn_raw_data/prod_archive
-    uv run tools/raw_fixes/nhsn_cli.py format-prod-archive --no-dry-run
+    uv run tools/raw_fixes/2026-06-12_nhsn_archive.py format-prod-archive --no-dry-run
 
 **Forecasting-team S3 bucket** (timestamped parquet snapshots):
 
     aws --profile delphi-forecasting-team-data s3 cp \\
         "s3://forecasting-team-data/" "tools/nhsn_raw_data/bucket_data" \\
         --recursive --exclude "*" --include "nhsn_data_raw*"
-    uv run tools/raw_fixes/nhsn_cli.py format-archive --no-dry-run
+    uv run tools/raw_fixes/2026-06-12_nhsn_archive.py format-archive --no-dry-run
 
 **Deduplicate and upload:**
 
     # dedup is shared across pipelines:
     uv run tools/etl.py archive dedup tools/nhsn_raw_data/organized_data --no-dry-run
-    uv run tools/raw_fixes/nhsn_cli.py upload local --no-dry-run
-    uv run tools/raw_fixes/nhsn_cli.py upload development --no-dry-run
-    uv run tools/raw_fixes/nhsn_cli.py upload production --no-dry-run
+    uv run tools/raw_fixes/2026-06-12_nhsn_archive.py upload local --no-dry-run
+    uv run tools/raw_fixes/2026-06-12_nhsn_archive.py upload development --no-dry-run
+    uv run tools/raw_fixes/2026-06-12_nhsn_archive.py upload production --no-dry-run
 
 """
 

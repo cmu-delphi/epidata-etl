@@ -14,11 +14,11 @@ Historical: a one-time workflow, kept for reference; see tools/raw_fixes/README.
 **Fetch all historical versions from GitHub** (timestamped CSV snapshots from
 the PopHIVE/Ingest repo commit history, standardized into processed/):
 
-    uv run tools/raw_fixes/pophive_cli.py fetch --no-dry-run
+    uv run tools/raw_fixes/2026-06-26_pophive_archive.py fetch --no-dry-run
 
 **Build per-signal epi-archive CSVs:**
 
-    uv run tools/raw_fixes/pophive_cli.py build-archive --no-dry-run
+    uv run tools/raw_fixes/2026-06-26_pophive_archive.py build-archive --no-dry-run
 
 Two archive rules, baked in to mirror what the bucket mirror already reflects:
 

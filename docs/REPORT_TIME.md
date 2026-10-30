@@ -149,20 +149,20 @@ Archive tools that write made-up stamps:
 
 | Tool | Stamp |
 |---|---|
-| `tools/raw_fixes/nssp_cli.py` | `T090000`, meant as 9am Eastern. Bumps to `T090001` and up on conflicts |
-| `tools/raw_fixes/nhsn_cli.py` (`format_prod_archive`) | `T000000` |
-| `tools/raw_fixes/nchs_cli.py` | `T000000` |
+| `tools/raw_fixes/2026-06-18_nssp_archive.py` | `T090000`, meant as 9am Eastern. Bumps to `T090001` and up on conflicts |
+| `tools/raw_fixes/2026-06-12_nhsn_archive.py` (`format_prod_archive`) | `T000000` |
+| `tools/raw_fixes/2026-08-31_nchs_backfill.py` | `T000000` |
 | `dags/delphi_rvdss/rvdss_backfill_asset.py:83` | `T000000` |
 | `tools/legacy_data/flusurv_to_pseudo_raw.py:121` | `T000000` |
 | `tools/legacy_data/fluview_to_pseudo_raw.py:164`, `fluview_archive_to_raw.py:120` | `T000000`. With `--all-pulls`, `fluview_archive_to_raw.py:102` keeps the archive's own time, zone unknown |
 
 Archive tools that copy real UTC stamps:
 
-- `nhsn_cli.py format_archive` copies the forecasting team's file names. These
+- `2026-06-12_nhsn_archive.py format_archive` copies the forecasting team's file names. These
   are Socrata's `rowsUpdatedAt` in UTC (`build_nhsn_archive.R` and
   `R/data/data_freshness.R:47` in exploration-tooling), so they record when the
   source published, not when we pulled.
-- `nssp_cli.py` (github archive) and `pophive_cli.py` use the GitHub commit time.
+- `2026-06-18_nssp_archive.py` (github archive) and `2026-06-26_pophive_archive.py` use the GitHub commit time.
 
 ### Made-up stamps in prod
 

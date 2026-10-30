@@ -1,20 +1,21 @@
 # Raw fixes and historical archive workflows
 
 Everything here is a one-time workflow, kept as a record of how raw files in the
-buckets came to be. Nothing runs on a schedule.
+buckets came to be. Nothing runs on a schedule. Each file's date prefix is when it
+was last applied; dates before 2026-10 are estimated from shell and git history.
 
 - `YYYY-MM-DD_<source>_<fix>.{py,csv}`: raw-file fixes applied as manifests with
   `etl s3 apply-manifest`; see [docs/REPORT_TIME.md](../../docs/REPORT_TIME.md).
-- `va_respiratory_split.py`: builds the manifest that moved `va_respiratory/` keys to
+- `2026-10-19_va_respiratory_split.py`: builds the manifest that moved `va_respiratory/` keys to
   the separate cases and vaccinations prefixes.
 - Historical backfills. Each built a source's raw archive once and uploaded it; the
   input data under `tools/` may no longer exist.
-  - `nhsn_cli.py`, `nssp_cli.py`: NHSN and NSSP archives from prod-server backups,
+  - `2026-06-12_nhsn_archive.py`, `2026-06-18_nssp_archive.py`: NHSN and NSSP archives from prod-server backups,
     forecasting-team buckets and GitHub snapshots, deduped and uploaded. The docs
     below describe the workflow as it was run.
-  - `nchs_cli.py`: NCHS mortality version history pulled from the prod epidata MySQL.
-  - `pophive_cli.py`: PopHIVE history rebuilt from the PopHIVE/Ingest GitHub commits.
-  - `grab_va_respiratory_data.py`: VA respiratory files scraped from accesstocare.va.gov.
+  - `2026-08-31_nchs_backfill.py`: NCHS mortality version history pulled from the prod epidata MySQL.
+  - `2026-06-26_pophive_archive.py`: PopHIVE history rebuilt from the PopHIVE/Ingest GitHub commits.
+  - `2026-06-26_va_respiratory_grab.py`: VA respiratory files scraped from accesstocare.va.gov.
 
 ## NHSN Raw Data Archive
 
@@ -69,7 +70,7 @@ Bucket files preserve the original capture timestamp.
 | `upload` | Back up remote and sync `organized_data/` to a target S3 bucket |
 | `geo-stability` | Report which jurisdiction keys are present across all versions |
 
-For full option details: `uv run tools/raw_fixes/nhsn_cli.py <command> --help`
+For full option details: `uv run tools/raw_fixes/2026-06-12_nhsn_archive.py <command> --help`
 
 #### Dedup behaviour
 
@@ -84,7 +85,7 @@ uv run tools/etl.py archive dedup tools/nhsn_raw_data/organized_data --no-dry-ru
 
 #### Upload behaviour
 
-`upload` is the same command in `nhsn_cli.py`, `nssp_cli.py` and `nchs_cli.py`; see the NSSP upload behaviour below.
+`upload` is the same command in `2026-06-12_nhsn_archive.py`, `2026-06-18_nssp_archive.py` and `2026-08-31_nchs_backfill.py`; see the NSSP upload behaviour below.
 Backups land in `tools/nhsn_raw_data/remote_backup_TARGET_TIMESTAMP/`.
 
 ### Usage
@@ -93,14 +94,14 @@ Backups land in `tools/nhsn_raw_data/remote_backup_TARGET_TIMESTAMP/`.
 The recommended run order is:
 
 ```sh
-uv run tools/raw_fixes/nhsn_cli.py format-prod-archive --no-dry-run
-uv run tools/raw_fixes/nhsn_cli.py format-archive --no-dry-run
+uv run tools/raw_fixes/2026-06-12_nhsn_archive.py format-prod-archive --no-dry-run
+uv run tools/raw_fixes/2026-06-12_nhsn_archive.py format-archive --no-dry-run
 uv run tools/etl.py archive dedup tools/nhsn_raw_data/organized_data --no-dry-run
 # Dry-run first to preview what will be uploaded
 # --delete removes remote files that dedup dropped locally
-uv run tools/raw_fixes/nhsn_cli.py upload development --delete
-uv run tools/raw_fixes/nhsn_cli.py upload development --delete --no-dry-run
-uv run tools/raw_fixes/nhsn_cli.py upload production --delete --no-dry-run
+uv run tools/raw_fixes/2026-06-12_nhsn_archive.py upload development --delete
+uv run tools/raw_fixes/2026-06-12_nhsn_archive.py upload development --delete --no-dry-run
+uv run tools/raw_fixes/2026-06-12_nhsn_archive.py upload production --delete --no-dry-run
 ```
 
 The `upload` command downloads the existing remote `nhsn/` prefix to
@@ -172,7 +173,7 @@ tools/nssp_raw_data
 | `analyze-nssp` | Analyse column/schema changes and plot row counts over time |
 | `geo-stability` | Report which geography keys are present across all versions |
 
-For full option details: `uv run tools/raw_fixes/nssp_cli.py <command> --help`
+For full option details: `uv run tools/raw_fixes/2026-06-18_nssp_archive.py <command> --help`
 
 #### Dedup behaviour
 
@@ -206,7 +207,7 @@ It defaults to `--dry-run`; pass `--no-dry-run` to apply.
    With `--delete` it also removes remote files missing locally, so the remote matches `organized_data/` exactly.
 
 The backup is skipped for `local`. The command is a dry run unless you pass `--no-dry-run`.
-The same command (`upload_command` in `tools/etlkit/s3_sync.py`, the code behind `etl s3 sync`) backs `nhsn_cli.py upload` and `nchs_cli.py upload`.
+The same command (`upload_command` in `tools/etlkit/s3_sync.py`, the code behind `etl s3 sync`) backs `2026-06-12_nhsn_archive.py upload` and `2026-08-31_nchs_backfill.py upload`.
 The targets map to the `etl` profiles, which select the buckets that the pipeline reads:
 
 | Target | Profile | Bucket |
@@ -226,17 +227,17 @@ To restore from the backup: `uv run tools/etl.py s3 sync tools/nssp_raw_data/rem
 After downloading the data from prod and covidcast-indicators, the recommended run order is:
 
 ```sh
-uv run tools/raw_fixes/nssp_cli.py process-prod --no-dry-run
-uv run tools/raw_fixes/nssp_cli.py process-covidcast-indicators --no-dry-run
-uv run tools/raw_fixes/nssp_cli.py fetch-github
-uv run tools/raw_fixes/nssp_cli.py process-github --no-dry-run
+uv run tools/raw_fixes/2026-06-18_nssp_archive.py process-prod --no-dry-run
+uv run tools/raw_fixes/2026-06-18_nssp_archive.py process-covidcast-indicators --no-dry-run
+uv run tools/raw_fixes/2026-06-18_nssp_archive.py fetch-github
+uv run tools/raw_fixes/2026-06-18_nssp_archive.py process-github --no-dry-run
 uv run tools/etl.py archive dedup tools/nssp_raw_data/organized_data
 uv run tools/etl.py archive dedup tools/nssp_raw_data/organized_data --no-dry-run
-uv run tools/raw_fixes/nssp_cli.py prune
-uv run tools/raw_fixes/nssp_cli.py prune --no-dry-run
+uv run tools/raw_fixes/2026-06-18_nssp_archive.py prune
+uv run tools/raw_fixes/2026-06-18_nssp_archive.py prune --no-dry-run
 # Dry-run first to preview what will be uploaded
 # --delete removes remote files that dedup/prune dropped locally
-uv run tools/raw_fixes/nssp_cli.py upload development --delete
-uv run tools/raw_fixes/nssp_cli.py upload development --delete --no-dry-run
-uv run tools/raw_fixes/nssp_cli.py upload production --delete --no-dry-run
+uv run tools/raw_fixes/2026-06-18_nssp_archive.py upload development --delete
+uv run tools/raw_fixes/2026-06-18_nssp_archive.py upload development --delete --no-dry-run
+uv run tools/raw_fixes/2026-06-18_nssp_archive.py upload production --delete --no-dry-run
 ```

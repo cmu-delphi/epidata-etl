@@ -20,12 +20,12 @@ Requires env vars: EPIDATA_PROD_HOST, EPIDATA_PROD_PORT, EPIDATA_PROD_USER,
 EPIDATA_PROD_PASSWORD.
 
 Usage:
-    uv run tools/raw_fixes/nchs_cli.py check-source        # inspect available sources/signals
-    uv run tools/raw_fixes/nchs_cli.py fetch               # raw download to nchs_raw_data/
-    uv run tools/raw_fixes/nchs_cli.py fetch-split         # split by issue date into organized_data/
-    uv run tools/raw_fixes/nchs_cli.py upload local --no-dry-run
-    uv run tools/raw_fixes/nchs_cli.py upload development --no-dry-run
-    uv run tools/raw_fixes/nchs_cli.py upload production --no-dry-run
+    uv run tools/raw_fixes/2026-08-31_nchs_backfill.py check-source        # inspect available sources/signals
+    uv run tools/raw_fixes/2026-08-31_nchs_backfill.py fetch               # raw download to nchs_raw_data/
+    uv run tools/raw_fixes/2026-08-31_nchs_backfill.py fetch-split         # split by issue date into organized_data/
+    uv run tools/raw_fixes/2026-08-31_nchs_backfill.py upload local --no-dry-run
+    uv run tools/raw_fixes/2026-08-31_nchs_backfill.py upload development --no-dry-run
+    uv run tools/raw_fixes/2026-08-31_nchs_backfill.py upload production --no-dry-run
 """
 
 import os

@@ -24,8 +24,8 @@ matches one of the last N_DEDUP_FILES kept for its source and reference date is 
 `s3-apply-manifest` run does it all.
 
     uv run tools/etl.py s3 sync prod:va_respiratory/ _local/prod_bucket_mirror/va_respiratory --no-dry-run
-    uv run tools/raw_fixes/va_respiratory_split.py
-    uv run tools/etl.py s3 apply-manifest tools/raw_fixes/va_respiratory_split.csv prod:
+    uv run tools/raw_fixes/2026-10-19_va_respiratory_split.py
+    uv run tools/etl.py s3 apply-manifest tools/raw_fixes/2026-10-19_va_respiratory_split.csv prod:
 """
 
 import csv
