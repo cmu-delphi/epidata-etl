@@ -77,9 +77,8 @@ three):
 
 ## ETL Utils
 
-`tools/etl_utils.py` is a grab-bag Typer CLI for benchmarking and operating the
-SCD2 versioning pipeline (writes + reads) against local or remote Postgres, plus
-S3, SFTP, Airflow-log, and archive helpers.
+`tools/etl_utils.py` is a Typer CLI for operating the pipelines against local or
+remote Postgres, plus S3, SFTP, and archive helpers.
 
 **Profiles.** `--profile {local, dev, prod}` (default `local`) selects both the
 Postgres credentials and the S3 side. PG creds come from env vars with the
@@ -93,61 +92,8 @@ MinIO-pointing `AWS_*` env vars first (see `PROFILE_AWS`).
 **NEVER touch the dev or prod profiles without being explicitly asked to do so.**
 
 ```sh
-# Inspect row counts, sizes, and latest report date on the versioned table.
-uv run tools/etl_utils.py info --profile local
-
-# List all indexes on the versioned table (with sizes + defs).
-uv run tools/etl_utils.py list-indexes --profile dev
-
-# EXPLAIN ANALYZE the current-snapshot read (report_ts_nominal_end IS NULL).
-uv run tools/etl_utils.py explain-read-latest --profile prod
-
-# EXPLAIN ANALYZE ASOF reads at Jan 1 of every year 2020-2026 (override with repeated --asof).
-uv run tools/etl_utils.py explain-read-asof --profile prod
-uv run tools/etl_utils.py explain-read-asof --asof 2023-06-01 --asof 2024-06-01
-
-# EXPLAIN ANALYZE full version history for a single geo_value.
-uv run tools/etl_utils.py explain-read-history --geo-value CA --profile dev
-
-# EXPLAIN ANALYZE each step of an ingest run against a long load table (tx rolled back).
-uv run tools/etl_utils.py bench-write --profile local
-uv run tools/etl_utils.py bench-write --no-use-ctid  # try ingest-update2.sql (PK lookup)
-
-# Benchmark the previous_version join with vs without ctid (covering-index candidate).
-uv run tools/etl_utils.py bench-previous-version --profile local
-
-# Break down versioned + audit table sizes (heap/toast/indexes/tuples).
-uv run tools/etl_utils.py size-breakdown --profile dev
-
-# VACUUM ANALYZE versioned + audit tables.
-uv run tools/etl_utils.py vacuum --profile local
-
-# Grant SELECT (incl. future tables) on {dag_id}_versioned + versioning to a role (default cast_api_read).
-uv run tools/etl_utils.py grant-permissions nssp --profile dev
-uv run tools/etl_utils.py grant-permissions claims_data --role cast_api_read --profile prod
-
-# Server-side copy of a database via CREATE DATABASE ... TEMPLATE (for isolated testing).
-uv run tools/etl_utils.py copy-db --source postgres --target versioning_testing --profile local
-
-# Migrate low-cardinality VARCHAR columns (signal/geo_type/fill_method) to ENUMs.
-uv run tools/etl_utils.py migrate-enum --profile local
-
-# Cast a long load table's key columns to match the versioned table's ENUM types.
-uv run tools/etl_utils.py cast-long-table --profile local
-
-# Swap the partial open-versions index for a covering (INCLUDE) variant.
-uv run tools/etl_utils.py migrate-covering-index --profile local
-
-# Dump/restore versioned + pipeline + long tables via docker pg_dump (local docker only).
-uv run tools/etl_utils.py dump --long-table claims_data.long_outpatient_ov__2021_10_18t19_51
-uv run tools/etl_utils.py load --db versioning_testbed
-
 # Dump any single table to parquet.
 uv run tools/etl_utils.py dump-table sleepcycle.sleepcycle_long_20260624t232915 --profile local
-
-# Dry-run drop dated snapshot tables older than YYYYMMDD (--no-dry-run to actually drop).
-uv run tools/etl_utils.py nuke-snapshots 20240101 --profile local
-uv run tools/etl_utils.py nuke-snapshots 20240101 --schema claims_data --profile dev --no-dry-run
 
 # Dry-run delete run_queue entries before a given YYYYMMDDTHHMM (add --no-dry-run to actually delete).
 uv run tools/etl_utils.py dequeue 20260101T0000 --profile local
@@ -157,16 +103,9 @@ uv run tools/etl_utils.py sftp-list --n 20
 uv run tools/etl_utils.py sftp-list-date 2026-03-15
 uv run tools/etl_utils.py sftp-download <filename>
 
-# Compare Parquet file sizes under different sort orders (NSSP CSV via DuckDB + minio).
-uv run tools/etl_utils.py parquet-sort-bench
-uv run tools/etl_utils.py parquet-sort-bench --s3-uri s3://localdev/nssp/<date>/<file>.csv.gz
-
 # List objects in the delphi S3 bucket mapped to a profile (see PROFILE_AWS).
 uv run tools/etl_utils.py list-delphi-buckets --profile prod
 uv run tools/etl_utils.py list-delphi-buckets nssp/20250613/ --profile dev
-
-# Check unique buildnumber values across a directory of NSSP csv.gz snapshots.
-uv run tools/etl_utils.py check-buildnumber tools/nssp_raw_data/organized_data
 
 # Read a CSV / CSV.gz / Parquet from the profile's S3 bucket via polars (extension dispatched).
 uv run tools/etl_utils.py read-s3-file quartz-stash/flu/2026_04_16_16_19/fakequartzdata.csv --profile local
@@ -184,10 +123,6 @@ uv run tools/etl_utils.py s3-list-keys 'nssp/*/*' --profile local
 uv run tools/etl_utils.py s3-sync tests/data/full/geomap local:geomap/
 uv run tools/etl_utils.py s3-sync dev:nssp/ /tmp/nssp-mirror --delete
 
-# Fetch task instance timings from the Astronomer deployment (needs ASTRO_FORECASTING_DEPLOY_TOKEN).
-uv run tools/etl_utils.py astro-task-timings claims_data \
-  make_versioning_tasks.versioning_ingest_task --limit 200
-
 # List non-idle queries on the target Postgres (wait events, duration, truncated SQL).
 uv run tools/etl_utils.py read-postgres-queries --profile local
 
@@ -197,21 +132,6 @@ uv run tools/etl_utils.py execute-on-postgres 'SELECT COUNT(*) FROM nssp_version
 # Dry-run / kill active queries on the target Postgres (dry run default, --no-dry-run to terminate).
 uv run tools/etl_utils.py kill-postgres-queries --profile dev --pid 5232
 uv run tools/etl_utils.py kill-postgres-queries --profile prod --like '%claims_data%' --no-dry-run
-
-# Fail all running DAG runs + tasks for a DAG and kill matching queries (local airflow metadata DB).
-uv run tools/etl_utils.py nuke-runs nssp
-
-# Extract 'SQL completed' step timings from dag-processor logs into CSV.
-uv run tools/etl_utils.py extract-timings nssp --output timings.csv
-
-# Extract table_stats (row counts + byte sizes) from dag-processor logs into CSV.
-uv run tools/etl_utils.py extract-table-stats claims_data --output stats.csv
-
-# Sanity-check a gzip file line count.
-uv run tools/etl_utils.py count-lines path/to/file.csv.gz
-
-# Preview get_relevant_file_dicts output against the live SFTP listing.
-uv run tools/etl_utils.py check-time-windows --start-date 2024-01-01 --end-date 2024-04-01
 ```
 
 `crosswalk-sync` is documented under §Geo Crosswalk below; `dedup-archive` and
