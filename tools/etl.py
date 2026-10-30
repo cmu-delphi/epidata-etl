@@ -22,13 +22,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import typer
-from tools.etlkit import airflow, archive, pg, regression, s3, sftp
+from tools.etlkit import airflow, pg, regression, s3, sftp
 
-app = typer.Typer(help="Delphi ETL ops: Postgres, S3, SFTP, archives, Airflow and the local regression harness.", no_args_is_help=True)
+app = typer.Typer(help="Delphi ETL ops: Postgres, S3, SFTP, Airflow and the local regression harness.", no_args_is_help=True)
 app.add_typer(pg.app, name="pg")
 app.add_typer(s3.app, name="s3")
 app.add_typer(sftp.app, name="sftp")
-app.add_typer(archive.app, name="archive")
 app.add_typer(airflow.app, name="airflow")
 app.add_typer(regression.app, name="regression")
 

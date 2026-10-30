@@ -39,7 +39,7 @@ Old commands from `etl_utils.py`, `deploy_development.py` and `trigger_local.py`
 | `etl_utils crosswalk-sync` | `just crosswalk-push` / `just crosswalk-pull` (built on `etl s3 sync`) |
 | `etl_utils sftp-list` + `sftp-list-date` | `etl sftp ls [--date D] [--n N]` |
 | `etl_utils sftp-download` | `etl sftp get` |
-| `etl_utils dedup-archive` / `merge-archives` | `etl archive dedup` / `etl archive merge` |
+| `etl_utils dedup-archive` / `merge-archives` | `tools/raw_fixes/2026-06-18_archive_dedup_merge.py` (historical); dedup primitives in `raw_fixes/archive_dedup.py` |
 | `etl_utils migrate-claims-fill-method` | `tools/raw_fixes/2026-10-08_claims_fill_method.py` (historical) |
 | `deploy_development.py trigger-and-wait` | `etl airflow trigger` |
 | `trigger_local.py run/clean-run/snapshot/compare/kill/clear/drop` | `etl regression run/clean-run/snapshot/compare/kill/clear/drop` |

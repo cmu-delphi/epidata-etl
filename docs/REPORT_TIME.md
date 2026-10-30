@@ -216,7 +216,8 @@ By source:
     checks each made-up file against the latest earlier live pull of its kind
     as well as against the live pulls in its own folder.
   - 27 files sit in an earlier folder than their stamp date.
-    `etl archive dedup --move-to-earliest` moved them there. It keeps the
+    The archive dedup (`tools/raw_fixes/2026-06-18_archive_dedup_merge.py dedup
+    --move-to-earliest`) moved them there. It keeps the
     richest copy of a duplicate set in the set's earliest folder. In the two
     folders checked (20250117, 20260105), the moved file has revised values on
     80 and 15 rows compared with the live pull in the same folder. It is a later

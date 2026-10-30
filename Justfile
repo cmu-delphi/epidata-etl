@@ -417,7 +417,7 @@ regression-test revision dag_id="" respawn="false" base="dev@origin":
 #
 # Ops CLI
 #
-# Run tools/etl.py (Postgres, S3, SFTP, archives), e.g. `just etl pg sql 'select 1'`.
+# Run tools/etl.py (Postgres, S3, SFTP, Airflow), e.g. `just etl pg sql 'select 1'`.
 [positional-arguments]
 etl *args:
     uv run tools/etl.py "$@"
@@ -450,8 +450,10 @@ build-local-netdebug:
 # Dry runs unless you pass --no-dry-run.
 #
 # The patterns skip the parquet outputs the DAG writes in-bucket (it overwrites
-# those itself) and the stale or derived files next to them. A real run first backs
-# up each bucket's geomap/ prefix under tools/geomap_backups/.
+# those itself) and the stale or derived files next to them. sources/ is skipped too,
+# since the DAG fetches and caches it, except the VA facility crosswalk, which it
+# can't fetch. A real run first backs up each bucket's geomap/ prefix under
+# tools/geomap_backups/.
 # Push the geomap DAG's build inputs to dev and prod.
 crosswalk-push *args:
     #!/usr/bin/env bash
@@ -462,7 +464,8 @@ crosswalk-push *args:
             uv run tools/etl.py s3 sync "$p:geomap/" "tools/geomap_backups/${p}_${ts}/" --no-dry-run
         fi
         uv run tools/etl.py s3 sync tests/data/full/geomap "$p:geomap/" \
-            --pattern 'geocorr_*.csv' --pattern 'geocorr_*.csv.gz' --pattern census_regions_divisions.csv {{args}}
+            --pattern 'geocorr_*.csv' --pattern 'geocorr_*.csv.gz' --pattern census_regions_divisions.csv \
+            --pattern sources/va/fips_va_facility.csv {{args}}
     done
 
 # Pull dev's whole geomap/ prefix (inputs, parquets, sources/) into tests/data/full/geomap.

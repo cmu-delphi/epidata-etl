@@ -30,7 +30,7 @@ Kept for reference; see tools/raw_fixes/README.md.
 **Deduplicate and upload:**
 
     # dedup is shared across pipelines:
-    uv run tools/etl.py archive dedup tools/nhsn_raw_data/organized_data --no-dry-run
+    uv run tools/raw_fixes/2026-06-18_archive_dedup_merge.py dedup tools/nhsn_raw_data/organized_data --no-dry-run
     uv run tools/raw_fixes/2026-06-12_nhsn_archive.py upload local --no-dry-run
     uv run tools/raw_fixes/2026-06-12_nhsn_archive.py upload development --no-dry-run
     uv run tools/raw_fixes/2026-06-12_nhsn_archive.py upload production --no-dry-run
