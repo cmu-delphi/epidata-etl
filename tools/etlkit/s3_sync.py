@@ -7,6 +7,7 @@ Endpoints are either a local path or "<profile>:<prefix>" (e.g. prod:geomap/).
 import contextlib
 import gzip
 import hashlib
+import math
 from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Optional
@@ -50,6 +51,30 @@ def local_md5(path: Path) -> str:
     return h.hexdigest()
 
 
+_MIB = 1 << 20
+
+
+def _multipart_etag(path: Path, part_size: int) -> str:
+    """The ETag S3 gives PATH if uploaded in PART_SIZE parts: md5 of the part md5s, plus '-<parts>'."""
+    digests = []
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(part_size), b""):
+            digests.append(hashlib.md5(chunk).digest())
+    return f"{hashlib.md5(b''.join(digests)).hexdigest()}-{len(digests)}"
+
+
+def _multipart_matches(path: Path, etag: str) -> bool:
+    """True if PATH reproduces the multipart ETAG.
+
+    S3 doesn't store the part size, so this assumes the 8 MiB default that boto3 and
+    the AWS CLI use. Objects uploaded with another part size never match, so they
+    are transferred rather than skipped.
+    """
+    parts = int(etag.rsplit("-", 1)[1])
+    part_size = 8 * _MIB
+    return math.ceil(path.stat().st_size / part_size) == parts and _multipart_etag(path, part_size) == etag
+
+
 def _gz_content_md5(fh) -> str:
     """md5 of the decompressed bytes of a gzip stream."""
     h = hashlib.md5()
@@ -71,12 +96,11 @@ def _differs(local_path: Path, remote_obj: Optional[dict], fetch=None) -> bool:
     if remote_obj["Size"] != local_path.stat().st_size:
         return True
     etag = remote_obj["ETag"].strip('"')
-    # Multipart ETags aren't a plain md5 of the object, and the part size that
-    # produced them isn't recoverable — fall back to the size match above (same
-    # heuristic `aws s3 sync` uses when it can't compare content).
+    # Multipart ETags ("<md5>-<parts>") aren't a plain md5 of the object.
     if "-" in etag:
-        return False
-    if local_md5(local_path) == etag:
+        if _multipart_matches(local_path, etag):
+            return False
+    elif local_md5(local_path) == etag:
         return False
     if fetch is None or not remote_obj["Key"].endswith(".gz"):
         return True

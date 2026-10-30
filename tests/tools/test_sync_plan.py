@@ -48,3 +48,21 @@ def test_no_delete_omits_remote_only(tmp_path):
     remote = {"nhsn/20231231/old.csv": {"Size": 1, "ETag": '"x"'}}
     plan = plan_sync_up([a], base, "nhsn/", remote, delete=False)
     assert [action for _, action, _ in plan] == ["add"]
+
+
+def test_multipart_etag_detects_same_size_change(tmp_path):
+    """A multipart object is skipped only if its 8 MiB-part ETag matches, so a same-size edit is transferred."""
+    import hashlib
+    import os
+
+    from tools.etlkit.s3_sync import _differs
+
+    data = os.urandom(17 * (1 << 20) + 123)
+    parts = [data[i : i + (8 << 20)] for i in range(0, len(data), 8 << 20)]
+    etag = hashlib.md5(b"".join(hashlib.md5(p).digest() for p in parts)).hexdigest() + f"-{len(parts)}"
+    remote = {"Key": "x.parquet", "Size": len(data), "ETag": f'"{etag}"'}
+
+    same = _write(tmp_path / "same.parquet", data)
+    edited = _write(tmp_path / "edited.parquet", data[:100] + bytes([data[100] ^ 0xFF]) + data[101:])
+    assert not _differs(same, remote)
+    assert _differs(edited, remote)
