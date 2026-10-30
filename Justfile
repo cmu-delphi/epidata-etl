@@ -18,8 +18,11 @@ conn_file := ".airflow_connections.local.yaml"
 #
 # Start up Astronomer stack with local registry running.
 
+load-pgcrypto:
+    docker exec -i $(docker ps -qf name=data-postgres) psql -U postgres -d postgres -c "CREATE EXTENSION IF NOT EXISTS pgcrypto;"
 
-start-astro-all: start-registry touch-env
+start-astro-all: start-registry touch-env && load-pgcrypto
+    just build-local-netdebug
     just build-nowcast-image
     astro dev start --env {{env_dir}}/{{env_file}}
     docker network connect delphi-etl-network registry 2>/dev/null || true
@@ -36,11 +39,12 @@ build-nowcast-image:
         echo "Skipping nowcast image build: the delphi-api-nowcasters submodule is not initialized."
         exit 0
     fi
-    docker build -t localhost:5002/nowcast_r:latest nowcast/
+    docker build --pull -t localhost:5002/nowcast_r:latest nowcast/
     docker push localhost:5002/nowcast_r:latest
 
 # Start up Astronomer stack with local registry running and console logging.
 start-astro-all-debug: start-registry touch-env
+    just build-local-netdebug
     astro dev start --env {{env_dir}}/{{env_file}} --verbosity debug
 
 # Stop Astronomer stack, keep the local registry.
@@ -65,7 +69,7 @@ restart-astro-all:
     astro dev restart --env .env/.dev.env
 
 # Drop and recreate the data Postgres database.
-clear-data-postgres:
+clear-data-postgres: && load-pgcrypto
     docker exec "$(just _cid data-postgres)" psql -U postgres -d template1 \
         -c "DROP DATABASE IF EXISTS postgres WITH (FORCE);" \
         -c "CREATE DATABASE postgres;"
@@ -91,6 +95,7 @@ respawn-astro-all-clear-postgres: respawn-astro-all
 
 # Resource limited version
 start-astro-all-limits: start-registry touch-env
+    just build-local-netdebug
     mv docker-compose.override.yml docker-compose.override.orig.yml
     mv docker-compose.override-compose-limits.yml docker-compose.override.yml
     -astro dev start --env {{env_dir}}/{{env_file}}
@@ -141,10 +146,10 @@ load-minio-test-data:
         sleep 2
     done
 
-    # Quartz-specific
+    # Quartz stash drops
     current_timestamp=$(date +"%Y_%m_%d_%H_%M")
-    aws s3 cp tests/data/sample/quartz/fakequartzdata.csv "s3://localdev/quartz-sars/${current_timestamp}/"
-    aws s3 cp tests/data/sample/quartz/fakequartzdata.csv "s3://localdev/quartz-flu/${current_timestamp}/"
+    aws s3 cp tests/data/sample/quartz/fakequartzdata.csv "s3://localdev/quartz-stash/covid/${current_timestamp}/"
+    aws s3 cp tests/data/sample/quartz/fakequartzdata.csv "s3://localdev/quartz-stash/flu/${current_timestamp}/"
 
     # Copy all .csv.gz and .parquet files from tests/data/full to Minio. This will preserve the directory structure, so make sure the
     # files there reflect how you want them to be on Minio. For instance:
@@ -173,10 +178,9 @@ reload-minio-test-data:
 #
 # Testing
 #
-# Run tests with host machine's pytest.
-# If you're using uv, you can do 'uv run just pytest'.
+# Run tests in the project's uv environment.
 pytest:
-    pytest tests --cov=dags --cov-config=pyproject.toml --cov-report=term-missing
+    uv run pytest tests --cov=dags --cov-config=pyproject.toml --cov-report=term-missing
 
 # Run pytest with Astronomer.
 astro-pytest:
@@ -200,11 +204,11 @@ touch-env:
         echo "AWS_ACCESS_KEY_ID=localdev" >> {{env_dir}}/{{env_file}}
         echo "AWS_SECRET_ACCESS_KEY=localdev4321!" >> {{env_dir}}/{{env_file}}
         echo "AWS_S3_BUCKET=localdev" >> {{env_dir}}/{{env_file}}
+        echo "NICKEL_DP_SOURCE_KEY_BASE=nickel" >> {{env_dir}}/{{env_file}}
         echo "QUARTZ_STASH_S3_BUCKET=localdev" >> {{env_dir}}/{{env_file}}
         echo "RUNTIME_ENVIRONMENT=local" >> {{env_dir}}/{{env_file}}
         echo "SKIP_ACQUISITION=true" >> {{env_dir}}/{{env_file}}
         echo "SLEEPCYCLE_DP_SECRET_KEY=local-dev-only-not-a-real-secret-key" >> {{env_dir}}/{{env_file}}
-        echo "NICKEL_DP_SECRET_KEY=local-dev-only-not-a-real-secret-key" >> {{env_dir}}/{{env_file}}
         echo "{{env_dir}}/{{env_file}} created."
     else
         echo "{{env_dir}}/{{env_file}} already exists."
@@ -298,8 +302,8 @@ outdated:
 build-nowcast-renv:
     docker run --rm -it -v "$(pwd)/nowcast:/app" -w /app rocker/tidyverse:4.5.3 Rscript install_packages.R
 
-build-nowcast-r:
-    docker build -t nowcast_r:latest nowcast
+build-nowcast-r: start-registry
+    docker build --pull -t nowcast_r:latest nowcast
 
 # Run a nowcast model locally against the dev Postgres instance.
 # Usage: just run-nowcast epinowcast
@@ -418,3 +422,10 @@ s3-promote source *args:
 # Replace dev's raw files for a source with prod's. Rebuild the dev tables for it afterwards.
 s3-reset-dev source *args:
     uv run tools/etl_utils.py s3-sync prod:{{source}}/ dev:{{source}}/ --delete {{args}}
+
+# jrecord/nettools is unmaintained and will never get a fix for the eMudhra certficate issue.
+# Switch to nicolaka/netshoot instead -- maintained but no fix as of 2026-10-23. Until
+# a fix is made, make a version locally where we manually handle the certificate issue.
+# Once a fix is made in nicolaka/netshoot, we can use that directly.
+build-local-netdebug:
+    docker build --pull -t netdebug:local netdebug/

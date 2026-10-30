@@ -58,7 +58,7 @@ noised_count = k + laplace_quantile(u, b)                           # inverse La
   we noise the count, not the proportion.
 
 **Count space until the very end.** Everything after the DP step is linear in
-counts: geo-aggregation is a crosswalk SUM, smoothing a windowed mean. So both
+counts: geo-aggregation is a crosswalk SUM, smoothing a windowed sum. So both
 are *post-processing*: no extra budget, and aggregation averages the noise down.
 The single non-linear step (divide to percent, clip to `[0,100]`) runs last,
 where it cannot bias an upstream sum. The full pipeline-shape rationale lives in
@@ -69,18 +69,23 @@ the reference pipeline's README (`dags/delphi_sleepcycle/docs/README.md`
 count-space Laplace variance `2b²` as a *plain measure row*,
 `<measure>_noise_var`, on the same (time, geo) keys as the numerator itself.
 Nothing downstream knows it is a variance: geomap sums it grouped by measure
-(independent draws → variances add) and the smoother averages it like any other
+(independent draws → variances add) and the smoother sums it like any other
 series. That is sound precisely because every step between the DP node and the
 consumer is linear: the contract is "a `_noise_var` measure is valid while it
 rides the same rows as its numerator and only linear ops touch it". The
-post-process closes the chain: it divides the AVG-smoothed `Σ var / m` by `m`
-(the smoother's `present_count_value`) to get the variance of the smoothed
-mean, `Σ var / m²`, uses the raw path's value as-is (`m = 1`), and folds
-`c = noise_var / n²` into Wilson. Un-noised measures emit no variance row at
-all; the LEFT JOIN coalesces to 0 and they get the plain Wilson interval. The
-`_noise_var` measures never reach publication, because post-process inserts an
-explicit signal list. The one remaining approximation: `n` is treated as exact
-(see Guarantees).
+post-process closes the chain: the SUM-smoothed `Σ var` is already the
+variance of the smoothed (summed) numerator, so both the raw and smoothed paths
+use the measure as-is and fold `c = noise_var / n²` into Wilson. Un-noised
+measures emit no variance row at all; the LEFT JOIN coalesces to 0 and they get
+the plain Wilson interval. The `_noise_var` measures never reach publication,
+because post-process inserts an explicit signal list. The one remaining approximation: 
+`n` is treated as exact (see Guarantees).
+
+When raw daily obs can't be assumed to be independent (e.g. `sleepcycle` is long-term digital surveillance over a fairly stable population, which means that the same people are included in every single day's aggregate estimate), we have to use two different sample size values in the CI calculation.
+`c = noise_var / n_total²` where `n_total = Σ n_daily`, but all other sample sizes should use `n_effective`.
+A conservative `n_effective` is just the average daily sample size, `avg(n_daily)`.
+This assumes that the population included every day is exactly the same and their contributions to each day are totally dependent.
+If we have more information about the correlation of an individual's contributions or about how fast the covered population changes, we may be able to make a less conservative estimate of `n_effective`.
 
 ## Writing a new DP pipeline
 
@@ -92,8 +97,9 @@ nickel shows the same core under a different table shape. The checklist:
    `derive_source_secret(f"{DP_SOURCE_KEY_BASE}-{config.key_epoch}")` with the
    resolved config. The effective PRF secret is
    `HMAC(DP_MASTER_SECRET_KEY, "<source>-<epoch>")`: one master secret for all
-   sources, domain separation structural (the base is hard-coded per source, so
-   two sources cannot share a PRF key even if a config is misconfigured). The
+   sources, domain separation structural (the base is fixed per source, in code
+   or in that source's deployment environment, so two sources cannot share a
+   PRF key even if a config is misconfigured). The
    trailing `key_epoch` is that source's targeted re-release knob, and because it
    lives in the time-varying config it can be scoped to a slice of history
    (appendix A/B).
@@ -132,7 +138,7 @@ nickel shows the same core under a different table shape. The checklist:
   would need `w → ∞`. Set the split in `DP_CONFIGS`.
 - **`n` (`user_count`) is assumed public / low-sensitivity.** It is essentially
   released un-noised (can be rederived from two revisions or from CI). If that
-  assumption falls, pin a conservative `n` or noise it separately.
+  assumption falls, pin a conservative `n` or noise it separately (requires re-deriving the CI formula).
 - **The source percentage is assumed full float precision.** Δ=1 requires the
   backed-out `k = pct/100 * n` to recover the true integer count. A provider
   that rounds the pct puts the recovered statistic on a grid of `n·unit/100`:
@@ -145,8 +151,9 @@ nickel shows the same core under a different table shape. The checklist:
   Recorded for the audit trail.
 - **The master secret is the entire privacy guarantee.** `DP_MASTER_SECRET_KEY`
   lives in a secret manager / KMS, never logged, never committed; the
-  per-source `DP_SOURCE_KEY_BASE` label and `key_epoch` are non-secret. Dev
-  never needs the real master.
+  per-source `DP_SOURCE_KEY_BASE` label (nickel reads its label from the
+  `NICKEL_DP_SOURCE_KEY_BASE` environment variable) and `key_epoch` are
+  non-secret. Dev never needs the real master.
 
 ## Appendix: re-noising is possible but never accidental
 

@@ -48,10 +48,10 @@
 --       `present_count_<col>`: the raw number of real days in that column's
 --       window, UNGATED (reported even where the value itself is NULL). It
 --       exists so a downstream step can finish a variance propagation the
---       smoother knows nothing about -- e.g. sleepcycle carries DP noise
---       variance as its own measure, AVG-smoothed like everything else, and
---       divides by m to recover the variance of the smoothed mean. Never
---       versioned; a working column for the next step only.
+--       smoother knows nothing about -- e.g. an AVG-smoothed noise-variance
+--       measure, which must be divided by m again to give the variance of
+--       the smoothed mean. Never versioned; a working column for the next
+--       step only.
 --   source, from_table_name, to_table_name -- input and output tables,
 --       qualified as source.name.
 --   index_cols (optional) -- if set, index the output on these columns and

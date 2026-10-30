@@ -101,11 +101,10 @@ jobs:
       - name: Set up uv Python manager
         uses: astral-sh/setup-uv@v7
         with:
-          version: "0.9.5"
+          version: "0.13.6"
       - name: Install dependencies
         run: |
-          uv venv
-          uv pip install -e ".[dev]"
+          uv sync --locked --extra dev
       - name: Reload geo crosswalk tables
         env:
           AIRFLOW_HOME: ${{ github.workspace }}

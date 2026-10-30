@@ -30,12 +30,12 @@ def test_build_lake_filename_embeds_drop_timestamp_flu():
 @mock.patch("airflow.providers.amazon.aws.hooks.s3.S3Hook.list_prefixes")
 def test_list_stash_drops_sorts_chronologically(mock_list_prefixes):
     mock_list_prefixes.return_value = [
-        "quartz-sars/2026_08_14_11_43/",
-        "quartz-sars/2025_12_01_09_00/",
-        "quartz-sars/2026_01_02_00_00/",
+        "quartz-stash/covid/2026_08_14_11_43/",
+        "quartz-stash/covid/2025_12_01_09_00/",
+        "quartz-stash/covid/2026_01_02_00_00/",
     ]
 
-    drops = list_stash_drops("quartz_default", "localdev", "quartz-sars")
+    drops = list_stash_drops("quartz_default", "localdev", "quartz-stash/covid")
 
     assert drops == ["2025_12_01_09_00", "2026_01_02_00_00", "2026_08_14_11_43"]
 
@@ -46,15 +46,15 @@ def test_list_stash_drops_skips_non_live_format_folders(mock_list_prefixes):
     # `YYYY_MM_DD`-only folders (a 2020 bulk historical load) and a `backdate/`
     # folder with no date at all -- neither is a live per-drop timestamp, so
     # both must be skipped rather than crashing the whole listing. Same shape
-    # for both quartz-sars (covid) and quartz-flu (flu).
+    # for both assays' prefixes.
     mock_list_prefixes.return_value = [
-        "quartz-sars/2020_05_26/",
-        "quartz-sars/backdate/",
-        "quartz-sars/2025_12_01_09_00/",
-        "quartz-sars/2026_08_14_11_43/",
+        "quartz-stash/covid/2020_05_26/",
+        "quartz-stash/covid/backdate/",
+        "quartz-stash/covid/2025_12_01_09_00/",
+        "quartz-stash/covid/2026_08_14_11_43/",
     ]
 
-    drops = list_stash_drops("quartz_default", "localdev", "quartz-sars")
+    drops = list_stash_drops("quartz_default", "localdev", "quartz-stash/covid")
 
     assert drops == ["2025_12_01_09_00", "2026_08_14_11_43"]
 
@@ -66,7 +66,7 @@ def test_find_next_stash_drop_no_lake_history(mock_list_drops, mock_latest):
 
     assert (
         find_next_stash_drop(
-            "quartz_default", "localdev", "aws_default", "localdev", lake_prefix="covid", stash_prefix="quartz-sars"
+            "quartz_default", "localdev", "aws_default", "localdev", lake_prefix="covid", stash_prefix="quartz-stash/covid"
         )
         == "2026_08_14_11_43"
     )
@@ -76,7 +76,7 @@ def test_find_next_stash_drop_no_lake_history(mock_list_drops, mock_latest):
 def test_find_next_stash_drop_no_drops_at_all(mock_list_drops):
     assert (
         find_next_stash_drop(
-            "quartz_default", "localdev", "aws_default", "localdev", lake_prefix="covid", stash_prefix="quartz-sars"
+            "quartz_default", "localdev", "aws_default", "localdev", lake_prefix="covid", stash_prefix="quartz-stash/covid"
         )
         is None
     )
@@ -92,7 +92,7 @@ def test_find_next_stash_drop_already_copied(mock_list_drops, mock_latest):
 
     assert (
         find_next_stash_drop(
-            "quartz_default", "localdev", "aws_default", "localdev", lake_prefix="covid", stash_prefix="quartz-sars"
+            "quartz_default", "localdev", "aws_default", "localdev", lake_prefix="covid", stash_prefix="quartz-stash/covid"
         )
         is None
     )
@@ -108,7 +108,7 @@ def test_find_next_stash_drop_finds_newer(mock_list_drops, mock_latest):
 
     assert (
         find_next_stash_drop(
-            "quartz_default", "localdev", "aws_default", "localdev", lake_prefix="covid", stash_prefix="quartz-sars"
+            "quartz_default", "localdev", "aws_default", "localdev", lake_prefix="covid", stash_prefix="quartz-stash/covid"
         )
         == "2026_08_24_09_00"
     )
@@ -131,7 +131,7 @@ def test_find_next_stash_drop_catches_up_oldest_first_after_gap(mock_list_drops,
 
     assert (
         find_next_stash_drop(
-            "quartz_default", "localdev", "aws_default", "localdev", lake_prefix="covid", stash_prefix="quartz-sars"
+            "quartz_default", "localdev", "aws_default", "localdev", lake_prefix="covid", stash_prefix="quartz-stash/covid"
         )
         == "2026_08_14_11_43"
     )
@@ -141,11 +141,11 @@ def test_find_next_stash_drop_catches_up_oldest_first_after_gap(mock_list_drops,
 def test_list_stash_drops_flu_prefix(mock_list_prefixes):
     # Same client, same logic, just a different assay's S3 prefix.
     mock_list_prefixes.return_value = [
-        "quartz-flu/2026_08_14_11_43/",
-        "quartz-flu/2025_12_01_09_00/",
+        "quartz-stash/flu/2026_08_14_11_43/",
+        "quartz-stash/flu/2025_12_01_09_00/",
     ]
 
-    drops = list_stash_drops("quartz_default", "localdev", "quartz-flu")
+    drops = list_stash_drops("quartz_default", "localdev", "quartz-stash/flu")
 
     assert drops == ["2025_12_01_09_00", "2026_08_14_11_43"]
 
@@ -153,22 +153,22 @@ def test_list_stash_drops_flu_prefix(mock_list_prefixes):
 @mock.patch("airflow.providers.amazon.aws.hooks.s3.S3Hook.list_keys")
 def test_get_stash_csv_keys_returns_every_csv_sorted(mock_list_keys):
     mock_list_keys.return_value = [
-        "quartz-sars/2021_05_20_09_10/Rosenfeld_MyVirenaSARSData_05-19-2021_to_05-19-2021.csv",
-        "quartz-sars/2021_05_20_09_10/notes.txt",
-        "quartz-sars/2021_05_20_09_10/Rosenfeld_MyVirenaSARSData_05-18-2021_to_05-18-2021.csv",
+        "quartz-stash/covid/2021_05_20_09_10/daily_export_05-19-2021_to_05-19-2021.csv",
+        "quartz-stash/covid/2021_05_20_09_10/notes.txt",
+        "quartz-stash/covid/2021_05_20_09_10/daily_export_05-18-2021_to_05-18-2021.csv",
     ]
 
-    keys = get_stash_csv_keys("quartz_default", "localdev", "2021_05_20_09_10", "quartz-sars")
+    keys = get_stash_csv_keys("quartz_default", "localdev", "2021_05_20_09_10", "quartz-stash/covid")
 
     assert keys == [
-        "quartz-sars/2021_05_20_09_10/Rosenfeld_MyVirenaSARSData_05-18-2021_to_05-18-2021.csv",
-        "quartz-sars/2021_05_20_09_10/Rosenfeld_MyVirenaSARSData_05-19-2021_to_05-19-2021.csv",
+        "quartz-stash/covid/2021_05_20_09_10/daily_export_05-18-2021_to_05-18-2021.csv",
+        "quartz-stash/covid/2021_05_20_09_10/daily_export_05-19-2021_to_05-19-2021.csv",
     ]
 
 
 @mock.patch("airflow.providers.amazon.aws.hooks.s3.S3Hook.list_keys")
 def test_get_stash_csv_keys_raises_when_no_csv(mock_list_keys):
-    mock_list_keys.return_value = ["quartz-sars/2021_05_20_09_10/notes.txt"]
+    mock_list_keys.return_value = ["quartz-stash/covid/2021_05_20_09_10/notes.txt"]
 
     with pytest.raises(ValueError, match="at least one CSV"):
-        get_stash_csv_keys("quartz_default", "localdev", "2021_05_20_09_10", "quartz-sars")
+        get_stash_csv_keys("quartz_default", "localdev", "2021_05_20_09_10", "quartz-stash/covid")

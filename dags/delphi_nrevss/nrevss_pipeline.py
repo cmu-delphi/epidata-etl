@@ -115,7 +115,7 @@ def nrevss():
             schema={
                 "geo_value": pl.Utf8,
                 "pathogen": pl.Utf8,
-                "time_value": pl.Datetime,
+                "time_value": pl.Date,
                 "tests_est": pl.Float64,
                 "pct_positive_est": pl.Float64,
             },
@@ -127,7 +127,7 @@ def nrevss():
             schema_types={
                 "geo_value": "TEXT",
                 "pathogen": "TEXT",
-                "time_value": "TIMESTAMP",
+                "time_value": "DATE",
                 "tests_est": "DOUBLE PRECISION",
                 "pct_positive_est": "DOUBLE PRECISION",
             },
