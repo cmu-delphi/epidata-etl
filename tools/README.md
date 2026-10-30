@@ -1,5 +1,17 @@
 # Tools
 
+## What these tools are
+
+`etl` and the scripts in `tools/` are operator tools: a person runs them by hand, on their
+own machine, against Delphi's own buckets and databases. Their inputs (S3 keys, manifests,
+SQL, filenames) come from our own pipelines and from the operator, not from untrusted users.
+Anything that deletes or overwrites (`--delete`, `apply-manifest`, `pg kill`, `pg dequeue`,
+archive dedup) is dry-run by default, and `upload` backs up the remote prefix first.
+
+So the bar is "is data lost by a documented command used as documented". Hostile or
+malformed inputs (path traversal in keys, SQL injection, quoting tricks in ad-hoc SQL) are out
+of scope and not worth hardening; when one comes up in review, note it and move on.
+
 ## Regression Harness
 
 `etl regression` (code in `tools/etlkit/regression.py`) is a fully-automated pipeline
