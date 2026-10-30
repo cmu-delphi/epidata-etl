@@ -1,6 +1,14 @@
 # epidata-etl
 in general, for running python in this project use `uv run` rather than the system python
 
+## Layout
+
+- DAGs live in `dags/`. Shared operators, task groups, and utilities live in `dags/common/`; check there before writing new abstractions.
+- `dags/delphi_nhsn/nhsn_asset.py` and `dags/delphi_nhsn/nhsn_pipeline.py` are the canonical reference implementations.
+- SQL lives in `include/sql/`, and every SQL file uses Jinja templating.
+- `include/sql/common/versioning/` holds the SCD2-style versioning system used across pipelines.
+- Tests live in `tests/` and use pytest.
+
 ## Airflow setup
 
 This project uses [Astronomer](https://www.astronomer.io/) to manage Airflow deployments.
@@ -8,8 +16,24 @@ Local dev is run via `astro dev start`, which generates `compose.yaml` automatic
 
 ### Environments
 
-Three environments: local, development (`development` branch), production (`main` branch).
+Three environments: local, development (`dev` branch), production (`main` branch).
 Environment-specific Airflow config (colours, secrets, etc.) is set in the **Astronomer UI** (Deployment → Environment Variables) — not in code, since it's static per-deployment config.
+
+### Local stack
+
+- See `Justfile` for commands to start and stop the services, and `docker-compose.override.yml` for their configuration.
+- Airflow task logs are at `/usr/local/airflow/logs/` inside the containers.
+- To run commands inside the Airflow containers, find the container with `docker ps` and call `docker exec` directly.
+  Astro appends a hash to container names, so filter by the Compose service label:
+  `docker ps -qf "label=com.docker.compose.service=dag-processor" -f name=delphi-etl`
+  (or `just _cid <service>`, which wraps exactly that).
+  - Only `dags/` is mounted into the container, at `/usr/local/airflow/dags`. A scratch file must live under
+    `dags/` (e.g. `dags/_parse_check.py`); files at the repo root aren't visible in-container. Delete it afterwards.
+  - The in-container interpreter is `/usr/local/bin/python` (Python 3.13).
+  - Use `bash -c`, never `bash -lc`: `-l` sources a host profile, so the command runs with the host PATH/cwd.
+  - To check that a DAG parses, write `dags/_parse_check.py` that builds a
+    `DagBag("/usr/local/airflow/dags/.../x_pipeline.py")` and inspects `db.import_errors`, then run
+    `docker exec "$(just _cid dag-processor)" /usr/local/bin/python /usr/local/airflow/dags/_parse_check.py`.
 
 ### Key config files
 
@@ -36,6 +60,12 @@ Use `uv run tools/etl.py` for S3 and Postgres access across environments (`--pro
 It handles credentials and clears the local minio `AWS_*` env vars for dev/prod, so do not call `aws` directly.
 Common commands: `pg sql`, `pg info`, `s3 ls`, `s3 cat`, `s3 get`, `s3 sync`. Run `--help` on any group.
 See `tools/README.md` for more.
+
+### Regression testing
+
+`uv run tools/etl.py regression ...` runs pipelines end to end on the local stack, snapshots the versioned
+tables and diffs them; `just regression-test <revision>` compares a revision against `dev@origin`.
+Run `etl regression` from the repo root.
 
 ## Formatting
 ### SQL in Python

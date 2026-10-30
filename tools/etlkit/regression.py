@@ -1,4 +1,4 @@
-"""`etl local`: trigger DAG runs against the local stack and compare versioning tables.
+"""`etl regression`: trigger DAG runs against the local stack and compare versioning tables.
 
 Commands:
   clean-run  kill everything, clear versioned state, then run (default for clean comparisons)
@@ -26,12 +26,22 @@ from tools.etlkit.docker import docker_exec
 from tools.etlkit.pg import kill_queries
 from tools.etlkit.profiles import Profile, get_conn, get_creds
 
-app = typer.Typer(help="Local regression harness: trigger runs, snapshot and compare.", no_args_is_help=True)
+app = typer.Typer(
+    help="Regression harness on the local stack: trigger runs, snapshot and compare. Run from the repo root.",
+    no_args_is_help=True,
+)
 
 # The working directory, not this file's location: `just regression-test` runs a pinned
-# copy of tools/ from a temp dir. Run `etl local` from the repo root.
+# copy of tools/ from a temp dir. Run `etl regression` from the repo root.
 _REPO_ROOT = Path.cwd()
 _DATA_DIR = _REPO_ROOT / "tests" / "data" / "full"
+
+
+@app.callback()
+def _require_repo_root():
+    if not _DATA_DIR.is_dir():
+        typer.echo(f"etl regression must run from the repo root ({_DATA_DIR} not found).", err=True)
+        raise typer.Exit(1)
 
 # ── Airflow connection ────────────────────────────────────────────────────────
 _airflow_port = os.getenv("AIRFLOW__API__PORT", "8080")

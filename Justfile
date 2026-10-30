@@ -335,18 +335,18 @@ load-nssp-full-minio:
 #   (passed through as the tool's --pipeline filter).
 # - respawn: opt-in, default off. Set to "true" to rebuild the Astro stack
 #   before each pass (slow, but guarantees a clean slate).
-# - base: baseline revision, defaults to `development`.
+# - base: baseline revision, defaults to `dev@origin` (`origin/dev` under git).
 #
 # Uses jj when a local .jj directory is present, otherwise falls back to plain
 # git checkout.
 #
-# The `etl local` harness (tools/etl.py + tools/etlkit/) is pinned from the
+# The `etl regression` harness (tools/etl.py + tools/etlkit/) is pinned from the
 # invoking revision (copied to a temp dir before either checkout) so both passes
 # share identical failure detection and diff logic, regardless of what version
 # of the tool `base` or `revision` happen to contain.
 #
 # Usage: just regression-test <revision> [dag_id] [respawn] [base]
-regression-test revision dag_id="" respawn="false" base="development":
+regression-test revision dag_id="" respawn="false" base="dev@origin":
     #!/usr/bin/env bash
     set -euo pipefail
 
@@ -356,13 +356,17 @@ regression-test revision dag_id="" respawn="false" base="development":
     mkdir -p "$pinned/tools"
     cp tools/etl.py "$pinned/tools/"
     cp -r tools/etlkit "$pinned/tools/"
-    harness() { uv run "$pinned/tools/etl.py" local "$@"; }
+    harness() { uv run "$pinned/tools/etl.py" regression "$@"; }
 
     checkout() {
         if [ -d .jj ]; then
             jj new "$1"
         else
-            git checkout "$1"
+            # jj remote syntax (dev@origin) becomes origin/dev.
+            case "$1" in
+                *@origin) git checkout "origin/${1%@origin}" ;;
+                *) git checkout "$1" ;;
+            esac
         fi
     }
 
