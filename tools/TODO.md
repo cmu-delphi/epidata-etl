@@ -8,6 +8,18 @@ Open work on `tools/etl.py` and `tools/etlkit/`. See `tools/README.md` for what 
   It installs `etl.py`'s inline deps and no longer sets `AIRFLOW_HOME`.
 - [ ] Same for the next `deploy-production` and `deploy-experimental` runs.
 
+## Infra and sync
+
+- [ ] Check S3 bucket versioning on dev and prod (`aws s3api get-bucket-versioning --bucket <name> --profile <p>`).
+  Enable it with a lifecycle rule expiring noncurrent versions after 30-90 days. A wrong `--delete` or
+  overwrite is then recoverable, and the backup-before-upload step in `upload_archive` becomes redundant.
+- [ ] Consider replacing `sync_up`, `sync_down` and `sync_across` in `etlkit/s3_sync.py` with a thin wrapper
+  that builds an `rclone sync` command from a profile. rclone handles multipart ETags, MinIO, `--dry-run`
+  and `--backup-dir`; the only thing it won't do is compare `.gz` files by decompressed content.
+- [ ] Make locally written `.gz` files deterministic (`gzip.GzipFile(..., mtime=0)` / `gzip -n`) so identical
+  content gives identical bytes, then do a one-time rewrite of all raw files with mtime 0. After that the
+  gz-content comparison in `_differs` can go.
+
 ## Later
 
 - Remote Airflow ops against the Astronomer deployments: list running runs, fetch logs for a run,
