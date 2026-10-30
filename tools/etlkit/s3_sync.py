@@ -183,6 +183,8 @@ def sync_down(profile: Profile, prefix: str, dest: Path, *, delete: bool, dry_ru
             if not rel or key.endswith("/"):  # the prefix placeholder, or a zero-byte dir marker
                 continue
             target = dest / rel
+            if not target.resolve().is_relative_to(dest.resolve()):
+                raise ValueError(f"S3 key {key!r} would write outside {dest}")
             wanted.add(target)
             if _differs(target, obj, _s3_fetcher(client, bucket)):
                 print(f"  download {key} -> {target}")
