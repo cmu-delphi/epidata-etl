@@ -50,6 +50,12 @@ def ls(
         print(f"\n{total} key(s).", file=sys.stderr)
 
 
+def _read(scan, uri: str, storage_options: dict, schema_only: bool):
+    """The schema from the file's metadata, or the whole file as a DataFrame."""
+    lf = scan(uri, storage_options=storage_options)
+    return lf.collect_schema() if schema_only else lf.collect()
+
+
 @app.command()
 def cat(
     key: str = typer.Argument(..., help="S3 key (or full s3:// URI). Parquet/CSV/CSV.gz dispatched by extension."),
@@ -64,11 +70,11 @@ def cat(
 
     lower = uri.lower()
     if lower.endswith(".parquet"):
-        reader = pl.read_parquet
+        scan = pl.scan_parquet
     elif lower.endswith(".csv") or lower.endswith(".csv.gz"):
         # Eager read_csv falls back to fsspec for cloud URIs; scan_csv reads
-        # cloud storage natively via object_store, matching read_parquet.
-        reader = lambda src, **kw: pl.scan_csv(src, **kw).collect()  # noqa: E731
+        # cloud storage natively via object_store, matching scan_parquet.
+        scan = pl.scan_csv
     else:
         typer.echo(f"Unsupported extension for {uri}", err=True)
         raise typer.Exit(1)
@@ -80,7 +86,7 @@ def cat(
             "aws_secret_access_key": LOCAL_MINIO_SECRET,
             "aws_allow_http": "true",
         }
-        df = reader(uri, storage_options=storage_options)
+        result = _read(scan, uri, storage_options, schema)
     else:
         # The read must happen inside aws_session: it clears AWS_ENDPOINT_URL
         # (local minio) from the env, which object_store would otherwise pick up.
@@ -93,8 +99,8 @@ def cat(
             }
             if creds.token:
                 storage_options["aws_session_token"] = creds.token
-            df = reader(uri, storage_options=storage_options)
-    print(df.schema if schema else df)
+            result = _read(scan, uri, storage_options, schema)
+    print(result)
 
 
 @app.command()
