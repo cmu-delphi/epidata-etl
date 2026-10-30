@@ -200,9 +200,9 @@ class AirflowClient:
     ) -> dict:
         """Create a run of DAG_ID and return it. LOGICAL_DATE defaults to now (ISO-8601).
 
-        A 409 means a run already exists for that logical_date. "reuse" returns that
-        run, which is right for CI, where a 409 comes from a retried POST. "replace"
-        deletes it and posts again.
+        A 409 means a run already exists for that logical_date, and that run is
+        returned, since a retried POST can 409 on the run it just created. "replace"
+        first deletes any run already at that logical_date, then posts.
         """
         logical_date = logical_date or datetime.now(tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         body: dict = {"logical_date": logical_date}
@@ -211,25 +211,29 @@ class AirflowClient:
         if note:
             body["note"] = note
 
+        if on_conflict == "replace":
+            for run in self._runs_at(dag_id, logical_date):
+                typer.echo(f"  (deleting existing run {run['dag_run_id']} at logical_date={logical_date})")
+                self.request("DELETE", f"/api/v2/dags/{dag_id}/dagRuns/{run['dag_run_id']}").raise_for_status()
+
         resp = self.request("POST", f"/api/v2/dags/{dag_id}/dagRuns", json=body)
-        if resp.status_code == 409 and on_conflict == "reuse":
+        if resp.status_code == 409:
             typer.echo(f"{dag_id} already triggered for logical_date={logical_date}; reusing that run")
             return self.run_for_logical_date(dag_id, logical_date)
-        if resp.status_code == 409:
-            typer.echo(f"  (already exists for logical_date={logical_date}, clearing and retrying)")
-            run_id = self.run_for_logical_date(dag_id, logical_date)["dag_run_id"]
-            self.request("DELETE", f"/api/v2/dags/{dag_id}/dagRuns/{run_id}").raise_for_status()
-            resp = self.request("POST", f"/api/v2/dags/{dag_id}/dagRuns", json=body)
         resp.raise_for_status()
         return resp.json()
 
     def get_run(self, dag_id: str, run_id: str) -> dict:
         return self._json("GET", f"/api/v2/dags/{dag_id}/dagRuns/{run_id}")
 
-    def run_for_logical_date(self, dag_id: str, logical_date: str) -> dict:
-        """The run of DAG_ID at LOGICAL_DATE. The API has no exact-match filter, so use an inclusive range."""
+    def _runs_at(self, dag_id: str, logical_date: str) -> list[dict]:
+        """Runs of DAG_ID at LOGICAL_DATE. The API has no exact-match filter, so use an inclusive range."""
         params = {"logical_date_gte": logical_date, "logical_date_lte": logical_date}
-        runs = self._json("GET", f"/api/v2/dags/{dag_id}/dagRuns", params=params)["dag_runs"]
+        return self._json("GET", f"/api/v2/dags/{dag_id}/dagRuns", params=params)["dag_runs"]
+
+    def run_for_logical_date(self, dag_id: str, logical_date: str) -> dict:
+        """The one run of DAG_ID at LOGICAL_DATE."""
+        runs = self._runs_at(dag_id, logical_date)
         if len(runs) != 1:
             raise RuntimeError(f"expected one {dag_id} run at {logical_date}, found {len(runs)}")
         return runs[0]
