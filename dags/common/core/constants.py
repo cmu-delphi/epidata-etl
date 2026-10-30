@@ -22,7 +22,7 @@ TAG_DEPRECATED = "deprecated"
 TAG_UTILS = "utils"
 TAG_SOCRATA = "socrata"
 
-# param keys const used in tools/deploy_development.py
+# DAG param keys shared across pipelines.
 QUEUE_THROTTLE_ASSETS_PARAM_KEY = "queue_throttle_assets"
 DELAY_ASSETS_PARAM_KEY = "delay_assets"
 FORCE_DOWNLOAD_NEW_PARAM_KEY = "force_download_new"
