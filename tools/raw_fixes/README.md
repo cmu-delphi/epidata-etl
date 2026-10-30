@@ -3,6 +3,7 @@
 Everything here is a one-time workflow, kept as a record of how raw files in the
 buckets came to be. Nothing runs on a schedule. Each file's date prefix is when it
 was last applied; dates before 2026-10 are estimated from shell and git history.
+To write a new one, see [AGENTS.md](AGENTS.md).
 
 - `YYYY-MM-DD_<source>_<fix>.{py,csv}`: raw-file fixes applied as manifests with
   `etl s3 apply-manifest`; see [docs/REPORT_TIME.md](../../docs/REPORT_TIME.md).
@@ -15,6 +16,8 @@ was last applied; dates before 2026-10 are estimated from shell and git history.
   - `2026-06-12_nhsn_archive.py`, `2026-06-18_nssp_archive.py`: NHSN and NSSP archives from prod-server backups,
     forecasting-team buckets and GitHub snapshots, deduped and uploaded. The docs
     below describe the workflow as it was run.
+  - `2026-06-18_archive_dedup_merge.py`: the `dedup` run on the NHSN and NSSP archives and on
+    the per-bucket mirror in `_local/bucket_merge`, then `merge`, which dropped that mirror's bucket level.
   - `2026-08-31_nchs_backfill.py`: NCHS mortality version history pulled from the prod epidata MySQL.
   - `2026-06-26_pophive_archive.py`: PopHIVE history rebuilt from the PopHIVE/Ingest GitHub commits.
   - `2026-06-26_va_respiratory_grab.py`: VA respiratory files scraped from accesstocare.va.gov.
@@ -76,13 +79,13 @@ For full option details: `uv run tools/raw_fixes/2026-06-12_nhsn_archive.py <com
 
 #### Dedup behaviour
 
-Dedup is shared across pipelines: `tools/etl.py archive dedup`. Files from the two sources can overlap in date coverage
-but differ in schema; `archive dedup` compares files on their common columns and, when
+Dedup is shared across pipelines: `tools/raw_fixes/2026-06-18_archive_dedup_merge.py dedup`. Files from the two sources can overlap in date coverage
+but differ in schema; `dedup` compares files on their common columns and, when
 they match, keeps the file with more columns (richest) at the earliest observation date.
 It defaults to `--dry-run`; pass `--no-dry-run` to apply changes.
 
 ```sh
-uv run tools/etl.py archive dedup tools/nhsn_raw_data/organized_data --no-dry-run
+uv run tools/raw_fixes/2026-06-18_archive_dedup_merge.py dedup tools/nhsn_raw_data/organized_data --no-dry-run
 ```
 
 #### Upload behaviour
@@ -98,7 +101,7 @@ The recommended run order is:
 ```sh
 uv run tools/raw_fixes/2026-06-12_nhsn_archive.py format-prod-archive --no-dry-run
 uv run tools/raw_fixes/2026-06-12_nhsn_archive.py format-archive --no-dry-run
-uv run tools/etl.py archive dedup tools/nhsn_raw_data/organized_data --no-dry-run
+uv run tools/raw_fixes/2026-06-18_archive_dedup_merge.py dedup tools/nhsn_raw_data/organized_data --no-dry-run
 # Dry-run first to preview what will be uploaded
 # --delete removes remote files that dedup dropped locally
 uv run tools/raw_fixes/2026-06-12_nhsn_archive.py upload development --delete
@@ -179,8 +182,8 @@ For full option details: `uv run tools/raw_fixes/2026-06-18_nssp_archive.py <com
 
 #### Dedup behaviour
 
-Dedup is shared across pipelines: `tools/etl.py archive dedup`. Files from overlapping date ranges often have identical
-content; `archive dedup` hashes each file's data (numeric columns normalised so
+Dedup is shared across pipelines: `tools/raw_fixes/2026-06-18_archive_dedup_merge.py dedup`. Files from overlapping date ranges often have identical
+content; `dedup` hashes each file's data (numeric columns normalised so
 string- vs numeric-typed copies match) and, within a set of duplicates, keeps the
 richest copy at the earliest date. It defaults to `--dry-run`; pass `--no-dry-run` to apply.
 
@@ -233,8 +236,8 @@ uv run tools/raw_fixes/2026-06-18_nssp_archive.py process-prod --no-dry-run
 uv run tools/raw_fixes/2026-06-18_nssp_archive.py process-covidcast-indicators --no-dry-run
 uv run tools/raw_fixes/2026-06-18_nssp_archive.py fetch-github
 uv run tools/raw_fixes/2026-06-18_nssp_archive.py process-github --no-dry-run
-uv run tools/etl.py archive dedup tools/nssp_raw_data/organized_data
-uv run tools/etl.py archive dedup tools/nssp_raw_data/organized_data --no-dry-run
+uv run tools/raw_fixes/2026-06-18_archive_dedup_merge.py dedup tools/nssp_raw_data/organized_data
+uv run tools/raw_fixes/2026-06-18_archive_dedup_merge.py dedup tools/nssp_raw_data/organized_data --no-dry-run
 uv run tools/raw_fixes/2026-06-18_nssp_archive.py prune
 uv run tools/raw_fixes/2026-06-18_nssp_archive.py prune --no-dry-run
 # Dry-run first to preview what will be uploaded
