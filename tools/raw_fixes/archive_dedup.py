@@ -64,8 +64,13 @@ def data_hash(
                 cast_col = df[col].cast(pl.Float64, strict=False)
             except Exception:
                 continue
-            if cast_col.null_count() == df[col].null_count():
-                casts[col] = cast_col
+            if cast_col.null_count() != df[col].null_count():
+                continue
+            # Past 2**53 distinct integers share a float, so leave them as text:
+            # a missed duplicate is safe, a false one deletes real data.
+            if (cast_col.abs() >= 2**53).any():
+                continue
+            casts[col] = cast_col
         if casts:
             df = df.with_columns(**casts)
     df = df.select(cols).sort(cols)

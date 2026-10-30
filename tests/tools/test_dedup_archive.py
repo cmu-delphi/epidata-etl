@@ -205,3 +205,13 @@ def test_pipe_in_values_does_not_collide(tmp_path):
         normalize_numeric=False,
     )
     assert to_delete == []
+
+
+def test_ints_past_float_precision_are_not_duplicates(tmp_path):
+    """2**53 and 2**53 + 1 become the same float, so they must not be normalized."""
+    a = {**PROD_ROW, "totalconfc19newadm": "9007199254740992"}
+    b = {**PROD_ROW, "totalconfc19newadm": "9007199254740993"}
+    _, to_delete = _run(
+        tmp_path, [("prod/20241115/main_20241115T000000.csv.gz", a), ("prod/20241122/main_20241122T000000.csv.gz", b)]
+    )
+    assert to_delete == []
