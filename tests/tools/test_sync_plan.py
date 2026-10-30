@@ -66,3 +66,14 @@ def test_multipart_etag_detects_same_size_change(tmp_path):
     edited = _write(tmp_path / "edited.parquet", data[:100] + bytes([data[100] ^ 0xFF]) + data[101:])
     assert not _differs(same, remote)
     assert _differs(edited, remote)
+
+
+def test_manifest_refuses_multipart_etag():
+    """A multipart ETag can't confirm the manifest md5, so the row is refused rather than trusted on size."""
+    from tools.etlkit.s3 import _plan_manifest
+
+    row = {"action": "delete", "key": "a/x.csv", "new_key": "", "size": "5", "md5": "abc"}
+    (status, _), = _plan_manifest([row], {"a/x.csv": (5, "deadbeef-2")}, allow_missing=False)
+    assert status.startswith("error")
+    (status, _), = _plan_manifest([row], {"a/x.csv": (5, "abc")}, allow_missing=False)
+    assert status == "do"

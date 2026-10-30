@@ -249,8 +249,8 @@ class _S3Store:
 
 
 def _matches(found: tuple[int, str] | None, size: int, md5: str) -> bool:
-    """True when FOUND is the object the manifest row describes (size, and md5 unless multipart)."""
-    return found is not None and found[0] == size and ("-" in found[1] or found[1] == md5)
+    """True when FOUND is the object the manifest row describes. A multipart ETag is not an md5, so it never matches."""
+    return found is not None and found[0] == size and found[1] == md5
 
 
 def _plan_manifest(
@@ -263,6 +263,8 @@ def _plan_manifest(
         src, dst = found.get(row["key"]), found.get(row["new_key"]) if row["new_key"] else None
         if row["action"] not in ("rename", "delete"):
             status = "error: unknown action"
+        elif src is not None and "-" in src[1]:
+            status = "error: multipart ETag can't confirm the md5"
         elif src is not None and not _matches(src, size, md5):
             status = "error: object changed since the manifest was written"
         elif row["action"] == "delete":
