@@ -82,8 +82,8 @@ three):
 
 ## ETL CLI
 
-`tools/etl.py` is a Typer CLI for operating the pipelines: Postgres, S3, SFTP and
-raw-archive commands, grouped as `etl pg`, `etl s3`, `etl sftp` and `etl archive`,
+`tools/etl.py` is a Typer CLI for operating the pipelines: Postgres, S3 and SFTP
+commands, grouped as `etl pg`, `etl s3` and `etl sftp`,
 plus `etl airflow` (§Airflow Trigger) and `etl regression` (§Regression
 Harness). The command code lives in `tools/etlkit/`, one module per group. Run it
 with `uv run tools/etl.py ...` or `just etl ...`; `--help` works at every level.
@@ -104,6 +104,10 @@ MinIO-pointing `AWS_*` env vars first (see `PROFILE_AWS` in `etlkit/profiles.py`
 ```sh
 # Run ad-hoc SQL on the target Postgres (rolls back unless --write; '-' reads stdin).
 uv run tools/etl.py pg sql 'SELECT COUNT(*) FROM nssp_versioned.main' --profile dev
+
+# The script is sent as written. VACUUM and CREATE INDEX CONCURRENTLY can't share a call with
+# other statements, so run each on its own.
+uv run tools/etl.py pg sql 'VACUUM (ANALYZE) nssp_versioned.main' --profile dev --write
 
 # Estimated rows, sizes, indexes and last vacuum/analyze for a table (catalog stats only, no scan).
 uv run tools/etl.py pg info nssp_versioned.main --profile local
@@ -148,9 +152,9 @@ uv run tools/etl.py sftp ls --date 2026-03-15
 uv run tools/etl.py sftp get <filename>
 ```
 
-The geomap crosswalk recipes are documented under §Geo Crosswalk below. `archive dedup`
-and `archive merge` are documented with the historical NHSN/NSSP archive workflows in
-[raw_fixes/README.md](raw_fixes/README.md).
+The geomap crosswalk recipes are documented under §Geo Crosswalk below. `etlkit/archive.py`
+holds the raw-archive dedup primitives used by one-off scripts; see
+[raw_fixes/AGENTS.md](raw_fixes/AGENTS.md).
 
 ## Airflow Trigger
 

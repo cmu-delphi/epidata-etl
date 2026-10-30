@@ -1,7 +1,6 @@
 """`etl pg`: Postgres commands for any profile."""
 
 import contextlib
-import re
 import sys
 from pathlib import Path
 from typing import Optional
@@ -14,10 +13,6 @@ app = typer.Typer(help="Postgres: ad-hoc SQL, activity, table info.", no_args_is
 
 RUN_QUEUE_TABLE = "versioning.run_queue"
 
-# A VACUUM statement at the start of a line. Comments mentioning VACUUM don't match.
-_VACUUM_STATEMENT = re.compile(r"^[ \t]*(VACUUM\b[^;]*;?)", re.IGNORECASE | re.MULTILINE)
-
-
 @app.command()
 def sql(
     sql: str = typer.Argument(..., help="SQL to execute. Pass '-' to read from stdin."),
@@ -26,32 +21,27 @@ def sql(
 ):
     """Execute arbitrary SQL on the target Postgres and print results.
 
-    Read-only by default (rolls back). Pass --write to commit.
+    Read-only by default (rolls back). Pass --write to commit. The script is sent
+    to Postgres as written; transaction control is up to the script. A script that
+    deliberately sets default_transaction_read_only = off defeats the default.
 
-    Postgres runs a multi-statement script as one transaction, and VACUUM refuses
-    to run inside one. So the script is split at VACUUM statements and the pieces
-    run in order, each VACUUM on its own. Without --write, VACUUMs are skipped.
+    Postgres runs a multi-statement string as one transaction, and VACUUM and
+    CREATE INDEX CONCURRENTLY refuse to run in one. Run each of those as its own
+    call: `pg sql --write 'VACUUM t'`.
     """
     if sql == "-":
         sql = sys.stdin.read()
-    # re.split with a capture group alternates [sql, vacuum, sql, vacuum, ..., sql].
-    pieces = _VACUUM_STATEMENT.split(sql)
     conn = get_conn(profile)
-    if write:
-        conn.autocommit = True
+    conn.autocommit = True
+    if not write:
+        # Session-level, so a COMMIT inside the script can't open a writable transaction.
+        with conn.cursor() as cur:
+            cur.execute("SET default_transaction_read_only = on")
+        conn.autocommit = False
     try:
         with conn.cursor() as cur:
-            for i, piece in enumerate(pieces):
-                if not piece.strip():
-                    continue
-                is_vacuum = i % 2 == 1
-                if is_vacuum and not write:
-                    typer.echo(f"Skipping without --write: {piece.strip()}", err=True)
-                    continue
-                if is_vacuum:
-                    typer.echo(f"-- running: {piece.strip()[:80]}", err=True)
-                cur.execute(piece)
-                print_query_result(conn, cur)
+            cur.execute(sql)
+            print_query_result(conn, cur)
     finally:
         if not write:
             conn.rollback()
