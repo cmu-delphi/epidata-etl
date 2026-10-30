@@ -77,3 +77,10 @@ def test_manifest_refuses_multipart_etag():
     assert status.startswith("error")
     (status, _), = _plan_manifest([row], {"a/x.csv": (5, "abc")}, allow_missing=False)
     assert status == "do"
+
+
+def test_listing_prefix_keeps_top_level_keys():
+    from tools.etlkit.s3 import _listing_prefix
+
+    assert _listing_prefix("nhsn/2024/x.csv") == "nhsn/"
+    assert _listing_prefix("snapshot.csv") == "snapshot.csv"

@@ -207,6 +207,12 @@ def drift(
 # Raw-file manifests: renames and deletes recorded as a CSV in tools/raw_fixes/
 # (action, key, new_key, size, md5, reason) and applied to a bucket or a local
 # mirror. See docs/REPORT_TIME.md, "Fixing raw file timestamps".
+def _listing_prefix(key: str) -> str:
+    """The first path segment as a listing prefix; a top-level key is its own prefix."""
+    head, sep, _ = key.partition("/")
+    return head + sep
+
+
 class _LocalStore:
     """A local directory laid out like the bucket (e.g. _local/prod_bucket_mirror)."""
 
@@ -234,7 +240,7 @@ class _S3Store:
     def stat(self, keys: set[str]) -> dict[str, tuple[int, str]]:
         """{key: (size, ETag)} for the KEYS that exist. Multipart ETags contain a '-'."""
         out = {}
-        for prefix in sorted({k.split("/", 1)[0] + "/" for k in keys}):
+        for prefix in sorted({_listing_prefix(k) for k in keys}):
             for key, obj in remote_objects(self.client, self.bucket, prefix).items():
                 if key in keys:
                     out[key] = (obj["Size"], obj["ETag"].strip('"'))
