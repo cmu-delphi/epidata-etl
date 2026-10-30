@@ -408,20 +408,28 @@ regression-test revision dag_id="" respawn="false" base="development":
     compare
 
 #
+# Ops CLI
+#
+# Run tools/etl.py (Postgres, S3, SFTP, archives), e.g. `just etl pg sql 'select 1'`.
+[positional-arguments]
+etl *args:
+    uv run tools/etl.py "$@"
+
+#
 # Raw buckets: dev and prod pull independently, so dev's raw files drift from prod's.
 # s3-promote and s3-reset-dev are dry runs unless you pass --no-dry-run.
 #
 # Per-source dev vs prod key counts.
 s3-drift *args:
-    uv run tools/etl_utils.py s3-drift {{args}}
+    uv run tools/etl.py s3 drift {{args}}
 
 # Copy dev's raw files for a source into prod, once, when its DAG goes to prod. Only adds.
 s3-promote source *args:
-    uv run tools/etl_utils.py s3-sync dev:{{source}}/ prod:{{source}}/ {{args}}
+    uv run tools/etl.py s3 sync dev:{{source}}/ prod:{{source}}/ {{args}}
 
 # Replace dev's raw files for a source with prod's. Rebuild the dev tables for it afterwards.
 s3-reset-dev source *args:
-    uv run tools/etl_utils.py s3-sync prod:{{source}}/ dev:{{source}}/ --delete {{args}}
+    uv run tools/etl.py s3 sync prod:{{source}}/ dev:{{source}}/ --delete {{args}}
 
 # jrecord/nettools is unmaintained and will never get a fix for the eMudhra certficate issue.
 # Switch to nicolaka/netshoot instead -- maintained but no fix as of 2026-10-23. Until
@@ -429,3 +437,27 @@ s3-reset-dev source *args:
 # Once a fix is made in nicolaka/netshoot, we can use that directly.
 build-local-netdebug:
     docker build --pull -t netdebug:local netdebug/
+
+#
+# Geo crosswalk inputs: tests/data/full/geomap <-> the geomap/ prefix in the dev and prod buckets.
+# Dry runs unless you pass --no-dry-run.
+#
+# The patterns skip the parquet outputs the DAG writes in-bucket (it overwrites
+# those itself) and the stale or derived files next to them. A real run first backs
+# up each bucket's geomap/ prefix under tools/geomap_backups/.
+# Push the geomap DAG's build inputs to dev and prod.
+crosswalk-push *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    ts="$(date +%Y%m%dT%H%M%S)"
+    for p in dev prod; do
+        if [[ " {{args}} " == *" --no-dry-run "* ]]; then
+            uv run tools/etl.py s3 sync "$p:geomap/" "tools/geomap_backups/${p}_${ts}/" --no-dry-run
+        fi
+        uv run tools/etl.py s3 sync tests/data/full/geomap "$p:geomap/" \
+            --pattern 'geocorr_*.csv' --pattern 'geocorr_*.csv.gz' --pattern census_regions_divisions.csv {{args}}
+    done
+
+# Pull dev's whole geomap/ prefix (inputs, parquets, sources/) into tests/data/full/geomap.
+crosswalk-pull *args:
+    uv run tools/etl.py s3 sync dev:geomap/ tests/data/full/geomap {{args}}

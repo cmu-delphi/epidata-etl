@@ -1,4 +1,4 @@
-"""Tests for the shared raw-archive dedup utility in tools/etl_utils.py.
+"""Tests for the shared raw-archive dedup utility in tools/etlkit/archive.py.
 
 Files are laid out as <source>/<date>/<file> under tmp_path so that the
 utility's source = first path component and date = parent dir name.
@@ -9,7 +9,7 @@ import gzip
 from pathlib import Path
 
 import polars as pl
-from tools.etl_utils import (
+from tools.etlkit.archive import (
     DEDUP_STRING_COLUMNS,
     _dedup_find_components,
     _dedup_get_columns,

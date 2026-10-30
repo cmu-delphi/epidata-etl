@@ -21,9 +21,9 @@ deleted. Then the ingestion dedup the archive predates runs over both: a file wh
 matches one of the last N_DEDUP_FILES kept for its source and reference date is deleted. One
 `s3-apply-manifest` run does it all.
 
-    uv run tools/etl_utils.py s3-sync prod:va_respiratory/ _local/prod_bucket_mirror/va_respiratory --no-dry-run
+    uv run tools/etl.py s3 sync prod:va_respiratory/ _local/prod_bucket_mirror/va_respiratory --no-dry-run
     uv run tools/va_respiratory_split.py
-    uv run tools/etl_utils.py s3-apply-manifest tools/va_respiratory_split.csv prod:
+    uv run tools/etl.py s3 apply-manifest tools/va_respiratory_split.csv prod:
 """
 
 import csv

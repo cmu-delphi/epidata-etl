@@ -82,7 +82,7 @@ PIPELINES: list[Pipeline] = [
             # Triggers 1 Asset event: the single inpatient_adm delivery on
             # 2025-05-07 (a single-delivery day -- most days get 2 deliveries
             # per source, ~02:5x and ~14:5x CDT; verified via
-            # `uv run tools/etl_utils.py sftp-list-date 2025-05-07`).
+            # `uv run tools/etl.py sftp ls --date 2025-05-07`).
             DagRun(
                 dag_id="claims_data_backfill_asset",
                 params=COMMON_PARAMS

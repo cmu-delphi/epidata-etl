@@ -48,10 +48,10 @@ def _(mo):
     this notebook reads:
 
     ```sh
-    uv run tools/etl_utils.py dump-table "quartz_versioned.main_latest" \
+    uv run tools/etl.py pg dump-table "quartz_versioned.main_latest" \
       --profile local -o _local/quartz_covid_versioned_main_latest.parquet
 
-    uv run tools/etl_utils.py dump-table "geomap.crosswalk_20251017_pairs" \
+    uv run tools/etl.py pg dump-table "geomap.crosswalk_20251017_pairs" \
       --profile local \
       --query "SELECT from_val AS zip, to_type, to_val, pop FROM geomap.crosswalk_20251017_pairs WHERE from_type='zip' AND to_type IN ('state','county')" \
       -o _local/quartz_crosswalk_zip_state_county.parquet

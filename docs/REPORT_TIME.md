@@ -216,7 +216,7 @@ By source:
     checks each made-up file against the latest earlier live pull of its kind
     as well as against the live pulls in its own folder.
   - 27 files sit in an earlier folder than their stamp date.
-    `etl_utils dedup-archive --move-to-earliest` moved them there. It keeps the
+    `etl archive dedup --move-to-earliest` moved them there. It keeps the
     richest copy of a duplicate set in the set's earliest folder. In the two
     folders checked (20250117, 20260105), the moved file has revised values on
     80 and 15 rows compared with the live pull in the same folder. It is a later
@@ -239,18 +239,18 @@ md5 the generator saw and a reason. The manifest and the script are the record
 of what changed in the bucket and why. The archive tools stay as they are.
 
 1. Sync the source into the mirror:
-   `uv run tools/etl_utils.py s3-sync prod:nhsn/ _local/prod_bucket_mirror/nhsn --no-dry-run`.
+   `uv run tools/etl.py s3 sync prod:nhsn/ _local/prod_bucket_mirror/nhsn --no-dry-run`.
 2. Run the generator, e.g. `uv run tools/raw_fixes/2026-10-13_nhsn_stamps.py`,
    and review the CSV.
 3. Apply it to the mirror:
-   `uv run tools/etl_utils.py s3-apply-manifest <manifest> _local/prod_bucket_mirror --no-dry-run`.
+   `uv run tools/etl.py s3 apply-manifest <manifest> _local/prod_bucket_mirror --no-dry-run`.
    Without `--no-dry-run` it only prints the plan.
 4. Back up the source's prefix in prod, named after the manifest, with a
    README next to it (see [Backups](#backups)):
-   `uv run tools/etl_utils.py s3-sync prod:nhsn/ prod:backups/2026-10-13_nhsn_stamps/nhsn/ --no-dry-run`.
+   `uv run tools/etl.py s3 sync prod:nhsn/ prod:backups/2026-10-13_nhsn_stamps/nhsn/ --no-dry-run`.
 5. Apply it to prod: the same command as step 3 with `prod:` as the target.
 
-`s3-apply-manifest` checks every row before changing anything. A key must still
+`etl s3 apply-manifest` checks every row before changing anything. A key must still
 have its recorded size and md5, and a rename's new key must be free. Rows
 already applied count as done, so a rerun is safe. On S3 a rename is a
 server-side copy and a delete.
@@ -278,10 +278,10 @@ The state of `nhsn/` in this bucket just before the manifest
 <hash>) was applied on <date> by <name>. See docs/REPORT_TIME.md, "Manifests".
 ```
 
-`uv run tools/etl_utils.py s3-upload README.md backups/2026-10-13_nhsn_stamps/README.md --profile prod`
+`uv run tools/etl.py s3 put README.md backups/2026-10-13_nhsn_stamps/README.md --profile prod`
 
 To roll back, sync the backup over the source with `--delete`:
-`uv run tools/etl_utils.py s3-sync prod:backups/2026-10-13_nhsn_stamps/nhsn/ prod:nhsn/ --delete`.
+`uv run tools/etl.py s3 sync prod:backups/2026-10-13_nhsn_stamps/nhsn/ prod:nhsn/ --delete`.
 That also removes anything the pipeline wrote since the backup, so read the dry
 run first.
 

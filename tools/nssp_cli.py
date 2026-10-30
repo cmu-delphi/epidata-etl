@@ -1,6 +1,7 @@
 # /// script
 # requires-python = ">=3.12"
 # dependencies = [
+#     "boto3",
 #     "matplotlib",
 #     "pandas",
 #     "polars",
@@ -25,7 +26,7 @@ import multiprocessing
 import os
 import re
 import shutil
-import subprocess
+import sys
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from datetime import datetime
@@ -35,6 +36,9 @@ import matplotlib.pyplot as plt
 import polars as pl
 import requests
 import typer
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools.etlkit import s3_sync
 
 app = typer.Typer()
 
@@ -49,10 +53,9 @@ GITHUB_DOWNLOAD_OUTPUT_DIR = OUTPUT_DIR / "github_archive"
 ORGANIZED_DATA_DIR = OUTPUT_DIR / "organized_data"
 MANIFEST_PATH = OUTPUT_DIR / "manifest.csv"
 
-# Upload target -> tools/etl_utils.py profile (see PROFILE_AWS there for the buckets).
+# Upload target -> etl profile (see PROFILE_AWS in tools/etlkit/profiles.py for the buckets).
 S3_TARGETS = {"local": "local", "development": "dev", "production": "prod"}
 S3_NSSP_PREFIX = "nssp/"
-ETL_UTILS = PROJECT_DIR / "etl_utils.py"
 
 # Data Processing Configuration
 SCHEMA_OVERRIDES = {"hsa_nci_id": pl.Utf8, "fips": pl.Utf8, "county": pl.Utf8, "hsa": pl.Utf8}
@@ -522,7 +525,7 @@ def upload(
 
     Downloads the current remote nssp/ prefix to tools/nssp_raw_data/remote_backup_TIMESTAMP/
     before syncing, so the previous state can be restored locally if needed.
-    Both steps use `etl_utils.py s3-sync`, which compares file content and handles credentials.
+    Both steps use `etl s3 sync`, which compares file content and handles credentials.
     Defaults to dry-run; pass --no-dry-run to apply.
     """
     valid = [*S3_TARGETS.keys(), "both"]
@@ -530,7 +533,7 @@ def upload(
         if target is not None:
             print(f"Error: unknown target '{target}'.")
         print(f"Valid targets: {', '.join(valid)}")
-        print(f"  etl_utils profiles: {S3_TARGETS}")
+        print(f"  etl profiles: {S3_TARGETS}")
         raise typer.Exit(1)
 
     if not data_dir.exists():
@@ -547,23 +550,17 @@ def upload(
         print(f"\n{'=' * 60}")
         print(f"Target: {env_name} ({remote})")
 
-        backup_cmd = ["uv", "run", str(ETL_UTILS), "s3-sync", remote, f"{backup_dir}/", "--no-dry-run"]
-        upload_cmd = ["uv", "run", str(ETL_UTILS), "s3-sync", f"{data_dir}/", remote, "--delete"]
-
         if dry_run:
             if env_name != "local":
                 print(f"  Dry run: would back up {remote} -> {backup_dir}/")
-            subprocess.run(upload_cmd, check=True)
+            s3_sync.sync(f"{data_dir}/", remote, delete=True, dry_run=True)
         else:
             if env_name != "local":
                 print(f"  Backing up {remote} -> {backup_dir}/")
-                result = subprocess.run(backup_cmd)
-                if result.returncode != 0:
-                    print(f"  Error: backup failed (exit {result.returncode}), aborting upload.")
-                    raise typer.Exit(1)
+                s3_sync.sync(remote, f"{backup_dir}/", dry_run=False)
 
             print(f"  Uploading {data_dir}/ -> {remote} (--delete)")
-            subprocess.run(upload_cmd + ["--no-dry-run"], check=True)
+            s3_sync.sync(f"{data_dir}/", remote, delete=True, dry_run=False)
 
     print("\nDone.")
 

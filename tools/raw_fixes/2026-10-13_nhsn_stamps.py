@@ -11,10 +11,10 @@ Replaces made-up `T000000` stamps with `T150000` (11am Eastern in summer, 10am
 in winter), and deletes `T000000` files that duplicate a live pull in the same
 folder or the latest live pull before it. See docs/REPORT_TIME.md, "Fixing raw file timestamps".
 
-    uv run tools/etl_utils.py s3-sync prod:nhsn/ _local/prod_bucket_mirror/nhsn --no-dry-run
+    uv run tools/etl.py s3 sync prod:nhsn/ _local/prod_bucket_mirror/nhsn --no-dry-run
     uv run tools/raw_fixes/2026-10-13_nhsn_stamps.py
 
-Apply the result with `tools/etl_utils.py s3-apply-manifest`.
+Apply the result with `tools/etl.py s3 apply-manifest`.
 """
 
 import csv

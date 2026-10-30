@@ -32,9 +32,9 @@ There are two separate Postgres instances locally:
 
 ### Inspecting the data lake and databases
 
-Use `uv run tools/etl_utils.py` for S3 and Postgres access across environments (`--profile local|dev|prod`).
+Use `uv run tools/etl.py` for S3 and Postgres access across environments (`--profile local|dev|prod`).
 It handles credentials and clears the local minio `AWS_*` env vars for dev/prod, so do not call `aws` directly.
-Common commands: `s3-list-keys`, `s3-download`, `read-s3-file`, `execute-on-postgres`.
+Common commands: `pg sql`, `pg info`, `s3 ls`, `s3 cat`, `s3 get`, `s3 sync`. Run `--help` on any group.
 See `tools/README.md` for more.
 
 ## Formatting

@@ -1,8 +1,8 @@
-"""Tests for the upload-sync planner in tools/etl_utils.py (_plan_sync_up)."""
+"""Tests for the upload-sync planner in tools/etlkit/s3_sync.py (plan_sync_up)."""
 
 from pathlib import Path
 
-from tools.etl_utils import _local_md5, _plan_sync_up
+from tools.etlkit.s3_sync import local_md5, plan_sync_up
 
 
 def _write(path: Path, content: bytes) -> Path:
@@ -13,7 +13,7 @@ def _write(path: Path, content: bytes) -> Path:
 
 def _remote_entry(path: Path) -> dict:
     """A remote object summary that matches PATH exactly (-> skip)."""
-    return {"Size": path.stat().st_size, "ETag": f'"{_local_md5(path)}"'}
+    return {"Size": path.stat().st_size, "ETag": f'"{local_md5(path)}"'}
 
 
 def test_add_update_skip_delete(tmp_path):
@@ -28,7 +28,7 @@ def test_add_update_skip_delete(tmp_path):
         "nhsn/20231231/old.csv": {"Size": 1, "ETag": '"x"'},  # remote-only -> delete
     }
 
-    plan = _plan_sync_up([a, b, c], base, "nhsn/", remote, delete=True)
+    plan = plan_sync_up([a, b, c], base, "nhsn/", remote, delete=True)
     actions = {key: action for key, action, _ in plan}
     assert actions == {
         "nhsn/20240101/a.csv": "add",
@@ -46,5 +46,5 @@ def test_no_delete_omits_remote_only(tmp_path):
     base = tmp_path
     a = _write(base / "20240101/a.csv", b"aaa")
     remote = {"nhsn/20231231/old.csv": {"Size": 1, "ETag": '"x"'}}
-    plan = _plan_sync_up([a], base, "nhsn/", remote, delete=False)
+    plan = plan_sync_up([a], base, "nhsn/", remote, delete=False)
     assert [action for _, action, _ in plan] == ["add"]

@@ -1,4 +1,4 @@
-"""Tests for merge-archives in tools/etl_utils.py.
+"""Tests for `etl archive merge` in tools/etlkit/archive.py.
 
 The merge tree is <source>/<bucket>/<date>/file; merging drops the <bucket>
 component to produce <source>/<date>/file.
@@ -7,7 +7,7 @@ component to produce <source>/<date>/file.
 from pathlib import Path
 
 import pytest
-from tools.etl_utils import _merge_plan
+from tools.etlkit.archive import _merge_plan
 
 
 def _write(path: Path, content: bytes = b"data\n") -> Path:

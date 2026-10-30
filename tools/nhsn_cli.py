@@ -25,8 +25,8 @@
 
 **Deduplicate and upload:**
 
-    # dedup now lives in etl_utils (shared across pipelines):
-    uv run tools/etl_utils.py dedup-archive tools/nhsn_raw_data/organized_data --no-dry-run
+    # dedup is shared across pipelines:
+    uv run tools/etl.py archive dedup tools/nhsn_raw_data/organized_data --no-dry-run
     uv run tools/nhsn_cli.py upload local --no-dry-run
     uv run tools/nhsn_cli.py upload development --no-dry-run
     uv run tools/nhsn_cli.py upload production --no-dry-run

@@ -20,7 +20,7 @@
 --
 -- Run at merge time. Safe to re-run (WHERE clauses are no-ops once applied).
 -- On dev/prod the tables are billions of rows; run it through
--- `tools/etl_utils.py migrate-claims-fill-method` instead, which applies the
+-- `tools/etl.py oneoff claims-fill-method` instead, which applies the
 -- same UPDATE in ctid batches with the fill_method indexes dropped and rebuilt.
 -- TRIGGER USER, not ALL: the FK system trigger needs superuser to disable.
 -- The trigger toggles live inside the transaction so an abort leaves the
