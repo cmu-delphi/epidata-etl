@@ -160,8 +160,9 @@ load-minio-test-data:
     # The geomap crosswalk build reads raw inputs (geocorr_YYYYMMDD.csv[.gz] and
     # census_regions_divisions.csv) directly from S3, so sync those too. Gzipped
     # geocorr exports are already covered by the *.csv.gz rule above; this picks
-    # up the plain-.csv inputs (census table and any uncompressed geocorr).
-    aws s3 cp "tests/data/full/geomap" "s3://localdev/geomap/" --recursive --exclude "*" --include "*.csv"
+    # up the plain-.csv inputs (census table and any uncompressed geocorr) and the
+    # .xls/.xlsx source caches under sources/.
+    aws s3 cp "tests/data/full/geomap" "s3://localdev/geomap/" --recursive --exclude "*" --include "*.csv" --include "*.xls" --include "*.xlsx"
 
 
 # Clear existing bucket. Not always needed, but sometimes handy.
