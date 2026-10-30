@@ -458,6 +458,11 @@ build-local-netdebug:
 crosswalk-push *args:
     #!/usr/bin/env bash
     set -euo pipefail
+    # --delete would prune every remote key outside the patterns (parquets, sources/).
+    if [[ " {{args}} " == *" --delete "* ]]; then
+        echo "crosswalk-push does not support --delete" >&2
+        exit 1
+    fi
     ts="$(date +%Y%m%dT%H%M%S)"
     for p in dev prod; do
         if [[ " {{args}} " == *" --no-dry-run "* ]]; then
