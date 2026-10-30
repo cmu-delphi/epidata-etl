@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 from airflow.sdk import Param
 
@@ -171,8 +172,8 @@ VERBOSE_TIMESTAMP_FORMAT = "YYYY-MM-DDTHH:mm:ss"
 VERBOSE_TIMESTAMP_DATETIME_FORMAT = "%Y-%m-%dT%H:%M:%S"
 TIMESTAMP_REGEX = r"\d{4}\d{2}\d{2}T\d{2}\d{2}\d{2}"
 
-AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
-BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
+# Resolved from this file's location (the project root locally, /usr/local/airflow in the container).
+BASE_SQL_PATH = str(Path(__file__).resolve().parents[3] / "include" / "sql")
 
 # connection ids
 AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET", "localdev")
