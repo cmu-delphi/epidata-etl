@@ -61,10 +61,12 @@ def _run(
         files.append(path)
     files = sorted(files)
     col_sets = {f: _dedup_get_columns(f) for f in files}
-    components = _dedup_find_components(
+    components, hashes = _dedup_find_components(
         files, col_sets, superset=superset, normalize_numeric=normalize_numeric, string_columns=string_columns
     )
-    to_delete, to_move, cross_kept = _dedup_plan(components, col_sets, tmp_path, move_to_earliest=move_to_earliest)
+    to_delete, to_move, cross_kept = _dedup_plan(
+        components, col_sets, hashes, tmp_path, move_to_earliest=move_to_earliest
+    )
     return files, col_sets, components, to_delete, to_move, cross_kept
 
 
@@ -172,19 +174,19 @@ def test_ignore_column_collapses_spurious_metadata(tmp_path):
 
     # Without ignoring buildnumber: distinct -> not duplicates.
     col_sets = {f: _dedup_get_columns(f) for f in files}
-    comps = _dedup_find_components(
+    comps, hashes = _dedup_find_components(
         files, col_sets, superset=True, normalize_numeric=True, string_columns=DEDUP_STRING_COLUMNS
     )
-    to_delete, _, _ = _dedup_plan(comps, col_sets, tmp_path, move_to_earliest=False)
+    to_delete, _, _ = _dedup_plan(comps, col_sets, hashes, tmp_path, move_to_earliest=False)
     assert to_delete == []
 
     # Ignoring buildnumber: the column is dropped from the sets -> duplicates.
     ignore = frozenset({"buildnumber"})
     col_sets = {f: _dedup_get_columns(f, ignore=ignore) for f in files}
-    comps = _dedup_find_components(
+    comps, hashes = _dedup_find_components(
         files, col_sets, superset=True, normalize_numeric=True, string_columns=DEDUP_STRING_COLUMNS
     )
-    to_delete, _, _ = _dedup_plan(comps, col_sets, tmp_path, move_to_earliest=False)
+    to_delete, _, _ = _dedup_plan(comps, col_sets, hashes, tmp_path, move_to_earliest=False)
     assert to_delete == [tmp_path / b]  # later date dropped, earliest kept
 
 
@@ -205,10 +207,10 @@ def test_parquet_date_matches_csv_string_date(tmp_path):
 
     files = sorted([csv_file, pq_file])
     col_sets = {f: _dedup_get_columns(f) for f in files}
-    components = _dedup_find_components(
+    components, hashes = _dedup_find_components(
         files, col_sets, superset=True, normalize_numeric=True, string_columns=DEDUP_STRING_COLUMNS
     )
-    to_delete, _, _ = _dedup_plan(components, col_sets, tmp_path, move_to_earliest=False)
+    to_delete, _, _ = _dedup_plan(components, col_sets, hashes, tmp_path, move_to_earliest=False)
     assert len(to_delete) == 1  # the two are recognized as duplicates
 
 
@@ -241,3 +243,16 @@ def test_three_way_merge(tmp_path):
     assert len(to_move) == 1
     assert to_move[0][1].parent == (tmp_path / "prod" / "20241115")
     assert sum(cross_kept.values()) == 1
+
+
+def test_superset_never_merges_conflicting_richer_files(tmp_path):
+    """A smaller file matching two richer files that disagree must not make one delete the other."""
+    prod = "prod/20241115/main_20241115T000000.csv.gz"
+    bucket_a = "bucket/20241120/main_20241120T100000.parquet"
+    bucket_b = "bucket/20241122/main_20241122T110111.parquet"
+    other_bucket_row = {**BUCKET_ROW, "totalconfrsv": "20"}
+    _, _, components, to_delete, _, _ = _run(
+        tmp_path, [(prod, PROD_ROW), (bucket_a, BUCKET_ROW), (bucket_b, other_bucket_row)]
+    )
+    assert any(len(v) == 3 for v in components.values())  # union-find still links all three
+    assert to_delete == [tmp_path / prod]

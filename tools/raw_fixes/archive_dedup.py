@@ -102,13 +102,17 @@ def _dedup_find_components(
     superset: bool,
     normalize_numeric: bool,
     string_columns: frozenset[str],
-) -> dict[Path, list[Path]]:
-    """Group files into connected components of mutual duplicates (union-find).
+) -> tuple[dict[Path, list[Path]], dict[tuple[Path, tuple[str, ...]], str]]:
+    """Group files into connected components of candidate duplicates (union-find).
 
     With superset matching, every file whose columns are a superset of some
     distinct column set Si is hashed on Si; files sharing a hash under any Si are
     unioned, so cross-schema dups (matched on the smaller schema) join the same
     component. Without it, files are matched only on their own full column set.
+
+    Returns (components, hashes), where hashes maps (file, sorted columns) to the
+    file's data hash on those columns. A component can hold files that disagree
+    on columns outside the shared ones, so `_dedup_plan` re-checks each delete.
     """
     if superset:
         distinct = list({col_sets[f] for f in files})
@@ -151,17 +155,24 @@ def _dedup_find_components(
     components: dict[Path, list[Path]] = defaultdict(list)
     for f in files:
         components[_find(f)].append(f)
-    return dict(components)
+    hashes = {(f, si_key): h for f, si_key, h in results}
+    return dict(components), hashes
 
 
 def _dedup_plan(
     components: dict[Path, list[Path]],
     col_sets: dict[Path, frozenset[str]],
+    hashes: dict[tuple[Path, tuple[str, ...]], str],
     data_dir: Path,
     *,
     move_to_earliest: bool,
 ) -> tuple[list[Path], list[tuple[Path, Path]], Counter]:
-    """Pick keep/delete/move for each duplicate component (richest, earliest date)."""
+    """Pick keep/delete/move for each duplicate component (richest, earliest date).
+
+    A file is deleted only if the kept file has all of its columns and the same
+    data on them. Files in the component that the kept file doesn't cover go
+    through the same selection again among themselves.
+    """
 
     def _source(f: Path) -> str:
         return f.relative_to(data_dir).parts[0]
@@ -176,12 +187,23 @@ def _dedup_plan(
     to_move: list[tuple[Path, Path]] = []
     cross_source_kept: Counter = Counter()
 
+    def _covers(keep: Path, f: Path) -> bool:
+        key = tuple(sorted(col_sets[f]))
+        return col_sets[f] <= col_sets[keep] and hashes.get((keep, key)) == hashes[(f, key)]
+
+    dup_sets: list[tuple[Path, list[Path]]] = []
     for comp in components.values():
-        if len(comp) <= 1:
-            continue
-        max_cols = max(len(col_sets[f]) for f in comp)
-        keep = min((f for f in comp if len(col_sets[f]) == max_cols), key=_date)
-        deletes = [f for f in comp if f != keep]
+        remaining = list(comp)
+        while len(remaining) > 1:
+            max_cols = max(len(col_sets[f]) for f in remaining)
+            keep = min((f for f in remaining if len(col_sets[f]) == max_cols), key=_date)
+            deletes = [f for f in remaining if f != keep and _covers(keep, f)]
+            remaining = [f for f in remaining if f != keep and f not in deletes]
+            if deletes:
+                dup_sets.append((keep, deletes))
+
+    for keep, deletes in dup_sets:
+        comp = [keep, *deletes]
         is_cross = len({_source(f) for f in comp}) > 1
         if is_cross:
             cross_source_kept[_source(keep)] += 1
@@ -290,12 +312,13 @@ def dedup(
             col_sets = dict(zip(files, pool.map(partial(_dedup_get_columns, ignore=ignored), files)))
         distinct = sorted({len(c) for c in col_sets.values()})
         print(f"Distinct column counts: {distinct}")
-        components = _dedup_find_components(
+        components, hashes = _dedup_find_components(
             files, col_sets, superset=superset, normalize_numeric=normalize_numeric, string_columns=string_columns
         )
-        to_delete, to_move, cross = _dedup_plan(components, col_sets, data_dir, move_to_earliest=move_to_earliest)
-        dup_sets = sum(1 for c in components.values() if len(c) > 1)
-        print(f"  {name}: {dup_sets} duplicate set(s), {len(to_delete)} to delete, {len(to_move)} to move")
+        to_delete, to_move, cross = _dedup_plan(
+            components, col_sets, hashes, data_dir, move_to_earliest=move_to_earliest
+        )
+        print(f"  {name}: {len(to_delete)} to delete, {len(to_move)} to move")
         all_delete += to_delete
         all_move += to_move
         cross_total += cross
