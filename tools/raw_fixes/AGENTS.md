@@ -24,7 +24,7 @@ Once a script has run, it is frozen (see the root `AGENTS.md`).
 
 ## Shared primitives
 
-- `tools/etlkit/archive.py`: decides which raw files are duplicates.
+- `tools/raw_fixes/archive_dedup.py`: decides which raw files are duplicates.
   - `file_columns`, `data_hash`: the hash ignores row order and column dtype, so a
     csv and a parquet copy of one snapshot compare equal.
   - `find_duplicate_components`: groups candidate duplicates, including files whose

@@ -1,7 +1,7 @@
 """An rsync-like sync over the profile system.
 
 Endpoints are either a local path or "<profile>:<prefix>" (e.g. prod:geomap/).
-`sync` is the entry point; `etl s3 sync` and nssp_cli's upload call it.
+`sync` is the entry point for `etl s3 sync`; `upload_archive` wraps it for the source CLIs' upload commands.
 """
 
 import contextlib
@@ -269,3 +269,75 @@ def sync(
     else:
         sync_across(src_profile, src_loc, dst_profile, dst_loc, delete=delete, dry_run=dry_run)
     print("\n(Dry run — nothing changed.)" if dry_run else "\nDone.")
+
+
+# Upload target names the source CLIs accept -> etl profile.
+UPLOAD_TARGETS = {"local": Profile.local, "development": Profile.dev, "production": Profile.prod}
+
+
+def upload_archive(
+    target: Optional[str],
+    data_dir: Path,
+    prefix: str,
+    backup_root: Path,
+    *,
+    delete: bool = False,
+    dry_run: bool = True,
+) -> None:
+    """Back up PREFIX in TARGET's bucket, then sync the local archive DATA_DIR up to it.
+
+    TARGET is a key of UPLOAD_TARGETS or 'both' (development and production). The remote
+    prefix is first downloaded to BACKUP_ROOT/remote_backup_<target>_<timestamp>/ (not for
+    local), and the upload aborts if that fails. DELETE also removes remote files that are
+    missing locally.
+    """
+    from datetime import datetime
+
+    valid = [*UPLOAD_TARGETS, "both"]
+    if target not in valid:
+        if target is not None:
+            typer.echo(f"Error: unknown target '{target}'.", err=True)
+        typer.echo(f"Valid targets: {', '.join(valid)}", err=True)
+        typer.echo(f"  etl profiles: { {k: v.value for k, v in UPLOAD_TARGETS.items()} }", err=True)
+        raise typer.Exit(1)
+    if not data_dir.exists():
+        typer.echo(f"Error: data directory not found: {data_dir}", err=True)
+        raise typer.Exit(1)
+
+    names = ["development", "production"] if target == "both" else [target]
+    timestamp = datetime.now().strftime("%Y%m%dT%H%M%S")
+    for name in names:
+        profile = UPLOAD_TARGETS[name]
+        remote = f"{profile.value}:{prefix}"
+        print(f"\n{'=' * 60}")
+        print(f"Target: {name} ({remote})")
+
+        if profile != Profile.local:
+            backup_dir = backup_root / f"remote_backup_{name}_{timestamp}"
+            if dry_run:
+                print(f"  Dry run: would back up {remote} -> {backup_dir}/")
+            else:
+                print(f"  Backing up {remote} -> {backup_dir}/")
+                sync(remote, f"{backup_dir}/", dry_run=False)
+
+        sync(f"{data_dir}/", remote, delete=delete, dry_run=dry_run)
+
+
+def upload_command(prefix: str, data_dir: Path, backup_root: Path):
+    """Build the `upload` command shared by the source CLIs; register it with `app.command("upload")(...)`."""
+
+    def upload(
+        target: Optional[str] = typer.Argument(None, help="'local', 'development', 'production', or 'both'."),
+        data_dir: Path = data_dir,
+        delete: bool = typer.Option(False, help="Also delete remote files that are missing locally."),
+        dry_run: bool = True,
+    ):
+        upload_archive(target, data_dir, prefix, backup_root, delete=delete, dry_run=dry_run)
+
+    upload.__doc__ = f"""Back up the remote {prefix} prefix, then sync DATA_DIR to it.
+
+    The backup lands in {backup_root}/remote_backup_TARGET_TIMESTAMP/ (skipped for local).
+    Only new or changed files upload; pass --delete to also remove remote files missing locally.
+    Defaults to dry-run; pass --no-dry-run to apply.
+    """
+    return upload

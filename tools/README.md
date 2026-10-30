@@ -152,7 +152,7 @@ uv run tools/etl.py sftp ls --date 2026-03-15
 uv run tools/etl.py sftp get <filename>
 ```
 
-The geomap crosswalk recipes are documented under §Geo Crosswalk below. `etlkit/archive.py`
+The geomap crosswalk recipes are documented under §Geo Crosswalk below. `raw_fixes/archive_dedup.py`
 holds the raw-archive dedup primitives used by one-off scripts; see
 [raw_fixes/AGENTS.md](raw_fixes/AGENTS.md).
 
