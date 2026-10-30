@@ -15,6 +15,10 @@ in general, for running python in this project use `uv run` rather than the syst
 - Test the behaviour of external services (Airflow REST, S3) against the real service in integration tests, never with fakes. A fake encodes our assumptions about the API, and wrong assumptions are where our bugs come from.
 - When a refactor breaks a mock-heavy test of glue code, delete the test rather than port it. Don't suggest restoring such tests.
 
+## Historical code
+
+- `tools/raw_fixes/` scripts and the migrations marked applied in `include/sql/migrations/AGENTS.md` have already run. They are kept as a record of what was done. Review them only for whether they match what was run. Don't suggest hardening, refactors or follow-up steps.
+
 ## Airflow setup
 
 This project uses [Astronomer](https://www.astronomer.io/) to manage Airflow deployments.
