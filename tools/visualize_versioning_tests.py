@@ -6,7 +6,10 @@
 #     "typer",
 # ]
 # ///
-"""Visualize versioning test data as interactive timelines.
+"""Visualize versioning test scenarios as interactive timelines.
+
+Reads the scenario directories that tests/common/test_versioning_scenarios.py writes to
+tests/data/full/versioning/, so run that test first.
 
 This tool creates a plotly visualization showing:
 - X-axis: Source timestamp (when data claims to be from)
@@ -75,6 +78,7 @@ def ensure_datetime(dt):
 
 
 DEFAULT_VERSIONING_DIR = Path(__file__).parent.parent / "tests/data/full/versioning"
+RUN_TESTS_HINT = "Run `uv run pytest tests/common/test_versioning_scenarios.py` first to write the scenarios."
 
 
 def _visualize_one(test_data_dir: Path, snapshot_file: Path | None, output: Path | None) -> None:
@@ -338,7 +342,7 @@ def create_visualization(
     test_data_dir: Annotated[
         Path | None,
         typer.Argument(
-            help="Directory containing IPTest_*.csv files. Defaults to all scenarios in tests/data/full/versioning/."
+            help="Scenario name or directory containing IPTest_*.csv files. Defaults to all scenarios in tests/data/full/versioning/."
         ),
     ] = None,
     snapshot_file: Annotated[
@@ -359,15 +363,18 @@ def create_visualization(
     """
     if test_data_dir is None:
         if not DEFAULT_VERSIONING_DIR.exists():
-            typer.echo(f"Error: Default versioning directory not found: {DEFAULT_VERSIONING_DIR}", err=True)
+            typer.echo(f"Error: {DEFAULT_VERSIONING_DIR} not found. {RUN_TESTS_HINT}", err=True)
             raise typer.Exit(1)
         scenario_dirs = sorted(d for d in DEFAULT_VERSIONING_DIR.iterdir() if d.is_dir())
         for scenario_dir in scenario_dirs:
             typer.echo(f"\n--- {scenario_dir.name} ---")
             _visualize_one(scenario_dir, snapshot_file=None, output=None)
     else:
+        # A bare scenario name resolves to its directory under tests/data/full/versioning/.
+        if not test_data_dir.exists() and len(test_data_dir.parts) == 1:
+            test_data_dir = DEFAULT_VERSIONING_DIR / test_data_dir
         if not test_data_dir.exists():
-            typer.echo(f"Error: Test data directory not found: {test_data_dir}", err=True)
+            typer.echo(f"Error: {test_data_dir} not found. {RUN_TESTS_HINT}", err=True)
             raise typer.Exit(1)
         _visualize_one(test_data_dir, snapshot_file=snapshot_file, output=output)
 

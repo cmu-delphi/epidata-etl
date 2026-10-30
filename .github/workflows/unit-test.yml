@@ -58,9 +58,6 @@ jobs:
       - name: Lint
         run: |
           uv run ruff check dags
-      - name: Generate versioning tests
-        run: |
-          uv run tools/generate_test_cases.py
       - name: Test with pytest
         run: |
           uv run pytest --cov=dags --cov-config=pyproject.toml

@@ -1,24 +1,16 @@
-# /// script
-# requires-python = ">=3.12"
-# dependencies = [
-#     "polars",
-#     "typer",
-# ]
-# ///
-"""Generate test case CSV files from declarative scenario definitions.
+"""Declarative versioning test scenarios and a writer that turns them into CSV fixtures.
 
-See README.md for more information.
+Each scenario is a timeline of insertions plus the version ranges they should produce.
+`write_scenario` writes one scenario directory: IPTest_{nominal}v{actual}.csv input files,
+metadata.txt and expected_timeline.csv. test_versioning_scenarios.py regenerates all of
+them on every run, and tools/visualize_versioning_tests.py plots them.
 """
 
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated
 
 import polars as pl
-import typer
-
-app = typer.Typer(help="Generate test case CSV files from declarative scenario definitions.")
 
 
 @dataclass
@@ -39,158 +31,57 @@ class Scenario:
     category: str = "uncategorized"
 
 
-def generate_csv_files(scenario: Scenario, output_dir: Path, dry_run: bool = False) -> dict[str, Path]:
-    """Generate IPTest_*.csv files from a scenario's timeline."""
-    # All rows with a distinct (report_ts_nominal, report_ts_actual) belong to a
-    # single file. So we group and sort for consistency.
-    insertion_groups: dict[tuple[str, str], list[tuple[str, int | float]]] = {}
+def write_scenario(scenario: Scenario, output_dir: Path) -> None:
+    """Write a scenario's input CSVs, metadata.txt and expected_timeline.csv into output_dir."""
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    # All rows with a distinct (report_ts_nominal, report_ts_actual) belong to one file.
+    groups: dict[tuple[str, str], list[tuple[str, int | float]]] = {}
     for report_ts_nominal, report_ts_actual, key, value in scenario.timeline:
-        group_key = (report_ts_nominal, report_ts_actual)
-        if group_key not in insertion_groups:
-            insertion_groups[group_key] = []
-        insertion_groups[group_key].append((key, value))
+        groups.setdefault((report_ts_nominal, report_ts_actual), []).append((key, value))
 
-    # Each scenario will insert files in order of report timestamp actual
-    # (report timestamp nominal breaks ties, but this should never happen), so
-    # we label the files accordingly.
-    sorted_groups = sorted(insertion_groups.items(), key=lambda x: (x[0][1], x[0][0]))
-    generated_files = {}
-    for (report_ts_nominal, report_ts_actual), data in sorted_groups:
-        report_ts_nominal_label = report_ts_nominal.replace("-", "")
-        report_ts_actual_label = report_ts_actual.replace("-", "")
-        filename = f"IPTest_{report_ts_nominal_label}v{report_ts_actual_label}.csv"
-        filepath = output_dir / filename
-        df = pl.from_records(data, schema=["key", "value"], orient="row")
-        if dry_run:
-            typer.echo(f"[DRY RUN] Would create {filename}:")
-            typer.echo(f"  Report timestamp nominal: {report_ts_nominal}")
-            typer.echo(f"  Report timestamp actual: {report_ts_actual}")
-            typer.echo(f"  Rows: {len(df)}")
-            for row in df.iter_rows(named=True):
-                typer.echo(f"    {row['key']}: {row['value']}")
-        else:
-            output_dir.mkdir(parents=True, exist_ok=True)
-            df.write_csv(filepath)
-            typer.echo(f"Created {filename} ({len(df)} rows)")
+    file_lines = []
+    # Files are inserted in report_ts_actual order (report_ts_nominal breaks ties).
+    for (report_ts_nominal, report_ts_actual), data in sorted(groups.items(), key=lambda x: (x[0][1], x[0][0])):
+        filename = f"IPTest_{report_ts_nominal.replace('-', '')}v{report_ts_actual.replace('-', '')}.csv"
+        pl.from_records(data, schema=["key", "value"], orient="row").write_csv(output_dir / filename)
+        kind = "PATCH" if report_ts_nominal != report_ts_actual else "FORWARD"
+        file_lines.append(
+            f"#   {filename}: report_ts_nominal={report_ts_nominal}, report_ts_actual={report_ts_actual} ({kind})"
+        )
 
-        generated_files[filename] = {
-            "path": filepath,
-            "report_ts_nominal": report_ts_nominal,
-            "report_ts_actual": report_ts_actual,
-            "rows": len(df),
-        }
-
-    return generated_files
-
-
-def generate_metadata(scenario: Scenario, generated_files: dict, output_path: Path, dry_run: bool = False):
-    """Generate a metadata file describing the scenario and expected outputs."""
     lines = [
         f"# Scenario: {scenario.name}",
         f"# Category: {scenario.category}",
         f"# Description: {scenario.description}",
         "#",
         "# Generated files:",
+        *sorted(file_lines),
+        "#",
+        "# Expected case types:",
+        ",".join(row[5] for row in scenario.expected_ranges),
+        "#",
+        "# Expected version ranges:",
+        "# Format: (report_ts_nominal_start, report_ts_nominal_end, key, value, report_ts_actual, case_type)",
     ]
+    for start, end, key, value, actual, case_type in scenario.expected_ranges:
+        end_str = end if end is not None else "NULL"
+        lines.append(f"#   ({start!r}, {end_str!r}, {key!r}, {value}, {actual!r}, {case_type!r})")
+    (output_dir / "metadata.txt").write_text("\n".join(lines) + "\n")
 
-    for filename, info in sorted(generated_files.items()):
-        report_ts_nominal = info["report_ts_nominal"]
-        report_ts_actual = info["report_ts_actual"]
-        is_patch = report_ts_nominal != report_ts_actual
-        patch_indicator = " (PATCH)" if is_patch else " (FORWARD)"
-        lines.append(
-            f"#   {filename}: report_ts_nominal={report_ts_nominal}, report_ts_actual={report_ts_actual}{patch_indicator}"
-        )
-
-    lines.extend(["#", "# Expected case types:", ",".join(row[5] for row in scenario.expected_ranges)])
-
-    lines.extend(
-        [
-            "#",
-            "# Expected version ranges:",
-            "# Format: (report_ts_nominal_start, report_ts_nominal_end, key, value, report_ts_actual, case_type)",
-        ]
-    )
-
-    for (
-        report_ts_nominal_start,
-        report_ts_nominal_end,
-        key,
-        value,
-        report_ts_actual,
-        case_type,
-    ) in scenario.expected_ranges:
-        report_ts_nominal_end_str = report_ts_nominal_end if report_ts_nominal_end is not None else "NULL"
-        lines.append(
-            f"#   ({report_ts_nominal_start!r}, {report_ts_nominal_end_str!r}, {key!r}, {value}, {report_ts_actual!r}, {case_type!r})"
-        )
-
-    content = "\n".join(lines) + "\n"
-
-    if dry_run:
-        typer.echo(f"\n[DRY RUN] Would create metadata file at {output_path}:")
-        typer.echo(content)
-    else:
-        output_path.write_text(content)
-        typer.echo(f"Created metadata: {output_path}")
-
-
-def generate_expected_timeline(scenario: Scenario, output_path: Path, dry_run: bool = False) -> None:
-    """Generate the expected timeline for a scenario."""
-    df = pl.from_records(
+    pl.from_records(
         scenario.expected_ranges,
         schema=["report_ts_nominal_start", "report_ts_nominal_end", "key", "value", "report_ts_actual", "case_type"],
         orient="row",
-    )
-    if dry_run:
-        typer.echo(f"\n[DRY RUN] Would create expected timeline file at {output_path}:")
-        typer.echo(df)
-    else:
-        df.write_csv(output_path)
-        typer.echo(f"Created expected timeline: {output_path}")
+    ).write_csv(output_dir / "expected_timeline.csv")
 
 
-@app.command()
-def generate(
-    output_dir: Annotated[
-        Path,
-        typer.Option("--output-dir", "-o", help="Base directory for generated files"),
-    ] = Path("tests/data/full/versioning"),
-    dry_run: Annotated[
-        bool,
-        typer.Option("--dry-run", "-n", help="Show what would be generated without writing files"),
-    ] = False,
-    clear: Annotated[
-        bool,
-        typer.Option("--clear/--no-clear", help="Clear the output directory before generating"),
-    ] = True,
-):
-    """Generate CSV files and metadata for all scenarios."""
-    scenarios = get_all_scenarios()
-
-    if clear and not dry_run and output_dir.exists():
-        typer.echo(f"Clearing existing directory: {output_dir}")
-        shutil.rmtree(output_dir)
-
-    typer.echo(f"Generating all {len(scenarios)} scenarios...")
-    typer.echo(f"Base output directory: {output_dir}\n")
-
-    for scenario_name in sorted(scenarios.keys()):
-        scenario = scenarios[scenario_name]
-        scenario_output_dir = output_dir / scenario_name
-
-        typer.echo(f"Generating scenario: {scenario.name}")
-        typer.echo(f"Category: {scenario.category}")
-        typer.echo(f"Description: {scenario.description}")
-        typer.echo(f"Output directory: {scenario_output_dir}")
-        typer.echo()
-
-        generated_files = generate_csv_files(scenario, scenario_output_dir, dry_run)
-        generate_metadata(scenario, generated_files, scenario_output_dir / "metadata.txt", dry_run)
-        generate_expected_timeline(scenario, scenario_output_dir / "expected_timeline.csv", dry_run)
-
-        if not dry_run:
-            typer.echo(f"\n✓ Successfully generated {len(generated_files)} CSV files for scenario '{scenario_name}'")
+def write_all(base_dir: Path) -> None:
+    """Replace base_dir with one directory per scenario."""
+    if base_dir.exists():
+        shutil.rmtree(base_dir)
+    for name, scenario in get_all_scenarios().items():
+        write_scenario(scenario, base_dir / name)
 
 
 def get_all_scenarios() -> dict[str, Scenario]:
@@ -752,6 +643,3 @@ def get_all_scenarios() -> dict[str, Scenario]:
 
     return scenarios
 
-
-if __name__ == "__main__":
-    app()
