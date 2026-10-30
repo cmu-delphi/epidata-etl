@@ -1,6 +1,7 @@
 # /// script
 # requires-python = ">=3.12"
 # dependencies = [
+#     "boto3",
 #     "duckdb",
 #     "polars",
 #     "pyarrow",
@@ -8,6 +9,8 @@
 # ]
 # ///
 """NCHS Mortality version history downloader (direct MySQL pull).
+
+Historical: a one-time workflow, kept for reference; see tools/raw_fixes/README.md.
 
 Downloads all published versions of NCHS mortality signals from the production
 epidata MySQL database (epimetric_full) and writes one parquet per issue date,
@@ -17,20 +20,23 @@ Requires env vars: EPIDATA_PROD_HOST, EPIDATA_PROD_PORT, EPIDATA_PROD_USER,
 EPIDATA_PROD_PASSWORD.
 
 Usage:
-    uv run tools/nchs_cli.py check-source        # inspect available sources/signals
-    uv run tools/nchs_cli.py fetch               # raw download to nchs_raw_data/
-    uv run tools/nchs_cli.py fetch-split         # split by issue date into organized_data/
-    uv run tools/nchs_cli.py upload-split local --no-dry-run
-    uv run tools/nchs_cli.py upload-split development --no-dry-run
-    uv run tools/nchs_cli.py upload-split production --no-dry-run
+    uv run tools/raw_fixes/nchs_cli.py check-source        # inspect available sources/signals
+    uv run tools/raw_fixes/nchs_cli.py fetch               # raw download to nchs_raw_data/
+    uv run tools/raw_fixes/nchs_cli.py fetch-split         # split by issue date into organized_data/
+    uv run tools/raw_fixes/nchs_cli.py upload local --no-dry-run
+    uv run tools/raw_fixes/nchs_cli.py upload development --no-dry-run
+    uv run tools/raw_fixes/nchs_cli.py upload production --no-dry-run
 """
 
 import os
-import subprocess
+import sys
 from pathlib import Path
 
 import polars as pl
 import typer
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tools.etlkit import s3_sync
 
 app = typer.Typer()
 
@@ -62,15 +68,6 @@ RAW_PARQUET_PATH = OUTPUT_DIR / "covidcast_version_history_raw.parquet"
 ORGANIZED_DIR = OUTPUT_DIR / "organized_data"
 
 S3_NCHS_PREFIX = "nchs_mortality/"
-S3_BUCKETS = {
-    "development": "delphi-source-stash-test",
-    "production": "delphi-data-ops-s3-production",
-}
-S3_AWS_PROFILES = {
-    "development": "delphi-etl-development",
-    "production": "delphi-etl-production",
-}
-S3_LOCAL_BUCKET = "localdev"
 
 
 # --- HELPERS ---
@@ -306,57 +303,7 @@ def fetch_split(
     print("\nDone.")
 
 
-@app.command()
-def upload_split(
-    target: str = typer.Argument(help="Target: 'development', 'production', 'local', or 'both'"),
-    data_dir: Path = ORGANIZED_DIR,
-    dry_run: bool = True,
-):
-    """Sync organized_data/ to the nchs_mortality/ S3 prefix (mirrors NHSN upload pattern).
-
-    Uses aws s3 sync so only new/changed files are transferred.
-    Defaults to dry-run; pass --no-dry-run to apply.
-    """
-    valid = [*S3_BUCKETS.keys(), "both", "local"]
-    if target not in valid:
-        print(f"Error: unknown target '{target}'. Valid: {', '.join(valid)}")
-        raise typer.Exit(1)
-
-    if not data_dir.exists():
-        print(f"Error: data directory not found: {data_dir}. Run `fetch-split` first.")
-        raise typer.Exit(1)
-
-    minio_vars = {
-        "AWS_ENDPOINT_URL",
-        "AWS_ENDPOINT_URL_S3",
-        "AWS_ACCESS_KEY_ID",
-        "AWS_SECRET_ACCESS_KEY",
-        "AWS_SESSION_TOKEN",
-    }
-    aws_env = {k: v for k, v in os.environ.items() if k not in minio_vars}
-
-    targets = list(S3_BUCKETS.keys()) if target == "both" else [target]
-
-    for env_name in targets:
-        bucket = S3_LOCAL_BUCKET if env_name == "local" else S3_BUCKETS[env_name]
-        target_env = os.environ.copy() if env_name == "local" else aws_env
-        remote = f"s3://{bucket}/{S3_NCHS_PREFIX}"
-        profile = S3_AWS_PROFILES.get(env_name)
-        sync_cmd = ["aws", "s3", "sync", str(data_dir) + "/", remote]
-        if profile:
-            sync_cmd = ["aws", "--profile", profile, "s3", "sync", str(data_dir) + "/", remote]
-
-        print(f"\n{'=' * 60}")
-        print(f"Target: {env_name} ({bucket})")
-
-        if dry_run:
-            print(f"  Dry run: would sync {data_dir}/ -> {remote}")
-            subprocess.run(sync_cmd + ["--dryrun"], check=True, env=target_env)
-        else:
-            print(f"  Syncing {data_dir}/ -> {remote}")
-            subprocess.run(sync_cmd, check=True, env=target_env)
-
-    print("\nDone.")
+app.command("upload")(s3_sync.upload_command(S3_NCHS_PREFIX, ORGANIZED_DIR, backup_root=OUTPUT_DIR))
 
 
 if __name__ == "__main__":

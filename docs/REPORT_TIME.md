@@ -151,7 +151,7 @@ Archive tools that write made-up stamps:
 |---|---|
 | `tools/raw_fixes/nssp_cli.py` | `T090000`, meant as 9am Eastern. Bumps to `T090001` and up on conflicts |
 | `tools/raw_fixes/nhsn_cli.py` (`format_prod_archive`) | `T000000` |
-| `tools/nchs_cli.py:302` | `T000000` |
+| `tools/raw_fixes/nchs_cli.py` | `T000000` |
 | `dags/delphi_rvdss/rvdss_backfill_asset.py:83` | `T000000` |
 | `tools/legacy_data/flusurv_to_pseudo_raw.py:121` | `T000000` |
 | `tools/legacy_data/fluview_to_pseudo_raw.py:164`, `fluview_archive_to_raw.py:120` | `T000000`. With `--all-pulls`, `fluview_archive_to_raw.py:102` keeps the archive's own time, zone unknown |

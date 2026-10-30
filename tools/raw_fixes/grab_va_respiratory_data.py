@@ -10,6 +10,8 @@
 
 """VA Respiratory Archive CLI.
 
+Historical: a one-time workflow, kept for reference; see tools/raw_fixes/README.md.
+
 This script allows developers and operators to scrape and download historical
 VA Respiratory CSV files directly from the VA Accesstocare website and archive them to S3.
 """

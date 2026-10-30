@@ -5,11 +5,16 @@ buckets came to be. Nothing runs on a schedule.
 
 - `YYYY-MM-DD_<source>_<fix>.{py,csv}`: raw-file fixes applied as manifests with
   `etl s3 apply-manifest`; see [docs/REPORT_TIME.md](../../docs/REPORT_TIME.md).
-- `nhsn_cli.py`, `nssp_cli.py`: **historical.** They built the NHSN and NSSP raw
-  archives from prod-server backups, forecasting-team buckets and GitHub snapshots,
-  then deduped and uploaded them. That migration is done, and the input data under
-  `tools/nhsn_raw_data/` and `tools/nssp_raw_data/` may no longer exist. The docs
-  below describe the workflow as it was run.
+- `va_respiratory_split.py`: builds the manifest that moved `va_respiratory/` keys to
+  the separate cases and vaccinations prefixes.
+- Historical backfills. Each built a source's raw archive once and uploaded it; the
+  input data under `tools/` may no longer exist.
+  - `nhsn_cli.py`, `nssp_cli.py`: NHSN and NSSP archives from prod-server backups,
+    forecasting-team buckets and GitHub snapshots, deduped and uploaded. The docs
+    below describe the workflow as it was run.
+  - `nchs_cli.py`: NCHS mortality version history pulled from the prod epidata MySQL.
+  - `pophive_cli.py`: PopHIVE history rebuilt from the PopHIVE/Ingest GitHub commits.
+  - `grab_va_respiratory_data.py`: VA respiratory files scraped from accesstocare.va.gov.
 
 ## NHSN Raw Data Archive
 
@@ -79,7 +84,7 @@ uv run tools/etl.py archive dedup tools/nhsn_raw_data/organized_data --no-dry-ru
 
 #### Upload behaviour
 
-`upload` is the same command in `nhsn_cli.py`, `nssp_cli.py` and `tools/nchs_cli.py`; see the NSSP upload behaviour below.
+`upload` is the same command in `nhsn_cli.py`, `nssp_cli.py` and `nchs_cli.py`; see the NSSP upload behaviour below.
 Backups land in `tools/nhsn_raw_data/remote_backup_TARGET_TIMESTAMP/`.
 
 ### Usage
@@ -201,7 +206,7 @@ It defaults to `--dry-run`; pass `--no-dry-run` to apply.
    With `--delete` it also removes remote files missing locally, so the remote matches `organized_data/` exactly.
 
 The backup is skipped for `local`. The command is a dry run unless you pass `--no-dry-run`.
-The same command (`upload_command` in `tools/etlkit/s3_sync.py`, the code behind `etl s3 sync`) backs `nhsn_cli.py upload` and `tools/nchs_cli.py upload`.
+The same command (`upload_command` in `tools/etlkit/s3_sync.py`, the code behind `etl s3 sync`) backs `nhsn_cli.py upload` and `nchs_cli.py upload`.
 The targets map to the `etl` profiles, which select the buckets that the pipeline reads:
 
 | Target | Profile | Bucket |

@@ -9,14 +9,16 @@
 
 """CLI for fetching PopHIVE raw data and building epi-archive CSVs.
 
+Historical: a one-time workflow, kept for reference; see tools/raw_fixes/README.md.
+
 **Fetch all historical versions from GitHub** (timestamped CSV snapshots from
 the PopHIVE/Ingest repo commit history, standardized into processed/):
 
-    uv run tools/pophive_cli.py fetch --no-dry-run
+    uv run tools/raw_fixes/pophive_cli.py fetch --no-dry-run
 
 **Build per-signal epi-archive CSVs:**
 
-    uv run tools/pophive_cli.py build-archive --no-dry-run
+    uv run tools/raw_fixes/pophive_cli.py build-archive --no-dry-run
 
 Two archive rules, baked in to mirror what the bucket mirror already reflects:
 
@@ -43,7 +45,7 @@ app = typer.Typer(help="Fetch PopHIVE raw data and build epi-archive CSVs.")
 # --- CONFIGURATION ---
 
 # Local Paths
-PROJECT_DIR = Path(__file__).parent
+PROJECT_DIR = Path(__file__).resolve().parents[1]  # tools/, where the data dirs live
 GITHUB_DOWNLOAD_OUTPUT_DIR = PROJECT_DIR / "github_archive"
 PROCESSED_OUTPUT_DIR = PROJECT_DIR / "processed"
 
