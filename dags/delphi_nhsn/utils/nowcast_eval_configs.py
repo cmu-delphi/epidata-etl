@@ -28,7 +28,6 @@ _UNIVERSAL = {
     "geo_type": ["census_division", "census_region", "hhs", "nation", "state"],
 }
 
-MAX_PREDICTION_VALUE: float | None = 15_000
 COVERAGE_HORIZONS: list[int] = [0, -2, -4, -8]
 
 # US territories with intermittent/unreliable NHSN reporting
