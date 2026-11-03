@@ -172,8 +172,11 @@ VERBOSE_TIMESTAMP_FORMAT = "YYYY-MM-DDTHH:mm:ss"
 VERBOSE_TIMESTAMP_DATETIME_FORMAT = "%Y-%m-%dT%H:%M:%S"
 TIMESTAMP_REGEX = r"\d{4}\d{2}\d{2}T\d{2}\d{2}\d{2}"
 
-# Resolved from this file's location (the project root locally, /usr/local/airflow in the container).
-BASE_SQL_PATH = str(Path(__file__).resolve().parents[3] / "include" / "sql")
+# include/ ships in the image under AIRFLOW_HOME, but a deployed DAG bundle
+# contains only dags/, so the path can't be derived from this file there.
+# Without AIRFLOW_HOME (local Docker, scripts, tests) use the repo root.
+_SQL_ROOT = Path(os.environ.get("AIRFLOW_HOME") or Path(__file__).resolve().parents[3])
+BASE_SQL_PATH = str(_SQL_ROOT / "include" / "sql")
 
 # connection ids
 AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET", "localdev")
