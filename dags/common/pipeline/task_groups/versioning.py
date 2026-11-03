@@ -14,6 +14,7 @@ from airflow.task.trigger_rule import TriggerRule
 from dags.common.core.constants import STALE_QUEUE_ENTRY_HOURS
 from dags.common.core.queue_ts import queue_ts_from_key
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
+from dags.common.pipeline.utils.datadog_metrics import report_freshness
 
 logger = structlog.get_logger("versioning_task_group")
 
@@ -221,6 +222,8 @@ def make_versioning_tasks(
         }
 
         run_versioning_ingest(pg_hook, params, context)
+        if versioning_config.get("emit_freshness_metric", True):
+            report_source_freshness(pg_hook, params, context)
 
     versioning_ingest = versioning_ingest_task(
         source_table_name,
@@ -465,6 +468,40 @@ def run_versioning_ingest(pg_hook, params, context):
         raise
     finally:
         conn.close()
+
+
+def report_source_freshness(pg_hook, params, context):
+    """Report lag_days and row_count of this run's source table to Datadog.
+
+    The source table holds only the rows that this run landed, so
+    MAX(time_value) is the newest date that the source published. Tags are
+    pipeline:<dag_schema> and source:<version_table_name>.
+
+    The ingest transaction is committed before this runs. Thus a failure here
+    must not fail the task, because an Airflow retry would ingest the same
+    report again.
+    """
+    try:
+        latest_date, row_count = pg_hook.get_first(
+            PostgresHookDelphi.render_sql(
+                "SELECT MAX(time_value), COUNT(*) FROM {{ params.dag_schema }}.{{ params.source_table_name }}",
+                {key: params[key] for key in ("dag_schema", "source_table_name")},
+                context,
+            )
+        )
+    except Exception:
+        logger.exception(
+            "failed to read source table freshness",
+            dag_schema=params["dag_schema"],
+            source_table_name=params["source_table_name"],
+        )
+        return
+    report_freshness(
+        params["dag_schema"],
+        latest_date,
+        row_count,
+        extra_tags=[f"source:{params['version_table_name']}"],
+    )
 
 
 def build_versioning_indices(
