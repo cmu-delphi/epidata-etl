@@ -10,6 +10,7 @@ import structlog
 from airflow.sdk import Asset, PokeReturnValue, task, task_group
 from airflow.sdk.exceptions import AirflowFailException
 from airflow.task.trigger_rule import TriggerRule
+from epiweeks import Week
 
 from dags.common.core.constants import STALE_QUEUE_ENTRY_HOURS
 from dags.common.core.queue_ts import queue_ts_from_key
@@ -474,7 +475,9 @@ def report_source_freshness(pg_hook, params, context):
     """Report lag_days and row_count of this run's source table to Datadog.
 
     The source table holds only the rows that this run landed, so
-    MAX(time_value) is the newest date that the source published. Tags are
+    MAX(time_value) is the newest date that the source published. A DATE
+    time_value is used as is. An INTEGER time_value (NNDSS) is a YYYYWW MMWR
+    epiweek, and the last day of that week is used. Tags are
     pipeline:<dag_schema> and source:<version_table_name>.
 
     The ingest transaction is committed before this runs. Thus a failure here
@@ -482,12 +485,17 @@ def report_source_freshness(pg_hook, params, context):
     report again.
     """
     try:
-        latest_date, row_count = pg_hook.get_first(
+        latest_time_value, row_count = pg_hook.get_first(
             PostgresHookDelphi.render_sql(
                 "SELECT MAX(time_value), COUNT(*) FROM {{ params.dag_schema }}.{{ params.source_table_name }}",
                 {key: params[key] for key in ("dag_schema", "source_table_name")},
                 context,
             )
+        )
+        latest_date = (
+            Week.fromstring(str(latest_time_value)).enddate()
+            if isinstance(latest_time_value, int)
+            else latest_time_value
         )
     except Exception:
         logger.exception(

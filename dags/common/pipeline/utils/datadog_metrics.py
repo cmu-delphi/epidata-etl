@@ -116,6 +116,8 @@ def report_freshness(
     """
     tags = _pipeline_tags(pipeline_name, extra_tags)
     try:
+        # Sent first, so a lag_days failure does not also drop row_count.
+        _metric_sender("data_freshness.row_count", row_count, "gauge", tags)
         if latest_date is None:
             logger.warning(
                 "report_freshness: no latest_date available, skipping lag_days gauge",
@@ -132,7 +134,6 @@ def report_freshness(
                 latest_date=str(latest_date),
                 row_count=row_count,
             )
-        _metric_sender("data_freshness.row_count", row_count, "gauge", tags)
     except Exception:
         # Observability must never fail the pipeline it's observing.
         logger.exception(
