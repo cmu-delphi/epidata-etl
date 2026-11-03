@@ -39,6 +39,7 @@ EVAL_CONFIGS = [
     # --- AutoDelphiRF ----------------------------------------------------------
     {**_UNIVERSAL, "model": "autodelphirf", "params": _AUTODELPHIRF_DAILY},
     {**_UNIVERSAL, "model": "autodelphirf", "params": {**_AUTODELPHIRF_DAILY, "ref_lag": 14}},
+    {**_UNIVERSAL, "model": "autodelphirf", "params": {**_AUTODELPHIRF_DAILY, "pool_by_geo_type": False}},
     {
         **_UNIVERSAL,
         "model": "autodelphirf",
