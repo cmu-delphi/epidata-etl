@@ -135,7 +135,7 @@ code. Audited 2026-10-13 against a listing of the prod bucket.
 | nssp, nhsn, nwss, nrevss, nndss, nchs_mortality, rvdss, pophive, sleepcycle | `make_asset_result` (`helper_functions.py:300`) | Pull date | Pull time, `pendulum.now(tz="UTC")` | yes |
 | fluview | `fluview_asset.py:61`, `:74` | Date of the stamp | `pendulum.now("UTC")` at the sensor poke, shared by all tiers | yes |
 | flusurv | `make_asset_result(source_date=...)`, `flusurv_asset.py:117` | GRASP `loaddatetime`, a calendar date with no zone (`grasp_client.py:109`) | Pull time | yes. Folder and stamp can fall on different days |
-| nickel | `make_asset_result(source_date=...)`, `nickel_asset.py:142` | SFTP directory name, no zone | Pull time | yes |
+| nickel | `make_asset_result(source_date=...)`, `nickel_asset.py:144` | SFTP directory name, no zone | Pull time | yes |
 | va_respiratory (cases, vaccinations) | `va_respiratory_asset.py` | Upload date | Upload time, `pendulum.now("UTC")` | yes. The filename leads with the VA reference date (`{ref}_{stamp}`) |
 | quartz | `build_lake_filename`, `quartz_stash_client.py:115` | Stash drop folder, read as UTC (`:49`) | Same drop time | yes, see below |
 | claims | No raw S3 file. `source_timestamp_key`, `claims_utils.py:26` | n/a | Vendor delivery time, `America/Chicago` converted to UTC | yes, apart from the open `CDT` question |

@@ -20,6 +20,7 @@ SCHEDULE = SCHEDULE_OVERRIDE or (None if GLOBAL_CONST.RUNTIME_ENVIRONMENT == "lo
 PIPELINE_ID = "nickel"
 S3_FILEPREFIX = "pull_data"
 
+# Vendor SFTP connection, set in each Astro deployment's Environment Manager.
 SSH_CONN_ID = "nickel_default"
 SRC_PATH_PREFIX = "/to_cmu"
 SOURCE_TYPE = "encountertype_pathogens"
@@ -157,8 +158,16 @@ DP_CONFIGS = [
     ),
 ]
 
-# Non-secret, per-source base label for the PRF source key.
-DP_SOURCE_KEY_BASE = "nickel"
+
+def get_dp_source_key_base() -> str:
+    """Non-secret, per-source base label for the PRF source key.
+
+    Read from the NICKEL_DP_SOURCE_KEY_BASE environment variable, because the
+    value is fixed by history: a different label re-draws every noise value.
+    To start a new noise epoch, bump key_epoch in DP_CONFIGS instead.
+    """
+    return os.environ["NICKEL_DP_SOURCE_KEY_BASE"]
+
 
 # Explicit allowlist of signals published without DP noise; a signal in
 # neither list fails raise_on_invalid_measures. Empty today.

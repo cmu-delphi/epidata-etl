@@ -144,7 +144,7 @@ def nickel_backfill_dag():
 
     @task(
         outlets=[CONST.ASSET],
-        map_index_template="{{ file_dict.filename }} {{ file_dict.chunk_start or '' }}",
+        map_index_template="{{ file_dict['filename'] }} {{ file_dict.get('chunk_start', '') }}",
         max_active_tis_per_dag=1,
     )
     def create_asset_events(file_dict, **context):

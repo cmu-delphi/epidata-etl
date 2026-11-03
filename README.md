@@ -92,29 +92,29 @@ raw-data archive tools) are documented in [`tools/README.md`](tools/README.md).
     [Windows](https://docs.docker.com/desktop/setup/install/windows-install/),
     [Linux](https://docs.docker.com/desktop/setup/install/linux/).
 
-You will need a local Python environment for running tests, formatting, etc.
+You will need a local Python environment for running tests, formatting, etc. We use
+[uv](https://docs.astral.sh/uv/getting-started/installation/) (0.13.6 or newer), which also installs the right
+Python version.
 
 ```sh
-# With pyenv
-# Install Python 3.12
-pyenv install 3.12
-# Create a virtual environment for the project called airflow-dev
-pyenv virtualenv 3.12 airflow-dev
-# Set the local Python version to the virtual environment
-pyenv local airflow-dev
-# Install the project's dependencies
-pip install -e ".[dev]"
+# Create .venv and install the exact versions pinned in uv.lock
+uv sync --extra dev
 # Run the tests
-just test
-
-# With uv
-# Create a virtual environment for the project
-uv venv
-# Install the project's dependencies
-uv pip install -e ".[dev]"
-# Run the tests
-just test
+just pytest
 ```
+
+`uv.lock` is committed and CI installs from it with `uv sync --locked`, which fails if the lockfile is out of
+date. When you change dependencies in `requirements.txt` or `pyproject.toml`, update the lockfile and commit it
+along with your change:
+
+```sh
+uv lock
+uv sync --extra dev
+```
+
+To upgrade one package to the newest version your constraints allow, run `uv lock --upgrade-package <name>`.
+`uv sync` removes packages that aren't in the lockfile, so use `uv run --with <pkg>` or `uvx` for one-off tools
+rather than `uv pip install`.
 
 ### Checking for Outdated Dependencies
 
@@ -226,7 +226,7 @@ As long as you have the dependencies installed in your local environment, you ca
 
 ```sh
 # Run all unit and integration tests (and generate coverage report)
-just test
+just pytest
 # Same as
 pytest tests/common --cov=dags --cov-config=pyproject.toml --cov-report=term-missing
 

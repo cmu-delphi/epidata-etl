@@ -269,7 +269,7 @@ def dp_noise_nickel_table(county_table_name: str, noised_table_name: str, source
     )
     noise_sql, params = noise_long_table(
         full_table,
-        secret_key=derive_source_secret(f"{CONST.DP_SOURCE_KEY_BASE}-{config.key_epoch}"),
+        secret_key=derive_source_secret(f"{CONST.get_dp_source_key_base()}-{config.key_epoch}"),
         key_version=config.key_version,
         algo=config.algo,
         **dp_kwargs,

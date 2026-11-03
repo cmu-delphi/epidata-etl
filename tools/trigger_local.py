@@ -199,9 +199,9 @@ PIPELINES: list[Pipeline] = [
     Pipeline(
         "quartz",
         [
-            # Triggers 1 Asset event from your latest quartz-sars stash drop in the lake
+            # Triggers 1 Asset event from your latest covid stash drop in the lake
             DagRun(dag_id="quartz_covid_asset_ingestion", params=COMMON_PARAMS),
-            # Triggers 1 Asset event from your latest quartz-flu stash drop in the lake
+            # Triggers 1 Asset event from your latest flu stash drop in the lake
             DagRun(dag_id="quartz_flu_asset_ingestion", params=COMMON_PARAMS),
         ],
     ),
