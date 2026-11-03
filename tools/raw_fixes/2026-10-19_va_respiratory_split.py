@@ -6,6 +6,8 @@
 # ///
 """Build the VA respiratory split manifest from a local copy of the bucket.
 
+Historical: a one-time workflow, kept for reference; see tools/raw_fixes/README.md.
+
 Moves every `va_respiratory/{reference date}/{cases|vaccines}_{stamp}.csv[.gz]` key to its
 source's own pipeline prefix in the standard layout, where the folder is the upload (release)
 date and the reference date leads the filename:
@@ -21,9 +23,9 @@ deleted. Then the ingestion dedup the archive predates runs over both: a file wh
 matches one of the last N_DEDUP_FILES kept for its source and reference date is deleted. One
 `s3-apply-manifest` run does it all.
 
-    uv run tools/etl_utils.py s3-sync prod:va_respiratory/ _local/prod_bucket_mirror/va_respiratory --no-dry-run
-    uv run tools/va_respiratory_split.py
-    uv run tools/etl_utils.py s3-apply-manifest tools/va_respiratory_split.csv prod:
+    uv run tools/etl.py s3 sync prod:va_respiratory/ _local/prod_bucket_mirror/va_respiratory --no-dry-run
+    uv run tools/raw_fixes/2026-10-19_va_respiratory_split.py
+    uv run tools/etl.py s3 apply-manifest tools/raw_fixes/2026-10-19_va_respiratory_split.csv prod:
 """
 
 import csv

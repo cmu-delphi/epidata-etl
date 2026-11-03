@@ -1,6 +1,7 @@
 # /// script
 # requires-python = ">=3.12"
 # dependencies = [
+#     "boto3",
 #     "duckdb>=1.4.4",
 #     "polars>=1.0.0",
 #     "typer>=0.21.1",
@@ -9,27 +10,30 @@
 
 """CLI for building an NHSN raw data archive from two sources.
 
+Historical: a one-time workflow that built and uploaded the NHSN raw archive.
+Kept for reference; see tools/raw_fixes/README.md.
+
 **Prod-server backup** (flat files from our prod server):
 
     rsync -avz -e 'ssh -c aes256-gcm@openssh.com -o Compression=no' \\
         delphiProdServer:/common/covidcast/source_backup/nhsn \\
         tools/nhsn_raw_data/prod_archive
-    uv run tools/nhsn_cli.py format-prod-archive --no-dry-run
+    uv run tools/raw_fixes/2026-06-12_nhsn_archive.py format-prod-archive --no-dry-run
 
 **Forecasting-team S3 bucket** (timestamped parquet snapshots):
 
     aws --profile delphi-forecasting-team-data s3 cp \\
         "s3://forecasting-team-data/" "tools/nhsn_raw_data/bucket_data" \\
         --recursive --exclude "*" --include "nhsn_data_raw*"
-    uv run tools/nhsn_cli.py format-archive --no-dry-run
+    uv run tools/raw_fixes/2026-06-12_nhsn_archive.py format-archive --no-dry-run
 
 **Deduplicate and upload:**
 
-    # dedup now lives in etl_utils (shared across pipelines):
-    uv run tools/etl_utils.py dedup-archive tools/nhsn_raw_data/organized_data --no-dry-run
-    uv run tools/nhsn_cli.py upload local --no-dry-run
-    uv run tools/nhsn_cli.py upload development --no-dry-run
-    uv run tools/nhsn_cli.py upload production --no-dry-run
+    # dedup is shared across pipelines:
+    uv run tools/raw_fixes/2026-06-18_archive_dedup_merge.py dedup tools/nhsn_raw_data/organized_data --no-dry-run
+    uv run tools/raw_fixes/2026-06-12_nhsn_archive.py upload local --no-dry-run
+    uv run tools/raw_fixes/2026-06-12_nhsn_archive.py upload development --no-dry-run
+    uv run tools/raw_fixes/2026-06-12_nhsn_archive.py upload production --no-dry-run
 
 """
 
@@ -40,12 +44,15 @@ import multiprocessing
 import os
 import re
 import shutil
-import subprocess
+import sys
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import duckdb
 import typer
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tools.etlkit import s3_sync
 
 app = typer.Typer()
 
@@ -54,12 +61,7 @@ PROD_ARCHIVE_DIR = "tools/nhsn_raw_data/prod_archive"
 OUTPUT_DIR = "tools/nhsn_raw_data/organized_data"
 MANIFEST_PATH = Path("tools/nhsn_raw_data/manifest.csv")
 
-S3_BUCKETS = {
-    "development": "delphi-forecasting-s3-development",
-    "production": "delphi-forecasting-s3-production",
-}
 S3_NHSN_PREFIX = "nhsn/"
-S3_LOCAL_BUCKET = "localdev"
 
 
 NEW_BUCKET_DIR = "tools/nhsn_raw_data/new_bucket_data"
@@ -373,77 +375,7 @@ def check_nas(
         print("No literal 'NA' values found.")
 
 
-@app.command()
-def upload(
-    target: str | None = typer.Argument(
-        default=None, help="Target environment: 'development', 'production', 'local', or 'both'"
-    ),
-    data_dir: Path = Path(OUTPUT_DIR),
-    dry_run: bool = True,
-):
-    """Download the current remote data as a local backup, then upload organized_data to S3.
-
-    Downloads the current remote nhsn/ prefix to tools/nhsn_raw_data/remote_backup_TIMESTAMP/
-    before syncing, so the previous state can be restored locally if needed.
-    Defaults to dry-run; pass --no-dry-run to apply.
-    """
-    valid = [*S3_BUCKETS.keys(), "both", "local"]
-    if target not in valid:
-        if target is not None:
-            print(f"Error: unknown target '{target}'.")
-        print(f"Valid targets: {', '.join(valid)}")
-        print(f"  Buckets: { {k: v for k, v in S3_BUCKETS.items()} }")
-        print(f"  Local bucket: {S3_LOCAL_BUCKET} (uses $AWS_ENDPOINT_URL)")
-        raise typer.Exit(1)
-
-    if not data_dir.exists():
-        print(f"Error: data directory not found: {data_dir}")
-        raise typer.Exit(1)
-
-    targets = list(S3_BUCKETS.keys()) if target == "both" else [target]
-    timestamp = datetime.datetime.now().strftime("%Y%m%dT%H%M%S")
-
-    # Strip MinIO endpoint and credential overrides so commands hit real S3
-    # with credentials from ~/.aws/credentials instead of local MinIO keys
-    minio_vars = {
-        "AWS_ENDPOINT_URL",
-        "AWS_ENDPOINT_URL_S3",
-        "AWS_ACCESS_KEY_ID",
-        "AWS_SECRET_ACCESS_KEY",
-        "AWS_SESSION_TOKEN",
-    }
-    aws_env = {k: v for k, v in os.environ.items() if k not in minio_vars}
-
-    for env_name in targets:
-        bucket = S3_LOCAL_BUCKET if env_name == "local" else S3_BUCKETS[env_name]
-        target_env = os.environ.copy() if env_name == "local" else aws_env
-        remote = f"s3://{bucket}/{S3_NHSN_PREFIX}"
-        backup_dir = Path("tools/nhsn_raw_data") / f"remote_backup_{env_name}_{timestamp}"
-
-        print(f"\n{'=' * 60}")
-        print(f"Target: {env_name} ({bucket})")
-
-        backup_cmd = ["aws", "s3", "sync", remote, str(backup_dir) + "/"]
-        upload_cmd = ["aws", "s3", "sync", str(data_dir) + "/", remote, "--delete"]
-
-        if dry_run:
-            if env_name != "local":
-                print(f"  Dry run: would back up {remote} -> {backup_dir}/")
-            print(f"  Dry run: would sync --delete {data_dir}/ -> {remote}")
-            subprocess.run(upload_cmd + ["--dryrun"], check=True, env=target_env)
-        else:
-            if env_name != "local":
-                print(f"  Backing up {remote} -> {backup_dir}/")
-                backup_dir.mkdir(parents=True, exist_ok=True)
-                result = subprocess.run(backup_cmd, env=target_env)
-                if result.returncode != 0:
-                    print(f"  Error: backup failed (exit {result.returncode}), aborting upload.")
-                    raise typer.Exit(1)
-
-            print(f"  Uploading {data_dir}/ -> {remote} (--delete)")
-            subprocess.run(upload_cmd, check=True, env=target_env)
-
-    print("\nDone.")
+app.command("upload")(s3_sync.upload_command(S3_NHSN_PREFIX, Path(OUTPUT_DIR), backup_root=Path("tools/nhsn_raw_data")))
 
 
 if __name__ == "__main__":

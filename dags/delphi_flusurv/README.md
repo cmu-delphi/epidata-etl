@@ -105,7 +105,7 @@ built from the legacy `epidata.flusurv` table.
    CSV per legacy `release_date`, shaped exactly like a live asset file, under
    `_local/prod_bucket_mirror/flusurv/<YYYYMMDD>/grasp_<YYYYMMDD>T000000.csv.gz`.
    `--dry-run` prints the plan.
-3. `uv run tools/etl_utils.py s3-sync _local/prod_bucket_mirror/flusurv <profile>:flusurv/ --no-dry-run`
+3. `uv run tools/etl.py s3 sync _local/prod_bucket_mirror/flusurv <profile>:flusurv/ --no-dry-run`
    uploads them next to the live files.
 4. Run `flusurv_backfill_asset` over the date range.
 

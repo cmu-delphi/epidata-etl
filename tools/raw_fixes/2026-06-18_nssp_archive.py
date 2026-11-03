@@ -1,6 +1,7 @@
 # /// script
 # requires-python = ">=3.12"
 # dependencies = [
+#     "boto3",
 #     "matplotlib",
 #     "pandas",
 #     "polars",
@@ -11,10 +12,13 @@
 # ///
 """NSSP Archive CLI.
 
+Historical: a one-time workflow that built and uploaded the NSSP raw archive.
+Kept for reference; see tools/raw_fixes/README.md.
+
 This script provides commands to fetch, process, and analyze NSSP raw data files
 from the COVID-19 Forecast Hub GitHub repository.
 
-See `uv run tools/nssp_cli.py --help` for available commands.
+See `uv run tools/raw_fixes/2026-06-18_nssp_archive.py --help` for available commands.
 See README.md for more details.
 """
 
@@ -25,7 +29,7 @@ import multiprocessing
 import os
 import re
 import shutil
-import subprocess
+import sys
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from datetime import datetime
@@ -36,12 +40,15 @@ import polars as pl
 import requests
 import typer
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tools.etlkit import s3_sync
+
 app = typer.Typer()
 
 # --- CONFIGURATION ---
 
 # Local Paths
-PROJECT_DIR = Path(__file__).parent
+PROJECT_DIR = Path(__file__).resolve().parents[1]  # tools/, where the data dir lives
 OUTPUT_DIR = PROJECT_DIR / "nssp_raw_data"
 PROD_ARCHIVE_DIR = OUTPUT_DIR / "prod_archive"
 COVIDCAST_BACKUP_DIR = OUTPUT_DIR / "covidcast_indicators_backup"
@@ -49,10 +56,7 @@ GITHUB_DOWNLOAD_OUTPUT_DIR = OUTPUT_DIR / "github_archive"
 ORGANIZED_DATA_DIR = OUTPUT_DIR / "organized_data"
 MANIFEST_PATH = OUTPUT_DIR / "manifest.csv"
 
-# Upload target -> tools/etl_utils.py profile (see PROFILE_AWS there for the buckets).
-S3_TARGETS = {"local": "local", "development": "dev", "production": "prod"}
 S3_NSSP_PREFIX = "nssp/"
-ETL_UTILS = PROJECT_DIR / "etl_utils.py"
 
 # Data Processing Configuration
 SCHEMA_OVERRIDES = {"hsa_nci_id": pl.Utf8, "fips": pl.Utf8, "county": pl.Utf8, "hsa": pl.Utf8}
@@ -510,62 +514,7 @@ def geo_stability(
         prev_geos_set = geos
 
 
-@app.command()
-def upload(
-    target: str | None = typer.Argument(
-        default=None, help="Target environment: 'development', 'production', or 'both'"
-    ),
-    data_dir: Path = ORGANIZED_DATA_DIR,
-    dry_run: bool = True,
-):
-    """Download the current remote data as a local backup, then upload organized_data to S3.
-
-    Downloads the current remote nssp/ prefix to tools/nssp_raw_data/remote_backup_TIMESTAMP/
-    before syncing, so the previous state can be restored locally if needed.
-    Both steps use `etl_utils.py s3-sync`, which compares file content and handles credentials.
-    Defaults to dry-run; pass --no-dry-run to apply.
-    """
-    valid = [*S3_TARGETS.keys(), "both"]
-    if target not in valid:
-        if target is not None:
-            print(f"Error: unknown target '{target}'.")
-        print(f"Valid targets: {', '.join(valid)}")
-        print(f"  etl_utils profiles: {S3_TARGETS}")
-        raise typer.Exit(1)
-
-    if not data_dir.exists():
-        print(f"Error: data directory not found: {data_dir}")
-        raise typer.Exit(1)
-
-    targets = ["development", "production"] if target == "both" else [target]
-    timestamp = datetime.now().strftime("%Y%m%dT%H%M%S")
-
-    for env_name in targets:
-        remote = f"{S3_TARGETS[env_name]}:{S3_NSSP_PREFIX}"
-        backup_dir = OUTPUT_DIR / f"remote_backup_{env_name}_{timestamp}"
-
-        print(f"\n{'=' * 60}")
-        print(f"Target: {env_name} ({remote})")
-
-        backup_cmd = ["uv", "run", str(ETL_UTILS), "s3-sync", remote, f"{backup_dir}/", "--no-dry-run"]
-        upload_cmd = ["uv", "run", str(ETL_UTILS), "s3-sync", f"{data_dir}/", remote, "--delete"]
-
-        if dry_run:
-            if env_name != "local":
-                print(f"  Dry run: would back up {remote} -> {backup_dir}/")
-            subprocess.run(upload_cmd, check=True)
-        else:
-            if env_name != "local":
-                print(f"  Backing up {remote} -> {backup_dir}/")
-                result = subprocess.run(backup_cmd)
-                if result.returncode != 0:
-                    print(f"  Error: backup failed (exit {result.returncode}), aborting upload.")
-                    raise typer.Exit(1)
-
-            print(f"  Uploading {data_dir}/ -> {remote} (--delete)")
-            subprocess.run(upload_cmd + ["--no-dry-run"], check=True)
-
-    print("\nDone.")
+app.command("upload")(s3_sync.upload_command(S3_NSSP_PREFIX, ORGANIZED_DATA_DIR, backup_root=OUTPUT_DIR))
 
 
 # --- ANALYZE NSSP RAW DATA FILES ---
