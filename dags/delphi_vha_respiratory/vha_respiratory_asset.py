@@ -1,7 +1,7 @@
-"""Asset-ingestion DAGs for the va_respiratory sources, cases and vaccinations.
+"""Asset-ingestion DAGs for the vha_respiratory sources, cases and vaccinations.
 
 Each scrapes one portal file type and archives changed files under its own prefix as
-va_respiratory_{source}/{upload date}/{reference date}_{stamp}.csv.gz: the folder is the upload (release)
+vha_respiratory_{source}/{upload date}/{reference date}_{stamp}.csv.gz: the folder is the upload (release)
 date, like every other pipeline's keys.
 """
 
@@ -14,7 +14,7 @@ from airflow.sdk import Label, Metadata, Param, dag, task
 from airflow.sdk.bases.sensor import PokeReturnValue
 
 import dags.common.core.constants as GLOBAL_CONST
-import dags.delphi_va_respiratory.utils.constants as CONST
+import dags.delphi_vha_respiratory.utils.constants as CONST
 from dags.common.asset.utils.helper_functions import (
     S3FileMetadata,
     apply_backfill_order_flags,
@@ -24,7 +24,7 @@ from dags.common.asset.utils.helper_functions import (
     throttle_asset_event,
 )
 from dags.common.core import http_retry
-from dags.delphi_va_respiratory.utils.helper_functions import (
+from dags.delphi_vha_respiratory.utils.helper_functions import (
     bundle_event,
     get_va_content_hash,
     gzip_normalized,
@@ -33,7 +33,7 @@ from dags.delphi_va_respiratory.utils.helper_functions import (
 )
 
 # queue_throttle_assets defaults False, which leaves scheduled runs with no ordering enforcement at
-# all. VA needs it.
+# all. VHA needs it.
 DAG_PARAMS = (
     GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS
     | GLOBAL_CONST.DAG_CONTROL_PARAMS
@@ -67,7 +67,7 @@ def make_asset_dag(source: str):
         schedule=CONST.SCHEDULE,
         max_active_runs=1,
     )
-    def va_asset():
+    def vha_asset():
         logger = structlog.get_logger("airflow.task")
 
         @task.branch
@@ -85,9 +85,9 @@ def make_asset_dag(source: str):
             mode="reschedule",
         )
         def check_if_updated(**context):
-            """Returns done only when the most recent VA file for this data type has changed.
+            """Returns done only when the most recent VHA file for this data type has changed.
 
-            Checks one reference date, the latest filename scraped from the VA page. Its hash is
+            Checks one reference date, the latest filename scraped from the VHA page. Its hash is
             compared against the last N_DEDUP_FILES versions stored in S3 for that reference date,
             not only the latest one, so a source that flips between a few content variants does
             not look changed on every poll.
@@ -100,9 +100,9 @@ def make_asset_dag(source: str):
             except requests.RequestException as exc:
                 if not http_retry.is_transient_http_error(exc):
                     raise
-                log.warning("Transient VA website error; rescheduling sensor", error=str(exc))
+                log.warning("Transient VHA website error; rescheduling sensor", error=str(exc))
                 return PokeReturnValue(is_done=False)
-            # The VA page lists its files newest-first, and scrape_csv_filename keeps page order.
+            # The VHA page lists its files newest-first, and scrape_csv_filename keeps page order.
             latest_filename = matches[0]
             file_date_str, _ = latest_filename.split("_", 1)
             ref_date = file_date_str.replace("-", "")
@@ -114,7 +114,7 @@ def make_asset_dag(source: str):
 
             current_hash = get_va_content_hash(latest_filename, log)
             if current_hash is None:
-                log.warning("Could not hash most recent VA file (rescheduling)")
+                log.warning("Could not hash most recent VHA file (rescheduling)")
                 return PokeReturnValue(is_done=False)
 
             if not any(
@@ -123,10 +123,10 @@ def make_asset_dag(source: str):
                 )
                 for f in recent
             ):
-                log.info("VA file not among last files (downloading)", date=file_date_str)
+                log.info("VHA file not among last files (downloading)", date=file_date_str)
                 return PokeReturnValue(is_done=True)
 
-            log.info("VA file already among last files (rescheduling)", date=file_date_str)
+            log.info("VHA file already among last files (rescheduling)", date=file_date_str)
             return PokeReturnValue(is_done=False)
 
         @task(
@@ -139,7 +139,7 @@ def make_asset_dag(source: str):
         def download_changed_files(**context) -> list[dict]:
             """Download all files that changed in the last CONST.LOOKBACK_DAYS days.
 
-            VA revises each reference date's file over time instead of only adding new dates, so
+            VHA revises each reference date's file over time instead of only adding new dates, so
             this re-downloads the live file for every date in the lookback window and compares each
             one against the last N_DEDUP_FILES versions stored in S3 for that reference date.
             Only new content is uploaded under a new S3 key and returned for asset events.
@@ -244,7 +244,7 @@ def make_asset_dag(source: str):
         branch >> Label("manual") >> files
         emit_asset_events.expand(file_dict=prepare_files(files))
 
-    return va_asset()
+    return vha_asset()
 
 
 for source in CONST.RAW_FILE_TYPES:

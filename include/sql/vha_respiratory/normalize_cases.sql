@@ -1,8 +1,8 @@
--- Normalize the raw VA cases table into a long, per-facility table.
--- Output columns: (signal, geo_type='va_catchment', geo_value, time_value, value).
+-- Normalize the raw VHA cases table into a long, per-facility table.
+-- Output columns: (signal, geo_type='vha_catchment', geo_value, time_value, value).
 -- Censored counts ('< 11') -> params.censored_value (5, the midpoint of 0-10); any other
 -- non-numeric value is missing -> NULL.
--- Every facility, co-located ones included, passes through as its own va_catchment. Co-located
+-- Every facility, co-located ones included, passes through as its own vha_catchment. Co-located
 -- facilities (Long Beach, New York Harbor) are given their own counties in the crosswalk, so their
 -- cases add into the aggregate geos during geomapping rather than being folded in here.
 --
@@ -12,7 +12,7 @@
 INSERT INTO {{ params.source }}.{{ params.to_table_name }} (signal, geo_type, geo_value, time_value, value)
 SELECT
     p.pathogen_id || '_cases_cumulative' AS signal,
-    'va_catchment' AS geo_type,
+    'vha_catchment' AS geo_type,
     lower(btrim(d.facility)) AS geo_value,
     DATE '{{ params.time_value }}' AS time_value,
     SUM(CASE WHEN replace(d.totalcasecount, ',', '') ~ '^[0-9]+$'

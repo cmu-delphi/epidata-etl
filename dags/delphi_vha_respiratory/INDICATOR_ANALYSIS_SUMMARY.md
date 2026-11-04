@@ -1,13 +1,13 @@
-# Design choices for VA Respiratory
+# Design choices for VHA Respiratory
 
-Technical specifications for ingesting and processing Department of Veterans Affairs (VA) Seasonal Disease Review data.
+Technical specifications for ingesting and processing Veterans Health Administration (VHA) Seasonal Disease Review data. We write VHA rather than VA throughout so the name can't be read as the state of Virginia.
 
 ### Short description of raw data
 
-Data is sourced from the VA Access to Care portal ([accesstocare.va.gov](https://www.accesstocare.va.gov/Healthcare/SeasonalDiseaseReview)). It summarizes seasonal respiratory cases and vaccination counts for patients tested at VA facilities.
+Data is sourced from the VHA Access to Care portal ([accesstocare.va.gov](https://www.accesstocare.va.gov/Healthcare/SeasonalDiseaseReview)). It summarizes seasonal respiratory lab-confirmed cases and vaccination counts for patients tested at VHA facilities.
 
 The pipeline scrapes two CSV datasets:
-- `SeasonalReviewCases.csv` reports cumulative case counts at the VA facility level.
+- `SeasonalReviewCases.csv` reports cumulative lab-confirmed case counts at the VHA facility level.
 - `SeasonalReviewVaccines.csv` reports cumulative vaccination counts at the state level.
 
 ### Publishing restrictions
@@ -25,8 +25,8 @@ Columns provided in `SeasonalReviewCases.csv`:
 | Column | Data Type | Meaning | Processing |
 | --- | --- | --- | --- |
 | `Pathogen` | string | Pathogen name (Flu, RSV, Seasonal COVID) | Lowercased and mapped to `flu`, `rsv`, `covid` |
-| `Facility` | string | VA Health Care System name (e.g. `Albany, NY HCS`) | Resolved to state and county FIPS |
-| `TotalCaseCount` | string / integer | Cumulative cases for current season | Censored (`< 11`) values imputed as 5; other non-numeric values parsed to null |
+| `Facility` | string | VHA health care system name (e.g. `Albany, NY HCS`) | Resolved to state and county FIPS |
+| `TotalCaseCount` | string / integer | Cumulative lab-confirmed cases for current season | Censored (`< 11`) values imputed as 5; other non-numeric values parsed to null |
 
 Columns provided in `SeasonalReviewVaccines.csv`:
 
@@ -37,7 +37,7 @@ Columns provided in `SeasonalReviewVaccines.csv`:
 | `ThisSeasonCount` | string / integer | Cumulative vaccinations in current season | Censored (`< 11`) values imputed as 5; other non-numeric values parsed to null |
 | `AnySeasonCount` | integer | Cumulative vaccinations since tracking began | Used for RSV lifetime signal |
 
-We publish cumulative season-to-date case counts and derived 7-day average daily case rates per 100,000 enrolled veterans. Daily counts are not published directly due to reporting lags and noise at the daily level.
+We publish cumulative season-to-date lab-confirmed case counts and derived 7-day average daily lab-confirmed case rates per 100,000 enrolled veterans. Daily counts are not published directly due to reporting lags and noise at the daily level.
 
 For vaccinations, we publish seasonal cumulative counts and cumulative rates per 100,000 enrolled veterans for all pathogens. For RSV, we additionally publish lifetime cumulative counts and rates.
 
@@ -49,11 +49,11 @@ We normalize counts by VHA enrollment rather than general veteran population, us
 
 The source portal overwrites files under the same name when updates occur and retains approximately one month of history.
 
-Source files occasionally oscillate between two content variants that differ by a few cases. To avoid redundant uploads, the ingestion pipeline only stores a new file for a reference date if its content differs from the last 4 stored versions for that date.
+Source files occasionally oscillate between two content variants that differ by a few lab-confirmed cases. To avoid redundant uploads, the ingestion pipeline only stores a new file for a reference date if its content differs from the last 4 stored versions for that date.
 
 ### Uncertainty
 
-We calculate 90% Wilson score confidence intervals for all rate signals, stored as `ci_lower` and `ci_upper`.
+We calculate 90% Wilson score confidence intervals for all rate signals, stored as `ci_lower` and `ci_upper`. A negative rate, left by a drop in the cumulative count that the deflation guard could not absorb, is published without an interval.
 
 ### Temporal granularity
 
@@ -63,7 +63,7 @@ The source publishes cumulative totals, so delayed reports are incorporated into
 
 ### Geolevels and geoaggregation
 
-Case counts are reported at the VA facility catchment level. Catchments often cross state boundaries. To aggregate cases:
+Lab-confirmed case counts are reported at the VHA facility catchment level (geo type `vha_catchment`). Catchments often cross state boundaries. To aggregate cases:
 1. Facility counts are disaggregated to counties weighted by VHA enrollee population.
 2. County-level counts are aggregated through the standard crosswalk to state, MSA, HHS region, census region, census division, and nation. Aggregated cumulative counts are rounded to integers. County-level counts are not published.
 
@@ -71,9 +71,10 @@ Vaccination counts are reported at the state level and aggregate directly to HHS
 
 #### Missing and suppressed data
 
-Censored values (`< 11`) are imputed as 5, the midpoint of 0 to 10. Any other non-numeric value is missing and stays missing: it publishes as an empty value with no confidence interval. When aggregating to larger geographies, a location with a missing value is filled with the enrollee-weighted average of the locations that did report (`fill_method` `ave`).
+Censored values (`< 11`) are imputed as 5, the midpoint of 0 to 10. Any other non-numeric value is missing and stays missing: it publishes as an empty value with no confidence interval. When aggregating to larger geographies:
 
-Cumulative totals for higher geographic levels are only published when all underlying locations have reported for that reference date.
+- Cumulative counts (cases and vaccinations) are the sum of the locations, published only when every underlying location has a value for that reference date. Missing locations are never imputed into a total.
+- Rates (`*_cases_per_100k_7dav` and `*_vaccines_*_cumulative_per_100k`) fill a missing location with the enrollee-weighted average of the locations that did report. Dividing that filled count by the area's enrollees cancels the fill, so the rate equals the reporting locations' count divided by the reporting locations' enrollees.
 
 ### Smoothing
 
@@ -81,9 +82,7 @@ We apply a trailing 7-day average to daily incidence (the difference between suc
 
 #### Deflated snapshots
 
-Raw cumulative snapshots occasionally drop for a single day before recovering. When a temporary dip occurs, the deflation guard sets the dip's delta to 0 and folds the difference into the following day.
-
-At the season boundary (September 30 to October 1), counts reset, so October 1 incidence is treated as that day's count rather than a difference.
+Raw cumulative snapshots occasionally drop for a single day before recovering. When a temporary dip occurs, the deflation guard sets the dip's delta to 0 and folds the difference into the following day. Vaccination rates get the same guard: a one-day dip in the cumulative count is replaced by the previous day's count before the rate is computed.
 
 Published cumulative values remain unchanged.
 
@@ -91,7 +90,7 @@ Published cumulative values remain unchanged.
 
 Cases and vaccinations are processed by separate, independent DAGs.
 
-Each run stages a window of raw files around reference date `X` (`[X - 9, X + 6]`) to compute daily differences and smoothed averages:
+Each run stages a window of raw files around reference date `X` (`[X - 9, X + 9]` for cases) to compute daily differences and smoothed averages:
 
 1. Clean and normalize staged files into a single table, casting counts and imputing censored values (`< 11`) as 5.
 2. Compute daily incidence from successive cumulative snapshots at facility level.
@@ -116,14 +115,14 @@ TODO
 
 ### Source and indicator names for API
 
-Source names: `va_respiratory_cases` (case indicators) and `va_respiratory_vaccinations` (vaccination indicators).
+Source names: `vha_respiratory_cases` (case indicators) and `vha_respiratory_vaccinations` (vaccination indicators). Indicator names use "cases", as VHA does; sentence-length descriptions say "lab-confirmed cases".
 
 #### Indicators
 
 For each pathogen (`covid`, `flu`, `rsv`):
 - Cases:
-  - `{pathogen}_cases_cumulative`: cumulative season-to-date cases
-  - `{pathogen}_cases_per_100k_7dav`: 7-day average daily case rate per 100,000 enrolled veterans
+  - `{pathogen}_cases_cumulative`: cumulative season-to-date lab-confirmed cases
+  - `{pathogen}_cases_per_100k_7dav`: 7-day average daily lab-confirmed case rate per 100,000 enrolled veterans
 - Vaccinations:
   - `{pathogen}_vaccines_season_cumulative`: cumulative season-to-date vaccinations
   - `{pathogen}_vaccines_season_cumulative_per_100k`: cumulative season-to-date vaccination rate per 100,000 enrolled veterans

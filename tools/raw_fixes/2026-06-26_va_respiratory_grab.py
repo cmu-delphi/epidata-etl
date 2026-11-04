@@ -8,12 +8,12 @@
 # ]
 # ///
 
-"""VA Respiratory Archive CLI.
+"""VHA Respiratory Archive CLI.
 
 Historical: a one-time workflow, kept for reference; see tools/raw_fixes/README.md.
 
 This script allows developers and operators to scrape and download historical
-VA Respiratory CSV files directly from the VA Accesstocare website and archive them to S3.
+VHA Respiratory CSV files directly from the VHA Access to Care website and archive them to S3.
 """
 
 import gzip
@@ -26,7 +26,7 @@ import requests
 import typer
 from botocore.exceptions import ClientError
 
-app = typer.Typer(help="VA Respiratory Archive CLI to download historical data and upload to S3.")
+app = typer.Typer(help="VHA Respiratory Archive CLI to download historical data and upload to S3.")
 
 # website info
 VA_HTTP_URL = "https://www.accesstocare.va.gov"
@@ -34,7 +34,7 @@ USER_AGENT = "Mozilla/5.0 (Windows; U; Windows NT 5.1; en-US; rv:1.9.0.7) Gecko/
 
 RAW_FILE_TYPE_MAPPING = {"cases": "SeasonalReviewCases", "vaccines": "SeasonalReviewVaccines"}
 # Each data type is its own pipeline, with its own S3 prefix.
-PIPELINE_IDS = {"cases": "va_respiratory_cases", "vaccines": "va_respiratory_vaccinations"}
+PIPELINE_IDS = {"cases": "vha_respiratory_cases", "vaccines": "vha_respiratory_vaccinations"}
 TIMESTAMP_FORMAT = "YYYYMMDDTHHmmss"
 
 
@@ -48,7 +48,7 @@ def grab(
     ),
     aws_profile: str = typer.Option(None, help="AWS profile name."),
 ):
-    """Scrape the VA website for a date range, download existing files, and upload them to S3 if changed."""
+    """Scrape the VHA website for a date range, download existing files, and upload them to S3 if changed."""
     # Parse dates
     start = pendulum.parse(start_date)
     end = pendulum.parse(end_date) if end_date else pendulum.today("UTC")

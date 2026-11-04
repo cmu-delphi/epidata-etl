@@ -1,8 +1,9 @@
-"""helper function for va_respiratory dags"""
+"""helper function for vha_respiratory dags"""
 
 import gzip
 import hashlib
 import re
+from pathlib import Path
 from typing import List
 
 import pendulum
@@ -11,7 +12,9 @@ from airflow.sdk.exceptions import AirflowFailException
 
 from dags.common.core import http_retry
 from dags.common.core.queue_ts import queue_ts_from_key
-from dags.delphi_va_respiratory.utils import constants as CONST
+from dags.delphi_vha_respiratory.utils import constants as CONST
+
+_SQL_DIR = Path("include/sql/vha_respiratory")
 
 
 def is_csv_response(resp: requests.Response) -> bool:
@@ -27,7 +30,7 @@ def gzip_normalized(content: bytes) -> bytes:
     return bytes(gzipped)
 
 
-# Keys are va_respiratory_{source}/{upload date}/{reference date}_{stamp}.csv.gz, so a parsed file's
+# Keys are vha_respiratory_{source}/{upload date}/{reference date}_{stamp}.csv.gz, so a parsed file's
 # `metadata` field holds the reference date and queue_ts_from_key gives its upload stamp.
 
 
@@ -83,7 +86,7 @@ def recap_event(files: List[dict], recap_ts: str, s3_prefix: str) -> dict:
 
 def scrape_csv_filename(raw_file_suffix, log) -> List[str]:
     """
-    Scrape CSV file paths from the VA Seasonal Disease Review webpage.
+    Scrape CSV file paths from the VHA Seasonal Disease Review webpage.
 
     Args:
         raw_file_suffix (str): Filename suffix (excluding `.csv`) to match against page content.
@@ -96,15 +99,17 @@ def scrape_csv_filename(raw_file_suffix, log) -> List[str]:
         requests.HTTPError: If the HTTP request fails after retries are exhausted.
         AirflowFailException: If no matching filenames are found.
     """
-    log.info("Fetching VA website to check for updates")
+    log.info("Fetching VHA website to check for updates")
     response = http_retry.request("GET", CONST.REVIEW_PAGE_URL)
 
     pattern = r'filePath=([^"\'&\s]+' + raw_file_suffix + r"\.csv)"
     matches = re.findall(pattern, response.text)
     if not matches:
-        raise AirflowFailException("Could not find expected filename pattern on VA website — filename may have changed")
+        raise AirflowFailException(
+            "Could not find expected filename pattern on VHA website — filename may have changed"
+        )
 
-    log.info("Found filename matches on VA website", matches=matches)
+    log.info("Found filename matches on VHA website", matches=matches)
     return matches
 
 
@@ -113,7 +118,7 @@ def already_versioned_report_timestamps(
     dag_id: str,
     version_table_name: str,
     report_ts_nominals: list,
-    pipeline_run_schema: str = "versioning",
+    context: dict,
 ) -> set:
     """Which of these report_ts_nominal values are already committed for this dag + version table.
 
@@ -127,40 +132,33 @@ def already_versioned_report_timestamps(
     if not report_ts_nominals:
         return set()
     pg_hook = PostgresHookDelphi(postgres_conn_id=pg_conn_id)
-
-    audit_table_exists = pg_hook.get_first(
-        "SELECT 1 FROM information_schema.tables WHERE table_schema = %s AND table_name = %s",
-        parameters=(f"{dag_id}_versioned", f"{version_table_name}_audit"),
-    )
-    if not audit_table_exists:
+    params = {
+        "dag_id": dag_id,
+        "version_table_name": version_table_name,
+        "report_ts_nominals": list(report_ts_nominals),
+        "audit_table": f"{dag_id}_versioned.{version_table_name}_audit",
+    }
+    if (
+        pg_hook.get_first(pg_hook.render_sql("SELECT to_regclass('{{ params.audit_table }}')", params, context))[0]
+        is None
+    ):
         return set()
-    rows = pg_hook.get_records(
-        f"""SELECT DISTINCT pr.report_ts_nominal FROM {pipeline_run_schema}.pipeline_runs pr
-        WHERE pr.dag_name = %s AND pr.version_table_name = %s AND pr.report_ts_nominal = ANY(%s::timestamp[])
-          AND EXISTS (
-              SELECT 1 FROM {dag_id}_versioned.{version_table_name}_audit a
-              WHERE a.pipeline_run_id = pr.pipeline_run_id
-          )""",
-        parameters=(dag_id, version_table_name, list(report_ts_nominals)),
-    )
-
+    rows = pg_hook.get_records(pg_hook.render_sql(_SQL_DIR / "already_versioned_report_ts.sql", params, context))
     return {str(r[0]) for r in rows}
 
 
 def get_va_content_hash(filename: str, log) -> str | None:
-    """Return MD5 of the normalized-gzip VA CSV, or None if the file is missing or the request failed.
+    """Return MD5 of the normalized-gzip VHA CSV, or None if the file is missing or the request failed.
 
     A 404 is expected and silent; other failures are logged, since the sensor polls again anyway.
     """
-    url = CONST.DOWNLOAD_URL.format(filename=filename)
     try:
-        head = http_retry.request("HEAD", url)
-        if not is_csv_response(head):
-            log.info("VA file not found or not a CSV — skipping", filename=filename)
-            return None
-        response = http_retry.request("GET", url)
-        return hashlib.md5(gzip_normalized(response.content)).hexdigest()
+        response = http_retry.request("GET", CONST.DOWNLOAD_URL.format(filename=filename))
     except requests.RequestException as exc:
         if getattr(exc.response, "status_code", None) != 404:
-            log.warning("Failed to hash VA file", filename=filename, error=str(exc))
+            log.warning("Failed to hash VHA file", filename=filename, error=str(exc))
         return None
+    if not is_csv_response(response):
+        log.info("VHA file not found or not a CSV — skipping", filename=filename)
+        return None
+    return hashlib.md5(gzip_normalized(response.content)).hexdigest()

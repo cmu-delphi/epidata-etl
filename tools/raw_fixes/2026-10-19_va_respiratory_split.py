@@ -40,7 +40,7 @@ import typer
 KEY_RE = re.compile(r"^va_respiratory/(?P<ref>\d{8})/(?P<kind>cases|vaccines)_(?P<stamp>\d{8}T\d{6})\.csv(?:\.gz)?$")
 PIPELINE_IDS = {"cases": "va_respiratory_cases", "vaccines": "va_respiratory_vaccinations"}
 MANIFEST_FIELDS = ["action", "key", "new_key", "size", "md5", "reason"]
-N_DEDUP_FILES = 4  # as in dags/delphi_va_respiratory/utils/constants.py
+N_DEDUP_FILES = 4  # as in dags/delphi_vha_respiratory/utils/constants.py
 
 app = typer.Typer(add_completion=False)
 

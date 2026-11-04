@@ -201,7 +201,7 @@ PIPELINES: list[Pipeline] = [
             DagRun(dag_id="sleepcycle_asset_ingestion", params=COMMON_PARAMS),
         ],
     ),
-    Pipeline("va_respiratory"),
+    Pipeline("vha_respiratory"),
     Pipeline(
         "quartz",
         [

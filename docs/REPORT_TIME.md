@@ -75,7 +75,7 @@ warning.
 | fluview (`fluview_asset.py`) | Date of the stamp | Pull time at the sensor poke, shared by all four geo tier zips |
 | flusurv | GRASP `loaddatetime` | Pull time. A pull on a later day is a late file |
 | nickel | Vendor SFTP directory name. The lake prefix is `nickel/` | Pull time |
-| va_respiratory | Upload date | Upload time. The filename leads with the VA reference date (`{ref}_{stamp}`) |
+| vha_respiratory | Upload date | Upload time. The filename leads with the VHA reference date (`{ref}_{stamp}`) |
 | quartz (`quartz_stash_client.py`) | Stash drop folder | The drop time, read as UTC, not our pull time |
 
 Quartz's drop folders are UTC: hour 08 shows up every April to October and
@@ -104,7 +104,7 @@ Fluview's pull asset skips it and emits only S3 keys.
   different rows.
 - **nchs_mortality.** One version table, `main`, shared by the legacy
   `nchs_from_v4` snapshots and the socrata `main` files.
-- **va_respiratory.** A run that merges several files must pass a
+- **vha_respiratory.** A run that merges several files must pass a
   `raw_file_name` whose stamp is the one to version on.
 
 ### Claims

@@ -1,4 +1,4 @@
--- Normalize the raw VA vaccines table into a long, per-state table.
+-- Normalize the raw VHA vaccines table into a long, per-state table.
 -- Output columns: (signal, geo_type='state', geo_value, time_value, value).
 -- value is ThisSeasonCount (season-to-date) for flu and covid, signal {pathogen}_vaccines_season_cumulative.
 -- RSV also publishes the lifetime count under rsv_vaccines_lifetime_cumulative (AnySeasonCount). 

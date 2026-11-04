@@ -1,6 +1,6 @@
-"""Backfill DAGs for the va_respiratory sources, cases and vaccinations.
+"""Backfill DAGs for the vha_respiratory sources, cases and vaccinations.
 
-Unlike the ingestion DAGs, this does NOT scrape the VA portal (which only serves the last few
+Unlike the ingestion DAGs, this does NOT scrape the VHA portal (which only serves the last few
 days). It enumerates one source's raw files already archived in S3, emits one Asset Event per
 issue in upload order (throttled through `versioning.run_queue`), and lets that source's
 pipeline consume them.
@@ -13,10 +13,9 @@ import pendulum
 from airflow.sdk import Metadata, Param, dag, task
 
 import dags.common.core.constants as GLOBAL_CONST
-import dags.delphi_va_respiratory.utils.constants as CONST
+import dags.delphi_vha_respiratory.utils.constants as CONST
 from dags.common.asset.utils.helper_functions import (
     apply_backfill_order_flags,
-    check_if_s3_file_matches_hash,
     ensure_dag_params,
     get_s3_all_files_metadata,
     get_s3_etag,
@@ -24,7 +23,7 @@ from dags.common.asset.utils.helper_functions import (
     throttle_asset_event,
 )
 from dags.common.core.queue_ts import nominal_ts_from_key, queue_ts_from_key
-from dags.delphi_va_respiratory.utils.helper_functions import (
+from dags.delphi_vha_respiratory.utils.helper_functions import (
     already_versioned_report_timestamps,
     bundle_files_by_time,
     recap_event,
@@ -67,7 +66,7 @@ def make_backfill_dag(source: str):
         ],
         params=DAG_PARAMS,
     )
-    def va_backfill():
+    def vha_backfill():
         @task
         def get_files_list(**context):
             """Enumerate the S3 raw files to replay, within the requested window."""
@@ -97,6 +96,11 @@ def make_backfill_dag(source: str):
         def dedup_files(files: list[dict], **context) -> list[dict]:
             """Drop duplicate-content and already-versioned uploads before replay, then order and flag what's left."""
             logger = logging.getLogger(f"{s3_prefix}_backfill_asset.dedup_files")
+            # One HEAD per file. VHA files are small single-part uploads, so the ETag is the content MD5.
+            etags = {
+                f["filename"]: get_s3_etag(GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET, f["filename"])
+                for f in files
+            }
             groups: dict[str, list[dict]] = {}
             for f in sorted(files, key=lambda f: f["delphi_ts"]):
                 groups.setdefault(f["metadata"], []).append(f)  # by reference date
@@ -105,16 +109,9 @@ def make_backfill_dag(source: str):
             for group in groups.values():
                 kept_in_group = []
                 for f in group:
-                    if not any(
-                        check_if_s3_file_matches_hash(
-                            GLOBAL_CONST.AWS_CONN_ID,
-                            GLOBAL_CONST.AWS_S3_BUCKET,
-                            f["filename"],
-                            get_s3_etag(GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET, k["filename"]),
-                        )
-                        # Same window as the live asset DAG, so a revert to older content still replays.
-                        for k in kept_in_group[-CONST.N_DEDUP_FILES :]
-                    ):
+                    # Same window as the live asset DAG, so a revert to older content still replays.
+                    recent = {etags[k["filename"]] for k in kept_in_group[-CONST.N_DEDUP_FILES :]}
+                    if etags[f["filename"]] not in recent:
                         kept_in_group.append(f)
                 kept.extend(kept_in_group)
 
@@ -125,7 +122,7 @@ def make_backfill_dag(source: str):
             # Drop bundles whose report_ts_nominal is already committed
             report_ts = {b["filename"]: nominal_ts_from_key(b["filename"]) for b in kept}
             already_versioned = already_versioned_report_timestamps(
-                GLOBAL_CONST.PG_CONN_ID, CONST.PIPELINE_ID, source, list(report_ts.values())
+                GLOBAL_CONST.PG_CONN_ID, CONST.PIPELINE_ID, source, list(report_ts.values()), context
             )
             if already_versioned:
                 skipped = [name for name, ts in report_ts.items() if ts in already_versioned]
@@ -171,7 +168,7 @@ def make_backfill_dag(source: str):
 
         create_asset_events.expand(file_dict=dedup_files(get_files_list()))
 
-    return va_backfill()
+    return vha_backfill()
 
 
 for source in CONST.RAW_FILE_TYPES:

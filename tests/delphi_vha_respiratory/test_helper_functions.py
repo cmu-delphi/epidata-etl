@@ -2,7 +2,7 @@ from unittest import mock
 
 from dags.common.asset.utils.helper_functions import S3FileMetadata
 from dags.common.core.queue_ts import nominal_ts_from_key, queue_ts_from_key
-from dags.delphi_va_respiratory.utils.helper_functions import (
+from dags.delphi_vha_respiratory.utils.helper_functions import (
     bundle_event,
     bundle_files_by_time,
     is_csv_response,
@@ -20,14 +20,14 @@ def test_is_csv_response():
     assert not is_csv_response(_resp("text/html"))
 
 
-def _file(ref: str, stamp: str, pid: str = "va_respiratory_cases") -> dict:
+def _file(ref: str, stamp: str, pid: str = "vha_respiratory_cases") -> dict:
     return S3FileMetadata.from_s3_filename(f"{pid}/{stamp[:8]}/{ref}_{stamp}.csv.gz").__dict__
 
 
 def test_key_layout_round_trip():
     """{pipeline_id}/{upload date}/{reference date}_{stamp}: every parser picks its own part."""
     f = _file("20260817", "20260818T051454")
-    assert f["pipeline_id"] == "va_respiratory_cases"
+    assert f["pipeline_id"] == "vha_respiratory_cases"
     assert f["source_date"] == "20260818"  # the upload-date folder
     assert f["metadata"] == "20260817"  # the reference date
     # The stamp falls on the folder date, so the version is the full upload stamp.
@@ -52,8 +52,8 @@ def test_bundle_files_by_time():
 
 def test_recap_event():
     files = [_file("20260810", "20260811T010000"), _file("20260812", "20260812T020000")]
-    recap = recap_event(files, "20260901T120000", "va_respiratory_cases")
-    assert recap["filename"] == "va_respiratory_cases/20260901/20260812_20260901T120000.csv.gz"
+    recap = recap_event(files, "20260901T120000", "vha_respiratory_cases")
+    assert recap["filename"] == "vha_respiratory_cases/20260901/20260812_20260901T120000.csv.gz"
     assert recap["metadata"] == "20260812"
     assert recap["window_start_source_date"] == "20260810"
     # The recap key versions at its own stamp, after everything it heals.
