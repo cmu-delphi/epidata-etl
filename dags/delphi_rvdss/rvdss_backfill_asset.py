@@ -9,8 +9,8 @@ already did once).
 
 Fetches every (geo_type, geo_value, epiweek) row production has in the
 requested date range, groups rows by their reported `issue` date, and emits
-one asset event per issue group -- so backfilled rows get a real historical
-`report_ts_nominal` (the date production itself last confirmed that value),
+one asset event per issue group -- so backfilled rows version on a real
+historical date (the date production itself last confirmed that value),
 not "today" for everything, mirroring nrevss/nhsn's "one event per historical
 snapshot" backfill shape. Each group's rows are reshaped back into
 RVD_CurrentWeekTable.csv's raw column shape (see
@@ -80,7 +80,8 @@ def rvdss_backfill_asset():
         result = []
         for issue, group_rows in groups.items():
             issue_date_str = str(issue)  # YYYYMMDD
-            filename = f"{CONST.PIPELINE_ID}/{issue_date_str}/{CONST.RVDSS_PREFIX}_{issue_date_str}T000000.csv.gz"
+            # Production only records the issue date, so use PHAC's usual publishing time (docs/REPORT_TIME.md).
+            filename = f"{CONST.PIPELINE_ID}/{issue_date_str}/{CONST.RVDSS_PREFIX}_{issue_date_str}T160000.csv.gz"
             load_dict_iterator_to_s3_csv_gz(
                 GLOBAL_CONST.AWS_CONN_ID,
                 iter_backfill_rows(group_rows),

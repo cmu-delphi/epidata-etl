@@ -129,7 +129,7 @@ code. Audited 2026-10-13 against a listing of the prod bucket.
 
 | DAG | Key builder | Folder date | Stamp | UTC |
 |---|---|---|---|---|
-| nssp, nhsn, nwss, nrevss, nndss, nchs_mortality, rvdss, pophive, sleepcycle | `make_asset_result` (`helper_functions.py:300`) | Pull date | Pull time, `pendulum.now(tz="UTC")` | yes |
+| nssp, nhsn, nrevss, nndss, nchs_mortality, rvdss, pophive, sleepcycle | `make_asset_result` (`helper_functions.py:300`) | Pull date | Pull time, `pendulum.now(tz="UTC")` | yes |
 | fluview | `fluview_asset.py:61`, `:74` | Date of the stamp | `pendulum.now("UTC")` at the sensor poke, shared by all tiers | yes |
 | flusurv | `make_asset_result(source_date=...)`, `flusurv_asset.py:117` | GRASP `loaddatetime`, a calendar date with no zone (`grasp_client.py:109`) | Pull time | yes. Folder and stamp can fall on different days |
 | nickel | `make_asset_result(source_date=...)`, `nickel_asset.py:144` | SFTP directory name, no zone | Pull time | yes |
@@ -149,7 +149,7 @@ Archive tools that write made-up stamps:
 | `tools/raw_fixes/2026-06-18_nssp_archive.py` | `T090000`, meant as 9am Eastern. Bumps to `T090001` and up on conflicts |
 | `tools/raw_fixes/2026-06-12_nhsn_archive.py` (`format_prod_archive`) | `T000000` |
 | `tools/raw_fixes/2026-08-31_nchs_backfill.py` | `T000000` |
-| `dags/delphi_rvdss/rvdss_backfill_asset.py:83` | `T000000` |
+| `dags/delphi_rvdss/rvdss_backfill_asset.py:84` | `T160000`. Its older output used `T000000` |
 | `tools/legacy_data/flusurv_to_pseudo_raw.py:121` | `T000000` |
 | `tools/legacy_data/fluview_to_pseudo_raw.py:164`, `fluview_archive_to_raw.py:120` | `T000000`. With `--all-pulls`, `fluview_archive_to_raw.py:102` keeps the archive's own time, zone unknown |
 
@@ -255,8 +255,48 @@ By source:
   - The first live pull, `20260908T171229`, has the same sheets as the
     made-up `20260904` zips (issue 202634). It is a real pull, so it stays,
     and versioning finds no changes in it.
-- **flusurv, nchs_mortality, rvdss.** Rename every `T000000` file.
-  None of their folders mix made-up and real stamps.
+- **nchs_mortality.** Rename the made-up files to `T170000` UTC (1pm Eastern
+  in summer, noon in winter) and delete the daily repeats. No folder mixes
+  made-up and real stamps.
+  - Why `T170000`: NCHS updates the dataset on Thursdays. The live sensor pokes
+    every 10 minutes and saw the update at 13:20 to 19:35 UTC on seven
+    Thursdays (20260827 to 20261008), with a median around 16:50.
+  - The 195 `nchs_from_v4` files (20201210 to 20241212, all Thursdays) are
+    as-of snapshots built from the legacy table by `nchs_cli.py fetch-split`,
+    one per legacy issue. All are renamed.
+  - The 596 `main` files (20241216 to 20260820) are daily pulls of the
+    socrata dataset, one per day. Their `data_as_of` column moves once a
+    week, so 525 of them are identical to the file the day before and are
+    deleted. The other 71 are the first file carrying each new `data_as_of`
+    and are renamed. Most fall on the release day. A few land one to five
+    days after it (20250207, 20260224, 20260417), because the daily pull
+    missed the release day. So does the first one, 20241216. Their folders
+    stay as they are.
+  - The live pull `20260824T225110` has the same `data_as_of` as the made-up
+    `20260820` file. It is a real pull, so it stays.
+- **rvdss.** Rename all 457 `T000000` files to `T160000` UTC (noon Eastern
+  in summer, 11am in winter). They are `rvdss_backfill_asset`'s output,
+  20150910 to 20240829, one file per legacy `issue` date, holding the rows
+  whose latest confirmed issue is that date. 421 fall on a Thursday and most
+  of the rest on a Wednesday or Friday. No made-up file shares a folder with
+  a live pull (those begin 20261006), and none is identical to the file before
+  it, so nothing is deleted.
+  - Why `T160000`: PHAC publishes the dashboard on Thursdays or Fridays. On
+    20261009 its `RVD_UpdateDate.csv` read `2026-10-09 9:35:6`, with no zone,
+    and the sensor (30-minute pokes) pulled the update at 16:27 UTC. That is
+    the only live release so far, so the time is a rough guess.
+  - `rvdss_backfill_asset` is a DAG, not a frozen tool. It rewrites these
+    files from the epidata API on every run, so it writes `T160000` too and a
+    rerun overwrites the renamed keys instead of adding midnight copies.
+- **flusurv.** Rename all 424 `T000000` files to `T160000` UTC (noon Eastern in
+  summer, 11am in winter). They are the legacy pseudo-raw files, 20121102 to
+  20260814, one per legacy `release_date`, and 399 of them fall on a Friday.
+  Live pulls land on Fridays at 14:51 to 14:55 UTC (10:51 to 10:55 EDT), within
+  one 10-minute poke of GRASP updating `loaddatetime`. `T160000` is after that
+  in either season. The stamp date stays the folder date, so none of them is a
+  late file. No made-up file shares a folder with a live pull (those begin
+  20260904), and none is identical to the file before it, so nothing is
+  deleted.
 - **TODO: nickel, google_symptoms, quartz.** Their `T000000` files fall in
   or near the live period: nickel 20260723 and 20260731, google_symptoms
   20251009 onward, quartz 20220729. Find out where they came from before
@@ -292,6 +332,9 @@ server-side copy and a delete.
 | 2026-10-13 | `2026-10-13_nhsn_stamps.csv` | 117 renames, 19 deletes | not yet |
 | 2026-10-13 | `2026-10-13_nssp_stamps.csv` | 72 renames, 2 deletes | not yet |
 | 2026-10-13 | `2026-10-13_fluview_stamps.csv` | 2854 renames | not yet |
+| 2026-10-13 | `2026-10-13_flusurv_stamps.csv` | 424 renames | not yet |
+| 2026-10-13 | `2026-10-13_nchs_mortality_stamps.csv` | 266 renames, 525 deletes | not yet |
+| 2026-10-13 | `2026-10-13_rvdss_stamps.csv` | 457 renames | not yet |
 
 #### Backups
 
@@ -325,10 +368,10 @@ run first.
 
 | Pipeline | Value | Example |
 |---|---|---|
-| nwss, nrevss, nndss, rvdss, nickel, pophive, flusurv, nchs_mortality, quartz | Key folder, midnight UTC | `2026-08-19 00:00` |
+| nickel, quartz | Key folder, midnight UTC | `2026-08-19 00:00` |
 | va_respiratory (cases, vaccinations) | Upload stamp.| `2026-08-21 20:24:44` |
 | sleepcycle | Key stamp, which always falls on the folder date | `2026-10-13 16:27:52` |
-| nhsn, nssp, fluview | Key stamp. A file stamped after its folder date gets 23:59:59 on the folder date ([Late files](#late-files)) | `2026-09-18 14:03:22`, `2024-12-11 23:59:59` |
+| nhsn, nssp, fluview, flusurv, nwss, nchs_mortality, rvdss, pophive, nrevss, nndss | Key stamp. A file stamped after its folder date gets 23:59:59 on the folder date ([Late files](#late-files)) | `2026-09-18 14:03:22`, `2024-12-11 23:59:59` |
 | claims (inpatient_adm, outpatient_ov) | Delivery time from the Vendor filename, in UTC | `2020-11-25 20:51` |
 
 Pipeline notes:
@@ -343,6 +386,27 @@ Pipeline notes:
   backfill takes its report dates from `report_ts_nominal_start::date`.
 - **nssp.** github and socrata files share one version table, `main`, so a
   same-day github pull and socrata pull are two versions, in stamp order.
+- **flusurv.** One version table, `main`. The folder is GRASP's `loaddatetime`
+  for live pulls and Delphi's legacy fetch date for the pseudo-raw files. A
+  live pull made days after its load date (`20260904/grasp_20260908T174144`)
+  versions at 23:59:59 on the load date.
+- **nwss.** Every pathogen's files write to the same two version tables,
+  `main` and `aux_data`. Both keys include `pcr_target`, so a covid pull and a
+  flu pull on the same day are two versions that touch different rows. Its
+  keys need no stamp fixes: all 218 prod keys have a real UTC pull time on the
+  folder date (checked 2026-10-13).
+- **nchs_mortality.** One version table, `main`, shared by the legacy
+  `nchs_from_v4` snapshots and the socrata `main` files.
+- **pophive.** The legacy files from `pophive_cli.py` carry the GitHub commit
+  time in UTC, and live files carry the pull time. Its keys need no stamp
+  fixes: all 44 prod keys have a real UTC stamp on the folder date (checked
+  2026-10-13). Two pulls on 20260904 are two versions.
+- **nrevss.** One version table, `main`. Its keys need no stamp fixes: all 36
+  prod keys have a real UTC pull time on the folder date (checked 2026-10-14).
+- **nndss.** One version table, `main`. Its keys need no stamp fixes: all 42
+  prod keys have a real UTC pull time on the folder date (checked 2026-10-14).
+  20260225 has two pulls and 20260331 has three, and each pull is its own
+  version.
 - **claims.** Claims versions on the delivery stamp. That's where the other
   pipelines are heading, so it stays as it is.
 
@@ -399,6 +463,16 @@ invalidate its metadata cache.
 - fluview: apply `tools/raw_fixes/2026-10-13_fluview_stamps.csv` to prod, then
   rebuild fluview from scratch, for the same reason. Until the manifest is
   applied, replay zips version at midnight.
+- flusurv: apply `tools/raw_fixes/2026-10-13_flusurv_stamps.csv` to prod, then
+  rebuild flusurv from scratch, for the same reason.
+- nwss: rebuild from scratch, for the same reason.
+- nchs_mortality: apply `tools/raw_fixes/2026-10-13_nchs_mortality_stamps.csv`
+  to prod, then rebuild nchs_mortality from scratch, for the same reason.
+- rvdss: apply `tools/raw_fixes/2026-10-13_rvdss_stamps.csv` to prod, then
+  rebuild rvdss from scratch, for the same reason.
+- pophive: rebuild from scratch, for the same reason.
+- nrevss: rebuild from scratch, for the same reason.
+- nndss: rebuild from scratch, for the same reason.
 
 ## What cast-api users see
 
