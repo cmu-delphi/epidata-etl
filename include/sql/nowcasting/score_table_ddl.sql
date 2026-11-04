@@ -1,7 +1,7 @@
 CREATE TABLE IF NOT EXISTS {schema}.{score_table} (
-    target          TEXT             NOT NULL,
-    origin_date     DATE             NOT NULL,
-    target_end_date DATE             NOT NULL,
+    signal          TEXT             NOT NULL,
+    report_time     DATE             NOT NULL,
+    reference_time DATE             NOT NULL,
     horizon         INTEGER          NOT NULL,
     geo_type        TEXT             NOT NULL,
     geo_value       TEXT             NOT NULL,
@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS {schema}.{score_table} (
     l1_calibration  DOUBLE PRECISION,
     log_wis         DOUBLE PRECISION,
     scored_at       TIMESTAMPTZ      NOT NULL DEFAULT now(),
-    PRIMARY KEY (target, origin_date, target_end_date, geo_type, geo_value)
+    PRIMARY KEY (signal, report_time, reference_time, geo_type, geo_value)
 );
 ALTER TABLE IF EXISTS {schema}.{score_table}
     ADD COLUMN IF NOT EXISTS log_wis DOUBLE PRECISION;

@@ -25,16 +25,16 @@ from dags.common.pipeline.nowcast.assemble_evaluation import (
 # Helpers
 # ---------------------------------------------------------------------------
 
-_BASE_JOIN_COLS = ["target", "origin_date", "target_end_date", "geo_type", "geo_value"]
+_BASE_JOIN_COLS = ["signal", "report_time", "reference_time", "geo_type", "geo_value"]
 
 
 def _score_row(
     *,
     nowcaster="model_a",
     artifact_id="abc12345",
-    target="flu_hosp",
-    origin_date=date(2024, 1, 10),
-    target_end_date=date(2024, 1, 3),
+    signal="flu_hosp",
+    report_time=date(2024, 1, 10),
+    reference_time=date(2024, 1, 3),
     horizon=-1,
     geo_type="state",
     geo_value="ca",
@@ -47,9 +47,9 @@ def _score_row(
     return {
         "nowcaster": nowcaster,
         "artifact_id": artifact_id,
-        "target": target,
-        "origin_date": origin_date,
-        "target_end_date": target_end_date,
+        "signal": signal,
+        "report_time": report_time,
+        "reference_time": reference_time,
         "horizon": horizon,
         "geo_type": geo_type,
         "geo_value": geo_value,
@@ -71,9 +71,9 @@ def _null_score_frame(
     return pl.DataFrame({
         "nowcaster": [nowcaster],
         "artifact_id": [artifact_id],
-        "target": ["flu_hosp"],
-        "origin_date": [date(2024, 1, 10)],
-        "target_end_date": [date(2024, 1, 3)],
+        "signal": ["flu_hosp"],
+        "report_time": [date(2024, 1, 10)],
+        "reference_time": [date(2024, 1, 3)],
         "horizon": [-1],
         "geo_type": ["state"],
         "geo_value": ["ca"],
@@ -132,7 +132,7 @@ class TestMergeScoreFrames:
 class TestAsofJoinVersioned:
     def _versioned(self, rows) -> pl.DataFrame:
         return pl.DataFrame(rows, schema={
-            "target": pl.String, "target_end_date": pl.Date,
+            "signal": pl.String, "reference_time": pl.Date,
             "geo_type": pl.String, "geo_value": pl.String,
             "value": pl.Float64, "rts": pl.Date,
         })
@@ -143,9 +143,9 @@ class TestAsofJoinVersioned:
             ("flu_hosp", date(2024, 1, 3), "state", "ca", 100.0, date(2024, 1, 12)),
         ])
         query = pl.DataFrame({
-            "target": ["flu_hosp"], "target_end_date": [date(2024, 1, 3)],
+            "signal": ["flu_hosp"], "reference_time": [date(2024, 1, 3)],
             "geo_type": ["state"], "geo_value": ["ca"],
-            "origin_date": [date(2024, 1, 10)],
+            "report_time": [date(2024, 1, 10)],
         })
         result = asof_join_versioned(query, versioned)
         # rts=2024-01-12 > origin 2024-01-10, so picks rts=2024-01-05 (value=95.0)
@@ -156,9 +156,9 @@ class TestAsofJoinVersioned:
             ("flu_hosp", date(2024, 1, 3), "state", "ca", 95.0, date(2024, 1, 20)),
         ])
         query = pl.DataFrame({
-            "target": ["flu_hosp"], "target_end_date": [date(2024, 1, 3)],
+            "signal": ["flu_hosp"], "reference_time": [date(2024, 1, 3)],
             "geo_type": ["state"], "geo_value": ["ca"],
-            "origin_date": [date(2024, 1, 10)],
+            "report_time": [date(2024, 1, 10)],
         })
         result = asof_join_versioned(query, versioned)
         assert result["as_of_value"][0] is None
@@ -169,11 +169,11 @@ class TestAsofJoinVersioned:
             ("flu_hosp", date(2024, 1, 3), "state", "tx", 200.0, date(2024, 1, 5)),
         ])
         query = pl.DataFrame({
-            "target": ["flu_hosp", "flu_hosp"],
-            "target_end_date": [date(2024, 1, 3), date(2024, 1, 3)],
+            "signal": ["flu_hosp", "flu_hosp"],
+            "reference_time": [date(2024, 1, 3), date(2024, 1, 3)],
             "geo_type": ["state", "state"],
             "geo_value": ["ca", "tx"],
-            "origin_date": [date(2024, 1, 10), date(2024, 1, 10)],
+            "report_time": [date(2024, 1, 10), date(2024, 1, 10)],
         })
         result = asof_join_versioned(query, versioned).sort("geo_value")
         assert pytest.approx(result["as_of_value"][0]) == 95.0   # ca
@@ -193,9 +193,9 @@ class TestComputePairScores:
         scores = pl.DataFrame({
             "nowcaster": ["model_a", "model_a", "null", "null"],
             "artifact_id": ["abc12345", "abc12345", "null", "null"],
-            "target": ["flu_hosp"] * 4,
-            "origin_date": [date(2024, 1, 10)] * 4,
-            "target_end_date": [date(2024, 1, 3), date(2023, 12, 27), date(2024, 1, 3), date(2023, 12, 27)],
+            "signal": ["flu_hosp"] * 4,
+            "report_time": [date(2024, 1, 10)] * 4,
+            "reference_time": [date(2024, 1, 3), date(2023, 12, 27), date(2024, 1, 3), date(2023, 12, 27)],
             "horizon": [-1, -2, -1, -2],
             "geo_type": ["state"] * 4,
             "geo_value": ["ca"] * 4,
@@ -208,9 +208,9 @@ class TestComputePairScores:
         preds = pl.DataFrame({
             "nowcaster": ["model_a"],
             "artifact_id": ["abc12345"],
-            "target": ["flu_hosp"],
-            "origin_date": [date(2024, 1, 10)],
-            "target_end_date": [date(2024, 1, 3)],
+            "signal": ["flu_hosp"],
+            "report_time": [date(2024, 1, 10)],
+            "reference_time": [date(2024, 1, 3)],
             "horizon": [-1],
             "geo_type": ["state"],
             "geo_value": ["ca"],
@@ -239,9 +239,9 @@ class TestComputePairScores:
         preds_low = pl.DataFrame({
             "nowcaster": ["model_a"],
             "artifact_id": ["abc12345"],
-            "target": ["flu_hosp"],
-            "origin_date": [date(2024, 1, 10)],
-            "target_end_date": [date(2024, 1, 3)],
+            "signal": ["flu_hosp"],
+            "report_time": [date(2024, 1, 10)],
+            "reference_time": [date(2024, 1, 3)],
             "horizon": [-1],
             "geo_type": ["state"],
             "geo_value": ["ca"],
@@ -261,16 +261,16 @@ class TestComputePairScores:
 class TestComputeRevisionRanks:
     def _base_frames(self):
         revision_aoi = pl.DataFrame({
-            "target": ["flu_hosp", "flu_hosp"],
-            "target_end_date": [date(2024, 1, 3), date(2024, 1, 3)],
+            "signal": ["flu_hosp", "flu_hosp"],
+            "reference_time": [date(2024, 1, 3), date(2024, 1, 3)],
             "geo_type": ["state", "state"],
             "geo_value": ["ca", "ny"],
-            "origin_date": [date(2024, 1, 10), date(2024, 1, 10)],
+            "report_time": [date(2024, 1, 10), date(2024, 1, 10)],
             "as_of_value": [90.0, 110.0],
         })
         truth_df = pl.DataFrame({
-            "target": ["flu_hosp", "flu_hosp"],
-            "target_end_date": [date(2024, 1, 3), date(2024, 1, 3)],
+            "signal": ["flu_hosp", "flu_hosp"],
+            "reference_time": [date(2024, 1, 3), date(2024, 1, 3)],
             "geo_type": ["state", "state"],
             "geo_value": ["ca", "ny"],
             "true_value": [100.0, 100.0],  # ca: |100-90|=10, ny: |100-110|=10
@@ -278,9 +278,9 @@ class TestComputeRevisionRanks:
         pair_scores = pl.DataFrame({
             "nowcaster": ["model_a", "model_a"],
             "artifact_id": ["abc12345", "abc12345"],
-            "target": ["flu_hosp", "flu_hosp"],
+            "signal": ["flu_hosp", "flu_hosp"],
             "geo_type": ["state", "state"],
-            "origin_date": [date(2024, 1, 10), date(2024, 1, 10)],
+            "report_time": [date(2024, 1, 10), date(2024, 1, 10)],
             "geo_value": ["ca", "ny"],
             "mean_rwis": [0.5, 0.8],
             "mean_wis": [2.5, 4.0],
@@ -293,20 +293,20 @@ class TestComputeRevisionRanks:
         rev_aoi, truth, pairs = self._base_frames()
         result = compute_revision_ranks(rev_aoi, truth, pairs)
         assert len(result) == 2
-        assert set(result.columns) >= {"nowcaster", "artifact_id", "origin_date", "geo_value", "max_abs_revision", "rn_revision"}
+        assert set(result.columns) >= {"nowcaster", "artifact_id", "report_time", "geo_value", "max_abs_revision", "rn_revision"}
 
     def test_larger_revision_ranked_first(self):
         rev_aoi = pl.DataFrame({
-            "target": ["flu_hosp", "flu_hosp"],
-            "target_end_date": [date(2024, 1, 3), date(2024, 1, 3)],
+            "signal": ["flu_hosp", "flu_hosp"],
+            "reference_time": [date(2024, 1, 3), date(2024, 1, 3)],
             "geo_type": ["state", "state"],
             "geo_value": ["ca", "ny"],
-            "origin_date": [date(2024, 1, 10), date(2024, 1, 10)],
+            "report_time": [date(2024, 1, 10), date(2024, 1, 10)],
             "as_of_value": [80.0, 99.0],  # ca: |100-80|=20, ny: |100-99|=1
         })
         truth = pl.DataFrame({
-            "target": ["flu_hosp", "flu_hosp"],
-            "target_end_date": [date(2024, 1, 3), date(2024, 1, 3)],
+            "signal": ["flu_hosp", "flu_hosp"],
+            "reference_time": [date(2024, 1, 3), date(2024, 1, 3)],
             "geo_type": ["state", "state"],
             "geo_value": ["ca", "ny"],
             "true_value": [100.0, 100.0],
@@ -314,9 +314,9 @@ class TestComputeRevisionRanks:
         pairs = pl.DataFrame({
             "nowcaster": ["model_a", "model_a"],
             "artifact_id": ["abc12345", "abc12345"],
-            "target": ["flu_hosp", "flu_hosp"],
+            "signal": ["flu_hosp", "flu_hosp"],
             "geo_type": ["state", "state"],
-            "origin_date": [date(2024, 1, 10), date(2024, 1, 10)],
+            "report_time": [date(2024, 1, 10), date(2024, 1, 10)],
             "geo_value": ["ca", "ny"],
             "mean_rwis": [0.5, 0.8],
             "mean_wis": [2.5, 4.0],
@@ -330,16 +330,16 @@ class TestComputeRevisionRanks:
 
     def test_us_geo_excluded(self):
         rev_aoi = pl.DataFrame({
-            "target": ["flu_hosp"],
-            "target_end_date": [date(2024, 1, 3)],
+            "signal": ["flu_hosp"],
+            "reference_time": [date(2024, 1, 3)],
             "geo_type": ["nation"],
             "geo_value": ["us"],
-            "origin_date": [date(2024, 1, 10)],
+            "report_time": [date(2024, 1, 10)],
             "as_of_value": [80.0],
         })
         truth = pl.DataFrame({
-            "target": ["flu_hosp"],
-            "target_end_date": [date(2024, 1, 3)],
+            "signal": ["flu_hosp"],
+            "reference_time": [date(2024, 1, 3)],
             "geo_type": ["nation"],
             "geo_value": ["us"],
             "true_value": [100.0],
@@ -347,9 +347,9 @@ class TestComputeRevisionRanks:
         pairs = pl.DataFrame({
             "nowcaster": ["model_a"],
             "artifact_id": ["abc12345"],
-            "target": ["flu_hosp"],
+            "signal": ["flu_hosp"],
             "geo_type": ["nation"],
-            "origin_date": [date(2024, 1, 10)],
+            "report_time": [date(2024, 1, 10)],
             "geo_value": ["us"],
             "mean_rwis": [0.5],
             "mean_wis": [2.5],
@@ -370,9 +370,9 @@ class TestComputeSupplementalRanks:
         return pl.DataFrame({
             "nowcaster": ["model_a"] * 3,
             "artifact_id": ["abc12345"] * 3,
-            "target": ["flu_hosp"] * 3,
+            "signal": ["flu_hosp"] * 3,
             "geo_type": ["state"] * 3,
-            "origin_date": [date(2024, 1, 3), date(2024, 1, 10), date(2024, 1, 17)],
+            "report_time": [date(2024, 1, 3), date(2024, 1, 10), date(2024, 1, 17)],
             "geo_value": ["ca", "ca", "ca"],
             "mean_rwis": [1.2, 0.8, 1.5],
             "mean_wis": [6.0, 4.0, 7.5],
@@ -399,7 +399,7 @@ class TestComputeSupplementalRanks:
         _, origin_ranks = compute_supplemental_ranks(pairs)
         best_row = origin_ranks.sort("rn_origin_best").row(0, named=True)
         worst_row = origin_ranks.sort("rn_origin_worst").row(0, named=True)
-        assert best_row["origin_date"] != worst_row["origin_date"]
+        assert best_row["report_time"] != worst_row["report_time"]
 
 
 # ---------------------------------------------------------------------------
@@ -416,9 +416,9 @@ class TestSelectFanPairs:
         pair_scores = pl.DataFrame({
             "nowcaster": ["model_a"] * n,
             "artifact_id": ["abc12345"] * n,
-            "target": ["flu_hosp"] * n,
+            "signal": ["flu_hosp"] * n,
             "geo_type": ["state"] * n,
-            "origin_date": origin_dates,
+            "report_time": origin_dates,
             "geo_value": ["ca"] * n,
             "mean_rwis": mean_rwis,
             "mean_wis": mean_wis,
@@ -428,7 +428,7 @@ class TestSelectFanPairs:
         ae_ranks, origin_rwis_ranks = compute_supplemental_ranks(pair_scores)
         empty_revision = pl.DataFrame(schema={
             "nowcaster": pl.String, "artifact_id": pl.String,
-            "origin_date": pl.Date, "geo_value": pl.String,
+            "report_time": pl.Date, "geo_value": pl.String,
             "max_abs_revision": pl.Float64, "rn_revision": pl.UInt32,
         })
         return pair_scores, ae_ranks, empty_revision, origin_rwis_ranks
@@ -436,23 +436,23 @@ class TestSelectFanPairs:
     def test_top_n_best_rwis_included(self):
         pairs, ae, rev, orig = self._fixtures()
         result = select_fan_pairs(pairs, ae, rev, orig, top_n=2)
-        sorted_rwis = pairs.sort("mean_rwis")["origin_date"].to_list()
-        included_dates = set(result["origin_date"].to_list())
+        sorted_rwis = pairs.sort("mean_rwis")["report_time"].to_list()
+        included_dates = set(result["report_time"].to_list())
         assert sorted_rwis[0] in included_dates  # best rwis
         assert sorted_rwis[1] in included_dates
 
     def test_top_n_worst_rwis_included(self):
         pairs, ae, rev, orig = self._fixtures()
         result = select_fan_pairs(pairs, ae, rev, orig, top_n=2)
-        sorted_rwis = pairs.sort("mean_rwis", descending=True)["origin_date"].to_list()
-        included_dates = set(result["origin_date"].to_list())
+        sorted_rwis = pairs.sort("mean_rwis", descending=True)["report_time"].to_list()
+        included_dates = set(result["report_time"].to_list())
         assert sorted_rwis[0] in included_dates  # worst rwis
         assert sorted_rwis[1] in included_dates
 
     def test_result_has_required_columns(self):
         pairs, ae, rev, orig = self._fixtures()
         result = select_fan_pairs(pairs, ae, rev, orig)
-        assert set(result.columns) == {"nowcaster", "artifact_id", "origin_date", "geo_value", "target", "geo_type"}
+        assert set(result.columns) == {"nowcaster", "artifact_id", "report_time", "geo_value", "signal", "geo_type"}
 
 
 # ---------------------------------------------------------------------------
@@ -465,9 +465,9 @@ class TestBuildContextDates:
         fan_pairs = pl.DataFrame({
             "nowcaster": ["model_a"],
             "artifact_id": ["abc12345"],
-            "origin_date": [date(2024, 1, 10)],
+            "report_time": [date(2024, 1, 10)],
             "geo_value": ["ca"],
-            "target": ["flu_hosp"],
+            "signal": ["flu_hosp"],
             "geo_type": ["state"],
         })
         result = build_context_dates(fan_pairs, dow_int=3, weeks_back=4, weeks_forward=2)
@@ -475,26 +475,26 @@ class TestBuildContextDates:
         assert len(result) == 7
 
     def test_target_end_date_snapped_to_wednesday(self):
-        # origin_date is a Wednesday (2024-01-10). offset=0 → same Wednesday.
+        # report_time is a Wednesday (2024-01-10). offset=0 → same Wednesday.
         fan_pairs = pl.DataFrame({
             "nowcaster": ["model_a"],
             "artifact_id": ["abc12345"],
-            "origin_date": [date(2024, 1, 10)],
+            "report_time": [date(2024, 1, 10)],
             "geo_value": ["ca"],
-            "target": ["flu_hosp"],
+            "signal": ["flu_hosp"],
             "geo_type": ["state"],
         })
         result = build_context_dates(fan_pairs, dow_int=3, weeks_back=0, weeks_forward=0)
-        ted = result["target_end_date"][0]
+        ted = result["reference_time"][0]
         assert ted.weekday() == 2  # Wednesday = 2 in Python (Mon=0)
 
     def test_model_column_uses_first_8_chars(self):
         fan_pairs = pl.DataFrame({
             "nowcaster": ["model_a"],
             "artifact_id": ["abcdefgh12345678"],
-            "origin_date": [date(2024, 1, 10)],
+            "report_time": [date(2024, 1, 10)],
             "geo_value": ["ca"],
-            "target": ["flu_hosp"],
+            "signal": ["flu_hosp"],
             "geo_type": ["state"],
         })
         result = build_context_dates(fan_pairs, dow_int=3, weeks_back=0, weeks_forward=0)
@@ -512,9 +512,9 @@ class TestBuildCoverageFromPreds:
             "model": ["m/abc12345", "m/abc12345"],
             "nowcaster": ["m", "m"],
             "artifact_id": ["abc12345", "abc12345"],
-            "target": ["flu_hosp", "flu_hosp"],
-            "origin_date": [date(2024, 1, 10), date(2024, 1, 10)],
-            "target_end_date": [date(2024, 1, 3), date(2024, 1, 3)],
+            "signal": ["flu_hosp", "flu_hosp"],
+            "report_time": [date(2024, 1, 10), date(2024, 1, 10)],
+            "reference_time": [date(2024, 1, 3), date(2024, 1, 3)],
             "horizon": [-1, -1],
             "geo_type": ["state", "state"],
             "geo_value": ["ca", "ca"],
@@ -522,8 +522,8 @@ class TestBuildCoverageFromPreds:
             "value": [90.0, 110.0],
         })
         truth = pl.DataFrame({
-            "target": ["flu_hosp"],
-            "target_end_date": [date(2024, 1, 3)],
+            "signal": ["flu_hosp"],
+            "reference_time": [date(2024, 1, 3)],
             "geo_type": ["state"],
             "geo_value": ["ca"],
             "true_value": [100.0],
@@ -538,12 +538,12 @@ class TestBuildCoverageFromPreds:
     def test_empty_preds_returns_empty_schema(self):
         empty_preds = pl.DataFrame(schema={
             "model": pl.String, "nowcaster": pl.String, "artifact_id": pl.String,
-            "target": pl.String, "origin_date": pl.Date, "target_end_date": pl.Date,
+            "signal": pl.String, "report_time": pl.Date, "reference_time": pl.Date,
             "horizon": pl.Int32, "geo_type": pl.String, "geo_value": pl.String,
             "quantile_level": pl.Float64, "value": pl.Float64,
         })
         truth = pl.DataFrame(schema={
-            "target": pl.String, "target_end_date": pl.Date,
+            "signal": pl.String, "reference_time": pl.Date,
             "geo_type": pl.String, "geo_value": pl.String, "true_value": pl.Float64,
         })
         result = build_coverage_from_preds(empty_preds, truth)
@@ -559,27 +559,27 @@ class TestBuildCoverageFromPreds:
 class TestBuildFanPredictions:
     def test_empty_fan_preds_returns_empty_schema(self):
         empty_preds = pl.DataFrame(schema={
-            "target": pl.String, "origin_date": pl.Date, "target_end_date": pl.Date,
+            "signal": pl.String, "report_time": pl.Date, "reference_time": pl.Date,
             "horizon": pl.Int32, "geo_type": pl.String, "geo_value": pl.String,
             "quantile_level": pl.Float64, "value": pl.Float64,
             "nowcaster": pl.String, "artifact_id": pl.String, "model": pl.String,
         })
         versioned = pl.DataFrame(schema={
-            "target": pl.String, "target_end_date": pl.Date, "geo_type": pl.String,
+            "signal": pl.String, "reference_time": pl.Date, "geo_type": pl.String,
             "geo_value": pl.String, "value": pl.Float64, "rts": pl.Date,
         })
         truth = pl.DataFrame(schema={
-            "target": pl.String, "target_end_date": pl.Date,
+            "signal": pl.String, "reference_time": pl.Date,
             "geo_type": pl.String, "geo_value": pl.String, "true_value": pl.Float64,
         })
         pair_mean_rwis = pl.DataFrame(schema={
-            "nowcaster": pl.String, "artifact_id": pl.String, "target": pl.String,
-            "origin_date": pl.Date, "geo_type": pl.String, "geo_value": pl.String,
+            "nowcaster": pl.String, "artifact_id": pl.String, "signal": pl.String,
+            "report_time": pl.Date, "geo_type": pl.String, "geo_value": pl.String,
             "mean_rwis": pl.Float64,
         })
         rev = pl.DataFrame(schema={
             "nowcaster": pl.String, "artifact_id": pl.String,
-            "origin_date": pl.Date, "geo_value": pl.String,
+            "report_time": pl.Date, "geo_value": pl.String,
             "max_abs_revision": pl.Float64, "rn_revision": pl.UInt32,
         })
         result = build_fan_predictions(empty_preds, versioned, truth, pair_mean_rwis, rev)
@@ -592,9 +592,9 @@ class TestBuildFanPredictions:
             "nowcaster": ["model_a"],
             "artifact_id": ["abc12345"],
             "model": ["model_a/abc12345"],
-            "target": ["flu_hosp"],
-            "origin_date": [date(2024, 1, 10)],
-            "target_end_date": [date(2024, 1, 3)],
+            "signal": ["flu_hosp"],
+            "report_time": [date(2024, 1, 10)],
+            "reference_time": [date(2024, 1, 3)],
             "horizon": [-1],
             "geo_type": ["state"],
             "geo_value": ["ca"],
@@ -602,12 +602,12 @@ class TestBuildFanPredictions:
             "value": [95.0],
         })
         versioned = pl.DataFrame(schema={
-            "target": pl.String, "target_end_date": pl.Date, "geo_type": pl.String,
+            "signal": pl.String, "reference_time": pl.Date, "geo_type": pl.String,
             "geo_value": pl.String, "value": pl.Float64, "rts": pl.Date,
         })
         truth = pl.DataFrame({
-            "target": ["flu_hosp"],
-            "target_end_date": [date(2024, 1, 3)],
+            "signal": ["flu_hosp"],
+            "reference_time": [date(2024, 1, 3)],
             "geo_type": ["state"],
             "geo_value": ["ca"],
             "true_value": [100.0],
@@ -615,15 +615,15 @@ class TestBuildFanPredictions:
         pair_mean_rwis = pl.DataFrame({
             "nowcaster": ["model_a"],
             "artifact_id": ["abc12345"],
-            "target": ["flu_hosp"],
-            "origin_date": [date(2024, 1, 10)],
+            "signal": ["flu_hosp"],
+            "report_time": [date(2024, 1, 10)],
             "geo_type": ["state"],
             "geo_value": ["ca"],
             "mean_rwis": [0.45],
         })
         rev = pl.DataFrame(schema={
             "nowcaster": pl.String, "artifact_id": pl.String,
-            "origin_date": pl.Date, "geo_value": pl.String,
+            "report_time": pl.Date, "geo_value": pl.String,
             "max_abs_revision": pl.Float64, "rn_revision": pl.UInt32,
         })
         result = build_fan_predictions(preds, versioned, truth, pair_mean_rwis, rev)

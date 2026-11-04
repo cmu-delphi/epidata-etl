@@ -6,6 +6,7 @@ import pendulum
 from airflow.sdk import Asset
 
 from dags.common.core.constants import ASSET_SUFFIX, RUNTIME_ENVIRONMENT
+from dags.delphi_nssp.utils.nowcast_eval_configs import EVAL_CONFIGS
 
 PIPELINE_ID = "nssp"
 ASSET_NAME = f"{PIPELINE_ID}_{ASSET_SUFFIX}"
@@ -23,6 +24,14 @@ TIMEOUT_IN_DAYS = 8
 LONG_TABLE_NAME = "long"
 # Geomapped geos carry both 'zero' and 'ave' rows; nowcasts read one row per cell.
 NOWCAST_FILL_METHODS = ["source", "ave"]
+# The incremental nowcast runs every evaluation config, one pod per config and signal.
+# Neither DAG sets training exclusions, so both write to the same artifacts and
+# the evaluation DAG scores the backfilled predictions without running them again.
+NOWCAST_CONFIGS = [
+    {"model": config["model"], "signal": signal, "params": config["params"], "geo_groups": [config["geo_type"]]}
+    for config in EVAL_CONFIGS
+    for signal in config["signal"]
+]
 
 # Slack notifications are skipped unless NSSP_SLACK_CHANNEL is set to a channel.
 SLACK_CHANNEL = os.getenv("NSSP_SLACK_CHANNEL")

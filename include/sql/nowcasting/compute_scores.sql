@@ -3,7 +3,7 @@
 --
 -- Python-side .format() placeholders: schema, table (the prediction table),
 -- score_table (its companion, named table + "_scores"), and truth_table
--- (a table or temp table with columns target, target_end_date, geo_type,
+-- (a table or temp table with columns signal, reference_time, geo_type,
 -- geo_value, true_value — created once per session before the scoring loop).
 -- Because this statement is executed with named bind parameters, no part of it
 -- may contain the SQL percent operator; use mod() for modulo.
@@ -13,23 +13,23 @@
 -- l1_calibration is the mean absolute deviation of empirical coverage from
 -- the nominal quantile level.
 INSERT INTO {schema}.{score_table}
-    (target, origin_date, target_end_date, horizon, geo_type, geo_value, wis, ae_median, l1_calibration, log_wis)
+    (signal, report_time, reference_time, horizon, geo_type, geo_value, wis, ae_median, l1_calibration, log_wis)
 WITH quantiles AS (
-    SELECT origin_date,
-           target_end_date,
+    SELECT report_time,
+           reference_time,
            horizon,
            geo_type,
            geo_value,
-           target,
+           signal,
            output_type_id::double precision AS quantile_level,
            value
     FROM {schema}.{table}
     WHERE output_type = 'quantile'
-      AND origin_date BETWEEN %(start_date)s AND %(end_date)s
+      AND report_time BETWEEN %(start_date)s AND %(end_date)s
 )
-SELECT qq.target,
-       qq.origin_date,
-       qq.target_end_date,
+SELECT qq.signal,
+       qq.report_time,
+       qq.reference_time,
        qq.horizon,
        qq.geo_type,
        qq.geo_value,
@@ -45,12 +45,12 @@ SELECT qq.target,
                END) AS log_wis
 FROM quantiles qq
 JOIN {truth_table} tt
-  ON tt.target         = qq.target
- AND tt.target_end_date = qq.target_end_date
+  ON tt.signal         = qq.signal
+ AND tt.reference_time = qq.reference_time
  AND tt.geo_type       = qq.geo_type
  AND tt.geo_value      = qq.geo_value
-GROUP BY qq.target, qq.origin_date, qq.target_end_date, qq.horizon, qq.geo_type, qq.geo_value
-ON CONFLICT (target, origin_date, target_end_date, geo_type, geo_value)
+GROUP BY qq.signal, qq.report_time, qq.reference_time, qq.horizon, qq.geo_type, qq.geo_value
+ON CONFLICT (signal, report_time, reference_time, geo_type, geo_value)
 DO UPDATE SET wis            = EXCLUDED.wis,
               ae_median      = EXCLUDED.ae_median,
               l1_calibration = EXCLUDED.l1_calibration,

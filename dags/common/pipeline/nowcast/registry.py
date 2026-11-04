@@ -18,9 +18,11 @@ _ARRAY_PARAMS = frozenset({"exogenous_signals"})
 
 
 def _simplify_vectors(params: dict) -> dict:
-    """Mirror jsonlite::fromJSON(simplifyVector=TRUE): length-1 scalar arrays become scalars."""
+    """Mirror jsonlite::fromJSON(simplifyVector=TRUE): length-1 scalar arrays become scalars, also in nested dicts."""
     return {
-        key: value[0]
+        key: _simplify_vectors(value)
+        if isinstance(value, dict)
+        else value[0]
         if key not in _ARRAY_PARAMS
         and isinstance(value, list)
         and len(value) == 1
@@ -55,6 +57,33 @@ def registry_params(nowcast_config: dict, preferred_dow: str, training_exclusion
         **_simplify_vectors(nowcast_config["params"]),
         "exclusions": _null_to_empty_object(training_exclusions or []),
     }
+
+
+def resolve_artifact_id(hook, nowcast_config: dict, preferred_dow: str, source: str) -> str | None:
+    """Return the registry artifact ID of *nowcast_config*, or None if it has no registry row.
+
+    Matches on jsonb equality with ``registry_params``. Evaluation runs pass no
+    training exclusions to run_nowcast.R, so the registry row has ``exclusions = []``.
+    """
+    row = hook.get_first(
+        f"SELECT artifact_id FROM {REGISTRY_TABLE}"
+        " WHERE nowcaster = %s AND signal = %s AND source = %s AND params = %s::jsonb LIMIT 1",
+        parameters=(
+            nowcast_config["model"],
+            nowcast_config["signal"],
+            source,
+            json.dumps(registry_params(nowcast_config, preferred_dow, None)),
+        ),
+    )
+    return row[0] if row else None
+
+
+def annotate_artifact_ids(hook, nowcast_configs: list[dict], preferred_dow: str, source: str) -> list[dict]:
+    """Return each config in *nowcast_configs* with its registry ``artifact_id`` attached."""
+    return [
+        {**nowcast_config, "artifact_id": resolve_artifact_id(hook, nowcast_config, preferred_dow, source)}
+        for nowcast_config in nowcast_configs
+    ]
 
 
 def _registry_exists(hook) -> bool:

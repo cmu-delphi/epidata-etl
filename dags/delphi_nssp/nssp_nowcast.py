@@ -1,14 +1,12 @@
-"""Nowcasting pipeline for NSSP signals.
-
-Only the evaluation DAG exists for now. Add the production nowcast DAG once
-evaluation selects a configuration.
-"""
+"""Nowcasting pipeline for NSSP signals."""
 
 from airflow.sdk import DAG  # noqa: F401 — required for Airflow DAG file discovery
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nssp.utils.constants as CONST
+from dags.common.pipeline.nowcast.dag import make_nowcast_dag
 from dags.common.pipeline.nowcast.evaluation_dag import make_nowcast_evaluation_dag
+from dags.common.pipeline.versioned_asset_backfill_dag import make_versioned_asset_backfill_dag
 from dags.delphi_nssp.utils.nowcast_eval_configs import COVERAGE_HORIZONS, EVAL_CONFIGS, MAX_PREDICTION_VALUE
 
 _DATE_QUERY = """
@@ -19,6 +17,26 @@ _DATE_QUERY = """
 """
 
 _NSSP_LOOKBACK_DAYS = 70  # 10 weeks
+
+nssp_nowcast = make_nowcast_dag(
+    CONST.PIPELINE_ID,
+    CONST.VERSIONED_ASSET,
+    CONST.NOWCAST_CONFIGS,
+    versioned_table="main",
+    preferred_dow="Wed",
+    lookback_days=_NSSP_LOOKBACK_DAYS,
+    extra_tags=[GLOBAL_CONST.TAG_NOWCAST],
+    fill_methods=CONST.NOWCAST_FILL_METHODS,
+)
+
+nssp_nowcast_backfill = make_versioned_asset_backfill_dag(
+    CONST.PIPELINE_ID,
+    CONST.VERSIONED_ASSET,
+    _DATE_QUERY,
+    {CONST.PIPELINE_ID: CONST.NOWCAST_CONFIGS},
+    preferred_dow="Wed",
+    extra_tags=[GLOBAL_CONST.TAG_NOWCAST, GLOBAL_CONST.TAG_BACKFILL],
+)
 
 nssp_nowcast_evaluation = make_nowcast_evaluation_dag(
     CONST.PIPELINE_ID,

@@ -10,6 +10,7 @@ from dags.common.pipeline.nowcast.registry import (
     drop_nowcasts,
     missing_report_dates,
     registry_params,
+    resolve_artifact_id,
 )
 
 PIPELINE_ID = "pytest_nowcast_registry"
@@ -42,6 +43,38 @@ def test_registry_params_matches_run_nowcast_r_serialization():
 def test_registry_params_without_exclusions():
     assert registry_params(CONFIG, "Sun", None)["exclusions"] == []
     assert registry_params(CONFIG, "Sun", None)["preferred_dow"] == 0
+
+
+# Params of an NSSP evaluation config, and the registry params JSON that run_nowcast.R wrote for it.
+WEEKDAY_CONFIG = {
+    "model": "autodelphirf",
+    "signal": "sig_a",
+    "params": {"temporal_resol": "daily", "ref_lag": 28, "weekday_groups": {"wed": ["Wed"], "fri": ["Fri"]}},
+}
+WEEKDAY_REGISTRY_JSON = (
+    '{"probs": [0.05, 0.1, 0.2, 0.5, 0.8, 0.9, 0.95], "ref_lag": 28, "exclusions": [], "preferred_dow": 3,'
+    ' "temporal_resol": "daily", "weekday_groups": {"fri": "Fri", "wed": "Wed"}}'
+)
+
+
+def test_registry_params_simplifies_nested_vectors():
+    assert registry_params(WEEKDAY_CONFIG, "Wed", None)["weekday_groups"] == {"wed": "Wed", "fri": "Fri"}
+
+
+def test_resolve_artifact_id_matches_the_run_nowcast_r_registry_row(pg_hook_delphi):
+    pg_hook_delphi.run(Path("include/sql/nowcasting/init_registry_ddl.sql").read_text())
+    _cleanup(pg_hook_delphi)
+    pg_hook_delphi.run(
+        "INSERT INTO nowcast_registry.model_artifacts"
+        " (source, signal, nowcaster, artifact_id, train_data_start, train_data_end, data_hash, params, geo_types)"
+        " VALUES (%s, 'sig_a', 'autodelphirf', %s, '2025-01-01', '2026-04-15', %s, %s::jsonb, ARRAY['state'])",
+        parameters=(PIPELINE_ID, ARTIFACT_ID, "d" * 64, WEEKDAY_REGISTRY_JSON),
+    )
+    try:
+        assert resolve_artifact_id(pg_hook_delphi, WEEKDAY_CONFIG, "Wed", PIPELINE_ID) == ARTIFACT_ID
+        assert resolve_artifact_id(pg_hook_delphi, WEEKDAY_CONFIG, "Sat", PIPELINE_ID) is None
+    finally:
+        _cleanup(pg_hook_delphi)
 
 
 def _cleanup(pg_hook):

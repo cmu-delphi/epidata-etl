@@ -76,8 +76,8 @@ def score_eval_db(pg_hook_delphi):
 
     Origin date: 2024-01-10 (Wednesday)
     As-of values at 2024-01-10:
-        ca, target_end_date=2024-01-03 → 95.0
-        ca, target_end_date=2024-01-10 → 105.0
+        ca, reference_time=2024-01-03 → 95.0
+        ca, reference_time=2024-01-10 → 105.0
 
     Expected null_wis:
         ca, horizon=-1: |95 - 100| = 5.0
@@ -122,12 +122,12 @@ def score_eval_db(pg_hook_delphi):
 
     hook.run(f"""
         CREATE TABLE IF NOT EXISTS {_NSCHEMA}.mymodel_abcd1234efgh5678 (
-            origin_date      DATE,
-            target_end_date  DATE,
+            report_time      DATE,
+            reference_time  DATE,
             horizon          INTEGER,
             geo_type         TEXT,
             geo_value        TEXT,
-            target           TEXT,
+            signal           TEXT,
             output_type      TEXT,
             output_type_id   TEXT,
             value            DOUBLE PRECISION

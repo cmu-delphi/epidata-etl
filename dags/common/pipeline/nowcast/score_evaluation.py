@@ -58,7 +58,7 @@ def score_nowcast_evaluation(
     versioned_table:
         Table name within *versioned_schema* (e.g. ``main``).
     dow:
-        DOW integer anchor (Sun=0..Sat=6) used to snap target dates.
+        DOW integer anchor (Sun=0..Sat=6) used to snap reference dates.
     start_date, end_date:
         Inclusive date range for scoring (ISO format strings).
     lookback_days:
@@ -66,7 +66,7 @@ def score_nowcast_evaluation(
     artifacts:
         ``(nowcaster, artifact_id)`` pairs to score.
     truth_query:
-        A fully-rendered SQL SELECT that returns ``(target, target_end_date,
+        A fully-rendered SQL SELECT that returns ``(signal, reference_time,
         geo_type, geo_value, true_value)`` — built from ``truth_query.sql``.
     fill_method_filter:
         An ``AND fill_method IN (...)`` clause for the null nowcast's versioned
@@ -116,7 +116,7 @@ def score_nowcast_evaluation(
             continue
         row = hook.get_first(
             f"SELECT MIN(horizon), MAX(horizon) FROM {nowcasts_schema}.{table}"
-            f" WHERE origin_date BETWEEN %(start_date)s AND %(end_date)s",
+            f" WHERE report_time BETWEEN %(start_date)s AND %(end_date)s",
             parameters=date_params,
         )
         if row and row[0] is not None:

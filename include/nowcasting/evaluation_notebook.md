@@ -36,7 +36,7 @@ _EXCLUDE_GEOS = [tuple(pair) for pair in json.loads(os.getenv("NOWCAST_EXCLUDE_G
 NULL_NOWCASTERS = {"null", "null_fill_forward"}
 _raw_scores = pl.read_parquet(os.getenv("NOWCAST_SCORES_PARQUET", "_local/nhsn_nowcast_scores.parquet"))
 scores = build_scores(_raw_scores, NULL_NOWCASTERS, _EXCLUDE_GEOS or None)
-targets = scores["target"].unique().sort().to_list()
+targets = scores["signal"].unique().sort().to_list()
 models = scores.filter(~pl.col("nowcaster").is_in(list(NULL_NOWCASTERS)))["model"].unique().sort().to_list()
 _predictions_path = os.getenv("NOWCAST_PREDICTIONS_PARQUET")
 _max_prediction_value = float(os.getenv("NOWCAST_MAX_PREDICTION_VALUE", "inf"))
@@ -45,7 +45,7 @@ _predictions_raw = (
     if _predictions_path and os.path.exists(_predictions_path)
     else pl.DataFrame()
 )
-_Q_GROUP = ["model", "geo_type", "geo_value", "origin_date", "target_end_date", "target"]
+_Q_GROUP = ["model", "geo_type", "geo_value", "report_time", "reference_time", "signal"]
 if not _predictions_raw.is_empty():
     predictions = (
         _predictions_raw
@@ -97,7 +97,7 @@ PER_MODEL_NOTES = os.getenv("NOWCAST_PER_MODEL_NOTES")
 mo.md(f"""
 # Nowcast evaluation — {PIPELINE_ID.upper()} ({GEO_TYPE}) · {", ".join(targets)}
 
-Origin dates **{scores["origin_date"].min()}** – **{scores["origin_date"].max()}**,
+Origin dates **{scores["report_time"].min()}** – **{scores["report_time"].max()}**,
 {len(models)} model configuration(s), {scores["geo_value"].n_unique()} geo value(s).
 
 {_COMMENTARY.get(PIPELINE_ID, "")}
@@ -182,8 +182,8 @@ _fit_dates = (
     scores.filter(~pl.col("nowcaster").is_in(list(NULL_NOWCASTERS)))
     .group_by("artifact_id")
     .agg(
-        pl.col("origin_date").min().alias("fit_start"),
-        pl.col("origin_date").max().alias("fit_end"),
+        pl.col("report_time").min().alias("fit_start"),
+        pl.col("report_time").max().alias("fit_end"),
     )
 )
 
@@ -295,7 +295,7 @@ def _cross_lag_chart(metric, ylabel, log_scale, baseline_y, stat="mean"):
         return (
             alt.layer(*layers, data=data)
             .add_params(_sel)
-            .facet(facet=alt.Facet("target:N"), columns=2)
+            .facet(facet=alt.Facet("signal:N"), columns=2)
             .properties(title=title)
         )
     else:
@@ -337,7 +337,7 @@ def _joint_over_time_chart(metric, ylabel, log_scale, baseline_y):
     y_enc = alt.Y("mean_val:Q", title=f"Mean {ylabel}", scale=alt.Scale(type="log", nice=False) if log_scale else alt.Undefined)
     _tooltip = [
         alt.Tooltip("model:N", title="Model"),
-        alt.Tooltip("origin_date:T", title="Origin date"),
+        alt.Tooltip("report_time:T", title="Origin date"),
         alt.Tooltip("mean_val:Q", format=".3f", title=ylabel),
         alt.Tooltip("config:N", title="Config"),
     ]
@@ -352,7 +352,7 @@ def _joint_over_time_chart(metric, ylabel, log_scale, baseline_y):
             alt.Chart()
             .mark_line(point=True)
             .encode(
-                x=alt.X("origin_date:T", title="Origin date"), y=y_enc, color=alt.Color("model:N"), tooltip=_tooltip,
+                x=alt.X("report_time:T", title="Origin date"), y=y_enc, color=alt.Color("model:N"), tooltip=_tooltip,
                 opacity=alt.condition(_sel, alt.value(1.0), alt.value(0.15)),
             )
         )
@@ -360,7 +360,7 @@ def _joint_over_time_chart(metric, ylabel, log_scale, baseline_y):
         return (
             alt.layer(*layers, data=data)
             .add_params(_sel)
-            .facet(facet=alt.Facet("target:N"), columns=2)
+            .facet(facet=alt.Facet("signal:N"), columns=2)
             .properties(title=f"{ylabel} over time ({GEO_TYPE})")
         )
     else:
@@ -368,7 +368,7 @@ def _joint_over_time_chart(metric, ylabel, log_scale, baseline_y):
             alt.Chart(data)
             .mark_line(point=True)
             .encode(
-                x=alt.X("origin_date:T", title="Origin date"), y=y_enc, color=alt.Color("model:N"), tooltip=_tooltip,
+                x=alt.X("report_time:T", title="Origin date"), y=y_enc, color=alt.Color("model:N"), tooltip=_tooltip,
                 opacity=alt.condition(_sel, alt.value(1.0), alt.value(0.15)),
             )
         )
@@ -474,10 +474,10 @@ def _fan_chart(preds: pl.DataFrame, context_series: pl.DataFrame, title: str) ->
     if preds.is_empty():
         return mo.callout(mo.md("No prediction data available."), kind="warn")
 
-    target_val = preds["target"].unique().sort()[0]
-    plot_df = preds.filter(pl.col("target") == target_val)
+    target_val = preds["signal"].unique().sort()[0]
+    plot_df = preds.filter(pl.col("signal") == target_val)
     ctx_filtered = (
-        context_series.filter(pl.col("target") == target_val)
+        context_series.filter(pl.col("signal") == target_val)
         if not context_series.is_empty()
         else context_series
     )
@@ -486,13 +486,13 @@ def _fan_chart(preds: pl.DataFrame, context_series: pl.DataFrame, title: str) ->
     wide = wide_extended.filter(pl.col("q50").is_not_null())  # original rows only, for n_unique check
 
     x_enc = alt.X(
-        "target_end_date:T",
+        "reference_time:T",
         title="Target date",
         axis=alt.Axis(format="%m-%d", labelAngle=-45),
     )
 
     _pred_filter = "isValid(datum.q50)"
-    if wide["target_end_date"].n_unique() == 1:
+    if wide["reference_time"].n_unique() == 1:
         band_layers = [
             alt.Chart().transform_filter(_pred_filter).mark_rule(strokeWidth=1, color="steelblue").encode(x=x_enc, y="q05:Q", y2="q95:Q"),
             alt.Chart().transform_filter(_pred_filter).mark_rule(strokeWidth=3, color="steelblue").encode(x=x_enc, y="q10:Q", y2="q90:Q"),
@@ -548,8 +548,8 @@ _nda_filter = (
 )
 _null_wis_for_scores = (
     scores.filter(pl.col("nowcaster") == "null", pl.col("wis") > 0, _nda_filter)
-    .select(["target", "origin_date", "target_end_date", "geo_type", "geo_value", pl.col("wis").alias("null_wis")])
-    .unique(subset=["target", "origin_date", "target_end_date", "geo_type", "geo_value"])
+    .select(["signal", "report_time", "reference_time", "geo_type", "geo_value", pl.col("wis").alias("null_wis")])
+    .unique(subset=["signal", "report_time", "reference_time", "geo_type", "geo_value"])
 )
 
 
@@ -560,24 +560,24 @@ def _model_fan_section(model_name: str):
     model_context = (
         context_data.filter(pl.col("model") == model_name, pl.col("geo_type") == GEO_TYPE)
         if not context_data.is_empty()
-        else pl.DataFrame(schema={"origin_date": pl.Date, "geo_type": pl.String, "geo_value": pl.String, "target": pl.String, "target_end_date": pl.Date, "true_value": pl.Float64, "as_of_value": pl.Float64})
+        else pl.DataFrame(schema={"report_time": pl.Date, "geo_type": pl.String, "geo_value": pl.String, "signal": pl.String, "reference_time": pl.Date, "true_value": pl.Float64, "as_of_value": pl.Float64})
     )
 
-    available_pairs = model_preds.select(["origin_date", "geo_value"]).unique()
+    available_pairs = model_preds.select(["report_time", "geo_value"]).unique()
     revision_by_pair = (
-        model_preds.select(["origin_date", "geo_value", "max_abs_revision"])
-        .unique(subset=["origin_date", "geo_value"])
+        model_preds.select(["report_time", "geo_value", "max_abs_revision"])
+        .unique(subset=["report_time", "geo_value"])
         if "max_abs_revision" in model_preds.columns
-        else pl.DataFrame(schema={"origin_date": pl.Date, "geo_value": pl.String, "max_abs_revision": pl.Float64})
+        else pl.DataFrame(schema={"report_time": pl.Date, "geo_value": pl.String, "max_abs_revision": pl.Float64})
     )
     # Rank over ALL scored data (not just available_pairs) so selection isn't
     # constrained by what the DAG happened to pre-load into predictions.
     _per_geo_rank = (
         scores
         .filter(pl.col("model") == model_name, pl.col("geo_type") == GEO_TYPE, pl.col("wis") > 0)
-        .join(_null_wis_for_scores, on=["target", "origin_date", "target_end_date", "geo_type", "geo_value"], how="left")
+        .join(_null_wis_for_scores, on=["signal", "report_time", "reference_time", "geo_type", "geo_value"], how="left")
         .filter(pl.col("null_wis").is_not_null(), pl.col("null_wis") > 0)
-        .group_by(["origin_date", "geo_value"])
+        .group_by(["report_time", "geo_value"])
         .agg(
             pl.col("wis").mean().alias("mean_wis"),
             pl.col("null_wis").mean().alias("_mean_null_wis"),
@@ -588,7 +588,7 @@ def _model_fan_section(model_name: str):
     )
     pair_rank = (
         _per_geo_rank
-        .group_by("origin_date")
+        .group_by("report_time")
         .agg(
             pl.col("geo_rwis").median().alias("mean_rwis"),
             pl.col("mean_wis").median().alias("mean_wis"),
@@ -596,9 +596,9 @@ def _model_fan_section(model_name: str):
         )
         .join(
             revision_by_pair
-            .group_by("origin_date")
+            .group_by("report_time")
             .agg(pl.col("max_abs_revision").max().alias("max_abs_revision")),
-            on="origin_date",
+            on="report_time",
             how="left",
         )
     )
@@ -608,8 +608,8 @@ def _model_fan_section(model_name: str):
 
     def _chart(pairs: pl.DataFrame, label: str) -> mo.Html:
         return _fan_chart(
-            model_preds.join(pairs, on=["origin_date", "geo_value"]),
-            model_context.join(pairs, on=["origin_date", "geo_value"]),
+            model_preds.join(pairs, on=["report_time", "geo_value"]),
+            model_context.join(pairs, on=["report_time", "geo_value"]),
             f"{model_name} — {label}",
         )
 

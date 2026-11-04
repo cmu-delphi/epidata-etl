@@ -9,12 +9,12 @@
 TRUNCATE {{ schema }}.{{ null_table }};
 
 INSERT INTO {{ schema }}.{{ null_table }}
-    (target, origin_date, target_end_date, horizon, geo_type, geo_value, null_wis, null_log_wis, null_data_available)
+    (signal, report_time, reference_time, horizon, geo_type, geo_value, null_wis, null_log_wis, null_data_available)
 WITH null_forecast AS (
-    SELECT mr.target,
-           mr.origin_date,
-           mr.origin_date + (gs.h * 7)
-               - mod(EXTRACT(DOW FROM (mr.origin_date + (gs.h * 7)))::int - {{ dow }} + 7, 7) AS target_end_date,
+    SELECT mr.signal,
+           mr.report_time,
+           mr.report_time + (gs.h * 7)
+               - mod(EXTRACT(DOW FROM (mr.report_time + (gs.h * 7)))::int - {{ dow }} + 7, 7) AS reference_time,
            gs.h AS horizon,
            mr.geo_type,
            mr.geo_value,
@@ -23,16 +23,16 @@ WITH null_forecast AS (
     FROM {{ schema }}.most_recent_tmp mr
     CROSS JOIN generate_series({{ min_horizon }}, {{ max_horizon }}) gs(h)
     LEFT JOIN {{ schema }}.as_of_data_tmp ad
-        ON  ad.target          = mr.target
-        AND ad.origin_date     = mr.origin_date
+        ON  ad.signal          = mr.signal
+        AND ad.report_time     = mr.report_time
         AND ad.geo_type        = mr.geo_type
         AND ad.geo_value       = mr.geo_value
-        AND ad.target_end_date = mr.origin_date + (gs.h * 7)
-            - mod(EXTRACT(DOW FROM (mr.origin_date + (gs.h * 7)))::int - {{ dow }} + 7, 7)
+        AND ad.reference_time = mr.report_time + (gs.h * 7)
+            - mod(EXTRACT(DOW FROM (mr.report_time + (gs.h * 7)))::int - {{ dow }} + 7, 7)
 )
-SELECT nf.target,
-       nf.origin_date,
-       nf.target_end_date,
+SELECT nf.signal,
+       nf.report_time,
+       nf.reference_time,
        nf.horizon,
        nf.geo_type,
        nf.geo_value,
@@ -41,7 +41,7 @@ SELECT nf.target,
        nf.data_available                              AS null_data_available
 FROM null_forecast nf
 JOIN {{ truth_table }} tt
-  ON  tt.target          = nf.target
-  AND tt.target_end_date = nf.target_end_date
+  ON  tt.signal          = nf.signal
+  AND tt.reference_time = nf.reference_time
   AND tt.geo_type        = nf.geo_type
   AND tt.geo_value       = nf.geo_value;

@@ -5,8 +5,8 @@
 -- fill_method_filter (an "AND fill_method IN (...)" clause, or empty).
 -- mod(DOW - {dow} + 7, 7) is the days since the most recent anchor day, so
 -- subtracting it snaps each date back to that anchor (a no-op on the anchor).
-SELECT signal AS target,
-       time_value::date - mod(EXTRACT(DOW FROM time_value::date)::int - {dow} + 7, 7) AS target_end_date,
+SELECT signal,
+       time_value::date - mod(EXTRACT(DOW FROM time_value::date)::int - {dow} + 7, 7) AS reference_time,
        geo_type,
        geo_value,
        MAX(value) AS true_value

@@ -12,15 +12,15 @@ from datetime import timedelta
 
 import polars as pl
 
-_SCORE_JOIN_COLS: list[str] = ["target", "origin_date", "target_end_date", "geo_type", "geo_value"]
-_ASOF_BY_COLS: list[str] = ["target", "geo_type", "geo_value", "target_end_date"]
-_PARTITION_COLS: list[str] = ["nowcaster", "artifact_id", "target", "geo_type"]
+_SCORE_JOIN_COLS: list[str] = ["signal", "report_time", "reference_time", "geo_type", "geo_value"]
+_ASOF_BY_COLS: list[str] = ["signal", "geo_type", "geo_value", "reference_time"]
+_PARTITION_COLS: list[str] = ["nowcaster", "artifact_id", "signal", "geo_type"]
 
 # include/sql/nowcasting/score_table_ddl.sql
 _SCORE_SCHEMA: dict = {
-    "target": pl.String,
-    "origin_date": pl.Date,
-    "target_end_date": pl.Date,
+    "signal": pl.String,
+    "report_time": pl.Date,
+    "reference_time": pl.Date,
     "horizon": pl.Int32,
     "geo_type": pl.String,
     "geo_value": pl.String,
@@ -31,9 +31,9 @@ _SCORE_SCHEMA: dict = {
 }
 # include/sql/nowcasting/null_score_ddl.sql
 _NULL_SCORE_SCHEMA: dict = {
-    "target": pl.String,
-    "origin_date": pl.Date,
-    "target_end_date": pl.Date,
+    "signal": pl.String,
+    "report_time": pl.Date,
+    "reference_time": pl.Date,
     "horizon": pl.Int32,
     "geo_type": pl.String,
     "geo_value": pl.String,
@@ -43,9 +43,9 @@ _NULL_SCORE_SCHEMA: dict = {
 }
 # prediction tables: {nowcaster}_{artifact_id} — DDL in nowcast/delphi-api-nowcasters/R/db.R
 _PRED_SCHEMA: dict = {
-    "target": pl.String,
-    "origin_date": pl.Date,
-    "target_end_date": pl.Date,
+    "signal": pl.String,
+    "report_time": pl.Date,
+    "reference_time": pl.Date,
     "horizon": pl.Int32,
     "geo_type": pl.String,
     "geo_value": pl.String,
@@ -54,8 +54,8 @@ _PRED_SCHEMA: dict = {
 }
 # {pipeline}_versioned.main — DDL in include/sql/common/versioning/initialize.sql
 _VERSIONED_SCHEMA: dict = {
-    "target": pl.String,
-    "target_end_date": pl.Date,
+    "signal": pl.String,
+    "reference_time": pl.Date,
     "geo_type": pl.String,
     "geo_value": pl.String,
     "value": pl.Float64,
@@ -63,8 +63,8 @@ _VERSIONED_SCHEMA: dict = {
 }
 # include/sql/nowcasting/truth_query.sql
 _TRUTH_SCHEMA: dict = {
-    "target": pl.String,
-    "target_end_date": pl.Date,
+    "signal": pl.String,
+    "reference_time": pl.Date,
     "geo_type": pl.String,
     "geo_value": pl.String,
     "true_value": pl.Float64,
@@ -117,12 +117,12 @@ def asof_join_versioned(
     versioned_df: pl.DataFrame,
     by_cols: list[str] = _ASOF_BY_COLS,
 ) -> pl.DataFrame:
-    """Backward as-of join: for each row find the most recent versioned value with rts <= origin_date."""
+    """Backward as-of join: for each row find the most recent versioned value with rts <= report_time."""
     return (
-        query_dates.sort(by_cols + ["origin_date"])
+        query_dates.sort(by_cols + ["report_time"])
         .join_asof(
             versioned_df.sort(by_cols + ["rts"]),
-            left_on="origin_date",
+            left_on="report_time",
             right_on="rts",
             by=by_cols,
             strategy="backward",
@@ -137,14 +137,14 @@ def compute_pair_scores(
     model_nowcasters: set[str],
     partition_cols: list[str] = _PARTITION_COLS,
 ) -> pl.DataFrame:
-    """Compute mean_rwis/wis/ae per (origin_date, geo_value) for fan pair selection.
+    """Compute mean_rwis/wis/ae per (report_time, geo_value) for fan pair selection.
 
     Qualifiers: median prediction > 1 and at least 2 distinct horizons scored.
     mean_rwis = sum(model wis) / sum(null wis) over matched rows.
     """
     nonzero_medians = (
         all_preds.filter(pl.col("quantile_level") == 0.5, pl.col("value") > 1)
-        .select(["nowcaster", "artifact_id", "origin_date", "geo_value"])
+        .select(["nowcaster", "artifact_id", "report_time", "geo_value"])
         .unique()
     )
     null_wis_per_row = scores.filter(
@@ -155,9 +155,9 @@ def compute_pair_scores(
     ).select([*_SCORE_JOIN_COLS, pl.col("wis").alias("null_wis")])
     return (
         scores.filter(pl.col("nowcaster").is_in(list(model_nowcasters)), pl.col("wis").is_not_null())
-        .join(nonzero_medians, on=["nowcaster", "artifact_id", "origin_date", "geo_value"])
+        .join(nonzero_medians, on=["nowcaster", "artifact_id", "report_time", "geo_value"])
         .join(null_wis_per_row, on=_SCORE_JOIN_COLS)
-        .group_by(["nowcaster", "artifact_id", "origin_date", "geo_value", "target", "geo_type"])
+        .group_by(["nowcaster", "artifact_id", "report_time", "geo_value", "signal", "geo_type"])
         .agg(
             pl.col("wis").mean().alias("mean_wis"),
             pl.col("ae_median").mean().alias("mean_ae"),
@@ -182,7 +182,7 @@ def compute_revision_ranks(
     Nation-level (geo_value='us') excluded since it rarely revises.
     """
     revision_max = (
-        revision_aoi.join(truth_df, on=["target", "target_end_date", "geo_type", "geo_value"], how="left")
+        revision_aoi.join(truth_df, on=["signal", "reference_time", "geo_type", "geo_value"], how="left")
         .filter(
             pl.col("as_of_value").is_not_null(),
             pl.col("true_value").is_not_null(),
@@ -190,19 +190,19 @@ def compute_revision_ranks(
         )
         .with_columns(abs_revision=(pl.col("true_value") - pl.col("as_of_value")).abs())
         .join(
-            pair_scores.select(["nowcaster", "artifact_id", "origin_date", "geo_value", "target", "geo_type"]).unique(),
-            on=["origin_date", "geo_value", "target", "geo_type"],
+            pair_scores.select(["nowcaster", "artifact_id", "report_time", "geo_value", "signal", "geo_type"]).unique(),
+            on=["report_time", "geo_value", "signal", "geo_type"],
             how="inner",
         )
-        .group_by(["nowcaster", "artifact_id", "origin_date", "geo_value", "target", "geo_type"])
+        .group_by(["nowcaster", "artifact_id", "report_time", "geo_value", "signal", "geo_type"])
         .agg(pl.col("abs_revision").max().alias("max_abs_revision"))
     )
     return (
         revision_max.with_columns(
             rn_revision=pl.col("max_abs_revision").rank("ordinal", descending=True).over(partition_cols)
         )
-        .select(["nowcaster", "artifact_id", "origin_date", "geo_value", "max_abs_revision", "rn_revision"])
-        .unique(subset=["nowcaster", "artifact_id", "origin_date", "geo_value"])
+        .select(["nowcaster", "artifact_id", "report_time", "geo_value", "max_abs_revision", "rn_revision"])
+        .unique(subset=["nowcaster", "artifact_id", "report_time", "geo_value"])
     )
 
 
@@ -214,16 +214,16 @@ def compute_supplemental_ranks(
     ae_ranks = (
         pair_scores.filter(pl.col("mean_ae").is_not_null())
         .with_columns(rn_ae_best=pl.col("mean_ae").rank("ordinal").over(partition_cols))
-        .select(["nowcaster", "artifact_id", "origin_date", "geo_value", "rn_ae_best"])
+        .select(["nowcaster", "artifact_id", "report_time", "geo_value", "rn_ae_best"])
     )
     origin_rwis_ranks = (
-        pair_scores.group_by([*partition_cols, "origin_date"])
+        pair_scores.group_by([*partition_cols, "report_time"])
         .agg(pl.col("mean_rwis").median().alias("origin_median_rwis"))
         .with_columns(
             rn_origin_best=pl.col("origin_median_rwis").rank("ordinal").over(partition_cols),
             rn_origin_worst=pl.col("origin_median_rwis").rank("ordinal", descending=True).over(partition_cols),
         )
-        .select([*partition_cols, "origin_date", "rn_origin_best", "rn_origin_worst"])
+        .select([*partition_cols, "report_time", "rn_origin_best", "rn_origin_worst"])
     )
     return ae_ranks, origin_rwis_ranks
 
@@ -236,16 +236,16 @@ def select_fan_pairs(
     partition_cols: list[str] = _PARTITION_COLS,
     top_n: int = 2,
 ) -> pl.DataFrame:
-    """Select (origin_date, geo_value) pairs for the fan chart via multi-criterion ranking."""
+    """Select (report_time, geo_value) pairs for the fan chart via multi-criterion ranking."""
     return (
         pair_scores.with_columns(
             rn_rwis_best=pl.col("mean_rwis").rank("ordinal").over(partition_cols),
             rn_rwis_worst=pl.col("mean_rwis").rank("ordinal", descending=True).over(partition_cols),
             rn_wis_best=pl.col("mean_wis").rank("ordinal").over(partition_cols),
         )
-        .join(ae_ranks, on=["nowcaster", "artifact_id", "origin_date", "geo_value"], how="left")
-        .join(revision_ranks, on=["nowcaster", "artifact_id", "origin_date", "geo_value"], how="left")
-        .join(origin_rwis_ranks, on=[*partition_cols, "origin_date"], how="left")
+        .join(ae_ranks, on=["nowcaster", "artifact_id", "report_time", "geo_value"], how="left")
+        .join(revision_ranks, on=["nowcaster", "artifact_id", "report_time", "geo_value"], how="left")
+        .join(origin_rwis_ranks, on=[*partition_cols, "report_time"], how="left")
         .filter(
             (pl.col("rn_rwis_best") <= top_n)
             | (pl.col("rn_rwis_worst") <= top_n)
@@ -255,7 +255,7 @@ def select_fan_pairs(
             | (pl.col("rn_origin_best") <= top_n)
             | (pl.col("rn_origin_worst") <= top_n)
         )
-        .select(["nowcaster", "artifact_id", "origin_date", "geo_value", "target", "geo_type"])
+        .select(["nowcaster", "artifact_id", "report_time", "geo_value", "signal", "geo_type"])
     )
 
 
@@ -265,12 +265,12 @@ def build_context_dates(
     weeks_back: int = 16,
     weeks_forward: int = 8,
 ) -> pl.DataFrame:
-    """Generate a date grid around each fan pair, with target_end_date snapped to the DOW anchor."""
+    """Generate a date grid around each fan pair, with reference_time snapped to the DOW anchor."""
     offset_weeks = pl.Series("offset_weeks", list(range(-weeks_back, weeks_forward + 1)))
     return (
         fan_pairs.join(offset_weeks.to_frame(), how="cross")
         .with_columns(
-            target_end_date=(pl.col("origin_date").cast(pl.Int32) + pl.col("offset_weeks") * 7)
+            reference_time=(pl.col("report_time").cast(pl.Int32) + pl.col("offset_weeks") * 7)
             .pipe(lambda raw: raw - ((raw + 4) % 7 - pl.lit(dow_int) + 7) % 7)
             .cast(pl.Date)
         )
@@ -300,26 +300,26 @@ def build_fan_predictions(
     }
     if fan_preds.is_empty():
         return pl.DataFrame(schema=empty_schema)
-    pred_dates = fan_preds.select(["nowcaster", "artifact_id", "model", *by_cols, "origin_date"]).unique()
+    pred_dates = fan_preds.select(["nowcaster", "artifact_id", "model", *by_cols, "report_time"]).unique()
     pred_aoi = asof_join_versioned(pred_dates, versioned_df, by_cols).select(
-        ["nowcaster", "artifact_id", "origin_date", "target_end_date", "geo_type", "geo_value", "as_of_value"]
+        ["nowcaster", "artifact_id", "report_time", "reference_time", "geo_type", "geo_value", "as_of_value"]
     )
     revision_for_preds = revision_ranks.select(
-        ["nowcaster", "artifact_id", "origin_date", "geo_value", "max_abs_revision"]
+        ["nowcaster", "artifact_id", "report_time", "geo_value", "max_abs_revision"]
     )
     return (
-        fan_preds.join(truth_df, on=["target", "target_end_date", "geo_type", "geo_value"], how="left")
+        fan_preds.join(truth_df, on=["signal", "reference_time", "geo_type", "geo_value"], how="left")
         .join(
             pred_aoi,
-            on=["nowcaster", "artifact_id", "origin_date", "target_end_date", "geo_type", "geo_value"],
+            on=["nowcaster", "artifact_id", "report_time", "reference_time", "geo_type", "geo_value"],
             how="left",
         )
         .join(
             pair_mean_rwis,
-            on=["nowcaster", "artifact_id", "target", "origin_date", "geo_value", "geo_type"],
+            on=["nowcaster", "artifact_id", "signal", "report_time", "geo_value", "geo_type"],
             how="left",
         )
-        .join(revision_for_preds, on=["nowcaster", "artifact_id", "origin_date", "geo_value"], how="left")
+        .join(revision_for_preds, on=["nowcaster", "artifact_id", "report_time", "geo_value"], how="left")
     )
 
 
@@ -327,10 +327,10 @@ def build_coverage_from_preds(
     all_preds: pl.DataFrame,
     truth_df: pl.DataFrame,
 ) -> pl.DataFrame:
-    """Compute empirical coverage per (model, target, geo_type, geo_value, quantile_level)."""
+    """Compute empirical coverage per (model, signal, geo_type, geo_value, quantile_level)."""
     empty_schema = {
         "model": pl.String,
-        "target": pl.String,
+        "signal": pl.String,
         "geo_type": pl.String,
         "geo_value": pl.String,
         "quantile_level": pl.Float64,
@@ -340,9 +340,9 @@ def build_coverage_from_preds(
     if all_preds.is_empty():
         return pl.DataFrame(schema=empty_schema)
     return (
-        all_preds.join(truth_df, on=["target", "target_end_date", "geo_type", "geo_value"], how="inner")
+        all_preds.join(truth_df, on=["signal", "reference_time", "geo_type", "geo_value"], how="inner")
         .with_columns(covered=(pl.col("true_value") <= pl.col("value")).cast(pl.Float64))
-        .group_by(["model", "target", "geo_type", "geo_value", "quantile_level", "horizon"])
+        .group_by(["model", "signal", "geo_type", "geo_value", "quantile_level", "horizon"])
         .agg(
             pl.col("covered").mean().alias("empirical_coverage"),
             pl.col("covered").count().alias("n_obs"),
@@ -368,17 +368,23 @@ def _read_null_scores(
     full_table = f"{nowcasts_schema}.{table}"
     if hook.get_first("SELECT to_regclass(%s)", parameters=(full_table,))[0] is None:
         return None
-    if artifacts:
+    # A registered artifact has no score table if its model produced no predictions.
+    scored_artifacts = [
+        (nc, aid)
+        for nc, aid in artifacts
+        if hook.get_first("SELECT to_regclass(%s)", parameters=(f"{nowcasts_schema}.{nc}_{aid}_scores",))[0] is not None
+    ]
+    if scored_artifacts:
         bounds_row = hook.get_first(
             "SELECT MIN(lo), MAX(hi) FROM ("
             + " UNION ALL ".join(
                 f"SELECT MIN(horizon) AS lo, MAX(horizon) AS hi"
                 f" FROM {nowcasts_schema}.{nc}_{aid}_scores"
-                f" WHERE origin_date BETWEEN %s AND %s"
-                for nc, aid in artifacts
+                f" WHERE report_time BETWEEN %s AND %s"
+                for nc, aid in scored_artifacts
             )
             + ") _bounds",
-            parameters=[val for _ in artifacts for val in (start_date, end_date)],
+            parameters=[val for _ in scored_artifacts for val in (start_date, end_date)],
         )
     else:
         bounds_row = None
@@ -397,13 +403,13 @@ def _read_null_scores(
     select_col = "null_data_available" if has_col else "NULL::boolean AS null_data_available"
     rows = hook.get_records(
         f"""
-        SELECT target, origin_date, target_end_date,
-               COALESCE(horizon, (target_end_date - origin_date) / 7) AS horizon,
+        SELECT signal, report_time, reference_time,
+               COALESCE(horizon, (reference_time - report_time) / 7) AS horizon,
                geo_type, geo_value, null_wis, null_log_wis, {select_col}
         FROM {full_table}
-        WHERE origin_date BETWEEN %s AND %s
-          AND target = ANY(%s)
-          AND COALESCE(horizon, (target_end_date - origin_date) / 7) BETWEEN %s AND %s
+        WHERE report_time BETWEEN %s AND %s
+          AND signal = ANY(%s)
+          AND COALESCE(horizon, (reference_time - report_time) / 7) BETWEEN %s AND %s
         """,
         parameters=(start_date, end_date, eval_signals, null_min, null_max),
     )
@@ -459,7 +465,7 @@ def assemble_evaluation_data(
         Pre-rendered versioning summary SQL (caller handles Jinja templating).
     truth_query:
         Pre-rendered truth SELECT returning
-        ``(target, target_end_date, geo_type, geo_value, true_value)``.
+        ``(signal, reference_time, geo_type, geo_value, true_value)``.
     fill_method_filter:
         An ``AND fill_method IN (...)`` clause for the versioned context read,
         or an empty string; see ``evaluation_dag.fill_method_filter``.
@@ -472,10 +478,10 @@ def assemble_evaluation_data(
             continue
         rows = hook.get_records(
             f"""
-            SELECT target, origin_date, target_end_date, horizon,
+            SELECT signal, report_time, reference_time, horizon,
                    geo_type, geo_value, wis, ae_median, l1_calibration, log_wis
             FROM {nowcasts_schema}.{score_table}
-            WHERE origin_date BETWEEN %s AND %s
+            WHERE report_time BETWEEN %s AND %s
             """,
             parameters=(start_date, end_date),
         )
@@ -526,13 +532,13 @@ def assemble_evaluation_data(
             continue
         rows = hook.get_records(
             f"""
-            SELECT target, origin_date, target_end_date, horizon,
+            SELECT signal, report_time, reference_time, horizon,
                    geo_type, geo_value,
                    output_type_id::double precision AS quantile_level,
                    value
             FROM {nowcasts_schema}.{pred_table}
             WHERE output_type = 'quantile'
-              AND origin_date BETWEEN %s AND %s
+              AND report_time BETWEEN %s AND %s
             """,
             parameters=(start_date, end_date),
         )
@@ -542,11 +548,11 @@ def assemble_evaluation_data(
                 artifact_id=pl.lit(artifact_id),
                 model=pl.lit(f"{nowcaster}/{artifact_id[:8]}"),
             )
-            _pred_groups = frame.select(["origin_date", "geo_type", "geo_value", "target_end_date"]).unique()
+            _pred_groups = frame.select(["report_time", "geo_type", "geo_value", "reference_time"]).unique()
             total_counts[artifact_id] = len(_pred_groups)
             null_counts[artifact_id] = (
                 frame.filter(pl.col("value").is_null())
-                .select(["origin_date", "geo_type", "geo_value", "target_end_date"])
+                .select(["report_time", "geo_type", "geo_value", "reference_time"])
                 .unique()
                 .shape[0]
             )
@@ -560,7 +566,7 @@ def assemble_evaluation_data(
     # --- Drop out-of-range predictions ---------------------------------------
     # Crossed quantiles are sorted at notebook render time; only drop groups
     # where any quantile exceeds the plausible ceiling set by the pipeline.
-    _QUANT_GROUP = ["artifact_id", "origin_date", "geo_type", "geo_value", "target_end_date"]
+    _QUANT_GROUP = ["artifact_id", "report_time", "geo_type", "geo_value", "reference_time"]
     if not all_preds.is_empty() and max_prediction_value is not None:
         out_of_range = (
             all_preds.filter(pl.col("quantile_level").is_not_null())
@@ -590,14 +596,14 @@ def assemble_evaluation_data(
     versioned_df = pl.DataFrame(schema=_VERSIONED_SCHEMA)
     if not pair_scores.is_empty():
         all_geo_values = pair_scores["geo_value"].unique().to_list()
-        origin_max = pair_scores["origin_date"].max()
-        origin_min = pair_scores["origin_date"].min()
+        origin_max = pair_scores["report_time"].max()
+        origin_min = pair_scores["report_time"].min()
         versioned_rows = hook.get_records(
             f"""
-            SELECT signal AS target,
+            SELECT signal,
                    (time_value::date
                     - mod(EXTRACT(DOW FROM time_value::date)::int - %s + 7, 7)
-                   )::date                          AS target_end_date,
+                   )::date                          AS reference_time,
                    geo_type, geo_value, value,
                    report_ts_nominal_start::date    AS rts
             FROM {versioned_schema}.{versioned_table}
@@ -625,7 +631,7 @@ def assemble_evaluation_data(
         schema={
             "nowcaster": pl.String,
             "artifact_id": pl.String,
-            "origin_date": pl.Date,
+            "report_time": pl.Date,
             "geo_value": pl.String,
             "max_abs_revision": pl.Float64,
             "rn_revision": pl.UInt32,
@@ -633,12 +639,12 @@ def assemble_evaluation_data(
     )
     if not versioned_df.is_empty():
         qualifying_pairs = pair_scores.select(
-            ["nowcaster", "artifact_id", "origin_date", "geo_value", "target", "geo_type"]
+            ["nowcaster", "artifact_id", "report_time", "geo_value", "signal", "geo_type"]
         ).unique()
         revision_query = (
             scores.filter(pl.col("nowcaster").is_in(list(model_nowcasters)))
-            .join(qualifying_pairs, on=["nowcaster", "artifact_id", "origin_date", "geo_value", "target", "geo_type"])
-            .select(["origin_date", "geo_value", "target", "geo_type", "target_end_date"])
+            .join(qualifying_pairs, on=["nowcaster", "artifact_id", "report_time", "geo_value", "signal", "geo_type"])
+            .select(["report_time", "geo_value", "signal", "geo_type", "reference_time"])
             .unique()
         )
         revision_aoi = asof_join_versioned(revision_query, versioned_df)
@@ -651,11 +657,11 @@ def assemble_evaluation_data(
 
     # --- Fan predictions -----------------------------------------------------
     fan_preds = all_preds.join(
-        fan_pairs.select(["nowcaster", "artifact_id", "origin_date", "geo_value"]),
-        on=["nowcaster", "artifact_id", "origin_date", "geo_value"],
+        fan_pairs.select(["nowcaster", "artifact_id", "report_time", "geo_value"]),
+        on=["nowcaster", "artifact_id", "report_time", "geo_value"],
     )
     pair_mean_rwis = pair_scores.select(
-        ["nowcaster", "artifact_id", "origin_date", "geo_value", "target", "geo_type", "mean_rwis"]
+        ["nowcaster", "artifact_id", "report_time", "geo_value", "signal", "geo_type", "mean_rwis"]
     )
     predictions = build_fan_predictions(fan_preds, versioned_df, truth_df, pair_mean_rwis, revision_ranks)
 
@@ -664,11 +670,11 @@ def assemble_evaluation_data(
     context_data = pl.DataFrame(
         schema={
             "model": pl.String,
-            "origin_date": pl.Date,
+            "report_time": pl.Date,
             "geo_type": pl.String,
             "geo_value": pl.String,
-            "target": pl.String,
-            "target_end_date": pl.Date,
+            "signal": pl.String,
+            "reference_time": pl.Date,
             "true_value": pl.Float64,
             "as_of_value": pl.Float64,
         }
@@ -676,16 +682,16 @@ def assemble_evaluation_data(
     if not context_dates.is_empty():
         context_aoi = asof_join_versioned(context_dates, versioned_df)
         context_data = (
-            context_aoi.join(truth_df, on=["target", "target_end_date", "geo_type", "geo_value"], how="left")
+            context_aoi.join(truth_df, on=["signal", "reference_time", "geo_type", "geo_value"], how="left")
             .filter(pl.col("as_of_value").is_not_null() | pl.col("true_value").is_not_null())
             .select(
                 [
                     "model",
-                    "origin_date",
+                    "report_time",
                     "geo_type",
                     "geo_value",
-                    "target",
-                    "target_end_date",
+                    "signal",
+                    "reference_time",
                     "true_value",
                     "as_of_value",
                 ]

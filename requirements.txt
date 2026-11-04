@@ -13,6 +13,8 @@ duckdb==1.5.6 # Streams S3 parquet into Postgres in PostgresHookDelphi
 epiweeks==2.4.0
 fastexcel==0.21.0 # Needed for Polars to read the NCI HSA .xls in the geomap crosswalk build
 google-cloud-bigquery-storage==2.43.0 # Need for faster BigQuery downloads
+altair>=5.5.0 # Needed to render charts in the nowcast evaluation notebook
+marimo==0.23.9 # Needed to render the nowcast evaluation notebook to HTML
 polars==1.44.2
 sentry-sdk==2.73.0
 sodapy==2.2.0

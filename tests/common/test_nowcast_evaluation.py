@@ -42,9 +42,9 @@ def _raw_scores(
                     {
                         "nowcaster": nowcaster,
                         "artifact_id": artifact_id,
-                        "target": "hosp",
-                        "origin_date": _D0,
-                        "target_end_date": _D1,
+                        "signal": "hosp",
+                        "report_time": _D0,
+                        "reference_time": _D1,
                         "geo_type": geo_type,
                         "geo_value": geo_value,
                         "horizon": horizon,
@@ -160,9 +160,9 @@ class TestComputeCrossLagDataNonRel:
                 "nowcaster": "mymodel",
                 "artifact_id": "abcd1234",
                 "model": "mymodel/abcd1234",
-                "target": "hosp",
-                "origin_date": _D0,
-                "target_end_date": _D1,
+                "signal": "hosp",
+                "report_time": _D0,
+                "reference_time": _D1,
                 "geo_type": "state",
                 "geo_value": "ca",
                 "horizon": -1,
@@ -216,8 +216,8 @@ def _make_combined_scores(model_geo_wis, null_geo_wis):
     model_rows = [
         {
             "nowcaster": "mymodel", "artifact_id": "abcd1234",
-            "model": "mymodel/abcd1234", "target": "hosp",
-            "origin_date": _D0, "target_end_date": _D1,
+            "model": "mymodel/abcd1234", "signal": "hosp",
+            "report_time": _D0, "reference_time": _D1,
             "geo_type": "state", "geo_value": gv, "horizon": -1,
             "wis": wis, "ae_median": wis, "log_wis": None,
         }
@@ -226,8 +226,8 @@ def _make_combined_scores(model_geo_wis, null_geo_wis):
     null_rows = [
         {
             "nowcaster": "null", "artifact_id": "null",
-            "model": "null", "target": "hosp",
-            "origin_date": _D0, "target_end_date": _D1,
+            "model": "null", "signal": "hosp",
+            "report_time": _D0, "reference_time": _D1,
             "geo_type": "state", "geo_value": gv, "horizon": -1,
             "wis": wis, "ae_median": wis, "log_wis": None,
         }
@@ -341,8 +341,8 @@ class TestComputeCrossGeoData:
         model_rows = [
             {
                 "nowcaster": "mymodel", "model": "mymodel/abcd1234",
-                "target": "hosp", "origin_date": _D0,
-                "target_end_date": ted, "geo_type": "state", "geo_value": "ca",
+                "signal": "hosp", "report_time": _D0,
+                "reference_time": ted, "geo_type": "state", "geo_value": "ca",
                 "wis": wis, "log_wis": None,
             }
             for ted, wis in model_ted_wis
@@ -350,8 +350,8 @@ class TestComputeCrossGeoData:
         null_rows = [
             {
                 "nowcaster": "null", "model": "null",
-                "target": "hosp", "origin_date": _D0,
-                "target_end_date": ted, "geo_type": "state", "geo_value": "ca",
+                "signal": "hosp", "report_time": _D0,
+                "reference_time": ted, "geo_type": "state", "geo_value": "ca",
                 "wis": wis, "log_wis": None,
             }
             for ted, wis in null_ted_wis
@@ -399,7 +399,7 @@ class TestComputeCoverageData:
             [
                 {
                     "model": "m",
-                    "target": "hosp",
+                    "signal": "hosp",
                     "geo_type": "state",
                     "geo_value": "ca",
                     "horizon": -1,
@@ -430,7 +430,7 @@ class TestComputeCoverageData:
             [
                 {
                     "model": "m",
-                    "target": "hosp",
+                    "signal": "hosp",
                     "geo_type": "state",
                     "geo_value": "ca",
                     "horizon": -1,
@@ -448,7 +448,7 @@ class TestComputeCoverageData:
             [
                 {
                     "model": "m",
-                    "target": "hosp",
+                    "signal": "hosp",
                     "geo_type": "state",
                     "geo_value": gv,
                     "horizon": -1,
@@ -474,10 +474,10 @@ class TestBuildFanWide:
         for ql in quantile_levels:
             rows.append(
                 {
-                    "origin_date": _D0,
+                    "report_time": _D0,
                     "geo_value": "ca",
-                    "target": "hosp",
-                    "target_end_date": _D1,
+                    "signal": "hosp",
+                    "reference_time": _D1,
                     "quantile_level": ql,
                     "value": 10.0 * ql,
                     "true_value": 5.0,
@@ -506,17 +506,17 @@ class TestBuildFanWide:
         context = pl.DataFrame(
             [
                 {
-                    "origin_date": _D0,
+                    "report_time": _D0,
                     "geo_value": "ca",
-                    "target": "hosp",
-                    "target_end_date": _D2,
+                    "signal": "hosp",
+                    "reference_time": _D2,
                     "true_value": 6.0,
                     "as_of_value": 5.5,
                 }
             ]
         )
         out = build_fan_wide(self._preds(), context)
-        ctx_row = out.filter(pl.col("target_end_date") == _D2)
+        ctx_row = out.filter(pl.col("reference_time") == _D2)
         assert not ctx_row.is_empty()
         assert ctx_row["q50"][0] is None
 
@@ -524,17 +524,17 @@ class TestBuildFanWide:
         context = pl.DataFrame(
             [
                 {
-                    "origin_date": _D0,
+                    "report_time": _D0,
                     "geo_value": "ca",
-                    "target": "hosp",
-                    "target_end_date": _D1,  # same as preds row
+                    "signal": "hosp",
+                    "reference_time": _D1,  # same as preds row
                     "true_value": 99.0,
                     "as_of_value": 99.0,
                 }
             ]
         )
         out = build_fan_wide(self._preds(), context)
-        d1_rows = out.filter(pl.col("target_end_date") == _D1)
+        d1_rows = out.filter(pl.col("reference_time") == _D1)
         assert len(d1_rows) == 1
 
     def test_empty_preds_returns_empty(self):
@@ -552,7 +552,7 @@ class TestSelectFanPairs:
         origins = [_D0 + timedelta(weeks=ii) for ii in range(n_origins)]
         pair_rank = pl.DataFrame(
             {
-                "origin_date": origins,
+                "report_time": origins,
                 "mean_rwis": [float(ii) for ii in range(n_origins)],
                 "mean_wis": [float(ii) for ii in range(n_origins)],
                 "mean_ae": [float(ii) for ii in range(n_origins)],
@@ -561,17 +561,17 @@ class TestSelectFanPairs:
         )
         per_geo_rank = pl.DataFrame(
             {
-                "origin_date": origins,
+                "report_time": origins,
                 "geo_value": ["ca"] * n_origins,
                 "geo_rwis": [float(ii) for ii in range(n_origins)],
                 "mean_wis": [float(ii) for ii in range(n_origins)],
                 "mean_ae": [float(ii) for ii in range(n_origins)],
             }
         )
-        available_pairs = pl.DataFrame({"origin_date": origins, "geo_value": ["ca"] * n_origins})
+        available_pairs = pl.DataFrame({"report_time": origins, "geo_value": ["ca"] * n_origins})
         revision_by_pair = pl.DataFrame(
             {
-                "origin_date": origins,
+                "report_time": origins,
                 "geo_value": ["ca"] * n_origins,
                 "max_abs_revision": [float(ii) for ii in range(n_origins)],
             }
@@ -590,7 +590,7 @@ class TestSelectFanPairs:
             pair_rank, per_geo_rank, available_pairs, revision, "mean_rwis", nn=2, min_gap_days=28
         )
         assert len(out) == 2
-        dates = out["origin_date"].to_list()
+        dates = out["report_time"].to_list()
         assert abs((dates[1] - dates[0]).days) >= 28
 
     def test_descending_selects_highest_first(self):
@@ -598,25 +598,25 @@ class TestSelectFanPairs:
         out = select_fan_pairs(
             pair_rank, per_geo_rank, available_pairs, revision, "mean_rwis", descending=True, nn=1
         )
-        best = pair_rank.sort("mean_rwis", descending=True)["origin_date"][0]
-        assert out["origin_date"][0] == best
+        best = pair_rank.sort("mean_rwis", descending=True)["report_time"][0]
+        assert out["report_time"][0] == best
 
     def test_unavailable_pair_skipped(self):
         pair_rank, per_geo_rank, _, revision = self._base_data(3)
         # make only the third origin available
         available_pairs = pl.DataFrame(
-            {"origin_date": [_D0 + timedelta(weeks=2)], "geo_value": ["ca"]}
+            {"report_time": [_D0 + timedelta(weeks=2)], "geo_value": ["ca"]}
         )
         out = select_fan_pairs(pair_rank, per_geo_rank, available_pairs, revision, "mean_rwis", nn=2)
         assert len(out) == 1
-        assert out["origin_date"][0] == _D0 + timedelta(weeks=2)
+        assert out["report_time"][0] == _D0 + timedelta(weeks=2)
 
     def test_empty_available_pairs_returns_empty(self):
         pair_rank, per_geo_rank, _, revision = self._base_data(3)
-        empty_pairs = pl.DataFrame({"origin_date": [], "geo_value": []}).cast(
-            {"origin_date": pl.Date, "geo_value": pl.String}
+        empty_pairs = pl.DataFrame({"report_time": [], "geo_value": []}).cast(
+            {"report_time": pl.Date, "geo_value": pl.String}
         )
         out = select_fan_pairs(pair_rank, per_geo_rank, empty_pairs, revision, "mean_rwis", nn=2)
         assert out.is_empty()
-        assert "origin_date" in out.columns
+        assert "report_time" in out.columns
         assert "geo_value" in out.columns

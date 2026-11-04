@@ -38,7 +38,6 @@ from jinja2 import Environment
 app = typer.Typer()
 
 DOW_TO_INT = {"Sun": 0, "Mon": 1, "Tue": 2, "Wed": 3, "Thu": 4, "Fri": 5, "Sat": 6}
-DEFAULT_PROBS = [0.05, 0.10, 0.20, 0.50, 0.80, 0.90, 0.95]
 
 _NHSN_GEO_TYPES = ["census_division", "census_region", "hhs", "nation", "state"]
 
@@ -65,26 +64,6 @@ class _Psycopg2HookAdapter:
             for stmt in stmts:
                 cur.execute(stmt)
         self._conn.commit()
-
-
-def _resolve_artifact_id(hook, nowcaster: str, signal: str, source: str, params: dict, base_params: dict) -> str | None:
-    registry_params = json.dumps({**params, **base_params})
-    row = hook.get_first(
-        "SELECT artifact_id FROM nowcast_registry.model_artifacts"
-        " WHERE nowcaster = %s AND signal = %s AND source = %s AND params = %s::jsonb LIMIT 1",
-        (nowcaster, signal, source, registry_params),
-    )
-    return row[0] if row else None
-
-
-def _annotate_configs(hook, configs: list[dict], base_params: dict, source: str) -> list[dict]:
-    return [
-        {
-            **cfg,
-            "artifact_id": _resolve_artifact_id(hook, cfg["model"], cfg["signal"], source, cfg["params"], base_params),
-        }
-        for cfg in configs
-    ]
 
 
 def _expand_configs(configs: list[dict]) -> list[dict]:
@@ -126,6 +105,7 @@ def render(
 
     from dags.common.pipeline.nowcast.assemble_evaluation import assemble_evaluation_data
     from dags.common.pipeline.nowcast.evaluation_dag import fill_method_filter
+    from dags.common.pipeline.nowcast.registry import annotate_artifact_ids
 
     out_dir = Path(output_dir) if output_dir else Path(__file__).parent.parent / "tmp" / "nowcast_eval" / pipeline
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -148,7 +128,6 @@ def render(
     versioned_schema = f"{pipeline}_versioned"
     versioned_table = "main"
     eval_signals = list({cfg["signal"] for cfg in eval_configs})
-    registry_base_params = {"probs": DEFAULT_PROBS, "preferred_dow": dow_int}
     _geo_types = geo_types if geo_types else _NHSN_GEO_TYPES
     _exclude_geos = pipeline_exclude_geos + [tuple(pair.split(":", 1)) for pair in (exclude_geo or [])]
     notebook_path = "include/nowcasting/evaluation_notebook.md"
@@ -156,7 +135,7 @@ def render(
     conn = psycopg2.connect(host=db_host, port=db_port, user=db_user, password=db_password, dbname=db_name)
     try:
         hook = _Psycopg2HookAdapter(conn)
-        annotated_configs = _annotate_configs(hook, eval_configs, registry_base_params, pipeline)
+        annotated_configs = annotate_artifact_ids(hook, eval_configs, preferred_dow, pipeline)
         artifacts = [(cfg["model"], cfg["artifact_id"]) for cfg in annotated_configs if cfg["artifact_id"] is not None]
         typer.echo(f"Found {len(artifacts)} registered artifact(s)")
 
@@ -214,10 +193,10 @@ def render(
         tmp = Path(tmp_dir)
 
         for signal in all_signals:
-            sig_scores = eval_data.scores.filter(pl.col("target") == signal)
-            sig_predictions = eval_data.predictions.filter(pl.col("target") == signal)
-            sig_context = eval_data.context_data.filter(pl.col("target") == signal)
-            sig_coverage = eval_data.coverage.filter(pl.col("target") == signal)
+            sig_scores = eval_data.scores.filter(pl.col("signal") == signal)
+            sig_predictions = eval_data.predictions.filter(pl.col("signal") == signal)
+            sig_context = eval_data.context_data.filter(pl.col("signal") == signal)
+            sig_coverage = eval_data.coverage.filter(pl.col("signal") == signal)
             sig_versioning = eval_data.versioning.filter(pl.col("signal") == signal).drop("signal")
 
             sig_scores.write_parquet(tmp / f"scores_{signal}.parquet")

@@ -7,11 +7,8 @@ from pathlib import Path
 from airflow.sdk import DAG, Param, task
 
 import dags.common.core.constants as GLOBAL_CONST
+from dags.common.pipeline.nowcast.registry import annotate_artifact_ids, resolve_artifact_id
 from dags.common.pipeline.utils.nowcast_container import DOW_TO_INT
-
-# Mirrors the --probs default in nowcast/run_nowcast.R, which merges them into
-# the params that determine an artifact ID; needed to match registry rows.
-DEFAULT_PROBS = [0.05, 0.10, 0.20, 0.50, 0.80, 0.90, 0.95]
 
 # Airflow caps dynamic task mapping at max_map_length (default 1024). A wide
 # backfill (many signals x report dates) can exceed that, so the run grid is
@@ -21,46 +18,12 @@ DEFAULT_PROBS = [0.05, 0.10, 0.20, 0.50, 0.80, 0.90, 0.95]
 MAX_RUN_NOWCAST_TASKS = 1024
 
 
-def _simplify_vectors(value):
-    """Mirror jsonlite::fromJSON(simplifyVector=TRUE): collapse length-1 scalar arrays to scalars."""
-    if isinstance(value, dict):
-        return {k: _simplify_vectors(v) for k, v in value.items()}
-    if isinstance(value, list) and len(value) == 1 and isinstance(value[0], (str, int, float, bool)):
-        return value[0]
-    return value
-
-
 def fill_method_filter(fill_methods: list[str] | None) -> str:
     """Return an ``AND fill_method IN (...)`` clause for *fill_methods*, or an empty string if there are none."""
     if not fill_methods:
         return ""
     quoted = ", ".join(f"'{fill_method}'" for fill_method in fill_methods)
     return f"AND fill_method IN ({quoted})"
-
-
-def _resolve_artifact_id(hook, config: dict, base_params: dict, source: str) -> str | None:
-    """Return the registry artifact ID for *config*, or None if unregistered.
-
-    Matched by exact jsonb equality on the model params merged with *base_params*
-    — the probs/preferred_dow/temporal_resol that run_nowcast.R folds into
-    model_args before hashing the artifact ID.
-
-    Params are normalised with _simplify_vectors to match jsonlite's
-    simplifyVector=TRUE behaviour (e.g. ["Mon"] -> "Mon") before comparison.
-    """
-    merged = _simplify_vectors({**config["params"], **base_params})
-    registry_params = json.dumps(merged)
-    row = hook.get_first(
-        "SELECT artifact_id FROM nowcast_registry.model_artifacts"
-        " WHERE nowcaster = %s AND signal = %s AND source = %s AND params = %s::jsonb LIMIT 1",
-        parameters=(config["model"], config["signal"], source, registry_params),
-    )
-    return row[0] if row else None
-
-
-def _annotate_artifact_ids(hook, configs: list[dict], base_params: dict, source: str) -> list[dict]:
-    """Return each config in *configs* with its registry ``artifact_id`` attached."""
-    return [{**config, "artifact_id": _resolve_artifact_id(hook, config, base_params, source)} for config in configs]
 
 
 def _expand_configs(configs: list[dict]) -> list[dict]:
@@ -102,7 +65,7 @@ def make_nowcast_evaluation_dag(
     (same contract as the backfill DAG's query), skipping (config, date) pairs
     whose predictions already exist.  Once all runs finish it scores predictions
     against truth from ``{pipeline_id}_versioned.{versioned_table}``
-    (latest-version values, target dates snapped to the *preferred_dow* anchor),
+    (latest-version values, reference dates snapped to the *preferred_dow* anchor),
     then renders the
     marimo notebook at *notebook_path* to HTML and uploads it to S3.
 
@@ -124,20 +87,10 @@ def make_nowcast_evaluation_dag(
     versioned_schema = f"{pipeline_id}_versioned"
     eval_signals = list({cfg["signal"] for cfg in eval_configs})
     # Weekly anchor day of week (0=Sun..6=Sat). Truth, the null nowcast, and the
-    # as-of snapshot all snap target dates back to it, matching the anchor the
+    # as-of snapshot all snap reference dates back to it, matching the anchor the
     # models stamp their predictions with (see run_delphirf's preferred_dow).
     dow_int = DOW_TO_INT[preferred_dow]
     _fill_method_filter = fill_method_filter(fill_methods)
-
-    # Non-model-param args run_nowcast.R folds into model_args before hashing the
-    # artifact ID. temporal_resol lives in each config's params, so it is not here.
-    # Registry lookups must merge these into the model params or they resolve the
-    # wrong artifact.
-    # TODO: not an ideal relationship, should fix
-    registry_base_params = {
-        "probs": DEFAULT_PROBS,
-        "preferred_dow": dow_int,
-    }
 
     _truth_query = (
         Path("include/sql/nowcasting/truth_query.sql")
@@ -198,7 +151,7 @@ def make_nowcast_evaluation_dag(
             hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
             grid = []
             for nowcast_config in eval_configs:
-                artifact_id = _resolve_artifact_id(hook, nowcast_config, registry_base_params, _source)
+                artifact_id = resolve_artifact_id(hook, nowcast_config, preferred_dow, _source)
                 existing_dates: set[str] = set()
                 if artifact_id:
                     existing = hook.get_records(
@@ -287,7 +240,7 @@ def make_nowcast_evaluation_dag(
             active_configs = [cfg for cfg in eval_configs if not signal_filter or cfg["signal"] in signal_filter]
             artifacts = [
                 (cfg["model"], cfg["artifact_id"])
-                for cfg in _annotate_artifact_ids(hook, active_configs, registry_base_params, _source)
+                for cfg in annotate_artifact_ids(hook, active_configs, preferred_dow, _source)
                 if cfg["artifact_id"]
             ]
 
@@ -323,7 +276,7 @@ def make_nowcast_evaluation_dag(
 
             hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
             active_configs = [cfg for cfg in eval_configs if not signal_filter or cfg["signal"] in signal_filter]
-            annotated_configs = _annotate_artifact_ids(hook, active_configs, registry_base_params, pipeline_id)
+            annotated_configs = annotate_artifact_ids(hook, active_configs, preferred_dow, _source)
             artifacts = [
                 (cfg["model"], cfg["artifact_id"]) for cfg in annotated_configs if cfg["artifact_id"] is not None
             ]
@@ -373,10 +326,10 @@ def make_nowcast_evaluation_dag(
                 s3_hook = S3Hook(aws_conn_id=GLOBAL_CONST.AWS_CONN_ID)
 
                 for signal in sorted(active_signals):
-                    sig_scores = scores.filter(pl.col("target") == signal)
-                    sig_predictions = predictions.filter(pl.col("target") == signal)
-                    sig_context = context_data.filter(pl.col("target") == signal)
-                    sig_coverage = coverage_df.filter(pl.col("target") == signal)
+                    sig_scores = scores.filter(pl.col("signal") == signal)
+                    sig_predictions = predictions.filter(pl.col("signal") == signal)
+                    sig_context = context_data.filter(pl.col("signal") == signal)
+                    sig_coverage = coverage_df.filter(pl.col("signal") == signal)
                     sig_versioning = versioning.filter(pl.col("signal") == signal).drop("signal")
 
                     scores_path = Path(tmp_dir) / f"scores_{signal}.parquet"

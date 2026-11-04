@@ -74,6 +74,7 @@ def make_nowcast_dag(
     extra_tags: list[str] | None = None,
     dag_id_suffix: str | None = None,
     source: str | None = None,
+    fill_methods: list[str] | None = None,
 ) -> DAG:
     """Return a ``{pipeline_id}_nowcast`` DAG object.
 
@@ -81,6 +82,8 @@ def make_nowcast_dag(
     via the nowcast R image on Docker (local) or Kubernetes (non-local).
     Each config runs one container per list of geo types in its ``geo_groups``,
     so a large geo type can get its own pod and pod resources.
+    *fill_methods* limits the imported rows to these ``fill_method`` values; set it
+    when a geo has more than one fill method (see ``run_nowcast_container``).
 
     Assign the return value to a module-level variable so Airflow's file
     scanner can discover it.
@@ -154,6 +157,7 @@ def make_nowcast_dag(
                 training_exclusions=training_exclusions,
                 context=context,
                 source=source,
+                fill_methods=fill_methods,
             )
 
         # Teardown: it also frees the backfill slot when the run fails, and the run state ignores it.
