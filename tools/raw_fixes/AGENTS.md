@@ -19,7 +19,7 @@ Once a script has run, it is frozen (see the root `AGENTS.md`).
 4. For bucket changes, have the script write a CSV manifest of renames and
    deletes, and apply it with `etl s3 apply-manifest` (mirror first, then prod
    after a backup). The steps are in
-   [docs/REPORT_TIME.md §Manifests](../../docs/REPORT_TIME.md#manifests).
+   [README.md §Manifests](README.md#manifests).
 5. Add a line to [README.md](README.md) saying what the script did.
 
 ## Shared primitives

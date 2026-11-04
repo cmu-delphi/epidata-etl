@@ -80,7 +80,7 @@ def rvdss_backfill_asset():
         result = []
         for issue, group_rows in groups.items():
             issue_date_str = str(issue)  # YYYYMMDD
-            # Production only records the issue date, so use PHAC's usual publishing time (docs/REPORT_TIME.md).
+            # Production only records the issue date, so use PHAC's usual publishing time (tools/raw_fixes/README.md).
             filename = f"{CONST.PIPELINE_ID}/{issue_date_str}/{CONST.RVDSS_PREFIX}_{issue_date_str}T160000.csv.gz"
             load_dict_iterator_to_s3_csv_gz(
                 GLOBAL_CONST.AWS_CONN_ID,
