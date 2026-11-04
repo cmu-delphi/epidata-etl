@@ -364,5 +364,4 @@ The vendor's own identifiers are deployment config, not code:
 - **SFTP host**: the `nickel_default` connection.
 - **Vendor-side queries** under `queries/`: they fail as written; find and replace `patient_id` with the vendor's patient identifier column before running them on their platform.
 
-Migration 0013 names the schemas as they were; it goes once every environment has run it.
 The `raw_file_name` of ledger rows written before the S3 move records the key as it was then.

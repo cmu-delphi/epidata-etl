@@ -46,4 +46,9 @@ rebuilds are done too, and they need no further changes.
 |---|---|---|
 | 0001–0011 | applied (dates not recorded) | applied (dates not recorded) |
 | 0012_claims_fill_method_source | applied ~2026-10-08 | applied 2026-10-08 |
-| 0013_rename_nickel_to_nickel | not yet applied | not yet applied |
+| 0013 (nickel schema rename) | applied before 2026-10-29 | applied 2026-10-30 |
+| 0014 (quartz schema rename) | applied before 2026-10-29 | applied 2026-10-30 |
+| 0015_nrevss_time_value_date | applied (date not recorded) | applied 2026-10-30 |
+
+0013 and 0014 were removed once every environment had run them; the
+private archive keeps them at tag v1.4.15.
