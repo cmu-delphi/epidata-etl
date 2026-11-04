@@ -321,10 +321,6 @@ run-nowcast *args="--model epinowcast":
 run-nowcast-fast *args="--model epinowcast":
     NOWCAST_FAST_MODE=1 nowcast/run_local.sh {{args}}
 
-load-nssp-full-minio:
-    #!/usr/bin/env bash
-    aws s3 cp "tools/nssp_raw_data/nssp_joined/" "s3://localdev/nssp" --recursive
-
 # Regression test revisions: end-to-end versioning regression check between two
 # commits. Builds a baseline from `base`, snapshots its versioning tables, then
 # rebuilds from `revision` and diffs against that snapshot. Surfaces regressions
