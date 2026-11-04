@@ -29,6 +29,8 @@ def test_key_without_timestamp_raises():
         # A file stamped after its folder date versions at the folder day's last second.
         ("nhsn/20241211/prelim_20241216T150000.csv.gz", "2024-12-11 23:59:59"),
         ("flusurv/20260904/grasp_20260908T174144.csv.gz", "2026-09-04 23:59:59"),
+        # FluView replay keys put the issue before the stamp.
+        ("fluview/20031128/nat_200347_20031128T150000.zip", "2003-11-28 15:00:00"),
     ],
 )
 def test_nominal_ts_from_key(key, expected):
