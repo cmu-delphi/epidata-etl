@@ -212,10 +212,8 @@ By source:
   - Why `T150000`: the vendor releases on Fridays, and the sensor (10-minute
     pokes) pulled each release between 13:51 and 16:09 UTC, with a median
     around 14:30.
-- **TODO: google_symptoms.** Its `T000000` files fall in or near the live
-  period (20251009 onward). Find out where they came from before
-  renaming. This repo has no google_symptoms DAG. If doing every source at once
-  gets to be too much, go one source at a time.
+- **google_symptoms.** No longer a pipeline we maintain, so its `T000000`
+  files are left as they are.
 
 ### Manifests
 

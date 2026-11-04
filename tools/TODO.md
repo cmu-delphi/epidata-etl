@@ -22,6 +22,8 @@ Open work on `tools/etl.py` and `tools/etlkit/`. See `tools/README.md` for what 
 
 ## Later
 
+- Move `apply-manifest` (`etlkit/s3.py`) and `etlkit/archive.py` next to `tools/raw_fixes/`: only the one-off
+  raw-fix scripts use them. Drop `s3_sync.sync_across` if the dev/prod bucket-to-bucket recipes go unused.
 - Remote Airflow ops against the Astronomer deployments: list running runs, fetch logs for a run,
   batch-cancel runs. `AirflowClient` plus profiles is the base. `etl regression kill` could become
   `etl airflow cancel --profile local`.
