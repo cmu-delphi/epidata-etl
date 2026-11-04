@@ -309,10 +309,10 @@ summed value this pipeline publishes is the defensible one.
 
 A full local replay of all 1,065 issues (2026-09-02) found zero value mismatches
 against legacy over 16.7M matched cells. Every remaining difference is one of the
-items above. The harness is `_local/tools/fluview_compare_legacy.py`.
+items above. The harness is `_local/fluview/compare_legacy.py`.
 
 A one-off analysis of CDC's internal consistency (national versus sum of regions)
-over the archive lives outside the repo in `_local/tools/fluview_source_quality.py`.
+over the archive lives outside the repo in `_local/fluview/source_quality.py`.
 When comparing, filter residuals to weeks where every member reported, otherwise
 suppression at the reporting frontier dominates.
 
