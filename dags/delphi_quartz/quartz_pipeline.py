@@ -1,6 +1,6 @@
-"""Quartz Instrument antigen test indicator pipeline (covid + flu, shared).
+"""Quartz antigen test indicator pipeline (covid + flu, shared).
 
-Normalizes the raw daily Instrument test-record export, folds it into the
+Normalizes the raw daily test-record export, folds it into the
 persistent `quartz_raw_records` table, re-aggregates whatever TestDates the
 drop touched from the *whole* accumulated pile (not just this drop's own
 rows), geomaps those counts to nation/hhs/state/county/hrr/msa, then computes
@@ -184,6 +184,7 @@ def quartz():
             "to_table_name": config["norm_table_name"],
             "from_table_name": config["pull_table_name"],
             "assay": config["assay"],
+            "device_serial_column": CONST.DEVICE_SERIAL_COLUMN,
         },
     )
 
