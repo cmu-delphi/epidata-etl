@@ -73,6 +73,11 @@ BACKFILL_DAG_RUN_PARAMS = {
         type="boolean",
         description="Backfill default override: suppress versioned_asset events so nowcast DAGs don't fire for every historical date. Use the nowcast_backfill DAG after loading data.",
     ),
+    "emit_freshness_metric": Param(
+        False,
+        type="boolean",
+        description="Backfill default override: suppress the Datadog data_freshness metrics, since historical files would report a large lag_days and trip freshness monitors.",
+    ),
     "start_date": Param("0001-01-01", type="string", format="date"),
     "end_date": Param("9999-01-01", type="string", format="date"),
 }
@@ -129,6 +134,9 @@ DEFAULT_VERSIONING_CONFIG_BUNDLE = {
     # Backfill runs set this to False to avoid triggering nowcast DAGs for every
     # historical date; use the nowcast_backfill DAG to run nowcasts after data is loaded.
     "emit_versioned_asset": True,
+    # When False, versioning ingest does not report data_freshness metrics to Datadog.
+    # Backfill runs set this to False so historical files do not report a large lag_days.
+    "emit_freshness_metric": True,
 }
 VERSIONING_CONFIG = {name: p.value for name, p in VERSIONING_DAG_RUN_PARAMS.items()} | DEFAULT_VERSIONING_CONFIG_BUNDLE
 
