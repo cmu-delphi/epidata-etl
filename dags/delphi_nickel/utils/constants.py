@@ -138,6 +138,31 @@ CHUNK_PAD_DAYS = 4 * SMOOTHING_WINDOW_DAYS
 # Vendor queries were finalized on this date; the backfill skips earlier drops.
 FIRST_VALID_SOURCE_DATE = "2026-07-30"
 
+# --- drop fingerprint ---------------------------------------------------------
+# See docs/README.md § Drop fingerprint. Persistent, one row per
+# (drop, window, zip, encountertype); not matched by the temp-table cleanup.
+FINGERPRINT_TABLE = "drop_fingerprints"
+FINGERPRINT_COLUMNS = {
+    "source_date": "DATE",
+    "raw_file_name": "TEXT",
+    "window_start": "DATE",
+    "window_end": "DATE",
+    "zip": "TEXT",
+    "encountertype": "TEXT",
+    "encounters": "DOUBLE PRECISION",
+}
+# A window is a calendar quarter that ended at least this many days before the
+# drop, so reporting lag (settled within ~30 days) plays no part in the diff.
+FINGERPRINT_MATURITY_DAYS = 91
+# Two quarters per drop, so consecutive drops share one across a quarter rollover.
+FINGERPRINT_WINDOWS = 2
+# Share of encounter mass allowed to sit in different zips than the previous
+# drop. Observed: 0.1%-0.4% between drops with the same attribution, 8%-38%
+# when the vendor re-attributed (Aug 28 and Oct 16, 2026) or grew the panel.
+MAX_ATTRIBUTION_DRIFT = 0.02
+# Set to a drop's YYYYMMDD source_date to publish it despite the drift.
+ACCEPT_DRIFT_VARIABLE = "nickel_accept_attribution_drift"
+
 # --- differential privacy -------------------------------------------------
 # See docs/README.md § Differential privacy.
 DP_KEY_COLS = ["geo_value", "time_value", "age_group"]

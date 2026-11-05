@@ -22,6 +22,8 @@ reasoning behind the step ordering.
 `nickel.py` (DAG `nickel`) is triggered by that asset and runs:
 
 ```
+fingerprint_nickel_drop  DuckDB: encounters per (zip, encountertype) over two mature quarters
+                    -> nickel.drop_fingerprints; fails the run if the zip attribution moved
 load_normalized_table  DuckDB: raw Parquet -> filter + clean + pivot encountertype
                     -> wide signal x encountertype columns -> pull_data_normalized_{source_date}
 geomap county       zip -> county, one wide count-like call -> nickel_long_county_*
@@ -91,6 +93,25 @@ That series loses at most 2 days at the resume (see `test_history_chunk_smoothin
 Chunks go newest first.
 The versioning ledger check fails if the first ingest into an empty versioned table writes no rows, and the oldest chunks are almost empty: vendor coverage starts in 2015.
 Keep `max_concurrent_pipeline_runs` at 1 so that order holds.
+
+### Drop fingerprint
+
+The vendor attributes encounters to zips through the provider's NPI address, and that attribution has moved under us without notice.
+On 2026-10-16 the drop put the same encounters (national total +0.14%) into different zips than the 2026-10-09 drop: 1,645 PO-box zips carrying 1.16M encounters vanished and the encounters reappeared in street and campus zips, so state series shifted by up to 20% at every age of the data.
+Reading every drop on one fixed, mature window showed three attribution regimes in ten weeks (Aug 7-14, Aug 28-Oct 9, Oct 16 on) plus two steps of panel growth (Oct 2 and Oct 9).
+Each lands in all of history at once, which the revision plots show as a flat, non-decaying spread.
+
+`fingerprint_nickel_drop` catches the next one the week it lands.
+It runs before `load_normalized_table` and aggregates the raw drop in DuckDB to encounters per `(zip, encountertype)` over the two latest calendar quarters that ended at least `FINGERPRINT_MATURITY_DAYS` (91) before the drop, so reporting lag plays no part.
+Every drop carries all of history, so the same quarters can be read from any drop; two quarters mean consecutive drops always share one across a rollover.
+The rows go to `nickel.drop_fingerprints` (persistent, about 80K rows per drop), and the drop is compared with the latest earlier drop on the latest window both carry.
+The measure is the share of encounter mass that sits in different zips, `sum|a - b| / mean(sum a, sum b)`: 0 for identical attribution, 2 for disjoint.
+Between drops with the same attribution it is 0.1%-0.4%; the re-attributions were 8%-38% and the panel growth 10%.
+Above `MAX_ATTRIBUTION_DRIFT` (2%) the task fails with both file names and the numbers, and nothing is normalized or versioned.
+To publish the drop anyway, set the Airflow Variable `nickel_accept_attribution_drift` to its YYYYMMDD source date and clear the task.
+History-load chunks skip the task; their pull was fingerprinted by its regular run.
+
+The task downloads the drop a second time (the loader downloads it again for normalize); in-region that is seconds, and it keeps the shared loader untouched.
 
 ### Only published series are smoothed
 

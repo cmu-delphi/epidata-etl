@@ -17,6 +17,7 @@ from dags.common.pipeline.utils.helper_functions import (
     print_asset_metadata,
     resolve_config_bundle,
 )
+from dags.delphi_nickel.utils.attribution import fingerprint_nickel_drop
 from dags.delphi_nickel.utils.history_chunks import normalize_date_bounds, run_key, table_suffix
 from dags.delphi_nickel.utils.nickel_tasks import (
     dp_noise_nickel_table,
@@ -87,6 +88,12 @@ def nickel():
     config = resolve_pipeline_config()
 
     create_schemas = make_create_schema_task(CONST.PIPELINE_ID)
+
+    # Fails the run before anything is normalized when the vendor moved
+    # encounters between zips. See docs/README.md § Drop fingerprint.
+    fingerprint = fingerprint_nickel_drop(
+        config["filename"], config["source_date"], config["raw_file_name"], config["chunk_start"]
+    )
 
     # Normalize in DuckDB; only the ~6% of rows that survive reach Postgres.
     # The s3-to-sql queue runs one task per worker, so DuckDB's ~1GB is not
@@ -207,6 +214,7 @@ def nickel():
     (
         config
         >> create_schemas
+        >> fingerprint
         >> load_normalized
         >> geomapping_county_task
         >> dp_noise_task
