@@ -108,9 +108,9 @@ plus `etl airflow` (§Airflow Trigger) and `etl regression` (§Regression
 Harness). The command code lives in `tools/etlkit/`, one module per group. Run it
 with `uv run tools/etl.py ...` or `just etl ...`; `--help` works at every level.
 
-**Profiles.** `--profile {local, dev, prod}` (default `local`) selects both the
+**Profiles.** `--profile {local, dev, prod, experimental}` (default `local`) selects both the
 Postgres credentials and the S3 side. PG creds come from env vars with the
-matching prefix — `{LOCAL,DEV,PROD}_HOST`, `_USER`, `_PASSWORD` required,
+matching prefix — `{LOCAL,DEV,PROD,EXPERIMENTAL}_HOST`, `_USER`, `_PASSWORD` required,
 `_PORT`/`_DATABASE` optional (defaults 5432/`postgres`) — loaded via direnv.
 When the `LOCAL_*` vars are unset, `local` falls back to the compose stack's data
 Postgres (`127.0.0.1:5433`, `postgres`/`postgres`).
@@ -118,8 +118,16 @@ S3: `local` targets MinIO (`localdev` bucket); `dev`/`prod` use the named
 `~/.aws/credentials` profiles (`delphi-etl-development`/`-production`) against
 `delphi-source-stash-test` / `delphi-data-ops-s3-production`, clearing any
 MinIO-pointing `AWS_*` env vars first (see `PROFILE_AWS` in `etlkit/profiles.py`).
+`experimental` is the `epidata-etl-experimental` Astro deployment.
+Its bucket is `delphi-forecasting-s3-development`, read with the `delphi-etl-experimental` AWS profile.
+To give experimental a disposable copy of one pipeline's raw prod data, sync the prefix across, then let its DAGs rebuild the tables:
 
-**NEVER touch the dev or prod profiles without being explicitly asked to do so.**
+```sh
+uv run tools/etl.py s3 sync prod:nhsn/ experimental:nhsn/              # dry run
+uv run tools/etl.py s3 sync prod:nhsn/ experimental:nhsn/ --no-dry-run
+```
+
+**NEVER touch the dev, prod, or experimental profiles without being explicitly asked to do so.**
 
 ```sh
 # Run ad-hoc SQL on the target Postgres (rolls back unless --write; '-' reads stdin).
@@ -160,6 +168,7 @@ uv run tools/etl.py s3 get nssp/20260318/pull_data.csv.gz /tmp/pull.csv.gz --pro
 uv run tools/etl.py s3 put /tmp/pull.csv.gz nssp/20260318/pull_data.csv.gz --profile dev
 
 # rsync-style sync between local dirs and '<profile>:<prefix>' S3 locations (dry run by default).
+# An unknown '<name>:' prefix is an error; write './<name>:...' for a local path with a colon.
 uv run tools/etl.py s3 sync tests/data/full/geomap local:geomap/
 uv run tools/etl.py s3 sync dev:nssp/ /tmp/nssp-mirror --delete
 
