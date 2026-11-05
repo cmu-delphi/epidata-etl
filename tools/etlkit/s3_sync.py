@@ -18,12 +18,20 @@ from tools.etlkit.profiles import Profile, aws_session
 
 
 def parse_location(loc: str) -> tuple[Optional[Profile], str]:
-    """Parse a sync endpoint: '<profile>:<prefix>' -> (Profile, prefix); else (None, local_path)."""
+    """Parse a sync endpoint: '<profile>:<prefix>' -> (Profile, prefix); else (None, local_path).
+
+    A bare 'name:' that is not a profile is an error, so a typo or a profile missing on
+    this branch can't silently become a local directory. Write './name:...' for a local
+    path with a colon in its first component.
+    """
     head, sep, tail = loc.partition(":")
-    if sep:
-        with contextlib.suppress(ValueError):
-            return Profile(head), tail
-    return None, loc
+    if not sep or "/" in head:
+        return None, loc
+    with contextlib.suppress(ValueError):
+        return Profile(head), tail
+    profiles = ", ".join(p.value for p in Profile)
+    typer.echo(f"{head!r} in {loc!r} is not a profile ({profiles}). For a local path, write './{loc}'.", err=True)
+    raise typer.Exit(1)
 
 
 def norm_prefix(prefix: str) -> str:
