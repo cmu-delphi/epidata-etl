@@ -1,6 +1,6 @@
 -- Calculate number of total medical encounters (due to all causes), and number of medical encounters due to RSV, COVID, and influenza.
 -- For each virus, we calculate encounters directly attributed to that virus, and directly-attributable encounters + presumed encounters (when cough and fever are present)
--- We also include positive lab tests for the viruses of interest.
+-- We also include positive lab tests for the viruses of interest. This runs on the vendor's side and FAILS AS WRITTEN: find and replace patient_id with the vendor's patient identifier column before you run it.
 WITH covid_loincs AS (
     SELECT '94500-6' AS loinc UNION ALL
     SELECT '94759-8' UNION ALL
@@ -120,7 +120,7 @@ flupanel_loincs AS (
 flupanel_raw AS (
     SELECT
         lab.specimendate,
-        lab.nickel_patient_id,
+        lab.patient_id,
         specimendatetime,
         labloinc,
         resultqual
@@ -131,12 +131,12 @@ flupanel_raw AS (
 --  The labs on the `flupanel_loincs` list are panels and test for both flu a
 --  and flu b. These particular panels report each subtest as a different obs,
 --  but with the same LOINC. Collapse duplicate LOINCs within a
---  `nickel_patient_id`-`specimendatetime` combo. If any of the duplicate
+--  `patient_id`-`specimendatetime` combo. If any of the duplicate
 --  obs has a positive, count the panel as positive.
 flupanel_deduplicated AS (
     SELECT
         specimendate,
-        nickel_patient_id,
+        patient_id,
         specimendatetime,
         labloinc,
         CASE WHEN SUM(CASE WHEN resultqual IN ('DETECTED', 'POSITIVE') THEN 1 ELSE 0 END) >= 1
@@ -146,14 +146,14 @@ flupanel_deduplicated AS (
     FROM flupanel_raw
     GROUP BY
         labloinc,
-        nickel_patient_id,
+        patient_id,
         specimendatetime,
         specimendate
 ),
 flupanel_counts AS (
     SELECT
         specimendate,
-        nickel_patient_id,
+        patient_id,
         sum(
             CASE WHEN labloinc IN (SELECT loinc FROM flupanel_loincs)
                 and resultqual = 'POSITIVE'
@@ -164,13 +164,13 @@ flupanel_counts AS (
     FROM flupanel_deduplicated lab
     GROUP BY
         specimendate,
-        nickel_patient_id
+        patient_id
     ORDER BY specimendate
 ),
 othervirus_raw AS (
     SELECT
         lab.specimendate,
-        lab.nickel_patient_id,
+        lab.patient_id,
         labloinc,
         lab.resultqual
     FROM rwd_production.emr_lion.labresults lab
@@ -182,7 +182,7 @@ othervirus_raw AS (
 othervirus_counts AS (
     SELECT
         specimendate,
-        nickel_patient_id,
+        patient_id,
         sum(
             CASE WHEN labloinc IN (SELECT loinc FROM covid_loincs)
                 and resultqual IN ('DETECTED', 'POSITIVE')
@@ -211,13 +211,13 @@ othervirus_counts AS (
     FROM othervirus_raw
     GROUP BY
         specimendate,
-        nickel_patient_id
+        patient_id
     ORDER BY specimendate
 ),
 labresults_by_patient as (
     SELECT
         COALESCE(fc.specimendate, oc.specimendate) as specimendate,
-        COALESCE(fc.nickel_patient_id, oc.nickel_patient_id) as nickel_patient_id,
+        COALESCE(fc.patient_id, oc.patient_id) as patient_id,
         oc.covid_pos,
         COALESCE(oc.flu_pos, 0) + COALESCE(fc.flupanel_pos, 0) AS flu_pos,
         oc.rsv_pos
@@ -225,7 +225,7 @@ labresults_by_patient as (
     -- Use full join in case panel tests include dates that other tests don't.
     FULL JOIN flupanel_counts fc
         ON oc.specimendate = fc.specimendate
-        and oc.nickel_patient_id = fc.nickel_patient_id
+        and oc.patient_id = fc.patient_id
     -- TODO: Performance nit. Could filter out bad data here
 ),
 -- ============================================================================
@@ -298,7 +298,7 @@ numbers AS (
 ),
 dx_exploded AS (
     SELECT
-        dx.nickel_patient_id,
+        dx.patient_id,
         dx.encounterid,
         dx.dxdate,
         trim(split_part(dx.dxcode, ',', num.n)) AS dxcode
@@ -329,7 +329,7 @@ dx_exploded AS (
 -- diarrhea and a respiratory list.
 dx_window AS (
     SELECT
-        e.nickel_patient_id,
+        e.patient_id,
         e.dxdate,
         e.dxcode,
         case when flu1p.dxcode_prefix is not null then 1 else 0 end as is_flu1,
@@ -351,7 +351,7 @@ dx_window AS (
 ),
 dx_exact AS (
     SELECT
-        e.nickel_patient_id,
+        e.patient_id,
         e.encounterid,
         e.dxcode
     FROM dx_exploded e
@@ -372,7 +372,7 @@ filtered_enc as (
             else coalesce(enc.encounterdate, enc.admitdate)
         end as reference_date,
         enc.encountertype,
-        enc.nickel_patient_id,
+        enc.patient_id,
         enc.encounterid,
         pnt.state,
         pnt.zipcode as zip
@@ -380,7 +380,7 @@ filtered_enc as (
     -- Use the patient's home state/zip as location of care, since NPI
     -- address info isn't used in this variant of the query.
     LEFT JOIN rwd_production.emr_lion.patient pnt
-        ON enc.nickel_patient_id = pnt.nickel_patient_id
+        ON enc.patient_id = pnt.patient_id
     )
    	union
    	(select
@@ -401,7 +401,7 @@ filtered_enc as (
         	when enc.encountertype in ('TH', 'AV', 'OA') then 'delphi_OP'
         	when enc.encountertype in ('ED', 'OS') then 'delphi_ED'
         end as encountertype,
-        enc.nickel_patient_id,
+        enc.patient_id,
         enc.encounterid,
         pnt.state,
         pnt.zipcode as zip
@@ -409,7 +409,7 @@ filtered_enc as (
     -- Use the patient's home state/zip as location of care, since NPI
     -- address info isn't used in this variant of the query.
     LEFT JOIN rwd_production.emr_lion.patient pnt
-        ON enc.nickel_patient_id = pnt.nickel_patient_id
+        ON enc.patient_id = pnt.patient_id
     where
     	enc.encountertype in ('IP', 'TH', 'AV', 'OA', 'ED', 'OS')
     )
@@ -455,21 +455,21 @@ patient_dx as (
     -- use 14 days because respiratory infections last about that long.
     left join
         dx_window as dxw
-        on filtered_enc.nickel_patient_id = dxw.nickel_patient_id
+        on filtered_enc.patient_id = dxw.patient_id
             and dxw.dxdate between DATEADD(day, -14, filtered_enc.reference_date) and DATEADD(day, 14, filtered_enc.reference_date)
     left join
         labresults_by_patient as labs
-        on filtered_enc.nickel_patient_id = labs.nickel_patient_id
+        on filtered_enc.patient_id = labs.patient_id
             and labs.specimendate between DATEADD(day, -14, filtered_enc.reference_date) and DATEADD(day, 14, filtered_enc.reference_date)
     left join
     	rwd_production.emr_lion.patient as pnt
-    	on filtered_enc.nickel_patient_id = pnt.nickel_patient_id
+    	on filtered_enc.patient_id = pnt.patient_id
     where
         filtered_enc.reference_date is not null
     group by
     	filtered_enc.reference_date,
     	filtered_enc.encountertype,
-        filtered_enc.nickel_patient_id,
+        filtered_enc.patient_id,
         filtered_enc.encounterid,
         filtered_enc.state,
         filtered_enc.zip,
@@ -517,17 +517,17 @@ patient_dx as (
     -- diarrhea signal on top via patient_symptoms_by_day's sum(...) > 0.
     left join
         dx_exact as dxe
-        on filtered_enc.nickel_patient_id = dxe.nickel_patient_id
+        on filtered_enc.patient_id = dxe.patient_id
             and dxe.encounterid = filtered_enc.encounterid
     left join
     	rwd_production.emr_lion.patient as pnt
-    	on filtered_enc.nickel_patient_id = pnt.nickel_patient_id
+    	on filtered_enc.patient_id = pnt.patient_id
     where
         filtered_enc.reference_date is not null
     group by
     	filtered_enc.reference_date,
     	filtered_enc.encountertype,
-        filtered_enc.nickel_patient_id,
+        filtered_enc.patient_id,
         filtered_enc.encounterid,
         filtered_enc.state,
         filtered_enc.zip,
@@ -541,7 +541,7 @@ patient_symptoms_by_day as (
         state,
         zip,
         encountertype,
-        nickel_patient_id,
+        patient_id,
         age_group,
         -- Find _any_ positive result within the 28-day window around a
         -- encounter + reference date
@@ -557,17 +557,17 @@ patient_symptoms_by_day as (
         case when sum(diarrhea) > 0 then 1 else 0 end as diarrhea
     from patient_dx
     group by
-        -- We only care about nickel_patient_id + reference_date +
+        -- We only care about patient_id + reference_date +
         -- encountertype combo, but we need to track the other descriptive
         -- fields, so include them here.
-        -- Group by nickel_patient_id, not encounterid, so that each patient is only included once per day + encountertype, no matter how many times they went to the doctor.
+        -- Group by patient_id, not encounterid, so that each patient is only included once per day + encountertype, no matter how many times they went to the doctor.
         -- We see something like 1% of patients have duplicate encounters (up to ~100 per day).
         -- This prevents those all from being counted.
         reference_date,
         state,
         zip,
         encountertype,
-        nickel_patient_id,
+        patient_id,
         age_group
 )
 select
@@ -576,7 +576,7 @@ select
     age_group,
     encountertype,
     reference_date,
-    count(distinct nickel_patient_id) as total_encounters,
+    count(distinct patient_id) as total_encounters,
     sum(case when flu1 > 0 or flu_lab_pos > 0 then 1 else 0 end) as flu1,
     sum(case
 	    	when uri > 0 then 1

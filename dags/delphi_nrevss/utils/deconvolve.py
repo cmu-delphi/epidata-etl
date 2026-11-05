@@ -14,7 +14,7 @@ banded linear system (scipy.linalg.solve_banded).
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date
 
 import numpy as np
 from scipy.linalg import solve_banded
@@ -88,7 +88,7 @@ def solve_interior_run(m: list[float]) -> list[float]:
     return _solve(A, b, lower=1, upper=2)
 
 
-def estimate_all_runs(times: list[datetime], values: list[float | None]) -> list[float | None]:
+def estimate_all_runs(times: list[date], values: list[float | None]) -> list[float | None]:
     """Estimate weekly values for all contiguous runs in the series, aligned to ``times``.
 
     Identifies contiguous runs of non-None values where consecutive dates are
@@ -134,7 +134,7 @@ def estimate_all_runs(times: list[datetime], values: list[float | None]) -> list
     return out
 
 
-def fill_suppressed(times: list[datetime], values: list[float | None], suppressed: list[bool]) -> list[float | None]:
+def fill_suppressed(times: list[date], values: list[float | None], suppressed: list[bool]) -> list[float | None]:
     """Fill suppressed ('*') weeks so they don't split runs; truly missing ('.') weeks stay None.
 
     Each suppressed span is interpolated log-linearly (in log1p, so zeros are fine) between the

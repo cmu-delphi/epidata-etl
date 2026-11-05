@@ -65,7 +65,7 @@ DP noise      PRF-keyed Laplace noise on the county numerator COUNTS
               (denominator passes through; see docs/DIFFERENTIAL_PRIVACY.md)
 geomap        county -> every geo in CONST.GEOS by SUMMING counts over the
               crosswalk (run_geomap rate_like=False -> map_count_like.sql)
-smooth        7-day windowed mean of the counts (common/smooth_long_table.sql)
+smooth        7-day windowed sum of the counts (common/smooth_long_table.sql)
 post-process  clip(100 * numerator / denominator, 0, 100)
               (postprocess_to_percent.sql), emits the _7dav signals
 versioning    standard append-only versioning of the percent long table
@@ -140,6 +140,5 @@ There is a port of that to a Python [Marimo notebook](https://marimo.io)
 for comparing noised against un-noised pipeline output.
 
 ```sh
-uv pip install marimo
-uv run marimo edit dags/delphi_sleepcycle/docs/short_simulations.py --sandbox
+uv run --with marimo marimo edit dags/delphi_sleepcycle/docs/short_simulations.py --sandbox
 ```

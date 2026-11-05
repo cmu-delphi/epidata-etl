@@ -125,6 +125,20 @@ Should we also publish a measure of uncertainty (sample size, standard error, or
 
 Yes, we want to publish confidence interval for each percentage field.
 
+The interval is a Wilson score interval with the DP noise variance folded in (derivation in `include/sql/sleepcycle/postprocess_to_percent.sql`).
+
+When doing smoothing to calculate the 7dav signal, we compute the 7d sample size `n` as the sum of `user_count` over the window
+This modeles 7-day pool of obs as `n` independent trials.
+That is not true (as far as we know): it's very likely that the same users report on many days, and their nights are correlated.
+The true effective sample size is somewhere between one day's `user_count` (every user reports daily and their days are fully dependent) and the 7-day sum (every user-day is independent).
+Using the 7-day sum for `n` would lead to us reporting CIs that are thinner than reality.
+As for the DP term, noise draws really are independent per day, so we want to use the true 7-day sum for `n`.
+
+So, we use two different sample size values in the CI calculation.
+We calculate `c = noise_var / n_total²` where `n_total = Σ n_daily`, and all other sample sizes use `n_effective`.
+The conservative `n_effective` we're using is just the average daily sample size, `avg(n_daily)`.
+If we had more information about the correlation of an individual's contributions or about how fast the covered population changes, we may be able to make a less conservative estimate of `n_effective`.
+
 ### Temporal granularity
 
 <!--

@@ -27,15 +27,16 @@ call smooths every column at once (see `value_cols` below).
   weekly source, sets `period_days=7`.
 - *No DP awareness.* A noise variance is just another measure. Sleepcycle's DP
   step emits `<measure>_noise_var` rows riding the same (time, geo) keys as
-  their numerator, so geomap sums them (variances add) and the smoother AVGs
+  their numerator, so geomap sums them (variances add) and the smoother SUMs
   them like any other series. That is valid exactly as long as only linear ops
-  touch the variance measure before its consumer; the consumer finishes the
-  job, dividing the AVG-smoothed `SUM(var)/m` by `m` to get the variance of the
-  smoothed mean.
+  touch the variance measure before its consumer. Under SUM the result is
+  already the variance of the smoothed sum; an AVG-smoothing consumer would
+  have to divide `SUM(var)/m` by `m` again (see `emit_present_count`).
 - *`emit_present_count`.* Optional; also emits each value column's
-  `present_count_<col>`: the raw window day count `m`, ungated. Its only
-  purpose is handing that `m` to a downstream variance correction like the one
-  above. Never versioned.
+  `present_count_<col>`: the raw window day count `m`, ungated. Its purpose
+  is handing that `m` to a downstream variance correction like the AVG case
+  above or to a downstream `n_effective` calculation (`sum(n_daily) / m`).
+  Only sleepcycle uses `m` for the `n_effective` calculation. Never versioned.
 - *Multiple value columns.* `value_cols` smooths several columns of a wide
   table in one call. `agg`, `null_fill`, `window_periods`, `min_required` and
   `period_days` are shared.
@@ -104,7 +105,7 @@ would be wrong there.
 - **nrevss** is natively long and weekly: a trailing 3-week AVG of detections
   per `(geo_value, pathogen)` with `period_days=7` and `min_required=1`,
   joined back onto the unsmoothed table as a `_3wav` column.
-- **sleepcycle** is natively long: a 7-day AVG of the (DP-noised) counts per
+- **sleepcycle** is natively long: a 7-day SUM of the (DP-noised) counts per
   `(geo_type, geo_value, measure)` with `min_required=5`, smoothing numerator,
-  denominator and `_noise_var` measures alike, with `emit_present_count=true`;
-  the percent is computed afterward as the ratio of the two smoothed counts.
+  denominator and `_noise_var` measures alike; the percent is computed afterward as the ratio of the two smoothed counts. CIs, however, use `n_effective` since daily obs can't be assumed
+  to be independent.

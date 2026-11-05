@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 from airflow.sdk import Param
 
@@ -22,7 +23,7 @@ TAG_DEPRECATED = "deprecated"
 TAG_UTILS = "utils"
 TAG_SOCRATA = "socrata"
 
-# param keys const used in tools/deploy_development.py
+# DAG param keys shared across pipelines.
 QUEUE_THROTTLE_ASSETS_PARAM_KEY = "queue_throttle_assets"
 DELAY_ASSETS_PARAM_KEY = "delay_assets"
 FORCE_DOWNLOAD_NEW_PARAM_KEY = "force_download_new"
@@ -71,6 +72,11 @@ BACKFILL_DAG_RUN_PARAMS = {
         False,
         type="boolean",
         description="Backfill default override: suppress versioned_asset events so nowcast DAGs don't fire for every historical date. Use the nowcast_backfill DAG after loading data.",
+    ),
+    "emit_freshness_metric": Param(
+        False,
+        type="boolean",
+        description="Backfill default override: suppress the Datadog data_freshness metrics, since historical files would report a large lag_days and trip freshness monitors.",
     ),
     "start_date": Param("0001-01-01", type="string", format="date"),
     "end_date": Param("9999-01-01", type="string", format="date"),
@@ -121,13 +127,16 @@ DEFAULT_VERSIONING_CONFIG_BUNDLE = {
     # The date column used by time_window_days to limit the versioning scan window.
     "time_window_column": "time_value",
     # When True, only the first data drop of each calendar month skips time
-    # windowing (time_window_days=-1); subsequent drops in the same month use a
-    # 365-day window.
+    # windowing (time_window_days=-1); subsequent drops in the same month use the
+    # time_window_days window.
     "monthly_snapshots": False,
     # When False, the versioned_asset event is not emitted after versioning ingest.
     # Backfill runs set this to False to avoid triggering nowcast DAGs for every
     # historical date; use the nowcast_backfill DAG to run nowcasts after data is loaded.
     "emit_versioned_asset": True,
+    # When False, versioning ingest does not report data_freshness metrics to Datadog.
+    # Backfill runs set this to False so historical files do not report a large lag_days.
+    "emit_freshness_metric": True,
 }
 VERSIONING_CONFIG = {name: p.value for name, p in VERSIONING_DAG_RUN_PARAMS.items()} | DEFAULT_VERSIONING_CONFIG_BUNDLE
 
@@ -171,8 +180,11 @@ VERBOSE_TIMESTAMP_FORMAT = "YYYY-MM-DDTHH:mm:ss"
 VERBOSE_TIMESTAMP_DATETIME_FORMAT = "%Y-%m-%dT%H:%M:%S"
 TIMESTAMP_REGEX = r"\d{4}\d{2}\d{2}T\d{2}\d{2}\d{2}"
 
-AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
-BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
+# include/ ships in the image under AIRFLOW_HOME, but a deployed DAG bundle
+# contains only dags/, so the path can't be derived from this file there.
+# Without AIRFLOW_HOME (local Docker, scripts, tests) use the repo root.
+_SQL_ROOT = Path(os.environ.get("AIRFLOW_HOME") or Path(__file__).resolve().parents[3])
+BASE_SQL_PATH = str(_SQL_ROOT / "include" / "sql")
 
 # connection ids
 AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET", "localdev")

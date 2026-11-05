@@ -46,7 +46,7 @@ tbl_w_wilson AS (
         / (1.0 + POWER(1.645, 2) / {{ params.reference_col }}) as center,
     -- GREATEST guards float rounding at the 0/1 boundary.
     1.645 * SQRT(
-        GREATEST(clipped_pct * (1 - clipped_pct), 0) / {{ params.reference_col }}
+        GREATEST(clipped_pct * (1.0 - clipped_pct), 0) / {{ params.reference_col }}
         + POWER(1.645, 2) / (4.0 * POWER({{ params.reference_col }}, 2))
         -- c = noise_var / n^2 (propagated count-space variance -> proportion space).
         + (noise_var / POWER({{ params.reference_col }}, 2))

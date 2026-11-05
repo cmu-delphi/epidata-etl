@@ -27,7 +27,7 @@ SELECT
     -- Any non-blank OverallResult (including "invalid") counts as a real test
     -- record for volume purposes -- only truly missing/blank values are excluded.
     (NULLIF(TRIM(OverallResult), '') IS NOT NULL) AS is_valid_test,
-    -- Receipt-date fix (ported from quartz_covidtest's fix_date()): drop
+    -- Receipt-date fix (ported from the legacy indicator's fix_date()): drop
     -- records where StorageDate predates TestDate (data error); if
     -- StorageDate is >90 days after TestDate, trust StorageDate instead (the
     -- TestDate is presumed stale/wrong), otherwise use TestDate as-is.
