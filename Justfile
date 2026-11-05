@@ -160,8 +160,9 @@ load-minio-test-data:
     # The geomap crosswalk build reads raw inputs (geocorr_YYYYMMDD.csv[.gz] and
     # census_regions_divisions.csv) directly from S3, so sync those too. Gzipped
     # geocorr exports are already covered by the *.csv.gz rule above; this picks
-    # up the plain-.csv inputs (census table and any uncompressed geocorr).
-    aws s3 cp "tests/data/full/geomap" "s3://localdev/geomap/" --recursive --exclude "*" --include "*.csv"
+    # up the plain-.csv inputs (census table and any uncompressed geocorr) and the
+    # .xls/.xlsx source caches under sources/.
+    aws s3 cp "tests/data/full/geomap" "s3://localdev/geomap/" --recursive --exclude "*" --include "*.csv" --include "*.xls" --include "*.xlsx"
 
 
 # Clear existing bucket. Not always needed, but sometimes handy.
@@ -320,10 +321,6 @@ run-nowcast *args="--model epinowcast":
 run-nowcast-fast *args="--model epinowcast":
     NOWCAST_FAST_MODE=1 nowcast/run_local.sh {{args}}
 
-load-nssp-full-minio:
-    #!/usr/bin/env bash
-    aws s3 cp "tools/nssp_raw_data/nssp_joined/" "s3://localdev/nssp" --recursive
-
 # Regression test revisions: end-to-end versioning regression check between two
 # commits. Builds a baseline from `base`, snapshots its versioning tables, then
 # rebuilds from `revision` and diffs against that snapshot. Surfaces regressions
@@ -335,31 +332,38 @@ load-nssp-full-minio:
 #   (passed through as the tool's --pipeline filter).
 # - respawn: opt-in, default off. Set to "true" to rebuild the Astro stack
 #   before each pass (slow, but guarantees a clean slate).
-# - base: baseline revision, defaults to `development`.
+# - base: baseline revision, defaults to `dev@origin` (`origin/dev` under git).
 #
 # Uses jj when a local .jj directory is present, otherwise falls back to plain
 # git checkout.
 #
-# The trigger_local.py harness itself is pinned from the invoking revision
-# (copied to a temp path before either checkout) so both passes share
-# identical failure detection and diff logic, regardless of what version of
-# the tool `base` or `revision` happen to contain.
+# The `etl regression` harness (tools/etl.py + tools/etlkit/) is pinned from the
+# invoking revision (copied to a temp dir before either checkout) so both passes
+# share identical failure detection and diff logic, regardless of what version
+# of the tool `base` or `revision` happen to contain.
 #
 # Usage: just regression-test <revision> [dag_id] [respawn] [base]
-regression-test revision dag_id="" respawn="false" base="development":
+regression-test revision dag_id="" respawn="false" base="dev@origin":
     #!/usr/bin/env bash
     set -euo pipefail
 
-    # Pin the harness before switching revisions: it's self-contained
-    # (stdlib + typer + requests), so a copy survives checkouts untouched.
-    harness="$(mktemp -d)/trigger_local.py"
-    cp tools/trigger_local.py "$harness"
+    # Pin the harness before switching revisions. tools/etl.py only imports
+    # tools/etlkit/, so a copy of the two survives checkouts untouched.
+    pinned="$(mktemp -d)"
+    mkdir -p "$pinned/tools"
+    cp tools/etl.py "$pinned/tools/"
+    cp -r tools/etlkit "$pinned/tools/"
+    harness() { uv run "$pinned/tools/etl.py" regression "$@"; }
 
     checkout() {
         if [ -d .jj ]; then
             jj new "$1"
         else
-            git checkout "$1"
+            # jj remote syntax (dev@origin) becomes origin/dev.
+            case "$1" in
+                *@origin) git checkout "origin/${1%@origin}" ;;
+                *) git checkout "$1" ;;
+            esac
         fi
     }
 
@@ -371,9 +375,9 @@ regression-test revision dag_id="" respawn="false" base="development":
 
     clean_run() {
         if [ -n "{{dag_id}}" ]; then
-            uv run "$harness" clean-run --include-geomap --pipeline "{{dag_id}}"
+            harness clean-run --include-geomap --pipeline "{{dag_id}}"
         else
-            uv run "$harness" clean-run --include-geomap
+            harness clean-run --include-geomap
         fi
     }
 
@@ -381,17 +385,17 @@ regression-test revision dag_id="" respawn="false" base="development":
     # pipeline-name arguments (e.g. "nssp", "claims_data") match both, so this reuses dag_id.
     snapshot() {
         if [ -n "{{dag_id}}" ]; then
-            uv run "$harness" snapshot --dag-id "{{dag_id}}"
+            harness snapshot --dag-id "{{dag_id}}"
         else
-            uv run "$harness" snapshot
+            harness snapshot
         fi
     }
 
     compare() {
         if [ -n "{{dag_id}}" ]; then
-            uv run "$harness" compare --dag-id "{{dag_id}}"
+            harness compare --dag-id "{{dag_id}}"
         else
-            uv run "$harness" compare
+            harness compare
         fi
     }
 
@@ -408,20 +412,105 @@ regression-test revision dag_id="" respawn="false" base="development":
     compare
 
 #
+# Ops CLI
+#
+# Check that the ops tools' prerequisites are installed and credentials are loaded. Prints
+# an install hint per missing tool (macOS/Linux). Never prints a credential value.
+doctor:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    fail=0
+    case "$(uname -s)" in Darwin) os=mac ;; *) os=linux ;; esac
+
+    ok()   { printf '  ok       %s\n' "$1"; }
+    miss() { printf '  MISSING  %s\n           %s\n' "$1" "$2"; fail=1; }
+    opt()  { printf '  unset    %s (optional: %s)\n' "$1" "$2"; }
+
+    # hint <tool>: the install command for this OS.
+    hint() {
+        if [ "$os" = mac ]; then
+            case "$1" in
+                uv|just|awscli|direnv|rclone) echo "brew install $1" ;;
+                astro)  echo "brew install astro" ;;
+                docker) echo "install Docker Desktop (https://docs.docker.com/desktop/)" ;;
+            esac
+        else
+            case "$1" in
+                uv)     echo "curl -LsSf https://astral.sh/uv/install.sh | sh" ;;
+                just)   echo "uv tool install rust-just" ;;
+                awscli) echo "AWS CLI v2 installer: https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html (pip/uv only have v1)" ;;
+                astro)  echo "curl -sSL install.astronomer.io | sudo bash -s" ;;
+                docker) echo "install docker via your package manager and add yourself to the docker group" ;;
+                *)      echo "install $1 via your package manager (apt/dnf/pacman)" ;;
+            esac
+        fi
+    }
+
+    # need <binary> <package> <what it's for>
+    need() {
+        if command -v "$1" >/dev/null 2>&1; then ok "$1 ($3)"; else miss "$1 ($3)" "$(hint "$2")"; fi
+    }
+    # env_set <VAR>: set and non-empty, without printing the value.
+    env_set() { [ -n "${!1:-}" ]; }
+
+    echo "Tools"
+    need uv uv "runs tools/etl.py with its inline deps"
+    need just just "task runner"
+    need aws awscli "S3 recipes in the Justfile"
+    need direnv direnv "loads .envrc credentials"
+    echo
+    echo "Local Airflow stack (regression harness, start-astro-all)"
+    need docker docker "containers"
+    need astro astro "Astronomer CLI"
+    echo
+    echo "Python"
+    if command -v uv >/dev/null 2>&1; then
+        if py="$(uv python find '>=3.12' 2>/dev/null)"; then ok "python >=3.12 ($py)"; else miss "python >=3.12" "uv python install 3.12"; fi
+        if uv run --quiet tools/etl.py --help >/dev/null 2>&1; then ok "tools/etl.py deps resolve"; else miss "tools/etl.py deps resolve" "run: uv run tools/etl.py --help"; fi
+    fi
+    echo
+    echo "Credentials (values are never printed)"
+    if env_set DIRENV_DIR; then ok "direnv has loaded .envrc"; else miss "direnv has loaded .envrc" "run: direnv allow (and hook direnv into your shell)"; fi
+    for p in DEV PROD; do
+        unset_vars=""
+        for k in HOST USER PASSWORD; do env_set "${p}_${k}" || unset_vars="$unset_vars ${p}_${k}"; done
+        if [ -z "$unset_vars" ]; then ok "${p}_HOST/_USER/_PASSWORD"; else opt "${unset_vars# }" "--profile $(echo "$p" | tr A-Z a-z) Postgres"; fi
+    done
+    if command -v aws >/dev/null 2>&1; then
+        profiles="$(aws configure list-profiles 2>/dev/null || true)"
+        for ap in delphi-etl-development delphi-etl-production; do
+            if printf '%s\n' "$profiles" | grep -qx "$ap"; then ok "aws profile $ap"; else opt "aws profile $ap" "dev/prod S3; add it to ~/.aws/credentials"; fi
+        done
+    fi
+    env_set ASTRO_API_TOKEN || env_set EPIDATA_ETL_DATA_OPS_WORKSPACE_AUTHOR_TOKEN \
+        && ok "Astro API token" || opt "ASTRO_API_TOKEN" "etl airflow trigger against Astronomer"
+    claims=""
+    for k in CLAIMS_HOST CLAIMS_USER CLAIMS_PASS; do env_set "$k" || claims="$claims $k"; done
+    if [ -z "$claims" ]; then ok "CLAIMS_HOST/_USER/_PASS"; else opt "${claims# }" "etl sftp"; fi
+    echo
+    if [ "$fail" -ne 0 ]; then echo "Some required items are missing; see hints above."; exit 1; fi
+    echo "All required items present."
+
+# Run tools/etl.py (Postgres, S3, SFTP, Airflow), e.g. `just etl pg sql 'select 1'`.
+[positional-arguments]
+etl *args:
+    uv run tools/etl.py "$@"
+
+#
 # Raw buckets: dev and prod pull independently, so dev's raw files drift from prod's.
 # s3-promote and s3-reset-dev are dry runs unless you pass --no-dry-run.
 #
 # Per-source dev vs prod key counts.
 s3-drift *args:
-    uv run tools/etl_utils.py s3-drift {{args}}
+    uv run tools/etl.py s3 drift {{args}}
 
 # Copy dev's raw files for a source into prod, once, when its DAG goes to prod. Only adds.
 s3-promote source *args:
-    uv run tools/etl_utils.py s3-sync dev:{{source}}/ prod:{{source}}/ {{args}}
+    uv run tools/etl.py s3 sync dev:{{source}}/ prod:{{source}}/ {{args}}
 
 # Replace dev's raw files for a source with prod's. Rebuild the dev tables for it afterwards.
 s3-reset-dev source *args:
-    uv run tools/etl_utils.py s3-sync prod:{{source}}/ dev:{{source}}/ --delete {{args}}
+    uv run tools/etl.py s3 sync prod:{{source}}/ dev:{{source}}/ --delete {{args}}
 
 # jrecord/nettools is unmaintained and will never get a fix for the eMudhra certficate issue.
 # Switch to nicolaka/netshoot instead -- maintained but no fix as of 2026-10-23. Until
@@ -429,3 +518,35 @@ s3-reset-dev source *args:
 # Once a fix is made in nicolaka/netshoot, we can use that directly.
 build-local-netdebug:
     docker build --pull -t netdebug:local netdebug/
+
+#
+# Geo crosswalk inputs: tests/data/full/geomap <-> the geomap/ prefix in the dev and prod buckets.
+# Dry runs unless you pass --no-dry-run.
+#
+# The patterns skip the parquet outputs the DAG writes in-bucket (it overwrites
+# those itself) and the stale or derived files next to them. sources/ is skipped too,
+# since the DAG fetches and caches it, except the VA facility crosswalk, which it
+# can't fetch. A real run first backs up each bucket's geomap/ prefix under
+# tools/geomap_backups/.
+# Push the geomap DAG's build inputs to dev and prod.
+crosswalk-push *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # --delete would prune every remote key outside the patterns (parquets, sources/).
+    if [[ " {{args}} " == *" --delete "* ]]; then
+        echo "crosswalk-push does not support --delete" >&2
+        exit 1
+    fi
+    ts="$(date +%Y%m%dT%H%M%S)"
+    for p in dev prod; do
+        if [[ " {{args}} " == *" --no-dry-run "* ]]; then
+            uv run tools/etl.py s3 sync "$p:geomap/" "tools/geomap_backups/${p}_${ts}/" --no-dry-run
+        fi
+        uv run tools/etl.py s3 sync tests/data/full/geomap "$p:geomap/" \
+            --pattern 'geocorr_*.csv' --pattern 'geocorr_*.csv.gz' --pattern census_regions_divisions.csv \
+            --pattern sources/va/fips_va_facility.csv {{args}}
+    done
+
+# Pull dev's whole geomap/ prefix (inputs, parquets, sources/) into tests/data/full/geomap.
+crosswalk-pull *args:
+    uv run tools/etl.py s3 sync dev:geomap/ tests/data/full/geomap {{args}}

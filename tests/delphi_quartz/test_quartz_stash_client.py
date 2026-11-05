@@ -5,6 +5,7 @@ import pendulum
 import pytest
 
 from dags.delphi_quartz.utils.quartz_stash_client import (
+    drops_in_range,
     build_lake_filename,
     find_next_stash_drop,
     get_stash_csv_keys,
@@ -172,3 +173,15 @@ def test_get_stash_csv_keys_raises_when_no_csv(mock_list_keys):
 
     with pytest.raises(ValueError, match="at least one CSV"):
         get_stash_csv_keys("quartz_default", "localdev", "2021_05_20_09_10", "quartz-stash/covid")
+
+
+def test_drops_in_range_keeps_the_whole_end_day():
+    drops = ["2024_12_17_09_26", "2024_12_18_10_59", "2024_12_19_09_26"]
+
+    assert drops_in_range(drops, "2024-12-18", "2024-12-18") == ["2024_12_18_10_59"]
+
+
+def test_drops_in_range_bounds_are_calendar_days():
+    drops = ["2024_12_17_23_59", "2024_12_18_00_00", "2024_12_19_09_26", "2024_12_20_00_00"]
+
+    assert drops_in_range(drops, "2024-12-18", "2024-12-19") == ["2024_12_18_00_00", "2024_12_19_09_26"]

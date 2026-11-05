@@ -43,10 +43,20 @@ def parse_drop_folder(folder_name: str) -> pendulum.DateTime:
     `find_next_stash_drop`) that only ever see already-validated folder names.
 
     Public (not `_`-prefixed) because quartz_backfill_asset.py's
-    get_drops_in_range uses it too, to filter stash drops against the
-    backfill's own start_date/end_date range.
+    get_drops_in_range filters stash drops with drops_in_range below.
     """
     return pendulum.from_format(folder_name, "YYYY_MM_DD_HH_mm", tz="UTC")
+
+
+def drops_in_range(drop_folders: list[str], start_date: str, end_date: str) -> list[str]:
+    """Keep the drop folders dated within [start_date, end_date], two YYYY-MM-DD calendar days.
+
+    The end day is inclusive: a drop at any time of day on end_date is kept,
+    so start_date == end_date replays that one day.
+    """
+    start = pendulum.from_format(start_date, "YYYY-MM-DD", tz="UTC")
+    end = pendulum.from_format(end_date, "YYYY-MM-DD", tz="UTC").add(days=1)
+    return [folder for folder in drop_folders if start <= parse_drop_folder(folder) < end]
 
 
 def list_stash_drops(stash_aws_conn_id: str, stash_bucket: str, stash_prefix: str) -> list[str]:

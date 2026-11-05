@@ -34,3 +34,21 @@ audit tables or value columns do not need this.
 To undo the runs since some date so a backfill can replay them on new code, use
 the `clip_versioned_table` utility DAG ([docs/CLIP_VERSIONS.md](../../../docs/CLIP_VERSIONS.md))
 instead of a one-off migration.
+
+## Applied
+
+Migrations are applied by hand, so this table is the only record of where they
+have run. Add a row when a migration merges and fill in the date when it is
+applied on each environment. Applied migrations are done: their metadata
+rebuilds are done too, and they need no further changes.
+
+| Migration | Dev | Prod |
+|---|---|---|
+| 0001–0011 | applied (dates not recorded) | applied (dates not recorded) |
+| 0012_claims_fill_method_source | applied ~2026-10-08 | applied 2026-10-08 |
+| 0013 (nickel schema rename) | applied before 2026-10-29 | applied 2026-10-30 |
+| 0014 (quartz schema rename) | applied before 2026-10-29 | applied 2026-10-30 |
+| 0015_nrevss_time_value_date | applied (date not recorded) | applied 2026-10-30 |
+
+0013 and 0014 were removed once every environment had run them; the
+private archive keeps them at tag v1.4.15.

@@ -24,8 +24,8 @@ on:
         required: true
         type: choice
         options:
-          - 'development_to_main'
-          - 'main_to_development'
+          - 'dev_to_main'
+          - 'main_to_dev'
 
 jobs:
   create_sync_pr:

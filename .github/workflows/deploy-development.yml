@@ -7,9 +7,10 @@ on:
       - 'dags/**/*.py'
       - 'dags/.airflowignore'
       - 'dags/.gitignore'
-      - 'includes/**'
+      - 'include/**'
       - 'plugins/**'
-      - 'tools/deploy_development.py'
+      - 'tools/etl.py'
+      - 'tools/etlkit/airflow.py'
       - 'packages.txt'
       - 'requirements.txt'
       - '.github/workflows/deploy-development.yml'
@@ -96,13 +97,10 @@ jobs:
 
   # Rebuild the geo crosswalk tables on every deploy so schema/data changes in the
   # deploy take effect. The rebuild is destructive (drop + recreate), so block on
-  # the run via trigger-and-wait; a failed reload fails the deploy.
+  # the run via `etl airflow trigger`; a failed reload fails the deploy.
   reload-geomap:
     runs-on: ubuntu-latest
     needs: deploy
-    env:
-      # deploy_development.py imports project code, so DAG modules must import.
-      AIRFLOW_HOME: ${{ github.workspace }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -114,4 +112,4 @@ jobs:
         run: |
           uv sync --locked --extra dev
       - name: Reload geo crosswalk tables
-        run: uv run tools/deploy_development.py trigger-and-wait geomap --quiet-window --wait
+        run: uv run tools/etl.py airflow trigger geomap --quiet-window --wait

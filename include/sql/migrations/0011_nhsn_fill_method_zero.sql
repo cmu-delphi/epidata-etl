@@ -20,6 +20,10 @@
 -- The trigger toggles live inside the transaction so an abort leaves the
 -- triggers enabled. VACUUM cannot run inside a transaction, so it follows
 -- the COMMIT.
+--
+-- Afterwards, rebuild the nhsn metadata tables: run the refresh_metadata_tables
+-- utility DAG with dag_schema = nhsn (other params at their defaults). Until
+-- then the metadata still lists census geos as 'source' (see AGENTS.md).
 -- =============================================================================
 
 BEGIN;
