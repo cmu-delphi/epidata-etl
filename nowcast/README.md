@@ -23,11 +23,14 @@ The Dockerfile `COPY`s it in, so initialize it first (from the repo root), or th
 git submodule update --init nowcast/delphi-api-nowcasters
 ```
 
-To build, from this directory call:
+To build, from the repo root call:
 
 ```bash
-docker build -t nowcast_r:latest .
+just build-nowcast-image
 ```
+
+This tags the image `localhost:5002/nowcast_r:latest` and pushes it to the local registry.
+Both the Airflow DinD sidecar and `just run-nowcast` use this image.
 
 R packages are installed from [Posit Package Manager](https://packagemanager.posit.co/) pre-built Linux binaries where available.
 CmdStan is compiled from source — this is unavoidable and slow on first build, but cached in subsequent builds.

@@ -29,9 +29,9 @@ start-astro-all: start-registry touch-env && load-pgcrypto
     just load-minio-test-data
     just load-airflow-connections
 
-# Build the nowcast R image and push it to the local registry, so the DinD
-# sidecar (which has its own empty image store) can pull it. Re-run after any change to nowcast/.
-# Build the nowcast R image; skipped with a message if the delphi-api-nowcasters submodule isn't initialized.
+# The DinD sidecar has its own empty image store, so it pulls from the registry.
+# Skipped with a message if the delphi-api-nowcasters submodule isn't initialized.
+# Build the nowcast R image and push it to the local registry. Re-run after any change to nowcast/.
 build-nowcast-image:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -299,11 +299,8 @@ outdated:
 # Nowcast R image
 #
 # Regenerate nowcast/renv.lock. Run when R package dependencies change.
-build-nowcast-renv:
+nowcast-renv-lock:
     docker run --rm -it -v "$(pwd)/nowcast:/app" -w /app rocker/tidyverse:4.5.3 Rscript install_packages.R
-
-build-nowcast-r: start-registry
-    docker build --pull -t nowcast_r:latest nowcast
 
 # Run a nowcast model locally against the dev Postgres instance.
 # Usage: just run-nowcast epinowcast

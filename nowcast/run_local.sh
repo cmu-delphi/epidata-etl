@@ -20,5 +20,5 @@ docker run --rm \
     ${PGUSER:+-e PGUSER="$PGUSER"} \
     ${PGPASSWORD:+-e PGPASSWORD="$PGPASSWORD"} \
     ${NOWCAST_FAST_MODE:+-e NOWCAST_FAST_MODE="$NOWCAST_FAST_MODE"} \
-    "${NOWCAST_R_IMAGE:-nowcast_r:latest}" \
+    "${NOWCAST_R_IMAGE:-localhost:5002/nowcast_r:latest}" \
     bash -c 'Rscript -e "renv::install(\"local::/app/delphi-api-nowcasters\", library=\"/usr/local/lib/R/site-library\", prompt=FALSE)" && exec Rscript /app/run_nowcast.R "$@"' bash "$@"

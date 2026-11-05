@@ -29,12 +29,16 @@ _AUTODELPHIRF_DAILY = {
     "smoothed": True,
     "weekday_groups": {"wed": ["Wed"], "fri": ["Fri"]},
     "pool_by_geo_type": True,
+    "genuine_training": "fallback",
 }
 
 # Signals are percentages, so values above 100 are invalid.
 MAX_PREDICTION_VALUE: float | None = 100
 COVERAGE_HORIZONS: list[int] = [0, -2, -4, -8]
 
+# genuine_training "fallback" nowcasts horizon 0: it trains the never-reported
+# lag of the placeholder for the current week. See DelphiRF::DelphiRF() and
+# run_autodelphirf() in nowcast/delphi-api-nowcasters.
 EVAL_CONFIGS = [
     # --- AutoDelphiRF ----------------------------------------------------------
     {**_UNIVERSAL, "model": "autodelphirf", "params": _AUTODELPHIRF_DAILY},
@@ -49,11 +53,10 @@ EVAL_CONFIGS = [
             "training_days": 365,
             "lagged_term_list": [7, 14],
             "pool_by_geo_type": True,
+            "genuine_training": "fallback",
         },
     },
     # --- Unpooled DelphiRF comparator -----------------------------------------
-    # genuine_training "fallback" trains the never-reported lag of the horizon-0
-    # placeholder; see DelphiRF::DelphiRF().
     {
         **_UNIVERSAL,
         "params": {
