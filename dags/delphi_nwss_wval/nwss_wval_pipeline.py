@@ -218,13 +218,19 @@ def nwss_wval():
     )
 
     config >> create_schemas >> [pull_wval_from_s3, create_long_table] >> parse_table
+    create_schemas >> create_aux_table
     [pull_wval_from_s3, create_aux_table] >> parse_aux
     pull_wval_from_s3 >> data_validation
     [parse_table, parse_aux] >> geomapping >> versioning_tasks["before"]
     parse_aux >> aux_data_versioning_tasks["before"]
     geomapping >> coverage_validation
     # The validator reads the run's crosswalk pairs table, so it must finish before cleanup drops it.
-    [versioning_tasks["after"], aux_data_versioning_tasks["after"], coverage_validation] >> cleanup
+    [
+        versioning_tasks["after"],
+        aux_data_versioning_tasks["after"],
+        coverage_validation,
+        data_validation,
+    ] >> cleanup
 
 
 nwss_wval()
