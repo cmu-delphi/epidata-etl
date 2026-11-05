@@ -104,11 +104,20 @@ Each lands in all of history at once, which the revision plots show as a flat, n
 `fingerprint_nickel_drop` catches the next one the week it lands.
 It runs before `load_normalized_table` and aggregates the raw drop in DuckDB to encounters per `(zip, encountertype)` over the two latest calendar quarters that ended at least `FINGERPRINT_MATURITY_DAYS` (91) before the drop, so reporting lag plays no part.
 Every drop carries all of history, so the same quarters can be read from any drop; two quarters mean consecutive drops always share one across a rollover.
-The rows go to `nickel.drop_fingerprints` (persistent, about 80K rows per drop), and the drop is compared with the latest earlier drop on the latest window both carry.
+A drop with no encounters in either quarter is incomplete and fails outright.
+The rows go to `nickel.drop_fingerprints` (persistent, about 60K rows per drop) with `accepted = FALSE`.
+
+The drop is compared with the nearest **accepted** drop on the latest window both carry.
 The measure is the share of encounter mass that sits in different zips, `sum|a - b| / mean(sum a, sum b)`: 0 for identical attribution, 2 for disjoint.
 Between drops with the same attribution it is 0.1%-0.4%; the re-attributions were 8%-38% and the panel growth 10%.
-Above `MAX_ATTRIBUTION_DRIFT` (2%) the task fails with both file names and the numbers, and nothing is normalized or versioned.
-To publish the drop anyway, set the Airflow Variable `nickel_accept_attribution_drift` to its YYYYMMDD source date and clear the task.
+At or under `MAX_ATTRIBUTION_DRIFT` (2%) the drop is marked accepted and becomes a baseline.
+Above it the task fails with both file names and the numbers, nothing is normalized or versioned, and the drop stays unaccepted, so the next drop is still compared against the last accepted attribution rather than the rejected one.
+To publish the drop anyway, set the Airflow Variable `nickel_accept_attribution_drift` to its YYYYMMDD source date and clear the task; that accepts it and makes it the baseline from then on.
+
+"Nearest" rather than "previous" because a backfill runs several drops at once and nothing orders them before this task.
+Whichever drop of a pair runs first is accepted unchecked (there is nothing to compare it with), and the other is compared against it, so a regime boundary between two drops is flagged on whichever side runs later.
+The very first drop in an environment is accepted the same way.
+A drop that shares no mature window with any accepted drop (a gap longer than a quarter) is accepted with a warning.
 History-load chunks skip the task; their pull was fingerprinted by its regular run.
 
 The task downloads the drop a second time (the loader downloads it again for normalize); in-region that is seconds, and it keeps the shared loader untouched.

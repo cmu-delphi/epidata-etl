@@ -17,7 +17,7 @@ from dags.delphi_nickel.utils.attribution import (
     attribution_drift,
     drift_message,
     fingerprint_windows,
-    latest_shared_window,
+    nearest_accepted_baseline,
 )
 from tests.conftest import CONSTS, get_table_data_query
 
@@ -149,6 +149,7 @@ def test_sql_sums_encounters_per_window_zip_and_encountertype(fingerprint):
     )
     assert result.columns == list(CONST.FINGERPRINT_COLUMNS)
     assert result["source_date"].unique().to_list() == [date(2026, 10, 16)]
+    assert result["accepted"].unique().to_list() == [False]
     by_key = {(row["window_start"], row["encountertype"]): row["encounters"] for row in result.iter_rows(named=True)}
     assert by_key == {
         (date(2026, 4, 1), "delphi_ED"): 5,
@@ -162,38 +163,59 @@ def test_sql_pads_short_zips_and_keeps_missing_zips_as_empty(fingerprint):
     assert dict(zip(result["zip"], result["encounters"])) == {"": 4, "02155": 1}
 
 
+Q4, Q1, Q2 = ("2025-10-01", "2025-12-31"), ("2026-01-01", "2026-03-31"), ("2026-04-01", "2026-06-30")
+
+
 @pytest.fixture
 def stored_fingerprints(pg_hook_delphi):
-    """A fingerprint table with three drops: Sep 25 (Q1+Q4), Oct 2 (Q2+Q1) and Oct 9 (Q2+Q1)."""
+    """A fingerprint table with drops Sep 25 (Q1+Q4), Oct 2, Oct 9, Oct 16 and Oct 23 (Q2+Q1); Oct 16 was rejected."""
     column_defs = ", ".join(f"{column} {sql_type}" for column, sql_type in CONST.FINGERPRINT_COLUMNS.items())
     pg_hook_delphi.run(f"DROP TABLE IF EXISTS {TABLE}; CREATE TABLE {TABLE} ({column_defs});")
     drops = {
-        "2026-09-25": [("2026-01-01", "2026-03-31"), ("2025-10-01", "2025-12-31")],
-        "2026-10-02": [("2026-04-01", "2026-06-30"), ("2026-01-01", "2026-03-31")],
-        "2026-10-09": [("2026-04-01", "2026-06-30"), ("2026-01-01", "2026-03-31")],
+        "2026-09-25": ([Q1, Q4], True),
+        "2026-10-02": ([Q2, Q1], True),
+        "2026-10-09": ([Q2, Q1], True),
+        "2026-10-16": ([Q2, Q1], False),
+        "2026-10-23": ([Q2, Q1], True),
     }
-    for source_date, windows in drops.items():
+    for source_date, (windows, accepted) in drops.items():
         for window_start, window_end in windows:
             pg_hook_delphi.run(
-                f"INSERT INTO {TABLE} VALUES (%s, %s, %s, %s, '15213', 'delphi_ED', 1)",
-                parameters=(source_date, f"nickel/{source_date}.parquet", window_start, window_end),
+                f"INSERT INTO {TABLE} VALUES (%s, %s, %s, %s, '15213', 'delphi_ED', 1, %s)",
+                parameters=(source_date, f"nickel/{source_date}.parquet", window_start, window_end, accepted),
             )
     return TABLE
 
 
-def test_lookup_picks_the_latest_earlier_drop_and_its_latest_shared_window(pg_hook_delphi, stored_fingerprints):
-    previous = latest_shared_window(pg_hook_delphi, stored_fingerprints, "2026-10-09")
-    assert previous[0] == date(2026, 10, 2)
-    assert previous[1] == "nickel/2026-10-02.parquet"
-    assert (previous[2], previous[3]) == (date(2026, 4, 1), date(2026, 6, 30))
+def test_baseline_is_the_nearest_accepted_drop_on_the_latest_shared_window(pg_hook_delphi, stored_fingerprints):
+    baseline = nearest_accepted_baseline(pg_hook_delphi, stored_fingerprints, "2026-10-09")
+    assert baseline[0] == date(2026, 10, 2)
+    assert baseline[1] == "nickel/2026-10-02.parquet"
+    assert (baseline[2], baseline[3]) == (date(2026, 4, 1), date(2026, 6, 30))
 
 
-def test_lookup_survives_the_quarter_rollover(pg_hook_delphi, stored_fingerprints):
+def test_baseline_skips_a_rejected_drop(pg_hook_delphi, stored_fingerprints):
+    # Oct 16 failed its check, so Oct 23 is held against Oct 9, not against the rejected attribution.
+    assert nearest_accepted_baseline(pg_hook_delphi, stored_fingerprints, "2026-10-23")[0] == date(2026, 10, 9)
+
+
+def test_baseline_may_be_later_when_runs_arrive_out_of_order(pg_hook_delphi, stored_fingerprints):
+    # Oct 16 ran before Oct 9 and Oct 2 ever did: its nearest accepted neighbour is Oct 23.
+    pg_hook_delphi.run(f"DELETE FROM {TABLE} WHERE source_date IN ('2026-10-09', '2026-10-02')")
+    assert nearest_accepted_baseline(pg_hook_delphi, stored_fingerprints, "2026-10-16")[0] == date(2026, 10, 23)
+
+
+def test_baseline_prefers_the_earlier_drop_on_a_tie(pg_hook_delphi, stored_fingerprints):
+    assert nearest_accepted_baseline(pg_hook_delphi, stored_fingerprints, "2026-10-16")[0] == date(2026, 10, 9)
+
+
+def test_baseline_survives_the_quarter_rollover(pg_hook_delphi, stored_fingerprints):
     # Oct 2 moved on to Q2, Sep 25 did not; they still share Q1.
-    previous = latest_shared_window(pg_hook_delphi, stored_fingerprints, "2026-10-02")
-    assert previous[0] == date(2026, 9, 25)
-    assert previous[2] == date(2026, 1, 1)
+    baseline = nearest_accepted_baseline(pg_hook_delphi, stored_fingerprints, "2026-10-02")
+    assert baseline[0] == date(2026, 9, 25)
+    assert baseline[2] == date(2026, 1, 1)
 
 
-def test_lookup_returns_none_for_the_first_drop(pg_hook_delphi, stored_fingerprints):
-    assert latest_shared_window(pg_hook_delphi, stored_fingerprints, "2026-09-25") is None
+def test_baseline_is_none_for_the_first_drop(pg_hook_delphi, stored_fingerprints):
+    pg_hook_delphi.run(f"DELETE FROM {TABLE} WHERE source_date <> '2026-09-25'")
+    assert nearest_accepted_baseline(pg_hook_delphi, stored_fingerprints, "2026-09-25") is None

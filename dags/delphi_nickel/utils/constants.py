@@ -150,6 +150,8 @@ FINGERPRINT_COLUMNS = {
     "zip": "TEXT",
     "encountertype": "TEXT",
     "encounters": "DOUBLE PRECISION",
+    # TRUE once the drop passed the check or was accepted; only those are baselines.
+    "accepted": "BOOLEAN",
 }
 # A window is a calendar quarter that ended at least this many days before the
 # drop, so reporting lag (settled within ~30 days) plays no part in the diff.

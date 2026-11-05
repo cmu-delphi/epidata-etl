@@ -10,7 +10,9 @@ SELECT
     -- Same padding as normalize (README § Data quality); '' keeps rows with no zip comparable.
     COALESCE(CASE WHEN length(zip) IN (3, 4) THEN lpad(zip, 5, '0') ELSE zip END, '') AS zip,
     encountertype,
-    COALESCE(SUM({{ params.reference_col }}), 0)::DOUBLE AS encounters
+    COALESCE(SUM({{ params.reference_col }}), 0)::DOUBLE AS encounters,
+    -- The task flips this once the drop passes the check or is accepted.
+    FALSE AS accepted
 FROM parquet_source
 JOIN (
     VALUES
