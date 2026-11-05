@@ -283,5 +283,4 @@ The vendor's own identifiers are deployment config, not code:
 
 Still in the repo:
 - the raw CSV header (`DeviceSerNum` and the rest of `ALL_SOURCE_COLUMNS`), which is the vendor's export format and names its product;
-- migration 0014, which names the schemas as they were; it goes once every environment has run it;
 - the `raw_file_name` of ledger rows written before the S3 move, which record the key as it was then.

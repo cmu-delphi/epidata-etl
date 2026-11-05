@@ -9,12 +9,13 @@ from airflow.sdk import Asset, dag, task
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_pophive.utils.constants as CONST
+from dags.common.core.queue_ts import nominal_ts_from_key
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.pipeline.operators.geomap_operator import run_geomap
 from dags.common.pipeline.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
 from dags.common.pipeline.utils.crosswalk import resolve_crosswalk_table_task
-from dags.common.pipeline.utils.datadog_metrics import increment, report_freshness, timed
+from dags.common.pipeline.utils.datadog_metrics import increment, timed
 from dags.common.pipeline.utils.helper_functions import (
     drop_temp_tables_by_pattern,
     get_asset_metadata,
@@ -63,6 +64,7 @@ def pophive():
         return {
             **{k: v for k, v in asset_metadata.items() if k not in versioning_config},
             "file_ts": file_ts,
+            "report_ts_nominal": nominal_ts_from_key(asset_metadata["filename"]),
             "load_table_name": f"{CONST.SOURCE_TABLE_PREFIX}_{file_ts}",
             "normalized_table_name": f"pull_data_normalized_{file_ts}",
             "long_table_name": f"{CONST.LONG_TABLE_PREFIX}_{file_ts}",
@@ -132,29 +134,18 @@ def pophive():
     )
 
     @task
-    def report_data_freshness(long_table_name, **context):
-        """Report this run's data freshness (lag_days) and row volume to Datadog.
-
-        Must run after geomapping fills `long_table_name` and before `cleanup`
-        drops it. At that point the table holds only this run's rows, so
-        MAX(time_value) measures what this pull landed. A climbing lag_days on
-        a green DAG means the source stopped updating.
-        """
-        pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-        latest_date, row_count = pg_hook.get_first(
-            f"SELECT MAX({CONST.DATE_COLUMN_NAME}), COUNT(*) FROM {CONST.PIPELINE_ID}.{long_table_name}"
-        )
-        report_freshness(CONST.PIPELINE_ID, latest_date, row_count or 0)
+    def report_run_completed():
+        """Count completed runs in Datadog. Versioning ingest reports data_freshness."""
         increment("pophive.pipeline.completed", CONST.PIPELINE_ID)
 
-    data_freshness = report_data_freshness(config["long_table_name"])
+    run_completed = report_run_completed()
 
     versioning_tasks = make_versioning_tasks(
         GLOBAL_CONST.PG_CONN_ID,
         CONST.PIPELINE_ID,
         schema=CONST.VERSIONING_SCHEMA,
         source_table_name=config["long_table_name"],
-        report_ts_nominal=config["source_date"],
+        report_ts_nominal=config["report_ts_nominal"],
         raw_file_name=config["filename"],
         versioning_config=config["versioning_config"],
     )
@@ -170,7 +161,7 @@ def pophive():
         >> pull_pophive_from_s3
         >> normalize_pophive
         >> geomapping_tasks
-        >> data_freshness
+        >> run_completed
         >> versioning_tasks["before"]
     )
     versioning_tasks["after"] >> cleanup

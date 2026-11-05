@@ -1,12 +1,14 @@
-"""Tests for the stale/corrupted file planner behind `nssp_cli.py prune`."""
+"""Tests for the stale/corrupted file planner behind `tools/raw_fixes/2026-06-18_nssp_archive.py prune`."""
 
+import importlib
 from pathlib import Path
 
 import polars as pl
 import pytest
 
 pytest.importorskip("matplotlib")
-from tools.nssp_cli import _prune_plan  # noqa: E402
+# The date-prefixed filename isn't a valid identifier, so a plain import can't name it.
+_prune_plan = importlib.import_module("tools.raw_fixes.2026-06-18_nssp_archive")._prune_plan
 
 
 def _row(week_end: str, county: str = "All", value: float = 1.0) -> dict:

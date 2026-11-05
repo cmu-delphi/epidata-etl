@@ -6,8 +6,8 @@
 -- via UNION ALL.
 --
 -- The keys and version start of every inserted row are kept in the `_inserted`
--- temp table, which metadata.sql reads. One statement, so the speedtest in
--- tools/etl_utils.py can prefix it with EXPLAIN.
+-- temp table, which metadata.sql reads. It is one statement so it can be
+-- prefixed with EXPLAIN.
 --
 -- Jinja parameters:
 --   dag_schema, version_table_name, all_columns, primary_keys, value_columns

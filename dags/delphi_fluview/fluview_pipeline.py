@@ -17,6 +17,7 @@ from airflow.sdk import dag, task
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_fluview.utils.constants as CONST
+from dags.common.core.queue_ts import nominal_ts_from_key
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
 from dags.common.pipeline.utils.helper_functions import (
@@ -66,17 +67,12 @@ def fluview():
         if ts_match is None:
             raise AirflowFailException(f"Could not parse a timestamp from key: {s3_keys[0]!r}")
         file_ts = ts_match.group(1).lower()
-        # The release date is the key's folder (docs/REPORT_TIME.md).
-        date_match = re.search(r"/(\d{8})/", s3_keys[0])
-        if date_match is None:
-            raise AirflowFailException(f"Could not parse a source date from key: {s3_keys[0]!r}")
-        report_ts_nominal = date_match.group(1)
 
         versioning_config = resolve_config_bundle(GLOBAL_CONST.VERSIONING_CONFIG, events, CONST.PULL_ASSET, context)
 
         config = {
             "file_ts": file_ts,
-            "report_ts_nominal": report_ts_nominal,
+            "report_ts_nominal": nominal_ts_from_key(s3_keys[0]),
             "raw_file_name": s3_keys[0],
             "s3_keys": s3_keys,
             "drop_temp_tables": context["params"]["drop_temp_tables"],
