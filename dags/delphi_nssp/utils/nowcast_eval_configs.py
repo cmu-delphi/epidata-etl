@@ -52,6 +52,8 @@ EVAL_CONFIGS = [
         },
     },
     # --- Unpooled DelphiRF comparator -----------------------------------------
+    # genuine_training "fallback" trains the never-reported lag of the horizon-0
+    # placeholder; see DelphiRF::DelphiRF().
     {
         **_UNIVERSAL,
         "params": {
@@ -63,6 +65,7 @@ EVAL_CONFIGS = [
             "smoothed_target": True,
             "gamma": 0.1,
             "lp_solver": "glpk",
+            "genuine_training": "fallback",
         },
     },
 ]
