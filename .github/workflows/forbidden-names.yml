@@ -1,0 +1,26 @@
+# Fails a pull request when the tree contains a name that must not be
+# published. The pattern lives in the FORBIDDEN_NAME_PATTERN repository
+# variable, not here, so the workflow itself stays publishable.
+name: Forbidden names
+
+on:
+  pull_request:
+
+jobs:
+  grep:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Grep the tree for forbidden names
+        env:
+          PATTERN: ${{ vars.FORBIDDEN_NAME_PATTERN }}
+        run: |
+          if [ -z "$PATTERN" ]; then
+            echo "::error::the FORBIDDEN_NAME_PATTERN repository variable is not set"
+            exit 1
+          fi
+          if git grep -i -n -E "$PATTERN" -- . ':!.github/workflows/forbidden-names.yml'; then
+            echo "::error::the tree contains a name that must not be published"
+            exit 1
+          fi
+          echo "clean"
