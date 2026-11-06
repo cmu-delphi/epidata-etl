@@ -189,7 +189,7 @@ By source:
   20260904), and none is identical to the file before it, so nothing is
   deleted.
 - **TODO: quartz.** Parked until the `quartz/` prefix matches in dev and prod
-  (the old `quartz/` prefix is still in both buckets). Rename `20220729/covid_20220729T000000` to `T090000` UTC. It is
+  (the pre-rename prefix is still in both buckets). Rename `20220729/covid_20220729T000000` to `T090000` UTC. It is
   the real 20220729 drop: like every drop, it holds the previous day's
   `StorageDate` (07/28). Only its 00:00 time is made up.
   `20220730/covid_20220730T083000` is a byte-identical re-delivery, and
@@ -200,7 +200,7 @@ By source:
   - Why `T090000`: quartz drops land at 08:26 to 12:53 UTC in the summer
     of 2022, with a median around 09:45. No other drop shares the folder.
 - **TODO: nickel.** Parked until the `nickel/` prefix matches in dev and prod
-  (the old `nickel/` prefix is still in both buckets).
+  (the pre-rename prefix is still in both buckets).
   - Rename `20260731/pull_data_20260731T000000` to `T150000` UTC (11am
     Eastern in summer, 10am in winter). It is the real 20260731 release,
     uploaded by hand at 17:31 UTC that day, shaped like every live pull.
