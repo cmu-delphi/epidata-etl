@@ -249,3 +249,7 @@ For additional guides, advanced development options, and troubleshooting, refer 
 * [Profiling](https://github.com/cmu-delphi/epidata-etl/wiki/Profiling) shows how to track CPU/Memory (memray) performance.
 * [Production Deployment](https://github.com/cmu-delphi/epidata-etl/wiki/Production-Deployment) provides production guidelines.
 * [Developing Locally Without Docker](https://github.com/cmu-delphi/epidata-etl/wiki/Developing-Locally-Without-Docker) provides instructions for running Airflow standalone (not recommended).
+
+## License
+
+MIT, see [LICENSE](LICENSE).
