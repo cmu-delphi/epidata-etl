@@ -84,7 +84,7 @@ def nwss_wval_geomapping(
       3. msa_state -> state, weighted by the census population of the piece.
       4. state -> STATE_ROLLUP_GEOS, weighted by the census population of the state.
     <disease>_median:
-      5. state: median of the unclipped sites in the state. nation: median of the state medians.
+      5. state: median of the unclipped sites by home state. nation: median of the state medians.
     One transaction runs all steps, so a failure leaves no partial geomapped rows.
     """
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)

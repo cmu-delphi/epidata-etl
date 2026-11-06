@@ -50,7 +50,8 @@ Sewershed `geo_value` is the site id without the `ID:` prefix, so it joins to th
 
 `_median` (`median_by_state.sql`):
 
-- state: median of every site whose home state or one of whose counties is in the state, so a site that crosses a state line counts in each state.
+- state: median of every site whose home state it is, so a site that crosses a state line counts only in its home state.
+  This reproduces the CDC state WVAL map.
 - nation: median of the state medians, territories included.
 
 Non-metro counties are in the crosswalk's per-state `900xx` pseudo-msas.

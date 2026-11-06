@@ -3,8 +3,8 @@
 --   sewershed -> msa, hsa_nci, msa_state   pop = WVAL population_served of the
 --                                          row (site, week, signal) x the share
 --                                          of the site in that target
---   sewershed -> state                     pop NULL; the states of a site, for
---                                          the median (not a geomap weight)
+--   sewershed -> state                     pop NULL; the home state of a site,
+--                                          for the median (not a geomap weight)
 --   msa_state -> state                     pop = census population of the piece
 --                                          (the static msa -> state pair), or
 --                                          for a state-only piece the summed
@@ -120,11 +120,9 @@ site_target AS (
     SELECT site_id, '{{ params.msa_state_geo }}', '{{ params.state_only_piece_prefix }}' || state, 1.0
     FROM state_only_site
 ),
--- The home state of the site (from the delphi_nwss crosswalk) and every state of its kept counties.
+-- The home state of the site, from the delphi_nwss crosswalk. CDC puts a site in its home state only.
 site_state AS (
-    SELECT site_id, state FROM site_share
-    UNION
-    SELECT sewershed_state.geo_value, sewershed_state.other_val
+    SELECT sewershed_state.geo_value AS site_id, sewershed_state.other_val AS state
     FROM {{ params.sewershed_crosswalk_table }} sewershed_state
     WHERE sewershed_state.other_geo_type = 'state'
         AND sewershed_state.geo_value IN (SELECT site_id FROM wval_site)

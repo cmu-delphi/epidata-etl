@@ -1,6 +1,5 @@
--- State: median of the site values of every site in the state. A site is in a
--- state if it is its home state or if one of its counties is in it, so a site
--- that crosses a state line counts in each of its states.
+-- State: median of the site values of every site whose home state it is. A site
+-- that crosses a state line counts only in its home state, as in the CDC state WVAL.
 INSERT INTO {{ params.pipeline_id }}.{{ params.long_table_name }} (signal, geo_type, geo_value, fill_method, time_value, value)
 SELECT
     long_table.signal || '{{ params.signal_suffix }}',

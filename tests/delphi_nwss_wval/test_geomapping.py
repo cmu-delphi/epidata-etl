@@ -42,9 +42,10 @@ Pop-weighted, W2 covid: s2 now weighs 300.
 Pop-weighted, W1 flu: the flu populations apply, not the covid ones.
     msa m2 = (4*100 + 8*900) / 1000 = 7.6 (the covid weights would give 7)
 
-Median, W1 covid. Sites by state: sa = s1, s2, s3, j1, n1 (home state); sb = s1 (c2); gu = g1.
-    state sa = median(10, 2, 6, 3, 4) = 4, state sb = 10, state gu = 7
-    nation = median(4, 10, 7) = 7
+Median, W1 covid. Sites by home state: sa = s1, s2, s3, j1, n1; gu = g1.
+s1 does not count in sb, so sb has no median.
+    state sa = median(10, 2, 6, 3, 4) = 4, state gu = 7
+    nation = median(4, 7) = 5.5
 """
 
 from datetime import date
@@ -231,12 +232,11 @@ def test_pop_weighted_uses_each_signals_population(pg_hook_delphi):
 
 
 @pytest.mark.usefixtures("geomapped")
-def test_median_counts_cross_state_sites_in_each_state(pg_hook_delphi):
+def test_median_counts_cross_state_sites_only_in_home_state(pg_hook_delphi):
     assert _values(pg_hook_delphi, W1, f"covid{MEDIAN}") == {
         ("state", "sa"): pytest.approx(4.0),
-        ("state", "sb"): pytest.approx(10.0),
         ("state", "gu"): pytest.approx(7.0),
-        ("nation", "us"): pytest.approx(7.0),
+        ("nation", "us"): pytest.approx(5.5),
     }
 
 
@@ -284,7 +284,7 @@ def test_sites_without_counties_skip_msa_and_hsa_nci(pg_hook_delphi):
 
 def test_pop_weighted_uses_clipped_values_and_median_does_not(pg_hook_delphi, mini_crosswalk, wval_data, mock_context):
     # One covid value more than a year before W1 gives the 2026-10-01 period a cap: the
-    # p99 of that single value, 8. W1 is in that period, so s1 (10) is clipped to 8.
+    # p99 of that single value, 1. W1 is in that period, so every W1 covid value is clipped to 1.
     early_week = date(2025, 9, 27)
     pg_hook_delphi.insert_rows(
         f"test_schema.{TABLES['aux']}",
@@ -293,7 +293,7 @@ def test_pop_weighted_uses_clipped_values_and_median_does_not(pg_hook_delphi, mi
     )
     pg_hook_delphi.insert_rows(
         f"test_schema.{TABLES['long']}",
-        [("covid", "sewershed", "g1", "source", early_week, 8.0)],
+        [("covid", "sewershed", "g1", "source", early_week, 1.0)],
         target_fields=list(CONST.LONG_TABLE_COLUMNS),
     )
 
@@ -310,9 +310,9 @@ def test_pop_weighted_uses_clipped_values_and_median_does_not(pg_hook_delphi, mi
     )
 
     pop_weighted = _values(pg_hook_delphi, W1, f"covid{PW}")
-    assert pop_weighted[("msa", "m1")] == pytest.approx(8.0)
-    assert pop_weighted[("state", "sb")] == pytest.approx(8.0)
-    assert _values(pg_hook_delphi, W1, f"covid{MEDIAN}")[("state", "sb")] == pytest.approx(10.0)
+    assert pop_weighted[("msa", "m1")] == pytest.approx(1.0)
+    assert pop_weighted[("state", "sa")] == pytest.approx(1.0)
+    assert _values(pg_hook_delphi, W1, f"covid{MEDIAN}")[("state", "sa")] == pytest.approx(4.0)
     site_values = get_table_data(pg_hook_delphi, f"test_schema.{TABLES['long']}", "polars").filter(
         (pl.col("geo_type") == "sewershed") & (pl.col("geo_value") == "s1") & (pl.col("time_value") == W1)
     )
