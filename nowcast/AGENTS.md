@@ -5,7 +5,7 @@ Human docs: the `Nowcasting` wiki page (checked out at `../epidata-etl.wiki/Nowc
 
 ## Files here
 
-- `run_nowcast.R` — container entrypoint. Parses CLI flags, pulls versioned data for its geo types, registers the artifact, runs one model, replaces the rows for `(report_time, signal, geo_type)` in the prediction table, and logs memory use per stage.
+- `run_nowcast.R` — container entrypoint. Parses CLI flags, pulls versioned data for its geo types, registers the artifact, runs one model, replaces the rows for `(report_time, signal, geo_type)` in the prediction table, marks the registry row finished (`finish_artifact`), and logs memory use per stage.
 - `delphi-api-nowcasters/` — git submodule with the `delphiNowcasters` R package (models, triangle coercion, DB helpers). Commit changes there separately, then bump the submodule pointer here.
   - `R/model_delphirf.R`, `R/model_epinowcast.R` — `run_<model>()` coerces the triangle and loops over geos; `run_<model>_for_geo()` fits one geo.
   - `R/data_munging_utils.R` — `coerce_to_weekly_triangle()` / `coerce_to_daily_triangle()`.
