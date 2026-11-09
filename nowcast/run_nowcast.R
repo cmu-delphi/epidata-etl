@@ -268,6 +268,7 @@ if (nrow(results) == 0) {
     ),
     model, signal, format(report_date), format(min(raw_data$report_ts_nominal_start))
   ))
+  finish_artifact(con, artifact$run_id)
   quit(save = "no", status = 0)
 }
 results$run_id <- artifact$run_id
@@ -294,5 +295,6 @@ cat(sprintf(
   paste(sort(unique(as.character(results$report_time))), collapse = ", "),
   model, signal, artifact$artifact_id
 ))
+finish_artifact(con, artifact$run_id)
 log_memory("write")
 log_cpu("write")

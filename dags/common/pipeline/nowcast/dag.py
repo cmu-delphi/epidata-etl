@@ -1,5 +1,7 @@
 """Factory for the nowcast DAG."""
 
+import hashlib
+import json
 import logging
 from datetime import datetime
 from pathlib import Path
@@ -63,6 +65,32 @@ def split_geo_groups(nowcast_configs: list[dict]) -> list[dict]:
     ]
 
 
+def config_key(nowcast_config: dict) -> str:
+    """Return a short ID of one geo group of a config (an item of ``split_geo_groups``).
+
+    The model, signal, and geo group are readable; the params go into a hash,
+    because one model and signal can run with more than one set of params.
+    """
+    params_hash = hashlib.sha256(json.dumps(nowcast_config["params"], sort_keys=True).encode()).hexdigest()[:8]
+    return "__".join(
+        [nowcast_config["model"], nowcast_config["signal"], "+".join(nowcast_config["geo_type"]), params_hash]
+    )
+
+
+def select_configs(split_configs: list[dict], config_keys: list[str] | None) -> list[dict]:
+    """Return the items of *split_configs* whose ``config_key`` is in *config_keys*, or all of them if it is None.
+
+    Keys without a config (the configs changed after the backfill emitted the event) are logged and ignored.
+    """
+    if config_keys is None:
+        return split_configs
+    selected = [nowcast_config for nowcast_config in split_configs if config_key(nowcast_config) in config_keys]
+    unknown = set(config_keys) - {config_key(nowcast_config) for nowcast_config in selected}
+    if unknown:
+        logger.warning("Event names configs that this DAG does not have; ignoring them: %s", sorted(unknown))
+    return selected
+
+
 def make_nowcast_dag(
     pipeline_id: str,
     versioned_asset: Asset,
@@ -82,6 +110,8 @@ def make_nowcast_dag(
     via the nowcast R image on Docker (local) or Kubernetes (non-local).
     Each config runs one container per list of geo types in its ``geo_groups``,
     so a large geo type can get its own pod and pod resources.
+    An event with a ``configs`` list (from the nowcast backfill) runs only the
+    geo groups of configs with those ``config_key`` values.
     *fill_methods* limits the imported rows to these ``fill_method`` values; set it
     when a geo has more than one fill method (see ``run_nowcast_container``).
 
@@ -90,6 +120,7 @@ def make_nowcast_dag(
     """
     tags = [GLOBAL_CONST.TAG_ASSET_CONSUMER, pipeline_id] + (extra_tags or [])
     versioned_schema = f"{pipeline_id}_versioned"
+    split_configs = split_geo_groups(nowcast_configs)
 
     _dag_id = f"{pipeline_id}_{dag_id_suffix}_nowcast" if dag_id_suffix else f"{pipeline_id}_nowcast"
     with DAG(
@@ -120,7 +151,10 @@ def make_nowcast_dag(
             if asset_metadata is None:
                 raise AirflowSkipException(f"no asset events for configured source '{source}' — skipping")
 
-            return {"report_ts_nominal": asset_metadata["report_ts_nominal"]}
+            return {
+                "report_ts_nominal": asset_metadata["report_ts_nominal"],
+                "nowcast_configs": select_configs(split_configs, asset_metadata.get("configs")),
+            }
 
         @task
         def init_nowcast_registry():
@@ -172,7 +206,7 @@ def make_nowcast_dag(
         config = resolve_config()
         registry_ready = init_nowcast_registry()
         expanded = run_nowcast.partial(report_ts_nominal=config["report_ts_nominal"]).expand(
-            nowcast_config=split_geo_groups(nowcast_configs)
+            nowcast_config=config["nowcast_configs"]
         )
         config >> registry_ready >> expanded >> dequeue_backfill_events().as_teardown(setups=config)
 

@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from dags.common.pipeline.nowcast.dag import config_key, split_geo_groups
 from dags.common.pipeline.nowcast.registry import (
     DEFAULT_PROBS,
     drop_nowcasts,
@@ -25,6 +26,7 @@ CONFIG = {
     "geo_groups": [["nation", "state"]],
 }
 SPLIT_CONFIG = {**CONFIG, "geo_groups": [["nation"], ["state"]]}
+CONFIG_KEY = config_key(split_geo_groups([CONFIG])[0])
 
 
 def test_registry_params_matches_run_nowcast_r_serialization():
@@ -92,8 +94,9 @@ def registry(pg_hook_delphi):
     for train_data_end, data_hash in [("2026-04-15", "a"), ("2026-04-22", "b"), ("2026-04-29", "c")]:
         run_ids[train_data_end] = pg_hook_delphi.get_first(
             "INSERT INTO nowcast_registry.model_artifacts"
-            " (source, signal, nowcaster, artifact_id, train_data_start, train_data_end, data_hash, params, geo_types)"
-            " VALUES (%s, 'sig_a', 'delphirf', %s, '2025-01-01', %s, %s, %s::jsonb, ARRAY['nation', 'state'])"
+            " (source, signal, nowcaster, artifact_id, train_data_start, train_data_end, data_hash, params, geo_types,"
+            " finished_at)"
+            " VALUES (%s, 'sig_a', 'delphirf', %s, '2025-01-01', %s, %s, %s::jsonb, ARRAY['nation', 'state'], now())"
             " RETURNING run_id",
             parameters=(PIPELINE_ID, ARTIFACT_ID, train_data_end, data_hash * 64, params_json),
         )[0]
@@ -124,10 +127,22 @@ def _prediction_dates(pg_hook):
     return [row[0] for row in pg_hook.get_records(f"SELECT report_time::text FROM {PREDICTION_TABLE} ORDER BY 1")]
 
 
-def test_missing_report_dates_uses_registry_attempts(registry):
+def test_missing_report_dates_uses_finished_registry_rows(registry):
     report_dates = ["2026-04-15 00:00:00", "2026-04-22 00:00:00", "2026-05-06 00:00:00"]
     assert missing_report_dates(registry, report_dates, {PIPELINE_ID: [CONFIG]}, "Wed", EXCLUSIONS) == {
-        PIPELINE_ID: ["2026-05-06 00:00:00"]
+        PIPELINE_ID: {"2026-05-06 00:00:00": [CONFIG_KEY]}
+    }
+
+
+def test_missing_report_dates_reruns_unfinished_registry_rows(registry):
+    registry.run(
+        "UPDATE nowcast_registry.model_artifacts SET finished_at = NULL"
+        " WHERE source = %s AND train_data_end = '2026-04-22'",
+        parameters=(PIPELINE_ID,),
+    )
+    report_dates = ["2026-04-15 00:00:00", "2026-04-22 00:00:00"]
+    assert missing_report_dates(registry, report_dates, {PIPELINE_ID: [CONFIG]}, "Wed", EXCLUSIONS) == {
+        PIPELINE_ID: {"2026-04-22 00:00:00": [CONFIG_KEY]}
     }
 
 
@@ -135,31 +150,44 @@ def test_missing_report_dates_is_per_source(registry):
     report_dates = ["2026-04-15 00:00:00", "2026-05-06 00:00:00"]
     assert missing_report_dates(
         registry, report_dates, {PIPELINE_ID: [CONFIG], "other_source": [CONFIG]}, "Wed", EXCLUSIONS
-    ) == {PIPELINE_ID: ["2026-05-06 00:00:00"], "other_source": report_dates}
+    ) == {
+        PIPELINE_ID: {"2026-05-06 00:00:00": [CONFIG_KEY]},
+        "other_source": {report_date: [CONFIG_KEY] for report_date in report_dates},
+    }
 
 
 def test_missing_report_dates_treats_other_exclusions_as_a_new_artifact(registry):
     report_dates = ["2026-04-15 00:00:00"]
     assert missing_report_dates(registry, report_dates, {PIPELINE_ID: [CONFIG]}, "Wed", None) == {
-        PIPELINE_ID: report_dates
+        PIPELINE_ID: {"2026-04-15 00:00:00": [CONFIG_KEY]}
     }
 
 
-def test_missing_report_dates_is_per_geo_group(registry):
+def test_missing_report_dates_names_only_unfinished_geo_groups(registry):
     params_json = json.dumps(registry_params(SPLIT_CONFIG, "Wed", EXCLUSIONS))
     registry.run(
         "INSERT INTO nowcast_registry.model_artifacts"
-        " (source, signal, nowcaster, artifact_id, train_data_start, train_data_end, data_hash, params, geo_types)"
-        " VALUES (%s, 'sig_a', 'delphirf', %s, '2025-01-01', '2026-05-06', %s, %s::jsonb, ARRAY['nation'])",
+        " (source, signal, nowcaster, artifact_id, train_data_start, train_data_end, data_hash, params, geo_types,"
+        " finished_at)"
+        " VALUES (%s, 'sig_a', 'delphirf', %s, '2025-01-01', '2026-05-06', %s, %s::jsonb, ARRAY['nation'], now())",
         parameters=(PIPELINE_ID, ARTIFACT_ID, "d" * 64, params_json),
     )
-    report_dates = ["2026-05-06 00:00:00"]
+    nation_key, state_key = (config_key(split_config) for split_config in split_geo_groups([SPLIT_CONFIG]))
+    report_dates = ["2026-04-29 00:00:00", "2026-05-06 00:00:00"]
     assert missing_report_dates(registry, report_dates, {PIPELINE_ID: [SPLIT_CONFIG]}, "Wed", EXCLUSIONS) == {
-        PIPELINE_ID: report_dates
+        PIPELINE_ID: {"2026-04-29 00:00:00": [nation_key, state_key], "2026-05-06 00:00:00": [state_key]}
     }
     assert missing_report_dates(
-        registry, report_dates, {PIPELINE_ID: [{**CONFIG, "geo_groups": [["nation"]]}]}, "Wed", EXCLUSIONS
-    ) == {PIPELINE_ID: []}
+        registry, report_dates[1:], {PIPELINE_ID: [{**CONFIG, "geo_groups": [["nation"]]}]}, "Wed", EXCLUSIONS
+    ) == {PIPELINE_ID: {}}
+
+
+def test_missing_report_dates_names_only_unfinished_configs(registry):
+    other_params = {**CONFIG, "params": {**CONFIG["params"], "lag_pad": 2}}
+    report_dates = ["2026-04-15 00:00:00"]
+    assert missing_report_dates(
+        registry, report_dates, {PIPELINE_ID: [CONFIG, other_params]}, "Wed", EXCLUSIONS
+    ) == {PIPELINE_ID: {"2026-04-15 00:00:00": [config_key(split_geo_groups([other_params])[0])]}}
 
 
 def test_drop_nowcasts_dry_run_changes_nothing(registry):
@@ -180,7 +208,7 @@ def test_drop_nowcasts_then_dates_are_missing(registry):
     drop_nowcasts(registry, PIPELINE_ID, ARTIFACT_ID, "2026-04-15", "2026-04-15", dry_run=False)
     report_dates = ["2026-04-15 00:00:00", "2026-04-22 00:00:00"]
     assert missing_report_dates(registry, report_dates, {PIPELINE_ID: [CONFIG]}, "Wed", EXCLUSIONS) == {
-        PIPELINE_ID: ["2026-04-15 00:00:00"]
+        PIPELINE_ID: {"2026-04-15 00:00:00": [CONFIG_KEY]}
     }
 
 
