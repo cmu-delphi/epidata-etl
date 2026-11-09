@@ -133,3 +133,22 @@ def test_run_nowcast_passes_factory_arguments_to_container(monkeypatch, fill_met
     )
     assert calls[0]["fill_methods"] == fill_methods
     assert calls[0]["versioned_table"] == "main"
+
+
+def test_resolve_config_gives_run_nowcast_kwargs_for_selected_configs(monkeypatch):
+    calls = []
+    monkeypatch.setattr(nowcast_container, "run_nowcast_container", lambda *args, **kwargs: calls.append(args))
+    monkeypatch.setattr("dags.common.pipeline.utils.helper_functions.print_asset_metadata", lambda *args: None)
+    asset = Asset("fake_pipeline_versioned")
+    nowcast_config = {"model": "delphirf", "signal": "sig", "params": {}, "geo_groups": [["nation"], ["state"]]}
+    nowcast_dag = make_nowcast_dag(
+        "fake_pipeline", asset, [nowcast_config], versioned_table="main", preferred_dow="Wed", lookback_days=70
+    )
+    state_config = split_geo_groups([nowcast_config])[1]
+    event = MagicMock(extra={"report_ts_nominal": "2026-11-04", "configs": [config_key(state_config)]})
+
+    run_kwargs = nowcast_dag.get_task("resolve_config").python_callable(triggering_asset_events={asset: [event]})
+
+    assert run_kwargs == [{"nowcast_config": state_config, "report_ts_nominal": "2026-11-04"}]
+    nowcast_dag.get_task("run_nowcast").python_callable(**run_kwargs[0])
+    assert calls[0][1:3] == (state_config, "2026-11-04")

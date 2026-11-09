@@ -132,8 +132,9 @@ def make_nowcast_dag(
         max_active_runs=1000,
     ) as dag_obj:
 
-        @task(inlets=[versioned_asset], multiple_outputs=True)
-        def resolve_config(**context):
+        @task(inlets=[versioned_asset])
+        def resolve_config(**context) -> list[dict]:
+            """Return the ``run_nowcast`` kwargs of each geo group to run for the latest event."""
             from airflow.exceptions import AirflowSkipException
 
             from dags.common.pipeline.utils.helper_functions import print_asset_metadata
@@ -151,10 +152,10 @@ def make_nowcast_dag(
             if asset_metadata is None:
                 raise AirflowSkipException(f"no asset events for configured source '{source}' — skipping")
 
-            return {
-                "report_ts_nominal": asset_metadata["report_ts_nominal"],
-                "nowcast_configs": select_configs(split_configs, asset_metadata.get("configs")),
-            }
+            return [
+                {"nowcast_config": nowcast_config, "report_ts_nominal": asset_metadata["report_ts_nominal"]}
+                for nowcast_config in select_configs(split_configs, asset_metadata.get("configs"))
+            ]
 
         @task
         def init_nowcast_registry():
@@ -205,9 +206,7 @@ def make_nowcast_dag(
 
         config = resolve_config()
         registry_ready = init_nowcast_registry()
-        expanded = run_nowcast.partial(report_ts_nominal=config["report_ts_nominal"]).expand(
-            nowcast_config=config["nowcast_configs"]
-        )
+        expanded = run_nowcast.expand_kwargs(config)
         config >> registry_ready >> expanded >> dequeue_backfill_events().as_teardown(setups=config)
 
     return dag_obj
