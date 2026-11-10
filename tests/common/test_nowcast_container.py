@@ -104,6 +104,35 @@ def test_other_pod_failures_do_not_retry(launched_pods, monkeypatch):
     assert raised.value.__cause__ is pod_error
 
 
+def test_killing_the_task_deletes_the_pod(launched_pods, monkeypatch):
+    deleted = []
+
+    class KillablePodOperator:
+        def __init__(self, **kwargs):
+            pass
+
+        def execute(self, context):
+            context["task"].on_kill()
+
+        def on_kill(self):
+            deleted.append(True)
+
+    monkeypatch.setattr(nowcast_container, "load_rules", lambda: [])
+    monkeypatch.setattr(nowcast_container, "KubernetesPodOperator", KillablePodOperator)
+    outer_task = SimpleNamespace(on_kill=lambda: None)
+    nowcast_container.run_nowcast_container(
+        "claims_data",
+        CONFIG,
+        "2026-09-09T00:00:00+00:00",
+        versioned_schema="claims_data_versioned",
+        versioned_table="inpatient_adm",
+        preferred_dow="Wed",
+        lookback_days=280,
+        context={"task": outer_task},
+    )
+    assert deleted == [True]
+
+
 def test_matching_rule_sets_requests_and_limits(launched_pods, monkeypatch):
     monkeypatch.setattr(
         nowcast_container,

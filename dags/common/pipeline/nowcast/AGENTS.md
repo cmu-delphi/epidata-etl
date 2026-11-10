@@ -19,6 +19,9 @@ DAG factories and helpers for running the nowcast R image (`nowcast/run_nowcast.
 - `resources.py` — pod resources from the `nowcast_pod_resources` Airflow Variable (rules that match on pipeline, source, model, signal, and geo type).
   `../utils/nowcast_container.py` applies them to the KubernetesPodOperator; pods without a matching rule get the Astro default.
   The `parallel_cores` rule key is not a Kubernetes resource; the container gets it as the `NOWCAST_PARALLEL_CORES` environment variable.
+- `run_nowcast` (in `dag.py`) retries only when Kubernetes refuses the pod because the namespace CPU quota is full (`is_quota_rejection`); all other failures fail at once.
+  The pool size times the pod CPU equals that quota, so a pod that stays after its task stops blocks new pods.
+  `run_nowcast_container` sets the `on_kill` of the outer task to that of the KubernetesPodOperator, so that a stopped task deletes its pod.
 
 `evaluation_dag.py` takes `fill_methods` for pipelines whose geos have more than one `fill_method` (e.g. NSSP).
 `fill_method_filter` turns it into one SQL clause for the truth, null nowcast, versioning summary and context reads, and the container passes it to `run_nowcast.R` as `--fill-methods`.

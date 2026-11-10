@@ -208,6 +208,10 @@ def run_nowcast_container(
                 "epidata.delphi.cmu.edu/pipeline": pipeline_id,
             },
         )
+        # The task that runs this code is not pod_op, so a kill signal calls the on_kill of that task.
+        # Use the on_kill of pod_op, which deletes the pod, so that the pod does not keep the CPU quota.
+        if context:
+            context["task"].on_kill = pod_op.on_kill
         try:
             pod_op.execute(context=context or {})
         except Exception as error:
