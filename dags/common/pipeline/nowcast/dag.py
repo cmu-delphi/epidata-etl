@@ -3,7 +3,7 @@
 import hashlib
 import json
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from airflow.sdk import DAG, Asset, task, teardown
@@ -171,8 +171,13 @@ def make_nowcast_dag(
             hook.run(f"CREATE SCHEMA IF NOT EXISTS {pipeline_id}_nowcasts")
             grant_schema_permissions(hook, dag_schema=pipeline_id, schema_kind="nowcasts")
 
+        # The pool size times the pod CPU is the namespace CPU quota, so pods that stay after their
+        # task stops can block new pods. A retry waits outside the pool slot until those pods stop.
         @task(
             pool="nowcast_containers",
+            retries=3,
+            retry_delay=timedelta(minutes=5),
+            retry_exponential_backoff=True,
             map_index_template=(
                 "{{ nowcast_config['model'] }}__{{ nowcast_config['signal'] }}"
                 "__{{ nowcast_config['geo_type'] | join('+') }}"

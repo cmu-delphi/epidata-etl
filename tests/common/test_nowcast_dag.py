@@ -135,6 +135,22 @@ def test_run_nowcast_passes_factory_arguments_to_container(monkeypatch, fill_met
     assert calls[0]["versioned_table"] == "main"
 
 
+def test_run_nowcast_retries_with_delay_to_wait_for_quota():
+    nowcast_config = {"model": "delphirf", "signal": "sig", "params": {}, "geo_groups": [["state"]]}
+    nowcast_dag = make_nowcast_dag(
+        "fake_pipeline",
+        Asset("fake_pipeline_versioned"),
+        [nowcast_config],
+        versioned_table="main",
+        preferred_dow="Wed",
+        lookback_days=70,
+    )
+    run_nowcast = nowcast_dag.get_task("run_nowcast")
+    assert run_nowcast.retries > 0
+    assert run_nowcast.retry_delay.total_seconds() >= 60
+    assert run_nowcast.pool == "nowcast_containers"
+
+
 def test_resolve_config_gives_run_nowcast_kwargs_for_selected_configs(monkeypatch):
     calls = []
     monkeypatch.setattr(nowcast_container, "run_nowcast_container", lambda *args, **kwargs: calls.append(args))

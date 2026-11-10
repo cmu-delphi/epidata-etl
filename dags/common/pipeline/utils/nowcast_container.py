@@ -8,6 +8,8 @@ import os
 import pendulum
 from airflow.configuration import conf
 from airflow.providers.cncf.kubernetes.operators.pod import KubernetesPodOperator
+from airflow.sdk.exceptions import AirflowFailException
+from kubernetes.client.exceptions import ApiException
 
 import dags.common.core.constants as GLOBAL_CONST
 from dags.common.pipeline.nowcast.resources import PARALLEL_CORES_KEY, load_rules, resolve_pod_resources
@@ -31,6 +33,11 @@ def _parse_image_pull_secrets() -> list:
     k8s_models = importlib.import_module("kubernetes.client.models")
 
     return [k8s_models.V1LocalObjectReference(name=secret_name)]
+
+
+def is_quota_rejection(error: Exception) -> bool:
+    """Return True if Kubernetes refused to create the pod because the namespace ResourceQuota is full."""
+    return isinstance(error, ApiException) and error.status == 403 and "exceeded quota" in str(error.body)
 
 
 def run_nowcast_container(
@@ -148,7 +155,7 @@ def run_nowcast_container(
         finally:
             container.remove()
         if exit_status != 0:
-            raise RuntimeError(f"Nowcast container exited with status {exit_status}; see logs above")
+            raise AirflowFailException(f"Nowcast container exited with status {exit_status}; see logs above")
     else:
         task_id = f"nowcast_{pipeline_id}_{nowcast_config['model']}_{nowcast_config['signal']}"
         safe_task_id = "".join(ch if ch.isalnum() or ch == "_" else "_" for ch in task_id).lower()[:250]
@@ -201,4 +208,9 @@ def run_nowcast_container(
                 "epidata.delphi.cmu.edu/pipeline": pipeline_id,
             },
         )
-        pod_op.execute(context=context or {})
+        try:
+            pod_op.execute(context=context or {})
+        except Exception as error:
+            if is_quota_rejection(error):
+                raise
+            raise AirflowFailException(f"Nowcast pod failed and does not retry: {error}") from error

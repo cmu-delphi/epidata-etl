@@ -4,6 +4,8 @@ import sys
 from types import SimpleNamespace
 
 import pytest
+from airflow.sdk.exceptions import AirflowFailException
+from kubernetes.client.exceptions import ApiException
 
 import dags.common.core.constants as GLOBAL_CONST
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
@@ -46,6 +48,60 @@ def _run(source=None, fill_methods=None):
         source=source,
         fill_methods=fill_methods,
     )
+
+
+def _api_error(status, body):
+    error = ApiException(status=status, reason="Forbidden")
+    error.body = body
+    return error
+
+
+QUOTA_BODY = (
+    '{"kind":"Status","status":"Failure","message":"pods \\"nowcast-x\\" is forbidden: exceeded quota: '
+    'physical-flux-5443-default, requested: cpu=4, used: cpu=16, limited: cpu=16","reason":"Forbidden","code":403}'
+)
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (_api_error(403, QUOTA_BODY), True),
+        (_api_error(403, '{"message":"pods is forbidden: violates PodSecurity"}'), False),
+        (_api_error(500, QUOTA_BODY), False),
+        (RuntimeError("exceeded quota"), False),
+    ],
+)
+def test_is_quota_rejection(error, expected):
+    assert nowcast_container.is_quota_rejection(error) is expected
+
+
+def _failing_pod_operator(error):
+    class FailingPodOperator:
+        def __init__(self, **kwargs):
+            pass
+
+        def execute(self, context):
+            raise error
+
+    return FailingPodOperator
+
+
+def test_quota_rejection_stays_retryable(launched_pods, monkeypatch):
+    monkeypatch.setattr(nowcast_container, "load_rules", lambda: [])
+    quota_error = _api_error(403, QUOTA_BODY)
+    monkeypatch.setattr(nowcast_container, "KubernetesPodOperator", _failing_pod_operator(quota_error))
+    with pytest.raises(ApiException) as raised:
+        _run()
+    assert raised.value is quota_error
+
+
+def test_other_pod_failures_do_not_retry(launched_pods, monkeypatch):
+    monkeypatch.setattr(nowcast_container, "load_rules", lambda: [])
+    pod_error = RuntimeError("Pod returned a failure: OOMKilled")
+    monkeypatch.setattr(nowcast_container, "KubernetesPodOperator", _failing_pod_operator(pod_error))
+    with pytest.raises(AirflowFailException) as raised:
+        _run()
+    assert raised.value.__cause__ is pod_error
 
 
 def test_matching_rule_sets_requests_and_limits(launched_pods, monkeypatch):
