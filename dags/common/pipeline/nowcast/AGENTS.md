@@ -10,7 +10,8 @@ DAG factories and helpers for running the nowcast R image (`nowcast/run_nowcast.
 - `registry.py` — queries on `nowcast_registry.model_artifacts`:
   - `registry_params` reproduces the params JSON that `run_nowcast.R` stores, so that configs can be matched to registry rows.
   - `resolve_artifact_id` and `annotate_artifact_ids` use it to find the artifact ID of a config; `evaluation_dag.py` and `tools/render_nowcast_eval.py` use them.
-  - `missing_report_dates` is used by `../versioned_asset_backfill_dag.py` to find, for each report date, the geo groups of configs without a finished registry row (`finished_at`, set by `run_nowcast.R` when it ends without error).
+    `resolve_artifact_id` raises if more than one artifact ID matches the config.
+  - `missing_report_dates` is used by `../versioned_asset_backfill_dag.py` and by `build_run_grid` in `evaluation_dag.py` to find, for each report date, the geo groups of configs without a finished registry row (`finished_at`, set by `run_nowcast.R` when it ends without error).
     The backfill event carries them as `configs` (`config_key` values), and `select_configs` in `dag.py` runs only those.
   - `drop_nowcasts` is used by the `drop_nowcasts` DAG in `dags/delphi_utility_dags.py`.
   - Each registry row has the `geo_types` of the geo group of its run.
@@ -29,3 +30,4 @@ The fill methods are not part of the artifact ID.
 
 A config's identity comes from its params, `probs`, `preferred_dow`, and training exclusions (see `.artifact_params` in `delphi-api-nowcasters/R/db.R`).
 If the R side changes how it serializes these, `registry_params` must change with it.
+Nowcast configs and training exclusions must be ASCII, also in free text such as an exclusion `reason` (see `nowcast/AGENTS.md`).

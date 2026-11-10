@@ -37,5 +37,8 @@ Human docs: the `Nowcasting` wiki page (checked out at `../epidata-etl.wiki/Nowc
 - `fitting_date` (the date returned by triangle coercion, snapped to `preferred_dow` for weekly data) is not `report_time` (the requested date). Predictions are stored under `report_time` so that `prediction_exists()` finds them on a rerun.
 - One run covers one geo group (`--geo-type`). The groups of a configuration share the prediction table, so the delete, `prediction_exists()`, and the registry row (`geo_types`) are per geo group.
 - `artifact_id` = first 16 hex of `sha256(nowcaster|signal|params_json)`. The params are `probs`, `preferred_dow`, the `--params` JSON, and `exclusions`. The training data, report date, geo type, and R-function defaults are not in the hash. Details are in the wiki.
+  `params_json` has the keys of all nested objects sorted in byte order, so the key order of the input JSON and the locale do not change the ID.
+  Params and training exclusions (including free text such as `reason`) must be ASCII: the hash is of the R serialization of the string, which depends on its encoding, and migration 0017 reproduces it only for ASCII.
+  `test_nowcast_configs_and_exclusions_are_ascii` in `tests/common/test_nowcast_registry.py` checks the configs of all pipelines.
 - AutoDelphiRF pre-diagnosis is not ported. Its results (`ref_lag`, `training_days`, `lagged_term_list`, `weekday_groups`) are config params. Daily NHSN needs `smoothed = TRUE`, because its daily grid holds weekly totals; without it the target is a 7-day average, 1/7 of the weekly value.
 - There is no migration tooling for prediction tables. `register_artifact()` uses `CREATE TABLE IF NOT EXISTS`, so a schema change needs a manual `ALTER` on existing tables.

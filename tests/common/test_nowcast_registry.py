@@ -1,6 +1,8 @@
 """Tests for the nowcast registry lookups and deletes in dags/common/pipeline/nowcast/registry.py."""
 
+import importlib
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -63,6 +65,28 @@ def test_registry_params_simplifies_nested_vectors():
     assert registry_params(WEEKDAY_CONFIG, "Wed", None)["weekday_groups"] == {"wed": "Wed", "fri": "Fri"}
 
 
+def _pipeline_nowcast_constants() -> dict[str, object]:
+    """Return the nowcast configs and training exclusions of all pipelines, by ``module.name``."""
+    constants = {}
+    for path in sorted(Path("dags").glob("delphi_*/utils/*.py")):
+        module_name = ".".join(path.with_suffix("").parts)
+        if not re.search(r"NOWCAST_CONFIGS|EVAL_CONFIGS|TRAINING_EXCLUSIONS", path.read_text()):
+            continue
+        module = importlib.import_module(module_name)
+        for name, value in vars(module).items():
+            if re.fullmatch(r"\w*NOWCAST_CONFIGS|EVAL_CONFIGS|TRAINING_EXCLUSIONS", name):
+                constants[f"{module_name}.{name}"] = value
+    return constants
+
+
+def test_nowcast_configs_and_exclusions_are_ascii():
+    """Non-ASCII params make the artifact ID depend on the string encoding of R (see nowcast/AGENTS.md)."""
+    constants = _pipeline_nowcast_constants()
+    assert constants
+    non_ascii = [name for name, value in constants.items() if not json.dumps(value, ensure_ascii=False).isascii()]
+    assert non_ascii == []
+
+
 def test_resolve_artifact_id_matches_the_run_nowcast_r_registry_row(pg_hook_delphi):
     pg_hook_delphi.run(Path("include/sql/nowcasting/init_registry_ddl.sql").read_text())
     _cleanup(pg_hook_delphi)
@@ -75,6 +99,23 @@ def test_resolve_artifact_id_matches_the_run_nowcast_r_registry_row(pg_hook_delp
     try:
         assert resolve_artifact_id(pg_hook_delphi, WEEKDAY_CONFIG, "Wed", PIPELINE_ID) == ARTIFACT_ID
         assert resolve_artifact_id(pg_hook_delphi, WEEKDAY_CONFIG, "Sat", PIPELINE_ID) is None
+    finally:
+        _cleanup(pg_hook_delphi)
+
+
+def test_resolve_artifact_id_rejects_two_artifact_ids_for_one_config(pg_hook_delphi):
+    pg_hook_delphi.run(Path("include/sql/nowcasting/init_registry_ddl.sql").read_text())
+    _cleanup(pg_hook_delphi)
+    for artifact_id, data_hash in [(ARTIFACT_ID, "d"), ("fedcba9876543210", "e")]:
+        pg_hook_delphi.run(
+            "INSERT INTO nowcast_registry.model_artifacts"
+            " (source, signal, nowcaster, artifact_id, train_data_start, train_data_end, data_hash, params, geo_types)"
+            " VALUES (%s, 'sig_a', 'autodelphirf', %s, '2025-01-01', '2026-04-15', %s, %s::jsonb, ARRAY['state'])",
+            parameters=(PIPELINE_ID, artifact_id, data_hash * 64, WEEKDAY_REGISTRY_JSON),
+        )
+    try:
+        with pytest.raises(ValueError, match="more than one artifact ID"):
+            resolve_artifact_id(pg_hook_delphi, WEEKDAY_CONFIG, "Wed", PIPELINE_ID)
     finally:
         _cleanup(pg_hook_delphi)
 

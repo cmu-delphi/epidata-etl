@@ -7,7 +7,7 @@ from pathlib import Path
 from airflow.sdk import DAG, Param, task
 
 import dags.common.core.constants as GLOBAL_CONST
-from dags.common.pipeline.nowcast.registry import annotate_artifact_ids, resolve_artifact_id
+from dags.common.pipeline.nowcast.registry import annotate_artifact_ids
 from dags.common.pipeline.utils.nowcast_container import DOW_TO_INT
 
 # Airflow caps dynamic task mapping at max_map_length (default 1024). A wide
@@ -63,7 +63,7 @@ def make_nowcast_evaluation_dag(
     Manually triggered with ``start_date``/``end_date`` params.  Runs every
     config in *eval_configs* for every report date returned by *date_query*
     (same contract as the backfill DAG's query), skipping (config, date) pairs
-    whose predictions already exist.  Once all runs finish it scores predictions
+    that the backfill DAG also skips (see ``missing_report_dates``).  Once all runs finish it scores predictions
     against truth from ``{pipeline_id}_versioned.{versioned_table}``
     (latest-version values, reference dates snapped to the *preferred_dow* anchor),
     then renders the
@@ -138,35 +138,29 @@ def make_nowcast_evaluation_dag(
 
         @task
         def build_run_grid(report_dates: list[str]) -> list[dict]:
-            """Cross eval_configs with report_dates, dropping pairs already attempted.
+            """Cross eval_configs with report_dates, dropping pairs that ``missing_report_dates`` reports as finished.
 
-            Dedup is against the registry (train_data_end), not the prediction
-            table: register_artifact records every report date before the model
-            runs, so dates that produce zero predictions (too early for enough
-            training history, or too recent for finalized reference values) are
-            recorded and skipped rather than re-attempted every run.
+            The grid is ordered by config, then by report date, so that a batch of
+            ``batch_run_grid`` holds consecutive dates of one config.
             """
             from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
+            from dags.common.pipeline.nowcast.dag import config_key
+            from dags.common.pipeline.nowcast.registry import missing_report_dates
 
             hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-            grid = []
-            for nowcast_config in eval_configs:
-                artifact_id = resolve_artifact_id(hook, nowcast_config, preferred_dow, _source)
-                existing_dates: set[str] = set()
-                if artifact_id:
-                    existing = hook.get_records(
-                        "SELECT DISTINCT train_data_end::text"
-                        " FROM nowcast_registry.model_artifacts WHERE artifact_id = %s AND source = %s",
-                        parameters=(artifact_id, _source),
-                    )
-                    existing_dates = {row[0] for row in existing}
-                missing = [report_date for report_date in report_dates if report_date[:10] not in existing_dates]
-                print(
-                    f"{nowcast_config['model']}__{nowcast_config['signal']}: "
-                    f"{len(report_dates) - len(missing)} of {len(report_dates)} report dates already attempted"
-                )
-                grid.extend({"nowcast_config": nowcast_config, "report_ts_nominal": rd} for rd in missing)
-            return grid
+            missing = missing_report_dates(
+                hook,
+                report_dates,
+                {_source: [{**cfg, "geo_groups": [cfg["geo_type"]]} for cfg in eval_configs]},
+                preferred_dow=preferred_dow,
+                training_exclusions=None,
+            )[_source]
+            return [
+                {"nowcast_config": nowcast_config, "report_ts_nominal": report_date}
+                for nowcast_config in eval_configs
+                for report_date, keys in missing.items()
+                if config_key(nowcast_config) in keys
+            ]
 
         @task
         def init_nowcast_registry():

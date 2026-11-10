@@ -64,10 +64,12 @@ def resolve_artifact_id(hook, nowcast_config: dict, preferred_dow: str, source: 
 
     Matches on jsonb equality with ``registry_params``. Evaluation runs pass no
     training exclusions to run_nowcast.R, so the registry row has ``exclusions = []``.
+    Raises ValueError if more than one artifact ID matches: jsonb equality ignores
+    key order, but the artifact ID hash of run_nowcast.R did not always ignore it.
     """
-    row = hook.get_first(
-        f"SELECT artifact_id FROM {REGISTRY_TABLE}"
-        " WHERE nowcaster = %s AND signal = %s AND source = %s AND params = %s::jsonb LIMIT 1",
+    rows = hook.get_records(
+        f"SELECT DISTINCT artifact_id FROM {REGISTRY_TABLE}"
+        " WHERE nowcaster = %s AND signal = %s AND source = %s AND params = %s::jsonb",
         parameters=(
             nowcast_config["model"],
             nowcast_config["signal"],
@@ -75,7 +77,12 @@ def resolve_artifact_id(hook, nowcast_config: dict, preferred_dow: str, source: 
             json.dumps(registry_params(nowcast_config, preferred_dow, None)),
         ),
     )
-    return row[0] if row else None
+    if len(rows) > 1:
+        raise ValueError(
+            f"{nowcast_config['model']}/{nowcast_config['signal']} (source {source!r}) matches more than one"
+            f" artifact ID: {sorted(row[0] for row in rows)}"
+        )
+    return rows[0][0] if rows else None
 
 
 def annotate_artifact_ids(hook, nowcast_configs: list[dict], preferred_dow: str, source: str) -> list[dict]:
