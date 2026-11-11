@@ -246,10 +246,22 @@ artifact <- register_artifact(
   train_data_start = start_date,
   train_data_end = report_date,
   geo_types = geo_types,
-  source = source
+  source = source,
+  aux_data = aux_triangles
 )
 cat(sprintf("artifact_id=%s run_id=%s table=%s.%s\n",
             artifact$artifact_id, artifact$run_id, artifact$schema, artifact$table))
+
+same_fit <- find_same_fit(con, artifact$run_id, model_args, report_date)
+if (!is.null(same_fit)) {
+  copied <- copy_predictions(con, artifact, same_fit, report_date, signal, geo_types)
+  cat(sprintf(
+    "Same training data and fit date as run_id=%g (report_date=%s); copied %d predictions instead of fitting\n",
+    same_fit$run_id, format(same_fit$train_data_end), copied
+  ))
+  finish_artifact(con, artifact$run_id)
+  quit(save = "no", status = 0)
+}
 
 results <- do.call(model_fn, c(
   list(data = raw_data, report_date = report_date, start_date = start_date,

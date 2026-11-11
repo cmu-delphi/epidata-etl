@@ -51,6 +51,7 @@ rebuilds are done too, and they need no further changes.
 | 0015_nrevss_time_value_date | applied (date not recorded) | applied 2026-10-30 |
 | 0016_nowcast_registry_finished_at | not applied | not applied |
 | 0017_nowcast_canonical_artifact_ids | not applied | not applied |
+| 0018_nowcast_registry_key_train_data_end | not applied | not applied |
 
 0013 and 0014 were removed once every environment had run them; the
 private archive keeps them at tag v1.4.15.

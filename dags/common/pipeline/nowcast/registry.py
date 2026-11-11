@@ -180,8 +180,8 @@ def drop_nowcasts(
 
     Registry rows are deleted too, so that ``missing_report_dates`` reports the
     dates as missing again. A registry row stays when predictions outside the
-    range still reference its ``run_id`` (reruns on identical training data share
-    one row). With *dry_run*, only count the rows.
+    range still reference its ``run_id`` (before migration 0018, report dates with
+    identical training data shared one row). With *dry_run*, only count the rows.
 
     Returns the number of ``predictions`` and ``registry`` rows that match.
     """
