@@ -104,7 +104,7 @@ def nickel():
                 "global_min_date": CONST.GLOBAL_REFERENCE_DATE_CUTOFF,
                 "geo_cols": list(CONST.RAW_LOCATION_COLUMNS.keys()) + ["age_group"],
                 "encountertypes_to_keep": tuple(CONST.ENCOUNTERTYPES_MAP.keys()),
-                # Rename delphi_* buckets to the ip/op/ed signal suffixes.
+                # Rename delphi_* encounter buckets to the ip/op/ed signal suffixes.
                 "encountertype_map": list(CONST.ENCOUNTERTYPES_MAP.items()),
                 "encountertype_groups": list(set(CONST.ENCOUNTERTYPES_MAP.values())),
                 "signal_columns": list(CONST.VALUE_COLUMNS.keys()),
@@ -145,6 +145,7 @@ def nickel():
                 "reference_col": "denom",
                 "keep_geos": tuple(CONST.UNCENSORED_GEOS),
                 "keep_specific_keys": read_keep_keys(),
+                "sig_name_map": list(CONST.SIGNAL_PCT_COLUMNS.items()),
             },
             context=context,
         )

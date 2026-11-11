@@ -13,7 +13,11 @@ CREATE TABLE {{ params.source }}.{{ params.to_table_name }} AS
 -- Ref: https://en.wikipedia.org/wiki/Binomial_proportion_confidence_interval#Wilson_score_interval
 WITH tbl_w_clipped_pct AS (
     SELECT
-    signal,
+    CASE signal
+        {% for old_val, new_val in params.sig_name_map -%}
+        WHEN '{{ old_val }}' THEN '{{ new_val }}'
+        {% endfor -%}
+    END AS signal,
     geo_type,
     geo_value,
     age_group,
