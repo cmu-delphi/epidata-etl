@@ -12,6 +12,7 @@ import pytest
 from dags.common.pipeline.nowcast.evaluation_dag import fill_method_filter
 from dags.common.pipeline.nowcast.score_evaluation import (
     compute_horizon_bounds,
+    geo_type_filter,
     score_nowcast_evaluation,
 )
 
@@ -68,6 +69,8 @@ def score_eval_db(pg_hook_delphi):
 
     Data layout (DOW=3 = Wednesday):
     - Signal "flu_hosp", geo (state, ca)
+    - Signal "flu_hosp", geo (county, 06001): versioned data only, no model
+      predictions, so the null nowcast must not score it.
 
     ca versioned rows:
         time_value=2024-01-03: initial 95.0 (available 2024-01-05, superseded 2024-01-12)
@@ -113,7 +116,8 @@ def score_eval_db(pg_hook_delphi):
         INSERT INTO {_VSCHEMA}.{_VTABLE} VALUES
             ('flu_hosp', '2024-01-03', 'state', 'ca', 95.0,  FALSE, '2024-01-05', '2024-01-12'),
             ('flu_hosp', '2024-01-03', 'state', 'ca', 100.0, FALSE, '2024-01-12', NULL),
-            ('flu_hosp', '2024-01-10', 'state', 'ca', 105.0, FALSE, '2024-01-05', NULL)
+            ('flu_hosp', '2024-01-10', 'state', 'ca', 105.0, FALSE, '2024-01-05', NULL),
+            ('flu_hosp', '2024-01-10', 'county', '06001', 7.0, FALSE, '2024-01-05', NULL)
     """)
     hook.run(f"""
         INSERT INTO {_VSCHEMA}.metadata_{_VTABLE}_all_versions VALUES
@@ -157,7 +161,7 @@ def _truth_query():
     )
 
 
-def _run_score(hook):
+def _run_score(hook, **kwargs):
     score_nowcast_evaluation(
         hook,
         nowcasts_schema=_NSCHEMA,
@@ -169,10 +173,43 @@ def _run_score(hook):
         lookback_days=70,
         artifacts=[("mymodel", "abcd1234efgh5678")],
         truth_query=_truth_query(),
+        **kwargs,
     )
 
 
+def _count(hook, table):
+    return hook.get_first(f"SELECT COUNT(*) FROM {_NSCHEMA}.{table}")[0]
+
+
 class TestScoreNowcastEvaluation:
+    def test_rescore_keeps_null_rows_outside_window(self, score_eval_db):
+        _run_score(score_eval_db)
+        score_eval_db.run(f"""
+            INSERT INTO {_NSCHEMA}.null_scores
+                (signal, report_time, reference_time, horizon, geo_type, geo_value, null_wis)
+            VALUES ('flu_hosp', '2023-06-07', '2023-06-07', 0, 'state', 'ca', 1.0)
+        """)
+        _run_score(score_eval_db)
+        rows = score_eval_db.get_records(f"SELECT report_time::text FROM {_NSCHEMA}.null_scores ORDER BY 1")
+        assert rows == [("2023-06-07",), ("2024-01-10",), ("2024-01-10",)]
+
+    def test_skip_null_keeps_null_tables(self, score_eval_db):
+        _run_score(score_eval_db)
+        score_eval_db.run(f"UPDATE {_NSCHEMA}.null_scores SET null_wis = -1")
+        _run_score(score_eval_db, score_null=False)
+        assert score_eval_db.get_records(f"SELECT DISTINCT null_wis FROM {_NSCHEMA}.null_scores") == [(-1.0,)]
+        assert _count(score_eval_db, "mymodel_abcd1234efgh5678_scores") == 2
+
+    def test_skip_models_keeps_model_scores(self, score_eval_db):
+        _run_score(score_eval_db)
+        score_eval_db.run(f"UPDATE {_NSCHEMA}.mymodel_abcd1234efgh5678_scores SET wis = -1")
+        score_eval_db.run(f"DELETE FROM {_NSCHEMA}.null_scores")
+        _run_score(score_eval_db, score_models=False)
+        assert score_eval_db.get_records(
+            f"SELECT DISTINCT wis FROM {_NSCHEMA}.mymodel_abcd1234efgh5678_scores"
+        ) == [(-1.0,)]
+        assert _count(score_eval_db, "null_scores") == 2
+
     def test_model_score_table_has_two_rows(self, score_eval_db):
         # ca@h=-1, ca@h=0
         _run_score(score_eval_db)
@@ -195,6 +232,17 @@ class TestScoreNowcastEvaluation:
             f"SELECT COUNT(*) FROM {_NSCHEMA}.null_fill_forward_scores"
         )
         assert rows[0][0] == 2
+
+    def test_truth_skips_geo_types_without_predictions(self, score_eval_db):
+        _run_score(score_eval_db)
+        rows = score_eval_db.get_records(f"SELECT DISTINCT geo_type FROM {_NSCHEMA}.truth_tmp")
+        assert rows == [("state",)]
+
+    def test_null_skips_geo_types_without_predictions(self, score_eval_db):
+        _run_score(score_eval_db)
+        for table in ("null_scores", "null_fill_forward_scores"):
+            rows = score_eval_db.get_records(f"SELECT DISTINCT geo_type FROM {_NSCHEMA}.{table}")
+            assert rows == [("state",)]
 
     def test_null_wis_at_horizon_minus_one(self, score_eval_db):
         # as-of value 95.0 vs final truth 100.0 → |95 - 100| = 5.0
@@ -248,8 +296,8 @@ class TestScoreNowcastEvaluation:
         rows = score_eval_db.get_records(
             f"SELECT COUNT(*) FROM {_NSCHEMA}.null_scores"
         )
-        # No predictions → horizon bounds default to (-12, 0), null scored over that range.
-        assert rows[0][0] >= 0  # doesn't blow up; null scores may or may not land depending on data coverage
+        # No predictions, so no geo types to score the null nowcast for.
+        assert rows[0][0] == 0
 
 
 # ---------------------------------------------------------------------------
@@ -294,6 +342,17 @@ def fill_method_db(pg_hook_delphi):
             ('pct', '2024-01-03', 'hhs', '1', 'zero', 200.0, FALSE, '2024-01-05', NULL)
     """)
     hook.run(f"INSERT INTO {_FILL_VSCHEMA}.metadata_{_VTABLE}_all_versions VALUES ('2024-01-10')")
+    # The null nowcast only scores geo types that a model predicts.
+    hook.run(f"""
+        CREATE TABLE {_FILL_NSCHEMA}.mymodel_abcd1234efgh5678 (
+            report_time DATE, reference_time DATE, horizon INTEGER, geo_type TEXT, geo_value TEXT,
+            signal TEXT, output_type TEXT, output_type_id TEXT, value DOUBLE PRECISION
+        )
+    """)
+    hook.run(f"""
+        INSERT INTO {_FILL_NSCHEMA}.mymodel_abcd1234efgh5678 VALUES
+            ('2024-01-10', '2024-01-03', -1, 'hhs', '1', 'pct', 'quantile', '0.50', 100.0)
+    """)
 
     yield hook
 
@@ -312,7 +371,7 @@ def test_fill_method_filter_scores_only_the_selected_fill(fill_method_db):
         start_date="2024-01-10",
         end_date="2024-01-10",
         lookback_days=70,
-        artifacts=[],
+        artifacts=[("mymodel", "abcd1234efgh5678")],
         truth_query=Path("include/sql/nowcasting/truth_query.sql")
         .read_text()
         .format(versioned_schema=_FILL_VSCHEMA, versioned_table=_VTABLE, dow=_DOW, fill_method_filter=clause),
@@ -322,6 +381,11 @@ def test_fill_method_filter_scores_only_the_selected_fill(fill_method_db):
     row = fill_method_db.get_first(f"SELECT null_wis FROM {_FILL_NSCHEMA}.null_scores WHERE horizon = -1")
     assert row is not None
     assert pytest.approx(row[0]) == 5.0
+
+
+def test_geo_type_filter_clause():
+    assert geo_type_filter(set()) == "AND FALSE"
+    assert geo_type_filter({"state", "nation"}) == "AND v.geo_type IN ('nation', 'state')"
 
 
 def test_fill_method_filter_clause():

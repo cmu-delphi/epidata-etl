@@ -2,9 +2,10 @@
 
 Pure polars transform helpers are testable standalone.  ``assemble_evaluation_data``
 wraps the DB reads and calls them in sequence, accepting any object with
-``.get_records(sql, parameters=None)``, ``.get_first(sql, parameters=None)``,
-and ``.run(sql_or_list)`` — both ``PostgresHookDelphi`` and the thin adapter
-in ``tools/render_nowcast_eval.py`` satisfy this interface.
+``.get_polars_df(sql, parameters=None)`` and ``.get_first(sql, parameters=None)``
+— both ``PostgresHookDelphi`` and the thin adapter in
+``tools/render_nowcast_eval.py`` satisfy this interface.
+Bulk reads go through ``get_polars_df`` (Arrow), not ``get_records``.
 """
 
 from dataclasses import dataclass
@@ -355,41 +356,29 @@ def build_coverage_from_preds(
 # ---------------------------------------------------------------------------
 
 
-def _read_null_scores(
+def _read_frame(hook, sql: str, schema: dict, parameters=None) -> pl.DataFrame:
+    return hook.get_polars_df(sql, parameters).cast(schema).select(list(schema))
+
+
+def read_null_scores(
     hook,
     nowcasts_schema: str,
     table: str,
     nowcaster_label: str,
-    artifacts: list[tuple[str, str]],
+    score_tables: list[str],
     eval_signals: list[str],
     start_date: str,
     end_date: str,
 ) -> pl.DataFrame | None:
+    """Read null scores only for the keys that at least one model scored.
+
+    The null tables hold every geo in the versioned data, but all consumers
+    inner-join null rows onto model rows. The semi-join keeps the excess in
+    Postgres.
+    """
     full_table = f"{nowcasts_schema}.{table}"
-    if hook.get_first("SELECT to_regclass(%s)", parameters=(full_table,))[0] is None:
+    if not score_tables or hook.get_first("SELECT to_regclass(%s)", parameters=(full_table,))[0] is None:
         return None
-    # A registered artifact has no score table if its model produced no predictions.
-    scored_artifacts = [
-        (nc, aid)
-        for nc, aid in artifacts
-        if hook.get_first("SELECT to_regclass(%s)", parameters=(f"{nowcasts_schema}.{nc}_{aid}_scores",))[0] is not None
-    ]
-    if scored_artifacts:
-        bounds_row = hook.get_first(
-            "SELECT MIN(lo), MAX(hi) FROM ("
-            + " UNION ALL ".join(
-                f"SELECT MIN(horizon) AS lo, MAX(horizon) AS hi"
-                f" FROM {nowcasts_schema}.{nc}_{aid}_scores"
-                f" WHERE report_time BETWEEN %s AND %s"
-                for nc, aid in scored_artifacts
-            )
-            + ") _bounds",
-            parameters=[val for _ in scored_artifacts for val in (start_date, end_date)],
-        )
-    else:
-        bounds_row = None
-    null_min = bounds_row[0] if bounds_row and bounds_row[0] is not None else -12
-    null_max = max(bounds_row[1], 0) if bounds_row and bounds_row[1] is not None else 0
 
     has_col = (
         hook.get_first(
@@ -401,20 +390,26 @@ def _read_null_scores(
         > 0
     )
     select_col = "null_data_available" if has_col else "NULL::boolean AS null_data_available"
-    rows = hook.get_records(
-        f"""
-        SELECT signal, report_time, reference_time,
-               COALESCE(horizon, (reference_time - report_time) / 7) AS horizon,
-               geo_type, geo_value, null_wis, null_log_wis, {select_col}
-        FROM {full_table}
-        WHERE report_time BETWEEN %s AND %s
-          AND signal = ANY(%s)
-          AND COALESCE(horizon, (reference_time - report_time) / 7) BETWEEN %s AND %s
-        """,
-        parameters=(start_date, end_date, eval_signals, null_min, null_max),
+    model_keys = " UNION ".join(
+        f"SELECT signal, report_time, reference_time, geo_type, geo_value"
+        f" FROM {nowcasts_schema}.{score_table} WHERE report_time BETWEEN %s AND %s"
+        for score_table in score_tables
     )
     return (
-        pl.DataFrame(rows, schema=_NULL_SCORE_SCHEMA, orient="row")
+        _read_frame(
+            hook,
+            f"""
+            SELECT signal, report_time, reference_time,
+                   COALESCE(horizon, (reference_time - report_time) / 7) AS horizon,
+                   geo_type, geo_value, null_wis, null_log_wis, {select_col}
+            FROM {full_table}
+            WHERE report_time BETWEEN %s AND %s
+              AND signal = ANY(%s)
+              AND (signal, report_time, reference_time, geo_type, geo_value) IN ({model_keys})
+            """,
+            _NULL_SCORE_SCHEMA,
+            parameters=(start_date, end_date, eval_signals, *[start_date, end_date] * len(score_tables)),
+        )
         .with_columns(
             nowcaster=pl.lit(nowcaster_label),
             artifact_id=pl.lit("null"),
@@ -454,7 +449,7 @@ def assemble_evaluation_data(
     Parameters
     ----------
     hook:
-        Object with ``.get_records``, ``.get_first``, and ``.run`` — satisfied
+        Object with ``.get_polars_df`` and ``.get_first`` — satisfied
         by both ``PostgresHookDelphi`` and the adapter in render_nowcast_eval.py.
     artifacts:
         ``(nowcaster, artifact_id)`` pairs to load scores and predictions for.
@@ -466,29 +461,32 @@ def assemble_evaluation_data(
     truth_query:
         Pre-rendered truth SELECT returning
         ``(signal, reference_time, geo_type, geo_value, true_value)``.
+        Only the geo types in the model scores are read.
     fill_method_filter:
         An ``AND fill_method IN (...)`` clause for the versioned context read,
         or an empty string; see ``evaluation_dag.fill_method_filter``.
     """
     # --- Model scores --------------------------------------------------------
     frames = []
+    score_tables = []
     for nowcaster, artifact_id in artifacts:
         score_table = f"{nowcaster}_{artifact_id}_scores"
+        # A registered artifact has no score table if its model produced no predictions.
         if hook.get_first("SELECT to_regclass(%s)", parameters=(f"{nowcasts_schema}.{score_table}",))[0] is None:
             continue
-        rows = hook.get_records(
-            f"""
-            SELECT signal, report_time, reference_time, horizon,
-                   geo_type, geo_value, wis, ae_median, l1_calibration, log_wis
-            FROM {nowcasts_schema}.{score_table}
-            WHERE report_time BETWEEN %s AND %s
-            """,
-            parameters=(start_date, end_date),
-        )
+        score_tables.append(score_table)
         frames.append(
-            pl.DataFrame(rows, schema=_SCORE_SCHEMA, orient="row").with_columns(
-                nowcaster=pl.lit(nowcaster), artifact_id=pl.lit(artifact_id)
-            )
+            _read_frame(
+                hook,
+                f"""
+                SELECT signal, report_time, reference_time, horizon,
+                       geo_type, geo_value, wis, ae_median, l1_calibration, log_wis
+                FROM {nowcasts_schema}.{score_table}
+                WHERE report_time BETWEEN %s AND %s
+                """,
+                _SCORE_SCHEMA,
+                parameters=(start_date, end_date),
+            ).with_columns(nowcaster=pl.lit(nowcaster), artifact_id=pl.lit(artifact_id))
         )
     model_scores = (
         pl.concat(frames)
@@ -499,15 +497,15 @@ def assemble_evaluation_data(
     annotated_configs = [cfg for cfg in annotated_configs if cfg.get("artifact_id") in active_ids]
 
     # --- Null scores ---------------------------------------------------------
-    zero_null_df = _read_null_scores(
-        hook, nowcasts_schema, "null_scores", "null", artifacts, eval_signals, start_date, end_date
+    zero_null_df = read_null_scores(
+        hook, nowcasts_schema, "null_scores", "null", score_tables, eval_signals, start_date, end_date
     )
-    ff_null_df = _read_null_scores(
+    ff_null_df = read_null_scores(
         hook,
         nowcasts_schema,
         "null_fill_forward_scores",
         "null_fill_forward",
-        artifacts,
+        score_tables,
         eval_signals,
         start_date,
         end_date,
@@ -515,12 +513,16 @@ def assemble_evaluation_data(
     scores = merge_score_frames(model_scores, zero_null_df, ff_null_df)
 
     # --- Versioning summary --------------------------------------------------
-    versioning_rows = hook.get_records(versioning_sql)
-    versioning = pl.DataFrame(versioning_rows, schema=_VERSIONING_SCHEMA, orient="row")
+    versioning = _read_frame(hook, versioning_sql, _VERSIONING_SCHEMA)
 
     # --- Truth ---------------------------------------------------------------
-    truth_rows = hook.get_records(truth_query)
-    truth_df = pl.DataFrame(truth_rows, schema=_TRUTH_SCHEMA, orient="row")
+    # Postgres pushes the geo_type filter down into the truth query's scan.
+    truth_df = _read_frame(
+        hook,
+        f"SELECT * FROM ({truth_query}\n) truth WHERE geo_type = ANY(%s)",
+        _TRUTH_SCHEMA,
+        parameters=(sorted(model_scores["geo_type"].unique().to_list()),),
+    )
 
     # --- Raw predictions -----------------------------------------------------
     null_counts: dict[str, int] = {}
@@ -530,7 +532,8 @@ def assemble_evaluation_data(
         pred_table = f"{nowcaster}_{artifact_id}"
         if hook.get_first("SELECT to_regclass(%s)", parameters=(f"{nowcasts_schema}.{pred_table}",))[0] is None:
             continue
-        rows = hook.get_records(
+        frame = _read_frame(
+            hook,
             f"""
             SELECT signal, report_time, reference_time, horizon,
                    geo_type, geo_value,
@@ -540,10 +543,11 @@ def assemble_evaluation_data(
             WHERE output_type = 'quantile'
               AND report_time BETWEEN %s AND %s
             """,
+            _PRED_SCHEMA,
             parameters=(start_date, end_date),
         )
-        if rows:
-            frame = pl.DataFrame(rows, schema=_PRED_SCHEMA, orient="row").with_columns(
+        if not frame.is_empty():
+            frame = frame.with_columns(
                 nowcaster=pl.lit(nowcaster),
                 artifact_id=pl.lit(artifact_id),
                 model=pl.lit(f"{nowcaster}/{artifact_id[:8]}"),
@@ -598,7 +602,8 @@ def assemble_evaluation_data(
         all_geo_values = pair_scores["geo_value"].unique().to_list()
         origin_max = pair_scores["report_time"].max()
         origin_min = pair_scores["report_time"].min()
-        versioned_rows = hook.get_records(
+        versioned_df = _read_frame(
+            hook,
             f"""
             SELECT signal,
                    (time_value::date
@@ -615,6 +620,7 @@ def assemble_evaluation_data(
                    - mod(EXTRACT(DOW FROM time_value::date)::int - %s + 7, 7)
                   ) BETWEEN %s AND %s
             """,
+            _VERSIONED_SCHEMA,
             parameters=(
                 dow_int,
                 all_geo_values,
@@ -624,8 +630,6 @@ def assemble_evaluation_data(
                 str(origin_max + timedelta(weeks=10)),
             ),
         )
-        if versioned_rows:
-            versioned_df = pl.DataFrame(versioned_rows, schema=_VERSIONED_SCHEMA, orient="row")
 
     revision_ranks = pl.DataFrame(
         schema={

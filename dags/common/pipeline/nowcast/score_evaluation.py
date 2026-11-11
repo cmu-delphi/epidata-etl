@@ -31,6 +31,18 @@ def compute_horizon_bounds(
     return min(vals), max(max(vals), default_max)
 
 
+def geo_type_filter(geo_types: set[str]) -> str:
+    """Return an ``AND v.geo_type IN (...)`` clause for *geo_types*.
+
+    The null nowcast is only a baseline for the models, so an empty set
+    gives a clause that matches no rows.
+    """
+    if not geo_types:
+        return "AND FALSE"
+    quoted = ", ".join(f"'{geo_type}'" for geo_type in sorted(geo_types))
+    return f"AND v.geo_type IN ({quoted})"
+
+
 def score_nowcast_evaluation(
     hook,
     *,
@@ -44,8 +56,13 @@ def score_nowcast_evaluation(
     artifacts: list[tuple[str, str]],
     truth_query: str,
     fill_method_filter: str = "",
+    score_models: bool = True,
+    score_null: bool = True,
 ) -> None:
     """Score model predictions and the null nowcast, then compute rel_wis.
+
+    Both kinds of score table keep the rows outside [start_date, end_date],
+    so a skipped kind keeps the scores of earlier runs.
 
     Parameters
     ----------
@@ -68,59 +85,77 @@ def score_nowcast_evaluation(
     truth_query:
         A fully-rendered SQL SELECT that returns ``(signal, reference_time,
         geo_type, geo_value, true_value)`` — built from ``truth_query.sql``.
+        Only the geo types that the models predict are kept.
     fill_method_filter:
         An ``AND fill_method IN (...)`` clause for the null nowcast's versioned
         reads, or an empty string; see ``evaluation_dag.fill_method_filter``.
+    score_models, score_null:
+        If False, do not write the model score tables or the null score
+        tables, respectively.
     """
     date_params = {"start_date": start_date, "end_date": end_date}
     truth_tmp = f"{nowcasts_schema}.truth_tmp"
 
-    hook.run([f"DROP TABLE IF EXISTS {truth_tmp}", f"CREATE TABLE {truth_tmp} AS {truth_query}"])
-
-    scored_tables: list[str] = []
+    prediction_tables: list[str] = []
+    per_model_bounds: list[tuple[int | None, int | None]] = []
+    model_geo_types: set[str] = set()
     for nowcaster, artifact_id in artifacts:
         table = f"{nowcaster}_{artifact_id}"
         if hook.get_first("SELECT to_regclass(%s)", parameters=(f"{nowcasts_schema}.{table}",))[0] is None:
             log.info("Prediction table %s.%s not found, skipping", nowcasts_schema, table)
             continue
-        score_table = f"{table}_scores"
-        sql = (
-            (_SQL_DIR / "score_table_ddl.sql")
-            .read_text()
-            .format(
-                schema=nowcasts_schema,
-                score_table=score_table,
-            )
-        )
-        log.info("Creating score table %s.%s", nowcasts_schema, score_table)
-        hook.run(sql)
-        sql = (
-            (_SQL_DIR / "compute_scores.sql")
-            .read_text()
-            .format(
-                schema=nowcasts_schema,
-                table=table,
-                score_table=score_table,
-                truth_table=truth_tmp,
-            )
-        )
-        hook.run(sql, parameters=date_params)
-        scored_tables.append(score_table)
-
-    hook.run((_SQL_DIR / "null_score_ddl.sql").read_text().format(schema=nowcasts_schema))
-
-    per_model_bounds: list[tuple[int | None, int | None]] = []
-    for nowcaster, artifact_id in artifacts:
-        table = f"{nowcaster}_{artifact_id}"
-        if hook.get_first("SELECT to_regclass(%s)", parameters=(f"{nowcasts_schema}.{table}",))[0] is None:
-            continue
+        prediction_tables.append(table)
         row = hook.get_first(
-            f"SELECT MIN(horizon), MAX(horizon) FROM {nowcasts_schema}.{table}"
+            f"SELECT MIN(horizon), MAX(horizon), array_agg(DISTINCT geo_type) FROM {nowcasts_schema}.{table}"
             f" WHERE report_time BETWEEN %(start_date)s AND %(end_date)s",
             parameters=date_params,
         )
         if row and row[0] is not None:
             per_model_bounds.append((row[0], row[1]))
+            model_geo_types.update(row[2])
+    log.info("Model geo types: %s", sorted(model_geo_types))
+
+    # Postgres pushes the geo_type filter down into the truth query's scan.
+    hook.run(
+        [
+            f"DROP TABLE IF EXISTS {truth_tmp}",
+            f"CREATE TABLE {truth_tmp} AS SELECT * FROM ({truth_query}\n) truth WHERE geo_type = ANY(%(geo_types)s)",
+        ],
+        parameters={"geo_types": sorted(model_geo_types)},
+    )
+
+    if score_models:
+        for table in prediction_tables:
+            score_table = f"{table}_scores"
+            sql = (
+                (_SQL_DIR / "score_table_ddl.sql")
+                .read_text()
+                .format(
+                    schema=nowcasts_schema,
+                    score_table=score_table,
+                )
+            )
+            log.info("Creating score table %s.%s", nowcasts_schema, score_table)
+            hook.run(sql)
+            sql = (
+                (_SQL_DIR / "compute_scores.sql")
+                .read_text()
+                .format(
+                    schema=nowcasts_schema,
+                    table=table,
+                    score_table=score_table,
+                    truth_table=truth_tmp,
+                )
+            )
+            hook.run(sql, parameters=date_params)
+    else:
+        log.info("Skipping model scoring")
+
+    if not score_null:
+        log.info("Skipping null nowcast scoring")
+        return
+
+    hook.run((_SQL_DIR / "null_score_ddl.sql").read_text().format(schema=nowcasts_schema))
 
     min_horizon, max_horizon = compute_horizon_bounds(per_model_bounds)
     log.info("Null nowcast horizon range: [%d, %d]", min_horizon, max_horizon)
@@ -134,6 +169,7 @@ def score_nowcast_evaluation(
         end_date=end_date,
         lookback_days=lookback_days,
         fill_method_filter=fill_method_filter,
+        geo_type_filter=geo_type_filter(model_geo_types),
     )
     hook.run([s.strip() for s in setup_sql.split(";") if s.strip()])
 
@@ -143,6 +179,8 @@ def score_nowcast_evaluation(
             null_table=null_table,
             truth_table=truth_tmp,
             dow=dow,
+            start_date=start_date,
+            end_date=end_date,
             min_horizon=min_horizon,
             max_horizon=max_horizon,
             missing_fill=missing_fill,

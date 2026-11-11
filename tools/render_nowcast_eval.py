@@ -1,11 +1,13 @@
 # /// script
 # requires-python = ">=3.12"
 # dependencies = [
+#     "adbc-driver-postgresql>=1.13.0",
 #     "altair>=5.5.0",
 #     "jinja2>=3.1",
 #     "marimo==0.23.9",
 #     "polars>=1.0.0",
 #     "psycopg2-binary>=2.9",
+#     "pyarrow>=20.0",
 #     "typer>=0.21.1",
 # ]
 # ///
@@ -30,10 +32,12 @@ import sys
 import tempfile
 from pathlib import Path
 
+import adbc_driver_postgresql.dbapi
 import polars as pl
 import psycopg2
 import typer
 from jinja2 import Environment
+from psycopg2.extensions import make_dsn
 
 app = typer.Typer()
 
@@ -46,8 +50,15 @@ class _Psycopg2HookAdapter:
     """Thin adapter so psycopg2 connections satisfy the hook interface used by
     ``assemble_evaluation_data`` (get_records / get_first / run)."""
 
-    def __init__(self, conn):
+    def __init__(self, conn, dsn: str):
         self._conn = conn
+        self._dsn = dsn
+
+    def get_polars_df(self, sql, parameters=None) -> pl.DataFrame:
+        with self._conn.cursor() as cur:
+            query = cur.mogrify(sql, parameters).decode()
+        with adbc_driver_postgresql.dbapi.connect(self._dsn) as adbc_conn:
+            return pl.read_database(query, adbc_conn)
 
     def get_records(self, sql, parameters=None):
         with self._conn.cursor() as cur:
@@ -132,9 +143,10 @@ def render(
     _exclude_geos = pipeline_exclude_geos + [tuple(pair.split(":", 1)) for pair in (exclude_geo or [])]
     notebook_path = "include/nowcasting/evaluation_notebook.md"
 
-    conn = psycopg2.connect(host=db_host, port=db_port, user=db_user, password=db_password, dbname=db_name)
+    dsn = make_dsn(host=db_host, port=db_port, user=db_user, password=db_password, dbname=db_name)
+    conn = psycopg2.connect(dsn)
     try:
-        hook = _Psycopg2HookAdapter(conn)
+        hook = _Psycopg2HookAdapter(conn, dsn)
         annotated_configs = annotate_artifact_ids(hook, eval_configs, preferred_dow, pipeline)
         artifacts = [(cfg["model"], cfg["artifact_id"]) for cfg in annotated_configs if cfg["artifact_id"] is not None]
         typer.echo(f"Found {len(artifacts)} registered artifact(s)")

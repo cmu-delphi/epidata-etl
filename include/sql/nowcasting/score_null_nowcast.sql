@@ -3,10 +3,15 @@
 --
 -- Jinja variables: schema, null_table, truth_table,
 --                  dow (PostgreSQL DOW int),
+--                  start_date, end_date (date strings, inclusive),
 --                  min_horizon, max_horizon (ints),
 --                  missing_fill (SQL expression: either 0 or mr.value).
+--
+-- Only the rows in the scoring window are replaced, so the table keeps the
+-- scores of earlier windows, the same as the model score tables.
 
-TRUNCATE {{ schema }}.{{ null_table }};
+DELETE FROM {{ schema }}.{{ null_table }}
+WHERE report_time BETWEEN '{{ start_date }}'::date AND '{{ end_date }}'::date;
 
 INSERT INTO {{ schema }}.{{ null_table }}
     (signal, report_time, reference_time, horizon, geo_type, geo_value, null_wis, null_log_wis, null_data_available)

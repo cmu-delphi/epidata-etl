@@ -6,7 +6,10 @@
 --                  dow (PostgreSQL DOW int, Sun=0..Sat=6),
 --                  start_date, end_date (date strings, inclusive),
 --                  lookback_days (int — limits reference_time lookback per origin date),
---                  fill_method_filter (an "AND fill_method IN (...)" clause, or empty).
+--                  fill_method_filter (an "AND fill_method IN (...)" clause, or empty),
+--                  geo_type_filter (an "AND v.geo_type IN (...)" clause for the geo types
+--                  that the models predict, from score_evaluation.geo_type_filter).
+-- Do not put semicolons in comments: score_evaluation.py splits this file on them.
 
 DROP TABLE IF EXISTS {{ schema }}.report_times_tmp;
 CREATE TABLE {{ schema }}.report_times_tmp AS
@@ -29,6 +32,7 @@ JOIN {{ schema }}.report_times_tmp r
  AND (v.report_ts_nominal_end IS NULL OR v.report_ts_nominal_end > r.report_ts_nominal_start)
 WHERE v.is_deleted = FALSE
   {{ fill_method_filter }}
+  {{ geo_type_filter }}
   AND v.time_value::date - mod(EXTRACT(DOW FROM v.time_value::date)::int - {{ dow }} + 7, 7)
       >= (r.report_ts_nominal_start::date
           - mod(EXTRACT(DOW FROM r.report_ts_nominal_start::date)::int - {{ dow }} + 7, 7))

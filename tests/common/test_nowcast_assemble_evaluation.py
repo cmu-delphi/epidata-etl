@@ -1,10 +1,12 @@
 """Tests for nowcast evaluation assembly helpers.
 
-All tests here are pure (no database) — they exercise the polars transform
+Most tests are pure (no database) — they exercise the polars transform
 functions extracted from the render_evaluation_notebook task.
+The ``read_null_scores`` tests need the local postgres and skip without it.
 """
 
 from datetime import date
+from pathlib import Path
 
 import polars as pl
 import pytest
@@ -18,6 +20,7 @@ from dags.common.pipeline.nowcast.assemble_evaluation import (
     compute_revision_ranks,
     compute_supplemental_ranks,
     merge_score_frames,
+    read_null_scores,
     select_fan_pairs,
 )
 
@@ -632,3 +635,78 @@ class TestBuildFanPredictions:
         assert pytest.approx(row["true_value"]) == 100.0
         assert pytest.approx(row["mean_rwis"]) == 0.45
         assert row["as_of_value"] is None  # versioned_df is empty
+
+
+# ---------------------------------------------------------------------------
+# read_null_scores — integration (requires local postgres)
+# ---------------------------------------------------------------------------
+
+_NULL_NSCHEMA = "test_assemble_null_nowcasts"
+
+
+@pytest.fixture
+def null_scores_db(pg_hook_delphi):
+    """One model score table with a state row, and a null table with extra keys.
+
+    Null rows that are not in the model scores: the county row, the state row
+    at a different reference_time, and the row for a signal that is not evaluated.
+    """
+    hook = pg_hook_delphi
+    hook.run(f"CREATE SCHEMA IF NOT EXISTS {_NULL_NSCHEMA}")
+    hook.run(
+        Path("include/sql/nowcasting/null_score_ddl.sql").read_text().format(schema=_NULL_NSCHEMA)
+    )
+    hook.run(
+        Path("include/sql/nowcasting/score_table_ddl.sql")
+        .read_text()
+        .format(schema=_NULL_NSCHEMA, score_table="mymodel_abcd1234efgh5678_scores")
+    )
+    hook.run(f"""
+        INSERT INTO {_NULL_NSCHEMA}.mymodel_abcd1234efgh5678_scores
+            (signal, report_time, reference_time, horizon, geo_type, geo_value, wis, ae_median)
+        VALUES ('flu', '2024-01-10', '2024-01-03', -1, 'state', 'ca', 1.0, 1.0)
+    """)
+    hook.run(f"""
+        INSERT INTO {_NULL_NSCHEMA}.null_scores
+            (signal, report_time, reference_time, horizon, geo_type, geo_value,
+             null_wis, null_log_wis, null_data_available)
+        VALUES
+            ('flu', '2024-01-10', '2024-01-03', -1, 'state',  'ca',    5.0, 0.5, TRUE),
+            ('flu', '2024-01-10', '2023-12-27', -2, 'state',  'ca',    6.0, 0.6, TRUE),
+            ('flu', '2024-01-10', '2024-01-03', -1, 'county', '06001', 7.0, 0.7, TRUE),
+            ('rsv', '2024-01-10', '2024-01-03', -1, 'state',  'ca',    8.0, 0.8, TRUE)
+    """)
+    yield hook
+    hook.run(f"DROP SCHEMA IF EXISTS {_NULL_NSCHEMA} CASCADE")
+
+
+class TestReadNullScores:
+    def _read(self, hook, score_tables):
+        return read_null_scores(
+            hook, _NULL_NSCHEMA, "null_scores", "null", score_tables, ["flu"], "2024-01-01", "2024-12-31"
+        )
+
+    def test_keeps_only_model_scored_keys(self, null_scores_db):
+        result = self._read(null_scores_db, ["mymodel_abcd1234efgh5678_scores"])
+        assert result is not None
+        assert result.select(_BASE_JOIN_COLS).rows() == [("flu", date(2024, 1, 10), date(2024, 1, 3), "state", "ca")]
+        row = result.row(0, named=True)
+        assert row["wis"] == 5.0
+        assert row["horizon"] == -1
+        assert row["nowcaster"] == "null"
+
+    def test_no_score_tables_returns_none(self, null_scores_db):
+        assert self._read(null_scores_db, []) is None
+
+    def test_missing_null_table_returns_none(self, null_scores_db):
+        result = read_null_scores(
+            null_scores_db,
+            _NULL_NSCHEMA,
+            "no_such_table",
+            "null",
+            ["mymodel_abcd1234efgh5678_scores"],
+            ["flu"],
+            "2024-01-01",
+            "2024-12-31",
+        )
+        assert result is None

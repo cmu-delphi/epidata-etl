@@ -115,7 +115,16 @@ def make_nowcast_evaluation_dag(
         params={
             "start_date": Param(type="string", format="date"),
             "end_date": Param(type="string", format="date"),
-            "force_score": Param(type="boolean", default=False),
+            "force_score": Param(
+                type="boolean",
+                default=False,
+                description="Score the models even if this run made no new nowcasts, e.g. after truth revisions.",
+            ),
+            "force_null_score": Param(
+                type="boolean",
+                default=False,
+                description="Score the null nowcast even if this run made no new nowcasts.",
+            ),
             "signals": Param(
                 type="array",
                 default=[],
@@ -221,10 +230,20 @@ def make_nowcast_evaluation_dag(
                 )
 
         @task(trigger_rule="none_failed_min_one_success")
-        def score(**context):
-            """Score model predictions and the null nowcast, then compute rel_wis."""
+        def score(grid: list[dict], **context):
+            """Score model predictions and the null nowcast, then compute rel_wis.
+
+            Each kind is scored only if this run made new nowcasts or its force param is set.
+            The score tables keep earlier scores, so the render task can always run.
+            """
             from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
             from dags.common.pipeline.nowcast.score_evaluation import score_nowcast_evaluation
+
+            score_models = bool(grid) or context["params"]["force_score"]
+            score_null = bool(grid) or context["params"]["force_null_score"]
+            if not (score_models or score_null):
+                print("No new nowcasts and no force param set; keeping the existing scores")
+                return
 
             hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
             start_date = context["params"]["start_date"]
@@ -250,6 +269,8 @@ def make_nowcast_evaluation_dag(
                 artifacts=artifacts,
                 truth_query=_truth_query,
                 fill_method_filter=_fill_method_filter,
+                score_models=score_models,
+                score_null=score_null,
             )
 
         @task
@@ -467,16 +488,11 @@ def make_nowcast_evaluation_dag(
                     local_index.write_text(index_html)
                     print(f"Saved local index to {local_index}")
 
-        @task
-        def score_gate(grid: list[dict], **context) -> None:
-            # ensures the score section always runs
-            return
-
         grid = build_run_grid(get_report_dates())
         init_nowcast_registry() >> grid
-        gate = score_gate(grid)
         runs = run_nowcast.expand(run_specs=batch_run_grid(grid))
-        scored = score()
-        [gate, runs] >> scored >> render_evaluation_notebook()
+        # An empty grid skips runs; the grid upstream still lets score run.
+        scored = score(grid)
+        runs >> scored >> render_evaluation_notebook()
 
     return dag_obj
