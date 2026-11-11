@@ -29,6 +29,8 @@ PARAMS = {
         "reference_col": "denom",
         "keep_geos": ("county", "nation"),
         "keep_specific_keys": [],
+        # If empty, signal names should be returned unchanged.
+        "sig_name_map": (),
     }
 }
 

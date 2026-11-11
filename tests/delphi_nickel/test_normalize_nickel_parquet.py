@@ -58,6 +58,7 @@ def normalize(pg_hook_delphi, tmp_path):
                 **dict(
                     zip(("date_from", "date_to"), normalize_date_bounds(SOURCE_DATE, time_window_days, chunk_end))
                 ),
+                "global_min_date": "2010-01-01",
                 "geo_cols": list(CONST.RAW_LOCATION_COLUMNS) + ["age_group"],
                 "encountertypes_to_keep": tuple(CONST.ENCOUNTERTYPES_MAP),
                 "encountertype_map": list(CONST.ENCOUNTERTYPES_MAP.items()),
@@ -176,9 +177,9 @@ def test_history_chunk_keeps_only_its_span(normalize):
     assert sorted(result["time_value"].unique().to_list()) == [warmup_start, chunk_end, pad_end]
 
 
-def test_history_chunk_still_drops_junk_dates_before_2010(normalize):
-    result = normalize([_raw_row(day=date(2009, 12, 31)), _raw_row(day=date(2010, 1, 1))], time_window_days=7000)
-    assert result["time_value"].unique().to_list() == [date(2010, 1, 1)]
+def test_history_chunk_still_drops_junk_dates_before_2015(normalize):
+    result = normalize([_raw_row(day=date(2014, 12, 31)), _raw_row(day=date(2015, 1, 1))], time_window_days=7000)
+    assert result["time_value"].unique().to_list() == [date(2015, 1, 1)]
 
 
 def test_drops_rows_with_every_key_null(normalize):
