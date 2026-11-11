@@ -42,6 +42,9 @@ jobs:
           DEPLOYMENT_COMMENT: ${{ inputs.deployment_comment }}
         run: |
           description="${DEPLOYMENT_COMMENT:-$(git log -1 --format=%s)}"
+          # astronomer/deploy-action pastes the description into a shell script,
+          # so shell syntax in it runs as code.
+          description="$(printf '%s' "${description}" | head -n 1 | tr -d '`$"\\')"
           echo "description=${description}" >> "$GITHUB_OUTPUT"
       - name: Commit .airflowignore changes so we don't have to --force deploy to Astro
         env:
