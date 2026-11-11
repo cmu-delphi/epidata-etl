@@ -107,6 +107,13 @@ UPDATE nickel_versioned.main_audit
     SET signal = 'ari_pct_op_7dav'
     WHERE signal = 'ari_op';
 
+DELETE FROM nickel_versioned.main WHERE
+      (starts_with(signal, "covid") and time_value < '2020-03-01'::DATE)
+      OR time_value < '2015-01-01'::DATE;
+DELETE FROM nickel_versioned.main_audit WHERE
+      (starts_with(signal, "covid") and time_value < '2020-03-01'::DATE)
+      OR time_value < '2015-01-01'::DATE;
+
 ALTER TABLE nickel_versioned.main ENABLE TRIGGER USER;
 
 COMMIT;
