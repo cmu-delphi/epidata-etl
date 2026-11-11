@@ -64,9 +64,9 @@ SIGNAL_ENCOUNTERTYPE_COLUMNS = {
 }
 
 # Map between count signal names and final pct names, e.g. "covid_ed" -> "covid_pct_ed_7dav".
-# Applied in postprocess_to_percent step.
+# Also flu1 -> flu. Applied in postprocess_to_percent step.
 SIGNAL_PCT_COLUMNS = {
-    "_".join((signal, suffix)): "_".join((signal, "pct", suffix, "7dav"))
+    "_".join(("flu" if signal == "flu1" else signal, suffix)): "_".join((signal, "pct", suffix, "7dav"))
     for signal, _ in VALUE_COLUMNS.items() if signal != REFERENCE_COL
     for suffix in set(ENCOUNTERTYPES_MAP.values())
 }
@@ -130,7 +130,7 @@ KEEP_GEOS_LIST_PATH = files(f"dags.delphi_{PIPELINE_ID}.utils") / "geo_keep_list
 # TODO TEMPORARY scaffolding -- see docs/README.md § Temporary scaffolding.
 REFERENCE_DATE_CUTOFF = "2025-01-01"
 
-GLOBAL_REFERENCE_DATE_CUTOFF = "2015-01-02"
+GLOBAL_REFERENCE_DATE_CUTOFF = "2015-01-01"
 # Although we have covid data pre-2020, it should always be 0 (+ DP noise).
 # Remove using this threshold to avoid confusion.
 COVID_REFERENCE_DATE_CUTOFF = "2020-03-01"

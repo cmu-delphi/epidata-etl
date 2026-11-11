@@ -131,6 +131,11 @@ def nickel_geomapping_county(
     )
 
     # Convert to standard long format with geo, fill, signal, etc labels for each row.
+    #
+    # Drop covid data falling before cutoff date (approximately start of the covid pandemic).
+    # Although we get values before that, they're either errors in reporting or complete noise.
+    # This is the only place we need to apply this filter, since all other geos are
+    # derived from the county table.
     pg_hook.run_template(
         sql=f"""
             INSERT INTO {CONST.PIPELINE_ID}.{county_table_name} (
@@ -144,20 +149,10 @@ def nickel_geomapping_county(
             CROSS JOIN LATERAL (
                 VALUES
                     {pairs}
-            ) AS p(signal, value, denom);
-        """,
-        params={},
-        context=context,
-    )
-
-    # Drop covid data falling before cutoff date (approximately start of the covid pandemic).
-    # Although we get values before that, they're either errors in reporting or complete noise.
-    # This is the only place we need to apply this filter, since all other geos are
-    # derived from the county table.
-    pg_hook.run_template(
-        sql=f"""
-            DELETE FROM {CONST.PIPELINE_ID}.{county_table_name} WHERE
-            starts_with(signal, "covid") and time_value < '{CONST.COVID_REFERENCE_DATE_CUTOFF}'::DATE - INTERVAL '{CONST.WARMUP_DAYS} DAYS'
+            ) AS p(signal, value, denom)
+            WHERE
+                NOT (starts_with(signal, 'covid') and time_value < '{CONST.COVID_REFERENCE_DATE_CUTOFF}'::DATE)
+            ;
         """,
         params={},
         context=context,

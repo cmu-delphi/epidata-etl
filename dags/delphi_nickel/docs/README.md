@@ -246,7 +246,7 @@ before release:
   epsilons over every row that person-day can influence. Two easy-to-miss
   multipliers:
   - *Pathogens.* One encounter tested for several pathogens lands in several
-    signals at once (`flu1_ed` and `covid_ed`, and so on). To the extent co-testing
+    signals at once (`flu_pct_ed_7dav` and `covid_pct_ed_7dav`, and so on). To the extent co-testing
     happens, those epsilons add rather than being alternatives.
   - *Age groups.* Normalization emits an `age_group = 'All'` stratum in
     addition to the person's real age bucket, so every person-day appears in
@@ -343,8 +343,10 @@ normalization. See `ENCOUNTERTYPES_MAP` in `utils/constants.py` and the
 
 - `reference_date` can contain junk sentinel values far outside the real range
   (e.g. `1840-12-31`, and `2027-07-15`, a date a year ahead standing in for
-  NULL). Normalization drops future dates and anything before 2015-01-02;
+  NULL). Normalization drops future dates and anything before 2015-01-01 due to low sample size;
   filter on `reference_date` when subsetting by hand.
+- We have covid data reported long before covid diagnosis and lab test codes came out.
+  Drop all data for covid falling before March 1 2020.
 - `age_group` and `encountertype` are the most frequently null columns.
 - ZIP codes round-trip through an int64 Parquet column upstream, so genuine
   zip5s with leading zeros (Holtsville NY 00501/00544, New England,

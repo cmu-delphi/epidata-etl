@@ -17,6 +17,7 @@ WITH tbl_w_clipped_pct AS (
         {% for old_val, new_val in params.sig_name_map -%}
         WHEN '{{ old_val }}' THEN '{{ new_val }}'
         {% endfor -%}
+        ELSE signal
     END AS signal,
     geo_type,
     geo_value,
@@ -33,6 +34,7 @@ WITH tbl_w_clipped_pct AS (
         AND (
             geo_type IN {{ params.keep_geos }}
             {% if params.keep_specific_keys -%}
+            -- Filter sees the original values for 'signal', not the reformatted ones.
             -- IN (VALUES ...) is a hash lookup.
             OR (geo_type, geo_value, signal, age_group) IN (VALUES
                 {% for keep_geo_type, keep_geo_value, keep_signal, keep_age_group in params.keep_specific_keys -%}
