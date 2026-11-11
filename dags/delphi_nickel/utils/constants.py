@@ -66,7 +66,7 @@ SIGNAL_ENCOUNTERTYPE_COLUMNS = {
 # Map between count signal names and final pct names, e.g. "covid_ed" -> "covid_pct_ed_7dav".
 # Also flu1 -> flu. Applied in postprocess_to_percent step.
 SIGNAL_PCT_COLUMNS = {
-    "_".join(("flu" if signal == "flu1" else signal, suffix)): "_".join((signal, "pct", suffix, "7dav"))
+    "_".join((signal, suffix)): "_".join(("flu" if signal == "flu1" else signal, "pct", suffix, "7dav"))
     for signal, _ in VALUE_COLUMNS.items() if signal != REFERENCE_COL
     for suffix in set(ENCOUNTERTYPES_MAP.values())
 }
