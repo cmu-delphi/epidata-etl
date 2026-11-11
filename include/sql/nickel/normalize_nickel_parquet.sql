@@ -26,12 +26,12 @@ WITH filtered AS (
         -- The run's date span (README § Time window), which also drops future dates.
         AND parquet_source.reference_date BETWEEN '{{ params.date_from }}'::DATE AND '{{ params.date_to }}'::DATE
         -- Junk sentinels (README § Data quality).
-        AND parquet_source.reference_date >= '2010-01-01'::DATE
+        AND parquet_source.reference_date >= '{{ params.global_min_date }}'::DATE
 )
 SELECT
     state,
     zip,
-    -- The second grouping set sums every stratum, unknown age (NULL) included, into "All".
+    -- The second grouping set sums every stratum. Unknown age (NULL) is included in the "All" group.
     CASE WHEN GROUPING(age_group) = 1 THEN 'All' ELSE age_group END AS age_group,
     time_value,
     {% for signal_col in params.signal_columns -%}

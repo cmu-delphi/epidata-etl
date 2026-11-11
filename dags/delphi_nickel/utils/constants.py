@@ -122,6 +122,11 @@ KEEP_GEOS_LIST_PATH = files(f"dags.delphi_{PIPELINE_ID}.utils") / "geo_keep_list
 # TODO TEMPORARY scaffolding -- see docs/README.md § Temporary scaffolding.
 REFERENCE_DATE_CUTOFF = "2025-01-01"
 
+GLOBAL_REFERENCE_DATE_CUTOFF = "2015-01-02"
+# Although we have covid data pre-2020, it should always be 0 (+ DP noise).
+# Remove using this threshold to avoid confusion.
+COVID_REFERENCE_DATE_CUTOFF = "2020-03-01"
+
 # Days back from the source date that normalize keeps and versioning scans.
 # The smoother drops each series' first SMOOTHING_WINDOW_DAYS - 1 days, so the
 # warm-up gives the oldest published day a full window. See README § Time window.

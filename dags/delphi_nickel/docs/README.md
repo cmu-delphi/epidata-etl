@@ -343,7 +343,7 @@ normalization. See `ENCOUNTERTYPES_MAP` in `utils/constants.py` and the
 
 - `reference_date` can contain junk sentinel values far outside the real range
   (e.g. `1840-12-31`, and `2027-07-15`, a date a year ahead standing in for
-  NULL). Normalization drops future dates and anything before 2010-01-01;
+  NULL). Normalization drops future dates and anything before 2015-01-02;
   filter on `reference_date` when subsetting by hand.
 - `age_group` and `encountertype` are the most frequently null columns.
 - ZIP codes round-trip through an int64 Parquet column upstream, so genuine

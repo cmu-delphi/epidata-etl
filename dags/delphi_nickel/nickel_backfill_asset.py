@@ -52,7 +52,12 @@ DAG_PARAMS = (
             ),
         ),
         "history_start_date": Param(
-            default="2010-01-01",
+            # Data goes back to 2010 or so, but has very small sample sizes.
+            # Threshold at 2015 instead as a universal cutoff. Some locations
+            # still have low sample size after this, though.
+            #
+            # Covid indicators use a threshold of 2020-03-01 in county geomapping.
+            default=CONST.GLOBAL_REFERENCE_DATE_CUTOFF,
             type="string",
             format="date",
             description="History load only: the oldest reference_date to process.",

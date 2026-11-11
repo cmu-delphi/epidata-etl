@@ -101,6 +101,7 @@ def nickel():
             params={
                 "date_from": date_from,
                 "date_to": date_to,
+                "global_min_date": CONST.GLOBAL_REFERENCE_DATE_CUTOFF,
                 "geo_cols": list(CONST.RAW_LOCATION_COLUMNS.keys()) + ["age_group"],
                 "encountertypes_to_keep": tuple(CONST.ENCOUNTERTYPES_MAP.keys()),
                 # Rename delphi_* buckets to the ip/op/ed signal suffixes.
