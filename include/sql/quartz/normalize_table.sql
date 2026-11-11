@@ -10,7 +10,7 @@ SELECT
     ResultId AS result_id,
     TestNumber AS test_number,
     '{{ params.assay }}' AS assay,
-    DeviceSerNum AS device_id,
+    {{ params.device_serial_column }} AS device_id,
     -- zip5: strip any ZIP+4 suffix / stray characters, keep the first 5 digits.
     LEFT(REGEXP_REPLACE(TRIM(Zip), '[^0-9]', '', 'g'), 5) AS zip5,
     CASE

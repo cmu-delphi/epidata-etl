@@ -1,4 +1,4 @@
-"""Backfill asset DAG for the Quartz Instrument antigen tests (covid + flu).
+"""Backfill asset DAG for the Quartz antigen tests (covid + flu).
 
 Enumerates every drop already sitting in one assay's stash bucket prefix
 within a date range (e.g. historical drops that predate when live ingestion

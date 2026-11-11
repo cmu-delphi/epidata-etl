@@ -1,4 +1,4 @@
-"""Manage the datalake asset for the Quartz Instrument antigen tests (covid + flu).
+"""Manage the datalake asset for the Quartz antigen tests (covid + flu).
 
 Like claims data (delivered via a private SFTP server this repo only scans,
 never fetches from actively -- see `claims_asset.py`), Quartz data arrives
