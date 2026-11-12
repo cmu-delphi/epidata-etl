@@ -341,6 +341,11 @@ def make_nowcast_evaluation_dag(
                 _generated_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
                 s3_hook = S3Hook(aws_conn_id=GLOBAL_CONST.AWS_CONN_ID)
 
+                # Astro DAG bundle paths contain ":" (a timestamp), which splits a PYTHONPATH entry.
+                # A link in the temp dir gives the notebook a path without ":".
+                dags_root_link = str(Path(tmp_dir) / "dags_root")
+                os.symlink(Path(__file__).parent.parent.parent.parent, dags_root_link)
+
                 for signal in sorted(active_signals):
                     sig_scores = scores.filter(pl.col("signal") == signal)
                     sig_predictions = predictions.filter(pl.col("signal") == signal)
@@ -359,11 +364,10 @@ def make_nowcast_evaluation_dag(
                     sig_coverage.write_parquet(coverage_path)
                     sig_versioning.write_parquet(versioning_path)
 
-                    _dags_root = str(Path(__file__).parent.parent.parent.parent)
                     _existing_pp = os.environ.get("PYTHONPATH", "")
                     _base_env = {
                         **os.environ,
-                        "PYTHONPATH": f"{_dags_root}:{_existing_pp}" if _existing_pp else _dags_root,
+                        "PYTHONPATH": f"{dags_root_link}:{_existing_pp}" if _existing_pp else dags_root_link,
                         "NOWCAST_SCORES_PARQUET": str(scores_path),
                         "NOWCAST_VERSIONING_PARQUET": str(versioning_path),
                         "NOWCAST_PREDICTIONS_PARQUET": str(predictions_path),
