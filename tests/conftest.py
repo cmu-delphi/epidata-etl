@@ -114,6 +114,16 @@ def mock_airflow_connections():
                 password="test_pass",
                 port=2222,
             )
+        elif conn_id == "ftp_delphi_default":
+            mock_conn = Connection(
+                conn_id="ftp_delphi_default",
+                conn_type="ssh",
+                host="localhost",
+                login="test_user",
+                password="test_pass",
+                port=2222,
+                extra='{"root_dir": "/claims/receiving"}',
+            )
         else:
             raise ValueError(f"Unknown connection ID: {conn_id}")
         return mock_conn

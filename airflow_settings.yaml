@@ -69,6 +69,10 @@ airflow:
       conn_login: sftp-localdev
       conn_password: replace_this
       conn_port: 2222
+      conn_extra: >
+        {
+          "root_dir": "REPLACE_THIS_FILLER_TEXT"
+        }
     - conn_id: nickel_default
       conn_type: sftp
       conn_host: REPLACE_THIS_FILLER_TEXT

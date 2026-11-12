@@ -1,4 +1,4 @@
-"""Constants for Vendor claims data processing."""
+"""Constants for the claims data processing."""
 
 import os
 
@@ -58,7 +58,19 @@ UNKNOWN_SIGNAL_START_DATE = "2022-08-01"
 DATA_START_DATE = "2019-10-01"
 
 PIPELINE_ID = "claims_data"
-FTP_ROOT_DIR = "/claims/receiving"
+
+
+def get_ftp_root_dir() -> str:
+    """Directory on the SFTP server that holds the vendor deliveries.
+
+    Read from the connection's extra.root_dir, because the path names the
+    vendor and belongs to the server, not to this code. Lazy: fetching a
+    connection hits the metadata DB, which must not happen at DAG-parse time.
+    """
+    from airflow.hooks.base import BaseHook
+
+    return BaseHook.get_connection(FTP_CONN_ID).extra_dejson["root_dir"]
+
 
 VERSIONED_ASSET = Asset(f"{PIPELINE_ID}_versioned_asset")
 
