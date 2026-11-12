@@ -56,7 +56,26 @@ EVAL_CONFIGS = [
             "genuine_training": "fallback",
         },
     },
-    # --- Unpooled DelphiRF comparator -----------------------------------------
+    # --- Unpooled DelphiRF comparators ----------------------------------------
+    # Daily: the shared settings of the first AutoDelphiRF config, with the
+    # DelphiRF settings of the weekly comparator. DelphiRF has no weekday_groups
+    # or pool_by_geo_type.
+    {
+        **_UNIVERSAL,
+        "params": {
+            "temporal_resol": "daily",
+            "ref_lag": 28,
+            "training_days": 365,
+            "lagged_term_list": [7, 14],
+            "smoothed": True,
+            "lambda": 0.1,
+            "lag_pad": 0,
+            "smoothed_target": True,
+            "gamma": 0.1,
+            "lp_solver": "glpk",
+            "genuine_training": "fallback",
+        },
+    },
     {
         **_UNIVERSAL,
         "params": {

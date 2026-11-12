@@ -25,6 +25,7 @@ nssp_nowcast = make_nowcast_dag(
     versioned_table="main",
     preferred_dow="Wed",
     lookback_days=_NSSP_LOOKBACK_DAYS,
+    training_exclusions=CONST.TRAINING_EXCLUSIONS,
     extra_tags=[GLOBAL_CONST.TAG_NOWCAST],
     fill_methods=CONST.NOWCAST_FILL_METHODS,
 )
@@ -35,6 +36,7 @@ nssp_nowcast_backfill = make_versioned_asset_backfill_dag(
     _DATE_QUERY,
     {CONST.PIPELINE_ID: CONST.NOWCAST_CONFIGS},
     preferred_dow="Wed",
+    training_exclusions=CONST.TRAINING_EXCLUSIONS,
     extra_tags=[GLOBAL_CONST.TAG_NOWCAST, GLOBAL_CONST.TAG_BACKFILL],
 )
 
@@ -51,4 +53,5 @@ nssp_nowcast_evaluation = make_nowcast_evaluation_dag(
     max_prediction_value=MAX_PREDICTION_VALUE,
     coverage_horizons=COVERAGE_HORIZONS,
     fill_methods=CONST.NOWCAST_FILL_METHODS,
+    training_exclusions=CONST.TRAINING_EXCLUSIONS,
 )

@@ -53,6 +53,7 @@ nhsn_nowcast_evaluation = make_nowcast_evaluation_dag(
     lookback_days=_NHSN_LOOKBACK_DAYS,
     geo_types=_NHSN_GEO_TYPES,
     exclude_geos=_NHSN_EXCLUDE_GEOS,
+    training_exclusions=CONST.TRAINING_EXCLUSIONS,
     extra_tags=[GLOBAL_CONST.TAG_NOWCAST],
     coverage_horizons=COVERAGE_HORIZONS,
 )
@@ -67,6 +68,7 @@ nhsn_nowcast_evaluation_sat = make_nowcast_evaluation_dag(
     lookback_days=_NHSN_LOOKBACK_DAYS,
     geo_types=_NHSN_GEO_TYPES,
     exclude_geos=_NHSN_EXCLUDE_GEOS,
+    training_exclusions=CONST.TRAINING_EXCLUSIONS,
     extra_tags=[GLOBAL_CONST.TAG_NOWCAST],
     eval_dag_name="nhsn_nowcast_evaluation_sat",
     versioning_notes="",

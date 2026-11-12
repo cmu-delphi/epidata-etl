@@ -59,11 +59,13 @@ def registry_params(nowcast_config: dict, preferred_dow: str, training_exclusion
     }
 
 
-def resolve_artifact_id(hook, nowcast_config: dict, preferred_dow: str, source: str) -> str | None:
+def resolve_artifact_id(
+    hook, nowcast_config: dict, preferred_dow: str, source: str, training_exclusions: list[dict] | None
+) -> str | None:
     """Return the registry artifact ID of *nowcast_config*, or None if it has no registry row.
 
-    Matches on jsonb equality with ``registry_params``. Evaluation runs pass no
-    training exclusions to run_nowcast.R, so the registry row has ``exclusions = []``.
+    Matches on jsonb equality with ``registry_params``, so *training_exclusions*
+    must be the exclusions that the runs passed to run_nowcast.R.
     Raises ValueError if more than one artifact ID matches: jsonb equality ignores
     key order, but the artifact ID hash of run_nowcast.R did not always ignore it.
     """
@@ -74,7 +76,7 @@ def resolve_artifact_id(hook, nowcast_config: dict, preferred_dow: str, source: 
             nowcast_config["model"],
             nowcast_config["signal"],
             source,
-            json.dumps(registry_params(nowcast_config, preferred_dow, None)),
+            json.dumps(registry_params(nowcast_config, preferred_dow, training_exclusions)),
         ),
     )
     if len(rows) > 1:
@@ -85,10 +87,15 @@ def resolve_artifact_id(hook, nowcast_config: dict, preferred_dow: str, source: 
     return rows[0][0] if rows else None
 
 
-def annotate_artifact_ids(hook, nowcast_configs: list[dict], preferred_dow: str, source: str) -> list[dict]:
+def annotate_artifact_ids(
+    hook, nowcast_configs: list[dict], preferred_dow: str, source: str, training_exclusions: list[dict] | None
+) -> list[dict]:
     """Return each config in *nowcast_configs* with its registry ``artifact_id`` attached."""
     return [
-        {**nowcast_config, "artifact_id": resolve_artifact_id(hook, nowcast_config, preferred_dow, source)}
+        {
+            **nowcast_config,
+            "artifact_id": resolve_artifact_id(hook, nowcast_config, preferred_dow, source, training_exclusions),
+        }
         for nowcast_config in nowcast_configs
     ]
 

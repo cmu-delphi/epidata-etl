@@ -6,6 +6,7 @@ import pendulum
 from airflow.sdk import Asset
 
 from dags.common.core.constants import ASSET_SUFFIX, RUNTIME_ENVIRONMENT
+from dags.common.pipeline.nowcast.training_exclusions import GOVERNMENT_SHUTDOWN_2025
 from dags.delphi_nssp.utils.nowcast_eval_configs import EVAL_CONFIGS
 
 PIPELINE_ID = "nssp"
@@ -24,8 +25,10 @@ TIMEOUT_IN_DAYS = 8
 LONG_TABLE_NAME = "long"
 # Geomapped geos carry both 'zero' and 'ave' rows; nowcasts read one row per cell.
 NOWCAST_FILL_METHODS = ["source", "ave"]
+# NSSP published no data from 2025-10-03 to 2025-11-19.
+TRAINING_EXCLUSIONS: list[dict] = [GOVERNMENT_SHUTDOWN_2025]
 # The incremental nowcast runs every evaluation config, one pod per config and signal.
-# Neither DAG sets training exclusions, so both write to the same artifacts and
+# All NSSP nowcast DAGs use TRAINING_EXCLUSIONS, so they write to the same artifacts and
 # the evaluation DAG scores the backfilled predictions without running them again.
 NOWCAST_CONFIGS = [
     {"model": config["model"], "signal": signal, "params": config["params"], "geo_groups": [config["geo_type"]]}

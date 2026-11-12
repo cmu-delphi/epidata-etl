@@ -57,6 +57,7 @@ def make_nowcast_evaluation_dag(
     coverage_horizons: list[int] | None = None,
     source: str | None = None,
     fill_methods: list[str] | None = None,
+    training_exclusions: list[dict] | None = None,
 ) -> DAG:
     """Return a ``{pipeline_id}_nowcast_evaluation`` DAG object.
 
@@ -75,6 +76,10 @@ def make_nowcast_evaluation_dag(
     *fill_methods* limits every versioned read (model input, truth, null
     nowcast, versioning summary) to these ``fill_method`` values.  Set it when
     a geo has more than one fill method, so each cell has one row.
+
+    *training_exclusions* must be the exclusions of the pipeline's nowcast and
+    backfill DAGs: they are part of the artifact ID, so other exclusions give
+    other artifacts.
 
     Assign the return value to a module-level variable so Airflow's file
     scanner can discover it.
@@ -162,7 +167,7 @@ def make_nowcast_evaluation_dag(
                 report_dates,
                 {_source: [{**cfg, "geo_groups": [cfg["geo_type"]]} for cfg in eval_configs]},
                 preferred_dow=preferred_dow,
-                training_exclusions=None,
+                training_exclusions=training_exclusions,
             )[_source]
             return [
                 {"nowcast_config": nowcast_config, "report_ts_nominal": report_date}
@@ -227,6 +232,7 @@ def make_nowcast_evaluation_dag(
                     context=context,
                     source=_source,
                     fill_methods=fill_methods,
+                    training_exclusions=training_exclusions,
                 )
 
         @task(trigger_rule="none_failed_min_one_success")
@@ -253,7 +259,7 @@ def make_nowcast_evaluation_dag(
             active_configs = [cfg for cfg in eval_configs if not signal_filter or cfg["signal"] in signal_filter]
             artifacts = [
                 (cfg["model"], cfg["artifact_id"])
-                for cfg in annotate_artifact_ids(hook, active_configs, preferred_dow, _source)
+                for cfg in annotate_artifact_ids(hook, active_configs, preferred_dow, _source, training_exclusions)
                 if cfg["artifact_id"]
             ]
 
@@ -292,7 +298,7 @@ def make_nowcast_evaluation_dag(
 
             hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
             active_configs = [cfg for cfg in eval_configs if not signal_filter or cfg["signal"] in signal_filter]
-            annotated_configs = annotate_artifact_ids(hook, active_configs, preferred_dow, _source)
+            annotated_configs = annotate_artifact_ids(hook, active_configs, preferred_dow, _source, training_exclusions)
             artifacts = [
                 (cfg["model"], cfg["artifact_id"]) for cfg in annotated_configs if cfg["artifact_id"] is not None
             ]

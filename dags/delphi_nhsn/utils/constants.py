@@ -7,6 +7,7 @@ from pathlib import Path
 from airflow.sdk import Asset
 
 from dags.common.core.constants import ASSET_SUFFIX, RUNTIME_ENVIRONMENT
+from dags.common.pipeline.nowcast.training_exclusions import GOVERNMENT_SHUTDOWN_2025
 
 _COLUMN_MAP_PATH = Path(__file__).parent / "column_map.csv"
 
@@ -128,13 +129,7 @@ IGNORED_FILES = set()
 # and an optional geo_type + geo_values list. Omitting geo_type/geo_values applies the exclusion
 # to all geos.
 TRAINING_EXCLUSIONS: list[dict] = [
-    {
-        "reason": "Government shutdown: CDC stopped publishing data",
-        "start": "2025-09-27",
-        "end": "2025-11-13",
-        "geo_type": None,
-        "geo_values": None,
-    },
+    GOVERNMENT_SHUTDOWN_2025,
     {
         "reason": "Initial backfill: 4 years of data in one week",
         "start": "2024-11-20",

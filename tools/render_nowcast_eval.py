@@ -147,7 +147,9 @@ def render(
     conn = psycopg2.connect(dsn)
     try:
         hook = _Psycopg2HookAdapter(conn, dsn)
-        annotated_configs = annotate_artifact_ids(hook, eval_configs, preferred_dow, pipeline)
+        annotated_configs = annotate_artifact_ids(
+            hook, eval_configs, preferred_dow, pipeline, getattr(constants_mod, "TRAINING_EXCLUSIONS", None)
+        )
         artifacts = [(cfg["model"], cfg["artifact_id"]) for cfg in annotated_configs if cfg["artifact_id"] is not None]
         typer.echo(f"Found {len(artifacts)} registered artifact(s)")
 

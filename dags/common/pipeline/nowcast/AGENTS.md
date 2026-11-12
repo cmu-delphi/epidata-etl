@@ -10,11 +10,14 @@ DAG factories and helpers for running the nowcast R image (`nowcast/run_nowcast.
 - `registry.py` — queries on `nowcast_registry.model_artifacts`:
   - `registry_params` reproduces the params JSON that `run_nowcast.R` stores, so that configs can be matched to registry rows.
   - `resolve_artifact_id` and `annotate_artifact_ids` use it to find the artifact ID of a config; `evaluation_dag.py` and `tools/render_nowcast_eval.py` use them.
+    They take the training exclusions, because these are part of the artifact ID.
     `resolve_artifact_id` raises if more than one artifact ID matches the config.
   - `missing_report_dates` is used by `../versioned_asset_backfill_dag.py` and by `build_run_grid` in `evaluation_dag.py` to find, for each report date, the geo groups of configs without a finished registry row (`finished_at`, set by `run_nowcast.R` when it ends without error).
     The backfill event carries them as `configs` (`config_key` values), and `select_configs` in `dag.py` runs only those.
   - `drop_nowcasts` is used by the `drop_nowcasts` DAG in `dags/delphi_utility_dags.py`.
   - Each registry row has the `geo_types` of the geo group of its run.
+- `training_exclusions.py` — exclusion rules that more than one pipeline uses (the 2025 government shutdown).
+  Each pipeline's nowcast, backfill and evaluation DAGs must get the same `training_exclusions`, otherwise they write to different artifacts.
 - `eval_index.py` — the `index.html` page that lists the evaluation notebooks in a prefix; `parse_eval_filename` reads `{signal}_{start}_{end}_{dow}_{geo_type}.html`.
   `evaluation_dag.py` uploads it next to the notebooks, and `tools/render_nowcast_eval.py` writes it locally.
 - `resources.py` — pod resources from the `nowcast_pod_resources` Airflow Variable (rules that match on pipeline, source, model, signal, and geo type).

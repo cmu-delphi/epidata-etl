@@ -97,8 +97,8 @@ def test_resolve_artifact_id_matches_the_run_nowcast_r_registry_row(pg_hook_delp
         parameters=(PIPELINE_ID, ARTIFACT_ID, "d" * 64, WEEKDAY_REGISTRY_JSON),
     )
     try:
-        assert resolve_artifact_id(pg_hook_delphi, WEEKDAY_CONFIG, "Wed", PIPELINE_ID) == ARTIFACT_ID
-        assert resolve_artifact_id(pg_hook_delphi, WEEKDAY_CONFIG, "Sat", PIPELINE_ID) is None
+        assert resolve_artifact_id(pg_hook_delphi, WEEKDAY_CONFIG, "Wed", PIPELINE_ID, None) == ARTIFACT_ID
+        assert resolve_artifact_id(pg_hook_delphi, WEEKDAY_CONFIG, "Sat", PIPELINE_ID, None) is None
     finally:
         _cleanup(pg_hook_delphi)
 
@@ -115,7 +115,30 @@ def test_resolve_artifact_id_rejects_two_artifact_ids_for_one_config(pg_hook_del
         )
     try:
         with pytest.raises(ValueError, match="more than one artifact ID"):
-            resolve_artifact_id(pg_hook_delphi, WEEKDAY_CONFIG, "Wed", PIPELINE_ID)
+            resolve_artifact_id(pg_hook_delphi, WEEKDAY_CONFIG, "Wed", PIPELINE_ID, None)
+    finally:
+        _cleanup(pg_hook_delphi)
+
+
+def test_resolve_artifact_id_matches_the_training_exclusions(pg_hook_delphi):
+    pg_hook_delphi.run(Path("include/sql/nowcasting/init_registry_ddl.sql").read_text())
+    _cleanup(pg_hook_delphi)
+    excluded_id = "fedcba9876543210"
+    for artifact_id, exclusions in [(ARTIFACT_ID, None), (excluded_id, EXCLUSIONS)]:
+        pg_hook_delphi.run(
+            "INSERT INTO nowcast_registry.model_artifacts"
+            " (source, signal, nowcaster, artifact_id, train_data_start, train_data_end, data_hash, params, geo_types)"
+            " VALUES (%s, 'sig_a', 'delphirf', %s, '2025-01-01', '2026-04-15', %s, %s::jsonb, ARRAY['state'])",
+            parameters=(
+                PIPELINE_ID,
+                artifact_id,
+                artifact_id * 4,
+                json.dumps(registry_params(CONFIG, "Wed", exclusions)),
+            ),
+        )
+    try:
+        assert resolve_artifact_id(pg_hook_delphi, CONFIG, "Wed", PIPELINE_ID, None) == ARTIFACT_ID
+        assert resolve_artifact_id(pg_hook_delphi, CONFIG, "Wed", PIPELINE_ID, EXCLUSIONS) == excluded_id
     finally:
         _cleanup(pg_hook_delphi)
 
