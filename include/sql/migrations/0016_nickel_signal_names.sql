@@ -2,9 +2,6 @@
 -- 0016: nickel change format of signal names, e.g. "flu1_ed" -> "flu_pct_ed_7dav"
 --
 -- Safe to re-run (WHERE clauses are no-ops once applied).
--- 
--- Afterwards, rebuild the nickel metadata tables: run the refresh_metadata_tables
--- utility DAG with dag_schema = nickel_beta (other params set to defaults).
 -- =============================================================================
 
 BEGIN;
@@ -90,29 +87,29 @@ UPDATE nickel_versioned.main_audit
 
 UPDATE nickel_versioned.main
     SET signal = 'ari_pct_ed_7dav'
-    WHERE signal = 'ari_ed';
+    WHERE signal = 'resp_synd_ed';
 UPDATE nickel_versioned.main_audit
     SET signal = 'ari_pct_ed_7dav'
-    WHERE signal = 'ari_ed';
+    WHERE signal = 'resp_synd_ed';
 UPDATE nickel_versioned.main
     SET signal = 'ari_pct_ip_7dav'
-    WHERE signal = 'ari_ip';
+    WHERE signal = 'resp_synd_ip';
 UPDATE nickel_versioned.main_audit
     SET signal = 'ari_pct_ip_7dav'
-    WHERE signal = 'ari_ip';
+    WHERE signal = 'resp_synd_ip';
 UPDATE nickel_versioned.main
     SET signal = 'ari_pct_op_7dav'
-    WHERE signal = 'ari_op';
+    WHERE signal = 'resp_synd_op';
 UPDATE nickel_versioned.main_audit
     SET signal = 'ari_pct_op_7dav'
-    WHERE signal = 'ari_op';
+    WHERE signal = 'resp_synd_op';
 
 DELETE FROM nickel_versioned.main WHERE
-      (starts_with(signal, "covid") and time_value < '2020-03-01'::DATE)
-      OR time_value < '2015-01-01'::DATE;
+      (starts_with(signal, 'covid') and time_value < '2020-03-07'::DATE)
+      OR time_value < '2015-01-07'::DATE;
 DELETE FROM nickel_versioned.main_audit WHERE
-      (starts_with(signal, "covid") and time_value < '2020-03-01'::DATE)
-      OR time_value < '2015-01-01'::DATE;
+      (starts_with(signal, 'covid') and time_value < '2020-03-07'::DATE)
+      OR time_value < '2015-01-07'::DATE;
 
 ALTER TABLE nickel_versioned.main ENABLE TRIGGER USER;
 

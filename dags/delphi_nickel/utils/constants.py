@@ -64,9 +64,16 @@ SIGNAL_ENCOUNTERTYPE_COLUMNS = {
 }
 
 # Map between count signal names and final pct names, e.g. "covid_ed" -> "covid_pct_ed_7dav".
-# Also flu1 -> flu. Applied in postprocess_to_percent step.
+# Also flu1 -> flu and resp_synd -> ari. Applied in postprocess_to_percent step.
+PATHOGEN_RENAME_MAP = {
+    "flu1": "flu",
+    "resp_synd": "ari",
+}
 SIGNAL_PCT_COLUMNS = {
-    "_".join((signal, suffix)): "_".join(("flu" if signal == "flu1" else signal, "pct", suffix, "7dav"))
+    "_".join((signal, suffix)): "_".join(
+        # If pathogen name not a key in remap object, just use the same name
+        (PATHOGEN_RENAME_MAP.get(signal, signal), "pct", suffix, "7dav")
+    )
     for signal, _ in VALUE_COLUMNS.items() if signal != REFERENCE_COL
     for suffix in set(ENCOUNTERTYPES_MAP.values())
 }

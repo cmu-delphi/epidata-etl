@@ -29,8 +29,8 @@ PARAMS = {
         "reference_col": "denom",
         "keep_geos": ("county", "nation"),
         "keep_specific_keys": [],
-        # If empty, signal names should be returned unchanged.
-        "sig_name_map": (),
+        # If no real signal names used, signal names should be returned unchanged.
+        "sig_name_map": [("zz", "zz")],
     }
 }
 
@@ -124,6 +124,10 @@ def _cleanup(pg_hook_delphi):
 def _out_map(pg_hook) -> dict[str, tuple[float, float, float]]:
     df = get_table_data(pg_hook, OUT, "polars")
     return {r["geo_value"]: (r["value"], r["ci_lower"], r["ci_upper"]) for r in df.to_dicts()}
+
+def _out_map_signal(pg_hook) -> dict[str, tuple[float, float, float]]:
+    df = get_table_data(pg_hook, OUT, "polars")
+    return {r["geo_value"]: (r["signal"]) for r in df.to_dicts()}
 
 
 def test_value_and_wilson_bounds(pg_hook_delphi):
@@ -235,3 +239,33 @@ def test_keep_multiple_obs_from_censored_geotype(pg_hook_delphi):
 
     # Only county data is kept.
     assert set(out) == {"A", "B", "C", "F"}
+
+def test_signals_renamed_when_specified(pg_hook_delphi):
+    params = PARAMS.copy()
+    params["params"]["sig_name_map"] = [
+        # old name, new name
+        ("s2", "s_2_pct_7dav"),
+        ("zz", "zz10")
+    ]
+
+    # 2 rows should trigger the s2 rename
+    _write_src(pg_hook_delphi, [("A", 2.0, 11.0), ("B", 1.0, 10.0)])
+
+    run_sql_file(pg_hook_delphi, SQL, PARAMS)
+    out = _out_map_signal(pg_hook_delphi)
+    signal_a = out["A"]
+    signal_b = out["B"]
+
+    assert set(out) == {"A", "B"}
+    assert signal_a == "s_2_pct_7dav"
+    assert signal_b == "s_2_pct_7dav"
+
+    # 1 row should NOT trigger the s2 rename
+    _write_src(pg_hook_delphi, [("A", 2.0, 11.0)])
+
+    run_sql_file(pg_hook_delphi, SQL, PARAMS)
+    out = _out_map_signal(pg_hook_delphi)
+    signal_a = out["A"]
+
+    assert set(out) == {"A"}
+    assert signal_a == "s_2_pct_7dav"

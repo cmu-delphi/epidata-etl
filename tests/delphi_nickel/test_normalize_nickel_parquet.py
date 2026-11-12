@@ -58,7 +58,7 @@ def normalize(pg_hook_delphi, tmp_path):
                 **dict(
                     zip(("date_from", "date_to"), normalize_date_bounds(SOURCE_DATE, time_window_days, chunk_end))
                 ),
-                "global_min_date": "2010-01-01",
+                "global_min_date": CONST.GLOBAL_REFERENCE_DATE_CUTOFF,
                 "geo_cols": list(CONST.RAW_LOCATION_COLUMNS) + ["age_group"],
                 "encountertypes_to_keep": tuple(CONST.ENCOUNTERTYPES_MAP),
                 "encountertype_map": list(CONST.ENCOUNTERTYPES_MAP.items()),
