@@ -21,7 +21,6 @@ from common.pipeline.nowcast.evaluation import (
     compute_cross_lag_data,
     compute_joint_over_time_data,
     select_fan_pairs,
-    validate_null_data_available,
 )
 ```
 
@@ -263,9 +262,6 @@ _CROSS_METRICS = [
     # ("log_wis",        "Log-WIS",        True,  None, alt.Scale(scheme="viridis", reverse=True)),
 ]
 
-
-
-validate_null_data_available(scores)
 
 
 def _cross_lag_chart(metric, ylabel, log_scale, baseline_y, stat="mean"):

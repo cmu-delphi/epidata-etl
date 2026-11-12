@@ -19,7 +19,6 @@ from dags.common.pipeline.nowcast.evaluation import (
     compute_cross_lag_data,
     compute_joint_over_time_data,
     select_fan_pairs,
-    validate_null_data_available,
 )
 
 _D0 = date(2024, 1, 7)
@@ -109,43 +108,6 @@ class TestBuildScores:
         df = _raw_scores()
         out = build_scores(df, exclude_geos=None)
         assert len(out) == len(df)
-
-
-# ---------------------------------------------------------------------------
-# validate_null_data_available
-# ---------------------------------------------------------------------------
-
-
-class TestValidateNullDataAvailable:
-    def test_no_column_passes(self):
-        df = _raw_scores(nowcasters=("null",))
-        assert "null_data_available" not in df.columns
-        validate_null_data_available(df)  # must not raise
-
-    def test_false_at_horizon_zero_passes(self):
-        df = _raw_scores(nowcasters=("null",), horizons=(0,)).with_columns(
-            null_data_available=pl.lit(False)
-        )
-        validate_null_data_available(df)
-
-    def test_false_at_nonzero_horizon_raises(self):
-        df = _raw_scores(nowcasters=("null",), horizons=(-1,)).with_columns(
-            null_data_available=pl.lit(False)
-        )
-        with pytest.raises(AssertionError, match="non-zero horizon"):
-            validate_null_data_available(df)
-
-    def test_false_at_nonzero_horizon_null_wis_passes(self):
-        df = _raw_scores(nowcasters=("null",), horizons=(-1,), wis_val=None).with_columns(
-            null_data_available=pl.lit(False)
-        )
-        validate_null_data_available(df)
-
-    def test_false_for_non_null_nowcaster_passes(self):
-        df = _raw_scores(nowcasters=("mymodel",), horizons=(-2,)).with_columns(
-            null_data_available=pl.lit(False)
-        )
-        validate_null_data_available(df)
 
 
 # ---------------------------------------------------------------------------

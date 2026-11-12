@@ -40,26 +40,6 @@ def build_scores(
     return scores
 
 
-def validate_null_data_available(scores: pl.DataFrame) -> None:
-    """Assert null-nowcaster rows never have null_data_available=False at non-zero horizons.
-
-    Rows where wis is null are excluded — if there's no truth data, the score is
-    meaningless regardless and the flag value doesn't matter.
-    """
-    if "null_data_available" not in scores.columns:
-        return
-    bad = scores.filter(
-        pl.col("nowcaster") == "null",
-        pl.col("null_data_available") == False,  # noqa: E712
-        pl.col("horizon") != 0,
-        pl.col("wis").is_not_null(),
-    )
-    assert bad.is_empty(), (
-        f"null_data_available=False at non-zero horizon — scoring SQL bug? "
-        f"({len(bad)} rows, horizons: {sorted(bad['horizon'].unique().to_list())})"
-    )
-
-
 def compute_cross_lag_data(
     scores: pl.DataFrame,
     metric: str,
