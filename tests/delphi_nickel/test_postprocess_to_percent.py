@@ -9,6 +9,7 @@ DP noise variance widens the interval via the c = noise_var / n^2 term.
 """
 
 import math
+import copy
 from datetime import date
 
 import polars as pl
@@ -47,11 +48,11 @@ def _wilson(p: float, n: float, noise_var: float = 0.0) -> tuple[float, float]:
     return max(center - margin, 0) * 100, min(center + margin, 1) * 100
 
 
-def _write_src(pg_hook, rows: list[tuple[str, float, float]], noise_vars: list[float | None] | None = None):
+def _write_src(pg_hook, rows: list[tuple[str, float, float]], noise_vars: list[float | None] | None = None, signal_name: str = "s"):
     """rows: (geo_value, value, denom) on a fixed date/signal/age_group."""
     df = pl.DataFrame(
         {
-            "signal": ["s"] * len(rows),
+            "signal": [signal_name] * len(rows),
             "geo_type": ["county"] * len(rows),
             "geo_value": [r[0] for r in rows],
             "age_group": ["all"] * len(rows),
@@ -212,7 +213,7 @@ def test_only_uncensored_geotypes_kept(pg_hook_delphi):
 def test_keep_single_obs_from_censored_geotype(pg_hook_delphi):
     _geocensoring_setup(pg_hook_delphi)
 
-    params = PARAMS.copy()
+    params = copy.deepcopy(PARAMS)
     params["params"]["keep_specific_keys"] = [
         # (geo_type, geo_value, signal, age_group)
         ("state", "C", "s2", "all2")
@@ -227,7 +228,7 @@ def test_keep_single_obs_from_censored_geotype(pg_hook_delphi):
 def test_keep_multiple_obs_from_censored_geotype(pg_hook_delphi):
     _geocensoring_setup(pg_hook_delphi)
 
-    params = PARAMS.copy()
+    params = copy.deepcopy(PARAMS)
     params["params"]["keep_specific_keys"] = [
         # (geo_type, geo_value, signal, age_group)
         ("state", "C", "s2", "all2"),
@@ -241,17 +242,17 @@ def test_keep_multiple_obs_from_censored_geotype(pg_hook_delphi):
     assert set(out) == {"A", "B", "C", "F"}
 
 def test_signals_renamed_when_specified(pg_hook_delphi):
-    params = PARAMS.copy()
+    params = copy.deepcopy(PARAMS)
     params["params"]["sig_name_map"] = [
         # old name, new name
         ("s2", "s_2_pct_7dav"),
         ("zz", "zz10")
     ]
 
-    # 2 rows should trigger the s2 rename
-    _write_src(pg_hook_delphi, [("A", 2.0, 11.0), ("B", 1.0, 10.0)])
+    # Trigger the s2 rename
+    _write_src(pg_hook_delphi, [("A", 2.0, 11.0), ("B", 1.0, 10.0)], signal_name = "s2")
 
-    run_sql_file(pg_hook_delphi, SQL, PARAMS)
+    run_sql_file(pg_hook_delphi, SQL, params)
     out = _out_map_signal(pg_hook_delphi)
     signal_a = out["A"]
     signal_b = out["B"]
@@ -260,12 +261,14 @@ def test_signals_renamed_when_specified(pg_hook_delphi):
     assert signal_a == "s_2_pct_7dav"
     assert signal_b == "s_2_pct_7dav"
 
-    # 1 row should NOT trigger the s2 rename
-    _write_src(pg_hook_delphi, [("A", 2.0, 11.0)])
+    # Default signal name "s" should NOT trigger the s2 rename
+    _write_src(pg_hook_delphi, [("A", 2.0, 11.0), ("B", 1.0, 10.0)])
 
-    run_sql_file(pg_hook_delphi, SQL, PARAMS)
+    run_sql_file(pg_hook_delphi, SQL, params)
     out = _out_map_signal(pg_hook_delphi)
     signal_a = out["A"]
+    signal_b = out["B"]
 
-    assert set(out) == {"A"}
-    assert signal_a == "s_2_pct_7dav"
+    assert set(out) == {"A", "B"}
+    assert signal_a == "s"
+    assert signal_b == "s"
