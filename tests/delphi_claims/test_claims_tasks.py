@@ -104,7 +104,7 @@ def test_get_relevant_file_dicts_returns_expected(mocker):
     assert file_dict["filenames"] == ["file1.parquet", "file2.parquet"]
 
     # Ensure SFTP chdir was called to enter the FTP directory
-    assert fake_sftp.chdir_calls[0] == claims_tasks."/claims/receiving"
+    assert fake_sftp.chdir_calls[0] == "/claims/receiving"
 
 
 def test_get_relevant_file_dicts_raises_when_no_files(mocker):
