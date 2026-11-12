@@ -27,11 +27,12 @@ def _astro_getenv(key, default=_missing):
 
 def test_all_dags_import(monkeypatch):
     monkeypatch.setattr(os, "getenv", _astro_getenv)
+    monkeypatch.setenv("AIRFLOW__CORE__LOAD_EXAMPLES", "False")
     from airflow.models import DagBag
 
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        bag = DagBag(dag_folder=str(DAGS_DIR), include_examples=False)
+        bag = DagBag(dag_folder=str(DAGS_DIR))
 
     if bag.import_errors:
         report = "\n\n".join(f"{path}\n{err.strip()}" for path, err in bag.import_errors.items())
