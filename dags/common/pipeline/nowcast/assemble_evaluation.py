@@ -16,6 +16,9 @@ import polars as pl
 _SCORE_JOIN_COLS: list[str] = ["signal", "report_time", "reference_time", "geo_type", "geo_value"]
 _ASOF_BY_COLS: list[str] = ["signal", "geo_type", "geo_value", "reference_time"]
 _PARTITION_COLS: list[str] = ["nowcaster", "artifact_id", "signal", "geo_type"]
+# One fan pair. geo_type is part of the key because geo_value is not unique across
+# geo types (e.g. '1' is an hhs region, a census region and a census division).
+_PAIR_KEY: list[str] = ["nowcaster", "artifact_id", "report_time", "geo_type", "geo_value"]
 
 # include/sql/nowcasting/score_table_ddl.sql
 _SCORE_SCHEMA: dict = {
@@ -138,16 +141,12 @@ def compute_pair_scores(
     model_nowcasters: set[str],
     partition_cols: list[str] = _PARTITION_COLS,
 ) -> pl.DataFrame:
-    """Compute mean_rwis/wis/ae per (report_time, geo_value) for fan pair selection.
+    """Compute mean_rwis/wis/ae per fan pair (``_PAIR_KEY``) for fan pair selection.
 
     Qualifiers: median prediction > 1 and at least 2 distinct horizons scored.
     mean_rwis = sum(model wis) / sum(null wis) over matched rows.
     """
-    nonzero_medians = (
-        all_preds.filter(pl.col("quantile_level") == 0.5, pl.col("value") > 1)
-        .select(["nowcaster", "artifact_id", "report_time", "geo_value"])
-        .unique()
-    )
+    nonzero_medians = all_preds.filter(pl.col("quantile_level") == 0.5, pl.col("value") > 1).select(_PAIR_KEY).unique()
     null_wis_per_row = scores.filter(
         pl.col("nowcaster") == "null",
         pl.col("null_data_available").is_null() | pl.col("null_data_available"),
@@ -156,7 +155,7 @@ def compute_pair_scores(
     ).select([*_SCORE_JOIN_COLS, pl.col("wis").alias("null_wis")])
     return (
         scores.filter(pl.col("nowcaster").is_in(list(model_nowcasters)), pl.col("wis").is_not_null())
-        .join(nonzero_medians, on=["nowcaster", "artifact_id", "report_time", "geo_value"])
+        .join(nonzero_medians, on=_PAIR_KEY)
         .join(null_wis_per_row, on=_SCORE_JOIN_COLS)
         .group_by(["nowcaster", "artifact_id", "report_time", "geo_value", "signal", "geo_type"])
         .agg(
@@ -198,13 +197,9 @@ def compute_revision_ranks(
         .group_by(["nowcaster", "artifact_id", "report_time", "geo_value", "signal", "geo_type"])
         .agg(pl.col("abs_revision").max().alias("max_abs_revision"))
     )
-    return (
-        revision_max.with_columns(
-            rn_revision=pl.col("max_abs_revision").rank("ordinal", descending=True).over(partition_cols)
-        )
-        .select(["nowcaster", "artifact_id", "report_time", "geo_value", "max_abs_revision", "rn_revision"])
-        .unique(subset=["nowcaster", "artifact_id", "report_time", "geo_value"])
-    )
+    return revision_max.with_columns(
+        rn_revision=pl.col("max_abs_revision").rank("ordinal", descending=True).over(partition_cols)
+    ).select([*_PAIR_KEY, "max_abs_revision", "rn_revision"])
 
 
 def compute_supplemental_ranks(
@@ -215,7 +210,7 @@ def compute_supplemental_ranks(
     ae_ranks = (
         pair_scores.filter(pl.col("mean_ae").is_not_null())
         .with_columns(rn_ae_best=pl.col("mean_ae").rank("ordinal").over(partition_cols))
-        .select(["nowcaster", "artifact_id", "report_time", "geo_value", "rn_ae_best"])
+        .select([*_PAIR_KEY, "rn_ae_best"])
     )
     origin_rwis_ranks = (
         pair_scores.group_by([*partition_cols, "report_time"])
@@ -237,15 +232,15 @@ def select_fan_pairs(
     partition_cols: list[str] = _PARTITION_COLS,
     top_n: int = 2,
 ) -> pl.DataFrame:
-    """Select (report_time, geo_value) pairs for the fan chart via multi-criterion ranking."""
+    """Select fan pairs (``_PAIR_KEY``) for the fan chart via multi-criterion ranking."""
     return (
         pair_scores.with_columns(
             rn_rwis_best=pl.col("mean_rwis").rank("ordinal").over(partition_cols),
             rn_rwis_worst=pl.col("mean_rwis").rank("ordinal", descending=True).over(partition_cols),
             rn_wis_best=pl.col("mean_wis").rank("ordinal").over(partition_cols),
         )
-        .join(ae_ranks, on=["nowcaster", "artifact_id", "report_time", "geo_value"], how="left")
-        .join(revision_ranks, on=["nowcaster", "artifact_id", "report_time", "geo_value"], how="left")
+        .join(ae_ranks, on=_PAIR_KEY, how="left")
+        .join(revision_ranks, on=_PAIR_KEY, how="left")
         .join(origin_rwis_ranks, on=[*partition_cols, "report_time"], how="left")
         .filter(
             (pl.col("rn_rwis_best") <= top_n)
@@ -305,9 +300,7 @@ def build_fan_predictions(
     pred_aoi = asof_join_versioned(pred_dates, versioned_df, by_cols).select(
         ["nowcaster", "artifact_id", "report_time", "reference_time", "geo_type", "geo_value", "as_of_value"]
     )
-    revision_for_preds = revision_ranks.select(
-        ["nowcaster", "artifact_id", "report_time", "geo_value", "max_abs_revision"]
-    )
+    revision_for_preds = revision_ranks.select([*_PAIR_KEY, "max_abs_revision"])
     return (
         fan_preds.join(truth_df, on=["signal", "reference_time", "geo_type", "geo_value"], how="left")
         .join(
@@ -320,7 +313,7 @@ def build_fan_predictions(
             on=["nowcaster", "artifact_id", "signal", "report_time", "geo_value", "geo_type"],
             how="left",
         )
-        .join(revision_for_preds, on=["nowcaster", "artifact_id", "report_time", "geo_value"], how="left")
+        .join(revision_for_preds, on=_PAIR_KEY, how="left")
     )
 
 
@@ -597,9 +590,10 @@ def assemble_evaluation_data(
     pair_scores = compute_pair_scores(scores, all_preds, model_nowcasters)
 
     # Bulk versioned pull for revision computation and context window.
+    # All consumers use a subset of the (signal, geo_type, geo_value) series in pair_scores.
     versioned_df = pl.DataFrame(schema=_VERSIONED_SCHEMA)
     if not pair_scores.is_empty():
-        all_geo_values = pair_scores["geo_value"].unique().to_list()
+        series = pair_scores.select(["signal", "geo_type", "geo_value"]).unique()
         origin_max = pair_scores["report_time"].max()
         origin_min = pair_scores["report_time"].min()
         versioned_df = _read_frame(
@@ -612,7 +606,9 @@ def assemble_evaluation_data(
                    geo_type, geo_value, value,
                    report_ts_nominal_start::date    AS rts
             FROM {versioned_schema}.{versioned_table}
-            WHERE geo_value  = ANY(%s)
+            WHERE (signal, geo_type, geo_value) IN (
+                      SELECT * FROM unnest(%s::text[], %s::text[], %s::text[])
+                  )
               AND is_deleted = FALSE
               {fill_method_filter}
               AND report_ts_nominal_start <= %s
@@ -623,7 +619,9 @@ def assemble_evaluation_data(
             _VERSIONED_SCHEMA,
             parameters=(
                 dow_int,
-                all_geo_values,
+                series["signal"].to_list(),
+                series["geo_type"].to_list(),
+                series["geo_value"].to_list(),
                 str(origin_max),
                 dow_int,
                 str(origin_min - timedelta(weeks=28)),
@@ -636,6 +634,7 @@ def assemble_evaluation_data(
             "nowcaster": pl.String,
             "artifact_id": pl.String,
             "report_time": pl.Date,
+            "geo_type": pl.String,
             "geo_value": pl.String,
             "max_abs_revision": pl.Float64,
             "rn_revision": pl.UInt32,
@@ -660,10 +659,7 @@ def assemble_evaluation_data(
     fan_pairs = select_fan_pairs(pair_scores, ae_ranks, revision_ranks, origin_rwis_ranks)
 
     # --- Fan predictions -----------------------------------------------------
-    fan_preds = all_preds.join(
-        fan_pairs.select(["nowcaster", "artifact_id", "report_time", "geo_value"]),
-        on=["nowcaster", "artifact_id", "report_time", "geo_value"],
-    )
+    fan_preds = all_preds.join(fan_pairs.select(_PAIR_KEY), on=_PAIR_KEY)
     pair_mean_rwis = pair_scores.select(
         ["nowcaster", "artifact_id", "report_time", "geo_value", "signal", "geo_type", "mean_rwis"]
     )

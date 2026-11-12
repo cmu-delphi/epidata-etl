@@ -273,7 +273,8 @@ def make_nowcast_evaluation_dag(
                 score_null=score_null,
             )
 
-        @task
+        # The notebook-generation worker queue has more memory than the default queue.
+        @task(queue="notebook-generation")
         def render_evaluation_notebook(**context):
             import os
             import subprocess

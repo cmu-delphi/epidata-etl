@@ -431,7 +431,7 @@ class TestSelectFanPairs:
         ae_ranks, origin_rwis_ranks = compute_supplemental_ranks(pair_scores)
         empty_revision = pl.DataFrame(schema={
             "nowcaster": pl.String, "artifact_id": pl.String,
-            "report_time": pl.Date, "geo_value": pl.String,
+            "report_time": pl.Date, "geo_type": pl.String, "geo_value": pl.String,
             "max_abs_revision": pl.Float64, "rn_revision": pl.UInt32,
         })
         return pair_scores, ae_ranks, empty_revision, origin_rwis_ranks
@@ -582,7 +582,7 @@ class TestBuildFanPredictions:
         })
         rev = pl.DataFrame(schema={
             "nowcaster": pl.String, "artifact_id": pl.String,
-            "report_time": pl.Date, "geo_value": pl.String,
+            "report_time": pl.Date, "geo_type": pl.String, "geo_value": pl.String,
             "max_abs_revision": pl.Float64, "rn_revision": pl.UInt32,
         })
         result = build_fan_predictions(empty_preds, versioned, truth, pair_mean_rwis, rev)
@@ -626,7 +626,7 @@ class TestBuildFanPredictions:
         })
         rev = pl.DataFrame(schema={
             "nowcaster": pl.String, "artifact_id": pl.String,
-            "report_time": pl.Date, "geo_value": pl.String,
+            "report_time": pl.Date, "geo_type": pl.String, "geo_value": pl.String,
             "max_abs_revision": pl.Float64, "rn_revision": pl.UInt32,
         })
         result = build_fan_predictions(preds, versioned, truth, pair_mean_rwis, rev)
@@ -636,6 +636,78 @@ class TestBuildFanPredictions:
         assert pytest.approx(row["mean_rwis"]) == 0.45
         assert row["as_of_value"] is None  # versioned_df is empty
 
+
+
+# ---------------------------------------------------------------------------
+# geo_value collisions — '1' is both an hhs region and a census region
+# ---------------------------------------------------------------------------
+
+
+def _shared_geo_value_scores() -> pl.DataFrame:
+    rows = []
+    for geo_type, model_wis in (("hhs", 1.0), ("census_region", 4.0)):
+        for reference_time, horizon in ((date(2024, 1, 3), -1), (date(2023, 12, 27), -2)):
+            rows.append(_score_row(geo_type=geo_type, geo_value="1", reference_time=reference_time, horizon=horizon, wis=model_wis))
+            rows.append(
+                _score_row(
+                    nowcaster="null", artifact_id="null", geo_type=geo_type, geo_value="1",
+                    reference_time=reference_time, horizon=horizon, wis=2.0, null_data_available=True,
+                )
+            )
+    return pl.DataFrame(rows)
+
+
+def _shared_geo_value_preds(hhs_median: float, census_median: float) -> pl.DataFrame:
+    return pl.DataFrame({
+        "nowcaster": ["model_a"] * 2,
+        "artifact_id": ["abc12345"] * 2,
+        "model": ["model_a/abc12345"] * 2,
+        "signal": ["flu_hosp"] * 2,
+        "report_time": [date(2024, 1, 10)] * 2,
+        "reference_time": [date(2024, 1, 3)] * 2,
+        "horizon": [-1] * 2,
+        "geo_type": ["hhs", "census_region"],
+        "geo_value": ["1", "1"],
+        "quantile_level": [0.5] * 2,
+        "value": [hhs_median, census_median],
+    })
+
+
+class TestSharedGeoValueAcrossGeoTypes:
+    def test_pair_scores_median_check_is_per_geo_type(self):
+        # Only the hhs median is above 1, so census_region 1 must not qualify.
+        result = compute_pair_scores(_shared_geo_value_scores(), _shared_geo_value_preds(50.0, 0.5), {"model_a"})
+        assert result["geo_type"].to_list() == ["hhs"]
+        assert pytest.approx(result["mean_rwis"][0]) == 0.5
+
+    def test_revision_ranks_and_fan_predictions_keep_each_geo_type(self):
+        pair_scores = compute_pair_scores(_shared_geo_value_scores(), _shared_geo_value_preds(50.0, 60.0), {"model_a"})
+        revision_aoi = pl.DataFrame({
+            "signal": ["flu_hosp"] * 2,
+            "reference_time": [date(2024, 1, 3)] * 2,
+            "geo_type": ["hhs", "census_region"],
+            "geo_value": ["1", "1"],
+            "report_time": [date(2024, 1, 10)] * 2,
+            "as_of_value": [90.0, 70.0],
+        })
+        truth = pl.DataFrame({
+            "signal": ["flu_hosp"] * 2,
+            "reference_time": [date(2024, 1, 3)] * 2,
+            "geo_type": ["hhs", "census_region"],
+            "geo_value": ["1", "1"],
+            "true_value": [100.0, 100.0],
+        })
+        revision_ranks = compute_revision_ranks(revision_aoi, truth, pair_scores)
+        assert dict(revision_ranks.select("geo_type", "max_abs_revision").rows()) == {"hhs": 10.0, "census_region": 30.0}
+
+        versioned = pl.DataFrame(schema={
+            "signal": pl.String, "reference_time": pl.Date, "geo_type": pl.String,
+            "geo_value": pl.String, "value": pl.Float64, "rts": pl.Date,
+        })
+        pair_mean_rwis = pair_scores.select(["nowcaster", "artifact_id", "report_time", "geo_value", "signal", "geo_type", "mean_rwis"])
+        result = build_fan_predictions(_shared_geo_value_preds(50.0, 60.0), versioned, truth, pair_mean_rwis, revision_ranks)
+        assert dict(result.select("geo_type", "max_abs_revision").rows()) == {"hhs": 10.0, "census_region": 30.0}
+        assert result.height == 2
 
 # ---------------------------------------------------------------------------
 # read_null_scores — integration (requires local postgres)
