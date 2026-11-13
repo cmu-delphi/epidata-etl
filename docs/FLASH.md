@@ -21,6 +21,10 @@ This document covers the port in this repository.
 A stream is one `(signal, geo_type, geo_value)`.
 A source with an extra key, such as pophive's `age_group`, folds it into the signal name (`covid_n_ed::65+`), so each combination is its own stream.
 
+0. **Clean-up.**
+   A NaN value is treated as missing.
+   Dates that most streams of the same signal and geo type have not reached yet are dropped.
+   Without this, the few geos that get a new period first are compared with each other only, and a flat stream can top the list.
 1. **Deviation from the stream's own mean.**
    For each window length `w` and each window start, the task predicts the window from the mean of the rest of the stream's lookback and takes `observed - predicted` at each offset in the window.
    The difference is scaled by `log(#observations) * log(population)`.
@@ -31,7 +35,8 @@ A source with an extra key, such as pophive's `age_group`, folds it into the sig
    The score of a stream is the fraction of the *other* groups that it beats.
    The scores of a window are averaged over its observed offsets.
 3. **Ranking.**
-   The task keeps the best window per stream and date, keeps the streams above `score_threshold`, and adds one row per stream in `backfill_geo_types` so that a map of those geos is never blank.
+   The task keeps the best window per stream and date and keeps the streams above `score_threshold`.
+   After those rows it appends one row for every other stream in `backfill_geo_types`, so that a map of those geos is never blank.
 
 **A high score is more anomalous.**
 A score of 1.0 means the stream moved more than every other sibling group did that day.
@@ -39,12 +44,12 @@ The comparison is across geos on one day, not against the stream's own history, 
 
 Most rows in the list tie at 1.0.
 `margin` breaks the tie: the stream's difference divided by the largest difference of any other group.
-The list is ordered by geo, the geo with the best row first, and best row first inside a geo.
+The flagged rows are ordered by geo, the geo with the best row first, and best row first inside a geo.
 `margin` is not published; it only decides `rank`.
 
 ### Insurance rows
 
-One row from a geo that was *not* flagged is put at a random position in each block of 10 rows, up to `insurance_sample_n` rows.
+One row from a geo that was *not* flagged is put at a random position in each block of 10 flagged rows, up to `insurance_sample_n` rows.
 A reviewer should mark these as unremarkable.
 They check the ranking and the reviewing.
 
@@ -98,6 +103,10 @@ These are deliberate.
   The original compared every geo of a signal with every group at every level.
   The port compares a state with groups of states only.
 - **`margin`** is new, see above.
+- **The common frontier** is new, see step 0.
+  The original only left out the last day of each stream.
+- **Backfill rows are at the end of the list.**
+  The original mixed them into the geo blocks.
 - **No carry-forward.**
   The original kept one table for all sources and carried the rows of other sources forward.
   Each source has its own tables here, so a run replaces them.

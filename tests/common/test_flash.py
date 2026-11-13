@@ -17,7 +17,11 @@ from dags.common.pipeline.utils.flash import (
     fold_extra_keys,
     rank_and_filter,
     score_against_groups,
+    trim_to_common_frontier,
 )
+
+
+KEYS = ["signal", "geo_type", "geo_value"]
 
 
 def _dates(start: str, count: int, step_days: int = 1) -> list[dt.date]:
@@ -40,6 +44,26 @@ def test_fold_extra_keys_composes_signal_and_keeps_original_columns():
     assert out["age"].to_list() == ["65+"]
 
 
+# --- trim_to_common_frontier ---------------------------------------------------
+
+
+def test_trim_drops_dates_that_most_peers_have_not_reached():
+    """Two of three states end on day 3 and one already has day 4. The hhs
+    streams are other peers and keep their own frontier."""
+    dates = _dates("2024-01-01", 5)
+    rows = (
+        [("s", "state", "a", day) for day in dates[:4]]
+        + [("s", "state", "b", day) for day in dates[:4]]
+        + [("s", "state", "c", day) for day in dates]
+        + [("s", "hhs", "1", day) for day in dates]
+    )
+    df = pl.DataFrame(rows, schema=["signal", "geo_type", "geo_value", "time_value"], orient="row")
+    out = trim_to_common_frontier(df, key_cols=KEYS, peer_cols=["signal", "geo_type"], time_col="time_value")
+    newest = dict(out.group_by("geo_value").agg(pl.col("time_value").max()).rows())
+    assert newest == {"a": dates[3], "b": dates[3], "c": dates[3], "1": dates[4]}
+    assert out.columns == df.columns
+
+
 # --- compute_stream_diffs ------------------------------------------------------
 
 
@@ -60,6 +84,18 @@ def test_stream_diffs_match_hand_computed_values():
     assert dates[3] not in diffs["date"].to_list()
     # A window that covers the missing day has a null diff at that offset.
     assert diffs.filter((pl.col("date") == dates[2]) & (pl.col("offset") == 1))["diff"].to_list() == [None]
+
+
+def test_stream_diffs_treat_nan_as_missing():
+    dates = _dates("2024-01-01", 6)
+    values = [1.0, 2.0, float("nan"), 4.0, 5.0, 6.0]
+    with_nan = pl.DataFrame({"geo": ["a"] * 6, "date": dates, "value": values})
+    without = with_nan.filter(pl.col("value").is_not_nan())
+    kwargs = {"key_cols": ["geo"], "time_col": "date", "value_col": "value", "windows": [1, 2]}
+    sort_cols = ["window_days", "date", "offset"]
+    diffs = compute_stream_diffs(with_nan, **kwargs).sort(sort_cols)
+    assert diffs.equals(compute_stream_diffs(without, **kwargs).sort(sort_cols))
+    assert diffs["diff"].is_nan().sum() == 0
 
 
 def test_stream_diffs_never_put_the_last_step_in_a_window():
@@ -119,9 +155,6 @@ def test_stream_diffs_scale_with_the_weight_column():
 
 
 # --- score_against_groups -------------------------------------------------------
-
-KEYS = ["signal", "geo_type", "geo_value"]
-
 
 def _diffs(rows: list[tuple[str, float | None]], *, geo_type: str = "state", offset: int = 0) -> pl.DataFrame:
     """One cell: each (geo, diff) is a stream on the same signal, window and date."""
@@ -279,10 +312,13 @@ def test_rank_caps_the_number_of_streams():
     assert ranked["geo_value"].to_list() == ["a", "b"]
 
 
-def test_rank_backfills_the_best_row_of_every_stream_in_backfill_geo_types():
-    scored = _scored_rows([("s1", "state", "pa", 0.2), ("s1", "county", "42003", 0.3)])
+def test_rank_appends_a_backfill_row_for_unflagged_streams_in_backfill_geo_types():
+    """al sorts first by name and has a higher score than oh, but it is not flagged, so it goes after pa."""
+    scored = _scored_rows(
+        [("s1", "state", "al", 0.9), ("s1", "state", "pa", 1.0), ("s1", "state", "oh", 0.2), ("s1", "county", "42003", 0.3)]
+    )
     ranked = rank_and_filter(scored, stream_key_cols=KEYS, config=FlashConfig(backfill_geo_types=["state"]))
-    assert ranked["geo_value"].to_list() == ["pa"]
+    assert ranked["geo_value"].to_list() == ["pa", "al", "oh"]
 
 
 def test_rank_splices_one_insurance_row_per_block_of_ten():

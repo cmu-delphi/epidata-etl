@@ -28,6 +28,7 @@ from dags.common.pipeline.utils.flash import (
     fold_extra_keys,
     rank_and_filter,
     score_against_groups,
+    trim_to_common_frontier,
 )
 
 logger = structlog.get_logger("flash_task")
@@ -134,6 +135,9 @@ def score_source(pg_hook: PostgresHookDelphi, source: FlashSource, crosswalk_tab
         return
     raw = raw.with_columns(pl.col("time_value").cast(pl.Date), pl.col("value").cast(pl.Float64))
     raw = fold_extra_keys(raw, extra_key_cols=source.extra_key_cols)
+    raw = trim_to_common_frontier(
+        raw, key_cols=STREAM_KEY_COLS, peer_cols=["signal", "geo_type"], time_col="time_value"
+    )
     latest_date = raw.get_column("time_value").max()
     logger.info("flash: loaded current values", pipeline=schema, rows=raw.height, latest_date=str(latest_date))
 

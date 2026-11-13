@@ -77,6 +77,21 @@ def fold_extra_keys(
     return df.with_columns(pl.concat_str(parts, separator=separator).alias(signal_col))
 
 
+def trim_to_common_frontier(
+    df: pl.DataFrame, *, key_cols: Sequence[str], peer_cols: Sequence[str], time_col: str
+) -> pl.DataFrame:
+    """Drop the dates that most peer streams have not reached yet.
+
+    Peers are the streams with the same `peer_cols` (signal and geo type).
+    Their frontier is the median of their newest dates.
+    When a source publishes a new period for a few geos first, those geos
+    would otherwise be compared with each other only.
+    """
+    newest = df.group_by(key_cols).agg(pl.col(time_col).max().alias("_newest"))
+    frontier = newest.group_by(peer_cols).agg(pl.col("_newest").sort().get(pl.len() // 2).alias("_frontier"))
+    return df.join(frontier, on=peer_cols, how="left").filter(pl.col(time_col) <= pl.col("_frontier")).drop("_frontier")
+
+
 def _densify(
     df: pl.DataFrame, *, key_cols: Sequence[str], time_col: str, value_col: str, step_days: int
 ) -> pl.DataFrame:
@@ -130,6 +145,9 @@ def compute_stream_diffs(
     if any(window < 1 for window in windows):
         raise ValueError(f"window sizes must be >= 1, got {windows!r}")
     key_cols = list(key_cols)
+    # A NaN is a missing value. Polars orders NaN above every number, which
+    # would make a stream with a NaN beat every group.
+    df = df.with_columns(pl.col(value_col).fill_nan(None)).drop_nulls(value_col)
 
     dense = _densify(df, key_cols=key_cols, time_col=time_col, value_col=value_col, step_days=step_days).sort(
         [*key_cols, time_col]
@@ -286,10 +304,10 @@ def rank_and_filter(
     - Keeps the best window per (stream, date).
     - Keeps the rows above `config.score_threshold` of the
       `config.max_streams` best streams.
-    - Adds the best row of every stream in `config.backfill_geo_types`, so a
-      map of those geos is never blank.
-    - Orders the list by geo (the geo with the best row first), then best
+    - Orders those rows by geo (the geo with the best row first), then best
       row first inside a geo.
+    - Appends the best row of every other stream in
+      `config.backfill_geo_types`, so a map of those geos is never blank.
     - Splices one "insurance" row from an unflagged geo into each block of 10
       rows, at a random position. Reviewers should mark these unremarkable;
       it is a check on the ranking and on the reviewers.
@@ -317,20 +335,21 @@ def rank_and_filter(
     backfill = best.filter(pl.col(geo_type_col).is_in(list(config.backfill_geo_types))).unique(
         subset=stream_key_cols, keep="first", maintain_order=True
     )
-    ranked = (
-        pl.concat([flagged, backfill])
-        .unique(subset=row_key, keep="first", maintain_order=True)
-        # `best` order is best row first, so a row index ranks rows by quality.
-        .join(best.select(row_key).with_row_index("_quality_rank"), on=row_key, how="left")
+    # `best` is ordered best row first, so its row index ranks rows by quality.
+    quality_rank = best.select(row_key).with_row_index("_quality_rank")
+    flagged = (
+        flagged.join(quality_rank, on=row_key, how="left")
         .with_columns(pl.col("_quality_rank").min().over(geo_cols).alias("_geo_rank"))
         .sort(["_geo_rank", "_quality_rank"])
         .drop("_geo_rank", "_quality_rank")
-        .with_columns(pl.int_range(pl.len()).cast(pl.Float64).alias("_order"))
     )
+    backfill = backfill.join(flagged.select(stream_key_cols).unique(), on=stream_key_cols, how="anti")
+    ranked = pl.concat([flagged, backfill]).with_columns(pl.int_range(pl.len()).cast(pl.Float64).alias("_order"))
 
-    insurance_pool = best.join(ranked.select(geo_cols).unique(), on=geo_cols, how="anti")
-    n_streams = ranked.select(stream_key_cols).n_unique()
-    n_insurance = min(config.insurance_sample_n, n_streams // 10, ranked.height // 10, insurance_pool.height)
+    insurance_pool = best.join(flagged.select(geo_cols).unique(), on=geo_cols, how="anti").join(
+        backfill.select(row_key), on=row_key, how="anti"
+    )
+    n_insurance = min(config.insurance_sample_n, flagged.height // 10, insurance_pool.height)
     if n_insurance > 0:
         # Block b holds rows 10b..10b+9; the row lands before position 1..8.
         positions = [block * 10 + rng.randint(1, 8) - 0.5 for block in range(n_insurance)]
