@@ -335,3 +335,78 @@ def test_count_ave_fill_imputes_missing_geo_to_full_population(pg_hook_delphi, m
 
     assert_frame_equal(ave.select("time_value", "geo_value", "value"), expected_ave)
     assert_frame_equal(zero.select("time_value", "geo_value", "value"), expected_zero)
+
+
+@pytest.fixture
+def wide_dataset(pg_hook_delphi):
+    """Two value columns whose explicit NULLs fall on different counties.
+
+    On the single day, column ``a`` is NULL for c2 and column ``b`` is NULL for c1.
+    With one shared denominator each column would lose the other's row too.
+    """
+    # fmt: off
+    df = pl.DataFrame(
+        {
+            "time_value": [date(2025, 1, 1)] * 2,
+            "geo_value":  [          "c1",  "c2"],
+            "a":          [          10.0,  None],
+            "b":          [          None,  40.0],
+        },
+        strict=False,
+    )
+    # fmt: on
+    schema = {"time_value": "date", "geo_value": "text", "a": "float8", "b": "float8"}
+    pg_hook_delphi.write_polars_df_to_postgres(df, "test_schema.wide_dataset", schema, mode="create")
+    yield df
+    pg_hook_delphi.run("DROP TABLE IF EXISTS test_schema.wide_dataset")
+
+
+def _run_wide(pg_hook, context, *, rate_like, explicit_null):
+    run_geomap(
+        pg_hook=pg_hook,
+        context=context,
+        rate_like=rate_like,
+        missing_fill_ave=True,
+        from_table_name="wide_dataset",
+        to_table_name="ave_out",
+        data_col=["a", "b"],
+        data_col_to=["a", "b"],
+        crosswalk_table_name="test_schema.mini_crosswalk",
+        explicit_null=explicit_null,
+        **GEOMAP_KWARGS,
+    )
+    return get_table_data_query(pg_hook, "SELECT * FROM test_schema.ave_out", "polars")
+
+
+def test_each_column_has_its_own_denominator(pg_hook_delphi, mini_crosswalk, wide_dataset, mock_context):
+    """With the default explicit_null='ave', each column averages over its own present counties.
+
+    Rate-like: a is present only for c1 (pop 100) so a = 10; b only for c2 (pop 300)
+    so b = 40. A shared denominator would have dropped both rows and returned nothing.
+    """
+    result = _run_wide(pg_hook_delphi, mock_context, rate_like=True, explicit_null="ave")
+    assert result["a"].to_list() == [10.0]
+    assert result["b"].to_list() == [40.0]
+
+
+def test_count_like_each_column_scales_its_own_present_population(
+    pg_hook_delphi, mini_crosswalk, wide_dataset, mock_context
+):
+    """Count-like: per column, rate = count/pop over present counties, scaled to the state's 400.
+
+    a: 10 / 100 * 100 / 100 * 400 = 40.   b: 40 / 300 * 300 / 300 * 400 = 53.33.
+    """
+    result = _run_wide(pg_hook_delphi, mock_context, rate_like=False, explicit_null="ave")
+    assert result["a"].to_list() == pytest.approx([40.0])
+    assert result["b"].to_list() == pytest.approx([40.0 / 300 * 400])
+
+
+def test_explicit_null_zero_keeps_the_geo_in_the_denominator(pg_hook_delphi, mini_crosswalk, wide_dataset, mock_context):
+    """explicit_null='zero' on one column turns its NULL into a real zero; the other column stays 'ave'.
+
+    a (zero): c2's NULL counts as 0, so a = (10*100 + 0*300) / 400 = 2.5.
+    b (ave):  c1's NULL is dropped, so b = 40.
+    """
+    result = _run_wide(pg_hook_delphi, mock_context, rate_like=True, explicit_null={"a": "zero"})
+    assert result["a"].to_list() == [2.5]
+    assert result["b"].to_list() == [40.0]
