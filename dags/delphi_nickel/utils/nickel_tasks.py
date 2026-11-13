@@ -1,6 +1,8 @@
 """tasks for delphi_nickel"""
 
-import structlog
+import csv
+from pathlib import Path
+
 from airflow.sdk import task
 
 import dags.common.core.constants as GLOBAL_CONST
@@ -9,62 +11,95 @@ from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.pipeline.operators.geomap_operator import run_geomap
 from dags.common.pipeline.utils.crosswalk import CROSSWALK_SCHEMA, resolve_crosswalk_table
 from dags.common.pipeline.utils.dp_noise import (
+    NOISE_VAR_SUFFIX,
     derive_source_secret,
     noise_long_table,
     raise_on_invalid_measures,
+    resolve_dp_config,
 )
 from dags.common.pipeline.utils.helper_functions import log_rows
 
-logger = structlog.get_logger("nickel_tasks")
+
+def _source_time(source_date: str) -> str:
+    """YYYYMMDD source_date -> ISO date, for resolve_dp_config."""
+    return f"{source_date[:4]}-{source_date[4:6]}-{source_date[6:8]}"
+
+
+def read_keep_keys() -> list[tuple[str, str, str, str]]:
+    """Published censored-geo series as (geo_type, geo_value, signal, age_group), from geo_keep_list.csv."""
+    with CONST.KEEP_GEOS_LIST_PATH.open(newline="") as keep_file:
+        return [
+            (row["geo_type"], row["geo_value"], row["signal"], row["age_group"]) for row in csv.DictReader(keep_file)
+        ]
+
+
+def raise_on_non_nested_geos(pg_hook: PostgresHookDelphi, crosswalk_table_name: str, nested_geos: list[str]) -> None:
+    """Fail unless every state maps whole (weight 1) to one geo of each nested type.
+
+    Only then does aggregating from the state table equal aggregating from county.
+    """
+    non_nested = pg_hook.get_records(
+        f"""
+        WITH states AS (
+            SELECT DISTINCT to_val AS state
+            FROM {crosswalk_table_name}_pairs
+            WHERE from_type = 'county' AND to_type = 'state'
+        )
+        SELECT nested.to_type, count(*)
+        FROM states
+        CROSS JOIN unnest(%(nested_geos)s::text[]) AS nested(to_type)
+        LEFT JOIN {crosswalk_table_name}_pairs pairs
+            ON pairs.from_type = 'state' AND pairs.to_type = nested.to_type AND pairs.from_val = states.state
+        LEFT JOIN {crosswalk_table_name}_geo_pop geo_pop
+            ON geo_pop.geo_type = 'state' AND geo_pop.geo_val = states.state
+        WHERE pairs.from_val IS NULL OR geo_pop.pop IS DISTINCT FROM pairs.pop
+        GROUP BY nested.to_type
+        """,
+        parameters={"nested_geos": list(nested_geos)},
+    )
+    if non_nested:
+        raise ValueError(
+            f"{crosswalk_table_name}: states not nested whole, as (to_type, count): {non_nested}; "
+            "remove these geos from CONST.STATE_NESTED_GEOS"
+        )
 
 
 @task(pool="postgres_pool")
 def nickel_geomapping_county(
     from_table_name: str,
-    long_table_name: str,
-    source_date_str: str,
+    county_table_name: str,
+    table_suffix: str,
     crosswalk_version_id: int,
     **context,
 ):
-    """Crosswalk-aggregate nickel's normalized raw counts from zip to county.
+    """Aggregate the normalized zip counts to county in one wide run_geomap call.
 
-    Writes raw (unsmoothed) counts into long_table_name -- smoothing happens
-    afterward, in place on this same table (see calculate_7d_sums in
-    nickel.py), rather than here at zip granularity, so a low-provider-count
-    geo doesn't have its 7-day smoothing gate independently tripped by each of
-    its (thin-reporting) zips at once.
-
-    county is the DP noise anchor: `dp_noise_nickel_table` runs on the
-    county-level rows this produces (~3,143 counties, vs ~10,600 zips -- less
-    accumulated noise variance for rare/low-volume signals) before
-    `nickel_geomapping_other_geos` aggregates the noised county rows up to
-    every other published geo.
-
-    One count-like run_geomap call passes ALL the signal x encountertype
-    columns as data_col at once, so every signal AND every denominator is
-    aggregated in a single scan of the wide normalized table -- replacing
-    both the old per-signal loop (which re-geomapped each denominator once
-    per paired signal) and an intermediate melt-to-long/pivot-back-wide pair
-    (which multiplied the scanned rows 14x just to reuse the long-format
-    macro; benched slower). This is safe precisely because the mapping is
-    count-like fill-zero: each column's SUM skips its own NULLs
-    independently (an implicit zero-fill), and with filter_conditions=TRUE
-    no per-signal WHERE couples one column's NULLs to another's rows.
-    Numerators are then re-paired with their denominators by melting the
-    wide county rows through SIGNAL_ENCOUNTERTYPE_COLUMNS (numerator and
-    denominator read row-aligned from the same wide row). The GROUP BY key
-    set is every (county, age_group, time_value) reached by ANY zip row, so
-    every signal publishes there, zero-filled where the measure itself is
-    absent.
+    County is the DP noise anchor; see docs/README.md § Step ordering.
     """
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+
+    pg_hook.run_template(
+        sql=Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/common/create_and_overwrite_tables.sql"),
+        params={
+            "source": CONST.PIPELINE_ID,
+            "table_name": county_table_name,
+            "columns": CONST.LONG_TABLE_COLUMN_TYPES,
+            # No primary key -- see docs/README.md § Assumptions and contracts.
+            "overwrite": True,
+        },
+        context=context,
+    )
+
+    # Write-once intermediate: autovacuum would compete with the reads that
+    # follow. ANALYZE by hand instead.
+    pg_hook.run(f"ALTER TABLE {CONST.PIPELINE_ID}.{county_table_name} SET (autovacuum_enabled = false);")
+
     crosswalk_table_name = resolve_crosswalk_table(pg_hook, CROSSWALK_SCHEMA, crosswalk_version_id)
 
-    ## TODO: Due to poor coverage of this source, it seems misleading to use the fill_ave method.
-    ## Only using `fill_zero` keeps numerators and denominators on the same count-like SUM path.
+    # fill_zero, not fill_ave: see docs/README.md § Assumptions and contracts.
     fill_type = "zero"
 
-    staging_wide = f"nickel_geo_staging_wide_{source_date_str}"
+    staging_wide = f"nickel_geo_staging_wide_{table_suffix}"
 
     measure_cols = list(CONST.SIGNAL_ENCOUNTERTYPE_COLUMNS)
     run_geomap(
@@ -81,16 +116,14 @@ def nickel_geomapping_county(
         data_col_to=measure_cols,
         group_by_cols=["time_value", "age_group"],
         crosswalk_table_name=crosswalk_table_name,
-        # TODO workaround for geomapper bug where we're required to
-        # provide a filter condition. Must stay column-agnostic (see
-        # docstring): a per-signal filter here would couple the columns.
+        # TODO run_geomap requires a filter. Keep it column-agnostic; a
+        # per-signal filter would couple the columns.
         filter_conditions="TRUE",
         from_geo_col="zip",
     )
 
-    # The pairing map: each published signal read alongside its denominator
-    # column from the same wide row. Denominator measures map to themselves
-    # and are never published as signals in their own right.
+    # (signal, numerator column, denominator column) per published signal.
+    # Denominators map to themselves and get no row.
     pairs = ",\n                    ".join(
         f"('{signal}', {signal}, {denom_col})"
         for signal, denom_col in CONST.SIGNAL_ENCOUNTERTYPE_COLUMNS.items()
@@ -99,23 +132,12 @@ def nickel_geomapping_county(
 
     pg_hook.run_template(
         sql=f"""
-            INSERT INTO {CONST.PIPELINE_ID}.{long_table_name} (
+            INSERT INTO {CONST.PIPELINE_ID}.{county_table_name} (
                 signal, geo_type, geo_value, age_group, fill_method, time_value, value, denom
             )
             SELECT
                 p.signal, 'county', geo_value, age_group, '{fill_type}', time_value,
-                -- map_count_like.sql's SUM(...) returns NULL (not 0) when every
-                -- contributing zip is NULL for this measure -- common at county
-                -- granularity, where a county may have only a handful of zips --
-                -- so a measure can be NULL on a key another measure reached.
-                -- Other pipelines rely on that
-                -- NULL (e.g. to gate completeness windows), so it can't be fixed
-                -- in the shared templates; nickel's own fill_type="zero"
-                -- contract is enforced here instead. This is a true daily
-                -- zero-fill on raw (pre-smoothing) counts -- "no zip in this
-                -- county reported that day" -- not a stand-in for an
-                -- insufficient-smoothing-window gate, which runs afterward on
-                -- this already-aggregated series instead of per zip.
+                -- map_count_like.sql returns NULL for an all-NULL group; zero-fill it.
                 COALESCE(p.value, 0), COALESCE(p.denom, 0)
             FROM {CONST.PIPELINE_ID}.{staging_wide}
             CROSS JOIN LATERAL (
@@ -127,48 +149,65 @@ def nickel_geomapping_county(
         context=context,
     )
 
-    # to_table_name (staging) is truncated every iteration above, so per-signal
-    # counts can't be read from it afterwards. The long table's per-signal
-    # breakdown (county rows only, since this task writes only county) recovers
-    # the same information.
-    for signal, rows in pg_hook.get_records(
-        f"SELECT signal, count(*) FROM {CONST.PIPELINE_ID}.{long_table_name} WHERE geo_type = 'county' "
-        f"GROUP BY signal ORDER BY signal"
-    ):
-        logger.info("stage rowcount", step="geomapped_county", signal=signal, rows=rows)
-    log_rows(pg_hook, CONST.PIPELINE_ID, long_table_name, step="geomapped_county_total")
+    # Index + stats for the DP step's self-joins on the key.
+    pg_hook.run(
+        f"CREATE INDEX ON {CONST.PIPELINE_ID}.{county_table_name} (signal, geo_value, time_value, age_group);\n"
+        f"ANALYZE {CONST.PIPELINE_ID}.{county_table_name};"
+    )
+
+    # Staging rows == rows per signal.
+    log_rows(pg_hook, CONST.PIPELINE_ID, staging_wide, step="geomapped_county_per_signal")
+    log_rows(pg_hook, CONST.PIPELINE_ID, county_table_name, step="geomapped_county_total")
 
 
 @task(pool="postgres_pool")
 def nickel_geomapping_other_geos(
-    long_table_name: str,
-    source_date_str: str,
+    noised_table_name: str,
+    all_geos_table_name: str,
+    table_suffix: str,
     crosswalk_version_id: int,
     **context,
 ):
-    """Crosswalk-sum the (noised) raw county-level long rows into every other geo.
+    """Sum the noised county rows into every other geo; pass only published series on to smoothing.
 
-    Reads the county rows that `nickel_geomapping_county` wrote and
-    `dp_noise_nickel_table` noised in place, and SUMs them (count-like) into
-    state/msa/hrr/nation. Already long-format, so one run_geomap call per
-    target geo covers every signal at once (grouped by signal, age_group,
-    time_value) rather than looping per signal as the county geomap does.
-    Aggregating already-noised counts is post-processing -- it spends no extra
-    privacy budget and averages the noise down.
-
-    Output is still raw (unsmoothed) counts -- nickel.py's
-    calculate_7d_sums smooths every geo level produced here in one pass,
-    after this task, rather than each zip having been smoothed before
-    reaching this aggregation.
+    State-nested geos aggregate the state table. See docs/README.md § Nested
+    geos and § Only published series are smoothed.
     """
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     crosswalk_table_name = resolve_crosswalk_table(pg_hook, CROSSWALK_SCHEMA, crosswalk_version_id)
+    raise_on_non_nested_geos(pg_hook, crosswalk_table_name, CONST.STATE_NESTED_GEOS)
 
-    for geo_res in CONST.GEOS:
-        if geo_res == "county":
-            continue
+    keep_keys = read_keep_keys()
+    keep_keys_values = ", ".join(
+        f"('{geo_type}', '{geo_value}', '{signal}', '{age_group}')"
+        for geo_type, geo_value, signal, age_group in keep_keys
+    )
 
-        to_table_name = f"nickel_geoagg_fz__{geo_res}__{source_date_str}"
+    def published_series(geo_type_sql: str) -> str:
+        """Keep-list filter for a censored geo's rows."""
+        if not keep_keys:
+            return "FALSE"
+        return f"({geo_type_sql}, geo_value, signal, age_group) IN (VALUES {keep_keys_values})"
+
+    # Drop first so a retry does not duplicate rows.
+    pg_hook.run(
+        f"DROP TABLE IF EXISTS {CONST.PIPELINE_ID}.{all_geos_table_name}; "
+        f"CREATE TABLE {CONST.PIPELINE_ID}.{all_geos_table_name} WITH (autovacuum_enabled = false) AS "
+        f"SELECT * FROM {CONST.PIPELINE_ID}.{noised_table_name} WHERE {published_series('geo_type')};"
+    )
+
+    def geoagg_table_name(geo_res: str) -> str:
+        return f"nickel_geoagg_fz__{geo_res}__{table_suffix}"
+
+    from_county = [geo for geo in CONST.GEOS if geo != "county" and geo not in CONST.STATE_NESTED_GEOS]
+    # State first: the nested geos read its output table.
+    for geo_res in from_county + CONST.STATE_NESTED_GEOS:
+        from_code, from_table_name = (
+            ("state", geoagg_table_name("state"))
+            if geo_res in CONST.STATE_NESTED_GEOS
+            else ("county", noised_table_name)
+        )
+        to_table_name = geoagg_table_name(geo_res)
 
         run_geomap(
             pg_hook=pg_hook,
@@ -176,105 +215,92 @@ def nickel_geomapping_other_geos(
             source=CONST.PIPELINE_ID,
             rate_like=False,
             missing_fill_ave=False,
-            from_table_name=long_table_name,
+            from_table_name=from_table_name,
             to_table_name=to_table_name,
-            from_code="county",
+            from_code=from_code,
             to_code=geo_res,
-            data_col=["value", "denom"],
-            data_col_to=["value", "denom"],
+            data_col=["value", "denom", "noise_var"],
+            data_col_to=["value", "denom", "noise_var"],
             group_by_cols=["time_value", "age_group", "signal"],
             crosswalk_table_name=crosswalk_table_name,
-            # long_table_name holds only noised county rows at this point,
-            # but scope explicitly in case this task is ever retried after a
-            # partial run has already inserted other geos into it.
-            filter_conditions="data_table.geo_type = 'county'",
+            # TODO run_geomap requires a filter; none is needed here.
+            filter_conditions="TRUE",
             from_geo_col="geo_value",
         )
         log_rows(pg_hook, CONST.PIPELINE_ID, to_table_name, step=f"geomapped_{geo_res}")
 
+        where = "" if geo_res in CONST.UNCENSORED_GEOS else "WHERE " + published_series(f"'{geo_res}'")
         pg_hook.run_template(
             sql=f"""
-                INSERT INTO {CONST.PIPELINE_ID}.{long_table_name} (
-                    signal, geo_type, geo_value, age_group, fill_method, time_value, value, denom
+                INSERT INTO {CONST.PIPELINE_ID}.{all_geos_table_name} (
+                    signal, geo_type, geo_value, age_group, fill_method, time_value, value, denom, noise_var
                 )
-                SELECT signal, '{geo_res}', geo_value, age_group, 'zero', time_value, value, denom
-                FROM {CONST.PIPELINE_ID}.{to_table_name};
+                SELECT signal, '{geo_res}', geo_value, age_group, 'zero', time_value, value, denom, noise_var
+                FROM {CONST.PIPELINE_ID}.{to_table_name}
+                {where};
             """,
             params={},
             context=context,
         )
 
-    log_rows(pg_hook, CONST.PIPELINE_ID, long_table_name, step="geomapped_all_geos_total")
+    # Stats for the smoother; autovacuum is off.
+    pg_hook.run(f"ANALYZE {CONST.PIPELINE_ID}.{all_geos_table_name};")
+    log_rows(pg_hook, CONST.PIPELINE_ID, all_geos_table_name, step="all_geos_published_series")
 
 
 @task
-def dp_noise_nickel_table(long_table_name: str, **context):
-    """Apply PRF-keyed Laplace noise to the county-level signal counts in the long table.
+def dp_noise_nickel_table(county_table_name: str, noised_table_name: str, source_date: str, **context):
+    """Add PRF-keyed Laplace noise to the daily county counts, into a new table.
 
-    Runs between `nickel_geomapping_county` and `nickel_geomapping_other_geos`,
-    so the long table holds only county rows at this point -- noise is drawn once
-    per county (the noise anchor), and aggregation to every other geo resolution
-    afterward is noise-free post-processing that averages the noise down.
-    Noises every signal in CONST.DP_NOISE_MEASURES (denominator signals and
-    unrecognized signals pass through untouched), then writes the noised values
-    back. The denom column is never modified -- only the `value` (numerator
-    count) column is perturbed.
-
-    The canonical key per row joins DP_KEY_COLS (ascending by
-    column name -- see `canonical_key`) plus signal and epsilon:
-    `age_group|geo_value|time_value|signal|epsilon`. geo_value is unique across
-    geo_types for nickel's geo resolutions (state abbreviations, county FIPS
-    codes, MSA codes, HRR codes, "US" don't overlap), so geo_type is not included
-    in the key -- moot at noise time regardless, since only county rows exist in
-    the table when this runs.
-
-    Writes to a staging table first, then swaps it in under the long table's
-    name, so a failure mid-write never leaves the long table half-noised.
+    Daily county rows are where Δ=1 holds. The noise runs in-database via
+    pgcrypto (dp_noise.py). See docs/README.md § Differential privacy.
     """
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-    full_table = f"{CONST.PIPELINE_ID}.{long_table_name}"
-    staging_table = f"{CONST.PIPELINE_ID}.{long_table_name}_dp_staging"
+    full_table = f"{CONST.PIPELINE_ID}.{county_table_name}"
 
+    config = resolve_dp_config(CONST.DP_CONFIGS, _source_time(source_date))
     dp_kwargs = dict(
-        measure_epsilons=CONST.DP_NOISE_MEASURES,
-        # Denominator signals are the only measures allowed through un-noised;
-        # any other signal present hard-fails in the pre-flight
-        # raise_on_invalid_measures check below.
-        passthrough_measures=set(CONST.SIGNAL_ENCOUNTERTYPE_COLUMNS.values()),
+        measure_epsilons=config.measure_epsilons,
+        # Only denominators and UNNOISED_MEASURES pass un-noised; anything
+        # else fails raise_on_invalid_measures.
+        passthrough_measures=set(CONST.SIGNAL_ENCOUNTERTYPE_COLUMNS.values()) | CONST.UNNOISED_MEASURES,
         measure_col="signal",
         key_cols=CONST.DP_KEY_COLS,
     )
     noise_sql, params = noise_long_table(
         full_table,
-        secret_key=derive_source_secret(CONST.DP_SOURCE_KEY),
+        secret_key=derive_source_secret(f"{CONST.get_dp_source_key_base()}-{config.key_epoch}"),
+        key_version=config.key_version,
+        algo=config.algo,
         **dp_kwargs,
     )
 
-    # The noise SQL emits only (key_cols, signal, value) plus DP metadata the
-    # long schema doesn't carry; join it back to the long table on
-    # (key_cols, signal) -- unique here: county rows only, one
-    # geo_type/fill_method -- to carry geo_type/fill_method/denom through.
+    # noise_long_table emits long rows plus a <signal>_noise_var row per noised
+    # row; join both back onto the county rows to keep denom.
     long_cols = ", ".join(
-        f"n.{c}" if c == "value" else f"t.{c}" for c in CONST.LONG_TABLE_COLUMN_TYPES
+        "n.value" if c == "value" else "nv.value AS noise_var" if c == "noise_var" else f"t.{c}"
+        for c in CONST.LONG_TABLE_COLUMN_TYPES
     )
     join_cond = " AND ".join(f"t.{c} = n.{c}" for c in (*CONST.DP_KEY_COLS, "signal"))
+    nv_join_cond = " AND ".join(f"t.{c} = nv.{c}" for c in CONST.DP_KEY_COLS)
 
     conn = pg_hook.get_conn()
     try:
         with conn.cursor() as cur:
             raise_on_invalid_measures(cur, full_table, **dp_kwargs)
-            cur.execute(f"DROP TABLE IF EXISTS {staging_table}")
+            cur.execute(f"DROP TABLE IF EXISTS {CONST.PIPELINE_ID}.{noised_table_name}")
             cur.execute(
-                f"CREATE TABLE {staging_table} AS "
-                f"SELECT {long_cols} FROM {full_table} t JOIN ({noise_sql}) n ON {join_cond}",
+                f"CREATE TABLE {CONST.PIPELINE_ID}.{noised_table_name} WITH (autovacuum_enabled = false) AS "
+                f"WITH n AS ({noise_sql}) "
+                f"SELECT {long_cols} FROM {full_table} t "
+                f"JOIN n ON {join_cond} "
+                f"LEFT JOIN n nv ON {nv_join_cond} AND nv.signal = t.signal || '{NOISE_VAR_SUFFIX}'",
                 params,
             )
-            # Swap the noised staging table in under the long table's name (no
-            # constraints to preserve -- the long table has no primary key).
-            cur.execute(
-                f"DROP TABLE {full_table}; "
-                f"ALTER TABLE {staging_table} RENAME TO {long_table_name};"
-            )
+            # Stats for the other-geos crosswalk joins.
+            cur.execute(f"ANALYZE {CONST.PIPELINE_ID}.{noised_table_name}")
         conn.commit()
     finally:
         conn.close()
+
+    log_rows(pg_hook, CONST.PIPELINE_ID, noised_table_name, step="noised")

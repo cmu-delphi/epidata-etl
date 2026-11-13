@@ -1,5 +1,6 @@
 """module for commonly used functions"""
 
+import datetime
 import gzip
 import hashlib
 import re
@@ -12,12 +13,12 @@ from typing import Dict
 import pendulum
 import requests
 import structlog
-import tenacity
-from airflow.providers.http.hooks.http import HttpHook
 
 import dags.common.core.constants as GLOBAL_CONST
 from dags.common.asset.hooks.socrata_hook import SocrataHook
+from dags.common.core import http_retry
 from dags.common.core.constants import TIMESTAMP_FORMAT, TIMESTAMP_REGEX
+from dags.common.core.queue_ts import queue_ts_from_key
 
 logger = structlog.get_logger("airflow.task")
 
@@ -38,7 +39,6 @@ class S3FileMetadata:
 
         We expect a filename like: `{pipeline_id}/{source_date}/{metadata}{delphi_ts}{file_suffix}`.
         The source_date is formatted as `YYYYMMDD` and delphi_ts as `YYYYMMDDTHHMMSS`.
-        That can change, but let's see if we can make this work for now.
         """
         matched = re.match(rf"([\w\d]+)\/(\d+)\/([\w\d]+)({TIMESTAMP_REGEX})", filename)
         if matched is None:
@@ -47,7 +47,6 @@ class S3FileMetadata:
             filename=filename,
             pipeline_id=matched.group(1),
             source_date=matched.group(2),
-            # Remove trailing underscore(s) if present
             metadata=matched.group(3).strip("_"),
             delphi_ts=pendulum.from_format(matched.group(4), TIMESTAMP_FORMAT, tz="UTC"),
         )
@@ -77,7 +76,6 @@ def get_s3_all_files_metadata(
     if bucket_name is None:
         raise ValueError("the environment doesn't have a bucket defined")
 
-    # Get keys for the given pipeline, possibly date, possibly metadata prefix
     s3_hook = S3Hook(aws_conn_id=aws_conn_id)
     # E.g. nssp/20250101/socrata_*.csv.gz or nssp/*/*** or nssp/*/socrata_*,
     # these all work. Note that apply_wildcard=True lets us use * in the middle
@@ -87,7 +85,6 @@ def get_s3_all_files_metadata(
     list_of_files = s3_hook.list_keys(bucket_name=bucket_name, prefix=prefix, apply_wildcard=True)
     logger.debug(f"Found {len(list_of_files)} files in S3 for prefix: {prefix}")
 
-    # Parse metadata from filenames
     s3files: list[S3FileMetadata] = []
     for filename in list_of_files:
         logger.debug("Found S3 file", s3_filename=filename)
@@ -98,7 +95,6 @@ def get_s3_all_files_metadata(
             logger.warning("Skipping file with unexpected format", s3_filename=filename)
             continue
 
-    # Sort
     if len(s3files) > 0:
         s3files.sort(key=lambda x: x.delphi_ts)
 
@@ -120,31 +116,10 @@ def get_s3_latest_file_metadata(
     return s3files[-1] if s3files else None
 
 
-def is_transient_http_error(e: requests.exceptions.RequestException) -> bool:
-    """True for network errors and 5xx/429 responses; sensors should reschedule rather than fail."""
-    if isinstance(e, (requests.exceptions.ConnectionError, requests.exceptions.Timeout)):
-        return True
-    if isinstance(e, requests.exceptions.HTTPError) and e.response is not None:
-        if e.response.status_code >= 500 or e.response.status_code == 429:
-            return True
-        # GitHub signals rate limiting as 403 with an exhausted quota header.
-        return e.response.status_code == 403 and e.response.headers.get("x-ratelimit-remaining") == "0"
-    return False
-
-
-# Quick in-process retries for flaky metadata endpoints; callers then fall back to the poke interval.
-retry_transient_http = tenacity.retry(
-    retry=tenacity.retry_if_exception(is_transient_http_error),
-    wait=tenacity.wait_exponential(multiplier=1, max=30),
-    stop=tenacity.stop_after_attempt(4),
-    reraise=True,
-)
-
-
 def get_updates_socrata(dataset_id: str) -> pendulum.DateTime:
     logger = structlog.get_logger("get_updates_socrata")
     socrata_hook = SocrataHook()
-    resp = retry_transient_http(socrata_hook.get_metadata)(dataset_id=dataset_id)
+    resp = socrata_hook.get_metadata(dataset_id=dataset_id)
     # TODO confirm that viewLastModified is update time for the data
     updated_ts = pendulum.from_timestamp(int(resp["viewLastModified"]), tz="UTC")
     logger.debug("Socrata dataset last updated timestamp", dataset_id=dataset_id, updated_ts=updated_ts, tz="UTC")
@@ -152,7 +127,6 @@ def get_updates_socrata(dataset_id: str) -> pendulum.DateTime:
 
 
 def check_if_github_updated(
-    github_conn_id: str,
     aws_conn_id: str,
     resource_url: str,
     s3_bucket: str,
@@ -160,25 +134,16 @@ def check_if_github_updated(
     github_prefix: str,
     file_suffix: str = "*",
 ) -> bool:  # pragma: no cover
-    # Get the metadata update time from Github.
-    http_hook = HttpHook(http_conn_id=github_conn_id, method="GET")
     logger.info("Checking GitHub API for updates", github_endpoint=resource_url)
-    @retry_transient_http
-    def _fetch_commits() -> requests.Response:
-        # check_response=False: HttpHook would raise AirflowException, losing the status code.
-        resp = http_hook.run(resource_url, extra_options={"timeout": 30, "check_response": False})
-        resp.raise_for_status()
-        return resp
 
     try:
-        response = _fetch_commits()
+        response = http_retry.request("GET", f"{GLOBAL_CONST.GITHUB_API_BASE_URL}/{resource_url}", timeout=30)
     except requests.exceptions.RequestException as e:
-        if is_transient_http_error(e):
+        if http_retry.is_transient_http_error(e):
             logger.warning("Transient GitHub API error; treating as no update", error=str(e))
             return False
         raise
 
-    # Get the latest file from S3.
     latest_s3_file = get_s3_latest_file_metadata(
         aws_conn_id,
         s3_bucket,
@@ -191,7 +156,6 @@ def check_if_github_updated(
         return True
     logger.info("Latest S3 file timestamp: ", ts=latest_s3_file.delphi_ts)
 
-    # Compare timestamps
     data = response.json()[0]
     commiter_update_str = data["commit"]["author"]["date"]
     github_update_ts = pendulum.parse(commiter_update_str)
@@ -202,15 +166,23 @@ def check_if_github_updated(
     return github_update_ts > latest_s3_file.delphi_ts
 
 
-def get_socrata_content_hash(dataset_id: str) -> str:  # pragma: no cover
-    """Download a Socrata dataset and return the MD5 of its gzip-compressed content.
+def get_socrata_content_hash(dataset_id: str, gzip_content: bool = True) -> str:  # pragma: no cover
+    """Download a Socrata dataset and return the MD5 of its content.
 
-    Uses mtime=0 and an empty gzip filename for deterministic output, matching how
-    load_from_socrata_to_s3 stores files (see _deterministic_gzip_writer).
+    With `gzip_content` the content is gzipped first, using mtime=0 and an empty
+    gzip filename for deterministic output, matching how load_from_socrata_to_s3
+    stores files (see _deterministic_gzip_writer). Without it the hash covers the
+    raw CSV stream, which is what parquet-stored objects carry as `raw-csv-md5`
+    metadata (see load_from_socrata_to_s3_parquet), since parquet bytes are not
+    reproducible across writer versions.
     """
     hook = SocrataHook()
     response = hook.get_data(dataset_id)
     md5 = hashlib.md5()
+    if not gzip_content:
+        for chunk in response.iter_content(chunk_size=1024 * 1024):
+            md5.update(chunk)
+        return md5.hexdigest()
     with tempfile.NamedTemporaryFile(delete=True) as tmp:
         with gzip.GzipFile(filename="", fileobj=tmp, mode="wb", mtime=0) as gzfile:
             for chunk in response.iter_content(chunk_size=1024 * 1024):
@@ -221,28 +193,6 @@ def get_socrata_content_hash(dataset_id: str) -> str:  # pragma: no cover
     return md5.hexdigest()
 
 
-def get_http_content_hash(
-    http_conn_id: str,
-    endpoint: str,
-    headers: dict | None = None,
-    gzip_content: bool = True,
-) -> str:
-    """Download content from HTTP endpoint and return the MD5 hash (optionally gzipped).
-
-    Uses mtime=0 and normalizes the OS byte (index 9) to 255 in the gzip header
-    """
-    request_headers = {"User-Agent": GLOBAL_CONST.USER_AGENT}
-    if headers:
-        request_headers.update(headers)
-    response = HttpHook(http_conn_id=http_conn_id, method="GET").run(endpoint, headers=request_headers)
-    if gzip_content:
-        content = bytearray(gzip.compress(response.content, mtime=0))
-        content[9] = 255  # Normalize OS byte to 255 for platform-independent hashes
-    else:
-        content = response.content
-    return hashlib.md5(content).hexdigest()
-
-
 def get_s3_etag(aws_conn_id: str, s3_bucket: str, s3_key: str) -> str:  # pragma: no cover
     """Return the ETag (MD5 hex) of an S3 object, with surrounding quotes stripped."""
     from airflow.providers.amazon.aws.hooks.s3 import S3Hook
@@ -250,6 +200,18 @@ def get_s3_etag(aws_conn_id: str, s3_bucket: str, s3_key: str) -> str:  # pragma
     s3_hook = S3Hook(aws_conn_id=aws_conn_id)
     head = s3_hook.get_conn().head_object(Bucket=s3_bucket, Key=s3_key)
     return head["ETag"].strip('"')
+
+
+def get_s3_raw_csv_md5(aws_conn_id: str, s3_bucket: str, s3_key: str) -> str | None:
+    """Read the `raw-csv-md5` user metadata from an S3 object (None if absent or unreadable)."""
+    from airflow.providers.amazon.aws.hooks.s3 import S3Hook
+
+    try:
+        s3_object = S3Hook(aws_conn_id=aws_conn_id).get_key(s3_key, s3_bucket)
+        return s3_object.metadata.get("raw-csv-md5")
+    except Exception as e:
+        logger.warning("Failed to read S3 object metadata", s3_key=s3_key, error=str(e))
+        return None
 
 
 def check_if_s3_file_matches_hash(
@@ -293,7 +255,6 @@ def check_if_socrata_updated(
     dataset_id: str,
     file_suffix: str = "*",
 ):  # pragma: no cover
-    # Get the latest file from S3.
     latest_s3_file = get_s3_latest_file_metadata(
         aws_conn_id, s3_bucket, pipeline_id, metadata_prefix=socrata_prefix, file_suffix=file_suffix
     )
@@ -301,11 +262,10 @@ def check_if_socrata_updated(
         logger.info("No S3 files found in archive. Assuming API is updated.")
         return True
     logger.info("Latest S3 file timestamp: ", ts=latest_s3_file.delphi_ts)
-    # Get the metadata update time from Socrata.
     try:
         latest_api_timestamp = get_updates_socrata(dataset_id)
     except requests.exceptions.RequestException as e:
-        if is_transient_http_error(e):
+        if http_retry.is_transient_http_error(e):
             logger.warning("Transient Socrata API error; treating as no update", dataset_id=dataset_id, error=str(e))
             return False
         raise
@@ -315,29 +275,78 @@ def check_if_socrata_updated(
 
     logger.info("Metadata indicates update; verifying content hash", dataset_id=dataset_id)
     # NOTE: if this is overly slow or expensive, we can instead do this check in SocrataToS3Operator
+    is_parquet = latest_s3_file.filename.endswith(".parquet")
     try:
-        current_hash = get_socrata_content_hash(dataset_id)
+        current_hash = get_socrata_content_hash(dataset_id, gzip_content=not is_parquet)
     except requests.exceptions.RequestException as e:
-        if is_transient_http_error(e):
+        if http_retry.is_transient_http_error(e):
             logger.warning("Transient Socrata API error; treating as no update", dataset_id=dataset_id, error=str(e))
             return False
         raise
-    if check_if_s3_file_matches_hash(aws_conn_id, s3_bucket, latest_s3_file.filename, current_hash):
+    if is_parquet:
+        # Parquet objects carry the raw CSV MD5 as metadata; a missing value
+        # (e.g. seeded historical files) just means "assume updated".
+        content_matches = get_s3_raw_csv_md5(aws_conn_id, s3_bucket, latest_s3_file.filename) == current_hash
+    else:
+        content_matches = check_if_s3_file_matches_hash(aws_conn_id, s3_bucket, latest_s3_file.filename, current_hash)
+    if content_matches:
         logger.info(
             "Content unchanged despite metadata update; Socrata propagation lag detected", dataset_id=dataset_id
         )
         return False
-
     return True
 
 
-def make_asset_result(pipeline_id, file_prefix, file_ext=".csv.gz") -> Dict[str, str]:
-    now = pendulum.now()
-    filename = (
-        f"{pipeline_id}/{now.format('YYYYMMDD')}/{file_prefix}_{now.format(GLOBAL_CONST.TIMESTAMP_FORMAT)}{file_ext}"
-    )
+def make_asset_result(pipeline_id, file_prefix, file_ext=".csv.gz", source_date: str | None = None) -> Dict[str, str]:
+    """Build the S3 key for a freshly fetched file.
+
+    `source_date` (YYYYMMDD) becomes the directory segment when the source
+    exposes its own report date (e.g. GRASP's loaddatetime); otherwise it
+    defaults to today, same as delphi_ts's date.
+    """
+    now = pendulum.now(tz="UTC")
+    date_segment = source_date or now.format("YYYYMMDD")
+    filename = f"{pipeline_id}/{date_segment}/{file_prefix}_{now.format(GLOBAL_CONST.TIMESTAMP_FORMAT)}{file_ext}"
     result_dict = {"filename": filename}
     return result_dict
+
+
+def select_backfill_files(
+    s3_files: list[S3FileMetadata],
+    start_date: str,
+    end_date: str,
+    ignored_files=(),
+    per_metadata: bool = False,
+    latest_per_date: bool = False,
+) -> list[dict]:
+    """Backfill candidates as dicts, sorted by (source_date, delphi_ts, metadata).
+
+    Keeps files whose source_date is in [start_date, end_date] (YYYY-MM-DD) and not
+    in ignored_files. By default every file is kept, in the order the live
+    pipeline would have ingested them. With latest_per_date only the latest
+    delphi_ts per source_date survives, or per (source_date, metadata) with
+    per_metadata. See docs/BACKFILL_ORDERING.md.
+    """
+    start, end = start_date.replace("-", ""), end_date.replace("-", "")
+    ignored = set(ignored_files)
+    in_window = [f for f in s3_files if start <= f.source_date <= end and f.filename not in ignored]
+    if latest_per_date:
+        latest: dict = {}
+        for f in in_window:
+            key = (f.source_date, f.metadata) if per_metadata else f.source_date
+            if key not in latest or f.delphi_ts > latest[key].delphi_ts:
+                latest[key] = f
+        selected = list(latest.values())
+    else:
+        selected = in_window
+    logger.info(
+        "Selected backfill files",
+        listed=len(s3_files),
+        in_window=len(in_window),
+        superseded=len(in_window) - len(selected),
+        selected=len(selected),
+    )
+    return sorted((dict(f.__dict__) for f in selected), key=lambda f: (f["source_date"], f["delphi_ts"], f["metadata"]))
 
 
 def apply_backfill_order_flags(
@@ -346,11 +355,12 @@ def apply_backfill_order_flags(
     source_key: str | None = None,
     date_key: str | None = None,
     finalize_indices: bool = True,
+    first_entry_full_scan: bool = True,
+    seen_months: dict | None = None,
 ) -> None:
     """Set position-dependent control flags for a backfill asset sequence.
 
     Per source group (or globally if source_key is None):
-    - Sets build_metadata_tables=True on the last entry (False for all others).
     - Sets finalize_versioning_with_indices=True on the last entry (False for all
       others), unless finalize_indices is False, in which case it's False on every
       entry. Set finalize_indices=False when running a backfill in multiple parts,
@@ -368,6 +378,12 @@ def apply_backfill_order_flags(
         finalize_indices: Whether the last entry of each group should rebuild
             PK/FK/indexes. Set False when this run is one part of a larger,
             segmented backfill.
+        first_entry_full_scan: Whether each group's first entry always gets a
+            full-history scan (time_window_days=-1). The backfill default; set
+            False for regular runs seeded with ledger history.
+        seen_months: Optional {group key: {(year, month), ...}} of months already
+            ingested, pre-seeding the monthly_snapshots dedup (see
+            _apply_time_window).
     """
     if not result:
         return
@@ -382,23 +398,45 @@ def apply_backfill_order_flags(
     # Pre-seed every entry so ensure_dag_params can't propagate global DAG param
     # values to non-final entries.
     for entry in result:
-        entry["build_metadata_tables"] = False
         entry["finalize_versioning_with_indices"] = False
 
-    for group in groups.values():
+    for group_key, group in groups.items():
         if date_key is not None:
-            _apply_time_window(group, date_key, context)
-        group[-1]["build_metadata_tables"] = True
+            _apply_time_window(
+                group,
+                date_key,
+                context,
+                seen_months=(seen_months or {}).get(group_key),
+                first_entry_full_scan=first_entry_full_scan,
+            )
         group[-1]["finalize_versioning_with_indices"] = finalize_indices
 
 
+def _json_safe(value):
+    """VALUE with datetimes as ISO strings: aware ones in UTC with a Z suffix, naive ones as-is."""
+    if isinstance(value, datetime.datetime):
+        if value.tzinfo is None:
+            return value.isoformat()
+        return value.astimezone(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+    if isinstance(value, datetime.date):
+        return value.isoformat()
+    if isinstance(value, dict):
+        return {k: _json_safe(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(v) for v in value]
+    return value
+
+
 def ensure_dag_params(metadata: dict, dag_params, context) -> dict:
-    """Merge DAG run params into metadata without overwriting existing keys."""
+    """Merge DAG run params into metadata without overwriting existing keys.
+
+    Datetimes become UTC ISO strings, since asset event extras must be JSON (docs/REPORT_TIME.md).
+    """
     new_metadata = deepcopy(metadata)
     for k in dag_params:
         if k not in metadata:
             new_metadata[k] = context["params"].get(k)
-    return new_metadata
+    return _json_safe(new_metadata)
 
 
 def enqueue_and_wait_for_capacity(
@@ -473,17 +511,28 @@ def enqueue_and_wait_for_capacity(
     )
 
 
+def remove_from_run_queue(pg_hook, dag_id: str, source: str, queue_key: str, pipeline_run_schema: str = "versioning"):
+    """Delete the run_queue entry that `enqueue_and_wait_for_capacity` added."""
+    pg_hook.run(
+        f"DELETE FROM {pipeline_run_schema}.run_queue WHERE dag_id = %s AND source = %s AND queue_key = %s",
+        parameters=(dag_id, source, queue_key),
+    )
+
+
 def throttle_asset_event(
     context,
     dag_id: str,
     sources: list[str],
     queue_key: str,
-    report_ts_nominal,
 ) -> None:
     """Three-tier throttle applied before each asset event is emitted.
 
-    Tier 1 — base delay (always): sleep 5 s to prevent Airflow from coalescing
-    consecutive events into a single DAG run (upstream bug: apache/airflow#54659).
+    The queue orders by the pull timestamp embedded in `queue_key` (see
+    dags/common/core/queue_ts.py).
+
+    Tier 1 — base delay (always): sleep ASSET_EVENT_BASE_DELAY_SECONDS to prevent
+    Airflow from coalescing consecutive events into a single DAG run (upstream
+    bug: apache/airflow#54659).
 
     Tier 2 — queue throttle (backfill default, queue_throttle_assets=True):
     enqueue into run_queue and block until in-flight pipeline runs for this source
@@ -502,27 +551,40 @@ def throttle_asset_event(
     """
     # Small delay to make sure Airflow doesn't clump Asset events into a
     # single DAG run. See https://github.com/apache/airflow/issues/54659.
-    time.sleep(5)
+    time.sleep(GLOBAL_CONST.ASSET_EVENT_BASE_DELAY_SECONDS)
     if context["params"].get("queue_throttle_assets", False):
         enqueue_and_wait_for_capacity(
             pg_conn_id=GLOBAL_CONST.PG_CONN_ID,
             dag_id=dag_id,
             sources=sources,
             queue_key=queue_key,
-            report_ts_nominal=report_ts_nominal,
+            report_ts_nominal=queue_ts_from_key(queue_key),
             max_concurrent=context["params"].get("max_concurrent_pipeline_runs", 1),
         )
     elif "delay_assets" in context["params"] and context["ti"].map_index != 0:
         time.sleep(context["params"]["delay_assets"])
 
 
-def _apply_time_window(group: list[dict], date_key: str, context: dict) -> None:
-    """Assign time_window_days to each entry in a single source group."""
+def _apply_time_window(
+    group: list[dict],
+    date_key: str,
+    context: dict,
+    seen_months: set[tuple[int, int]] | None = None,
+    first_entry_full_scan: bool = True,
+) -> None:
+    """Assign time_window_days to each entry in a single source group.
+
+    seen_months pre-seeds the monthly-snapshot dedup with (year, month) pairs
+    already ingested (e.g. from the versioning ledger), so a run's first file
+    isn't mistaken for the month's first drop. first_entry_full_scan=False
+    drops the unconditional full scan of the group's first entry (backfill
+    semantics) -- callers with ledger history don't need it.
+    """
     time_window_days = context["params"].get("time_window_days", -1)
     monthly_snapshots = context["params"].get("monthly_snapshots", False)
 
     if monthly_snapshots:
-        seen_months: set[tuple[int, int]] = set()
+        seen_months = set(seen_months) if seen_months else set()
         for entry in group:
             val = entry[date_key]
             if isinstance(val, str):
@@ -538,4 +600,5 @@ def _apply_time_window(group: list[dict], date_key: str, context: dict) -> None:
             entry["time_window_days"] = time_window_days
 
     # First entry always scans the full history regardless of monthly_snapshots.
-    group[0]["time_window_days"] = -1
+    if first_entry_full_scan:
+        group[0]["time_window_days"] = -1

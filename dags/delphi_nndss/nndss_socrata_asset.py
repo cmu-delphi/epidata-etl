@@ -3,10 +3,9 @@
 import re
 from datetime import datetime
 
-import pendulum
-from airflow.sdk.exceptions import AirflowFailException
 from airflow.sdk import Label, Metadata, dag, task
 from airflow.sdk.bases.sensor import PokeReturnValue
+from airflow.sdk.exceptions import AirflowFailException
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nndss.utils.constants as CONST
@@ -17,6 +16,7 @@ from dags.common.asset.utils.helper_functions import (
     ensure_dag_params,
     get_s3_latest_file_metadata,
     make_asset_result,
+    throttle_asset_event,
 )
 
 DAG_PARAMS = GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS | GLOBAL_CONST.DAG_CONTROL_PARAMS
@@ -87,6 +87,12 @@ def nndss_socrata_asset():
         )
         file_dict = S3FileMetadata.from_s3_filename(filename).__dict__
         merged_file = ensure_dag_params(file_dict, DAG_PARAMS, context)
+        throttle_asset_event(
+            context,
+            dag_id=CONST.PIPELINE_ID,
+            sources=["main"],
+            queue_key=merged_file["filename"],
+        )
         yield Metadata(asset=CONST.ASSET, extra=merged_file)
 
     branch = branch_on_run_type()
@@ -100,10 +106,6 @@ def nndss_socrata_asset():
         s3_bucket=GLOBAL_CONST.AWS_S3_BUCKET,
         s3_key="{{ ti.xcom_pull(task_ids='branch_on_run_type', key='filename') or ti.xcom_pull(task_ids='check_for_updates', key='filename') }}",
         trigger_rule="none_failed_min_one_success",
-        retries=10,
-        retry_delay=pendulum.duration(seconds=10),
-        retry_exponential_backoff=True,
-        max_retry_delay=pendulum.duration(minutes=5),
     )
 
     asset_metadata = add_asset_metadata()

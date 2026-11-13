@@ -6,14 +6,16 @@ import sys
 import time
 from pathlib import Path
 
-import pendulum
 import structlog
-from airflow.sdk import PokeReturnValue, task, task_group
+from airflow.sdk import Asset, PokeReturnValue, task, task_group
 from airflow.sdk.exceptions import AirflowFailException
 from airflow.task.trigger_rule import TriggerRule
+from epiweeks import Week
 
 from dags.common.core.constants import STALE_QUEUE_ENTRY_HOURS
+from dags.common.core.queue_ts import queue_ts_from_key
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
+from dags.common.pipeline.utils.datadog_metrics import report_freshness
 
 logger = structlog.get_logger("versioning_task_group")
 
@@ -30,9 +32,10 @@ def make_versioning_tasks(
     raw_file_name: str,
     versioning_config: dict,
     version_table_name: str = "main",
-    # Dmitry: ~1e-08 for double precision on my machine. https://docs.python.org/3/library/sys.html#sys.float_info
+    # sqrt(double-precision epsilon) is ~1e-08. https://docs.python.org/3/library/sys.html#sys.float_info
     value_tolerance: float = math.sqrt(sys.float_info.epsilon),
     pipeline_run_schema: str = "versioning",
+    versioned_asset: Asset | None = None,
 ):  # pragma: no cover
     """Create versioning tasks for a pipeline.
 
@@ -55,7 +58,7 @@ def make_versioning_tasks(
         - column_types: {col: type} for all columns (key + value)
         - primary_keys: list of key columns (e.g. geo_value, time_value)
         - value_columns: list of value columns; any diff → row-change
-        - metadata_keys: columns for metadata materialized views; None to skip
+        - metadata_keys: columns for the metadata tables; None to skip
     - source_table_name: the name of the final staging table before versioning
     - report_ts_nominal: the nominal timestamp for the report
     - raw_file_name: the name of the raw data file (e.g. s3 key), used for auditing
@@ -77,8 +80,10 @@ def make_versioning_tasks(
     all_columns = list(column_types.keys())
 
     @task.sensor(poke_interval=10, timeout=24 * 60 * 60, mode="poke")
-    def wait_for_queue_ordering(report_ts_nominal, version_table_name):
+    def wait_for_queue_ordering(raw_file_name, version_table_name):
         """Pipeline-side dequeue check (consumer).
+
+        Orders by the pull timestamp in raw_file_name (see dags/common/core/queue_ts.py).
 
         Regular runs do not use this (queue is empty, so they pass through
         immediately); backfill DAGs use this queue by default (unless
@@ -121,17 +126,16 @@ def make_versioning_tasks(
               AND report_ts_nominal < %s::timestamp
               AND created_at > NOW() - INTERVAL '{STALE_QUEUE_ENTRY_HOURS} hours'
             LIMIT 1""",
-            parameters=(DAG_ID, version_table_name, str(report_ts_nominal)),
+            parameters=(DAG_ID, version_table_name, queue_ts_from_key(raw_file_name)),
         )
         return PokeReturnValue(is_done=blocking is None)
 
-    _wait_for_earlier_runs = wait_for_queue_ordering(report_ts_nominal, version_table_name)
+    _wait_for_earlier_runs = wait_for_queue_ordering(raw_file_name, version_table_name)
 
     @task(max_active_tis_per_dag=1)
     def versioning_setup_task(version_table_name, versioning_config, **context):
         pg_hook = PostgresHookDelphi(postgres_conn_id=PG_CONN_ID)
         versioned_schema = f"{DAG_ID}_versioned"
-        # information_schema.tables doesn't include matviews, so union pg_matviews.
         existing = {
             (row[0], row[1])
             for row in pg_hook.get_records(
@@ -140,9 +144,6 @@ def make_versioning_tasks(
                 WHERE (table_schema = '{pipeline_run_schema}' AND table_name = 'pipeline_runs')
                    OR (table_schema = '{versioned_schema}' AND table_name = '{version_table_name}')
                    OR (table_schema = '{versioned_schema}' AND table_name = '{version_table_name}_audit')
-                UNION ALL
-                SELECT schemaname, matviewname FROM pg_matviews
-                WHERE schemaname = '{versioned_schema}' AND matviewname = '{version_table_name}_latest'
                 """
             )
         }
@@ -150,7 +151,6 @@ def make_versioning_tasks(
             (pipeline_run_schema, "pipeline_runs"),
             (versioned_schema, version_table_name),
             (versioned_schema, f"{version_table_name}_audit"),
-            (versioned_schema, f"{version_table_name}_latest"),
         }
         if existing != needed:
             pg_hook.run_template(
@@ -160,7 +160,6 @@ def make_versioning_tasks(
                     "dag_schema": DAG_ID,
                     "column_types": column_types,
                     "primary_keys": primary_keys,
-                    "all_columns": all_columns,
                     "version_table_name": version_table_name,
                     "partition_values": partition_values or [],
                     "init_versioning_with_indices": versioning_config.get("init_versioning_with_indices", True),
@@ -197,13 +196,11 @@ def make_versioning_tasks(
     ):
         pg_hook = PostgresHookDelphi(postgres_conn_id=PG_CONN_ID)
 
-        # We get the time here because I need to make sure the insertion order
-        # into this table is monotonic in this time index. I suspect the logic
-        # might break otherwise.
-        report_ts_actual = pendulum.now(tz="UTC").to_datetime_string()
+        # The key's pull stamp, so backfills record when the file was pulled rather
+        # than when they ran (docs/REPORT_TIME.md).
+        report_ts_actual = queue_ts_from_key(raw_file_name)
 
         init_versioning_with_indices = versioning_config.get("init_versioning_with_indices", True)
-        make_metadata_tables = versioning_config.get("build_metadata_tables", True)
 
         params = {
             "pipeline_run_schema": pipeline_run_schema,
@@ -225,7 +222,9 @@ def make_versioning_tasks(
             **versioning_config,
         }
 
-        run_versioning_ingest(pg_hook, params, context, make_metadata_tables=make_metadata_tables)
+        run_versioning_ingest(pg_hook, params, context)
+        if versioning_config.get("emit_freshness_metric", True):
+            report_source_freshness(pg_hook, params, context)
 
     versioning_ingest = versioning_ingest_task(
         source_table_name,
@@ -234,18 +233,6 @@ def make_versioning_tasks(
         version_table_name,
         versioning_config,
     )
-
-    @task(max_active_tis_per_dag=1)
-    def refresh_latest_task(version_table_name: str, versioning_config: dict):
-        """Refresh the {version_table_name}_latest matview.."""
-        if not versioning_config.get("build_metadata_tables", True):
-            logger.info("Skipping _latest refresh (build_metadata_tables=False)")
-            return
-        pg_hook = PostgresHookDelphi(postgres_conn_id=PG_CONN_ID)
-        schema = f"{DAG_ID}_versioned"
-        pg_hook.run(f"REFRESH MATERIALIZED VIEW {schema}.{version_table_name}_latest")
-
-    _refresh_latest = refresh_latest_task(version_table_name, versioning_config)
 
     @task(max_active_tis_per_dag=1)
     def finalize_versioning_with_indices_task(version_table_name: str, versioning_config: dict):
@@ -269,23 +256,39 @@ def make_versioning_tasks(
 
     _rebuild = finalize_versioning_with_indices_task(version_table_name, versioning_config)
 
-    # TriggerRule.ALL_DONE ensures this runs even if upstream tasks fail. This
-    # NONE_FAILED_MIN_ONE_SUCCESS ensures this only fires if at least one
-    # upstream actually ran (not all skipped). This prevents the skipped
-    # branch in claims (inpatient vs outpatient) from prematurely dequeueing.
-    # If the active branch fails, the stale entry timeout handles cleanup.
+    # NONE_FAILED_MIN_ONE_SUCCESS: dequeue only when at least one upstream
+    # actually ran, not when all of them skipped. That keeps the skipped branch
+    # in claims (inpatient vs outpatient) from dequeueing the active branch's
+    # entry. If the active branch fails, the stale entry timeout cleans up.
     @task(trigger_rule=TriggerRule.NONE_FAILED_MIN_ONE_SUCCESS)
-    def dequeue_run(raw_file_name, version_table_name, **context):
+    def dequeue_run(raw_file_name, version_table_name):
+        from dags.common.asset.utils.helper_functions import remove_from_run_queue
+
         pg_hook = PostgresHookDelphi(postgres_conn_id=PG_CONN_ID)
-        pg_hook.run_template(
-            f"DELETE FROM {pipeline_run_schema}.run_queue WHERE dag_id = '{DAG_ID}' AND source = '{version_table_name}' AND queue_key = '{raw_file_name}'",
-            params={},
-            context=context,
-        )
+        remove_from_run_queue(pg_hook, DAG_ID, version_table_name, raw_file_name, pipeline_run_schema)
 
     _dequeue = dequeue_run(raw_file_name, version_table_name)
 
-    (_wait_for_earlier_runs >> versioning_setup >> versioning_ingest >> [_refresh_latest, _dequeue, _rebuild])
+    (_wait_for_earlier_runs >> versioning_setup >> versioning_ingest >> [_dequeue, _rebuild])
+    if versioned_asset is not None:
+
+        @task(outlets=[versioned_asset])
+        def emit_versioned_asset_task(report_ts_nominal, versioning_config, source, **context):
+            if not versioning_config.get("emit_versioned_asset", True):
+                from airflow.exceptions import AirflowSkipException
+
+                raise AirflowSkipException("Skipping versioned_asset emit (emit_versioned_asset=False)")
+            from airflow.sdk import Metadata
+
+            yield Metadata(
+                asset=versioned_asset,
+                extra={"report_ts_nominal": str(report_ts_nominal), "source": str(source)},
+                alias=versioned_asset,
+            )
+
+        _emit = emit_versioned_asset_task(report_ts_nominal, versioning_config, version_table_name)
+        versioning_ingest >> _emit
+
     return {
         "before": versioning_setup,
         "after": versioning_ingest,
@@ -299,8 +302,12 @@ def _check_versioning_ledger(pg_hook, params):
     pipeline_runs, leaving orphaned rows. Those orphans make ingest-setup.sql's
     next_pipeline CTE return a non-NULL next_pipeline_ts, which forces
     ingest-insert.sql to write every row CLOSED, so the table ends up with zero
-    open rows and updates silently stop forever (see the prod incident this
-    guard was added for). Detect that state here and fail loudly instead.
+    open rows and updates silently stop forever. Detect that state here and fail
+    loudly instead.
+
+    Only runs at or after the incoming report_ts_nominal count: next_pipeline
+    ignores older runs, so an older ledger entry with no rows (an issue whose
+    sheet was empty) cannot close anything.
     """
     logger = structlog.get_logger("versioning_ingest")
 
@@ -322,23 +329,24 @@ def _check_versioning_ledger(pg_hook, params):
         f"""
         SELECT
           (SELECT count(*) FROM {pipeline_run_schema}.pipeline_runs
-             WHERE dag_name = %s AND version_table_name = %s)                        AS prior_runs,
+             WHERE dag_name = %s AND version_table_name = %s
+               AND report_ts_nominal >= %s::timestamp)                              AS prior_runs,
           EXISTS (SELECT 1 FROM {versioned_table})                                   AS has_rows,
           EXISTS (SELECT 1 FROM {versioned_table} WHERE report_ts_nominal_end IS NULL) AS has_open_rows
         """,
-        parameters=(dag_schema, version_table_name),
+        parameters=(dag_schema, version_table_name, params["report_ts_nominal"]),
     )
 
     fix_hint = (
         f"Fix: run drop_versioning_tables with pipeline_id={dag_schema}, "
         f"version_table_name={version_table_name} (it clears pipeline_runs), or use the "
-        "cleanup_pipeline_runs DAG. Override with allow_ledger_mismatch=True."
+        "cleanup_pipeline_runs or sweep_unfinished_pipeline_runs DAG. Override with allow_ledger_mismatch=True."
     )
 
     if prior_runs > 0 and not has_rows:
         raise AirflowFailException(
             f"Versioning ledger mismatch for {versioned_table}: versioning.pipeline_runs has "
-            f"{prior_runs} prior run(s) but the versioned table is empty. Those orphaned runs "
+            f"{prior_runs} run(s) at or after this run's report_ts_nominal but the versioned table is empty. Those orphaned runs "
             "make next_pipeline_ts non-NULL, so every row would be inserted CLOSED and updates "
             f"would silently stop. {fix_hint}"
         )
@@ -354,11 +362,15 @@ def _check_versioning_ledger(pg_hook, params):
     logger.info("Versioning ledger check passed", table=versioned_table, prior_runs=prior_runs)
 
 
-def run_versioning_ingest(pg_hook, params, context, make_metadata_tables: bool = True):
+def run_versioning_ingest(pg_hook, params, context):
     """Run the versioning ingest pipeline, timing each SQL step.
 
     Executes ingest-setup, ingest-previous-version, ingest-enrich, ingest-update,
-    ingest-insert, and optionally metadata.sql in a single transaction.
+    ingest-insert, and (if metadata_keys is set) metadata.sql. ingest-setup
+    commits on its own so it releases the shared advisory lock early; the
+    remaining steps share one transaction. metadata.sql reads the ingest delta
+    from the `_enriched` and `_inserted` temp tables, so it must run on every
+    ingest.
 
     DDL (initialize.sql + triggers.sql) is handled by the upstream
     versioning_setup_task, which runs in its own transaction before this.
@@ -395,12 +407,12 @@ def run_versioning_ingest(pg_hook, params, context, make_metadata_tables: bool =
 
     # Transaction 1: register the pipeline run. Short and committed immediately
     # so the shared advisory lock in ingest-setup.sql is released before the
-    # bulk ingest begins. Note that a failed ingest leaves a dangling
-    # pipeline_runs row.
+    # bulk ingest begins. A failed ingest leaves the row behind with
+    # finished_at NULL; the sweep_unfinished_pipeline_runs DAG removes those.
     setup_conn = pg_hook.get_conn()
     try:
         with setup_conn.cursor() as cur:
-            is_latest, current_pipeline_id, current_pipeline_ts, next_pipeline_ts = _timed(
+            is_latest, current_pipeline_id, next_pipeline_ts = _timed(
                 cur, "ingest_setup", _render(_SQL_DIR / "ingest-setup.sql"), fetch_one=True
             )
         setup_conn.commit()
@@ -410,10 +422,16 @@ def run_versioning_ingest(pg_hook, params, context, make_metadata_tables: bool =
     finally:
         setup_conn.close()
 
+    # next_pipeline_ts is non-NULL exactly when a later report_ts_nominal is already recorded
+    if next_pipeline_ts is not None:
+        logger.warning(
+            f"out-of-order ingest ({report_ts_nominal} < {next_pipeline_ts}): "
+            "new keys are not open rows until a later ingest restates them"
+        )
+
     merge_extra = {
         "is_latest": is_latest,
         "current_pipeline_id": current_pipeline_id,
-        "current_pipeline_ts": str(current_pipeline_ts),
         "next_pipeline_ts": str(next_pipeline_ts) if next_pipeline_ts is not None else None,
     }
 
@@ -433,11 +451,17 @@ def run_versioning_ingest(pg_hook, params, context, make_metadata_tables: bool =
             }
             for step, file_name in step_file_mapping.items():
                 _timed(cursor, step, _render(file_name, extra_params=merge_extra))
+            # Stamped in the same transaction as the data so readers never see
+            # a finished run whose rows are not yet visible.
+            _timed(
+                cursor,
+                "ingest_finish",
+                f"UPDATE {params['pipeline_run_schema']}.pipeline_runs "
+                f"SET finished_at = clock_timestamp() AT TIME ZONE 'UTC' WHERE pipeline_run_id = {int(current_pipeline_id)}",
+            )
 
-            if make_metadata_tables and params.get("metadata_keys") is not None:
+            if params.get("metadata_keys") is not None:
                 _timed(cursor, "metadata", _render(_SQL_DIR / "metadata.sql"))
-            elif params.get("metadata_keys") is not None:
-                logger.info("Skipping metadata tables (make_metadata_tables=False)")
 
         conn.commit()
     except Exception:
@@ -445,6 +469,47 @@ def run_versioning_ingest(pg_hook, params, context, make_metadata_tables: bool =
         raise
     finally:
         conn.close()
+
+
+def report_source_freshness(pg_hook, params, context):
+    """Report lag_days and row_count of this run's source table to Datadog.
+
+    The source table holds only the rows that this run landed, so
+    MAX(time_value) is the newest date that the source published. A DATE
+    time_value is used as is. An INTEGER time_value (NNDSS) is a YYYYWW MMWR
+    epiweek, and the last day of that week is used. Tags are
+    pipeline:<dag_schema> and source:<version_table_name>.
+
+    The ingest transaction is committed before this runs. Thus a failure here
+    must not fail the task, because an Airflow retry would ingest the same
+    report again.
+    """
+    try:
+        latest_time_value, row_count = pg_hook.get_first(
+            PostgresHookDelphi.render_sql(
+                "SELECT MAX(time_value), COUNT(*) FROM {{ params.dag_schema }}.{{ params.source_table_name }}",
+                {key: params[key] for key in ("dag_schema", "source_table_name")},
+                context,
+            )
+        )
+        latest_date = (
+            Week.fromstring(str(latest_time_value)).enddate()
+            if isinstance(latest_time_value, int)
+            else latest_time_value
+        )
+    except Exception:
+        logger.exception(
+            "failed to read source table freshness",
+            dag_schema=params["dag_schema"],
+            source_table_name=params["source_table_name"],
+        )
+        return
+    report_freshness(
+        params["dag_schema"],
+        latest_date,
+        row_count,
+        extra_tags=[f"source:{params['version_table_name']}"],
+    )
 
 
 def build_versioning_indices(
@@ -536,14 +601,52 @@ def build_versioning_indices(
         name=f"foreign key {audit_fk} on {audit}",
     )
 
-    _create_index_locked(
-        audit,
-        f"{version_table_name}_audit_indexed_keys",
-        ", ".join(list(primary_keys) + ["report_ts_nominal_start", "report_ts_actual", "pipeline_run_id", "command"]),
-    )
+    # The forensic audit_indexed_keys index is intentionally not built here: it
+    # serves only ad-hoc audit-history lookups but is maintained on every ingest
+    # write (749 GB / 0 scans across all sources). Build it on demand with
+    # build_audit_table_indices. audit_pipeline_run_id backs the pipeline_runs
+    # cascade delete, so it stays on the write path.
     _create_index_locked(audit, f"{version_table_name}_audit_pipeline_run_id", "pipeline_run_id")
 
     logger.info("Constraints and indexes rebuilt", table=table)
+
+
+def build_audit_table_indices(
+    pg_hook,
+    dag_schema: str,
+    version_table_name: str,
+    primary_keys: list,
+):
+    """Build the on-demand forensic key index on a versioned table's audit table.
+
+    audit_indexed_keys covers (primary_keys..., report_ts_nominal_start,
+    report_ts_actual, pipeline_run_id, command) and supports ad-hoc lookups of a
+    key's full change history in the audit log. It is deliberately excluded from
+    initialize.sql and build_versioning_indices because the audit triggers write
+    to it on every ingest INSERT and UPDATE, and it serves no pipeline reads (749
+    GB / 0 scans across all sources). Build it here only when the forensic lookups
+    are actually needed, and drop it again afterwards to keep the write path lean.
+
+    Inline rather than a .sql file for the same reason as build_versioning_indices:
+    partial progress is visible while the (potentially many-hour) build runs.
+    """
+    schema = f"{dag_schema}_versioned"
+    audit = f"{schema}.{version_table_name}_audit"
+    index_name = f"{version_table_name}_audit_indexed_keys"
+    columns_sql = ", ".join(
+        list(primary_keys) + ["report_ts_nominal_start", "report_ts_actual", "pipeline_run_id", "command"]
+    )
+
+    logger.info("Building audit forensic index", table=audit)
+    pg_hook.run_locked(
+        check_sql=f"SELECT 1 FROM pg_indexes WHERE schemaname = '{schema}' AND indexname = '{index_name}'",
+        ddl_sql=f"""
+            SELECT pg_advisory_xact_lock(hashtext('constraint:{audit}'));
+            CREATE INDEX IF NOT EXISTS {index_name} ON {audit} ({columns_sql})
+        """,
+        name=f"index {index_name} on {audit}",
+    )
+    logger.info("Audit forensic index built", table=audit)
 
 
 def drop_versioning_indices(pg_hook, dag_schema: str, version_table_name: str):
@@ -586,14 +689,21 @@ def drop_versioning_indices(pg_hook, dag_schema: str, version_table_name: str):
     logger.info("Constraints and indexes dropped", table=table)
 
 
-def grant_schema_permissions(pg_hook, dag_schema: str, role: str = "cast_api_read"):
-    """Grant SELECT on a pipeline's versioned schema (and versioning) to `role`.
+SHARED_SCHEMA_BY_KIND = {"versioned": "versioning", "nowcasts": "nowcast_registry"}
+
+
+def grant_schema_permissions(pg_hook, dag_schema: str, role: str = "cast_api_read", schema_kind: str = "versioned"):
+    """Grant SELECT on `{dag_schema}_{schema_kind}` (and its shared schema) to `role`.
+
+    The shared schema is `versioning` for `versioned` and `nowcast_registry`
+    for `nowcasts`, per `SHARED_SCHEMA_BY_KIND`.
 
     Shared between the in-pipeline finalize step (so a fresh backfill is
     immediately readable by the API role) and the `grant_schema_permissions`
     utility DAG (manual recovery / one-off role grants).
     """
-    schema = f"{dag_schema}_versioned"
+    schema = f"{dag_schema}_{schema_kind}"
+    shared_schema = SHARED_SCHEMA_BY_KIND[schema_kind]
     # Local dev environments often don't have the API role provisioned; skip
     # rather than failing the finalize step.
     if not pg_hook.get_first("SELECT 1 FROM pg_roles WHERE rolname = %s", parameters=(role,)):
@@ -620,18 +730,18 @@ def grant_schema_permissions(pg_hook, dag_schema: str, role: str = "cast_api_rea
         name=f"grant SELECT on {schema} to {role}",
     )
 
-    # The versioning schema is shared across all pipelines. Multiple pipelines
+    # The shared schema is shared across all pipelines. Multiple pipelines
     # finalizing concurrently all attempt this grant simultaneously, which causes
     # deadlocks on pg_class as each holds row locks in a different order.
     # check_sql skips the grant when already applied; the advisory lock in
     # ddl_sql serialises the rare case where two pipelines both see it as needed.
     pg_hook.run_locked(
-        check_sql=f"SELECT 1 WHERE has_schema_privilege('{role}', 'versioning', 'USAGE')",
+        check_sql=f"SELECT 1 WHERE has_schema_privilege('{role}', '{shared_schema}', 'USAGE')",
         ddl_sql=f"""
-            SELECT pg_advisory_xact_lock(hashtext('grant_schema:versioning'));
-            GRANT USAGE ON SCHEMA versioning TO {role};
-            GRANT SELECT ON ALL TABLES IN SCHEMA versioning TO {role};
-            ALTER DEFAULT PRIVILEGES IN SCHEMA versioning GRANT SELECT ON TABLES TO {role};
+            SELECT pg_advisory_xact_lock(hashtext('grant_schema:{shared_schema}'));
+            GRANT USAGE ON SCHEMA {shared_schema} TO {role};
+            GRANT SELECT ON ALL TABLES IN SCHEMA {shared_schema} TO {role};
+            ALTER DEFAULT PRIVILEGES IN SCHEMA {shared_schema} GRANT SELECT ON TABLES TO {role};
         """,
-        name=f"grant SELECT on versioning to {role}",
+        name=f"grant SELECT on {shared_schema} to {role}",
     )

@@ -3,24 +3,27 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 from airflow.sdk import Param
 
 RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT", "local")
-# commonly used constants
+# Manual smoke-test DAGs in dags/test/ are only registered outside production.
+TEST_DAGS_ENABLED = RUNTIME_ENVIRONMENT in ("local", "development")
 ASSET_SUFFIX = "raw_asset"
 
-# useful tags
+# DAG tags
 TAG_ASSET_CONSUMER = "asset_consumer"
 TAG_ASSET_GENERATOR = "asset_generator"
 TAG_BACKFILL = "backfill"
 TAG_REAL_INDICATOR = "indicator"
+TAG_NOWCAST = "nowcast"
 TAG_UNDER_CONSTRUCTION = "under_construction"
 TAG_DEPRECATED = "deprecated"
 TAG_UTILS = "utils"
 TAG_SOCRATA = "socrata"
 
-# param keys const used in tools/deploy_development.py
+# DAG param keys shared across pipelines.
 QUEUE_THROTTLE_ASSETS_PARAM_KEY = "queue_throttle_assets"
 DELAY_ASSETS_PARAM_KEY = "delay_assets"
 FORCE_DOWNLOAD_NEW_PARAM_KEY = "force_download_new"
@@ -28,10 +31,13 @@ DROP_TEMP_TABLES_PARAM_KEY = "drop_temp_tables"
 MAX_CONCURRENT_PIPELINE_RUNS_KEY = "max_concurrent_pipeline_runs"
 # Params specific to backfill asset DAGs (not pipeline DAGs).
 BACKFILL_DAG_RUN_PARAMS = {
-    "load_all_files": Param(
+    "latest_file_per_date": Param(
         False,
         type="boolean",
-        description="[Note: this is inconsistently implemented. https://github.com/cmu-delphi/epidata-etl/issues/672] True if we should add every file associated with each logical date. If False then only load the latest file.",
+        description=(
+            "Load only the latest file per source date (per data type where a DAG has several) instead of "
+            "every file, as the live pipeline would have. Trades fidelity for fewer runs."
+        ),
     ),
     "patching": Param(
         False,
@@ -62,13 +68,18 @@ BACKFILL_DAG_RUN_PARAMS = {
         minLength=1,
         description="Backfill override: required, no default. Identifies the user who ran the backfill.",
     ),
-    "skip_acquisition": Param(
-        True,
+    "emit_versioned_asset": Param(
+        False,
         type="boolean",
-        description="Backfill default override: skip legacy acquisition operations.",
+        description="Backfill default override: suppress versioned_asset events so nowcast DAGs don't fire for every historical date. Use the nowcast_backfill DAG after loading data.",
     ),
-    "start_date": Param(type="string", format="date"),
-    "end_date": Param(type="string", format="date"),
+    "emit_freshness_metric": Param(
+        False,
+        type="boolean",
+        description="Backfill default override: suppress the Datadog data_freshness metrics, since historical files would report a large lag_days and trip freshness monitors.",
+    ),
+    "start_date": Param("0001-01-01", type="string", format="date"),
+    "end_date": Param("9999-01-01", type="string", format="date"),
 }
 
 # Metadata parameters for a given DAG run.
@@ -104,9 +115,6 @@ DEFAULT_VERSIONING_CONFIG_BUNDLE = {
     # Controls whether to create the versioning table with or without indices.
     # Backfill runs overwrite this to False for faster ingest.
     "init_versioning_with_indices": True,
-    # Controls whether to create the versioning table with PK/FK constraints.
-    # Backfill runs overwrite this to False for faster ingest.
-    "build_metadata_tables": True,
     # Controls whether to create the versioning table with final PK/FK indices.
     # Backfill runs overwrite this to False to skip the time-consuming index
     # build, then set it to True on the final backfill event to build the
@@ -119,9 +127,16 @@ DEFAULT_VERSIONING_CONFIG_BUNDLE = {
     # The date column used by time_window_days to limit the versioning scan window.
     "time_window_column": "time_value",
     # When True, only the first data drop of each calendar month skips time
-    # windowing (time_window_days=-1); subsequent drops in the same month use a
-    # 365-day window.
+    # windowing (time_window_days=-1); subsequent drops in the same month use the
+    # time_window_days window.
     "monthly_snapshots": False,
+    # When False, the versioned_asset event is not emitted after versioning ingest.
+    # Backfill runs set this to False to avoid triggering nowcast DAGs for every
+    # historical date; use the nowcast_backfill DAG to run nowcasts after data is loaded.
+    "emit_versioned_asset": True,
+    # When False, versioning ingest does not report data_freshness metrics to Datadog.
+    # Backfill runs set this to False so historical files do not report a large lag_days.
+    "emit_freshness_metric": True,
 }
 VERSIONING_CONFIG = {name: p.value for name, p in VERSIONING_DAG_RUN_PARAMS.items()} | DEFAULT_VERSIONING_CONFIG_BUNDLE
 
@@ -132,11 +147,6 @@ DAG_CONTROL_PARAMS = {
         default=False,
         type="boolean",
         description="If true, forces re-download of source data, even if that data is already in the S3 bucket. Useful for manual dev runs.",
-    ),
-    "skip_acquisition": Param(
-        default=False,
-        type="boolean",
-        description="If true, skips acquisition operations.",
     ),
     DROP_TEMP_TABLES_PARAM_KEY: Param(
         default=os.getenv("CLEANUP_TEMP_TABLES", "true").lower() == "true",
@@ -160,19 +170,21 @@ DAG_CONTROL_PARAMS = {
     ),
 }
 
-# Timestamp used in file path generation. Note that these contain no tz information, but our
-# convention is to always use UTC. Make sure to be explicit i.e. pendulum.now(tz='UTC')
-# datetime format string (likely unused, here for reference)
-# TIMESTAMP_FORMAT = "%Y%m%dT%H%M%s"
-# pendulum format string
+# Timestamps used in file path generation. They carry no tz information, but the
+# convention is always UTC, so be explicit at the call site: pendulum.now(tz='UTC').
+# TIMESTAMP_FORMAT and VERBOSE_TIMESTAMP_FORMAT are pendulum formats;
+# VERBOSE_TIMESTAMP_DATETIME_FORMAT is the strftime equivalent of the latter, and
+# TIMESTAMP_REGEX matches TIMESTAMP_FORMAT output.
 TIMESTAMP_FORMAT = "YYYYMMDDTHHmmss"
 VERBOSE_TIMESTAMP_FORMAT = "YYYY-MM-DDTHH:mm:ss"
 VERBOSE_TIMESTAMP_DATETIME_FORMAT = "%Y-%m-%dT%H:%M:%S"
 TIMESTAMP_REGEX = r"\d{4}\d{2}\d{2}T\d{2}\d{2}\d{2}"
 
-# Required constants, commonly used in most dags
-AIRFLOW_HOME = os.environ["AIRFLOW_HOME"]
-BASE_SQL_PATH = f"{AIRFLOW_HOME}/include/sql"
+# include/ ships in the image under AIRFLOW_HOME, but a deployed DAG bundle
+# contains only dags/, so the path can't be derived from this file there.
+# Without AIRFLOW_HOME (local Docker, scripts, tests) use the repo root.
+_SQL_ROOT = Path(os.environ.get("AIRFLOW_HOME") or Path(__file__).resolve().parents[3])
+BASE_SQL_PATH = str(_SQL_ROOT / "include" / "sql")
 
 # connection ids
 AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET", "localdev")
@@ -180,10 +192,8 @@ PG_CONN_ID = "postgres_default"
 AWS_CONN_ID = "aws_default"
 SOCRATA_CONN_ID = "socrata_default"
 GCP_CONN_ID = "gcp_conn_default"
-CRONICLE_CONN_ID = "cronicle_default"
-ACQUISITION_CONN_ID = "acquisition_ssh_default"
-GITHUB_API_CONN_ID = "github_api_default"
-GITHUB_DATA_CONN_ID = "github_raw_content_default"
+GITHUB_API_BASE_URL = "https://api.github.com"
+GITHUB_RAW_BASE_URL = "https://raw.githubusercontent.com"
 
 # user agent for source that we need to scrape
 DELPHI_URL = "https://delphi.cmu.edu/index.html"
@@ -191,3 +201,7 @@ USER_AGENT = f"Mozilla/5.0 (compatible; delphibot/1.0; +{DELPHI_URL})"
 
 # used to throttle dags for versioning for both asset and pipeline dags
 STALE_QUEUE_ENTRY_HOURS = 24
+
+# Base delay before each asset event, to stop Airflow coalescing consecutive
+# events into one DAG run. See https://github.com/apache/airflow/issues/54659.
+ASSET_EVENT_BASE_DELAY_SECONDS = 5

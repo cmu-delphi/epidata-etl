@@ -9,9 +9,8 @@ from dags.common.core.constants import ASSET_SUFFIX, RUNTIME_ENVIRONMENT
 POKE_INTERVAL_IN_MIN = 10
 # somewhat more likely to be late than most weekly assets
 TIMEOUT_IN_DAYS = 10
-# Schedule override based on environment
 SCHEDULE_OVERRIDE = os.getenv("NNDSS_ASSET_SCHEDULE", None)
-# Continuous everywhere except local, where it's manual (set SCHEDULE_OVERRIDE to change).
+# Continuous everywhere except local, where it's manual (set NNDSS_ASSET_SCHEDULE to override).
 SCHEDULE = SCHEDULE_OVERRIDE or (None if RUNTIME_ENVIRONMENT == "local" else "@continuous")
 
 PIPELINE_ID = "nndss"
@@ -38,19 +37,16 @@ VERSIONING_SCHEMA = {
     "primary_keys": LONG_TABLE_PRIMARY_KEYS,
     "value_columns": ["value"],
     "metadata_keys": ["signal", "fill_method", "geo_type", "geo_value"],
-    # Partition is disabled for now.
     "partition_values": None,
 }
 
-# Geo resolutions to process
 # TODO: Implement aggregating to nation later.
 # GEOS = os.getenv("NNDSS_GEOS", "nation,state,hhs").split(",")
 # EXTRACT_ONLY_GEOS = ["nation"]
 GEOS = os.getenv("NNDSS_GEOS", "state,hhs,census_region,census_division").split(",")
 EXTRACT_ONLY_GEOS = []
 
-# Column definitions: (socrata_name, postgres_type, final_name)
-# Only including columns we actually use
+# (socrata_name, postgres_type, final_name) for the columns the pipeline uses.
 COLUMNS = [
     ("states", "text", "reporting_area"),
     ("label", "text", "signal"),
@@ -58,7 +54,7 @@ COLUMNS = [
     ("m1_flag", "text", "cases_flag"),
 ]
 
-# Locations to exclude (no geo data available or regional aggregates)
+# Territories (not in the state crosswalk) and NYC (reported separately from NY state).
 EXCLUDED_LOCATIONS = [
     "american samoa",
     "commonwealth of northern mariana islands",

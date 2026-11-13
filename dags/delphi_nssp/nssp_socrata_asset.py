@@ -4,9 +4,9 @@ import re
 from datetime import datetime
 
 import pendulum
-from airflow.sdk.exceptions import AirflowFailException
 from airflow.sdk import Label, Metadata, dag, task
 from airflow.sdk.bases.sensor import PokeReturnValue
+from airflow.sdk.exceptions import AirflowFailException
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nssp.utils.constants as CONST
@@ -94,7 +94,6 @@ def nssp_socrata_asset():
             dag_id=CONST.PIPELINE_ID,
             sources=["main"],
             queue_key=merged_file["filename"],
-            report_ts_nominal=pendulum.from_format(merged_file["source_date"], "YYYYMMDD"),
         )
         yield Metadata(asset=CONST.ASSET, extra=merged_file, alias=CONST.ASSET)
 

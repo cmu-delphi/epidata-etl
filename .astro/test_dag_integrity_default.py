@@ -1,11 +1,10 @@
 """Test the validity of all DAGs. **USED BY DEV PARSE COMMAND DO NOT EDIT**"""
-from pathlib import Path
-from contextlib import contextmanager
 import logging
 import os
-import pytest
+from contextlib import contextmanager
 
-from airflow.models import DagBag, Connection
+import pytest
+from airflow.models import Connection, DagBag
 from airflow.sdk.bases.hook import BaseHook
 from airflow.utils.db import initdb
 

@@ -8,8 +8,7 @@ DROP TABLE IF EXISTS {{ params.source }}.{{ params.to_table_name }};
 CREATE TABLE IF NOT EXISTS {{ params.source }}.{{ params.to_table_name }} AS
 SELECT * FROM {{ params.source }}.{{ params.from_table_name }} ORDER BY ctid;
 
--- 1. Rename the columns to the names in the signals_map (names we're already
--- committed to using downstream).
+-- 1. Rename source columns to their downstream names (COLUMN_RENAME_MAPPING).
 {% for old_name, new_name in params.rename_column_mapping -%}
 ALTER TABLE {{ params.source }}.{{ params.to_table_name }} RENAME COLUMN {{ old_name }} TO {{ new_name }};
 {% endfor -%}
@@ -17,10 +16,10 @@ ALTER TABLE {{ params.source }}.{{ params.to_table_name }} RENAME COLUMN {{ old_
 -- 1b. Deduplicate rows that share a normalized key. Upstream occasionally
 -- concatenates two overlapping revisions of the same series into one file,
 -- yielding duplicate keys with conflicting values that break the long-table
--- PK. Keep the last occurrence in source row order (highest ctid): the later
--- row is the current revision — across files with conflicts it matches the
--- next published snapshot ~89% of the time, vs the first (week-shifted, stale)
--- row. Must run before any UPDATE below, since row rewrites can reorder ctid.
+-- PK. Keep the last occurrence in source row order (highest ctid), which is the
+-- current revision: across files with conflicts it matches the next published
+-- snapshot about 89% of the time, against the first (week-shifted, stale) row.
+-- Must run before any UPDATE below, since row rewrites can reorder ctid.
 DELETE FROM {{ params.source }}.{{ params.to_table_name }} a
 USING {{ params.source }}.{{ params.to_table_name }} b
 WHERE a.ctid < b.ctid
@@ -37,7 +36,7 @@ UPDATE {{ params.source }}.{{ params.to_table_name }} SET geography = LPAD(geogr
     SET {{ key }} = REPLACE({{ key }}, 'NA', NULL)
     WHERE {{ key }} = 'NA';
 {% endfor -%}
--- 3. Filter out rows where all the values are null.
+-- 3b. Filter out rows where all the values are null.
 DELETE FROM {{ params.source }}.{{ params.to_table_name }} WHERE
     {% for key in params.columns_to_check -%}
         {% if not loop.last -%}
@@ -50,7 +49,7 @@ DELETE FROM {{ params.source }}.{{ params.to_table_name }} WHERE
 ALTER TABLE {{ params.source }}.{{ params.to_table_name }}
 ALTER COLUMN {{ params.date_column }} TYPE DATE USING {{ params.date_column }}::DATE;
 
--- 5. Replace age column to have better naming
+-- 5. Rename the age groups.
 UPDATE {{ params.source }}.{{ params.to_table_name }}
 SET age_group = CASE age_group
 {% for old_name, new_name in params.age_groups_mapping -%}

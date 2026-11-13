@@ -1,9 +1,8 @@
 """Build a unified crosswalk parquet from a raw GeoCorr export.
 
-This is the conversion step that used to live in `tools/geo_cli.py`
-(`convert_geocorr_to_parquet`). It is now imported by the geomap manager DAG so
-that the pipeline can turn a raw `geocorr_*` file dropped in S3 into a
-`geomapper_crosswalk_YYYYMMDD.parquet` without a human running a local script.
+The geomap manager DAG imports this module, so a raw `geocorr_*` file dropped in
+S3 becomes a `geomapper_crosswalk_YYYYMMDD.parquet` with no local script run by
+hand.
 
 Kept free of airflow imports — pure polars — so it can be unit-tested in
 isolation and so the heavy network fetches (GitHub state/HHS code tables, the
@@ -230,6 +229,9 @@ def build_geocorr_crosswalk(
         .join(hhs_codes, left_on="state_num", right_on="state_code")
         .with_columns(nation=pl.lit("us"), state=pl.col("state").str.to_lowercase())
         .join(nci_hsa, on="county", how="left")
+        # Census-population crosswalks carry no VHA facilities; the VHA-enrollee
+        # version supplies them. "" is normalized to NULL by normalize_crosswalk.
+        .with_columns(vha_catchment=pl.lit(""), vha_catchment_name=pl.lit(""))
     )
     df = _add_census_columns(df, census_csv)
 
@@ -310,6 +312,8 @@ def build_legacy_crosswalk(
             hsa_dha_name=pl.lit(""),
             hrr_name=pl.lit(""),
             nation=pl.lit("us"),
+            vha_catchment=pl.lit(""),
+            vha_catchment_name=pl.lit(""),
         )
         .join(tables["fips_state"], on="fips", how="left")
         .rename(_LEGACY_RENAMES)
@@ -319,4 +323,92 @@ def build_legacy_crosswalk(
     )
     df = _add_census_columns(df, census_csv)
 
+    return normalize_crosswalk(df)
+
+
+# --- VHA-enrollee crosswalk ---------------------------------------------------
+# The VHA respiratory pipeline needs a crosswalk whose `population` column holds
+# VHA county ENROLLMENT rather than census population, and whose `vha_catchment`
+# columns are populated. That makes the geomap engine's facility->geo splits
+# enrollee-weighted and the derived `_geo_pop` table double as the per-100k
+# denominator.
+
+# Where to get the enrollees workbook: VHA "Enrollees by County" on
+# data.va.gov (stable Socrata file URL). Upload to S3 for the DAG, or read live.
+VHA_ENROLLEES_URL = (
+    "https://www.data.va.gov/api/views/yrqn-8ty6/files/"
+    "cca74e83-4ecc-4861-bf70-21baab5e78a6?filename=VAEnrolleesByCountyFY2015.xlsx"
+)
+
+
+def load_vha_enrollees(source: CrosswalkSource = VHA_ENROLLEES_URL) -> pl.DataFrame:
+    """County (5-digit FIPS) -> VHA enrollee count, from the VHA enrollees workbook.
+
+    Reads the `ExportReport` sheet and returns (county, vetpop). FIPS is coerced
+    through numeric so a value stored as `6075` or `"06075"` both land as the
+    zero-padded `"06075"`; rows whose FIPS isn't numeric (totals/footers) drop out.
+    `source` defaults to the public `VHA_ENROLLEES_URL`.
+    """
+    return (
+        pl.read_excel(source, sheet_name="ExportReport")
+        .select(
+            pl.col("FIPS").cast(pl.Float64, strict=False).cast(pl.Int64, strict=False).alias("fips_num"),
+            pl.col("VeteranEnrollees").cast(pl.Float64, strict=False).alias("vetpop"),
+        )
+        .drop_nulls("fips_num")
+        .select(pl.col("fips_num").cast(pl.String).str.zfill(5).alias("county"), pl.col("vetpop"))
+    )
+
+
+def load_fips_vha_facility(source: CrosswalkSource) -> pl.DataFrame:
+    """County (5-digit FIPS) -> VHA facility, from the fips_vha_facility source.
+
+    One row per county from the producer's dominant-catchment pick
+    (`signal_analysis/va/build_facility_county_weights.py`), plus a handful of counties
+    deliberately duplicated across facilities for the co-located sites (Long Beach, New
+    York Harbor) that own no catchment of their own. VHA uses the facility string for
+    both the code and the name column.
+    """
+    return pl.read_csv(source).select(
+        pl.col("fips").cast(pl.String).str.zfill(5).alias("county"),
+        pl.col("facility").alias("vha_catchment"),
+        pl.col("facility").alias("vha_catchment_name"),
+    )
+
+
+def build_vha_crosswalk(
+    base: pl.DataFrame,
+    county_facility: pl.DataFrame,
+    county_enrollees: pl.DataFrame,
+) -> pl.DataFrame:
+    """Rebase a census crosswalk onto VHA enrollment + facilities.
+
+    - `base`: a frame conforming to CROSSWALK_PARQUET_SCHEMA (census population).
+    - `county_facility`: columns (county, vha_catchment, vha_catchment_name).
+    - `county_enrollees`: columns (county, vetpop).
+
+    Population per tract = county vetpop * (tract census pop / county census pop),
+    so tract enrollees sum back to county enrollees and `_geo_pop` gives enrollees
+    per geo. Counties with enrollees but zero census pop split equally across tracts.
+    Pure transform (injectable frames) so it unit-tests without S3 or Airflow.
+    """
+    county_census = base.group_by("county").agg(
+        pl.col("population").sum().alias("county_pop"),
+        pl.len().alias("n_tracts"),
+    )
+    df = (
+        # Census parquets built before the va_facility -> va_catchment -> vha_catchment renames carry old names.
+        base.select(pl.exclude("^vha?_.*$"))
+        .join(county_census, on="county", how="left")
+        .join(county_enrollees, on="county", how="left")
+        .join(county_facility, on="county", how="left")
+        .with_columns(pl.col("vetpop").fill_null(0.0))
+        .with_columns(
+            population=pl.when(pl.col("county_pop") > 0)
+            .then(pl.col("vetpop") * pl.col("population") / pl.col("county_pop"))
+            .otherwise(pl.col("vetpop") / pl.col("n_tracts"))
+            .round(0)
+            .cast(pl.Int64())
+        )
+    )
     return normalize_crosswalk(df)

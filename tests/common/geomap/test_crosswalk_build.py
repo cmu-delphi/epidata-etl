@@ -14,9 +14,11 @@ from dags.common.pipeline.utils.crosswalk_build import (
     LEGACY_TABLE_FILES,
     build_geocorr_crosswalk,
     build_legacy_crosswalk,
+    build_vha_crosswalk,
     fetch_hhs_codes,
     fetch_state_codes,
     legacy_source_urls,
+    load_fips_vha_facility,
 )
 from dags.common.pipeline.utils.crosswalk_schema import CROSSWALK_PARQUET_SCHEMA
 
@@ -61,6 +63,8 @@ def _build() -> pl.DataFrame:
 def test_output_conforms_to_canonical_schema():
     df = _build()
     assert df.schema == pl.Schema(CROSSWALK_PARQUET_SCHEMA)
+    # Census crosswalks carry no VHA facilities (empty "" -> NULL after normalize).
+    assert df["vha_catchment"].null_count() == df.height
 
 
 def test_gzipped_geocorr_builds_identically():
@@ -203,3 +207,55 @@ def test_legacy_population_is_weight_times_pop():
     # GeoCorr-only name columns are blank in the legacy build (NULL after
     # normalize_crosswalk's sentinel handling).
     assert row["county_name"] is None
+
+
+# --- VHA-enrollee build --------------------------------------------------------
+
+# A census base with multiple tracts per county so every redistribution branch is
+# exercised in one build: 04013 has two tracts (census pop 600 + 400), 04012 one
+# (500), and 04021 two zero-census-pop tracts (the equal-split branch).
+VHA_BASE_GEOCORR = (
+    "state,stab,county,zcta,cbsa20,cbsatype20,hsa19,hrr19,afact,"
+    "CountyName,CBSAName20,ZIPName,HSAName,HRRName,pop20\n"
+    "04,AZ,04013,85001,38060,Metro,777,778,1.0,Maricopa AZ,Phoenix,Z1,H,HR,600\n"
+    "04,AZ,04013,85002,38060,Metro,777,778,1.0,Maricopa AZ,Phoenix,Z2,H,HR,400\n"
+    "04,AZ,04012,85300,12345,Micro,779,780,1.0,La Paz AZ,Parker,Z3,H,HR,500\n"
+    "04,AZ,04021,85501,38060,Metro,781,782,1.0,Gila AZ,Phoenix,Z4,H,HR,0\n"
+    "04,AZ,04021,85502,38060,Metro,781,782,1.0,Gila AZ,Phoenix,Z5,H,HR,0\n"
+)
+VHA_FACILITY_DF = pl.DataFrame(
+    {
+        "county": ["04013", "04012", "04021"],
+        "vha_catchment": ["phoenix va", "tucson va", "prescott va"],
+        "vha_catchment_name": ["phoenix va", "tucson va", "prescott va"],
+    }
+)
+VHA_ENROLLEES_DF = pl.DataFrame({"county": ["04013", "04012", "04021"], "vetpop": [100.0, 50.0, 30.0]})
+
+
+def test_build_vha_crosswalk():
+    base = build_geocorr_crosswalk(
+        geocorr_csv=VHA_BASE_GEOCORR.encode(),
+        census_csv=CENSUS_CSV.encode(),
+        state_codes_df=STATE_CODES_DF,
+        hhs_codes_df=HHS_CODES_DF,
+        nci_hsa_df=NCI_HSA_DF,
+    )
+    df = build_vha_crosswalk(base, VHA_FACILITY_DF, VHA_ENROLLEES_DF)
+
+    # vha_catchment populated (the defining VHA property; census versions leave it NULL).
+    assert df["vha_catchment"].null_count() == 0
+    # Enrollees land on tracts proportionally to census pop, preserving county
+    # totals (60+40=100, 50); a zero-census-pop county splits equally (15+15=30).
+    by_zip = {r["zip"]: r["population"] for r in df.iter_rows(named=True)}
+    assert by_zip == {"85001": 60, "85002": 40, "85300": 50, "85501": 15, "85502": 15}
+
+    # Census parquets already in S3 predate the rename and still carry vha_catchment columns.
+    old_base = base.rename({"vha_catchment": "vha_catchment", "vha_catchment_name": "vha_catchment_name"})
+    assert build_vha_crosswalk(old_base, VHA_FACILITY_DF, VHA_ENROLLEES_DF).equals(df)
+
+
+def test_load_fips_vha_facility():
+    # fips zero-padded to 5; the facility string fills both the code and name column.
+    out = load_fips_vha_facility("fips,facility\n4013,phoenix va\n".encode())
+    assert out.row(0, named=True) == {"county": "04013", "vha_catchment": "phoenix va", "vha_catchment_name": "phoenix va"}

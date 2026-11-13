@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import polars as pl
 
-
 # Geo-code columns are TEXT so leading zeros (e.g. FIPS '06') survive and so
 # downstream SQL can treat all identifiers uniformly. `population` is the only
 # numeric column; intermediate columns like `weight` are not part of the
@@ -44,6 +43,10 @@ CROSSWALK_PARQUET_SCHEMA: dict[str, pl.DataType] = {
     "hrr_name": pl.String(),
     "census_region_name": pl.String(),
     "census_division_name": pl.String(),
+    # VHA health care system facility catchment. Only the VHA-enrollee crosswalk
+    # version populates these; census-population versions emit "" (-> NULL).
+    "vha_catchment": pl.String(),
+    "vha_catchment_name": pl.String(),
     "population": pl.Int64(),
 }
 

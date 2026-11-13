@@ -5,11 +5,12 @@ from datetime import datetime
 from itertools import product
 from pathlib import Path
 
-from airflow.sdk.exceptions import AirflowFailException
 from airflow.sdk import dag, task, task_group
+from airflow.sdk.exceptions import AirflowFailException
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nwss.utils.constants as CONST
+from dags.common.core.queue_ts import nominal_ts_from_key
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.pipeline.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
@@ -69,6 +70,7 @@ def nwss():
         return {
             **{k: v for k, v in asset_metadata.items() if k not in versioning_config},
             "file_ts": file_ts,
+            "report_ts_nominal": nominal_ts_from_key(asset_metadata["filename"]),
             "source_type": source_type,
             "pull_table_name": f"{source_type}_{file_ts}",
             "norm_table_name": f"{source_type}_norm_{file_ts}",
@@ -174,7 +176,11 @@ def nwss():
 
     @task(trigger_rule="all_done")
     def dont_mark_dag_as_failure_task():
-        """Ensures the DAG fails without blocking process_tasks if any validation task fails."""
+        """Absorb a validate_normalized_data failure.
+
+        trigger_rule="all_done" makes this task succeed either way, so a failed
+        validation is visible on its own task without failing the DAG run.
+        """
         pass
 
     @task_group()
@@ -271,7 +277,7 @@ def nwss():
         CONST.PIPELINE_ID,
         schema=CONST.SIGNAL_VERSIONING_SCHEMA,
         source_table_name=config["long_table_name"],
-        report_ts_nominal=config["source_date"],
+        report_ts_nominal=config["report_ts_nominal"],
         raw_file_name=config["filename"],
         version_table_name="main",
         versioning_config=config["versioning_config"],
@@ -282,7 +288,7 @@ def nwss():
         CONST.PIPELINE_ID,
         schema=CONST.AUX_DATA_VERSIONING_SCHEMA,
         source_table_name=config["aux_data_table_name"],
-        report_ts_nominal=config["source_date"],
+        report_ts_nominal=config["report_ts_nominal"],
         raw_file_name=config["filename"],
         version_table_name="aux_data",
         versioning_config=config["versioning_config"],
@@ -326,7 +332,13 @@ def nwss():
     data_validation >> dont_mark_dag_as_failure
     process_tasks >> [signal_versioning_tasks["after"], aux_data_versioning_tasks["after"]]
     signal_versioning_tasks["after"] >> cleanup
-    aux_data_versioning_tasks["after"] >> [cleanup, build_sewershed_crosswalk]
+    ensure_aux_data_filter_indices = run_sql.override(task_id="ensure_aux_data_filter_indices")(
+        postgres_conn_id=GLOBAL_CONST.PG_CONN_ID,
+        sql=Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/nwss_wastewater/aux_data_filter_indices.sql"),
+        params={},
+    )
+
+    aux_data_versioning_tasks["after"] >> ensure_aux_data_filter_indices >> [cleanup, build_sewershed_crosswalk]
 
 
 nwss()

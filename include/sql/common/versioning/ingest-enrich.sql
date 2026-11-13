@@ -9,13 +9,16 @@
 --   primary_keys, all_columns, value_columns, column_types, value_tolerance
 --   report_ts_nominal  (t2: the current snapshot timestamp)
 --   next_pipeline_ts   (t2p: bound of current patch; None → NULL)
---   current_pipeline_id, current_pipeline_ts
+--   current_pipeline_id
+--   report_ts_actual   (the file's pull stamp, stored on each new or updated row)
 
--- Give a larger in-memory buffer.
+-- The enrich join is the memory-hungry step; a bigger buffer keeps the hash
+-- join from spilling. RESET at the bottom of the file.
 SET work_mem = '512MB';
 
-DROP TABLE IF EXISTS _enriched; -- Ensure idempotency.
--- Analyze to help query planner.
+DROP TABLE IF EXISTS _enriched;
+-- previous_version is a temp table (autovacuum never analyzes those), just built
+-- by the previous step.
 ANALYZE previous_version;
 
 WITH
@@ -28,7 +31,7 @@ constants AS (
         NULL::timestamp
         {%- endif %} AS t2p,
         {{ params.current_pipeline_id }}::bigint AS pipeline_run_id,
-        '{{ params.current_pipeline_ts }}'::timestamp AS current_pipeline_ts
+        '{{ params.report_ts_actual }}'::timestamp AS report_ts_actual
 ),
 enriched_raw_table AS (
     SELECT
@@ -77,7 +80,7 @@ enriched_raw_table AS (
                 END
         END AS case_type,
         c.pipeline_run_id,
-        c.current_pipeline_ts AS current_report_ts_actual
+        c.report_ts_actual AS current_report_ts_actual
     FROM
         {{ params.dag_schema }}.{{ params.source_table_name }} AS r
         CROSS JOIN constants AS c

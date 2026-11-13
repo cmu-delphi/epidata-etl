@@ -1,26 +1,63 @@
 "Each run represents a backfill of the nickel files in the S3 bucket."
 
-from datetime import datetime
-from itertools import chain
-from typing import Dict, List
+from datetime import date, datetime
 
 import pendulum
 import structlog
-from airflow.sdk.exceptions import AirflowSkipException
-from airflow.sdk import Metadata, dag, task
-from croniter import croniter
+from airflow.sdk import Metadata, Param, dag, task
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nickel.utils.constants as CONST
 from dags.common.asset.utils.helper_functions import (
+    apply_backfill_order_flags,
     ensure_dag_params,
     get_s3_all_files_metadata,
-    get_s3_latest_file_metadata,
+    select_backfill_files,
     throttle_asset_event,
 )
+from dags.delphi_nickel.utils.history_chunks import plan_history_chunks, run_key
 
 DAG_PARAMS = (
-    GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS | GLOBAL_CONST.DAG_CONTROL_PARAMS | GLOBAL_CONST.BACKFILL_DAG_RUN_PARAMS
+    GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS
+    | GLOBAL_CONST.DAG_CONTROL_PARAMS
+    | GLOBAL_CONST.BACKFILL_DAG_RUN_PARAMS
+    | {
+        # apply_backfill_order_flags stamps this per entry, and it rides to the
+        # pipeline in the asset event extra.
+        "time_window_days": Param(
+            default=CONST.TIME_WINDOW_DAYS,
+            type="integer",
+            description=(
+                "Days of history each replayed pull contributes, counting back from its "
+                "source date. -1 processes a pull in full."
+            ),
+        ),
+        "bootstrap_full_history": Param(
+            default=True,
+            type="boolean",
+            description=(
+                "Run the first pull of the backfill with time_window_days=-1 so it ingests all of "
+                "history. Turn off to window every pull, for example when the full run is too big "
+                "and the history will come from a history load instead."
+            ),
+        ),
+        "history_chunk_days": Param(
+            default=0,
+            type="integer",
+            minimum=0,
+            description=(
+                "History load. When > 0, take only the latest pull in the date range and process its "
+                "full history in chunks of this many days, newest first, all versioned under the "
+                "source date of that pull. 0 runs a normal backfill. See README § History load."
+            ),
+        ),
+        "history_start_date": Param(
+            default="2010-01-01",
+            type="string",
+            format="date",
+            description="History load only: the oldest reference_date to process.",
+        ),
+    }
 )
 
 
@@ -34,69 +71,105 @@ DAG_PARAMS = (
 )
 def nickel_backfill_dag():
     @task
-    def calculate_dates(**context):
+    def get_files_list(**context):
         logger = structlog.get_logger("airflow.task")
-        logger.info("Context params: ", params=context["params"])
-
-        start_date = pendulum.parse(context["params"]["start_date"])
-        end_date = pendulum.parse(context["params"]["end_date"])
-        dates = []
-
-        schedule = croniter("0 0 * * *", start_date)
-        current_date = start_date
-        while current_date <= end_date:
-            current_date = schedule.get_next(datetime)
-            dates.append(str(current_date).split(" ")[0].replace("-", ""))
-
-        return dates
-
-    @task(map_index_template="{{ target_date }}")
-    def list_files_per_date(target_date: str, **context) -> List[Dict]:
-        logger = structlog.get_logger("airflow.task")
-        if context["params"]["load_all_files"]:
-            all_files = get_s3_all_files_metadata(
-                pipeline_id=CONST.PIPELINE_ID,
-                aws_conn_id=GLOBAL_CONST.AWS_CONN_ID,
-                bucket_name=GLOBAL_CONST.AWS_S3_BUCKET,
-                date_to_check=target_date,
+        start_date = pendulum.from_format(context["params"]["start_date"], "YYYY-MM-DD")
+        end_date = pendulum.from_format(context["params"]["end_date"], "YYYY-MM-DD")
+        first_valid_date = pendulum.from_format(CONST.FIRST_VALID_SOURCE_DATE, "YYYY-MM-DD")
+        if start_date < first_valid_date:
+            logger.warning(
+                "start_date is before the first valid Nickel drop; using the first valid date",
+                requested_start_date=start_date.to_date_string(),
+                first_valid_date=first_valid_date.to_date_string(),
             )
-            # do nothing if there aren't files for this day
-            if len(all_files) == 0:
-                raise AirflowSkipException
-            logger.info("All files for date: ", target_date=target_date, all_files=all_files)
-            return [file.__dict__ for file in all_files]
+            start_date = first_valid_date
+        logger.info(
+            "Listing nickel files in S3",
+            start_date=start_date.to_date_string(),
+            end_date=end_date.to_date_string(),
+        )
+
+        all_s3_files = get_s3_all_files_metadata(
+            GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID
+        )
+        logger.info(
+            "Listed nickel files in S3",
+            earliest_in_s3=min((f.source_date for f in all_s3_files), default=None),
+            latest_in_s3=max((f.source_date for f in all_s3_files), default=None),
+        )
+        result = select_backfill_files(
+            all_s3_files,
+            start_date.to_date_string(),
+            end_date.to_date_string(),
+            latest_per_date=context["params"]["latest_file_per_date"],
+        )
+        history_chunk_days = context["params"]["history_chunk_days"]
+        if history_chunk_days > 0 and result:
+            latest_pull = result[-1]
+            result = plan_history_chunks(
+                latest_pull, date.fromisoformat(context["params"]["history_start_date"]), history_chunk_days
+            )
+            logger.info("History load: one pull split into chunks", s3_key=latest_pull["filename"], chunks=len(result))
+            # No date_key: each chunk already carries its own time_window_days.
+            apply_backfill_order_flags(result, context)
         else:
-            latest_file = get_s3_latest_file_metadata(
-                pipeline_id=CONST.PIPELINE_ID,
-                aws_conn_id=GLOBAL_CONST.AWS_CONN_ID,
-                bucket_name=GLOBAL_CONST.AWS_S3_BUCKET,
-                date_to_check=target_date,
+            apply_backfill_order_flags(
+                result,
+                context,
+                date_key="source_date",
+                first_entry_full_scan=context["params"]["bootstrap_full_history"],
             )
-            if not latest_file:
-                raise AirflowSkipException
-            return [latest_file.__dict__]
 
-    @task(trigger_rule="none_failed_min_one_success")
-    def join_files(all_files: list[list[dict]]):
-        return list(chain(*all_files))
+        if not result:
+            logger.warning("No nickel files in date range; nothing to backfill")
+            return result
+        for position, file_dict in enumerate(result):
+            logger.info(
+                "Planned asset event",
+                position=position,
+                s3_key=file_dict["filename"],
+                source_date=file_dict["source_date"],
+                chunk_start=file_dict.get("chunk_start"),
+                chunk_end=file_dict.get("chunk_end"),
+                build_metadata_tables=file_dict.get("build_metadata_tables"),
+                finalize_versioning_with_indices=file_dict.get("finalize_versioning_with_indices"),
+            )
+        logger.info(
+            "Backfill plan ready",
+            file_count=len(result),
+            first_source_date=result[0]["source_date"],
+            last_source_date=result[-1]["source_date"],
+        )
+        return result
 
-    @task(outlets=[CONST.ASSET], map_index_template="{{ file_dict.filename }}", trigger_rule="all_done")
+    @task(
+        outlets=[CONST.ASSET],
+        map_index_template="{{ file_dict['filename'] }} {{ file_dict.get('chunk_start', '') }}",
+        max_active_tis_per_dag=1,
+    )
     def create_asset_events(file_dict, **context):
         file_dict["init_versioning_with_indices"] = False
         merged_file = ensure_dag_params(file_dict, DAG_PARAMS, context)
+        logger = structlog.get_logger("airflow.task").bind(
+            s3_key=merged_file["filename"], source_date=merged_file["source_date"]
+        )
+        logger.info(
+            "Waiting to emit asset event",
+            queue_throttle_assets=merged_file.get("queue_throttle_assets"),
+            max_concurrent_pipeline_runs=merged_file.get("max_concurrent_pipeline_runs"),
+        )
         throttle_asset_event(
             context,
             dag_id=CONST.PIPELINE_ID,
-            sources=[
-                "main"
-            ],  # Only one queue for Pophive, since there is only one file source and one versioning table.
-            queue_key=merged_file["filename"],
-            report_ts_nominal=pendulum.from_format(merged_file["source_date"], "YYYYMMDD"),
+            # One queue: one file source, one versioning table.
+            sources=["main"],
+            queue_key=run_key(merged_file["filename"], merged_file.get("chunk_start"), merged_file.get("chunk_end")),
         )
+        logger.info("Emitting asset event")
         yield Metadata(asset=CONST.ASSET, extra=merged_file)
 
-    all_files = join_files(list_files_per_date.expand(target_date=calculate_dates()))
-    create_asset_events.expand(file_dict=all_files)
+    # Emits in map_index (list) order, so the list must be sorted; see docs/BACKFILL_ORDERING.md.
+    create_asset_events.expand(file_dict=get_files_list())
 
 
 nickel_backfill_dag()

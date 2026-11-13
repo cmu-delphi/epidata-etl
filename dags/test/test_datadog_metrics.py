@@ -1,11 +1,12 @@
 """Manual test DAG for HTTP-based Datadog metrics utility behavior."""
 
-from datetime import date, timedelta
 import time
+from datetime import date, timedelta
 
 from airflow.sdk import dag, task
 from pendulum import datetime
 
+from dags.common.core.constants import TEST_DAGS_ENABLED
 from dags.common.pipeline.utils import datadog_metrics as ddm
 
 
@@ -139,7 +140,8 @@ def test_datadog_metrics():
     preflight >> canary >> happy >> latest_none >> forced_failures
 
 
-test_datadog_metrics()
+if TEST_DAGS_ENABLED:
+    test_datadog_metrics()
 
 if __name__ == "__main__":
     test_datadog_metrics().test()

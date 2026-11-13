@@ -5,7 +5,12 @@ import gzip
 import io
 from unittest import mock
 
+import pytest
+import requests
+from airflow.sdk.exceptions import AirflowFailException
+
 from dags.common.asset.utils.data_loading import (
+    concat_csvs_from_s3_to_s3,
     load_dict_iterator_to_s3_csv_gz,
     load_from_bigquery_to_s3,
     load_from_http_to_s3,
@@ -167,63 +172,73 @@ def test_load_from_bigquery_to_s3(mock_get_client, mock_get_credentials, mock_lo
     assert rows[1]["col2"] == "456"
 
 
-@mock.patch("airflow.providers.amazon.aws.hooks.s3.S3Hook.load_file")
-@mock.patch("airflow.providers.http.hooks.http.HttpHook.run")
-def test_load_from_http_to_s3(mock_http_run, mock_load_file):
-    """Test streaming a file from HTTP to S3.
+def _capture_upload(mock_load_file):
+    captured = {}
 
-    Verifies that data is streamed through to S3 without modification.
-    """
-    test_data = b"col1,col2\nvalue1,value2\nvalue3,value4"
-    mock_response = mock.Mock()
-    mock_response.status_code = 200
-    mock_response.iter_content = mock.Mock(return_value=[test_data[i:i+10] for i in range(0, len(test_data), 10)])
-    mock_http_run.return_value = mock_response
-
-    # Capture the file content when load_file is called
-    captured_content = {}
     def capture_file(filename, **kwargs):
         with open(filename, "rb") as f:
-            captured_content["bytes"] = f.read()
+            captured["bytes"] = f.read()
+
     mock_load_file.side_effect = capture_file
+    return captured
+
+
+@mock.patch("airflow.providers.amazon.aws.hooks.s3.S3Hook.load_file")
+@mock.patch("dags.common.core.http_retry.requests.request")
+def test_load_from_http_to_s3(mock_request, mock_load_file):
+    """Data is streamed through to S3 without modification."""
+    test_data = b"col1,col2\nvalue1,value2\nvalue3,value4"
+    mock_response = mock.Mock()
+    mock_response.iter_content = mock.Mock(return_value=[test_data[i : i + 10] for i in range(0, len(test_data), 10)])
+    mock_request.return_value = mock_response
+    captured = _capture_upload(mock_load_file)
 
     load_from_http_to_s3(
-        http_conn_id="http_default",
         aws_conn_id="aws_default",
-        url="/data/test.csv",
+        url="https://example.com/data/test.csv",
         s3_bucket="test-bucket",
-        s3_key="test-key.csv"
+        s3_key="test-key.csv",
     )
 
-    assert captured_content["bytes"] == test_data
+    assert captured["bytes"] == test_data
 
 
 @mock.patch("airflow.providers.amazon.aws.hooks.s3.S3Hook.load_file")
-@mock.patch("airflow.providers.http.hooks.http.HttpHook.run")
-def test_load_from_http_to_s3_gzipped(mock_http_run, mock_load_file):
-    """Test streaming a file from HTTP to S3 with gzip compression."""
+@mock.patch("dags.common.core.http_retry.requests.request")
+def test_load_from_http_to_s3_gzipped(mock_request, mock_load_file):
     test_data = b"col1,col2\nvalue1,value2\nvalue3,value4"
     mock_response = mock.Mock()
-    mock_response.status_code = 200
     mock_response.iter_content = mock.Mock(return_value=[test_data])
-    mock_http_run.return_value = mock_response
-
-    captured_content = {}
-    def capture_file(filename, **kwargs):
-        with open(filename, "rb") as f:
-            captured_content["bytes"] = f.read()
-    mock_load_file.side_effect = capture_file
+    mock_request.return_value = mock_response
+    captured = _capture_upload(mock_load_file)
 
     load_from_http_to_s3(
-        http_conn_id="http_default",
         aws_conn_id="aws_default",
-        url="/data/test.csv",
+        url="https://example.com/data/test.csv",
         s3_bucket="test-bucket",
         s3_key="test-key.csv.gz",
         gzip_content=True,
     )
 
-    assert gzip.decompress(captured_content["bytes"]) == test_data
+    assert gzip.decompress(captured["bytes"]) == test_data
+
+
+@mock.patch("dags.common.core.http_retry.requests.request")
+def test_load_from_http_to_s3_404_fails_dag(mock_request):
+    """A non-transient HTTP error fails the DAG instead of being retried."""
+    mock_response = mock.Mock()
+    mock_response.status_code = 404
+    mock_response.raise_for_status.side_effect = requests.HTTPError(response=mock_response)
+    mock_request.return_value = mock_response
+
+    with pytest.raises(AirflowFailException):
+        load_from_http_to_s3(
+            aws_conn_id="aws_default",
+            url="https://example.com/data/test.csv",
+            s3_bucket="test-bucket",
+            s3_key="test-key.csv",
+        )
+    mock_request.assert_called_once()
 
 
 @mock.patch("dags.common.pipeline.hooks.postgres_hook_delphi.PostgresHookDelphi.write_csv_file_to_postgres")
@@ -380,3 +395,62 @@ def test_load_from_socrata_to_s3_5xx_error(mock_get_data):
             s3_bucket="test-bucket",
             s3_key="test-key.csv.gz",
         )
+
+
+def _run_concat(objects: dict[str, bytes], keys: list[str]) -> bytes:
+    """Run concat_csvs_from_s3_to_s3 against in-memory objects and return the uncompressed upload."""
+    def download_file(bucket, key, filename):
+        with open(filename, "wb") as f:
+            f.write(objects[key])
+
+    captured = {}
+
+    def capture_file(filename, **kwargs):
+        with open(filename, "rb") as f:
+            captured["bytes"] = f.read()
+
+    with (
+        mock.patch("airflow.providers.amazon.aws.hooks.s3.S3Hook.get_conn") as mock_get_conn,
+        mock.patch("airflow.providers.amazon.aws.hooks.s3.S3Hook.load_file", side_effect=capture_file),
+    ):
+        mock_get_conn.return_value.download_file.side_effect = download_file
+        concat_csvs_from_s3_to_s3(
+            source_aws_conn_id="stash",
+            dest_aws_conn_id="lake",
+            source_bucket="stash-bucket",
+            source_keys=keys,
+            dest_bucket="lake-bucket",
+            dest_key="out.csv.gz",
+            gzip_content=True,
+        )
+    return gzip.decompress(captured["bytes"])
+
+
+def test_concat_csvs_from_s3_to_s3_keeps_one_header():
+    objects = {
+        "a.csv": b"\xef\xbb\xbfid,value\r\n1,x\r\n2,y",
+        "b.csv": b"\xef\xbb\xbfid,value\r\n3,z\r\n",
+    }
+
+    body = _run_concat(objects, ["a.csv", "b.csv"])
+
+    assert body == b"\xef\xbb\xbfid,value\r\n1,x\r\n2,y\n3,z\r\n"
+
+
+def test_concat_csvs_from_s3_to_s3_single_object_is_unchanged():
+    objects = {"a.csv": b"\xef\xbb\xbfid,value\r\n1,x\r\n"}
+
+    assert _run_concat(objects, ["a.csv"]) == objects["a.csv"]
+
+
+def test_concat_csvs_from_s3_to_s3_header_only_object_adds_no_rows():
+    objects = {"a.csv": b"id,value\n1,x\n", "b.csv": b"id,value"}
+
+    assert _run_concat(objects, ["a.csv", "b.csv"]) == b"id,value\n1,x\n"
+
+
+def test_concat_csvs_from_s3_to_s3_rejects_different_headers():
+    objects = {"a.csv": b"id,value\n1,x\n", "b.csv": b",id,value\n0,3,z\n"}
+
+    with pytest.raises(ValueError, match="does not match"):
+        _run_concat(objects, ["a.csv", "b.csv"])

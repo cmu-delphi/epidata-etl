@@ -2,10 +2,7 @@
 
 -- Parameters:
 -- * dag_schema : the schema of the DAG
--- * column_types : a dictionary of (name, type) pairs (these are the value columns)
-
--- Expectations:
--- * Source table already exists at dag_schema.source_table_name
+-- * column_types : a dictionary of (name, type) pairs for every column, key and value alike
 
 -- Same advisory lock as initialize.sql: CREATE OR REPLACE FUNCTION / CREATE
 -- TRIGGER take exclusive locks on shared versioned tables, so trigger setup
@@ -19,13 +16,10 @@ RETURNS TRIGGER
 LANGUAGE PLPGSQL AS $$
 BEGIN
 
-    -- Record insert command
     INSERT INTO {{ params.dag_schema }}_versioned.{{ params.version_table_name}}_audit
     (
-        -- specific to nndss
         report_ts_nominal_start,
         report_ts_nominal_end,
-        -- the templated name-type pairs
         {% for name, type in params.column_types.items() -%}
             {{ name }},
         {% endfor -%}
@@ -35,7 +29,6 @@ BEGIN
         is_deleted
     )
     SELECT
-        -- begin source-specific columns
         NEW_VERSION.report_ts_nominal_start,
         NEW_VERSION.report_ts_nominal_end,
         {% for name, type in params.column_types.items() -%}
@@ -67,7 +60,6 @@ LANGUAGE PLPGSQL AS $$
 BEGIN
     RAISE NOTICE '{{ params.dag_schema }}_versioned.{{ params.version_table_name }}_versions_audit update: %, %', NEW, NOW();
 
-    -- Record update command
     INSERT INTO {{ params.dag_schema }}_versioned.{{ params.version_table_name}}_audit
 
     (
@@ -82,7 +74,6 @@ BEGIN
         is_deleted
     )
     SELECT
-        -- begin source-specific columns
         NEW_VERSION.report_ts_nominal_start,
         NEW_VERSION.report_ts_nominal_end,
         {% for name, type in params.column_types.items() -%}
@@ -98,7 +89,6 @@ BEGIN
 
 END;
 $$;
--- Set new trigger.
 DROP TRIGGER IF EXISTS after_update_{{ params.dag_schema }}_{{ params.version_table_name }} ON {{ params.dag_schema }}_versioned.{{ params.version_table_name }};
 CREATE TRIGGER after_update_{{ params.dag_schema }}_{{ params.version_table_name }}
 AFTER UPDATE

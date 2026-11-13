@@ -16,15 +16,15 @@ if TYPE_CHECKING:
     pass
 
 
-# Hardcoded; mirrors the geomap manager DAG's DAG_ID. The registry always
-# lives in this schema.
+# Mirrors the geomap manager DAG's DAG_ID. The registry always lives in this
+# schema.
 CROSSWALK_SCHEMA = "geomap"
 
 
 def resolve_crosswalk_table(
     pg_hook: PostgresHook,
     schema_name: str,
-    version_id: int,
+    version_id: int | str,
 ) -> str:
     """Resolve a pinned crosswalk version_id to its fully-qualified table name.
 
@@ -34,7 +34,7 @@ def resolve_crosswalk_table(
     """
     row = pg_hook.get_first(
         f"SELECT table_name FROM {schema_name}.crosswalk_versions WHERE version_id = %s;",
-        parameters=(version_id,),
+        parameters=(str(version_id),),
     )
     if row is None:
         raise ValueError(
@@ -46,7 +46,7 @@ def resolve_crosswalk_table(
 
 
 @task
-def resolve_crosswalk_table_task(version_id: int, pg_conn_id: str = "postgres_default") -> str:
+def resolve_crosswalk_table_task(version_id: int | str, pg_conn_id: str = "postgres_default") -> str:
     """Airflow task wrapper around `resolve_crosswalk_table`.
 
     DAGs feed the XCom output into `GeomapOperator.crosswalk_table_name` (or

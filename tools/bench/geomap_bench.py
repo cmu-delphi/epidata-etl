@@ -28,9 +28,8 @@ from pathlib import Path
 
 import psycopg2
 import typer
-from jinja2 import Template
-
 from dags.common.pipeline.utils.crosswalk_schema import CROSSWALK_PARQUET_SCHEMA
+from jinja2 import Template
 
 CROSSWALK_SCHEMA_COLS = list(CROSSWALK_PARQUET_SCHEMA.keys())
 

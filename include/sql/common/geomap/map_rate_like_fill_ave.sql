@@ -14,16 +14,19 @@
 -- This setting lasts for the user session.
 SET work_mem = '16MB';
 
--- Drop the load table if it exists to prevent errors.
 DROP TABLE IF EXISTS {{ params.source }}.{{ params.to_table_name }};
 
--- Create the load table.
 CREATE TABLE {{ params.source }}.{{ params.to_table_name }} AS
 -- Precomputed pairwise population intersections for the (from_code, to_code) pair.
+-- crosswalk_keys are more columns of the _pairs table that must also match the
+-- data (for example time_value and signal, when the weights change over time).
 WITH crosswalk AS (
   SELECT
       from_val AS {{ params.from_code }},
       to_val AS {{ params.to_code }},
+      {% for key in params.crosswalk_keys -%}
+      {{ key }},
+      {% endfor -%}
       pop
   FROM
       {{ params.crosswalk_table_name }}_pairs
@@ -37,15 +40,10 @@ WITH crosswalk AS (
 -- 3. We take the population-weighted average over the present source geos:
 --    SUM(val * crosswalk.pop) / SUM(crosswalk.pop).
 --
--- The average-fill denominator (population of the *present* source geos for
--- each target geo) is just SUM(crosswalk.pop) over the same group as the
--- output, so we compute it inline as a sibling aggregate rather than as a
--- separate CTE joined back on the group keys. That earlier self-join matched
--- the source table against an aggregate on correlated keys, which Postgres
--- estimated as rows=1 and planned as a nested loop that rescanned the source
--- once per output row (minutes per run). The val-present filter that used to
--- scope that denominator now lives in the WHERE clause, so the inline SUM sees
--- exactly the present source geos (keys are unique per source table).
+-- The ave-fill denominator is SUM(crosswalk.pop) in the same GROUP BY, scoped by
+-- the val-present WHERE filter. Keep it inline: a CTE joined on the group keys
+-- gets misestimated as rows=1 and planned as a nested loop (see
+-- tests/common/geomap/test_fill_ave_denominator.py).
 SELECT
     {% for group_col in params.group_by_cols -%}
        data_table.{{ group_col }},
@@ -64,13 +62,15 @@ JOIN
     crosswalk
 ON
     data_table.{{ params.from_geo_col }} = crosswalk.{{ params.from_code }}
+    {% for key in params.crosswalk_keys -%}
+    AND data_table.{{ key }} = crosswalk.{{ key }}
+    {% endfor -%}
 WHERE
     -- Drop NULLs that arise in the keys (time_value, etc.).
     {% for group_col in params.group_by_cols -%}
       data_table.{{ group_col }} IS NOT NULL AND
     {% endfor -%}
-    -- Restrict the denominator (and numerator) to present, non-NaN values. This
-    -- filter previously lived in the data_keys CTE that scoped the denominator.
+    -- Restrict the denominator (and numerator) to present, non-NaN values.
     {% for data_col, data_col_to in params.data_cols -%}
         {{ data_col }} IS NOT NULL AND
         CAST({{ data_col }} AS float4) != 'NaN' AND
@@ -85,19 +85,10 @@ GROUP BY
     {% endfor -%}
     crosswalk.{{ params.to_code }}
 HAVING
-    -- The crosswalk is one wide row per census tract with optional membership
-    -- in every target geography. A tract that isn't in any HRR shows up as a
-    -- NULL hrr on a row that may still be valid for hhs/msa/etc., so the
-    -- per-target NULL filter is intrinsic to the table shape, not a workaround.
-    -- Sentinel values ('', ' ', 'NA') are normalized to NULL at parquet load.
+    -- No-op safety net: _pairs.to_val is NOT NULL (see build_crosswalk_aggregates).
     crosswalk.{{ params.to_code }} IS NOT NULL
--- This sort was originally put in to try to get some physical locality in
--- the versioning table but at this point we know it's compromised by a few
--- downstream effects: (a) often smoothing happens after this step and it is
--- not guaranteed to preserve sorting, (b) the versioning step relies on a lot
--- of UPDATE calls, which destroys locality guarantees (see Postgres MVCC for
--- more info, e.g. https://planetscale.com/blog/postgresql-mvcc). Eventually, we
--- might commit to a system with better physical locality guarantees.
+-- Best-effort physical locality for versioning; smoothing and versioning UPDATEs
+-- mostly undo it (see docs/PERFORMANCE.md).
 ORDER BY
   crosswalk.{{ params.to_code }},
   {% for group_col in params.group_by_cols -%}

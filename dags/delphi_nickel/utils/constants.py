@@ -1,28 +1,34 @@
 """module used to hold constants used by nickel."""
 
 import os
+from fractions import Fraction
+from importlib.resources import files
 
 from airflow.sdk import Asset
 
 from dags.common.core import constants as GLOBAL_CONST
+from dags.common.pipeline.utils.dp_noise import DpConfig
 
-# How often the sensor polls for new data
 POKE_INTERVAL_IN_MIN = 10
 
-# Name this unique to your DAG, so we can target this setting in our Astro deploys
+# Unique per DAG so Astro deploys can target it.
 SCHEDULE_OVERRIDE = os.getenv("NICKEL_ASSET_SCHEDULE", None)
-# Continuous everywhere except local, where it's manual (set SCHEDULE_OVERRIDE to change).
+# Continuous everywhere except local, where it's manual (set NICKEL_ASSET_SCHEDULE to override).
 SCHEDULE = SCHEDULE_OVERRIDE or (None if GLOBAL_CONST.RUNTIME_ENVIRONMENT == "local" else "@continuous")
 
 
-# Required constants, commonly used in most dags
 PIPELINE_ID = "nickel"
-ASSET_NAME = f"{PIPELINE_ID}_asset"
 S3_FILEPREFIX = "pull_data"
 
-# Connection id unique to pipeline
+# Vendor SFTP connection, set in each Astro deployment's Environment Manager.
 SSH_CONN_ID = "nickel_default"
 SRC_PATH_PREFIX = "/to_cmu"
+SOURCE_TYPE = "encountertype_pathogens"
+
+# How many days back from "now" the find_new_source_files sensor looks for
+# SFTP releases missing from S3. Bounds the per-poke SFTP existence checks so
+# a long outage can't turn every poke into months of checks.
+MAX_LOOKBACK_DAYS = 14
 
 ASSET_NAME = f"{PIPELINE_ID}_{GLOBAL_CONST.ASSET_SUFFIX}"
 ASSET = Asset(ASSET_NAME)
@@ -33,12 +39,6 @@ RAW_LOCATION_COLUMNS = {
     "state": "text",
     "zip": "text",
 }
-KEY_COLUMNS = {
-    **RAW_LOCATION_COLUMNS,
-    "encountertype": "text",
-    "age_group": "text",
-    "time_value": "date",
-}
 REFERENCE_COL = "total_encounters"
 VALUE_COLUMNS = {
     REFERENCE_COL: "float4",
@@ -48,22 +48,9 @@ VALUE_COLUMNS = {
     "covid": "float4",
     "diarrhea": "float4",
 }
-PROCESSED_DATA_COLUMNS = {**KEY_COLUMNS, **VALUE_COLUMNS}
 
-## TODO temporary? should/could rename in source SQL script.
-SOURCE_COLUMNS = {
-    ("reference_date" if key == "time_value" else key): value for key, value in PROCESSED_DATA_COLUMNS.items()
-}
-
-# The raw two-letter encountertype codes are kept as-is in the extract for
-# archival purposes only ("TH", "ED", "AV", "IP", "OA", "IS", "OS", "IC",
-# "OT"). What we report on is the grouped encountertype the source query
-# already builds (see the `encountertype` CASE in
-# dags/delphi_nickel/queries/encounters_pos_lab_in_numer_age_groups_*.sql):
-# delphi_IP, delphi_OP (TH, AV, OA), delphi_ED (ED, OS). Not interested in
-# "IS" (Non-Acute Institutional Stay), "IC" (Institutional Professional
-# Consult), or "OT" (Other) — the source query never groups these into a
-# delphi_* bucket, so they're dropped at normalization.
+# Raw encountertype codes grouped into the published delphi_* buckets. See
+# docs/README.md § encountertype.
 ENCOUNTERTYPES_MAP = {
     "delphi_IP": "ip",
     "delphi_OP": "op",
@@ -76,6 +63,14 @@ SIGNAL_ENCOUNTERTYPE_COLUMNS = {
     for suffix in set(ENCOUNTERTYPES_MAP.values())
 }
 
+# normalize_nickel_parquet.sql output: one wide row per (state, zip, age_group, time_value).
+NORMALIZED_COLUMNS = {
+    **RAW_LOCATION_COLUMNS,
+    "age_group": "text",
+    "time_value": "date",
+    **{column: "float4" for column in SIGNAL_ENCOUNTERTYPE_COLUMNS},
+}
+
 LONG_TABLE_COLUMN_TYPES = {
     "signal": "text",
     "geo_type": "text",
@@ -84,15 +79,13 @@ LONG_TABLE_COLUMN_TYPES = {
     "fill_method": "text",
     "time_value": "DATE",
     "value": "DOUBLE PRECISION",
-    # nickel retains the geomapped denominator alongside the numerator so
-    # that calc_percent_positive can compute percent positivity in a single
-    # pass without a self-join.
+    # The denominator rides with the numerator, so the percent step needs no self-join.
     "denom": "DOUBLE PRECISION",
+    # Count-space DP noise variance; see README § noise_var propagation into the CI.
+    "noise_var": "DOUBLE PRECISION",
 }
 
-# calc_percent_positive_task's output schema (percent positive `value` plus
-# Wilson score interval bounds), not the raw-count long table -- this is what
-# gets versioned, since it's the thing actually published.
+# Output of postprocess_to_percent: what gets versioned and published.
 PERC_POS_TABLE_COLUMN_TYPES = {
     "signal": "TEXT",
     "geo_type": "TEXT",
@@ -101,8 +94,7 @@ PERC_POS_TABLE_COLUMN_TYPES = {
     "fill_method": "TEXT",
     "time_value": "DATE",
     "value": "DOUBLE PRECISION",
-    # Wilson score confidence interval bounds of the percent (asymmetric, 90%
-    # level); see calculate_percent_positive.sql.
+    # 90% Wilson score interval; see postprocess_to_percent.sql.
     "ci_lower": "DOUBLE PRECISION",
     "ci_upper": "DOUBLE PRECISION",
 }
@@ -112,38 +104,71 @@ VERSIONING_SCHEMA = {
     "primary_keys": ["signal", "geo_type", "geo_value", "age_group", "fill_method", "time_value"],
     "value_columns": ["value", "ci_lower", "ci_upper"],
     "metadata_keys": ["signal", "fill_method", "age_group", "geo_type", "geo_value"],
-    # Partition is disabled for now.
     "partition_values": None,
 }
 
-GEOS = ["state", "county", "msa", "hrr", "census_region", "census_division", "nation"]
+# Too small for DP noise to leave a usable signal. Geomapped in full, but
+# only their keep-list series (geo_keep_list.csv) are smoothed and published.
+CENSORED_GEOS = ["county", "msa", "hrr", "state"]
+UNCENSORED_GEOS = ["hhs", "census_region", "census_division", "nation"]
+GEOS = CENSORED_GEOS + UNCENSORED_GEOS
+# Every state maps whole to one of these, so they aggregate from the state
+# table. See README § Nested geos.
+STATE_NESTED_GEOS = ["hhs", "census_region", "census_division", "nation"]
 CROSSWALK_VERSION = 20200101
 
-# TODO
-# TEMPORARY (2026-07-24): oversized snapshots (~203M rows) are very slow to run.
-# Drop pre-cutoff history right after load so the
-# current run completes in a reasonable time; we will fill older reference_dates separately.
+KEEP_GEOS_LIST_PATH = files(f"dags.delphi_{PIPELINE_ID}.utils") / "geo_keep_list.csv"
+
+# TODO TEMPORARY scaffolding -- see docs/README.md § Temporary scaffolding.
 REFERENCE_DATE_CUTOFF = "2025-01-01"
 
+# Days back from the source date that normalize keeps and versioning scans.
+# The smoother drops each series' first SMOOTHING_WINDOW_DAYS - 1 days, so the
+# warm-up gives the oldest published day a full window. See README § Time window.
+SMOOTHING_WINDOW_DAYS = 7
+WARMUP_DAYS = SMOOTHING_WINDOW_DAYS - 1
+PUBLISH_WINDOW_DAYS = 90
+TIME_WINDOW_DAYS = PUBLISH_WINDOW_DAYS + WARMUP_DAYS
+# History-load chunks read this many extra days on each side and cut the
+# smoothed rows back to the chunk. The smoother starts and ends each series at
+# its own first and last real day, so without the pad a series with a hole at a
+# chunk edge would lose days there. See README § History load.
+CHUNK_PAD_DAYS = 4 * SMOOTHING_WINDOW_DAYS
+
+# Vendor queries were finalized on this date; the backfill skips earlier drops.
+FIRST_VALID_SOURCE_DATE = "2026-07-30"
+
 # --- differential privacy -------------------------------------------------
-# Key columns that uniquely identify a row within a signal partition of the
-# long table. geo_values are distinct across geo_types for nickel (state
-# abbreviations, county codes, MSA codes, HRR codes, "US" don't overlap), so
-# geo_type is not required in the canonical key.
+# See docs/README.md § Differential privacy.
 DP_KEY_COLS = ["geo_value", "time_value", "age_group"]
 
-# Per-signal epsilon. Only signals listed here get noised; others (e.g.
-# denominator signals) pass through untouched.
-#
-# Each row is an encounter event (not a person-day), so count sensitivity Δ=1
-# per event.
-DP_NOISE_MEASURES: dict[str, float] = {
-    signal: 1.0 for signal in SIGNAL_ENCOUNTERTYPE_COLUMNS if signal not in SIGNAL_ENCOUNTERTYPE_COLUMNS.values()
-}
+# Numerator signals to noise (denominators pass through un-noised).
+NOISED_SIGNALS = [
+    signal for signal in SIGNAL_ENCOUNTERTYPE_COLUMNS if signal not in SIGNAL_ENCOUNTERTYPE_COLUMNS.values()
+]
 
-# Non-secret, per-source label. The effective PRF secret is
-# HMAC(DP_MASTER_SECRET_KEY, DP_SOURCE_KEY) -- structural domain separation from
-# every other source. Bump the trailing counter ("nickel-1" -> "-2") to
-# deliberately re-release this source: it re-randomizes every `u` for nickel
-# only (a release epoch), leaving the master and other sources untouched.
-DP_SOURCE_KEY = "nickel-1"
+# Time-varying DP config, keyed by source_time.
+# TODO epsilon is a placeholder, not agreed; do not release on it. See README
+# § TODO: epsilon is not agreed yet.
+DP_CONFIGS = [
+    DpConfig(
+        valid_from="2000-01-01",
+        measure_epsilons={signal: Fraction(1, 3) for signal in NOISED_SIGNALS},
+        key_epoch=1,
+    ),
+]
+
+
+def get_dp_source_key_base() -> str:
+    """Non-secret, per-source base label for the PRF source key.
+
+    Read from the NICKEL_DP_SOURCE_KEY_BASE environment variable, because the
+    value is fixed by history: a different label re-draws every noise value.
+    To start a new noise epoch, bump key_epoch in DP_CONFIGS instead.
+    """
+    return os.environ["NICKEL_DP_SOURCE_KEY_BASE"]
+
+
+# Explicit allowlist of signals published without DP noise; a signal in
+# neither list fails raise_on_invalid_measures. Empty today.
+UNNOISED_MEASURES: set = set()

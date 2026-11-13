@@ -59,15 +59,15 @@ jobs:
         run: |
           git checkout -b chore/bump-version-${{ inputs.version_name }}
 
-      - name: Set up Python 3.13
-        uses: actions/setup-python@v5
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v7
         with:
-          python-version: "3.13"
+          version: "0.13.6"
 
       - name: Bump version
         id: increment_version
         run: |
-          pip install bump-my-version
+          uv tool install bump-my-version==1.6.7
           bump-my-version bump --new-version ${{ inputs.version_name }} \
             --config-file .bumpversion.toml -v
           VERSION=$(bump-my-version show current_version --config-file .bumpversion.toml)

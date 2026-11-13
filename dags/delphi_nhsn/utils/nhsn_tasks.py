@@ -10,38 +10,24 @@ import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nhsn.utils.constants as CONST
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.pipeline.operators.geomap_operator import run_geomap
-from dags.common.pipeline.utils.helper_functions import log_rows
-
-
-def _get_table_columns(table_name: str, table_schema: str) -> list[str]:
-    """Get the list of column names for a given table.
-
-    Useful when raw files have inconsistent columns.
-    """
-    pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-    column_tuples = pg_hook.get_records(f"""
-    SELECT column_name FROM information_schema.columns
-    WHERE table_name = '{table_name}' AND
-          table_schema = '{table_schema}'
-    """)
-    return [column[0] for column in column_tuples]
+from dags.common.pipeline.utils.helper_functions import get_table_columns, log_rows, log_signal_breakdown
 
 
 @task
 def normalize_nhsn_table(file_ts, load_table_prefix, table_name_normalized, **context) -> list[str]:
     """Convert from load table to normalized signal table in the database."""
     from_table_name = f"{load_table_prefix}_{file_ts}"
-    present_columns = _get_table_columns(from_table_name, CONST.PIPELINE_ID)
-
-    reduced_schema_map = [item for item in CONST.SCHEMA_MAP if item[0] in present_columns]
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+    present_columns = get_table_columns(pg_hook, from_table_name, CONST.PIPELINE_ID)
+
+    present_col_map = [(src, pg_type, target) for src, pg_type, target, _ in CONST.COLUMN_MAP if src in present_columns]
     pg_hook.run_template(
         sql=Path("include/sql/nhsn/normalize_nhsn_table.sql"),
         params={
             "source": CONST.PIPELINE_ID,
             "from_table_name": from_table_name,
             "to_table_name": table_name_normalized,
-            "schema_map": reduced_schema_map,
+            "column_map": present_col_map,
         },
         context=context,
     )
@@ -49,8 +35,9 @@ def normalize_nhsn_table(file_ts, load_table_prefix, table_name_normalized, **co
     # log the raw table's count here, at the start of the next pg_hook task.
     log_rows(pg_hook, CONST.PIPELINE_ID, from_table_name, step="raw_loaded")
     log_rows(pg_hook, CONST.PIPELINE_ID, table_name_normalized, step="normalized")
-    exclude_cols = ["time_value", "geo_value"]
-    return [new_name for _, _, new_name in reduced_schema_map if new_name not in exclude_cols]
+    exclude_cols = {"time_value", "geo_value"}
+    normalized_columns = get_table_columns(pg_hook, table_name_normalized, CONST.PIPELINE_ID)
+    return [col for col in normalized_columns if col not in exclude_cols]
 
 
 @task(pool="postgres_pool")
@@ -69,17 +56,24 @@ def nhsn_geomapping(
     # limit for the census geos, silently truncating away the file_ts.
     staging_table_name = f"{load_table_prefix}_geomap_staging_{file_ts}"
 
+    rate_like_map = {target: rl for _, _, target, rl in CONST.COLUMN_MAP}
     for geo_res in geos:
         for signal in signals:
             logger.debug(f"{geo_res}  {signal}")
             if geo_res in CONST.EXTRACT_ONLY_GEOS:
                 extract_present(staging_table_name, file_ts, load_table_prefix, geo_res, signal, **context)
+            elif "_chg_pct_" in signal:
+                # columns representing a week over week percent change
+                # these represent something significantly weirder when
+                # aggregated (average percent change, vs percent change in the
+                # average), so we won't report that
+                continue
             else:
                 run_geomap(
                     pg_hook=pg_hook,
                     context=context,
                     source=CONST.PIPELINE_ID,
-                    rate_like=False,
+                    rate_like=rate_like_map[signal],
                     missing_fill_ave=False,
                     from_table_name=normalized_table_name,
                     to_table_name=staging_table_name,
@@ -103,11 +97,7 @@ def nhsn_geomapping(
     # counts can't be read from it afterwards. The long table's (geo_type,
     # signal) breakdown recovers the same information: one row group per merge.
     long_table = f"{load_table_prefix}_{CONST.LONG_TABLE_NAME}_{file_ts}"
-    for geo_type, signal, rows in pg_hook.get_records(
-        f"SELECT geo_type, signal, count(*) FROM {CONST.PIPELINE_ID}.{long_table} "
-        f"GROUP BY geo_type, signal ORDER BY geo_type, signal"
-    ):
-        logger.info("stage rowcount", step="geomapped", geo_type=geo_type, signal=signal, rows=rows)
+    log_signal_breakdown(pg_hook, CONST.PIPELINE_ID, long_table, step="geomapped")
     log_rows(pg_hook, CONST.PIPELINE_ID, long_table, step="long_total")
 
 
@@ -143,7 +133,9 @@ def extract_present(
 
 
 def merge_nhsn_into_long_table(from_table_name, signal, geo_res, load_table_prefix, file_ts, **context):
-    insert_fill_type = "source"
+    # Extract-only geos pass through from the source. The other geos come from
+    # run_geomap with missing_fill_ave=False, so missing states are zero-filled.
+    insert_fill_type = "source" if geo_res in CONST.EXTRACT_ONLY_GEOS else "zero"
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     pg_hook.run_template(
         sql=f"""

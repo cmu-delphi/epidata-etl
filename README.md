@@ -25,12 +25,12 @@ epidemiological data using Airflow and Astronomer.
 ## Quickstart
 
 Onboarding can be a little tricky, but this should get you started with a local
-version of our pipelines using Astro.
-You will need at a minimum: Docker (or equivalent), Just, and direnv (see
-[above](#setup) for installation instructions).
+version of our pipelines using Astro. Install the tools listed under
+[Setup](#setup) first; `just doctor` tells you what is still missing.
 
 ```sh
-# Install tool dependencies (Docker, Just, direnv. See below.)
+# if you're working on nowcasting
+git submodule update --init --recursive
 
 # Initialize the development environment (creates .env/.dev.env which is necessary)
 just touch-env
@@ -57,61 +57,61 @@ just -l
 
 ### Setup
 
-Follow the instructions at the links below to setup your development environment.
-Operational CLIs (the trigger_local regression harness, etl_utils, and the
-raw-data archive tools) are documented in [`tools/README.md`](tools/README.md).
-
-- Required Tools
-  - [**Docker Engine**](https://docs.docker.com/engine/install/) (or another container system that supports
- `docker compose` version 2.20+).
-  - [**Astronomer CLI**](https://www.astronomer.io/docs/astro/cli/install-cli/), the recommended method of Airflow
- container management.
-  - [**direnv**](https://direnv.net/docs/installation.html), a local environment manager used for development
- environment configuration.
-  - [**Just**](https://github.com/casey/just?tab=readme-ov-file#installation), a handy tool for running tasks and
- creating simple start/stop commands for complicated things.
-  - [**AWS CLI**](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) for interacting with
- AWS services, like S3. See [documentation](https://awscli.amazonaws.com/v2/documentation/api/latest/index.html).
-- Optional Tools
-  - Python version and environment management.
-    - [**pyenv**](https://github.com/pyenv/pyenv) and
-      [**pyenv-virtualenv**](https://github.com/pyenv/pyenv-virtualenv)
-    - [**uv**](https://github.com/astral-sh/uv)
-
-    **Note**: Some `just` tasks assume that you have `uv` installed. If you are going to be testing
-    the versioning of pulled files using `just`, you may want to install `uv`.
-
-  - A database GUI for inspecting and debugging the Postgres database.
-    - [Dbeaver](https://dbeaver.io/)
-    - [VSCode PostgreSQL](https://marketplace.visualstudio.com/items?itemName=ms-ossdata.vscode-pgsql)
-  - **Docker Desktop** - for
-    [Mac](https://docs.docker.com/desktop/setup/install/mac-install/),
-    [Windows](https://docs.docker.com/desktop/setup/install/windows-install/),
-    [Linux](https://docs.docker.com/desktop/setup/install/linux/).
-
-You will need a local Python environment for running tests, formatting, etc.
+We develop on macOS and Linux. Install `uv` and `just` by hand, then let `just doctor`
+check the rest: it reports each missing tool with an install command for your OS, and
+which credentials are loaded, without printing their values.
 
 ```sh
-# With pyenv
-# Install Python 3.12
-pyenv install 3.12
-# Create a virtual environment for the project called airflow-dev
-pyenv virtualenv 3.12 airflow-dev
-# Set the local Python version to the virtual environment
-pyenv local airflow-dev
-# Install the project's dependencies
-pip install -e ".[dev]"
-# Run the tests
-just test
+# 1. uv: installs Python, the project venv and the ops CLI's dependencies.
+curl -LsSf https://astral.sh/uv/install.sh | sh    # or: brew install uv
 
-# With uv
-# Create a virtual environment for the project
-uv venv
-# Install the project's dependencies
-uv pip install -e ".[dev]"
-# Run the tests
-just test
+# 2. just: the task runner.
+uv tool install rust-just                           # or: brew install just
+
+# 3. Everything else.
+just doctor
 ```
+
+| Tool | For | macOS | Linux |
+|---|---|---|---|
+| [uv](https://docs.astral.sh/uv/getting-started/installation/) (0.13.6+) | Python, `.venv`, `tools/etl.py` | `brew install uv` | `curl -LsSf https://astral.sh/uv/install.sh \| sh` |
+| [just](https://github.com/casey/just) | the recipes in `Justfile` | `brew install just` | `uv tool install rust-just` |
+| [direnv](https://direnv.net/docs/installation.html) | loads credentials from `.envrc` | `brew install direnv` | package manager |
+| [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) | S3 recipes in `Justfile` | `brew install awscli` | AWS installer; pip/uv only have v1 |
+| [Docker](https://docs.docker.com/engine/install/) | the local Airflow stack (`docker compose` 2.20+) | Docker Desktop | package manager |
+| [Astronomer CLI](https://www.astronomer.io/docs/astro/cli/install-cli/) | runs Airflow locally | `brew install astro` | `install.astronomer.io` |
+
+Credentials come from the environment via direnv: `DEV_*`/`PROD_*` for Postgres, the
+`delphi-etl-development`/`-production` profiles in `~/.aws/credentials` for S3, and
+optionally `ASTRO_API_TOKEN` and `CLAIMS_*`. Each is needed only by the commands that use
+it; see [`tools/README.md`](tools/README.md) for the ops CLI (`etl`, including the
+`etl regression` harness) and the raw-data archive tools.
+
+Optional: a Postgres GUI such as [DBeaver](https://dbeaver.io/) or
+[VSCode PostgreSQL](https://marketplace.visualstudio.com/items?itemName=ms-ossdata.vscode-pgsql)
+for inspecting the local database.
+
+For tests and formatting, create the project venv with uv, which also installs the right Python version:
+
+```sh
+# Create .venv and install the exact versions pinned in uv.lock
+uv sync --extra dev
+# Run the tests
+just pytest
+```
+
+`uv.lock` is committed and CI installs from it with `uv sync --locked`, which fails if the lockfile is out of
+date. When you change dependencies in `requirements.txt` or `pyproject.toml`, update the lockfile and commit it
+along with your change:
+
+```sh
+uv lock
+uv sync --extra dev
+```
+
+To upgrade one package to the newest version your constraints allow, run `uv lock --upgrade-package <name>`.
+`uv sync` removes packages that aren't in the lockfile, so use `uv run --with <pkg>` or `uvx` for one-off tools
+rather than `uv pip install`.
 
 ### Checking for Outdated Dependencies
 
@@ -135,14 +135,12 @@ the relevant changelogs before bumping versions.
     pipelines. These are:
     - [delphi_claims](dags/delphi_claims)
     - [delphi_geomap](dags/delphi_geomap)
-    - [delphi_google_symptoms](dags/delphi_google_symptoms)
     - [delphi_nhsn](dags/delphi_nhsn)
     - [delphi_nwss](dags/delphi_nwss)
     - [delphi_pipeline_init](dags/delphi_pipeline_init)
     - [delphi_pophive](dags/delphi_pophive)
     - [delphi_population](dags/delphi_population)
-    - [delphi_quartz_covid](dags/delphi_quartz_covid)
-    - [delphi_quartz_flu](dags/delphi_quartz_flu)
+    - [delphi_quartz](dags/delphi_quartz)
   - [include](include) - Airflow includes (e.g. SQL commands, etc.)
   - [tests](tests) - Unit tests
 - Deployment/Operation Files
@@ -225,7 +223,7 @@ As long as you have the dependencies installed in your local environment, you ca
 
 ```sh
 # Run all unit and integration tests (and generate coverage report)
-just test
+just pytest
 # Same as
 pytest tests/common --cov=dags --cov-config=pyproject.toml --cov-report=term-missing
 
@@ -251,3 +249,7 @@ For additional guides, advanced development options, and troubleshooting, refer 
 * [Profiling](https://github.com/cmu-delphi/epidata-etl/wiki/Profiling) shows how to track CPU/Memory (memray) performance.
 * [Production Deployment](https://github.com/cmu-delphi/epidata-etl/wiki/Production-Deployment) provides production guidelines.
 * [Developing Locally Without Docker](https://github.com/cmu-delphi/epidata-etl/wiki/Developing-Locally-Without-Docker) provides instructions for running Airflow standalone (not recommended).
+
+## License
+
+MIT, see [LICENSE](LICENSE).

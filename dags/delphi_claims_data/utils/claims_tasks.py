@@ -1,11 +1,11 @@
-"""tasks for delphi_claims_data"""
+"""Tasks for the claims pipeline."""
 
 from pathlib import Path
 
 import pendulum
-from airflow.sdk.exceptions import AirflowFailException
 from airflow.providers.ssh.hooks.ssh import SSHHook
 from airflow.sdk import task
+from airflow.sdk.exceptions import AirflowFailException, AirflowSkipException
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_claims_data.utils.constants as CONST
@@ -31,14 +31,12 @@ def load_ftp_data_into_postgres(raw_table_name, filenames):
         load_from_sftp_to_postgres(
             CONST.FTP_CONN_ID,
             GLOBAL_CONST.PG_CONN_ID,
-            CONST.FTP_ROOT_DIR,
+            CONST.get_ftp_root_dir(),
             filename,
             table_name,
             mode=mode,
             schema_types=CONST.SOURCE_COLTYPES,
         )
-    # load_from_sftp_to_postgres is a shared helper we don't modify, so log the
-    # raw table's count here, right after the last write to it.
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     log_rows(pg_hook, CONST.PIPELINE_ID, raw_table_name, step="raw_loaded")
 
@@ -48,9 +46,9 @@ def normalize_claims(raw_table_name, normalized_table_name, melted_table_name, r
     """Normalize both native geos (county, hrr) into one long-keyed table and melt it.
 
     The normalize SQL runs one grouped pass per geo level and UNION ALLs them
-    into a single (geo_type, geo_value, time_value) x wide-columns table; the
+    into a single (geo_type, geo_value, time_value) by wide-columns table. The
     melt then produces the long (measure, value) rows every downstream step
-    consumes. Note that this WILL always destroy the target tables.
+    consumes. This always drops and recreates the target tables.
     """
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     pg_hook.run_template(
@@ -67,7 +65,6 @@ def normalize_claims(raw_table_name, normalized_table_name, melted_table_name, r
         context=context,
     )
     log_rows(pg_hook, CONST.PIPELINE_ID, normalized_table_name, step="normalized")
-    # go no further if there are rows that are partially missing data
     partial_rows = pg_hook.get_records(
         f"""
     SELECT count(*) FROM {CONST.PIPELINE_ID}.{raw_table_name} WHERE
@@ -95,9 +92,9 @@ def normalize_claims(raw_table_name, normalized_table_name, melted_table_name, r
 def shrink_melted_table(melted_table_name, report_date, time_window_days, **context):
     """Narrow the melted table to the versioning scan window plus smoothing warmup.
 
-    Anchored on report_date (same object normalize_claims formats) so replays
-    are deterministic. time_window_days < 0 (including the -1 default) keeps
-    everything.
+    Anchored on report_date, the same value normalize_claims formats, so replays
+    are deterministic. A negative time_window_days (including the -1 default)
+    keeps everything.
     """
     if time_window_days is None or time_window_days < 0:
         print("time_window_days is None or negative; skipping shrink (full history).")
@@ -105,8 +102,7 @@ def shrink_melted_table(melted_table_name, report_date, time_window_days, **cont
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     log_rows(pg_hook, CONST.PIPELINE_ID, melted_table_name, step="melted")
     pg_hook.run(
-        f"DELETE FROM {CONST.PIPELINE_ID}.{melted_table_name} "
-        f"WHERE time_value < %s::date - make_interval(days => %s);",
+        f"DELETE FROM {CONST.PIPELINE_ID}.{melted_table_name} WHERE time_value < %s::date - make_interval(days => %s);",
         parameters=(report_date.format("YYYY-MM-DD"), time_window_days + CONST.WARMUP_DAYS),
     )
     log_rows(pg_hook, CONST.PIPELINE_ID, melted_table_name, step="melted_shrunk")
@@ -117,10 +113,10 @@ def geomap_other_geos(melted_table_name, source_timestamp_key, crosswalk_table_n
     """Crosswalk-sum the unsmoothed county rows into every derived geo.
 
     The melted table is long, so one count-like run_geomap grouped by measure
-    covers all five columns per target geo; the results append back into the
+    covers all five columns per target geo. The results append back into the
     melted table under their geo_type, ready for the single smoothing pass.
-    Geomapping the raw (unsmoothed) counts and smoothing afterward preserves
-    the original per-geo pipeline's order of operations.
+    Geomap must run before smoothing: the two do not commute, because the
+    smoother censors on min_required.
     """
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
 
@@ -157,9 +153,9 @@ def geomap_other_geos(melted_table_name, source_timestamp_key, crosswalk_table_n
 def calc_seven_day_sum(melted_table_name, pivoted_table_name, smoothed_table_name, **context):
     """Pivot the geomapped long table back wide, then smooth all five columns at once.
 
-    The five claim counts are present or absent together per (geo, date) --
-    normalize_claims enforces this -- so one shared scaffold serves all five
-    columns (see docs/SMOOTHING.md).
+    normalize_claims enforces that the five claim counts are present or absent
+    together per (geo, date), so one shared scaffold serves all five columns.
+    See docs/SMOOTHING.md at the repo root.
     """
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     pg_hook.run_template(
@@ -216,8 +212,8 @@ def censor_ratio_and_insert(smoothed_table_name, long_table_name, indicator_sour
     """Censor, ratio and insert straight off the smoothed wide table.
 
     The wide smoother output is already row-aligned for the ratio math, and one
-    call covers all eight geo levels. Note that the censor SQL mutates the
-    smoothed table in place (deletes censored rows, adds pct_ columns).
+    call covers all eight geo levels. The censor SQL mutates the smoothed table
+    in place: it deletes censored rows and adds the pct_ columns.
     """
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     pg_hook.run_template(
@@ -246,9 +242,8 @@ def _scan_ftp_files(
     ssh_hook = SSHHook(ssh_conn_id=CONST.FTP_CONN_ID)
     paramiko_client = ssh_hook.get_conn()
     sftp_client = paramiko_client.open_sftp()
-    sftp_client.chdir(CONST.FTP_ROOT_DIR)
+    sftp_client.chdir(CONST.get_ftp_root_dir())
 
-    # Organize by source_timestamp_key so chunked files get merged.
     by_source_timestamp_key: dict[str, ClaimsFTPMetadata] = {}
     print(f"looking for files between {start_date} and {end_date}")
     for file_obj in sftp_client.listdir_attr():
@@ -264,9 +259,6 @@ def _scan_ftp_files(
         else:
             by_source_timestamp_key[metadata.source_timestamp_key] = metadata
 
-    if not by_source_timestamp_key:
-        raise ValueError("No relevant data.")
-
     result = []
     for metadata in by_source_timestamp_key.values():
         if source_filter and source_filter not in metadata.source.lower():
@@ -277,32 +269,165 @@ def _scan_ftp_files(
     return result
 
 
+def _query_ingest_ledger(sources: list[str]) -> tuple[set[str], dict[str, set[tuple[int, int]]]]:
+    """Return (loaded_keys, seen_months) from the versioning ledger.
+
+    loaded_keys holds source_timestamp_keys with an ingest started
+    (pipeline_runs) or enqueued and in-flight (run_queue, non-stale).
+    seen_months holds, per source, the (year, month) wall-time pairs of recorded
+    report_ts_nominal values, which seed monthly-snapshot windowing. See
+    dags/delphi_claims_data/docs/ingest_dedupe.md for the sharp edges.
+    """
+    pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+    loaded_keys: set[str] = set()
+    seen_months: dict[str, set[tuple[int, int]]] = {source: set() for source in sources}
+
+    def _table_exists(table: str) -> bool:
+        row = pg_hook.get_first(f"SELECT to_regclass('versioning.{table}')")
+        return row is not None and row[0] is not None
+
+    if _table_exists("pipeline_runs"):
+        rows = pg_hook.get_records(
+            "SELECT version_table_name, raw_file_name, report_ts_nominal FROM versioning.pipeline_runs "
+            "WHERE dag_name = %s AND version_table_name = ANY(%s)",
+            parameters=(CONST.PIPELINE_ID, sources),
+        )
+        for source, key, ts in rows:
+            loaded_keys.add(key)
+            if ts is not None:
+                seen_months[source].add((ts.year, ts.month))
+    if _table_exists("run_queue"):
+        rows = pg_hook.get_records(
+            "SELECT queue_key FROM versioning.run_queue "
+            "WHERE dag_id = %s AND source = ANY(%s) "
+            f"AND created_at > NOW() - INTERVAL '{GLOBAL_CONST.STALE_QUEUE_ENTRY_HOURS} hours'",
+            parameters=(CONST.PIPELINE_ID, sources),
+        )
+        loaded_keys.update(key for (key,) in rows)
+
+    return loaded_keys, seen_months
+
+
+def _resolve_source_filter(context) -> str | None:
+    source_filter = context["params"].get("source_filter", "both")
+    # DAG params can't default to None, so "both" means no filter.
+    return None if source_filter == "both" else source_filter
+
+
+@task(
+    retries=3,
+    retry_delay=pendulum.duration(minutes=5),
+    retry_exponential_backoff=False,
+)
+def scan_ftp_files(date_range: tuple[pendulum.DateTime, pendulum.DateTime], source: str, **context) -> list[dict]:
+    """Scan FTP for files in the regular DAG's lookback window.
+
+    An empty result is normal, meaning nothing has been delivered yet today.
+    The freshness_check task owns alerting on missing deliveries. The retries
+    only cover transient SFTP errors.
+    """
+    start_date, end_date = date_range
+    return _scan_ftp_files(start_date, end_date, source)
+
+
+@task
+def freshness_check(file_dicts: list[dict], source: str, **context):
+    """Fail when a source has no scanned FTP file newer than freshness_max_age_days.
+
+    Alerting lives here so scan_ftp_files and select_new_files can treat
+    "nothing new" as a normal skip instead of an error. Only meaningful when the
+    threshold is smaller than lookback_days. A source missing from the scan
+    window entirely counts as stale.
+    """
+    max_age_days = context["params"]["freshness_max_age_days"]
+    expected_sources = [source]
+    cutoff = context["logical_date"] - pendulum.duration(days=max_age_days)
+
+    newest: dict[str, pendulum.DateTime] = {}
+    for file_dict in file_dicts:
+        source, date = file_dict["source"], file_dict["date"]
+        if source not in newest or date > newest[source]:
+            newest[source] = date
+
+    stale = {
+        source: str(newest.get(source, "no file in scan window"))
+        for source in expected_sources
+        if source not in newest or newest[source] < cutoff
+    }
+    if stale:
+        raise AirflowFailException(f"No FTP file newer than {max_age_days} days (cutoff {cutoff}) for: {stale}")
+    print(f"freshness ok, newest file per source: {newest}")
+
+
+@task
+def select_new_files(file_dicts: list[dict], **context) -> list[dict]:
+    """Filter scanned files to those not yet ingested, then set order flags.
+
+    The skip_already_loaded dedupe checks the versioning ledger, meaning
+    pipeline_runs (ingest started) plus run_queue (in-flight), so a run still
+    processing yesterday's file is not re-emitted. Monthly-snapshot windowing is
+    judged against ledger history rather than this run's file list, so a
+    one-file daily run is windowed unless it really is the first drop of its
+    calendar month.
+    """
+    params = context["params"]
+    seen_months = None
+    if params.get("skip_already_loaded", False) and file_dicts:
+        sources = sorted({d["source"] for d in file_dicts})
+        loaded_keys, seen_months = _query_ingest_ledger(sources)
+        skipped = [d["source_timestamp_key"] for d in file_dicts if d["source_timestamp_key"] in loaded_keys]
+        if skipped:
+            print(f"skipping already loaded or in-flight deliveries: {skipped}")
+        file_dicts = [d for d in file_dicts if d["source_timestamp_key"] not in loaded_keys]
+
+    if not file_dicts:
+        raise AirflowSkipException("No new files to ingest.")
+
+    apply_backfill_order_flags(
+        file_dicts,
+        context,
+        source_key="source",
+        date_key="date",
+        finalize_indices=params.get("finalize_indices", True),
+        first_entry_full_scan=False,
+        seen_months=seen_months,
+    )
+    return file_dicts
+
+
 @task(
     retries=4 * 60 // 5,
     retry_delay=pendulum.duration(minutes=5),
     retry_exponential_backoff=False,
 )
 def get_relevant_file_dicts(date_range: tuple[pendulum.DateTime, pendulum.DateTime], **context) -> list[dict]:
-    """Discover FTP source files for this run (shared by the regular and backfill asset DAGs).
+    """Discover FTP source files for a backfill run.
 
-    Returns fully-annotated file dicts. All position-dependent flags
-    (time_window_days, build_metadata_tables, finalize_versioning_with_indices) are set here,
-    grouped per source — so only the last file per inpatient/outpatient builds metadata
-    tables and refreshes _latest, even on regular daily runs.
-    create_asset_events only adds init_versioning_with_indices and DAG-level params.
+    Returns fully-annotated file dicts. This task sets all position-dependent
+    flags (time_window_days, finalize_versioning_with_indices), grouped per
+    source, so only the last file per inpatient/outpatient builds indices.
+    create_asset_events only
+    adds init_versioning_with_indices and DAG-level params.
+
+    With skip_already_loaded on, files already in the versioning ledger are
+    dropped, so the backfill date range doesn't need exact edges.
     """
     start_date, end_date = date_range
-    source_filter = context["params"].get("source_filter", "both")
-    # Because I can't set None as the default for a DAG param.
-    if source_filter == "both":
-        source_filter = None
 
-    file_dicts = _scan_ftp_files(start_date, end_date, source_filter)
+    file_dicts = _scan_ftp_files(start_date, end_date, _resolve_source_filter(context))
+    if not file_dicts:
+        raise ValueError("No relevant data.")
 
-    if file_dicts:
-        finalize_indices = context["params"].get("finalize_indices", True)
-        apply_backfill_order_flags(
-            file_dicts, context, source_key="source", date_key="date", finalize_indices=finalize_indices
-        )
+    if context["params"].get("skip_already_loaded", False):
+        sources = sorted({d["source"] for d in file_dicts})
+        loaded_keys, _ = _query_ingest_ledger(sources)
+        file_dicts = [d for d in file_dicts if d["source_timestamp_key"] not in loaded_keys]
+        if not file_dicts:
+            raise AirflowSkipException("All files in range already loaded or in-flight.")
+
+    finalize_indices = context["params"].get("finalize_indices", True)
+    apply_backfill_order_flags(
+        file_dicts, context, source_key="source", date_key="date", finalize_indices=finalize_indices
+    )
 
     return file_dicts

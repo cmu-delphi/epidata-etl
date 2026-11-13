@@ -2,7 +2,7 @@ from unittest.mock import MagicMock
 
 import pendulum
 import pytest
-from airflow.sdk.exceptions import AirflowFailException
+from airflow.sdk.exceptions import AirflowFailException, AirflowSkipException
 
 from dags.delphi_claims_data.utils import claims_tasks
 from dags.delphi_claims_data.utils.claims_utils import ClaimsFTPMetadata
@@ -104,7 +104,7 @@ def test_get_relevant_file_dicts_returns_expected(mocker):
     assert file_dict["filenames"] == ["file1.parquet", "file2.parquet"]
 
     # Ensure SFTP chdir was called to enter the FTP directory
-    assert fake_sftp.chdir_calls[0] == claims_tasks.CONST.FTP_ROOT_DIR
+    assert fake_sftp.chdir_calls[0] == "/claims/receiving"
 
 
 def test_get_relevant_file_dicts_raises_when_no_files(mocker):
@@ -203,3 +203,75 @@ def test_get_relevant_file_dicts_source_filter(mocker):
     )
     assert len(result) == 1
     assert result[0]["source"] == "inpatient_adm"
+
+
+def _file_dict(source, date):
+    meta = ClaimsFTPMetadata(source=source, date=date, filenames=[f"{source}_{date.format('YYYYMMDD')}.csv.gz"])
+    return meta.to_dict()
+
+
+def test_select_new_files_dedupes_and_windows_from_ledger(mocker):
+    """Files already in the ledger are dropped; monthly-snapshot windowing is
+    judged against ledger months, so a seen month gets the 365-day window and
+    an unseen month gets a full scan -- with no forced full scan on entry 0."""
+    select_new_files_fn = get_callable_from_task(claims_tasks.select_new_files)
+
+    loaded = _file_dict("inpatient_adm", pendulum.datetime(2024, 1, 10, tz="America/Chicago"))
+    same_month = _file_dict("inpatient_adm", pendulum.datetime(2024, 1, 20, tz="America/Chicago"))
+    new_month = _file_dict("inpatient_adm", pendulum.datetime(2024, 2, 2, tz="America/Chicago"))
+    mocker.patch(
+        "dags.delphi_claims_data.utils.claims_tasks._query_ingest_ledger",
+        return_value=({loaded["source_timestamp_key"]}, {"inpatient_adm": {(2024, 1)}}),
+    )
+
+    context = {
+        "params": {
+            "skip_already_loaded": True,
+            "monthly_snapshots": True,
+            "time_window_days": 365,
+            "finalize_indices": True,
+        }
+    }
+    result = select_new_files_fn([loaded, same_month, new_month], **context)
+
+    keys = [d["source_timestamp_key"] for d in result]
+    assert loaded["source_timestamp_key"] not in keys
+    assert [d["time_window_days"] for d in result] == [365, -1]
+    assert [d["finalize_versioning_with_indices"] for d in result] == [False, True]
+
+
+def test_select_new_files_skips_when_all_loaded(mocker):
+    select_new_files_fn = get_callable_from_task(claims_tasks.select_new_files)
+
+    loaded = _file_dict("inpatient_adm", pendulum.datetime(2024, 1, 10, tz="America/Chicago"))
+    mocker.patch(
+        "dags.delphi_claims_data.utils.claims_tasks._query_ingest_ledger",
+        return_value=({loaded["source_timestamp_key"]}, {"inpatient_adm": set()}),
+    )
+
+    context = {"params": {"skip_already_loaded": True}}
+    with pytest.raises(AirflowSkipException):
+        select_new_files_fn([loaded], **context)
+
+
+def test_freshness_check_flags_stale_and_missing_sources():
+    """A source with no file newer than the threshold fails, including a source
+    entirely absent from the scan window."""
+    freshness_check_fn = get_callable_from_task(claims_tasks.freshness_check)
+    logical_date = pendulum.datetime(2024, 1, 20, tz="UTC")
+    context = {
+        "logical_date": logical_date,
+        "params": {"freshness_max_age_days": 3},
+    }
+
+    stale_out = _file_dict("outpatient_ov", pendulum.datetime(2024, 1, 14, tz="UTC"))
+
+    with pytest.raises(AirflowFailException, match="outpatient_ov"):
+        freshness_check_fn([stale_out], "outpatient_ov", **context)
+
+    # Missing source is also stale.
+    with pytest.raises(AirflowFailException, match="outpatient_ov"):
+        freshness_check_fn([], "outpatient_ov", **context)
+
+    fresh_out = _file_dict("outpatient_ov", pendulum.datetime(2024, 1, 18, tz="UTC"))
+    freshness_check_fn([fresh_out], "outpatient_ov", **context)

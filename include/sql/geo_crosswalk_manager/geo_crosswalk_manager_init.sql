@@ -21,7 +21,7 @@ $$;
 -- table whose schema is determined at load time from the source parquet file.
 -- Downstream DAGs pin a version_id and look up the table name from here.
 CREATE TABLE IF NOT EXISTS {{ params.schema_name }}.crosswalk_versions (
-    version_id integer PRIMARY KEY, -- e.g. 20230102
+    version_id text PRIMARY KEY, -- e.g. "20230102" or "vha" (VHA enrollment)
     table_name TEXT NOT NULL UNIQUE, -- e.g. "crosswalk_20230102"
     -- {column_name: pg_type} captured at load time from the parquet header.
     -- Lets downstream tooling introspect the schema of a given version

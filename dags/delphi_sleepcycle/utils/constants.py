@@ -14,7 +14,7 @@ TIMEOUT_IN_HOURS = 24
 
 RUNTIME_ENVIRONMENT = os.getenv("RUNTIME_ENVIRONMENT", "local")
 SCHEDULE_OVERRIDE = os.getenv("SLEEP_CYCLE_ASSET_SCHEDULE", None)
-# Continuous everywhere except local, where it's manual (set SCHEDULE_OVERRIDE to change).
+# Continuous everywhere except local, where it's manual (set SLEEP_CYCLE_ASSET_SCHEDULE to override).
 SCHEDULE = SCHEDULE_OVERRIDE or (None if RUNTIME_ENVIRONMENT == "local" else "@continuous")
 
 
@@ -41,7 +41,7 @@ LONG_TABLE_NAME = "long"
 # pct_cough_2_plus Float, pct_cough_10_plus Float (both PERCENT, 0-100).
 DATE_COLUMN_NAME = "date"
 GEO_COLUMN_NAME = "county_geoid"  # 5-digit county FIPS, e.g. 27127
-SAMPLE_SIZE_COLUMN = "user_count"  # denominator n for the DP Laplace scale
+SAMPLE_SIZE_COLUMN = "user_count"  # denominator n; normalize multiplies proportions by it to back out counts
 
 # Every value column we *could* expand to long format (measure == column name).
 ALL_MEASURES = [
@@ -61,10 +61,11 @@ ALL_MEASURES = [
 # DP_CONFIGS epsilon entry -- or a deliberate UNNOISED_MEASURES listing. The
 # pipeline hard-fails (noise_long_table / postprocess) otherwise rather than
 # shipping the new measure published un-noised.
-ACTIVE_MEASURES = ["pct_cough_2_plus", "pct_cough_10_plus"]
-# normalize pivots only the measures here whose source column actually exists in
-# the snapshot -- old snapshots predate pct_cough_10_plus but still yield
+#
+# normalize pivots only the measures here whose source column exists in the
+# snapshot -- old snapshots predate pct_cough_10_plus but still yield
 # pct_cough_2_plus. See docs/README.md "Adaptive snapshot schema".
+ACTIVE_MEASURES = ["pct_cough_2_plus", "pct_cough_10_plus"]
 
 # Measures stored as a [0, 100] percentage in the source. normalize scales these
 # to a [0, 1] proportion (value / 100) before backing out the count (value*n), so
@@ -119,17 +120,17 @@ TIME_WINDOW_DAYS = PUBLISH_WINDOW_DAYS + WARMUP_DAYS
 # aggregation of already-noised counts is post-processing (no extra budget)
 # and averages the noise down.
 #
-# county and msa are small enough that adding DP noise can create
+# county, msa, state, and hrr are small enough that adding DP noise can create
 # impractical or misleading indicators, due to the low signal-to-noise ratio.
 # Compute them all here (for internal QA / future use) but withhold specific
 # geos from publication -- see CENSORED_GEOS and its use in
 # postprocess_to_percent.sql.
-CENSORED_GEOS = ["county", "msa"]
-UNCENSORED_GEOS = ["hrr", "state", "hhs", "census_region", "census_division", "nation"]
+CENSORED_GEOS = ["county", "msa", "hrr", "state"]
+UNCENSORED_GEOS = ["hhs", "census_region", "census_division", "nation"]
 GEOS = CENSORED_GEOS + UNCENSORED_GEOS
 EXTRACT_ONLY_GEOS = ["county"]
 
-KEEP_GEOS_LIST_PATH = files("dags.delphi_sleepcycle.utils") / "20260722_geo_keep_list.csv"
+KEEP_GEOS_LIST_PATH = files("dags.delphi_sleepcycle.utils") / "geo_keep_list.csv"
 
 # --- long table (post geomap) --------------------------------------------
 LONG_TABLE_PRIMARY_KEYS = ["signal", "geo_type", "geo_value", "fill_method", "time_value"]
@@ -152,7 +153,6 @@ VERSIONING_SCHEMA = {
     "primary_keys": LONG_TABLE_PRIMARY_KEYS,
     "value_columns": ["value", "ci_lower", "ci_upper"],
     "metadata_keys": ["signal", "fill_method", "geo_type", "geo_value"],
-    # Partition is disabled for now (matches NHSN).
     "partition_values": None,
 }
 
@@ -172,12 +172,11 @@ VERSIONING_SCHEMA = {
 DP_CONFIGS = [
     DpConfig(
         valid_from="2000-01-01",
-        # epsilon_total / (n_measures * w) with epsilon_total=1, w=7: w-event DP
-        # over a 7-day window, uniform composition (spec "Privacy and censoring").
-        # Exact rationals: the canonical-key token is the reduced p/q, so the
-        # split stays exact. See dp_noise._epsilon_token.
-        measure_epsilons={"pct_cough_2_plus": Fraction(1, 14), "pct_cough_10_plus": Fraction(1, 14)},
-        key_epoch=1,
+        # ε_total=1 split uniformly over the 2 nested measures, no w-event window.
+        # Exact rationals keep the canonical-key token exact (see
+        # dp_noise._epsilon_token and docs/README.md "Budget ledger").
+        measure_epsilons={"pct_cough_2_plus": Fraction(1, 2), "pct_cough_10_plus": Fraction(1, 2)},
+        key_epoch=2,
     ),
 ]
 # Non-secret, per-source base label; the effective PRF secret is

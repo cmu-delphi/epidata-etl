@@ -51,6 +51,13 @@ DEFAULT_ALGO = "hmac-sha256"  # PRF; the only one implemented
 # injective if no field can contain '|' (see `raise_on_invalid_measures`).
 _KEY_SEPARATOR = "|"
 
+# Suffix for the variance pseudo-measure `noise_long_table` emits next to each
+# noised measure. It is a PLAIN measure row (same time/geo keys as its
+# numerator), so geomap and smoothing carry it with no special-casing; only the
+# consuming post-process knows what it means. Never published -- post-process
+# inserts an explicit signal list.
+NOISE_VAR_SUFFIX = "_noise_var"
+
 
 # --- time-varying config and secrets ----------------------------------------
 
@@ -161,9 +168,10 @@ def count_noise_scale(epsilon: float) -> float:
     7davs whose windows overlap)!!!
 
     Single source of truth for the count-space scale: `noise_counts_prf` binds
-    it (and `noise_var = 2*b^2` derived from it), and the post-process CI folds
-    the propagated `noise_var / n^2` into Wilson, staying consistent with the
-    noise actually added.
+    it (and `noise_var = 2*b^2` derived from it, which `noise_long_table` emits
+    as a `<measure>_noise_var` measure row), and the post-process CI folds the
+    propagated variance / n^2 into Wilson, staying consistent with the noise
+    actually added.
     """
     frac = _as_fraction(epsilon)
     if frac <= 0:
@@ -275,14 +283,23 @@ def noise_long_table(
 ) -> tuple[str, dict]:
     """Build (sql, params) noising a long count table per measure.
 
+    Output columns: `key_cols`, `measure_col`, `value_col`, `u`, `scale`,
+    `key_version`, `algo`.
+
     One UNION ALL branch per measure in `measure_epsilons`, plus one for the
-    `passthrough_measures` allowlist: un-noised value, an explicit
-    `noise_var = 0.0` (a null would poison downstream variance SUMs), null
-    stamps. Measures in neither set are simply absent from the output; run
+    `passthrough_measures` allowlist (un-noised value, null stamps). Measures
+    in neither set are simply absent from the output; run
     `raise_on_invalid_measures` first to make that loud instead of silent.
+
+    Each noised measure also gets a `<measure>_noise_var` measure row
+    carrying its count-space variance `2b^2` on the same (key_cols) rows -- the
+    variance travels as a plain measure so every linear downstream step (geomap
+    SUM, smoothing) propagates it with no DP-specific plumbing. Passthrough
+    measures get no variance rows; the consumer LEFT JOINs and coalesces to 0.
     """
     branches = []
     params: dict = {}
+    row_cols = ", ".join([*key_cols, measure_col, value_col, "u", "scale", "key_version", "algo"])
     for i, (m, eps) in enumerate(sorted(measure_epsilons.items())):
         sql_m, params_m = noise_counts_prf(
             from_table,
@@ -296,7 +313,19 @@ def noise_long_table(
             measure_col=measure_col,
             param_suffix=f"_{i}",
         )
-        branches.append(sql_m)
+        # noise_counts_prf also reports `noise_var` per row; project it away
+        # here -- the variance rides as its own measure row instead.
+        branches.append(f"SELECT {row_cols} FROM ({sql_m}) noised_{i}")
+        branches.append(f"""
+SELECT {", ".join(key_cols)}, {measure_col} || '{NOISE_VAR_SUFFIX}' AS {measure_col},
+       %(noise_var_{i})s::double precision AS {value_col},
+       NULL::double precision AS u,
+       NULL::double precision AS scale,
+       %(key_version)s::text AS key_version,
+       %(algo)s::text AS algo
+FROM {from_table}
+WHERE {measure_col} = %(measure_{i})s
+""")
         params.update(params_m)
 
     if passthrough_measures:
@@ -305,7 +334,6 @@ SELECT {", ".join(key_cols)}, {measure_col},
        {value_col},
        NULL::double precision AS u,
        NULL::double precision AS scale,
-       0.0::double precision AS noise_var,
        NULL::text AS key_version,
        NULL::text AS algo
 FROM {from_table}
@@ -357,6 +385,15 @@ SELECT
         raise ValueError(
             f"none of the configured measures {sorted(measure_epsilons)} "
             f"were found in {from_table}; the release would ship completely un-noised"
+        )
+    # A measure must not be listed in both `measure_epsilons` keys and
+    # `passthrough_measures`. It will cause a duplicate key error
+    # downstream.
+    duplicate_measures = [k for k in measure_epsilons.keys() if k in passthrough_measures]
+    if duplicate_measures:
+        raise ValueError(
+            f"measures {sorted(duplicate_measures)} were listed to be both noised and "
+            f"unnoised; this would duplicate the measures and cause a key collision dowstream"
         )
     if separator_rows:
         raise ValueError(

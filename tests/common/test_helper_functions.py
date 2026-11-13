@@ -12,10 +12,12 @@ from dags.common.core.constants import TIMESTAMP_FORMAT
 from dags.common.asset.utils.helper_functions import (
     S3FileMetadata,
     check_if_socrata_updated,
+    ensure_dag_params,
     get_s3_all_files_metadata,
     get_s3_etag,
     get_s3_latest_file_metadata,
     get_socrata_content_hash,
+    select_backfill_files,
 )
 
 from tests.conftest import SOCRATA_METADATA_FILEPATH, add_minio_files, create_minio_bucket
@@ -187,7 +189,7 @@ def test_check_if_socrata_updated_metadata_not_newer(mock_latest, mock_api_ts):
 @mock.patch("dags.common.asset.utils.helper_functions.get_s3_latest_file_metadata", return_value=SAMPLE_S3_FILE)
 def test_check_if_socrata_updated_metadata_newer_but_content_unchanged(mock_latest, mock_api_ts, mock_hash, mock_etag):
     assert check_if_socrata_updated("aws_default", "bucket", "nhsn", "main", "dataset-id") is False
-    mock_hash.assert_called_once_with("dataset-id")
+    mock_hash.assert_called_once_with("dataset-id", gzip_content=True)
     mock_etag.assert_called_once_with("aws_default", "bucket", SAMPLE_S3_FILE.filename)
 
 
@@ -253,3 +255,69 @@ def test_check_if_socrata_updated_content_integration(
     mock_get_data.return_value = mock_response
 
     assert check_if_socrata_updated("aws_default", INTEG_BUCKET, "nhsn", "main", INTEG_DATASET_ID) is expected
+
+
+def _files(*keys):
+    return [S3FileMetadata.from_s3_filename(k) for k in keys]
+
+
+_WINDOW_FILES = (
+    "p/20250102/prelim_20250102T100000.csv",
+    "p/20250101/main_20250101T090000.csv",
+    "p/20250102/main_20250102T090000.csv",
+    "p/20250103/main_20250103T090000.csv",  # ignored
+    "p/20250104/main_20250104T090000.csv",  # past end_date
+)
+
+
+def test_select_backfill_files_keeps_every_file_in_window_in_pull_order():
+    result = select_backfill_files(
+        _files(*_WINDOW_FILES), "2025-01-01", "2025-01-03", ignored_files=["p/20250103/main_20250103T090000.csv"]
+    )
+    assert [f["filename"] for f in result] == [
+        "p/20250101/main_20250101T090000.csv",
+        "p/20250102/main_20250102T090000.csv",
+        "p/20250102/prelim_20250102T100000.csv",
+    ]
+
+
+def test_select_backfill_files_latest_per_date_keeps_the_later_pull():
+    result = select_backfill_files(
+        _files(*_WINDOW_FILES),
+        "2025-01-01",
+        "2025-01-03",
+        ignored_files=["p/20250103/main_20250103T090000.csv"],
+        latest_per_date=True,
+    )
+    assert [f["filename"] for f in result] == [
+        "p/20250101/main_20250101T090000.csv",
+        "p/20250102/prelim_20250102T100000.csv",
+    ]
+
+
+def test_select_backfill_files_per_metadata_keeps_latest_per_date_and_metadata():
+    s3_files = _files(
+        "p/20250102/flu_20250102T120000.csv",
+        "p/20250102/covid_20250102T090000.csv",
+        "p/20250102/covid_20250102T080000.csv",
+        "p/20250101/flu_20250101T090000.csv",
+    )
+    result = select_backfill_files(s3_files, "2025-01-01", "2025-01-02", per_metadata=True, latest_per_date=True)
+    assert [f["filename"] for f in result] == [
+        "p/20250101/flu_20250101T090000.csv",
+        "p/20250102/covid_20250102T090000.csv",
+        "p/20250102/flu_20250102T120000.csv",
+    ]
+
+
+def test_ensure_dag_params_sends_datetimes_as_utc_strings():
+    metadata = {
+        "date": pendulum.datetime(2020, 11, 25, 14, 51, tz="America/Chicago"),
+        "files": [{"delphi_ts": pendulum.datetime(2026, 9, 18, 14, 3, 22, tz="UTC")}],
+    }
+    result = ensure_dag_params(metadata, ["patching"], {"params": {"patching": False}})
+    assert result == {
+        "date": "2020-11-25T20:51:00Z",
+        "files": [{"delphi_ts": "2026-09-18T14:03:22Z"}],
+        "patching": False,
+    }

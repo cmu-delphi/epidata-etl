@@ -5,3 +5,12 @@ include:
 networks:
   airflow:
     name: delphi-etl-network
+
+services:
+  scheduler:
+    depends_on:
+      - nowcast-docker
+    environment:
+      DOCKER_HOST: tcp://nowcast-docker:2375
+    volumes:
+      - ./notebooks:/usr/local/airflow/notebooks

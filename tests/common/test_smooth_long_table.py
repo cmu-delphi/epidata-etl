@@ -442,70 +442,39 @@ def test_null_fill_avg_extrapolates_a_full_window_sum(pg_hook_delphi):
     assert out[date(2025, 1, 10)] == pytest.approx((40 / 6) * 7)
 
 
-# --- noise_var propagation (var of a mean over present days) -----------------
-
-def _write_src_with_noise_var(pg_hook, rows: list[tuple[str, date, float, float]]):
-    """rows: (geo_value, time_value, value, noise_var) for geo_type=county, measure=m."""
-    df = pl.DataFrame(
-        {
-            "time_value": [r[1] for r in rows],
-            "geo_type": ["county"] * len(rows),
-            "geo_value": [r[0] for r in rows],
-            "measure": ["m"] * len(rows),
-            "value": [r[2] for r in rows],
-            "noise_var": [r[3] for r in rows],
-        },
-        strict=False,
-    )
-    pg_hook.write_polars_df_to_postgres(
-        df,
-        SRC,
-        schema_types={
-            "time_value": "date",
-            "geo_type": "varchar",
-            "geo_value": "varchar",
-            "measure": "varchar",
-            "value": "float8",
-            "noise_var": "float8",
-        },
-        mode="drop-create",
-    )
+# --- emit_present_count (the window's m, handed to downstream corrections) ----
 
 
-def _out_noise_var_map(pg_hook, geo="A") -> dict[date, float | None]:
-    df = get_table_data(pg_hook, OUT, "polars").filter(pl.col("geo_value") == geo).sort("time_value")
-    return dict(zip(df["time_value"].to_list(), df["noise_var"].to_list()))
+def test_emit_present_count_reports_ungated_window_day_count(pg_hook_delphi):
+    """emit_present_count emits present_count_<col> = the window's real-day count.
+
+    Ungated on purpose: it is reported even on rows whose value is NULL, so a
+    downstream step can divide by m (e.g. AVG-smoothed variance -> variance of
+    the mean) without re-deriving presence. Dense d1-d10 with an interior hole
+    at d9: d8's window (d2-d8) has 7 present days; d10's (d4-d10) has 6.
+    """
+    rows = [("A", date(2025, 1, n), float(n)) for n in range(1, 11) if n != 9]
+    _write_src(pg_hook_delphi, rows)
+
+    params = {"params": {**PARAMS["params"], "emit_present_count": True}}
+    run_sql_file(pg_hook_delphi, SQL, params)
+
+    df = get_table_data(pg_hook_delphi, OUT, "polars").sort("time_value")
+    m = dict(zip(df["time_value"].to_list(), df["present_count_value"].to_list()))
+    assert m[date(2025, 1, 8)] == 7
+    assert m[date(2025, 1, 10)] == 6
+    # The gated value column is unaffected: d10 = mean over its 6 present days.
+    assert _out_map(pg_hook_delphi)[date(2025, 1, 10)] == pytest.approx((4 + 5 + 6 + 7 + 8 + 10) / 6)
 
 
-_NV_PARAMS = {"params": {**PARAMS["params"], "noise_var_col": "noise_var"}}
+def test_present_count_absent_by_default(pg_hook_delphi):
+    """Off by default -- it is a working column, never versioned output."""
+    rows = [("A", date(2025, 1, n), float(n)) for n in range(1, 11)]
+    _write_src(pg_hook_delphi, rows)
 
+    run_sql_file(pg_hook_delphi, SQL, PARAMS)
 
-def test_noise_var_smoothed_as_variance_of_mean_full_window(pg_hook_delphi):
-    """noise_var is smoothed as the variance of a MEAN over the present days:
-    sum(noise_var)/m^2, not the plain window mean. Dense d1-d10, noise_var=2.0/day,
-    so a full 7-day window has sum=14, m=7 -> 14/49."""
-    rows = [("A", date(2025, 1, n), float(n), 2.0) for n in range(1, 11)]
-    _write_src_with_noise_var(pg_hook_delphi, rows)
-
-    run_sql_file(pg_hook_delphi, SQL, _NV_PARAMS)
-    nv = _out_noise_var_map(pg_hook_delphi)
-
-    # d7: window d1-d7, present_count=7, sum(noise_var)=14 -> 14/7^2
-    assert nv[date(2025, 1, 7)] == pytest.approx(14.0 / 49.0)
-
-
-def test_noise_var_uses_present_days_when_window_has_missing_days(pg_hook_delphi):
-    """When a window has fewer than window_periods present (m < 7), the divisor is
-    m^2 (present days), not window_periods^2 -- consistent with the value's mean over
-    present days. Dense d1-d10 with an interior hole at d9: d10's window (d4-d10)
-    has present days {4,5,6,7,8,10} = 6, so sum=12 -> 12/6^2."""
-    rows = [("A", date(2025, 1, n), float(n), 2.0) for n in range(1, 11) if n != 9]
-    _write_src_with_noise_var(pg_hook_delphi, rows)
-
-    run_sql_file(pg_hook_delphi, SQL, _NV_PARAMS)
-    nv = _out_noise_var_map(pg_hook_delphi)
-
-    assert nv[date(2025, 1, 10)] == pytest.approx(12.0 / 36.0)  # m=6, not 7
+    assert "present_count_value" not in get_table_data(pg_hook_delphi, OUT, "polars").columns
 
 
 # --- multiple value columns over one shared scaffold -------------------------
@@ -589,3 +558,24 @@ def test_multi_col_min_required_gates_each_column_separately(pg_hook_delphi):
 
     assert out[date(2025, 1, 10)][0] == pytest.approx(7.0)  # mean(4..10)
     assert out[date(2025, 1, 10)][1] is None  # only d4,d5,d6 present -> 3 < 4
+
+
+def test_series_are_independent(pg_hook_delphi):
+    """A series smooths to the same values whether or not other series are in
+    the table: bounds, scaffold and gate are all per series. nickel relies
+    on this to drop unpublished series before smoothing."""
+    base = date(2024, 1, 1)
+    series_a = [("A", base + timedelta(days=ii), float(ii + 1)) for ii in range(14)]
+    # B starts later, has a gap and ends later, so a shared scaffold or
+    # shared bounds would change A's rows.
+    series_b = [("B", base + timedelta(days=ii), float(ii)) for ii in (3, 4, 5, 6, 10, 11, 12, 13, 14, 20)]
+
+    _write_src(pg_hook_delphi, series_a + series_b)
+    run_sql_file(pg_hook_delphi, SQL, PARAMS)
+    a_with_b = _out_map(pg_hook_delphi, "A")
+    assert a_with_b
+    assert _out_map(pg_hook_delphi, "B")
+
+    _write_src(pg_hook_delphi, series_a)
+    run_sql_file(pg_hook_delphi, SQL, PARAMS)
+    assert _out_map(pg_hook_delphi, "A") == a_with_b
