@@ -122,7 +122,7 @@ def mock_airflow_connections():
                 login="test_user",
                 password="test_pass",
                 port=2222,
-                extra='{"root_dir": "/claims/receiving"}',
+                extra='{"claims_root_dir": "/claims/receiving"}',
             )
         else:
             raise ValueError(f"Unknown connection ID: {conn_id}")

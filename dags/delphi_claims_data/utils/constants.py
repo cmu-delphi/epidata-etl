@@ -63,13 +63,13 @@ PIPELINE_ID = "claims_data"
 def get_ftp_root_dir() -> str:
     """Directory on the SFTP server that holds the vendor deliveries.
 
-    Read from the connection's extra.root_dir, because the path names the
+    Read from the connection's extra.claims_root_dir, because the path names the
     vendor and belongs to the server, not to this code. Lazy: fetching a
     connection hits the metadata DB, which must not happen at DAG-parse time.
     """
     from airflow.hooks.base import BaseHook
 
-    return BaseHook.get_connection(FTP_CONN_ID).extra_dejson["root_dir"]
+    return BaseHook.get_connection(FTP_CONN_ID).extra_dejson["claims_root_dir"]
 
 
 VERSIONED_ASSET = Asset(f"{PIPELINE_ID}_versioned_asset")

@@ -71,7 +71,7 @@ airflow:
       conn_port: 2222
       conn_extra: >
         {
-          "root_dir": "REPLACE_THIS_FILLER_TEXT"
+          "claims_root_dir": "REPLACE_THIS_FILLER_TEXT"
         }
     - conn_id: nickel_default
       conn_type: sftp
