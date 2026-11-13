@@ -16,7 +16,7 @@ from dags.common.pipeline.operators.s3_postgres_operator import S3ToPostgresOper
 from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
 from dags.common.pipeline.utils.crosswalk import resolve_crosswalk_table_task
 from dags.common.pipeline.utils.datadog_metrics import increment, timed
-from dags.common.pipeline.utils.derived import sql_bool
+from dags.common.pipeline.utils.derived import fill_method_for_geo, is_derived_geo, sql_bool
 from dags.common.pipeline.utils.helper_functions import (
     drop_temp_tables_by_pattern,
     get_asset_metadata,
@@ -179,22 +179,23 @@ def pophive_geomapping_tasks(
     """Geomap Pophive to nation, state, and HHS in a single task."""
     pg_hook = PostgresHookDelphi(postgres_conn_id=db_conn_id)
 
-    # This loops over every signal x geo x fill_method combination, so it is the
+    # This loops over every signal x geo combination, so it is the
     # heaviest task in the pipeline. Timed to Datadog to catch geomap slowdowns.
     with timed("pophive.geomapping.duration_seconds", CONST.PIPELINE_ID):
-        # One staging table for all signal/geo/fill iterations. Each iteration
+        # One staging table for all signal/geo iterations. Each iteration
         # drop-creates it and then merges it into the long table, so reuse is safe
         # in this sequential task. Per-signal names would risk hitting the
         # Postgres 63-char identifier limit.
         staging_table_name = f"geomap_staging_{file_ts}"
 
-        def _merge_to_long_table(signal, geo_type, fill_method, from_table):
+        def _merge_to_long_table(signal, geo_type, from_table):
+            fill_method = fill_method_for_geo(geo_type, CONST.SOURCE_GEOS)
             pg_hook.run(f"""
                 INSERT INTO {CONST.PIPELINE_ID}.{CONST.LONG_TABLE_PREFIX}_{file_ts} (
                     signal, geo_type, geo_value, age_group, fill_method, delphi_derived, time_value, value
                 )
                 SELECT '{signal}' as signal, '{geo_type}' as geo_type, geo_value, age_group,
-                       '{fill_method}' as fill_method, {sql_bool(fill_method != "source")} as delphi_derived,
+                       '{fill_method}' as fill_method, {sql_bool(is_derived_geo(geo_type, CONST.SOURCE_GEOS))} as delphi_derived,
                        time_value, value
                 FROM {CONST.PIPELINE_ID}.{from_table}
                 -- This filters out critical NULLs in early versions of the data.
@@ -211,7 +212,7 @@ def pophive_geomapping_tasks(
                 FROM {CONST.PIPELINE_ID}.{table_name_normalized} data_table
                 WHERE data_table.{signal} IS NOT NULL AND data_table.geography = '00';
             """)
-            _merge_to_long_table(signal, "nation", "source", staging_table_name)
+            _merge_to_long_table(signal, "nation", staging_table_name)
 
         # Save null-age-group rows before further geomapping. Only the earliest
         # snapshots have them, where a null age_group looks like a censored value.
@@ -238,7 +239,7 @@ def pophive_geomapping_tasks(
                 pg_hook=pg_hook,
                 context=context,
                 rate_like=rate_like,
-                missing_fill_ave=False,
+                missing_fill_ave=True,
                 source=CONST.PIPELINE_ID,
                 from_table_name=table_name_normalized,
                 to_table_name=staging_table_name,
@@ -250,28 +251,27 @@ def pophive_geomapping_tasks(
                 from_geo_col="geography",
                 crosswalk_table_name=crosswalk_table_name,
             )
-            _merge_to_long_table(signal, "state", "source", staging_table_name)
+            _merge_to_long_table(signal, "state", staging_table_name)
 
         for signal, sql_type in CONST.SIGNAL_COLUMNS.items():
             rate_like = sql_type == "float"
-            for fill_type in ["zero", "ave"]:
-                run_geomap(
-                    pg_hook=pg_hook,
-                    context=context,
-                    rate_like=rate_like,
-                    missing_fill_ave=fill_type == "ave",
-                    source=CONST.PIPELINE_ID,
-                    from_table_name=table_name_normalized,
-                    to_table_name=staging_table_name,
-                    from_code="state_num",
-                    to_code="hhs",
-                    data_col=signal,
-                    group_by_cols=["time_value", "age_group"],
-                    filter_conditions=f"data_table.{signal} IS NOT NULL AND data_table.geography <> '00'",
-                    from_geo_col="geography",
-                    crosswalk_table_name=crosswalk_table_name,
-                )
-                _merge_to_long_table(signal, "hhs", fill_type, staging_table_name)
+            run_geomap(
+                pg_hook=pg_hook,
+                context=context,
+                rate_like=rate_like,
+                missing_fill_ave=True,
+                source=CONST.PIPELINE_ID,
+                from_table_name=table_name_normalized,
+                to_table_name=staging_table_name,
+                from_code="state_num",
+                to_code="hhs",
+                data_col=signal,
+                group_by_cols=["time_value", "age_group"],
+                filter_conditions=f"data_table.{signal} IS NOT NULL AND data_table.geography <> '00'",
+                from_geo_col="geography",
+                crosswalk_table_name=crosswalk_table_name,
+            )
+            _merge_to_long_table(signal, "hhs", staging_table_name)
 
     # Every _merge_to_long_table call truncates the staging table, so per-merge
     # counts must come from the long table's (geo_type, fill_method) groups.
@@ -281,6 +281,9 @@ def pophive_geomapping_tasks(
         f"GROUP BY geo_type, fill_method ORDER BY geo_type, fill_method"
     ):
         logger.info("stage rowcount", step="geomapped", geo_type=geo_type, fill_method=fill_method, rows=rows)
+        # Each geo must carry exactly one label: 'source' iff the source reports it.
+        if (fill_method == "source") != (geo_type in CONST.SOURCE_GEOS):
+            raise ValueError(f"unexpected fill_method {fill_method!r} for geo_type {geo_type!r}")
     log_rows(pg_hook, CONST.PIPELINE_ID, long_table_name, step="long_total")
 
 

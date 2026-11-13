@@ -66,7 +66,7 @@ done until its row is filled in.
 | nndss | _tbd_ | _tbd_ | _tbd_ | not started |
 | claims | county, hrr | _tbd_ | _tbd_ | not started |
 | nickel | _tbd_ | _tbd_ | _tbd_ | not started |
-| pophive | _tbd_ | _tbd_ | _tbd_ | not started |
+| pophive | nation, state (`SOURCE_GEOS`; state passes through the geomapper but nothing is imputed) | none | none (counts and pcts come from the source) | geomapping done (`ave` only; migration 0019 deletes `zero` history) |
 | quartz | _tbd_ | _tbd_ | smoothed signal | not started |
 | sleepcycle | _tbd_ | _tbd_ | _tbd_ | not started |
 | vha_respiratory | _tbd_ | cumulative counts as the sum of children | _tbd_ | not started |

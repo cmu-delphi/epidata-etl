@@ -33,6 +33,10 @@ CROSSWALK_VERSION = 20251017
 
 DATE_COLUMN_NAME = "time_value"
 
+# Geos the source reports directly. State still goes through the geomapper as a
+# passthrough, but its values are the source's own, so it is not derived.
+SOURCE_GEOS = ["nation", "state"]
+
 AGE_GROUPS_MAP = {
     "<1 Years": "<1",
     "1-4 Years": "1-4",
