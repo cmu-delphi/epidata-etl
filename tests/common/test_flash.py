@@ -248,13 +248,28 @@ def test_score_is_the_mean_over_observed_offsets():
     assert scores == {"a": 0.75, "b": pytest.approx(2.5 / 3), "c": 0.0}
 
 
-def test_scoring_cutoff_limits_scored_dates_but_not_the_pool():
-    old = _diffs([("a", 9.0), ("b", 1.0)]).with_columns(pl.lit(dt.date(2023, 12, 1)).alias("time_value"))
-    new = _diffs([("a", 9.0), ("b", 1.0)])
-    scored = score_against_groups(
-        pl.concat([old, new]), _groups({"a": "g1", "b": "g2"}), key_cols=KEYS, scoring_cutoff=dt.date(2024, 1, 1)
+def _cell_on(day: dt.date, signal: str = "s") -> pl.DataFrame:
+    return _diffs([("a", 9.0), ("b", 1.0)]).with_columns(
+        pl.lit(day).alias("time_value"), pl.lit(signal).alias("signal")
     )
-    assert scored["time_value"].unique().to_list() == [dt.date(2024, 1, 1)]
+
+
+def test_scoring_days_limits_scored_dates():
+    """Window starts on days 1, 8 and 15. With scoring_days=14 a start is
+    scored when it is less than 14 days before day 15: days 8 and 15."""
+    days = _dates("2024-01-01", 3, step_days=7)
+    scored = score_against_groups(
+        pl.concat([_cell_on(day) for day in days]), _groups({"a": "g1", "b": "g2"}), key_cols=KEYS, scoring_days=14
+    )
+    assert sorted(scored["time_value"].unique().to_list()) == days[1:]
+
+
+def test_scoring_days_counts_from_the_newest_date_of_each_signal():
+    """The signal `late` ends 5 weeks before `s`. It is scored on its own newest date."""
+    days = _dates("2024-01-01", 7, step_days=7)
+    diffs = pl.concat([_cell_on(days[6]), _cell_on(days[0], "late"), _cell_on(days[1], "late")])
+    scored = score_against_groups(diffs, _groups({"a": "g1", "b": "g2"}), key_cols=KEYS, scoring_days=7)
+    assert scored.select("signal", "time_value").unique().sort("signal").rows() == [("late", days[1]), ("s", days[6])]
 
 
 # --- rank_and_filter ------------------------------------------------------------
@@ -337,6 +352,35 @@ def test_rank_splices_one_insurance_row_per_block_of_ten():
     assert 12 <= second <= 20
     again = rank_and_filter(_scored_rows(flagged + quiet), stream_key_cols=KEYS, config=config)
     assert again.equals(ranked)
+
+
+def test_insurance_rows_are_never_above_the_threshold():
+    """max_streams cuts 10 of the 30 anomalous streams. They are not flagged,
+    but they are not unremarkable, so they must not become insurance rows."""
+    scored = _scored_rows(
+        [("s1", "state", f"flag{ii:02d}", 1.0) for ii in range(30)]
+        + [("s1", "state", f"quiet{ii:02d}", 0.1) for ii in range(5)]
+    )
+    for seed in range(20):
+        ranked = rank_and_filter(scored, stream_key_cols=KEYS, config=FlashConfig(max_streams=20, rng_seed=seed))
+        assert ranked.filter(pl.col("score") > 0.99).height == 20
+        assert ranked.height == 22
+
+
+def test_a_stream_is_listed_once_when_it_is_insurance_and_backfill():
+    """Every quiet state is a backfill candidate and an insurance candidate."""
+    scored = _scored_rows(
+        [("s1", "state", f"flag{ii:02d}", 1.0) for ii in range(12)]
+        + [("s1", "state", f"quiet{ii:02d}", 0.1) for ii in range(5)]
+    )
+    config = FlashConfig(backfill_geo_types=["state"], rng_seed=3)
+    ranked = rank_and_filter(scored, stream_key_cols=KEYS, config=config)
+    assert ranked.height == 17
+    assert ranked.select(KEYS).is_duplicated().sum() == 0
+    # One quiet row is inside the first block of 10; the other four are at the end.
+    quiet_ranks = ranked.filter(pl.col("geo_value").str.starts_with("quiet"))["rank"].to_list()
+    assert 2 <= quiet_ranks[0] <= 9
+    assert quiet_ranks[1:] == [14, 15, 16, 17]
 
 
 def test_rank_of_an_empty_frame_is_empty():

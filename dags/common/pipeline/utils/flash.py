@@ -204,7 +204,7 @@ def score_against_groups(
     geo_value_col: str = "geo_value",
     group_col: str = "sibling_group",
     time_col: str = "time_value",
-    scoring_cutoff: object | None = None,
+    scoring_days: int | None = None,
 ) -> pl.DataFrame:
     """Score each stream against the other sibling groups of its geo type.
 
@@ -224,7 +224,10 @@ def score_against_groups(
 
     `sibling_groups_df` has one row per geo: `geo_type_col`, `geo_value_col`
     and `group_col`.
-    `scoring_cutoff` limits which dates are scored; the comparison pool always
+    `scoring_days` limits which dates are scored: a window start gets a score
+    when it is less than `scoring_days` days before the newest window start
+    of its signal and geo type. Each signal has its own newest date, so a
+    signal that lags the others is still scored. The comparison pool always
     uses every date in `diffs_df`.
     Cells with a single group have nothing to compare and get no score.
     """
@@ -246,7 +249,10 @@ def score_against_groups(
         pl.col("_abs").max().alias("_top"),
         pl.col("_abs").top_k(2).min().alias("_second"),
     )
-    own = joined if scoring_cutoff is None else joined.filter(pl.col(time_col) >= scoring_cutoff)
+    own = joined
+    if scoring_days is not None:
+        newest_start = pl.col(time_col).max().over([*other_keys, geo_type_col])
+        own = joined.filter(pl.col(time_col) > newest_start - pl.duration(days=scoring_days))
     own = (
         own.join(cell_leaders, on=cell_cols, how="left")
         .with_columns(
@@ -308,8 +314,9 @@ def rank_and_filter(
       row first inside a geo.
     - Appends the best row of every other stream in
       `config.backfill_geo_types`, so a map of those geos is never blank.
-    - Splices one "insurance" row from an unflagged geo into each block of 10
-      rows, at a random position. Reviewers should mark these unremarkable;
+    - Splices one "insurance" row into each block of 10 flagged rows, at a
+      random position: the best row of a below-threshold stream in a geo
+      with no flagged row. That stream is then left out of the backfill. Reviewers should mark these unremarkable;
       it is a check on the ranking and on the reviewers.
     - Adds `reviewed` (always 0, the dashboard owns review state) and a
       1-indexed `rank`.
@@ -343,20 +350,23 @@ def rank_and_filter(
         .sort(["_geo_rank", "_quality_rank"])
         .drop("_geo_rank", "_quality_rank")
     )
-    backfill = backfill.join(flagged.select(stream_key_cols).unique(), on=stream_key_cols, how="anti")
-    ranked = pl.concat([flagged, backfill]).with_columns(pl.int_range(pl.len()).cast(pl.Float64).alias("_order"))
-
-    insurance_pool = best.join(flagged.select(geo_cols).unique(), on=geo_cols, how="anti").join(
-        backfill.select(row_key), on=row_key, how="anti"
+    # An insurance row is the best row of a stream that is below the threshold,
+    # in a geo with no flagged row.
+    insurance_pool = (
+        best.filter(pl.col(score_col) <= config.score_threshold)
+        .unique(subset=stream_key_cols, keep="first", maintain_order=True)
+        .join(flagged.select(geo_cols).unique(), on=geo_cols, how="anti")
     )
     n_insurance = min(config.insurance_sample_n, flagged.height // 10, insurance_pool.height)
-    if n_insurance > 0:
+    insurance = insurance_pool.sample(n_insurance, seed=rng.randint(0, 2**31 - 1)).with_columns(
         # Block b holds rows 10b..10b+9; the row lands before position 1..8.
-        positions = [block * 10 + rng.randint(1, 8) - 0.5 for block in range(n_insurance)]
-        insurance = insurance_pool.sample(n_insurance, seed=rng.randint(0, 2**31 - 1)).with_columns(
-            pl.Series("_order", positions, dtype=pl.Float64)
-        )
-        ranked = pl.concat([ranked, insurance]).sort("_order")
+        pl.Series("_order", [block * 10 + rng.randint(1, 8) - 0.5 for block in range(n_insurance)], dtype=pl.Float64)
+    )
+    # A stream is in the list once: flagged, insurance or backfill.
+    listed_streams = pl.concat([flagged.select(stream_key_cols), insurance.select(stream_key_cols)]).unique()
+    backfill = backfill.join(listed_streams, on=stream_key_cols, how="anti")
+    ranked = pl.concat([flagged, backfill]).with_columns(pl.int_range(pl.len()).cast(pl.Float64).alias("_order"))
+    ranked = pl.concat([ranked, insurance]).sort("_order")
 
     return ranked.drop("_order").with_columns(
         pl.lit(0, dtype=pl.Int64).alias("reviewed"),

@@ -37,6 +37,7 @@ A source with an extra key, such as pophive's `age_group`, folds it into the sig
 3. **Ranking.**
    The task keeps the best window per stream and date and keeps the streams above `score_threshold`.
    After those rows it appends one row for every other stream in `backfill_geo_types`, so that a map of those geos is never blank.
+   A stream is in the list once: as flagged rows, as an insurance row or as a backfill row.
 
 **A high score is more anomalous.**
 A score of 1.0 means the stream moved more than every other sibling group did that day.
@@ -50,13 +51,16 @@ The flagged rows are ordered by geo, the geo with the best row first, and best r
 ### Insurance rows
 
 One row from a geo that was *not* flagged is put at a random position in each block of 10 flagged rows, up to `insurance_sample_n` rows.
+The row is the best row of a stream that is below `score_threshold`.
 A reviewer should mark these as unremarkable.
 They check the ranking and the reviewing.
 
 ## Output tables
 
 Each scored source gets three tables in its own schema.
-A run builds them under temporary names and swaps them in with one transaction, so a reader never sees a missing table or tables from two runs.
+A run builds them under temporary names and then replaces the rows of the published tables in one transaction, so a reader never sees an empty table or tables from two runs.
+The published tables themselves are kept, so a `GRANT` or a view on them stays valid.
+If the column layout of a source changes, drop its three tables by hand before the next run.
 The fault-record backend reads these tables; do not change a column without changing its models.
 
 - `{source}.flash_scores`: `signal`, `geo_type`, `geo_value`, the source's extra key columns, `time_value`, `window_days`, `value`, `score`, `reviewed`, `rank`.
@@ -65,7 +69,7 @@ The fault-record backend reads these tables; do not change a column without chan
 - `{source}.flash_geo_avg`: `geo_type`, `geo_value`, `average_score`, the mean score of a geo's rows in `flash_scores`.
 - `{source}.flash_signal_counts`: `signal`, `count`, the number of rows per signal in `flash_scores`.
 
-The tables are replaced on every run and are not versioned.
+The rows are replaced on every run and are not versioned.
 
 ## Adding a source
 
@@ -82,7 +86,10 @@ The tables are replaced on every run and are not versioned.
 
 The task reads the open rows of `{source}_versioned.main`, so it must run after versioning ingest.
 It skips itself on backfill runs (those that set `emit_versioned_asset` to false).
-The lookback ends at the newest date in the data, not at today, because a source can lag by weeks.
+The lookback and the scored dates of a signal are counted back from the newest date of that signal, not from today.
+A source can lag real time by weeks, and the signals of one source can lag each other.
+`scoring_days` is the span of window starts that get a score.
+A failure of the task fails the DAG run, after the data is versioned.
 
 ## Differences from the original
 
@@ -120,9 +127,27 @@ These are deliberate.
 - **Sibling groups** come from the geomap crosswalk (`{crosswalk}_pairs`).
   A geo that spans parents, such as an MSA in two states, goes to the parent that holds most of its population.
 
+## What the first runs showed
+
+The task ran on a copy of the real pophive and nssp data in November 2026.
+
+- **Suppressed counts.**
+  PopHIVE replaces a count below 10 with 5.
+  In a small geo, the covid, flu and rsv percentages of an age group are then the same number, 5 over a small total, and they jump when the total changes.
+  The District of Columbia led the pophive list for this reason.
+  42 of the 375 flagged pophive rows had a suppressed count.
+  The versioned table has no suppression flag, so the task cannot leave these rows out yet.
+- **Levels where each geo is its own group.**
+  With `None` as the parent, one geo wins every cell.
+  All 183 pophive HHS rows were flagged.
+  This is the strongest case for a floor on `margin`.
+
 ## Open questions for the method's authors
 
 - Is leaving out the stream's own group the right correction for small comparison sets, or should levels be pooled as in the original?
 - On any date, the most extreme stream of a signal and level scores 1.0, however small its move.
   `margin` orders these rows but does not remove them.
   A floor on `margin` would.
+- Should a source be able to mark values as suppressed, so that the task leaves them out?
+- `margin` is infinite when every other group is exactly flat.
+  It has not happened in real data.

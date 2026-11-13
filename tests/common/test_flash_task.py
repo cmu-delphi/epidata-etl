@@ -191,9 +191,12 @@ def test_score_source_replaces_the_previous_run(pg_hook_delphi):
     _seed_crosswalk(pg_hook_delphi)
     _seed_versioned(pg_hook_delphi, spike_state="s2")
     score_source(pg_hook_delphi, SOURCE, CROSSWALK)
+    # A view depends on the published table; the next run must keep the table.
+    pg_hook_delphi.run(f"CREATE VIEW {PIPELINE}.top_rows AS SELECT * FROM {PIPELINE}.flash_scores WHERE rank <= 3")
     _seed_versioned(pg_hook_delphi, spike_state="s5")
 
     score_source(pg_hook_delphi, SOURCE, CROSSWALK)
+    assert pg_hook_delphi.get_first(f"SELECT geo_value FROM {PIPELINE}.top_rows WHERE rank = 1")[0] == "s5"
 
     assert _tables(pg_hook_delphi) == ["flash_geo_avg", "flash_scores", "flash_signal_counts"]
     scores = get_table_data(pg_hook_delphi, f"{PIPELINE}.flash_scores", "polars").sort("rank")
@@ -204,3 +207,32 @@ def test_score_source_replaces_the_previous_run(pg_hook_delphi):
 def test_score_source_skips_a_pipeline_with_no_versioned_table(pg_hook_delphi):
     score_source(pg_hook_delphi, SOURCE, CROSSWALK)
     assert _tables(pg_hook_delphi) == []
+
+
+def test_score_source_scores_a_signal_that_lags_and_ignores_nan(pg_hook_delphi):
+    """`late` ends 5 weeks before `visits`, more than scoring_days. It is still
+    scored on its own newest weeks. NaN rows of `visits` are not values."""
+    _seed_crosswalk(pg_hook_delphi)
+    _seed_versioned(pg_hook_delphi)
+    late_weeks = WEEKS[:-5]
+    rows = []
+    for index, state in enumerate(STATES):
+        values = [10.0 + 0.01 * index * (ii % 2) for ii in range(len(late_weeks))]
+        if state == "s6":
+            values[-2] = 500.0
+        rows += _stream("late", "state", state, "young", values + [None] * 5)[: len(late_weeks)]
+    rows += _stream("visits", "state", "s1", "nan", [float("nan")] * len(WEEKS))
+    pg_hook_delphi.write_polars_df_to_postgres(
+        pl.DataFrame(rows, schema_overrides={"report_ts_nominal_end": pl.Datetime}),
+        f"{PIPELINE}_versioned.main",
+        mode="append",
+    )
+
+    score_source(pg_hook_delphi, SOURCE, CROSSWALK)
+
+    scores = get_table_data(pg_hook_delphi, f"{PIPELINE}.flash_scores", "polars")
+    late = scores.filter(pl.col("signal") == "late::young").sort("rank")
+    assert late.select("geo_value").n_unique() == 6
+    assert (late.row(0, named=True)["geo_value"], late.row(0, named=True)["time_value"]) == ("s6", late_weeks[-2])
+    assert scores.filter(pl.col("signal") == "visits::nan").is_empty()
+    assert scores.filter(pl.col("score").is_nan()).is_empty()

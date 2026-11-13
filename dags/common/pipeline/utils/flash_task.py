@@ -6,7 +6,6 @@ See docs/FLASH.md.
 
 from __future__ import annotations
 
-import datetime as dt
 import uuid
 from pathlib import Path
 
@@ -76,9 +75,12 @@ def make_flash_task(source: FlashSource):
     return flash_scoring
 
 
+def _render(sql_file: str, params: dict) -> str:
+    return Template((_SQL_DIR / sql_file).read_text()).render(params=params)
+
+
 def _query(pg_hook: PostgresHookDelphi, sql_file: str, params: dict) -> pl.DataFrame:
-    sql = Template((_SQL_DIR / sql_file).read_text()).render(params=params)
-    return pg_hook.get_df(sql, df_type="polars")
+    return pg_hook.get_df(_render(sql_file, params), df_type="polars")
 
 
 def _sibling_groups(
@@ -148,7 +150,8 @@ def score_source(pg_hook: PostgresHookDelphi, source: FlashSource, crosswalk_tab
 
     diffs = compute_stream_diffs(
         raw.join(population, on=["geo_type", "geo_value"], how="left").with_columns(
-            pl.col("population").fill_null(MISSING_POPULATION)
+            # log(population) scales a diff; a population below 2 would zero or invert it.
+            pl.col("population").fill_null(MISSING_POPULATION).clip(lower_bound=MISSING_POPULATION)
         ),
         key_cols=STREAM_KEY_COLS,
         time_col="time_value",
@@ -161,7 +164,7 @@ def score_source(pg_hook: PostgresHookDelphi, source: FlashSource, crosswalk_tab
         diffs,
         siblings,
         key_cols=STREAM_KEY_COLS,
-        scoring_cutoff=latest_date - dt.timedelta(days=config.scoring_days),
+        scoring_days=config.scoring_days,
     )
     del diffs
     # The scores only carry the stream key; put the value and extra keys back.
@@ -182,8 +185,11 @@ def score_source(pg_hook: PostgresHookDelphi, source: FlashSource, crosswalk_tab
     # Concurrent runs of one pipeline must not share staging tables.
     run_token = uuid.uuid4().hex[:8]
     staging_names = [(f"{table}_{run_token}", table) for table, _, _ in outputs]
-    for (staging_table, _), (_, frame, types) in zip(staging_names, outputs, strict=True):
-        pg_hook.write_polars_df_to_postgres(frame, f"{schema}.{staging_table}", schema_types=types, mode="drop-create")
-    pg_hook.run(
-        Template((_SQL_DIR / "swap_tables.sql").read_text()).render(params={"schema": schema, "tables": staging_names})
-    )
+    try:
+        for (staging_table, _), (_, frame, types) in zip(staging_names, outputs, strict=True):
+            pg_hook.write_polars_df_to_postgres(
+                frame, f"{schema}.{staging_table}", schema_types=types, mode="drop-create"
+            )
+        pg_hook.run(_render("swap_tables.sql", {"schema": schema, "tables": staging_names}))
+    finally:
+        pg_hook.run(_render("drop_staging_tables.sql", {"schema": schema, "tables": staging_names}))
