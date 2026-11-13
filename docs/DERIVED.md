@@ -65,10 +65,10 @@ done until its row is filled in.
 | nrevss | nation, hhs, state (`SOURCE_GEOS`) | none (census pct_positive_est is recomputed from summed est counts, as before) | 3-week moving average / weekly estimates left as is (smoothing bookmark) | geomapping done (`ave` only; migration 0020 deletes `zero` history) |
 | nndss | state (`SOURCE_GEOS`; passes through the geomapper, nothing imputed) | none | none (nation aggregation still a TODO) | geomapping done (`ave` only; migration 0021 deletes `zero` history, replay needed for hhs and census geos) |
 | claims | county, hrr (`SOURCE_GEOS`) | none | 7-day sum of counts, so all geomapped geos are derived; county and hrr are also summed over 7 days (status quo is `source`, decide at the smoothing step) | geomapping done (`ave` only, counts too; migration 0023 deletes `zero` history, full replay needed) |
-| nickel | _tbd_ | _tbd_ | _tbd_ | not started |
+| nickel | none published (source reports zip; every published geo is geomapped, so `ave`/TRUE) | none | 7-day sums and smoothing of noised counts, then percent | blocked on design, not mechanics (multi-column ave-fill now exists, `ds/geomap-multicol-ave`): (1) ave-fill scales counts by `target_pop/present_pop`, so `noise_var` must scale by its square, which the generic SQL does not do; (2) the README argues fill-average misleads at this source's coverage; (3) what a NULL means from the `SUM ... FILTER` is unknown. All history is `zero`, so needs a full replay |
 | pophive | nation, state (`SOURCE_GEOS`; state passes through the geomapper but nothing is imputed) | none | none (counts and pcts come from the source) | geomapping done (`ave` only; migration 0019 deletes `zero` history) |
 | quartz | _tbd_ | _tbd_ | smoothed signal | not started |
 | sleepcycle | _tbd_ | _tbd_ | _tbd_ | not started |
-| vha_respiratory | _tbd_ | cumulative counts as the sum of children | _tbd_ | not started |
+| vha_respiratory | cases: vha_catchment; vaccinations: state | cumulative counts for geomapped geos are the rounded sum of children, published only if all children reported, currently labelled `source`/FALSE (per-source decision pending) | cases rate input smoothed in `rate_and_ci.sql`; vaccinations use the cumulative as-is | no zero-fill ever; already `source`/`ave` only, no migration needed |
 | fluview | _tbd_ | NY reconstructed as `nyc + ny_minus_nyc` | _tbd_ | not started |
 | flusurv, rvdss, nwss, nchs_mortality | all (source only) | none | _tbd_ | not started |
