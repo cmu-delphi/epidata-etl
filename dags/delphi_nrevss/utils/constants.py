@@ -88,6 +88,8 @@ VERSIONING_SCHEMA = {
 }
 # Geomap crosswalk version to pin (registered by the geomap manager DAG); matches NSSP.
 CROSSWALK_VERSION = 20251017
+# Geos the source reports directly; every other geo is geomapped (see docs/DERIVED.md).
+SOURCE_GEOS = ["nation", "hhs", "state"]
 # Geos aggregated up from the state level via the geomapper.
 CENSUS_GEOS = ["census_region", "census_division"]
 

@@ -62,7 +62,7 @@ done until its row is filled in.
 |---|---|---|---|---|
 | nssp | nation, county, hsa_nci, state (`SOURCE_GEOS`; state still passes through the geomapper but nothing is imputed) | none | smoothed signals (`smoothed_pct_ed_visits_*`) come from the source, not from us, so no smoothing change | geomapping done (`ave` only; migration 0018 deletes `zero` history) |
 | nhsn | _tbd_ | _tbd_ | _tbd_ | not started |
-| nrevss | _tbd_ | _tbd_ | 3-week moving average | not started |
+| nrevss | nation, hhs, state (`SOURCE_GEOS`) | none (census pct_positive_est is recomputed from summed est counts, as before) | 3-week moving average / weekly estimates left as is (smoothing bookmark) | geomapping done (`ave` only; migration 0020 deletes `zero` history) |
 | nndss | _tbd_ | _tbd_ | _tbd_ | not started |
 | claims | county, hrr | _tbd_ | _tbd_ | not started |
 | nickel | _tbd_ | _tbd_ | _tbd_ | not started |

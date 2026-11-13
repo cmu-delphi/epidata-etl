@@ -16,6 +16,7 @@ from dags.common.pipeline.operators.geomap_operator import run_geomap
 from dags.common.pipeline.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
 from dags.common.pipeline.utils.crosswalk import resolve_crosswalk_table_task
+from dags.common.pipeline.utils.derived import fill_method_for_geo
 from dags.common.pipeline.utils.helper_functions import (
     drop_temp_tables_by_pattern,
     get_asset_metadata,
@@ -139,15 +140,14 @@ def nrevss():
     @task
     def geomap_census(norm_table_name, weekly_table_name, processed_table_name, crosswalk_table_name, **context):
         """Aggregate state values up to census regions/divisions with the geomapper
-        and insert them into the processed table. Each aggregate is produced twice,
-        labelled by `fill_method`.
+        and insert them into the processed table. Missing states are imputed with the
+        local average (`ave`), so every census row is derived (docs/DERIVED.md).
 
         `positive_tests_est` is derived inline (`tests_est*pct_positive_est/100`) only so that
         `pct_positive_est` can be recomputed from the summed counts.
         Census `pct_positive_3wav` is a population-weighted average (rate-like, as in NHSN)
-        `ave` fill only."""
+        too."""
         pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-        # (geo, fill) is a single run_geomap call even on the single-column fill_ave path.
         long_input = f"{weekly_table_name}_long"
         staging = f"{weekly_table_name}_geomap"
         pct_staging = f"{weekly_table_name}_pct_geomap"
@@ -169,48 +169,48 @@ def nrevss():
             """
         ]
         for geo in CONST.CENSUS_GEOS:
-            for fill_type in ["zero", "ave"]:
-                statements.append(
-                    run_geomap(
-                        pg_hook=pg_hook,
-                        context=context,
-                        source=CONST.PIPELINE_ID,
-                        rate_like=False,
-                        missing_fill_ave=(fill_type == "ave"),
-                        from_table_name=long_input,
-                        to_table_name=staging,
-                        from_code="state",
-                        to_code=geo,
-                        data_col="value",
-                        group_by_cols=["pathogen", "time_value", "col"],
-                        crosswalk_table_name=crosswalk_table_name,
-                        from_geo_col="geo_value",
-                        return_sql=True,
-                    )
+            fill_method = fill_method_for_geo(geo, CONST.SOURCE_GEOS)
+            statements.append(
+                run_geomap(
+                    pg_hook=pg_hook,
+                    context=context,
+                    source=CONST.PIPELINE_ID,
+                    rate_like=False,
+                    missing_fill_ave=True,
+                    from_table_name=long_input,
+                    to_table_name=staging,
+                    from_code="state",
+                    to_code=geo,
+                    data_col="value",
+                    group_by_cols=["pathogen", "time_value", "col"],
+                    crosswalk_table_name=crosswalk_table_name,
+                    from_geo_col="geo_value",
+                    return_sql=True,
                 )
-                statements.append(
-                    f"""
-                    insert into {CONST.PIPELINE_ID}.{processed_table_name}
-                        (geo_type, geo_value, pathogen, time_value, fill_method,
-                         tests_est, pct_positive_est, tests_3wma, detections_5wma)
-                    select '{geo}', geo_value, pathogen, time_value, '{fill_type}',
-                           round(tests_est::numeric, 2),
-                           case when tests_est > 0
-                                then round(least(greatest(positive_tests_est / tests_est * 100, 0), 100)::numeric, 2)
-                                end,
-                           round(tests_3wma::numeric, 2),
-                           round(detections_5wma::numeric, 2)
-                    from (
-                        select geo_value, pathogen, time_value,
-                               max(value) filter (where col = 'tests_est') as tests_est,
-                               max(value) filter (where col = 'positive_tests_est') as positive_tests_est,
-                               max(value) filter (where col = 'tests_3wma') as tests_3wma,
-                               max(value) filter (where col = 'detections_5wma') as detections_5wma
-                        from {CONST.PIPELINE_ID}.{staging}
-                        group by geo_value, pathogen, time_value
-                    ) s;
-                    """
-                )
+            )
+            statements.append(
+                f"""
+                insert into {CONST.PIPELINE_ID}.{processed_table_name}
+                    (geo_type, geo_value, pathogen, time_value, fill_method,
+                     tests_est, pct_positive_est, tests_3wma, detections_5wma)
+                select '{geo}', geo_value, pathogen, time_value, '{fill_method}',
+                       round(tests_est::numeric, 2),
+                       case when tests_est > 0
+                            then round(least(greatest(positive_tests_est / tests_est * 100, 0), 100)::numeric, 2)
+                            end,
+                       round(tests_3wma::numeric, 2),
+                       round(detections_5wma::numeric, 2)
+                from (
+                    select geo_value, pathogen, time_value,
+                           max(value) filter (where col = 'tests_est') as tests_est,
+                           max(value) filter (where col = 'positive_tests_est') as positive_tests_est,
+                           max(value) filter (where col = 'tests_3wma') as tests_3wma,
+                           max(value) filter (where col = 'detections_5wma') as detections_5wma
+                    from {CONST.PIPELINE_ID}.{staging}
+                    group by geo_value, pathogen, time_value
+                ) s;
+                """
+            )
             statements.append(
                 run_geomap(
                     pg_hook=pg_hook,
@@ -234,7 +234,7 @@ def nrevss():
                 f"""
                 insert into {CONST.PIPELINE_ID}.{processed_table_name}
                     (geo_type, geo_value, pathogen, time_value, fill_method, percent_pos_3wma)
-                select '{geo}', geo_value, pathogen, time_value, 'ave',
+                select '{geo}', geo_value, pathogen, time_value, '{fill_method}',
                        round(least(greatest(value, 0), 100)::numeric, 2)
                 from {CONST.PIPELINE_ID}.{pct_staging};
                 """
@@ -244,6 +244,13 @@ def nrevss():
             f" drop table if exists {CONST.PIPELINE_ID}.{pct_staging};"
         )
         pg_hook.run("\n".join(statements))
+
+        # Each geo must carry exactly one label: 'source' iff the source reports it.
+        for geo_type, fill_method in pg_hook.get_records(
+            f"select distinct geo_type, fill_method from {CONST.PIPELINE_ID}.{processed_table_name}"
+        ):
+            if (fill_method == "source") != (geo_type in CONST.SOURCE_GEOS):
+                raise ValueError(f"unexpected fill_method {fill_method!r} for geo_type {geo_type!r}")
 
     config = resolve_pipeline_config()
     create_schemas = make_create_schema_task(CONST.PIPELINE_ID)
