@@ -31,7 +31,7 @@ def load_ftp_data_into_postgres(raw_table_name, filenames):
         load_from_sftp_to_postgres(
             CONST.FTP_CONN_ID,
             GLOBAL_CONST.PG_CONN_ID,
-            CONST.FTP_ROOT_DIR,
+            CONST.get_ftp_root_dir(),
             filename,
             table_name,
             mode=mode,
@@ -242,7 +242,7 @@ def _scan_ftp_files(
     ssh_hook = SSHHook(ssh_conn_id=CONST.FTP_CONN_ID)
     paramiko_client = ssh_hook.get_conn()
     sftp_client = paramiko_client.open_sftp()
-    sftp_client.chdir(CONST.FTP_ROOT_DIR)
+    sftp_client.chdir(CONST.get_ftp_root_dir())
 
     by_source_timestamp_key: dict[str, ClaimsFTPMetadata] = {}
     print(f"looking for files between {start_date} and {end_date}")

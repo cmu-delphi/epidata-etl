@@ -1,8 +1,18 @@
-"""Tests for the event selection in dags/common/pipeline/nowcast/dag.py."""
+"""Tests for the event selection and DAG factory in dags/common/pipeline/nowcast/dag.py."""
 
 from unittest.mock import MagicMock
 
-from dags.common.pipeline.nowcast.dag import dequeue_events, latest_event_for_source, split_geo_groups
+from airflow.sdk import Asset
+
+from dags.common.pipeline.nowcast.dag import (
+    config_key,
+    dequeue_events,
+    latest_event_for_source,
+    make_nowcast_dag,
+    select_configs,
+    split_geo_groups,
+)
+from dags.common.pipeline.utils import nowcast_container
 
 OUTPATIENT_1 = {"report_ts_nominal": "2026-09-30", "source": "outpatient_ov"}
 INPATIENT_1 = {"report_ts_nominal": "2026-09-30", "source": "inpatient_adm"}
@@ -41,6 +51,40 @@ def test_split_geo_groups_gives_one_config_per_group():
     ]
 
 
+SPLIT_CONFIGS = split_geo_groups(
+    [
+        {"model": "delphirf", "signal": "sig", "params": {"ref_lag": 182}, "geo_groups": [["nation"], ["state"]]},
+        {"model": "delphirf", "signal": "sig", "params": {"ref_lag": 28}, "geo_groups": [["nation"]]},
+    ]
+)
+
+
+def test_config_key_is_readable_and_tells_params_apart():
+    keys = [config_key(nowcast_config) for nowcast_config in SPLIT_CONFIGS]
+    assert keys[0].startswith("delphirf__sig__nation__")
+    assert len(set(keys)) == 3
+
+
+def test_config_key_ignores_params_order():
+    config = {"model": "m", "signal": "s", "geo_type": ["state"]}
+    assert config_key({**config, "params": {"a": 1, "b": 2}}) == config_key({**config, "params": {"b": 2, "a": 1}})
+
+
+def test_select_configs_without_keys_runs_all():
+    assert select_configs(SPLIT_CONFIGS, None) == SPLIT_CONFIGS
+
+
+def test_select_configs_runs_only_named_geo_groups():
+    assert select_configs(SPLIT_CONFIGS, [config_key(SPLIT_CONFIGS[1])]) == [SPLIT_CONFIGS[1]]
+
+
+def test_select_configs_ignores_unknown_keys(caplog):
+    assert select_configs(SPLIT_CONFIGS, ["gone__sig__nation__00000000", config_key(SPLIT_CONFIGS[2])]) == [
+        SPLIT_CONFIGS[2]
+    ]
+    assert "gone__sig__nation__00000000" in caplog.text
+
+
 def queue_hook(table_exists: bool = True) -> MagicMock:
     hook = MagicMock()
     hook.get_first.return_value = ("versioning.run_queue" if table_exists else None,)
@@ -67,3 +111,22 @@ def test_dequeue_without_queue_table_does_nothing():
     hook = queue_hook(table_exists=False)
     dequeue_events(hook, "nhsn", [OUTPATIENT_1], None)
     hook.run.assert_not_called()
+
+
+def test_resolve_config_gives_run_nowcast_kwargs_for_selected_configs(monkeypatch):
+    calls = []
+    monkeypatch.setattr(nowcast_container, "run_nowcast_container", lambda *args, **kwargs: calls.append(args))
+    monkeypatch.setattr("dags.common.pipeline.utils.helper_functions.print_asset_metadata", lambda *args: None)
+    asset = Asset("fake_pipeline_versioned")
+    nowcast_config = {"model": "delphirf", "signal": "sig", "params": {}, "geo_groups": [["nation"], ["state"]]}
+    nowcast_dag = make_nowcast_dag(
+        "fake_pipeline", asset, [nowcast_config], versioned_table="main", preferred_dow="Wed", lookback_days=70
+    )
+    state_config = split_geo_groups([nowcast_config])[1]
+    event = MagicMock(extra={"report_ts_nominal": "2026-11-04", "configs": [config_key(state_config)]})
+
+    run_kwargs = nowcast_dag.get_task("resolve_config").python_callable(triggering_asset_events={asset: [event]})
+
+    assert run_kwargs == [{"nowcast_config": state_config, "report_ts_nominal": "2026-11-04"}]
+    nowcast_dag.get_task("run_nowcast").python_callable(**run_kwargs[0])
+    assert calls[0][1:3] == (state_config, "2026-11-04")

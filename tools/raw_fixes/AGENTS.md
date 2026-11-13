@@ -55,6 +55,11 @@ version, and add a test for the case.
   only the ETag differs.
 - **Keys that escape the destination.** A key with `..` can write outside the sync
   directory; `sync_down` refuses those.
+- **A `--delete` that prunes everything.** `sync` refuses a bucket-root destination,
+  every direction refuses an empty source, and `sync_down` refuses a destination that
+  is the working directory or one of its parents.
+- **A mistyped profile.** `parse_location` refuses a bare `name:` that is not a profile,
+  so it can't become a local directory named `name:...`.
 
 ## Checks a one-off still owns
 

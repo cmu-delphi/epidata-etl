@@ -1,0 +1,31 @@
+# Fails a pull request when the tree contains a name that must not be
+# published. The pattern lives in the FORBIDDEN_NAME_PATTERN repository
+# variable, not here, so this file is scanned like everything else.
+name: Forbidden names
+
+on:
+  pull_request:
+
+jobs:
+  grep:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Grep the tree for forbidden names
+        env:
+          PATTERN: ${{ vars.FORBIDDEN_NAME_PATTERN }}
+        run: |
+          if [ -z "$PATTERN" ]; then
+            echo "::error::the FORBIDDEN_NAME_PATTERN repository variable is not set"
+            exit 1
+          fi
+          # git grep: 0 = match, 1 = no match, anything else = the scan itself failed.
+          set +e
+          git grep -i -n -E "$PATTERN"
+          status=$?
+          set -e
+          case "$status" in
+            0) echo "::error::the tree contains a name that must not be published"; exit 1 ;;
+            1) echo "clean" ;;
+            *) echo "::error::git grep exited $status; the pattern is probably not a valid regex"; exit "$status" ;;
+          esac

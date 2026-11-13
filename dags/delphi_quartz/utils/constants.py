@@ -1,6 +1,6 @@
-"""Constants for the Quartz Instrument antigen-test DAGs (covid + flu).
+"""Constants for the Quartz antigen-test DAGs (covid + flu).
 
-The vendor delivers daily CSV exports of Instrument point-of-care antigen test
+The vendor delivers daily CSV exports of point-of-care antigen test
 results for two assays, SARS-CoV-2 and flu, sharing one raw schema, one
 transform, and one Postgres schema. Each assay has its own asset/backfill DAG
 so it can be paused/scheduled independently, but both feed the shared
@@ -67,7 +67,7 @@ def get_stash_prefix(source_key: str) -> str:
 
 
 class QuartzSource(NamedTuple):
-    """Per-assay config for the two Instrument tests sharing this pipeline.
+    """Per-assay config for the two assays sharing this pipeline.
 
     Everything else (raw schema, age groups, geo levels, MIN_OBS/POOL_DAYS,
     Postgres schema) is shared -- only how each assay's lake files are
@@ -124,8 +124,12 @@ def asset_schedule(key: str) -> str | None:
 #
 # Raw CSV header, shared by both assays. Result3/SCO3/TestNumber are extra
 # columns from older exports and are harmless; see INDICATOR_ANALYSIS_SUMMARY.md.
+# The vendor's header name for the device serial column names its instrument,
+# so each deployment sets it. The sample CSV and local runs use the default.
+DEVICE_SERIAL_COLUMN = os.getenv("QUARTZ_DEVICE_SERIAL_COLUMN", "DeviceSerNum")
+
 ALL_SOURCE_COLUMNS = {
-    "DeviceSerNum": "text",
+    DEVICE_SERIAL_COLUMN: "text",
     "TestDate": "text",  # MM/DD/YYYY; parsed in normalize_table.sql
     "Facility": "text",
     "City": "text",

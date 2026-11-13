@@ -18,12 +18,20 @@ from tools.etlkit.profiles import Profile, aws_session
 
 
 def parse_location(loc: str) -> tuple[Optional[Profile], str]:
-    """Parse a sync endpoint: '<profile>:<prefix>' -> (Profile, prefix); else (None, local_path)."""
+    """Parse a sync endpoint: '<profile>:<prefix>' -> (Profile, prefix); else (None, local_path).
+
+    A bare 'name:' that is not a profile is an error, so a typo or a profile missing on
+    this branch can't silently become a local directory. Write './name:...' for a local
+    path with a colon in its first component.
+    """
     head, sep, tail = loc.partition(":")
-    if sep:
-        with contextlib.suppress(ValueError):
-            return Profile(head), tail
-    return None, loc
+    if not sep or "/" in head:
+        return None, loc
+    with contextlib.suppress(ValueError):
+        return Profile(head), tail
+    profiles = ", ".join(p.value for p in Profile)
+    typer.echo(f"{head!r} in {loc!r} is not a profile ({profiles}). For a local path, write './{loc}'.", err=True)
+    raise typer.Exit(1)
 
 
 def norm_prefix(prefix: str) -> str:
@@ -32,6 +40,12 @@ def norm_prefix(prefix: str) -> str:
     if prefix and not prefix.endswith("/"):
         prefix += "/"
     return prefix
+
+
+def refuse_empty_delete_source(source: str) -> None:
+    """Stop a --delete sync whose source is empty, so it can't prune the whole destination."""
+    typer.echo(f"--delete with an empty source ({source}) would delete the whole destination; refusing.", err=True)
+    raise typer.Exit(1)
 
 
 def remote_objects(client, bucket: str, prefix: str) -> dict[str, dict]:
@@ -178,6 +192,8 @@ def sync_up(
     else:
         typer.echo(f"No such file or directory: {src}", err=True)
         raise typer.Exit(1)
+    if delete and not files:
+        refuse_empty_delete_source(str(src))
 
     prefix = norm_prefix(prefix)
     with aws_session(profile) as (_s, client, bucket):
@@ -199,6 +215,10 @@ def sync_up(
 
 def sync_down(profile: Profile, prefix: str, dest: Path, *, delete: bool, dry_run: bool) -> None:
     """Sync PROFILE's bucket PREFIX down to local DEST directory."""
+    cwd = Path.cwd()
+    if delete and (dest.resolve() == cwd or dest.resolve() in cwd.parents):
+        typer.echo(f"--delete into {dest} would prune the working directory or a parent of it; refusing.", err=True)
+        raise typer.Exit(1)
     prefix = norm_prefix(prefix)
     with aws_session(profile) as (_s, client, bucket):
         remote = remote_objects(client, bucket, prefix)
@@ -219,6 +239,8 @@ def sync_down(profile: Profile, prefix: str, dest: Path, *, delete: bool, dry_ru
                     client.download_file(bucket, key, str(target))
             else:
                 print(f"  skip     {key}")
+        if delete and not wanted:
+            refuse_empty_delete_source(f"{profile.value}:{prefix}")
         if delete and dest.is_dir():
             for f in Path(os.path.normpath(dest)).rglob("*"):
                 if f.is_file() and f not in wanted:
@@ -264,6 +286,8 @@ def sync_across(src: Profile, src_prefix: str, dst: Profile, dst_prefix: str, *,
                     with tempfile.NamedTemporaryFile() as tmp:
                         src_client.download_file(src_bucket, key, tmp.name)
                         dst_client.upload_file(tmp.name, dst_bucket, dst_key)
+            if delete and not wanted:
+                refuse_empty_delete_source(f"{src.value}:{src_prefix}")
             if delete:
                 for key in sorted(set(dst_objs) - wanted):
                     print(f"  delete {key}")
@@ -287,6 +311,9 @@ def sync(
     print(f"{'[DRY RUN] ' if dry_run else ''}{source} -> {dest}")
     if src_profile is None and dst_profile is None:
         typer.echo("At least one of SOURCE/DEST must be a '<profile>:<prefix>' S3 location.", err=True)
+        raise typer.Exit(1)
+    if delete and dst_profile is not None and not norm_prefix(dst_loc):
+        typer.echo(f"--delete needs a prefix on the destination; {dest!r} is the whole bucket.", err=True)
         raise typer.Exit(1)
     if by_dir and src_profile is not None:
         typer.echo("--by-dir applies to local->bucket uploads only; ignoring for this direction.", err=True)
