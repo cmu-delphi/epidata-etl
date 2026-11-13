@@ -18,10 +18,15 @@ DROP TABLE IF EXISTS {{ params.source }}.{{ params.to_table_name }};
 
 CREATE TABLE {{ params.source }}.{{ params.to_table_name }} AS
 -- Precomputed pairwise population intersections for the (from_code, to_code) pair.
+-- crosswalk_keys are more columns of the _pairs table that must also match the
+-- data (for example time_value and signal, when the weights change over time).
 WITH crosswalk AS (
   SELECT
       from_val AS {{ params.from_code }},
       to_val AS {{ params.to_code }},
+      {% for key in params.crosswalk_keys -%}
+      {{ key }},
+      {% endfor -%}
       pop
   FROM
       {{ params.crosswalk_table_name }}_pairs
@@ -57,6 +62,9 @@ JOIN
     crosswalk
 ON
     data_table.{{ params.from_geo_col }} = crosswalk.{{ params.from_code }}
+    {% for key in params.crosswalk_keys -%}
+    AND data_table.{{ key }} = crosswalk.{{ key }}
+    {% endfor -%}
 WHERE
     -- Drop NULLs that arise in the keys (time_value, etc.).
     {% for group_col in params.group_by_cols -%}
