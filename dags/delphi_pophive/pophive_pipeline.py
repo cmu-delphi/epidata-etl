@@ -16,6 +16,7 @@ from dags.common.pipeline.operators.s3_postgres_operator import S3ToPostgresOper
 from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
 from dags.common.pipeline.utils.crosswalk import resolve_crosswalk_table_task
 from dags.common.pipeline.utils.datadog_metrics import increment, timed
+from dags.common.pipeline.utils.flash_task import make_flash_task
 from dags.common.pipeline.utils.helper_functions import (
     drop_temp_tables_by_pattern,
     get_asset_metadata,
@@ -25,7 +26,6 @@ from dags.common.pipeline.utils.helper_functions import (
     resolve_config_bundle,
     run_sql,
 )
-from dags.delphi_pophive.utils.flash_tasks import flash_score_pophive_table
 
 logger = structlog.get_logger("pophive_pipeline")
 
@@ -155,8 +155,7 @@ def pophive():
         CONST.PIPELINE_ID, GLOBAL_CONST.PG_CONN_ID, config["drop_temp_tables"], config["file_ts"]
     )
 
-    # Runs after versioning so pophive_versioned.main_latest has this run's data.
-    flash_scoring = flash_score_pophive_table(crosswalk_table_name)
+    flash_scoring = make_flash_task(CONST.FLASH_SOURCE)(crosswalk_table_name, config["versioning_config"])
 
     (
         config
@@ -168,7 +167,7 @@ def pophive():
         >> run_completed
         >> versioning_tasks["before"]
     )
-    versioning_tasks["after"] >> flash_scoring >> cleanup
+    versioning_tasks["after"] >> [flash_scoring, cleanup]
 
 
 @task(pool="postgres_pool")

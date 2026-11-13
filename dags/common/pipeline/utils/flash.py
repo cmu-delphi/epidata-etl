@@ -1,41 +1,39 @@
-"""flash: generic port of the FlaSH anomaly-detection algorithm (outshines_sparky).
+"""flash: port of the FlaSH anomaly-ranking algorithm (outshines_sparky).
 
-Scores each `(signal, geo)` stream for anomalies by comparing its deviation
-from trend against how extreme other geos' deviations were that same day.
-Ported from `outshines_sparky/prod_run_func.py` (MySQL/pandas/multiprocessing)
-to vectorized polars, DB-free like `dp_noise.py` so it's unit-testable --
-callers do all Postgres I/O. See docs/FLASH.md for the full writeup.
+The module ranks each `(signal, geo)` stream by how extreme its newest values
+are, compared with the same-day deviations of its sibling geos.
+It has no database or Airflow dependency; `flash_task.py` does the I/O.
+See docs/FLASH.md for the design and the differences from the original.
 
-Pipeline: `compute_stream_diffs` -> `score_against_groups` -> `rank_and_filter`
--> `build_geo_avg` / `build_signal_counts`.
-
-Extra stratifying keys (e.g. pophive's `age_group`) get folded into the
-signal identity via `fold_extra_keys` first, so the rest of the algorithm
-never needs to know they exist.
-
-Not reproduced from the original: `multiprocessing` (replaced by vectorized
-polars) and a bug where its EVD accumulator got appended once per sibling
-instead of once per group.
+Pipeline: `fold_extra_keys` -> `compute_stream_diffs` -> `score_against_groups`
+-> `rank_and_filter` -> `build_geo_avg` / `build_signal_counts`.
 """
 
 from __future__ import annotations
 
 import random
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
 import polars as pl
 
-DEFAULT_WINDOWS: tuple[int, ...] = (1, 2, 4, 7, 14)
 DEFAULT_SIGNAL_SEPARATOR = "::"
+# The original gives a geo with no known population the value 2.
+MISSING_POPULATION = 2.0
 
 
 @dataclass(frozen=True)
 class FlashConfig:
-    """Tunables for `rank_and_filter`. `rng_seed`: None in production (fresh
-    shuffle each run); set in tests for determinism."""
+    """Tunables for one source.
 
-    windows: Sequence[int] = DEFAULT_WINDOWS
+    `step_days` is the spacing of the source's time grid (1 daily, 7 weekly).
+    `windows` are candidate anomaly lengths, in steps.
+    `rng_seed` is None in production and set in tests.
+    """
+
+    step_days: int = 1
+    windows: Sequence[int] = (1, 2, 4, 7, 14)
+    history_days: int = 60
     scoring_days: int = 14
     score_threshold: float = 0.99
     max_streams: int = 1000
@@ -44,7 +42,21 @@ class FlashConfig:
     rng_seed: int | None = None
 
 
-# --- extra-key handling ------------------------------------------------------
+@dataclass(frozen=True)
+class FlashSource:
+    """How one pipeline's versioned table maps onto flash.
+
+    `sibling_parents` maps each scored geo type to the geo type that groups
+    it (state -> hhs). A value of None makes each geo its own group, for
+    levels with too few parents to compare (hhs, census regions).
+    Geo types that are not keys are not scored.
+    """
+
+    pipeline_id: str
+    sibling_parents: Mapping[str, str | None]
+    extra_key_cols: Sequence[str] = field(default_factory=tuple)
+    excluded_fill_methods: Sequence[str] = field(default_factory=tuple)
+    config: FlashConfig = field(default_factory=FlashConfig)
 
 
 def fold_extra_keys(
@@ -54,32 +66,41 @@ def fold_extra_keys(
     extra_key_cols: Sequence[str] = (),
     separator: str = DEFAULT_SIGNAL_SEPARATOR,
 ) -> pl.DataFrame:
-    """Fold extra stratifying keys into the signal identity, e.g.
-    `"covid_n_ed"` + age_group `"65+"` -> `"covid_n_ed::65+"`. Original
-    columns are kept as passthrough metadata. No-op if `extra_key_cols` is
-    empty."""
+    """Fold extra stratifying keys into the signal identity.
+
+    `"covid_n_ed"` with age_group `"65+"` becomes `"covid_n_ed::65+"`.
+    The original columns stay in the frame.
+    """
     if not extra_key_cols:
         return df
-    parts = [pl.col(signal_col).cast(pl.Utf8)] + [pl.col(c).cast(pl.Utf8) for c in extra_key_cols]
+    parts = [pl.col(signal_col).cast(pl.Utf8)] + [pl.col(col).cast(pl.Utf8) for col in extra_key_cols]
     return df.with_columns(pl.concat_str(parts, separator=separator).alias(signal_col))
 
 
-# --- stage 1: per-stream diffs -----------------------------------------------
-
-
-def _densify_daily(df: pl.DataFrame, *, key_cols: Sequence[str], time_col: str, value_col: str) -> pl.DataFrame:
-    """Reindex each stream to a dense daily calendar within its own [min, max]
-    range, so positional rolling/shift ops below aren't fooled by date gaps."""
+def _densify(
+    df: pl.DataFrame, *, key_cols: Sequence[str], time_col: str, value_col: str, step_days: int
+) -> pl.DataFrame:
+    """Reindex each stream to a dense grid in its own [min, max] range."""
     bounds = df.group_by(key_cols).agg(
         pl.col(time_col).min().alias("_min_date"),
         pl.col(time_col).max().alias("_max_date"),
     )
     dense_index = (
-        bounds.with_columns(pl.date_ranges(pl.col("_min_date"), pl.col("_max_date"), interval="1d").alias(time_col))
-        .explode(time_col)
+        bounds.with_columns(
+            pl.date_ranges(pl.col("_min_date"), pl.col("_max_date"), interval=f"{step_days}d").alias(time_col)
+        )
+        .explode(time_col, empty_as_null=True)
         .drop("_min_date", "_max_date")
     )
-    return dense_index.join(df.select(*key_cols, time_col, value_col), on=[*key_cols, time_col], how="left")
+    dense = dense_index.join(df.select(*key_cols, time_col, value_col), on=[*key_cols, time_col], how="left")
+    observed = dense.get_column(value_col).is_not_null().sum()
+    expected = df.get_column(value_col).is_not_null().sum()
+    if observed != expected:
+        raise ValueError(
+            f"{expected - observed} observations are off the {step_days}-day grid of their stream; "
+            "check FlashConfig.step_days"
+        )
+    return dense
 
 
 def compute_stream_diffs(
@@ -88,84 +109,72 @@ def compute_stream_diffs(
     key_cols: Sequence[str],
     time_col: str,
     value_col: str,
-    windows: Sequence[int] = DEFAULT_WINDOWS,
+    windows: Sequence[int],
+    step_days: int = 1,
     weight_col: str | None = None,
 ) -> pl.DataFrame:
-    """Leave-window-out deviation from trend, per stream/window/offset/date.
+    """Leave-window-out deviation from the stream mean.
 
-    For each stream and window length `w`, at every day `i` with an observed
-    value: `diff[i, k] = observed[i+k] - mean(stream excluding [i, i+w))` for
-    k in 0..w-1, scaled by `log(#observations)` (times `log(weight_col)` if
-    given, e.g. population). The last day of each stream's range never
-    appears as a window start (guards against a still-arriving final day),
-    matching the original.
+    For each stream, window length `w` (in steps) and window start `i`:
+    `diff[i, k] = observed[i + k] - mean(stream without [i, i + w))` for k in
+    0..w-1, times `log(#observations)` and, with `weight_col`, `log(weight)`.
+    A window starts only at an observed value.
+    The last step of a stream is never in a window, as in the original, so a
+    newest value that is still arriving is not scored.
 
-    Returns a long frame: `key_cols`, `time_col`, `window_days`, `offset`
-    (0..window_days-1), `diff`.
+    Returns a long frame: `key_cols`, `time_col` (the window start),
+    `window_days`, `offset` (in steps) and `diff`.
     """
     if not windows:
         raise ValueError("windows must be non-empty")
-    if any(w < 1 for w in windows):
+    if any(window < 1 for window in windows):
         raise ValueError(f"window sizes must be >= 1, got {windows!r}")
+    key_cols = list(key_cols)
 
-    weight_lookup = None
-    if weight_col is not None:
-        # Pulled pre-densify so a reindex-introduced gap day doesn't null it out.
-        weight_lookup = df.select([*key_cols, weight_col]).unique(subset=list(key_cols), keep="first")
-
-    d = _densify_daily(df, key_cols=key_cols, time_col=time_col, value_col=value_col)
-    d = d.sort([*key_cols, time_col])
-    d = d.with_columns(
-        pl.col(value_col).is_not_null().alias("_notnull"),
+    dense = _densify(df, key_cols=key_cols, time_col=time_col, value_col=value_col, step_days=step_days).sort(
+        [*key_cols, time_col]
+    )
+    dense = dense.with_columns(
         pl.col(value_col).fill_null(0.0).alias("_filled"),
-    )
-    d = d.with_columns(
+        pl.col(value_col).is_not_null().cast(pl.Int64).alias("_observed"),
+    ).with_columns(
         pl.col("_filled").sum().over(key_cols).alias("_total_sum"),
-        pl.col("_notnull").cast(pl.Int64).sum().over(key_cols).alias("_total_count"),
+        pl.col("_observed").sum().over(key_cols).alias("_total_count"),
+        pl.int_range(pl.len()).over(key_cols).alias("_position"),
+        pl.len().over(key_cols).alias("_length"),
     )
 
-    scale_expr = pl.col("_total_count").cast(pl.Float64).log()
+    scale = pl.col("_total_count").cast(pl.Float64).log()
     if weight_col is not None:
-        d = d.join(weight_lookup, on=list(key_cols), how="left")
-        scale_expr = pl.col(weight_col).cast(pl.Float64).log() * scale_expr
-    d = d.with_columns(scale_expr.alias("_scale"))
+        weights = df.select([*key_cols, weight_col]).unique(subset=key_cols, keep="first")
+        dense = dense.join(weights, on=key_cols, how="left")
+        scale = scale * pl.col(weight_col).cast(pl.Float64).log()
+    dense = dense.with_columns(scale.alias("_scale"))
 
     frames = []
-    for w in windows:
-        trailing_sum = pl.col("_filled").rolling_sum(window_size=w).over(key_cols, order_by=time_col)
-        trailing_count = pl.col("_notnull").cast(pl.Int64).rolling_sum(window_size=w).over(key_cols, order_by=time_col)
-        dw = d.with_columns(
-            trailing_sum.shift(-(w - 1)).over(key_cols, order_by=time_col).alias("_leading_sum"),
-            trailing_count.shift(-(w - 1)).over(key_cols, order_by=time_col).alias("_leading_count"),
+    for window in windows:
+        # Sums over [i, i + window), aligned to the window start.
+        window_sum = pl.col("_filled").rolling_sum(window_size=window).shift(-(window - 1)).over(key_cols)
+        window_count = pl.col("_observed").rolling_sum(window_size=window).shift(-(window - 1)).over(key_cols)
+        rest_count = pl.col("_total_count") - window_count
+        windowed = dense.with_columns(
+            pl.when(rest_count > 0).then((pl.col("_total_sum") - window_sum) / rest_count).alias("_predict")
         )
-        dw = dw.with_columns(
-            (
-                (pl.col("_total_sum") - pl.col("_leading_sum")) / (pl.col("_total_count") - pl.col("_leading_count"))
-            ).alias("_predict")
-        )
-        offset_cols = []
-        for k in range(w):
-            shifted = pl.col(value_col).shift(-k).over(key_cols, order_by=time_col)
-            col_name = f"_offset_{k}"
-            dw = dw.with_columns(((shifted - pl.col("_predict")) * pl.col("_scale")).alias(col_name))
-            offset_cols.append(col_name)
-        # Keep rows where the window fully fits in-frame and this day's own
-        # value is observed. Mid-window NaNs propagate as null diffs instead.
-        dw = dw.filter(pl.col("_leading_count").is_not_null() & pl.col(value_col).is_not_null())
-        long = (
-            dw.select([*key_cols, time_col, *offset_cols])
+        offset_cols = [f"_offset_{offset}" for offset in range(window)]
+        windowed = windowed.with_columns(
+            ((pl.col(value_col).shift(-offset).over(key_cols) - pl.col("_predict")) * pl.col("_scale")).alias(name)
+            for offset, name in enumerate(offset_cols)
+        ).filter((pl.col("_position") + window <= pl.col("_length") - 1) & pl.col(value_col).is_not_null())
+        frames.append(
+            windowed.select([*key_cols, time_col, *offset_cols])
             .unpivot(index=[*key_cols, time_col], on=offset_cols, variable_name="_offset_name", value_name="diff")
             .with_columns(
                 pl.col("_offset_name").str.strip_prefix("_offset_").cast(pl.Int64).alias("offset"),
-                pl.lit(w, dtype=pl.Int64).alias("window_days"),
+                pl.lit(window * step_days, dtype=pl.Int64).alias("window_days"),
             )
             .drop("_offset_name")
         )
-        frames.append(long)
     return pl.concat(frames)
-
-
-# --- stage 2+3: pool into comparison groups, score cross-sectionally --------
 
 
 def score_against_groups(
@@ -173,231 +182,180 @@ def score_against_groups(
     sibling_groups_df: pl.DataFrame,
     *,
     key_cols: Sequence[str],
-    geo_key_cols: Sequence[str] = ("geo_type", "geo_value"),
-    group_col: str = "group",
-    level_col: str = "parent_geo_type",
-    scoring_cutoff: object | None = None,
+    geo_type_col: str = "geo_type",
+    geo_value_col: str = "geo_value",
+    group_col: str = "sibling_group",
     time_col: str = "time_value",
+    scoring_cutoff: object | None = None,
 ) -> pl.DataFrame:
-    """Pool streams into comparison groups and score each cross-sectionally.
+    """Score each stream against the other sibling groups of its geo type.
 
-    `sibling_groups_df`: one row per `geo_key_cols` combo, with `group_col`
-    (comparison group id, e.g. an HHS region) and `level_col` (grouping
-    level, e.g. `"hhs"`) -- `level_col` is in every join key so a state-level
-    stream's cross-section never mixes with HHS-level groups.
+    A cell is one (signal, geo type, window, offset, date).
+    In a cell, each sibling group is reduced to its largest absolute diff.
+    The score of a stream in the cell is the fraction of the *other* groups
+    whose largest diff is smaller than the stream's own absolute diff.
+    A HIGH score is more anomalous: 1.0 means the stream beat every other
+    group on that day.
+    The cell scores are averaged over the observed offsets to give one score
+    per (stream, window, date).
 
-    Per (non-geo keys, window, offset, date, level): pool `max(abs(diff))`
-    per group, then score each stream's own diff as `(# groups exceeding it)
-    / (# groups)`. A stream's own group is included in its own cross-section,
-    so the most-extreme member of a group scores 0 (nothing exceeds it).
-    Averaged over `offset` -> one score per (stream, window, date).
+    Most flagged rows tie at a score of 1.0, so the result also has `margin`:
+    the stream's absolute diff divided by the largest diff of any other
+    group, averaged the same way. A margin of 3 means the stream was 3 times
+    as extreme as the runner-up group. It orders rows with equal scores.
 
-    `scoring_cutoff` restricts which of the stream's own diffs get scored;
-    the comparison pool is always built from every date in `diffs_df`.
+    `sibling_groups_df` has one row per geo: `geo_type_col`, `geo_value_col`
+    and `group_col`.
+    `scoring_cutoff` limits which dates are scored; the comparison pool always
+    uses every date in `diffs_df`.
+    Cells with a single group have nothing to compare and get no score.
     """
-    geo_key_cols = list(geo_key_cols)
-    non_geo_keys = [c for c in key_cols if c not in geo_key_cols]
-    # "window_days" not "window": the latter is a reserved SQL keyword.
-    cell_cols = [*non_geo_keys, level_col, "window_days", "offset", time_col]
+    key_cols = list(key_cols)
+    geo_cols = [geo_type_col, geo_value_col]
+    other_keys = [col for col in key_cols if col not in geo_cols]
+    cell_cols = [*other_keys, geo_type_col, "window_days", "offset", time_col]
 
-    membership = sibling_groups_df.select([*geo_key_cols, level_col, group_col]).unique()
-    joined = diffs_df.join(membership, on=geo_key_cols, how="inner")
-
-    pooled = joined.group_by([*cell_cols, group_col]).agg(pl.col("diff").abs().max().alias("pooled_abs_max"))
-
-    own = joined
-    if scoring_cutoff is not None:
-        own = own.filter(pl.col(time_col) >= scoring_cutoff)
-
-    # Join on cell_cols alone fans out to one row per (own row, group) --
-    # the cross-section -- since `pooled` has one row per (cell, group).
-    cross = own.join(pooled, on=cell_cols, how="inner")
-    cross = cross.with_columns((pl.col("pooled_abs_max") > pl.col("diff").abs()).alias("_exceeds"))
-    cell_scores = cross.group_by([*key_cols, "window_days", "offset", time_col]).agg(
-        (pl.col("_exceeds").sum() / pl.len()).alias("_cell_score")
+    membership = sibling_groups_df.select([*geo_cols, group_col]).unique(subset=geo_cols)
+    joined = (
+        diffs_df.drop_nulls("diff")
+        .join(membership, on=geo_cols, how="inner")
+        .with_columns(pl.col("diff").abs().alias("_abs"))
     )
-    return cell_scores.group_by([*key_cols, "window_days", time_col]).agg(pl.col("_cell_score").mean().alias("score"))
 
+    pooled = joined.group_by([*cell_cols, group_col]).agg(pl.col("_abs").max())
+    cell_leaders = pooled.group_by(cell_cols).agg(
+        pl.col(group_col).sort_by("_abs", descending=True).first().alias("_top_group"),
+        pl.col("_abs").max().alias("_top"),
+        pl.col("_abs").top_k(2).min().alias("_second"),
+    )
+    own = joined if scoring_cutoff is None else joined.filter(pl.col(time_col) >= scoring_cutoff)
+    own = (
+        own.join(cell_leaders, on=cell_cols, how="left")
+        .with_columns(
+            pl.when(pl.col(group_col) == pl.col("_top_group"))
+            .then(pl.col("_second"))
+            .otherwise(pl.col("_top"))
+            .alias("_other_max")
+        )
+        # 0 / 0 is a stream that did not move among groups that did not move.
+        .with_columns((pl.col("_abs") / pl.col("_other_max")).fill_nan(0.0).alias("_cell_margin"))
+    )
 
-# --- SQL builders for the two Postgres-side lookups (executed by the caller) -
-
-
-def sibling_groups_sql(crosswalk_table_name: str, level_to_parent: Mapping[str, str]) -> tuple[str, dict]:
-    """(sql, params) for sibling-group membership, from `{crosswalk_table_name}_pairs`.
-
-    One branch per `geo_type -> parent_geo_type` pair; `group` is
-    `f"{parent_geo_type}:{parent_value}"`. A geo type absent from
-    `level_to_parent` (e.g. "nation") gets no sibling group and is excluded
-    from `score_against_groups` scoring.
-    """
-    if not level_to_parent:
-        raise ValueError("level_to_parent must be non-empty")
-    branches = []
-    params: dict = {}
-    for i, (geo_type, parent_geo_type) in enumerate(sorted(level_to_parent.items())):
-        branches.append(f"""
-SELECT %(geo_type_{i})s AS geo_type, from_val AS geo_value, %(parent_{i})s AS parent_geo_type,
-       (%(parent_{i})s || ':' || to_val) AS "group"
-FROM {crosswalk_table_name}_pairs
-WHERE from_type = %(geo_type_{i})s AND to_type = %(parent_{i})s
-""")
-        params[f"geo_type_{i}"] = geo_type
-        params[f"parent_{i}"] = parent_geo_type
-    return "\nUNION ALL\n".join(branches), params
-
-
-def population_sql(crosswalk_table_name: str, geo_types: Collection[str]) -> tuple[str, dict]:
-    """(sql, params) for per-geo population, from `{crosswalk_table_name}_geo_pop`
-    (the same table `run_geomap` uses; see docs/FLASH.md for why not
-    `delphi_population`)."""
-    if not geo_types:
-        raise ValueError("geo_types must be non-empty")
-    sql = f"""
-SELECT geo_type, geo_val AS geo_value, pop AS population
-FROM {crosswalk_table_name}_geo_pop
-WHERE geo_type = ANY(%(geo_types)s)
-"""
-    return sql, {"geo_types": sorted(geo_types)}
-
-
-# --- stage 4: rank, threshold, backfill, insurance canaries -----------------
+    # One sort replaces a stream-by-group cross join. In a cell sorted by
+    # (_abs, _is_pool), the running count of pool rows at a stream row is the
+    # number of groups strictly below it. The stream's own group is never
+    # below it, so the count already leaves that group out.
+    stacked = pl.concat(
+        [
+            own.select([*cell_cols, geo_value_col, "_abs", "_cell_margin"]).with_columns(
+                pl.lit(0, dtype=pl.Int64).alias("_is_pool")
+            ),
+            pooled.select([*cell_cols, "_abs"]).with_columns(pl.lit(1, dtype=pl.Int64).alias("_is_pool")),
+        ],
+        how="diagonal",
+    ).sort([*cell_cols, "_abs", "_is_pool"])
+    cell_scores = (
+        stacked.with_columns(
+            pl.col("_is_pool").cum_sum().over(cell_cols).alias("_groups_below"),
+            pl.col("_is_pool").sum().over(cell_cols).alias("_groups"),
+        )
+        .filter((pl.col("_is_pool") == 0) & (pl.col("_groups") > 1))
+        .with_columns((pl.col("_groups_below") / (pl.col("_groups") - 1)).alias("_cell_score"))
+    )
+    return cell_scores.group_by([*key_cols, "window_days", time_col]).agg(
+        pl.col("_cell_score").mean().alias("score"),
+        pl.col("_cell_margin").mean().alias("margin"),
+    )
 
 
 def rank_and_filter(
     scores_df: pl.DataFrame,
-    previous_run_df: pl.DataFrame | None,
     *,
     stream_key_cols: Sequence[str],
-    signal_col: str,
-    geo_type_col: str,
-    time_col: str,
+    geo_type_col: str = "geo_type",
+    geo_value_col: str = "geo_value",
+    time_col: str = "time_value",
     score_col: str = "score",
+    margin_col: str = "margin",
     config: FlashConfig = FlashConfig(),
 ) -> pl.DataFrame:
-    """Port of `save_upload`: rank, threshold, backfill, canary-splice.
+    """Reduce the scores to the ranked list a reviewer reads.
 
-    - Keeps rows from streams whose max score clears `config.score_threshold`
-      (capped at `config.max_streams`), plus one forced row per stream in
-      `config.backfill_geo_types` regardless of threshold (e.g. "state", so a
-      map view always has a value per state).
-    - Carries forward `previous_run_df` rows for signals not recomputed
-      this run.
-    - Samples up to `config.insurance_sample_n` "insurance" rows from streams
-      that didn't make the cut and splices one per ~10-row chunk at a random
-      position -- a canary that downstream consumption is still working.
-    - Assigns a final 1-indexed `rank`.
-    - New rows get `reviewed = 0`; carried-forward rows keep their prior value.
+    "Best" below means the highest score, then the highest margin.
+
+    - Keeps the best window per (stream, date).
+    - Keeps the rows above `config.score_threshold` of the
+      `config.max_streams` best streams.
+    - Adds the best row of every stream in `config.backfill_geo_types`, so a
+      map of those geos is never blank.
+    - Orders the list by geo (the geo with the best row first), then best
+      row first inside a geo.
+    - Splices one "insurance" row from an unflagged geo into each block of 10
+      rows, at a random position. Reviewers should mark these unremarkable;
+      it is a check on the ranking and on the reviewers.
+    - Adds `reviewed` (always 0, the dashboard owns review state) and a
+      1-indexed `rank`.
     """
     stream_key_cols = list(stream_key_cols)
-    if "reviewed" not in scores_df.columns:
-        scores_df = scores_df.with_columns(pl.lit(0, dtype=pl.Int64).alias("reviewed"))
-    if scores_df.is_empty():
-        considered_signals: set = set()
-    else:
-        considered_signals = set(scores_df.get_column(signal_col).unique().to_list())
+    row_key = [*stream_key_cols, time_col]
+    geo_cols = [geo_type_col, geo_value_col]
+    rng = random.Random(config.rng_seed)
 
-    # Tie-break every sort on the full stream key so rng_seed-determinism
-    # doesn't depend on polars' unstable tie order.
-    sort_desc = [True] + [False] * len(stream_key_cols)
-    max_score = scores_df.group_by(stream_key_cols).agg(pl.col(score_col).max().alias("_max_score"))
+    quality = [score_col, margin_col]
+    best = scores_df.sort(
+        [*quality, *row_key, "window_days"], descending=[True, True] + [False] * (len(row_key) + 1)
+    ).unique(subset=row_key, keep="first", maintain_order=True)
+
     top_streams = (
-        max_score.filter(pl.col("_max_score") > config.score_threshold)
-        .sort(["_max_score", *stream_key_cols], descending=sort_desc)
+        best.unique(subset=stream_key_cols, keep="first", maintain_order=True)
+        .filter(pl.col(score_col) > config.score_threshold)
         .head(config.max_streams)
     )
-    top_rows = scores_df.join(top_streams.select(stream_key_cols), on=stream_key_cols, how="inner").filter(
+    flagged = best.join(top_streams.select(stream_key_cols), on=stream_key_cols, how="semi").filter(
         pl.col(score_col) > config.score_threshold
     )
-
-    backfill_rows = scores_df.clear()
-    if config.backfill_geo_types:
-        backfill_candidates = scores_df.filter(pl.col(geo_type_col).is_in(list(config.backfill_geo_types)))
-        if not backfill_candidates.is_empty():
-            backfill_rows = (
-                backfill_candidates.sort(score_col, descending=True)
-                .group_by(stream_key_cols, maintain_order=True)
-                .head(1)
-            )
-
-    full = pl.concat([top_rows, backfill_rows], how="diagonal_relaxed").unique(
-        subset=[*stream_key_cols, time_col], keep="first"
+    backfill = best.filter(pl.col(geo_type_col).is_in(list(config.backfill_geo_types))).unique(
+        subset=stream_key_cols, keep="first", maintain_order=True
+    )
+    ranked = (
+        pl.concat([flagged, backfill])
+        .unique(subset=row_key, keep="first", maintain_order=True)
+        # `best` order is best row first, so a row index ranks rows by quality.
+        .join(best.select(row_key).with_row_index("_quality_rank"), on=row_key, how="left")
+        .with_columns(pl.col("_quality_rank").min().over(geo_cols).alias("_geo_rank"))
+        .sort(["_geo_rank", "_quality_rank"])
+        .drop("_geo_rank", "_quality_rank")
+        .with_columns(pl.int_range(pl.len()).cast(pl.Float64).alias("_order"))
     )
 
-    carry_forward = previous_run_df.clear() if previous_run_df is not None else scores_df.clear()
-    if previous_run_df is not None and not previous_run_df.is_empty():
-        carry_forward = previous_run_df.filter(~pl.col(signal_col).is_in(list(considered_signals)))
+    insurance_pool = best.join(ranked.select(geo_cols).unique(), on=geo_cols, how="anti")
+    n_streams = ranked.select(stream_key_cols).n_unique()
+    n_insurance = min(config.insurance_sample_n, n_streams // 10, ranked.height // 10, insurance_pool.height)
+    if n_insurance > 0:
+        # Block b holds rows 10b..10b+9; the row lands before position 1..8.
+        positions = [block * 10 + rng.randint(1, 8) - 0.5 for block in range(n_insurance)]
+        insurance = insurance_pool.sample(n_insurance, seed=rng.randint(0, 2**31 - 1)).with_columns(
+            pl.Series("_order", positions, dtype=pl.Float64)
+        )
+        ranked = pl.concat([ranked, insurance]).sort("_order")
 
-    # diagonal_relaxed: null-fill rather than require identical schemas
-    # across runs.
-    full = pl.concat([full, carry_forward], how="diagonal_relaxed")
-
-    # Insurance pool: rows whose geo never made it into `full`, cross-signal,
-    # sized to ~10% of the surviving stream count.
-    geo_value_col = next((c for c in stream_key_cols if c not in (signal_col, geo_type_col)), None)
-    insurance_pool = scores_df
-    if geo_value_col is not None and not full.is_empty():
-        full_geos = full.select(geo_value_col).unique()
-        insurance_pool = scores_df.join(full_geos, on=geo_value_col, how="anti")
-    n_streams = full.select(stream_key_cols).unique().height if not full.is_empty() else 0
-    sample_n = min(config.insurance_sample_n, insurance_pool.height, max(n_streams // 10, 0))
-    rng = random.Random(config.rng_seed)
-    insurance_rows = []
-    if sample_n > 0:
-        pool_rows = insurance_pool.sort(stream_key_cols).to_dicts()
-        insurance_rows = rng.sample(pool_rows, sample_n)
-
-    ranked = full.sort([score_col, *stream_key_cols], descending=sort_desc).to_dicts()
-    spliced = []
-    for chunk_start in range(0, len(ranked), 10):
-        chunk = ranked[chunk_start : chunk_start + 10]
-        canary_idx = chunk_start // 10
-        if canary_idx < len(insurance_rows):
-            insert_at = rng.randint(1, min(8, len(chunk)))
-            chunk = [*chunk[:insert_at], insurance_rows[canary_idx], *chunk[insert_at:]]
-        spliced.extend(chunk)
-
-    seen = set()
-    deduped = []
-    for row in spliced:
-        dedup_key = tuple(row[c] for c in (time_col, *stream_key_cols))
-        if dedup_key in seen:
-            continue
-        seen.add(dedup_key)
-        deduped.append(row)
-    for i, row in enumerate(deduped, start=1):
-        row["rank"] = i
-
-    if not deduped:
-        return full.with_columns(pl.lit(None, dtype=pl.Int64).alias("rank")).clear()
-    return pl.DataFrame(deduped)
-
-
-# --- stage 5: summary tables --------------------------------------------------
+    return ranked.drop("_order").with_columns(
+        pl.lit(0, dtype=pl.Int64).alias("reviewed"),
+        pl.int_range(1, pl.len() + 1, dtype=pl.Int64).alias("rank"),
+    )
 
 
 def build_geo_avg(
-    scores_df: pl.DataFrame,
+    ranked_df: pl.DataFrame,
     *,
     geo_type_col: str = "geo_type",
     geo_value_col: str = "geo_value",
     score_col: str = "score",
 ) -> pl.DataFrame:
-    """Average score per geo (for a map-coloring view), excluding exact-1.0
-    (totally unremarkable) rows. Flat per-`(geo_type, geo_value)` -- no
-    cross-level blending like the original's county-map backfill; a future
-    dashboard can join this against the geo hierarchy if it needs that."""
-    return (
-        scores_df.filter(pl.col(score_col) < 1.0)
-        .group_by([geo_type_col, geo_value_col])
-        .agg(pl.col(score_col).mean().alias("average_score"))
-    )
+    """Average score per geo over the ranked list, for map coloring."""
+    return ranked_df.group_by([geo_type_col, geo_value_col]).agg(pl.col(score_col).mean().alias("average_score"))
 
 
-def build_signal_counts(
-    scores_df: pl.DataFrame,
-    *,
-    signal_col: str = "signal",
-) -> pl.DataFrame:
-    """Count of scored rows per signal (the original called this table
-    `flash_signal_avg`, but it's a count, not an average)."""
-    return scores_df.group_by(signal_col).agg(pl.len().alias("count"))
+def build_signal_counts(ranked_df: pl.DataFrame, *, signal_col: str = "signal") -> pl.DataFrame:
+    """Number of ranked rows per signal."""
+    return ranked_df.group_by(signal_col).agg(pl.len().alias("count"))

@@ -16,6 +16,7 @@ from dags.common.core.queue_ts import nominal_ts_from_key
 from dags.common.pipeline.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
 from dags.common.pipeline.utils.crosswalk import resolve_crosswalk_table_task
+from dags.common.pipeline.utils.flash_task import make_flash_task
 from dags.common.pipeline.utils.helper_functions import (
     drop_temp_tables_by_pattern,
     get_asset_metadata,
@@ -151,7 +152,9 @@ def nssp():
         logger.info("Sending slack notification for nssp", channel=CONST.SLACK_CHANNEL)
         SlackNotifier(slack_conn_id=CONST.NSSP_SLACK_CONN_ID, channel=CONST.SLACK_CHANNEL, text=text).notify({})
 
-    versioning_tasks["after"] >> [_cleanup, notify_slack(config["table_prefix"])]
+    flash_scoring = make_flash_task(CONST.FLASH_SOURCE)(crosswalk_table_name, config["versioning_config"])
+
+    versioning_tasks["after"] >> [_cleanup, notify_slack(config["table_prefix"]), flash_scoring]
 
 
 nssp()

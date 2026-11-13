@@ -6,6 +6,7 @@ import pendulum
 from airflow.sdk import Asset
 
 from dags.common.core.constants import ASSET_SUFFIX, RUNTIME_ENVIRONMENT
+from dags.common.pipeline.utils.flash import FlashConfig, FlashSource
 
 PIPELINE_ID = "nssp"
 ASSET_NAME = f"{PIPELINE_ID}_{ASSET_SUFFIX}"
@@ -118,6 +119,33 @@ VERSIONING_SCHEMA = {
     "partition_values": None,
     # "partition_values": list(SIGNALS_MAP.values()),
 }
+
+# flash anomaly ranking, see docs/FLASH.md. NSSP is weekly.
+FLASH_SOURCE = FlashSource(
+    pipeline_id=PIPELINE_ID,
+    # Sub-state geos compare against the other states' geos of the same type.
+    # Levels with few members compare geo against geo. The nation is a single
+    # stream with nothing to compare.
+    sibling_parents={
+        "state": "hhs",
+        "county": "state",
+        "msa": "state",
+        "hrr": "state",
+        "hsa_nci": "state",
+        "hhs": None,
+        "census_division": None,
+        "census_region": None,
+    },
+    # The rolled-up geos have zero- and ave-filled variants. Zero-filling fakes drops.
+    excluded_fill_methods=["zero"],
+    config=FlashConfig(
+        step_days=7,
+        windows=(1, 2, 4),
+        history_days=182,
+        scoring_days=28,
+        backfill_geo_types=["state"],
+    ),
+)
 
 # Ignore these files during backfill. These can either be temporary or permanent
 # workarounds. Try to annotate a quick reason why files are ignored.

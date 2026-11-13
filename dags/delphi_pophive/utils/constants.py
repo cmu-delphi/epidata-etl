@@ -5,6 +5,7 @@ import os
 from airflow.sdk import Asset
 
 from dags.common.core.constants import ASSET_SUFFIX, RUNTIME_ENVIRONMENT
+from dags.common.pipeline.utils.flash import FlashConfig, FlashSource
 
 # airflow config
 PIPELINE_ID = "pophive"
@@ -33,43 +34,23 @@ CROSSWALK_VERSION = 20251017
 
 DATE_COLUMN_NAME = "time_value"
 
-# flash (anomaly detection, dags/common/pipeline/utils/flash.py) config.
-# age_group is folded into the signal identity via flash.fold_extra_keys.
-FLASH_EXTRA_KEY_COLS = ["age_group"]
-# hhs has zero/ave fill_method variants (state/nation only have "source");
-# zero-filling would fake anomalies, so score the ave-filled variant.
-FLASH_EXCLUDED_FILL_METHODS = ["zero"]
-# Sibling/comparison groups: state -> hhs -> nation. Nation has no parent,
-# so it's excluded from scoring.
-FLASH_SIBLING_PARENTS = {"state": "hhs", "hhs": "nation"}
-# Force-include every state's top-scoring day so a map view is never blank.
-FLASH_BACKFILL_GEO_TYPES = ["state"]
-FLASH_HISTORY_DAYS = 60
-FLASH_SCORES_TABLE = "flash_scores"
-FLASH_GEO_AVG_TABLE = "flash_geo_avg"
-FLASH_SIGNAL_COUNTS_TABLE = "flash_signal_counts"
-
-FLASH_SCORES_COLUMN_TYPES = {
-    "signal": "TEXT",
-    "geo_type": "TEXT",
-    "geo_value": "TEXT",
-    "age_group": "TEXT",
-    "time_value": "DATE",
-    "window_days": "INT",
-    "value": "DOUBLE PRECISION",
-    "score": "DOUBLE PRECISION",
-    "reviewed": "INT",
-    "rank": "INT",
-}
-FLASH_GEO_AVG_COLUMN_TYPES = {
-    "geo_type": "TEXT",
-    "geo_value": "TEXT",
-    "average_score": "DOUBLE PRECISION",
-}
-FLASH_SIGNAL_COUNTS_COLUMN_TYPES = {
-    "signal": "TEXT",
-    "count": "BIGINT",
-}
+# flash anomaly ranking, see docs/FLASH.md. Pophive is weekly.
+FLASH_SOURCE = FlashSource(
+    pipeline_id=PIPELINE_ID,
+    # States compare against the other HHS regions; HHS regions against each
+    # other. The nation is a single stream with nothing to compare.
+    sibling_parents={"state": "hhs", "hhs": None},
+    extra_key_cols=["age_group"],
+    # HHS has zero- and ave-filled variants. Zero-filling fakes drops.
+    excluded_fill_methods=["zero"],
+    config=FlashConfig(
+        step_days=7,
+        windows=(1, 2, 4),
+        history_days=182,
+        scoring_days=28,
+        backfill_geo_types=["state"],
+    ),
+)
 
 AGE_GROUPS_MAP = {
     "<1 Years": "<1",
