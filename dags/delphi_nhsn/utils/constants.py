@@ -40,6 +40,8 @@ EXTRACT_ONLY_GEOS = [
     "nation",
     "hhs",
 ]
+# Geos the source reports directly; everything else is geomapped (delphi_derived).
+SOURCE_GEOS = list(EXTRACT_ONLY_GEOS)
 LONG_TABLE_PRIMARY_KEYS = ["signal", "geo_type", "geo_value", "fill_method", "time_value"]
 LONG_TABLE_COLUMN_TYPES = {
     "signal": "TEXT",

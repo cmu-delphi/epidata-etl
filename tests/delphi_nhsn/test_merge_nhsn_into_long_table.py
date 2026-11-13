@@ -9,11 +9,11 @@ from dags.delphi_nhsn.utils import nhsn_tasks
         ("state", "source"),
         ("hhs", "source"),
         ("nation", "source"),
-        ("census_region", "zero"),
-        ("census_division", "zero"),
+        ("census_region", "ave"),
+        ("census_division", "ave"),
     ],
 )
-def test_fill_method_follows_extract_only_geos(mocker, geo_res, expected_fill):
+def test_fill_method_follows_source_geos(mocker, geo_res, expected_fill):
     hook_cls = mocker.patch.object(nhsn_tasks, "PostgresHookDelphi")
 
     nhsn_tasks.merge_nhsn_into_long_table("staging", "some_signal", geo_res, "main", "20250110")
