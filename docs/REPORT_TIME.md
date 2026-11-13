@@ -109,7 +109,7 @@ Fluview's pull asset skips it and emits only S3 keys.
 
 ### Claims
 
-Claims has no raw S3 file. It versions on the Vendor delivery time in the
+Claims has no raw S3 file. It versions on the vendor's delivery time in the
 filename. For `EDI_AGG_INPATIENT_20201125_1451CDT.csv.gz`:
 
 1. `parse_claims_ftp_filename` (`claims_utils.py`) parses it as

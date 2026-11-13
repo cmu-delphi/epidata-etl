@@ -175,7 +175,7 @@ uv run tools/etl.py s3 sync dev:nssp/ /tmp/nssp-mirror --delete
 # Per-source table of dev vs prod raw keys (also `just s3-drift`).
 uv run tools/etl.py s3 drift
 
-# Vendor SFTP helpers (use CLAIMS_* env vars, not the profile system).
+# Claims SFTP helpers (use CLAIMS_* env vars, not the profile system; CLAIMS_DIR is the vendor directory).
 uv run tools/etl.py sftp ls --n 20
 uv run tools/etl.py sftp ls --date 2026-03-15
 uv run tools/etl.py sftp get <filename>
