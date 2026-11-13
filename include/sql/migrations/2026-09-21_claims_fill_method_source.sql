@@ -1,5 +1,5 @@
 -- =============================================================================
--- 0012: claims fill_method '' -> 'source' / 'zero'
+-- claims fill_method '' -> 'source' / 'zero'
 --
 -- censor_ratio_insert.sql stamped fill_method as '{{ params.fill_method }}',
 -- but the claims DAG never passed that param, so Jinja rendered an empty

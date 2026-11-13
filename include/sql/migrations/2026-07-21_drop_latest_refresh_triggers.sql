@@ -1,5 +1,5 @@
 -- =============================================================================
--- 0004: drop the per-statement _latest refresh triggers
+-- drop the per-statement _latest refresh triggers
 --
 -- The after_anything_<dag>_<table> triggers refreshed <table>_latest on every
 -- INSERT / UPDATE / DELETE statement (AFTER ... FOR EACH STATEMENT), inside the

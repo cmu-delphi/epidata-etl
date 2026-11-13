@@ -1,5 +1,5 @@
 -- =============================================================================
--- 0006: add API filter indices to nwss_versioned.aux_data
+-- add API filter indices to nwss_versioned.aux_data
 --
 -- The API exposes pcr_gene_target_agg, state_territory, county_fips, and
 -- counties_served as filterable columns on the aux_data table. Without indices
