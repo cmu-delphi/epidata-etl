@@ -13,7 +13,7 @@ LONG = f"claims_long_out__{CONSTS.DEFAULT_DS_NODASH}"
 GEO_TYPES = ["county", "hrr", "msa", "hhs", "state", "census_region", "census_division", "nation"]
 
 
-def test_native_geos_are_source_and_geomapped_geos_are_zero(pg_hook_delphi):
+def test_native_geos_are_source_and_geomapped_geos_are_ave(pg_hook_delphi):
     pg_hook_delphi.write_polars_df_to_postgres(
         pl.DataFrame(
             {
@@ -58,6 +58,7 @@ def test_native_geos_are_source_and_geomapped_geos_are_zero(pg_hook_delphi):
                     "covid_includes_unknown_end_date": "2022-01-01",
                     "unknown_signal_start_date": "2022-01-01",
                     "indicator_source": "outpatient",
+                    "source_geos_sql": "'county', 'hrr'",
                 }
             },
         )
@@ -67,7 +68,7 @@ def test_native_geos_are_source_and_geomapped_geos_are_zero(pg_hook_delphi):
             .agg(pl.col("fill_method").unique(), pl.col("delphi_derived").unique().alias("derived"))
         )
         assert {g: (f, d) for g, f, d in labels.iter_rows()} == {
-            geo_type: (["source"], [False]) if geo_type in ("county", "hrr") else (["zero"], [True])
+            geo_type: (["source"], [False]) if geo_type in ("county", "hrr") else (["ave"], [True])
             for geo_type in GEO_TYPES
         }
     finally:

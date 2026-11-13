@@ -40,22 +40,23 @@ SET pct_flu = flu1 / denominator * 100;
 -- County and hrr rows are the source data: each raw row is one county-hrr
 -- intersection cell, and normalize_claims.sql sums those cells by either
 -- column without a crosswalk. Every other geo was summed from counties with
--- missing counties zero-filled (map_count_like.sql), so label them 'zero'.
+-- missing counties imputed with the local average (map_count_like_fill_ave.sql),
+-- so label them 'ave'. source_geos_sql is the quoted SOURCE_GEOS list.
 INSERT INTO {{ params.pipeline_id }}.{{ params.long_table }} (
     signal, geo_type, geo_value, fill_method, delphi_derived, time_value, "value"
 )
-SELECT 'claims_{{ params.indicator_source }}_pct_claims_covid' as signal, geo_type, geo_value, CASE WHEN geo_type IN ('county', 'hrr') THEN 'source' ELSE 'zero' END as fill_method, geo_type NOT IN ('county', 'hrr') as delphi_derived, time_value, pct_covid as val
+SELECT 'claims_{{ params.indicator_source }}_pct_claims_covid' as signal, geo_type, geo_value, CASE WHEN geo_type IN ({{ params.source_geos_sql }}) THEN 'source' ELSE 'ave' END as fill_method, geo_type NOT IN ({{ params.source_geos_sql }}) as delphi_derived, time_value, pct_covid as val
 FROM {{ params.pipeline_id }}.{{ params.source_table }};
 
 INSERT INTO {{ params.pipeline_id }}.{{ params.long_table }} (
     signal, geo_type, geo_value, fill_method, delphi_derived, time_value, "value"
 )
-SELECT 'claims_{{ params.indicator_source }}_pct_claims_flu' as signal, geo_type, geo_value, CASE WHEN geo_type IN ('county', 'hrr') THEN 'source' ELSE 'zero' END as fill_method, geo_type NOT IN ('county', 'hrr') as delphi_derived, time_value, pct_flu as val
+SELECT 'claims_{{ params.indicator_source }}_pct_claims_flu' as signal, geo_type, geo_value, CASE WHEN geo_type IN ({{ params.source_geos_sql }}) THEN 'source' ELSE 'ave' END as fill_method, geo_type NOT IN ({{ params.source_geos_sql }}) as delphi_derived, time_value, pct_flu as val
 FROM {{ params.pipeline_id }}.{{ params.source_table }};
 
 INSERT INTO {{ params.pipeline_id }}.{{ params.long_table }} (
     signal, geo_type, geo_value, fill_method, delphi_derived, time_value, "value"
 )
-SELECT 'claims_{{ params.indicator_source }}_pct_ari_other' as signal, geo_type, geo_value, CASE WHEN geo_type IN ('county', 'hrr') THEN 'source' ELSE 'zero' END as fill_method, geo_type NOT IN ('county', 'hrr') as delphi_derived, time_value, pct_ari_other as "value"
+SELECT 'claims_{{ params.indicator_source }}_pct_ari_other' as signal, geo_type, geo_value, CASE WHEN geo_type IN ({{ params.source_geos_sql }}) THEN 'source' ELSE 'ave' END as fill_method, geo_type NOT IN ({{ params.source_geos_sql }}) as delphi_derived, time_value, pct_ari_other as "value"
 FROM {{ params.pipeline_id }}.{{ params.source_table }}
 WHERE pct_ari_other IS NOT NULL;

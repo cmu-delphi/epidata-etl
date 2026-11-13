@@ -64,7 +64,7 @@ done until its row is filled in.
 | nhsn | state, nation, hhs (`SOURCE_GEOS`; census_region and census_division are geomapped from state) | none | none; `_chg_pct_` signals are not geomapped | geomapping done (`ave` only; migration 0022 deletes `zero` history, replay needed for census geos) |
 | nrevss | nation, hhs, state (`SOURCE_GEOS`) | none (census pct_positive_est is recomputed from summed est counts, as before) | 3-week moving average / weekly estimates left as is (smoothing bookmark) | geomapping done (`ave` only; migration 0020 deletes `zero` history) |
 | nndss | state (`SOURCE_GEOS`; passes through the geomapper, nothing imputed) | none | none (nation aggregation still a TODO) | geomapping done (`ave` only; migration 0021 deletes `zero` history, replay needed for hhs and census geos) |
-| claims | county, hrr | _tbd_ | _tbd_ | not started |
+| claims | county, hrr (`SOURCE_GEOS`) | none | 7-day sum of counts, so all geomapped geos are derived; county and hrr are also summed over 7 days (status quo is `source`, decide at the smoothing step) | geomapping done (`ave` only, counts too; migration 0023 deletes `zero` history, full replay needed) |
 | nickel | _tbd_ | _tbd_ | _tbd_ | not started |
 | pophive | nation, state (`SOURCE_GEOS`; state passes through the geomapper but nothing is imputed) | none | none (counts and pcts come from the source) | geomapping done (`ave` only; migration 0019 deletes `zero` history) |
 | quartz | _tbd_ | _tbd_ | smoothed signal | not started |

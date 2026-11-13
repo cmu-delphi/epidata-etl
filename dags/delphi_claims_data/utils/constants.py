@@ -42,6 +42,10 @@ DATA_COLUMNS = ["denominator", "flu1", "covid_like", "flu_like", "mixed"]
 # the geos natively present in the raw data: (geo_type, raw column) pairs
 GEO_LEVEL_COLUMNS = [("county", "patcountyfips"), ("hrr", "pathrrid")]
 
+# Geos the source reports directly (county and hrr are summed from raw columns, no crosswalk).
+# Everything else is geomapped and so derived.
+SOURCE_GEOS = [geo for geo, _ in GEO_LEVEL_COLUMNS]
+
 # geos, minus the already included county/fips and hrr
 OTHER_GEOS = ["msa", "hhs", "state", "census_region", "census_division", "nation"]
 

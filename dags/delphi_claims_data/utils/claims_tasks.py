@@ -13,6 +13,7 @@ from dags.common.asset.utils.data_loading import load_from_sftp_to_postgres
 from dags.common.asset.utils.helper_functions import apply_backfill_order_flags
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.pipeline.operators.geomap_operator import run_geomap
+from dags.common.pipeline.utils.derived import fill_method_for_geo
 from dags.common.pipeline.utils.helper_functions import log_rows
 from dags.delphi_claims_data.utils.claims_utils import ClaimsFTPMetadata, parse_claims_ftp_filename
 
@@ -112,6 +113,8 @@ def shrink_melted_table(melted_table_name, report_date, time_window_days, **cont
 def geomap_other_geos(melted_table_name, source_timestamp_key, crosswalk_table_name, **context):
     """Crosswalk-sum the unsmoothed county rows into every derived geo.
 
+    Missing counties are imputed with the local average (see docs/DERIVED.md).
+
     The melted table is long, so one count-like run_geomap grouped by measure
     covers all five columns per target geo. The results append back into the
     melted table under their geo_type, ready for the single smoothing pass.
@@ -127,7 +130,7 @@ def geomap_other_geos(melted_table_name, source_timestamp_key, crosswalk_table_n
             context=context,
             source=CONST.PIPELINE_ID,
             rate_like=False,
-            missing_fill_ave=False,
+            missing_fill_ave=True,
             from_table_name=melted_table_name,
             to_table_name=staging_table,
             from_code="county",
@@ -226,9 +229,16 @@ def censor_ratio_and_insert(smoothed_table_name, long_table_name, indicator_sour
             "unknown_signal_start_date": CONST.UNKNOWN_SIGNAL_START_DATE,
             "covid_includes_unknown_end_date": CONST.COVID_INCLUDES_UNKNOWN_END_DATE,
             "indicator_source": indicator_source,
+            "source_geos_sql": ", ".join(f"'{geo}'" for geo in CONST.SOURCE_GEOS),
         },
         context=context,
     )
+    # Each geo must carry exactly one label: 'source' iff the source reports it.
+    for geo_type, fill_method in pg_hook.get_records(
+        f"SELECT DISTINCT geo_type, fill_method FROM {CONST.PIPELINE_ID}.{long_table_name}"
+    ):
+        if fill_method != fill_method_for_geo(geo_type, CONST.SOURCE_GEOS):
+            raise ValueError(f"unexpected fill_method {fill_method!r} for geo_type {geo_type!r}")
     log_rows(pg_hook, CONST.PIPELINE_ID, long_table_name, step="censored")
 
 
