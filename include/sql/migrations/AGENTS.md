@@ -49,6 +49,7 @@ rebuilds are done too, and they need no further changes.
 | 0013 (nickel schema rename) | applied before 2026-10-29 | applied 2026-10-30 |
 | 0014 (quartz schema rename) | applied before 2026-10-29 | applied 2026-10-30 |
 | 0015_nrevss_time_value_date | applied (date not recorded) | applied 2026-10-30 |
+| 0016_nowcast_registry_finished_at | not applied | not applied |
 
 0013 and 0014 were removed once every environment had run them; the
 private archive keeps them at tag v1.4.15.

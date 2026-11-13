@@ -205,6 +205,7 @@ touch-env:
         echo "AWS_ACCESS_KEY_ID=localdev" >> {{env_dir}}/{{env_file}}
         echo "AWS_SECRET_ACCESS_KEY=localdev4321!" >> {{env_dir}}/{{env_file}}
         echo "AWS_S3_BUCKET=localdev" >> {{env_dir}}/{{env_file}}
+        echo "CLAIMS_DIR=/claims/receiving" >> {{env_dir}}/{{env_file}}
         echo "NICKEL_DP_SOURCE_KEY_BASE=nickel" >> {{env_dir}}/{{env_file}}
         echo "QUARTZ_STASH_S3_BUCKET=localdev" >> {{env_dir}}/{{env_file}}
         echo "RUNTIME_ENVIRONMENT=local" >> {{env_dir}}/{{env_file}}

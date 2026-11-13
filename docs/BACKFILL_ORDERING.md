@@ -86,3 +86,16 @@ queue forever.
   timestamp, emission by `source_date`. They differ only when a late file is
   pulled after later dates, and then only with
   `max_concurrent_pipeline_runs > 1`.
+- **A backfill of part of a table's keys must not run behind newer runs.**
+  Some tables get disjoint key sets from different files (NWSS writes one file
+  per disease into `nwss_versioned.main`). `ingest-setup.sql` bounds an
+  out-of-order run by the next later run of the whole table (`next_pipeline`),
+  because the versioned table only stores changes and cannot tell a later run
+  that restated a key unchanged from a later run that did not have the key.
+  So if disease X's file for release D loads after any other file with a later
+  release, X's new rows are closed at that later release, and X has no rows
+  until its next file. As-of queries in that gap return nothing for X.
+  Backfill every file of such a table together (NWSS `dataset_id=all`), or
+  only over a range that ends before the table's other newer runs.
+  Adding a new data type to such a table and backfilling its history alone hits
+  this case.
