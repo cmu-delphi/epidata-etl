@@ -10,6 +10,7 @@ from unittest.mock import MagicMock, patch
 # Default to the repo root when direnv hasn't set it. Must run before any Airflow
 # or DAG import, or Airflow falls back to ~/airflow.
 os.environ.setdefault("AIRFLOW_HOME", str(Path(__file__).resolve().parents[1]))
+os.environ.setdefault("CLAIMS_DIR", "/claims/receiving")
 
 import boto3
 import jinja2
@@ -122,7 +123,6 @@ def mock_airflow_connections():
                 login="test_user",
                 password="test_pass",
                 port=2222,
-                extra='{"claims_root_dir": "/claims/receiving"}',
             )
         else:
             raise ValueError(f"Unknown connection ID: {conn_id}")

@@ -63,13 +63,11 @@ PIPELINE_ID = "claims_data"
 def get_ftp_root_dir() -> str:
     """Directory on the SFTP server that holds the vendor deliveries.
 
-    Read from the connection's extra.claims_root_dir, because the path names the
-    vendor and belongs to the server, not to this code. Lazy: fetching a
-    connection hits the metadata DB, which must not happen at DAG-parse time.
+    Read from the CLAIMS_DIR environment variable at task time, the same
+    setting the etlkit sftp tool uses, because the path names the vendor
+    and belongs to the server, not to this code.
     """
-    from airflow.hooks.base import BaseHook
-
-    return BaseHook.get_connection(FTP_CONN_ID).extra_dejson["claims_root_dir"]
+    return os.environ["CLAIMS_DIR"]
 
 
 VERSIONED_ASSET = Asset(f"{PIPELINE_ID}_versioned_asset")
