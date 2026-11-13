@@ -9,7 +9,7 @@ import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nssp.utils.constants as CONST
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.pipeline.operators.geomap_operator import run_geomap
-from dags.common.pipeline.utils.derived import sql_bool
+from dags.common.pipeline.utils.derived import fill_method_for_geo, sql_bool
 from dags.common.pipeline.utils.helper_functions import get_table_columns, log_rows
 
 logger = structlog.get_logger("nssp_tasks")
@@ -131,11 +131,11 @@ def nssp_geomapping(
 
     Reads the long-format normalized table that normalize_nssp_table builds.
     Because that table is long, ``signal`` is just another group_by col, so each
-    (geo_res, fill_method) pair needs only one transform. NSSP signals are all
+    geo_res needs only one transform. NSSP signals are all
     rate-like.
 
     One ``pg_hook.run()`` call executes every statement (present-geo extraction,
-    the per-(geo, fill) transforms, and their merges) in a single transaction.
+    the per-geo transforms, and their merges) in a single transaction.
     That avoids per-statement transaction overhead and keeps the step atomic. A
     failure rolls the long table back to empty instead of leaving it half full.
     """
@@ -149,13 +149,12 @@ def nssp_geomapping(
     # Phase 2: crosswalk-geomap every geo in GEOS that isn't extract-only.
     mapped_geos = list(set(CONST.GEOS) - set(CONST.EXTRACT_ONLY_GEOS))
     normalized_table_name = f"{load_table_prefix}_normalized_{file_ts}"
-    # One staging table reused by every (geo, fill) iteration. Each transform
+    # One staging table reused by every geo iteration. Each transform
     # drop-creates it and the merge right after reads it, sequentially inside the
     # single transaction. The name must carry load_table_prefix, because github
     # and socrata files can share file_ts and concurrent runs would otherwise
     # clobber each other.
     staging_table_name = f"{load_table_prefix}_geomap_staging_{file_ts}"
-    fill_types = ["zero", "ave"]
 
     for geo_res in mapped_geos:
         if geo_res in ["state", "hhs", "census_region", "census_division"]:
@@ -167,48 +166,38 @@ def nssp_geomapping(
             filter_conditions = "data_table.county != 'All' AND data_table.geography != 'United States'"
             from_geo_col = "fips"
 
-        for fill_type in fill_types:
-            # State ave-fill is identical to state zero-fill (a single source geo
-            # maps to itself), so skip it to avoid duplicate rows.
-            if geo_res == "state" and fill_type == "ave":
-                continue
-
-            # Render (don't execute) the transform; it CREATEs the staging
-            # table that the merge below reads, both in the same transaction.
-            statements.append(
-                run_geomap(
-                    pg_hook=pg_hook,
-                    context=context,
-                    source=CONST.PIPELINE_ID,
-                    rate_like=True,
-                    missing_fill_ave=(fill_type == "ave"),
-                    from_table_name=normalized_table_name,
-                    to_table_name=staging_table_name,
-                    from_code=from_code,
-                    to_code=geo_res,
-                    # Long table: one value column, signal carried as a group_by col.
-                    data_col=value_col,
-                    group_by_cols=["time_value", "signal"],
-                    crosswalk_table_name=crosswalk_table_name,
-                    filter_conditions=filter_conditions,
-                    from_geo_col=from_geo_col,
-                    return_sql=True,
-                )
+        # Missing counties are imputed with the local average. State maps onto itself,
+        # so nothing is imputed there and it is labelled 'source' (see docs/DERIVED.md).
+        statements.append(
+            run_geomap(
+                pg_hook=pg_hook,
+                context=context,
+                source=CONST.PIPELINE_ID,
+                rate_like=True,
+                missing_fill_ave=True,
+                from_table_name=normalized_table_name,
+                to_table_name=staging_table_name,
+                from_code=from_code,
+                to_code=geo_res,
+                # Long table: one value column, signal carried as a group_by col.
+                data_col=value_col,
+                group_by_cols=["time_value", "signal"],
+                crosswalk_table_name=crosswalk_table_name,
+                filter_conditions=filter_conditions,
+                from_geo_col=from_geo_col,
+                return_sql=True,
             )
-
-            # State data is already at state granularity, so its zero-fill is a
-            # passthrough. Record the fill_method as 'source'.
-            fill_method = "source" if geo_res == "state" else fill_type
-            statements.append(
-                _build_merge_sql(
-                    staging_table_name,
-                    geo_res,
-                    fill_method,
-                    load_table_prefix,
-                    file_ts,
-                    value_col,
-                )
+        )
+        statements.append(
+            _build_merge_sql(
+                staging_table_name,
+                geo_res,
+                fill_method_for_geo(geo_res, CONST.SOURCE_GEOS),
+                load_table_prefix,
+                file_ts,
+                value_col,
             )
+        )
 
     pg_hook.run("\n".join(statements))
 
@@ -221,4 +210,7 @@ def nssp_geomapping(
         f"GROUP BY geo_type, fill_method ORDER BY geo_type, fill_method"
     ):
         logger.info("stage rowcount", step="geomapped", geo_type=geo_type, fill_method=fill_method, rows=rows)
+        # Each geo must carry exactly one label: 'source' iff the source reports it.
+        if (fill_method == "source") != (geo_type in CONST.SOURCE_GEOS):
+            raise ValueError(f"unexpected fill_method {fill_method!r} for geo_type {geo_type!r}")
     log_rows(pg_hook, CONST.PIPELINE_ID, long_table, step="long_total")

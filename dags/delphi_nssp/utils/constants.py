@@ -97,6 +97,9 @@ VALID_PREFIXES = [SOCRATA_PREFIX, GITHUB_PREFIX]
 DATE_COLUMN_NAME = "week_end"
 GEOS = os.getenv("NSSP_GEOS", "nation,state,hhs,census_region,census_division,hrr,msa,county,hsa_nci").split(",")
 EXTRACT_ONLY_GEOS = ["nation", "county", "hsa_nci"]
+# Geos the source reports directly. State is not extract-only (it still goes through the
+# geomapper as a passthrough) but its values are the source's own, so it is not derived.
+SOURCE_GEOS = [*EXTRACT_ONLY_GEOS, "state"]
 
 CROSSWALK_VERSION = 20251017
 

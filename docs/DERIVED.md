@@ -60,7 +60,7 @@ done until its row is filled in.
 
 | Source | Source-grain geos (`FALSE`) | Custom row-sums / reconstructions | Smoothing / time aggregation | Status |
 |---|---|---|---|---|
-| nssp | nation, county, hsa_nci, state | none | smoothed signals (`smoothed_pct_ed_visits_*`) come from the source, not from us | not started |
+| nssp | nation, county, hsa_nci, state (`SOURCE_GEOS`; state still passes through the geomapper but nothing is imputed) | none | smoothed signals (`smoothed_pct_ed_visits_*`) come from the source, not from us, so no smoothing change | geomapping done (`ave` only; migration 0018 deletes `zero` history) |
 | nhsn | _tbd_ | _tbd_ | _tbd_ | not started |
 | nrevss | _tbd_ | _tbd_ | 3-week moving average | not started |
 | nndss | _tbd_ | _tbd_ | _tbd_ | not started |
