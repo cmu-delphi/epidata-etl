@@ -127,6 +127,7 @@ LONG_TABLE_PRIMARY_KEYS = ["signal", "geo_type", "geo_value", "fill_method", "ti
 LONG_TABLE_COLUMN_TYPES = {
     **NORMALIZED_TABLE_COLUMN_TYPES,
     "fill_method": "VARCHAR(255)",
+    "delphi_derived": "BOOLEAN NOT NULL",
     "ci_lower": "DOUBLE PRECISION",
     "ci_upper": "DOUBLE PRECISION",
 }
@@ -135,5 +136,6 @@ VERSIONING_SCHEMA = {
     "primary_keys": LONG_TABLE_PRIMARY_KEYS,
     "value_columns": ["value", "ci_lower", "ci_upper"],
     "metadata_keys": ["signal", "fill_method", "geo_type", "geo_value"],
+    "attribute_columns": ["delphi_derived"],
     "partition_values": None,
 }

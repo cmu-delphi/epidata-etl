@@ -13,7 +13,7 @@
 {% set staging_table = params.source ~ '.' ~ params.staging_table_name %}
 {% set cumulative_staging_table = params.source ~ '.' ~ params.cumulative_staging_table_name %}
 {% set pairs_filter = "cw.from_type = '" ~ params.from_code ~ "' AND cw.to_type = '" ~ params.geo_res ~ "'" %}
-INSERT INTO {{ params.source }}.{{ params.long_table_name }} (signal, geo_type, geo_value, fill_method, time_value, value)
+INSERT INTO {{ params.source }}.{{ params.long_table_name }} (signal, geo_type, geo_value, fill_method, delphi_derived, time_value, value)
 {%- if not passthrough %}
 -- Completeness is counted once as a set: a correlated NOT EXISTS re-ran the join per staged row,
 -- which with enable_nestloop off took minutes at msa.
@@ -31,7 +31,7 @@ reported AS (
     GROUP BY d.signal, d.time_value, cw.to_val
 )
 {%- endif %}
-SELECT s.signal, '{{ params.geo_res }}', s.geo_value, 'source', s.time_value, ROUND(s.value)
+SELECT s.signal, '{{ params.geo_res }}', s.geo_value, 'source', FALSE, s.time_value, ROUND(s.value)
 FROM {{ from_table if passthrough else cumulative_staging_table }} s
 {%- if not passthrough %}
 JOIN reported r ON r.signal = s.signal AND r.time_value = s.time_value AND r.geo_value = s.geo_value
@@ -39,9 +39,9 @@ JOIN expected e ON e.geo_value = s.geo_value AND e.n = r.n
 {%- endif %}
 WHERE s.signal ~ '_cumulative$';
 
-INSERT INTO {{ params.source }}.{{ params.rate_input_table_name }} (signal, geo_type, geo_value, fill_method, time_value, value)
+INSERT INTO {{ params.source }}.{{ params.rate_input_table_name }} (signal, geo_type, geo_value, fill_method, delphi_derived, time_value, value)
 SELECT signal, '{{ params.geo_res }}', geo_value,
-       '{{ 'source' if passthrough else 'ave' }}', time_value, value
+       '{{ 'source' if passthrough else 'ave' }}', {{ 'FALSE' if passthrough else 'TRUE' }}, time_value, value
 FROM {{ from_table if passthrough else staging_table }}
 WHERE signal !~ '_cumulative$';
 {% if not passthrough %}

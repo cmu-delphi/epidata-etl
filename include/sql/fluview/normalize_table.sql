@@ -25,6 +25,7 @@ SELECT
     CAST(NULLIF(NULLIF({{ c }}, 'X'), '') AS DOUBLE PRECISION) AS {{ c }},
     {% endfor -%}
     'source' AS fill_method,
+    FALSE AS delphi_derived,  -- 'source' <> 'source'
     CASE
         WHEN region_type ILIKE 'National%' THEN 'nation'
         WHEN region_type ILIKE 'HHS%'      THEN 'hhs'

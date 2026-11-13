@@ -16,6 +16,7 @@ from dags.common.pipeline.operators.s3_postgres_operator import S3ToPostgresOper
 from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
 from dags.common.pipeline.utils.crosswalk import resolve_crosswalk_table_task
 from dags.common.pipeline.utils.datadog_metrics import increment, timed
+from dags.common.pipeline.utils.derived import sql_bool
 from dags.common.pipeline.utils.helper_functions import (
     drop_temp_tables_by_pattern,
     get_asset_metadata,
@@ -190,10 +191,11 @@ def pophive_geomapping_tasks(
         def _merge_to_long_table(signal, geo_type, fill_method, from_table):
             pg_hook.run(f"""
                 INSERT INTO {CONST.PIPELINE_ID}.{CONST.LONG_TABLE_PREFIX}_{file_ts} (
-                    signal, geo_type, geo_value, age_group, fill_method, time_value, value
+                    signal, geo_type, geo_value, age_group, fill_method, delphi_derived, time_value, value
                 )
                 SELECT '{signal}' as signal, '{geo_type}' as geo_type, geo_value, age_group,
-                       '{fill_method}' as fill_method, time_value, value
+                       '{fill_method}' as fill_method, {sql_bool(fill_method != "source")} as delphi_derived,
+                       time_value, value
                 FROM {CONST.PIPELINE_ID}.{from_table}
                 -- This filters out critical NULLs in early versions of the data.
                 WHERE age_group IS NOT NULL AND time_value IS NOT NULL;

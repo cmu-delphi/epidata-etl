@@ -163,6 +163,7 @@ LONG_TABLE_COLUMN_TYPES = {
     "fill_method": "TEXT",
     "time_value": "DATE",
     "value": "DOUBLE PRECISION",
+    "delphi_derived": "BOOLEAN NOT NULL",
 }
 LONG_TABLE_PRIMARY_KEYS = ["signal", "geo_type", "geo_value", "fill_method", "time_value"]
 VERSIONING_SCHEMA = {
@@ -170,6 +171,7 @@ VERSIONING_SCHEMA = {
     "primary_keys": LONG_TABLE_PRIMARY_KEYS,
     "value_columns": ["value"],
     "metadata_keys": ["signal", "fill_method", "geo_type", "geo_value"],
+    "attribute_columns": ["delphi_derived"],
     "partition_values": None,
 }
 

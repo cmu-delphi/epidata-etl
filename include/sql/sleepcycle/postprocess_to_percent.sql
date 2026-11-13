@@ -75,13 +75,14 @@
 {% set m_expr = "n.present_count_value" if params.signal_suffix else "1.0" %}
 
 INSERT INTO {{ params.source }}.{{ params.long_table_name }}
-    (signal, geo_type, geo_value, fill_method, time_value, value, ci_lower, ci_upper)
+    (signal, geo_type, geo_value, fill_method, delphi_derived, time_value, value, ci_lower, ci_upper)
 {% for num, denom in params.measure_denominators.items() %}
 SELECT
     '{{ num }}{{ params.signal_suffix }}' AS signal,
     geo_type,
     geo_value,
     'source' AS fill_method,
+    FALSE AS delphi_derived,  -- same rule as fill_method: <> 'source'
     time_value,
     100.0 * prop AS value,
     100.0 * GREATEST(center - margin, 0.0) AS ci_lower,

@@ -197,6 +197,7 @@ LONG_TABLE_PRIMARY_KEYS = {
 }
 LONG_TABLE_COLUMNS = {
     **LONG_TABLE_PRIMARY_KEYS,
+    "delphi_derived": "BOOLEAN NOT NULL",
     "value": "DOUBLE PRECISION",
 }
 VERSIONING_SCHEMA = {
@@ -204,6 +205,7 @@ VERSIONING_SCHEMA = {
     "primary_keys": list(LONG_TABLE_PRIMARY_KEYS.keys()),
     "value_columns": ["value"],
     "metadata_keys": ["signal", "fill_method", "geo_type", "geo_value"],
+    "attribute_columns": ["delphi_derived"],
     "partition_values": None,
 }
 

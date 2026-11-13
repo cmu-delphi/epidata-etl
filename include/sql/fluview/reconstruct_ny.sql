@@ -15,11 +15,12 @@
 
 {%- set value_columns = params.sum_columns + (params.rate_columns.keys() | list) + params.null_columns %}
 INSERT INTO {{ params.source }}.{{ params.table_name }}
-    (geo_type, geo_value, fill_method, time_value, {{ value_columns | join(', ') }})
+    (geo_type, geo_value, fill_method, delphi_derived, time_value, {{ value_columns | join(', ') }})
 SELECT
     'state' AS geo_type,
     'ny' AS geo_value,
     '{{ params.fill_method }}' AS fill_method,
+    ('{{ params.fill_method }}' <> 'source') AS delphi_derived,
     time_value,
     {% for c in value_columns -%}
     {%- if c in params.sum_columns -%}

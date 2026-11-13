@@ -45,6 +45,9 @@ enriched_raw_table AS (
         {% for value_col in params.value_columns -%}
             pv.{{ value_col }} AS previous_{{ value_col }},
         {% endfor -%}
+        {% for attr_col in params.attribute_columns | default([]) -%}
+            pv.{{ attr_col }} AS previous_{{ attr_col }},
+        {% endfor -%}
         pv.row_ctid,
         -- Core interval-splitting logic. Notation t1/t2/t2p/t3 from:
         -- https://github.com/cmu-delphi/epidata-etl/wiki/Versioning-Usage-and-Internals

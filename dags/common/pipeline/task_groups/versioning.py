@@ -58,6 +58,8 @@ def make_versioning_tasks(
         - column_types: {col: type} for all columns (key + value)
         - primary_keys: list of key columns (e.g. geo_value, time_value)
         - value_columns: list of value columns; any diff → row-change
+        - attribute_columns: optional list of metadata columns (e.g. delphi_derived) that
+          are stored with each version but never trigger a new version or a delete
         - metadata_keys: columns for the metadata tables; None to skip
     - source_table_name: the name of the final staging table before versioning
     - report_ts_nominal: the nominal timestamp for the report
@@ -75,6 +77,7 @@ def make_versioning_tasks(
     column_types = schema["column_types"]
     primary_keys = schema["primary_keys"]
     value_columns = schema["value_columns"]
+    attribute_columns = schema.get("attribute_columns", [])
     metadata_keys = schema.get("metadata_keys")
     partition_values = schema.get("partition_values")
     all_columns = list(column_types.keys())
@@ -215,6 +218,7 @@ def make_versioning_tasks(
             "all_columns": all_columns,
             "column_types": column_types,
             "value_columns": value_columns,
+            "attribute_columns": attribute_columns,
             "value_tolerance": value_tolerance,
             "metadata_keys": metadata_keys,
             "partition_values": partition_values or [],

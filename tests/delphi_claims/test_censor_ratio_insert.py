@@ -43,7 +43,7 @@ def test_native_geos_are_source_and_geomapped_geos_are_zero(pg_hook_delphi):
     pg_hook_delphi.run(
         f"DROP TABLE IF EXISTS test_schema.{LONG};"
         f"CREATE TABLE test_schema.{LONG} (signal TEXT, geo_type TEXT, geo_value TEXT,"
-        f" fill_method TEXT, time_value DATE, value DOUBLE PRECISION);"
+        f" fill_method TEXT, delphi_derived BOOLEAN NOT NULL, time_value DATE, value DOUBLE PRECISION);"
     )
     try:
         run_sql_file(
@@ -64,10 +64,11 @@ def test_native_geos_are_source_and_geomapped_geos_are_zero(pg_hook_delphi):
         labels = (
             get_table_data(pg_hook_delphi, f"test_schema.{LONG}", "polars")
             .group_by("geo_type")
-            .agg(pl.col("fill_method").unique())
+            .agg(pl.col("fill_method").unique(), pl.col("delphi_derived").unique().alias("derived"))
         )
-        assert dict(labels.iter_rows()) == {
-            geo_type: ["source"] if geo_type in ("county", "hrr") else ["zero"] for geo_type in GEO_TYPES
+        assert {g: (f, d) for g, f, d in labels.iter_rows()} == {
+            geo_type: (["source"], [False]) if geo_type in ("county", "hrr") else (["zero"], [True])
+            for geo_type in GEO_TYPES
         }
     finally:
         pg_hook_delphi.run(f"DROP TABLE IF EXISTS test_schema.{SRC}; DROP TABLE IF EXISTS test_schema.{LONG};")
