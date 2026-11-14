@@ -88,6 +88,7 @@ The task reads the open rows of `{source}_versioned.main`, so it must run after 
 It skips itself on backfill runs (those that set `emit_versioned_asset` to false).
 The lookback and the scored dates of a signal are counted back from the newest date of that signal, not from today.
 A source can lag real time by weeks, and the signals of one source can lag each other.
+A signal whose newest date is more than `history_days` behind the newest date of the source has stopped, and is not scored.
 `scoring_days` is the span of window starts that get a score.
 A failure of the task fails the DAG run, after the data is versioned.
 

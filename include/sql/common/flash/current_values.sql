@@ -22,7 +22,10 @@ WITH current_rows AS (
       AND fill_method NOT IN ({% for fill_method in params.excluded_fill_methods %}'{{ fill_method }}'{{ ", " if not loop.last }}{% endfor %})
       {% endif -%}
 ), anchored AS (
-    SELECT current_rows.*, max(time_value) OVER (PARTITION BY signal) AS newest_time_value
+    SELECT
+        current_rows.*,
+        max(time_value) OVER (PARTITION BY signal) AS newest_time_value,
+        max(time_value) OVER () AS source_newest_time_value
     FROM current_rows
 )
 SELECT
@@ -35,4 +38,6 @@ SELECT
     time_value,
     value
 FROM anchored
-WHERE time_value >= newest_time_value - {{ params.history_days }};
+WHERE time_value >= newest_time_value - {{ params.history_days }}
+  -- A signal that is a full lookback behind the source has stopped; do not score it.
+  AND newest_time_value >= source_newest_time_value - {{ params.history_days }};

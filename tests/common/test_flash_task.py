@@ -209,7 +209,7 @@ def test_score_source_skips_a_pipeline_with_no_versioned_table(pg_hook_delphi):
     assert _tables(pg_hook_delphi) == []
 
 
-def test_score_source_scores_a_signal_that_lags_and_ignores_nan(pg_hook_delphi):
+def test_score_source_scores_a_lagging_signal_and_ignores_nan_and_stopped_signals(pg_hook_delphi):
     """`late` ends 5 weeks before `visits`, more than scoring_days. It is still
     scored on its own newest weeks. NaN rows of `visits` are not values."""
     _seed_crosswalk(pg_hook_delphi)
@@ -222,6 +222,12 @@ def test_score_source_scores_a_signal_that_lags_and_ignores_nan(pg_hook_delphi):
             values[-2] = 500.0
         rows += _stream("late", "state", state, "young", values + [None] * 5)[: len(late_weeks)]
     rows += _stream("visits", "state", "s1", "nan", [float("nan")] * len(WEEKS))
+    # A signal that stopped more than history_days before the newest data.
+    for state in STATES:
+        rows += [
+            {**row, "time_value": row["time_value"] - dt.timedelta(days=700)}
+            for row in _stream("stopped", "state", state, "young", [10.0] * len(WEEKS))
+        ]
     pg_hook_delphi.write_polars_df_to_postgres(
         pl.DataFrame(rows, schema_overrides={"report_ts_nominal_end": pl.Datetime}),
         f"{PIPELINE}_versioned.main",
@@ -234,5 +240,5 @@ def test_score_source_scores_a_signal_that_lags_and_ignores_nan(pg_hook_delphi):
     late = scores.filter(pl.col("signal") == "late::young").sort("rank")
     assert late.select("geo_value").n_unique() == 6
     assert (late.row(0, named=True)["geo_value"], late.row(0, named=True)["time_value"]) == ("s6", late_weeks[-2])
-    assert scores.filter(pl.col("signal") == "visits::nan").is_empty()
+    assert scores.filter(pl.col("signal").is_in(["visits::nan", "stopped::young"])).is_empty()
     assert scores.filter(pl.col("score").is_nan()).is_empty()
