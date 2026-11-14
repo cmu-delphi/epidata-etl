@@ -8,9 +8,10 @@ import datetime as dt
 
 import polars as pl
 import pytest
+from airflow.sdk.exceptions import AirflowSkipException
 
 from dags.common.pipeline.utils.flash import FlashConfig, FlashSource
-from dags.common.pipeline.utils.flash_task import score_source
+from dags.common.pipeline.utils.flash_task import make_flash_task, score_source
 from tests.conftest import get_table_data
 
 PIPELINE = "flash_test"
@@ -242,3 +243,10 @@ def test_score_source_scores_a_lagging_signal_and_ignores_nan_and_stopped_signal
     assert (late.row(0, named=True)["geo_value"], late.row(0, named=True)["time_value"]) == ("s6", late_weeks[-2])
     assert scores.filter(pl.col("signal").is_in(["visits::nan", "stopped::young"])).is_empty()
     assert scores.filter(pl.col("score").is_nan()).is_empty()
+
+
+def test_flash_task_skips_a_backfill_run():
+    """A backfill turns `emit_versioned_asset` off. The task must skip before it opens a connection."""
+    flash_scoring = make_flash_task(SOURCE)
+    with pytest.raises(AirflowSkipException):
+        flash_scoring.function(CROSSWALK, {"emit_versioned_asset": False})
