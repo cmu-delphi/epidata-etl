@@ -29,6 +29,7 @@ _AUTODELPHIRF_DAILY = {
     "smoothed": True,
     "weekday_groups": {"wed": ["Wed"], "fri": ["Fri"]},
     "pool_by_geo_type": True,
+    "min_pool_rows": 200,
     "genuine_training": "fallback",
 }
 
@@ -56,6 +57,7 @@ EVAL_CONFIGS = [
             "training_days": 365,
             "lagged_term_list": [7, 14],
             "pool_by_geo_type": True,
+            "min_pool_rows": 200,
             "genuine_training": "fallback",
         },
     },

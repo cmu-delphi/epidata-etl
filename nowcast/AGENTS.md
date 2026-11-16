@@ -9,7 +9,7 @@ Human docs: the `Nowcasting` wiki page (checked out at `../epidata-etl.wiki/Nowc
 - `delphi-api-nowcasters/` — git submodule with the `delphiNowcasters` R package (models, triangle coercion, DB helpers). Commit changes there separately, then bump the submodule pointer here.
   - `R/model_delphirf.R`, `R/model_epinowcast.R` — `run_<model>()` coerces the triangle and loops over geos; `run_<model>_for_geo()` fits one geo.
   - `R/model_autodelphirf.R` — `run_autodelphirf()`: AutoDelphiRF's RevRoute-pooled DelphiRF. Prepares all geos, learns `(location, lag)` pools, then fits one DelphiRF model per pool (parallel over pools, not geos).
-  - `R/revroute_geometry.R`, `R/revroute_pooling.R` — R port of AutoDelphiRF's RevRoute pooling (`revroute/pooling/` in `../AutoDelphiRF`). Pool labels match the Python version exactly on identical input; the tie rule in `coherence_preserving_pools()` is load-bearing.
+  - `R/revroute_geometry.R`, `R/revroute_pooling.R` — R port of AutoDelphiRF's RevRoute pooling (`revroute/pooling/` in `../AutoDelphiRF`). Pool labels match the Python version exactly on identical input; the tie rule in `coherence_preserving_pools()` is load-bearing. `enforce_minimum_pool_rows()` then merges pools below `min_pool_rows` training rows into a neighbour (AutoDelphiRF default 200).
   - `R/data_munging_utils.R` — `coerce_to_weekly_triangle()` / `coerce_to_daily_triangle()`.
   - `R/db.R` — `compute_artifact_id()`, `register_artifact()` (also creates the prediction table), `prediction_exists()`, `find_same_fit()` / `copy_predictions()` (see Conventions).
   - `R/output.R` — epinowcast summary to output rows; `delphirf_predictions_to_hubverse()` (quantile guard and back-transform shared by both DelphiRF models).

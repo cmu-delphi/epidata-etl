@@ -98,6 +98,7 @@ AUTODELPHIRF_PARAMS = {
         "training_days": 189,
         "lagged_term_list": [7, 14],
         "pool_by_geo_type": True,
+        "min_pool_rows": 200,
     },
     "daily": {
         "temporal_resol": "daily",
@@ -107,6 +108,7 @@ AUTODELPHIRF_PARAMS = {
         "smoothed": True,
         "weekday_groups": {"wed": ["Wed"], "fri": ["Fri"]},
         "pool_by_geo_type": True,
+        "min_pool_rows": 200,
     },
 }
 
