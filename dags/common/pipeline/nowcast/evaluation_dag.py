@@ -240,16 +240,12 @@ def make_nowcast_evaluation_dag(
             """Score model predictions and the null nowcast, then compute rel_wis.
 
             Each kind is scored only if this run made new nowcasts or its force param is set.
-            The score tables keep earlier scores, so the render task can always run.
+            Models are also scored if an artifact has no score table, for example when the
+            backfill DAG made all the nowcasts. The score tables keep earlier scores, so the
+            render task can always run.
             """
             from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
             from dags.common.pipeline.nowcast.score_evaluation import score_nowcast_evaluation
-
-            score_models = bool(grid) or context["params"]["force_score"]
-            score_null = bool(grid) or context["params"]["force_null_score"]
-            if not (score_models or score_null):
-                print("No new nowcasts and no force param set; keeping the existing scores")
-                return
 
             hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
             start_date = context["params"]["start_date"]
@@ -262,6 +258,25 @@ def make_nowcast_evaluation_dag(
                 for cfg in annotate_artifact_ids(hook, active_configs, preferred_dow, _source, training_exclusions)
                 if cfg["artifact_id"]
             ]
+            unscored = [
+                f"{model}_{artifact_id}"
+                for model, artifact_id in artifacts
+                if hook.get_first(
+                    "SELECT to_regclass(%s) IS NOT NULL AND to_regclass(%s) IS NULL",
+                    parameters=(
+                        f"{nowcasts_schema}.{model}_{artifact_id}",
+                        f"{nowcasts_schema}.{model}_{artifact_id}_scores",
+                    ),
+                )[0]
+            ]
+            if unscored:
+                print(f"Artifacts with predictions but without a score table: {unscored}")
+
+            score_models = bool(grid) or bool(unscored) or context["params"]["force_score"]
+            score_null = bool(grid) or context["params"]["force_null_score"]
+            if not (score_models or score_null):
+                print("No new nowcasts and no force param set; keeping the existing scores")
+                return
 
             score_nowcast_evaluation(
                 hook,

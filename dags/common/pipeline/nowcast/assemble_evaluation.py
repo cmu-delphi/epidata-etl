@@ -481,11 +481,12 @@ def assemble_evaluation_data(
                 parameters=(start_date, end_date),
             ).with_columns(nowcaster=pl.lit(nowcaster), artifact_id=pl.lit(artifact_id))
         )
-    model_scores = (
-        pl.concat(frames)
-        if frames
-        else pl.DataFrame(schema={**_SCORE_SCHEMA, "nowcaster": pl.String, "artifact_id": pl.String})
-    )
+    if not frames:
+        raise ValueError(
+            f"No score table in {nowcasts_schema} for any of {len(artifacts)} artifacts;"
+            " run the score task first (set force_score if the run grid is empty)"
+        )
+    model_scores = pl.concat(frames)
     active_ids = set(model_scores["artifact_id"].unique().to_list())
     annotated_configs = [cfg for cfg in annotated_configs if cfg.get("artifact_id") in active_ids]
 

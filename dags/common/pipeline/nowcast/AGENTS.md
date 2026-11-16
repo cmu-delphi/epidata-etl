@@ -31,6 +31,7 @@ DAG factories and helpers for running the nowcast R image (`nowcast/run_nowcast.
   The null nowcast and the truth are computed only for the geo types that the models predict in the date window (`geo_type_filter`).
   All score tables keep the rows outside the date window, so `score_models=False` or `score_null=False` keeps the earlier scores.
   The `score` task in `evaluation_dag.py` skips each kind when the run grid is empty, unless the `force_score` or `force_null_score` param is set.
+  It also scores the models if an artifact has predictions but no score table (for example after the backfill DAG made all nowcasts, or after migration 0019, which copies predictions but not scores).
 - `render_evaluation_notebook` in `evaluation_dag.py` runs on the `notebook-generation` Astro worker queue, which has more memory.
   Each Astro deployment must have this queue, otherwise the task stays queued.
 - `assemble_evaluation.py` — `assemble_evaluation_data` reads the scores, predictions, truth and versioned context for the evaluation notebook.
