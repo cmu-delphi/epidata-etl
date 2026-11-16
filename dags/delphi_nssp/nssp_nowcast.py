@@ -7,7 +7,12 @@ import dags.delphi_nssp.utils.constants as CONST
 from dags.common.pipeline.nowcast.dag import make_nowcast_dag
 from dags.common.pipeline.nowcast.evaluation_dag import make_nowcast_evaluation_dag
 from dags.common.pipeline.versioned_asset_backfill_dag import make_versioned_asset_backfill_dag
-from dags.delphi_nssp.utils.nowcast_eval_configs import COVERAGE_HORIZONS, EVAL_CONFIGS, MAX_PREDICTION_VALUE
+from dags.delphi_nssp.utils.nowcast_eval_configs import (
+    COVERAGE_HORIZONS,
+    EVAL_CONFIGS,
+    MAX_DATA_LATENCY_WEEKS,
+    MAX_PREDICTION_VALUE,
+)
 
 _DATE_QUERY = """
     SELECT DISTINCT report_ts_nominal_start::date AS report_date
@@ -54,4 +59,5 @@ nssp_nowcast_evaluation = make_nowcast_evaluation_dag(
     coverage_horizons=COVERAGE_HORIZONS,
     fill_methods=CONST.NOWCAST_FILL_METHODS,
     training_exclusions=CONST.TRAINING_EXCLUSIONS,
+    max_data_latency_weeks=MAX_DATA_LATENCY_WEEKS,
 )

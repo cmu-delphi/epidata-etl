@@ -20,6 +20,8 @@ from common.pipeline.nowcast.evaluation import (
     compute_cross_geo_data,
     compute_cross_lag_data,
     compute_joint_over_time_data,
+    compute_support_table,
+    restrict_to_common_support,
     select_fan_pairs,
 )
 ```
@@ -34,7 +36,18 @@ _EXCLUDE_GEOS = [tuple(pair) for pair in json.loads(os.getenv("NOWCAST_EXCLUDE_G
 
 NULL_NOWCASTERS = {"null", "null_fill_forward"}
 _raw_scores = pl.read_parquet(os.getenv("NOWCAST_SCORES_PARQUET", "_local/nhsn_nowcast_scores.parquet"))
-scores = build_scores(_raw_scores, NULL_NOWCASTERS, _EXCLUDE_GEOS or None)
+_all_scores = build_scores(_raw_scores, NULL_NOWCASTERS, _EXCLUDE_GEOS or None)
+# All comparisons use, for each lag, only the keys that every model scoring that lag has.
+scores = restrict_to_common_support(_all_scores)
+support_table = compute_support_table(_all_scores, scores, GEO_TYPE)
+SCORING_EXCLUSIONS = json.loads(os.getenv("NOWCAST_SCORING_EXCLUSIONS", "[]"))
+MAX_LATENCY_WEEKS = os.getenv("NOWCAST_MAX_LATENCY_WEEKS")
+_stale_keys_path = os.getenv("NOWCAST_STALE_KEYS_PARQUET")
+stale_keys = (
+    pl.read_parquet(_stale_keys_path)
+    if _stale_keys_path and os.path.exists(_stale_keys_path)
+    else pl.DataFrame()
+)
 targets = scores["signal"].unique().sort().to_list()
 models = scores.filter(~pl.col("nowcaster").is_in(list(NULL_NOWCASTERS)))["model"].unique().sort().to_list()
 _predictions_path = os.getenv("NOWCAST_PREDICTIONS_PARQUET")
@@ -174,6 +187,42 @@ else:
 mo.vstack([_versioning_out, mo.callout(mo.md(VERSIONING_NOTES), kind="info")] if VERSIONING_NOTES else [_versioning_out])
 ```
 
+### Left out of the comparisons
+
+```{.marimo hide_code="true"}
+def _geo_text(rule: dict) -> str:
+    if rule.get("geo_type") and rule.get("geo_values"):
+        return f"{rule['geo_type']} {', '.join(rule['geo_values'])}"
+    return "all geos"
+
+
+_window_lines = [
+    f"- {rule['start']} to {rule['end']} ({_geo_text(rule)}): {rule.get('reason', '')}"
+    for rule in SCORING_EXCLUSIONS
+]
+_exclusion_text = (
+    "Scores whose report time or reference week is in a training exclusion window:\n\n" + "\n".join(_window_lines)
+    if _window_lines
+    else "No training exclusion windows."
+)
+_stale_geo = stale_keys.filter(pl.col("geo_type") == GEO_TYPE) if not stale_keys.is_empty() else stale_keys
+if MAX_LATENCY_WEEKS is None:
+    _stale_text = "No latency limit: all keys are compared."
+elif _stale_geo.is_empty():
+    _stale_text = f"No {GEO_TYPE} data was more than {MAX_LATENCY_WEEKS} weeks old at a report time."
+else:
+    _stale_text = (
+        f"Report times at which the latest {GEO_TYPE} value was more than {MAX_LATENCY_WEEKS} weeks old"
+        " (or the as-of data had no value). No nowcast has information there."
+        " `latest_reference_time` is the latest reference week with a value at any of these report times."
+    )
+mo.vstack([
+    mo.md(_exclusion_text),
+    mo.md(_stale_text),
+    *([mo.ui.table(_stale_geo.drop("signal", "geo_type"), selection=None)] if not _stale_geo.is_empty() else []),
+])
+```
+
 ## Cross-model comparison
 
 ```{.marimo hide_code="true"}
@@ -234,8 +283,23 @@ def _sticky_table_html(df: pl.DataFrame) -> mo.Html:
     )
 
 
+_support_pivot = (
+    support_table.with_columns(
+        cell=pl.format("{} / {} ({}%)", "n_compared", "n_scored", "pct_compared"),
+        lag=pl.format("lag {}", "lag"),
+    )
+    .pivot(on="lag", index="model", values="cell", aggregate_function="first")
+    .sort("model")
+)
+
 mo.vstack([
     *([_sticky_table_html(_configs_df)] if _configs_df is not None else []),
+    mo.md(
+        "### Compared keys per lag\n\n"
+        "For each lag, the comparisons use only the keys that every model with scores at that lag has. "
+        "Each cell is compared / scored keys."
+    ),
+    mo.ui.table(_support_pivot, selection=None),
 ])
 ```
 

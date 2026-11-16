@@ -31,16 +31,16 @@ def compute_horizon_bounds(
     return min(vals), max(max(vals), default_max)
 
 
-def geo_type_filter(geo_types: set[str]) -> str:
-    """Return an ``AND v.geo_type IN (...)`` clause for *geo_types*.
+def value_filter(column: str, values: set[str]) -> str:
+    """Return an ``AND v.{column} IN (...)`` clause for *values*.
 
     The null nowcast is only a baseline for the models, so an empty set
     gives a clause that matches no rows.
     """
-    if not geo_types:
+    if not values:
         return "AND FALSE"
-    quoted = ", ".join(f"'{geo_type}'" for geo_type in sorted(geo_types))
-    return f"AND v.geo_type IN ({quoted})"
+    quoted = ", ".join(f"'{value}'" for value in sorted(values))
+    return f"AND v.{column} IN ({quoted})"
 
 
 def score_nowcast_evaluation(
@@ -99,6 +99,7 @@ def score_nowcast_evaluation(
     prediction_tables: list[str] = []
     per_model_bounds: list[tuple[int | None, int | None]] = []
     model_geo_types: set[str] = set()
+    model_signals: set[str] = set()
     for nowcaster, artifact_id in artifacts:
         table = f"{nowcaster}_{artifact_id}"
         if hook.get_first("SELECT to_regclass(%s)", parameters=(f"{nowcasts_schema}.{table}",))[0] is None:
@@ -106,14 +107,16 @@ def score_nowcast_evaluation(
             continue
         prediction_tables.append(table)
         row = hook.get_first(
-            f"SELECT MIN(horizon), MAX(horizon), array_agg(DISTINCT geo_type) FROM {nowcasts_schema}.{table}"
+            "SELECT MIN(horizon), MAX(horizon), array_agg(DISTINCT geo_type), array_agg(DISTINCT signal)"
+            f" FROM {nowcasts_schema}.{table}"
             f" WHERE report_time BETWEEN %(start_date)s AND %(end_date)s",
             parameters=date_params,
         )
         if row and row[0] is not None:
             per_model_bounds.append((row[0], row[1]))
             model_geo_types.update(row[2])
-    log.info("Model geo types: %s", sorted(model_geo_types))
+            model_signals.update(row[3])
+    log.info("Model geo types: %s, signals: %s", sorted(model_geo_types), sorted(model_signals))
 
     # Postgres pushes the geo_type filter down into the truth query's scan.
     hook.run(
@@ -169,7 +172,8 @@ def score_nowcast_evaluation(
         end_date=end_date,
         lookback_days=lookback_days,
         fill_method_filter=fill_method_filter,
-        geo_type_filter=geo_type_filter(model_geo_types),
+        geo_type_filter=value_filter("geo_type", model_geo_types),
+        signal_filter=value_filter("signal", model_signals),
     )
     hook.run([s.strip() for s in setup_sql.split(";") if s.strip()])
 

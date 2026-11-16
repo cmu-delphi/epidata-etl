@@ -28,6 +28,9 @@ _UNIVERSAL = {
     "geo_type": ["census_division", "census_region", "hhs", "nation", "state"],
 }
 
+# The evaluation leaves out keys whose as-of data has no value within this many
+# weeks of the report week; no nowcast has information there.
+MAX_DATA_LATENCY_WEEKS: int | None = 4
 COVERAGE_HORIZONS: list[int] = [0, -2, -4, -8]
 
 # US territories with intermittent/unreliable NHSN reporting

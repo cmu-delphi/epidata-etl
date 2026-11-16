@@ -12,8 +12,8 @@ import pytest
 from dags.common.pipeline.nowcast.evaluation_dag import fill_method_filter
 from dags.common.pipeline.nowcast.score_evaluation import (
     compute_horizon_bounds,
-    geo_type_filter,
     score_nowcast_evaluation,
+    value_filter,
 )
 
 # ---------------------------------------------------------------------------
@@ -266,6 +266,47 @@ class TestScoreNowcastEvaluation:
         assert pytest.approx(row[0]) == 0.0
         assert row[1] is True
 
+    def test_fill_forward_skips_values_that_are_null(self, score_eval_db):
+        # At 2024-01-10, reference time 2024-01-10 has a row without a value;
+        # a later version has 110. The fill-forward null uses 95 (2024-01-03).
+        score_eval_db.run(f"""
+            UPDATE {_VSCHEMA}.{_VTABLE} SET value = NULL, report_ts_nominal_end = '2024-01-12'
+            WHERE time_value = '2024-01-10' AND geo_value = 'ca'
+        """)
+        score_eval_db.run(
+            f"INSERT INTO {_VSCHEMA}.{_VTABLE} VALUES"
+            " ('flu_hosp', '2024-01-10', 'state', 'ca', 110.0, FALSE, '2024-01-12', NULL)"
+        )
+        _run_score(score_eval_db)
+        fill_forward = score_eval_db.get_first(
+            f"SELECT null_wis FROM {_NSCHEMA}.null_fill_forward_scores WHERE horizon = 0"
+        )
+        zero = score_eval_db.get_first(f"SELECT null_wis FROM {_NSCHEMA}.null_scores WHERE horizon = 0")
+        assert pytest.approx(fill_forward[0]) == 15.0
+        assert pytest.approx(zero[0]) == 110.0
+        latency = score_eval_db.get_records(
+            f"SELECT dow, signal, report_time::text, geo_value, latest_reference_time::text"
+            f" FROM {_NSCHEMA}.data_latency"
+        )
+        assert latency == [(_DOW, "flu_hosp", "2024-01-10", "ca", "2024-01-03")]
+
+    def test_data_latency_is_null_without_values(self, score_eval_db):
+        score_eval_db.run(f"UPDATE {_VSCHEMA}.{_VTABLE} SET value = NULL WHERE geo_value = 'ca'")
+        _run_score(score_eval_db)
+        latency = score_eval_db.get_records(f"SELECT latest_reference_time FROM {_NSCHEMA}.data_latency")
+        assert latency == [(None,)]
+        assert _count(score_eval_db, "null_fill_forward_scores") == 0
+
+    def test_null_skips_signals_without_predictions(self, score_eval_db):
+        score_eval_db.run(
+            f"INSERT INTO {_VSCHEMA}.{_VTABLE} VALUES"
+            " ('other', '2024-01-10', 'state', 'ca', 3.0, FALSE, '2024-01-05', NULL)"
+        )
+        _run_score(score_eval_db)
+        for table in ("null_scores", "null_fill_forward_scores", "data_latency"):
+            rows = score_eval_db.get_records(f"SELECT DISTINCT signal FROM {_NSCHEMA}.{table}")
+            assert rows == [("flu_hosp",)]
+
     def test_model_wis_at_horizon_minus_one(self, score_eval_db):
         # Predictions q05=80 q50=95 q95=110, truth=100.
         # pinball losses: 0.05*(100-80)=1.0, 0.50*(100-95)=2.5, (1-0.95)*(110-100)=0.5
@@ -383,9 +424,10 @@ def test_fill_method_filter_scores_only_the_selected_fill(fill_method_db):
     assert pytest.approx(row[0]) == 5.0
 
 
-def test_geo_type_filter_clause():
-    assert geo_type_filter(set()) == "AND FALSE"
-    assert geo_type_filter({"state", "nation"}) == "AND v.geo_type IN ('nation', 'state')"
+def test_value_filter_clause():
+    assert value_filter("geo_type", set()) == "AND FALSE"
+    assert value_filter("geo_type", {"state", "nation"}) == "AND v.geo_type IN ('nation', 'state')"
+    assert value_filter("signal", {"flu"}) == "AND v.signal IN ('flu')"
 
 
 def test_fill_method_filter_clause():

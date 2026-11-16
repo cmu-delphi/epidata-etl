@@ -127,12 +127,14 @@ def render(
         pipeline_exclude_geos = list(getattr(eval_configs_mod, "EXCLUDE_GEOS", []))
         pipeline_max_prediction_value: float | None = getattr(eval_configs_mod, "MAX_PREDICTION_VALUE", None)
         pipeline_coverage_horizons: list[int] | None = getattr(eval_configs_mod, "COVERAGE_HORIZONS", None)
+        pipeline_max_latency_weeks: int | None = getattr(eval_configs_mod, "MAX_DATA_LATENCY_WEEKS", None)
     except ModuleNotFoundError:
         typer.echo(f"No eval configs found at dags.delphi_{pipeline}.utils.nowcast_eval_configs", err=True)
         raise typer.Exit(1)
 
     constants_mod = importlib.import_module(f"dags.delphi_{pipeline}.utils.constants")
     _fill_method_filter = fill_method_filter(getattr(constants_mod, "NOWCAST_FILL_METHODS", None))
+    training_exclusions = getattr(constants_mod, "TRAINING_EXCLUSIONS", None)
     eval_configs = _expand_configs(raw_configs)
     dow_int = DOW_TO_INT[preferred_dow]
     nowcasts_schema = f"{pipeline}_nowcasts"
@@ -147,9 +149,7 @@ def render(
     conn = psycopg2.connect(dsn)
     try:
         hook = _Psycopg2HookAdapter(conn, dsn)
-        annotated_configs = annotate_artifact_ids(
-            hook, eval_configs, preferred_dow, pipeline, getattr(constants_mod, "TRAINING_EXCLUSIONS", None)
-        )
+        annotated_configs = annotate_artifact_ids(hook, eval_configs, preferred_dow, pipeline, training_exclusions)
         artifacts = [(cfg["model"], cfg["artifact_id"]) for cfg in annotated_configs if cfg["artifact_id"] is not None]
         typer.echo(f"Found {len(artifacts)} registered artifact(s)")
 
@@ -196,6 +196,8 @@ def render(
             truth_query=truth_query,
             max_prediction_value=pipeline_max_prediction_value,
             fill_method_filter=_fill_method_filter,
+            max_latency_weeks=pipeline_max_latency_weeks,
+            exclusions=training_exclusions,
         )
     finally:
         conn.close()
@@ -218,6 +220,7 @@ def render(
             sig_context.write_parquet(tmp / f"context_{signal}.parquet")
             sig_coverage.write_parquet(tmp / f"coverage_{signal}.parquet")
             sig_versioning.write_parquet(tmp / f"versioning_{signal}.parquet")
+            eval_data.stale_keys.filter(pl.col("signal") == signal).write_parquet(tmp / f"stale_keys_{signal}.parquet")
 
             dags_root = str(Path(__file__).parent.parent / "dags")
             existing_pythonpath = os.environ.get("PYTHONPATH", "")
@@ -230,6 +233,8 @@ def render(
                 "NOWCAST_PREDICTIONS_PARQUET": str(tmp / f"predictions_{signal}.parquet"),
                 "NOWCAST_CONTEXT_PARQUET": str(tmp / f"context_{signal}.parquet"),
                 "NOWCAST_COVERAGE_PARQUET": str(tmp / f"coverage_{signal}.parquet"),
+                "NOWCAST_STALE_KEYS_PARQUET": str(tmp / f"stale_keys_{signal}.parquet"),
+                "NOWCAST_SCORING_EXCLUSIONS": json.dumps(training_exclusions or []),
                 "NOWCAST_PIPELINE_ID": pipeline,
                 "NOWCAST_EVAL_CONFIGS": json.dumps(eval_data.annotated_configs),
                 "NOWCAST_GENERATED_AT": generated_at,
@@ -242,6 +247,11 @@ def render(
                 **(
                     {"NOWCAST_COVERAGE_HORIZONS": json.dumps(pipeline_coverage_horizons)}
                     if pipeline_coverage_horizons is not None
+                    else {}
+                ),
+                **(
+                    {"NOWCAST_MAX_LATENCY_WEEKS": str(pipeline_max_latency_weeks)}
+                    if pipeline_max_latency_weeks is not None
                     else {}
                 ),
             }

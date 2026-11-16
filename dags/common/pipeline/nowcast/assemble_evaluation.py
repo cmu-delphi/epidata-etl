@@ -13,6 +13,13 @@ from datetime import timedelta
 
 import polars as pl
 
+from dags.common.pipeline.nowcast.scoring_exclusions import (
+    STALE_KEY_SCHEMA,
+    check_data_latency,
+    compared_rows_clause,
+    stale_keys_sql,
+)
+
 _SCORE_JOIN_COLS: list[str] = ["signal", "report_time", "reference_time", "geo_type", "geo_value"]
 _ASOF_BY_COLS: list[str] = ["signal", "geo_type", "geo_value", "reference_time"]
 _PARTITION_COLS: list[str] = ["nowcaster", "artifact_id", "signal", "geo_type"]
@@ -93,6 +100,7 @@ class EvaluationData:
     context_data: pl.DataFrame
     coverage: pl.DataFrame
     annotated_configs: list[dict]
+    stale_keys: pl.DataFrame
 
 
 # ---------------------------------------------------------------------------
@@ -362,12 +370,14 @@ def read_null_scores(
     eval_signals: list[str],
     start_date: str,
     end_date: str,
+    compared_clause: str = "",
 ) -> pl.DataFrame | None:
     """Read null scores only for the keys that at least one model scored.
 
     The null tables hold every geo in the versioned data, but all consumers
     inner-join null rows onto model rows. The semi-join keeps the excess in
-    Postgres.
+    Postgres. *compared_clause* is a ``compared_rows_clause`` for the alias
+    ``null_rows``.
     """
     full_table = f"{nowcasts_schema}.{table}"
     if not score_tables or hook.get_first("SELECT to_regclass(%s)", parameters=(full_table,))[0] is None:
@@ -395,10 +405,11 @@ def read_null_scores(
             SELECT signal, report_time, reference_time,
                    COALESCE(horizon, (reference_time - report_time) / 7) AS horizon,
                    geo_type, geo_value, null_wis, null_log_wis, {select_col}
-            FROM {full_table}
+            FROM {full_table} AS null_rows
             WHERE report_time BETWEEN %s AND %s
               AND signal = ANY(%s)
               AND (signal, report_time, reference_time, geo_type, geo_value) IN ({model_keys})
+              {compared_clause}
             """,
             _NULL_SCORE_SCHEMA,
             parameters=(start_date, end_date, eval_signals, *[start_date, end_date] * len(score_tables)),
@@ -432,6 +443,8 @@ def assemble_evaluation_data(
     truth_query: str,
     max_prediction_value: float | None = None,
     fill_method_filter: str = "",
+    max_latency_weeks: int | None = None,
+    exclusions: list[dict] | None = None,
 ) -> EvaluationData:
     """Assemble all DataFrames needed to render an evaluation notebook.
 
@@ -458,7 +471,17 @@ def assemble_evaluation_data(
     fill_method_filter:
         An ``AND fill_method IN (...)`` clause for the versioned context read,
         or an empty string; see ``evaluation_dag.fill_method_filter``.
+    max_latency_weeks, exclusions:
+        Scores and predictions of stale keys and of the exclusion windows are
+        not read; see ``scoring_exclusions``. The stale keys are returned in
+        ``stale_keys``.
     """
+    if max_latency_weeks is not None:
+        check_data_latency(hook, nowcasts_schema, dow_int, start_date, end_date)
+
+    def compared(alias: str) -> str:
+        return compared_rows_clause(alias, nowcasts_schema, dow_int, max_latency_weeks, exclusions)
+
     # --- Model scores --------------------------------------------------------
     frames = []
     score_tables = []
@@ -474,8 +497,9 @@ def assemble_evaluation_data(
                 f"""
                 SELECT signal, report_time, reference_time, horizon,
                        geo_type, geo_value, wis, ae_median, l1_calibration, log_wis
-                FROM {nowcasts_schema}.{score_table}
+                FROM {nowcasts_schema}.{score_table} AS model_scores
                 WHERE report_time BETWEEN %s AND %s
+                  {compared("model_scores")}
                 """,
                 _SCORE_SCHEMA,
                 parameters=(start_date, end_date),
@@ -492,7 +516,15 @@ def assemble_evaluation_data(
 
     # --- Null scores ---------------------------------------------------------
     zero_null_df = read_null_scores(
-        hook, nowcasts_schema, "null_scores", "null", score_tables, eval_signals, start_date, end_date
+        hook,
+        nowcasts_schema,
+        "null_scores",
+        "null",
+        score_tables,
+        eval_signals,
+        start_date,
+        end_date,
+        compared("null_rows"),
     )
     ff_null_df = read_null_scores(
         hook,
@@ -503,8 +535,19 @@ def assemble_evaluation_data(
         eval_signals,
         start_date,
         end_date,
+        compared("null_rows"),
     )
     scores = merge_score_frames(model_scores, zero_null_df, ff_null_df)
+    stale_keys = (
+        _read_frame(
+            hook,
+            stale_keys_sql(nowcasts_schema, dow_int, max_latency_weeks),
+            STALE_KEY_SCHEMA,
+            parameters=(start_date, end_date, eval_signals),
+        )
+        if max_latency_weeks is not None
+        else pl.DataFrame(schema=STALE_KEY_SCHEMA)
+    )
 
     # --- Versioning summary --------------------------------------------------
     versioning = _read_frame(hook, versioning_sql, _VERSIONING_SCHEMA)
@@ -533,9 +576,10 @@ def assemble_evaluation_data(
                    geo_type, geo_value,
                    output_type_id::double precision AS quantile_level,
                    value
-            FROM {nowcasts_schema}.{pred_table}
+            FROM {nowcasts_schema}.{pred_table} AS predictions
             WHERE output_type = 'quantile'
               AND report_time BETWEEN %s AND %s
+              {compared("predictions")}
             """,
             _PRED_SCHEMA,
             parameters=(start_date, end_date),
@@ -585,6 +629,7 @@ def assemble_evaluation_data(
         scores = scores.filter(~pl.struct("geo_type", "geo_value").is_in(excl))
         versioning = versioning.filter(~pl.struct("geo_type", "geo_value").is_in(excl))
         all_preds = all_preds.filter(~pl.struct("geo_type", "geo_value").is_in(excl))
+        stale_keys = stale_keys.filter(~pl.struct("geo_type", "geo_value").is_in(excl))
 
     # --- Fan pair selection --------------------------------------------------
     model_nowcasters = {nc for nc, _ in artifacts}
@@ -723,4 +768,5 @@ def assemble_evaluation_data(
         context_data=context_data,
         coverage=coverage,
         annotated_configs=annotated_configs,
+        stale_keys=stale_keys,
     )

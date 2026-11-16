@@ -11,6 +11,7 @@ from pathlib import Path
 import polars as pl
 import pytest
 
+from dags.common.pipeline.nowcast.scoring_exclusions import compared_rows_clause
 from dags.common.pipeline.nowcast.assemble_evaluation import (
     asof_join_versioned,
     build_context_dates,
@@ -766,6 +767,24 @@ class TestReadNullScores:
         assert row["wis"] == 5.0
         assert row["horizon"] == -1
         assert row["nowcaster"] == "null"
+
+    def test_compared_clause_drops_stale_keys(self, null_scores_db):
+        null_scores_db.run(
+            f"INSERT INTO {_NULL_NSCHEMA}.data_latency VALUES (3, 'flu', '2024-01-10', 'state', 'ca', NULL)"
+        )
+        result = read_null_scores(
+            null_scores_db,
+            _NULL_NSCHEMA,
+            "null_scores",
+            "null",
+            ["mymodel_abcd1234efgh5678_scores"],
+            ["flu"],
+            "2024-01-01",
+            "2024-12-31",
+            compared_rows_clause("null_rows", _NULL_NSCHEMA, 3, 4, None),
+        )
+        assert result is not None
+        assert result.is_empty()
 
     def test_no_score_tables_returns_none(self, null_scores_db):
         assert self._read(null_scores_db, []) is None

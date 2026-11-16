@@ -40,6 +40,53 @@ def build_scores(
     return scores
 
 
+def restrict_to_common_support(scores: pl.DataFrame, join_cols: list[str] = JOIN_COLS) -> pl.DataFrame:
+    """Keep, for each (signal, geo_type, horizon), the keys that every model scoring that horizon has.
+
+    A model is any value of ``model``, including the null nowcasts. A model
+    without scores at a horizon does not limit that horizon, so models that
+    nowcast fewer lags are still compared at the lags they have.
+    """
+    scored = scores.filter(pl.col("wis").is_not_null())
+    horizon_group = ["signal", "geo_type", "horizon"]
+    models_per_horizon = scored.group_by(horizon_group).agg(pl.col("model").n_unique().alias("_n_models"))
+    common_keys = (
+        scored.group_by([*join_cols, "horizon"])
+        .agg(pl.col("model").n_unique().alias("_n_key_models"))
+        .join(models_per_horizon, on=horizon_group)
+        .filter(pl.col("_n_key_models") == pl.col("_n_models"))
+        .select([*join_cols, "horizon"])
+    )
+    return scored.join(common_keys, on=[*join_cols, "horizon"], how="semi")
+
+
+def compute_support_table(all_scores: pl.DataFrame, compared_scores: pl.DataFrame, geo_type: str) -> pl.DataFrame:
+    """Count the scored and the compared keys per (model, signal, lag) for one geo type.
+
+    Returns columns: model, signal, lag, n_scored, n_compared, pct_compared.
+    """
+    group = ["model", "signal", "horizon"]
+
+    def count(frame: pl.DataFrame, name: str) -> pl.DataFrame:
+        return (
+            frame.filter(pl.col("geo_type") == geo_type, pl.col("wis").is_not_null())
+            .group_by(group)
+            .agg(pl.len().alias(name))
+        )
+
+    return (
+        count(all_scores, "n_scored")
+        .join(count(compared_scores, "n_compared"), on=group, how="left")
+        .with_columns(
+            pl.col("n_compared").fill_null(0),
+            lag=-pl.col("horizon"),
+        )
+        .with_columns(pct_compared=(100 * pl.col("n_compared") / pl.col("n_scored")).round(1))
+        .select(["model", "signal", "lag", "n_scored", "n_compared", "pct_compared"])
+        .sort(["signal", "lag", "model"])
+    )
+
+
 def compute_cross_lag_data(
     scores: pl.DataFrame,
     metric: str,

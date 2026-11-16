@@ -18,6 +18,8 @@ from dags.common.pipeline.nowcast.evaluation import (
     compute_cross_geo_data,
     compute_cross_lag_data,
     compute_joint_over_time_data,
+    compute_support_table,
+    restrict_to_common_support,
     select_fan_pairs,
 )
 
@@ -582,3 +584,58 @@ class TestSelectFanPairs:
         assert out.is_empty()
         assert "report_time" in out.columns
         assert "geo_value" in out.columns
+
+
+# ---------------------------------------------------------------------------
+# restrict_to_common_support / compute_support_table
+# ---------------------------------------------------------------------------
+
+
+def _support_row(model, geo_value, horizon, wis=1.0):
+    return {
+        "model": model,
+        "signal": "hosp",
+        "report_time": _D0,
+        "reference_time": _D0 + timedelta(weeks=horizon),
+        "geo_type": "state",
+        "geo_value": geo_value,
+        "horizon": horizon,
+        "wis": wis,
+    }
+
+
+class TestCommonSupport:
+    # Lag 1: null and both models; model b has no tx row. Lag 2: null and model a only.
+    _SCORES = pl.DataFrame([
+        _support_row("null", "ca", -1),
+        _support_row("null", "tx", -1),
+        _support_row("a", "ca", -1),
+        _support_row("a", "tx", -1),
+        _support_row("b", "ca", -1),
+        _support_row("null", "ca", -2),
+        _support_row("null", "tx", -2),
+        _support_row("a", "ca", -2),
+        _support_row("a", "tx", -2),
+        _support_row("b", "tx", -2, wis=None),
+    ])
+
+    def test_keeps_keys_that_every_model_at_the_lag_has(self):
+        result = restrict_to_common_support(self._SCORES)
+        lag_one = result.filter(pl.col("horizon") == -1)
+        assert sorted(set(lag_one["geo_value"])) == ["ca"]
+        assert lag_one.height == 3
+
+    def test_model_without_scores_at_a_lag_does_not_limit_it(self):
+        result = restrict_to_common_support(self._SCORES)
+        lag_two = result.filter(pl.col("horizon") == -2)
+        assert sorted(lag_two["model"].to_list()) == ["a", "a", "null", "null"]
+
+    def test_support_table_counts(self):
+        compared = restrict_to_common_support(self._SCORES)
+        table = compute_support_table(self._SCORES, compared, "state")
+        rows = {(row["model"], row["lag"]): row for row in table.iter_rows(named=True)}
+        assert rows[("a", 1)]["n_scored"] == 2
+        assert rows[("a", 1)]["n_compared"] == 1
+        assert rows[("a", 1)]["pct_compared"] == 50.0
+        assert rows[("a", 2)]["n_compared"] == 2
+        assert ("b", 2) not in rows

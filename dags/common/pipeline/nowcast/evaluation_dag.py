@@ -58,6 +58,7 @@ def make_nowcast_evaluation_dag(
     source: str | None = None,
     fill_methods: list[str] | None = None,
     training_exclusions: list[dict] | None = None,
+    max_data_latency_weeks: int | None = None,
 ) -> DAG:
     """Return a ``{pipeline_id}_nowcast_evaluation`` DAG object.
 
@@ -79,7 +80,12 @@ def make_nowcast_evaluation_dag(
 
     *training_exclusions* must be the exclusions of the pipeline's nowcast and
     backfill DAGs: they are part of the artifact ID, so other exclusions give
-    other artifacts.
+    other artifacts. The notebook also leaves out all scores whose report time
+    or reference time is in an exclusion window.
+
+    *max_data_latency_weeks*: the notebook leaves out the keys whose as-of data
+    has no value within this many weeks of the report week (see
+    ``scoring_exclusions``). None compares all keys.
 
     Assign the return value to a module-level variable so Airflow's file
     scanner can discover it.
@@ -348,6 +354,8 @@ def make_nowcast_evaluation_dag(
                 truth_query=_truth_query,
                 max_prediction_value=max_prediction_value,
                 fill_method_filter=_fill_method_filter,
+                max_latency_weeks=max_data_latency_weeks,
+                exclusions=training_exclusions,
             )
             scores = eval_data.scores
             versioning = eval_data.versioning
@@ -373,17 +381,20 @@ def make_nowcast_evaluation_dag(
                     sig_context = context_data.filter(pl.col("signal") == signal)
                     sig_coverage = coverage_df.filter(pl.col("signal") == signal)
                     sig_versioning = versioning.filter(pl.col("signal") == signal).drop("signal")
+                    sig_stale_keys = eval_data.stale_keys.filter(pl.col("signal") == signal)
 
                     scores_path = Path(tmp_dir) / f"scores_{signal}.parquet"
                     predictions_path = Path(tmp_dir) / f"predictions_{signal}.parquet"
                     context_path = Path(tmp_dir) / f"context_{signal}.parquet"
                     coverage_path = Path(tmp_dir) / f"coverage_{signal}.parquet"
                     versioning_path = Path(tmp_dir) / f"versioning_{signal}.parquet"
+                    stale_keys_path = Path(tmp_dir) / f"stale_keys_{signal}.parquet"
                     sig_scores.write_parquet(scores_path)
                     sig_predictions.write_parquet(predictions_path)
                     sig_context.write_parquet(context_path)
                     sig_coverage.write_parquet(coverage_path)
                     sig_versioning.write_parquet(versioning_path)
+                    sig_stale_keys.write_parquet(stale_keys_path)
 
                     _existing_pp = os.environ.get("PYTHONPATH", "")
                     _base_env = {
@@ -394,6 +405,8 @@ def make_nowcast_evaluation_dag(
                         "NOWCAST_PREDICTIONS_PARQUET": str(predictions_path),
                         "NOWCAST_CONTEXT_PARQUET": str(context_path),
                         "NOWCAST_COVERAGE_PARQUET": str(coverage_path),
+                        "NOWCAST_STALE_KEYS_PARQUET": str(stale_keys_path),
+                        "NOWCAST_SCORING_EXCLUSIONS": json.dumps(training_exclusions or []),
                         "NOWCAST_PIPELINE_ID": pipeline_id,
                         "NOWCAST_EVAL_CONFIGS": json.dumps(annotated_configs),
                         "NOWCAST_GENERATED_AT": _generated_at,
@@ -409,6 +422,11 @@ def make_nowcast_evaluation_dag(
                         **(
                             {"NOWCAST_COVERAGE_HORIZONS": json.dumps(coverage_horizons)}
                             if coverage_horizons is not None
+                            else {}
+                        ),
+                        **(
+                            {"NOWCAST_MAX_LATENCY_WEEKS": str(max_data_latency_weeks)}
+                            if max_data_latency_weeks is not None
                             else {}
                         ),
                     }
