@@ -4,6 +4,7 @@ import importlib
 import json
 import logging
 import os
+import shlex
 
 import pendulum
 from airflow.configuration import conf
@@ -186,6 +187,8 @@ def run_nowcast_container(
                 "parallel_cores": parallel_cores or 1,
             },
         )
+        # The Astro log view does not show the extra fields, so log the command as text.
+        logger.info("Nowcast command: %s", shlex.join(command))
 
         pod_op = KubernetesPodOperator(
             task_id=safe_task_id,
@@ -200,6 +203,8 @@ def run_nowcast_container(
             in_cluster=True,
             get_logs=True,
             log_events_on_failure=True,
+            # The full V1Pod dump goes into the exception message and hides the R error.
+            log_pod_spec_on_failure=False,
             image_pull_secrets=pull_secrets,
             container_resources=container_resources,
             labels={

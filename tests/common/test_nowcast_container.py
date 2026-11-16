@@ -104,6 +104,12 @@ def test_other_pod_failures_do_not_retry(launched_pods, monkeypatch):
     assert raised.value.__cause__ is pod_error
 
 
+def test_pod_spec_is_not_put_in_the_failure_message(launched_pods, monkeypatch):
+    monkeypatch.setattr(nowcast_container, "load_rules", lambda: [])
+    _run()
+    assert launched_pods[0]["log_pod_spec_on_failure"] is False
+
+
 def test_killing_the_task_deletes_the_pod(launched_pods, monkeypatch):
     deleted = []
 
