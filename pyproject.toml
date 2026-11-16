@@ -33,7 +33,7 @@ dev = [
     "ruff==0.11.12",
     "pre-commit==4.2.0",
     "wrapt==1.16",
-    "apache-airflow==3.3.2",      # this should match the version specified by the docker image
+    "apache-airflow==3.4.0",      # this should match the version specified by the docker image
     "requests-mock==1.12.1",
     "gitpython",
     "ty",
