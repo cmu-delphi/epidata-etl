@@ -39,7 +39,7 @@ Environment-specific Airflow config (colours, secrets, etc.) is set in the **Ast
   (or `just _cid <service>`, which wraps exactly that).
   - Only `dags/` is mounted into the container, at `/usr/local/airflow/dags`. A scratch file must live under
     `dags/` (e.g. `dags/_parse_check.py`); files at the repo root aren't visible in-container. Delete it afterwards.
-  - The in-container interpreter is `/usr/local/bin/python` (Python 3.13).
+  - The in-container interpreter is `/usr/local/bin/python` (Python 3.14).
   - Use `bash -c`, never `bash -lc`: `-l` sources a host profile, so the command runs with the host PATH/cwd.
   - To check that a DAG parses, write `dags/_parse_check.py` that builds a
     `DagBag("/usr/local/airflow/dags/.../x_pipeline.py")` and inspects `db.import_errors`, then run
