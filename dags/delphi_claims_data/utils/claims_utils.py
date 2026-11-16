@@ -10,7 +10,7 @@ TIMESTAMP_TABLENAME_FORMAT = "YYYY_MM_DDTHH_mm"
 
 @dataclass
 class ClaimsFTPMetadata:
-    """Parsed metadata from an Vendor FTP filename.
+    """Parsed metadata from a vendor FTP filename.
 
     Chunked files with the same source and timestamp share a
     source_timestamp_key and get merged by `merge_chunks`. The first six months

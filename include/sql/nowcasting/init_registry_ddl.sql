@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS nowcast_registry.model_artifacts (
     nowcaster        TEXT         NOT NULL,
     artifact_id      CHAR(16)     NOT NULL,
     created_at       TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    finished_at      TIMESTAMPTZ,
     obsolete_at      TIMESTAMPTZ,
     train_data_start DATE         NOT NULL,
     train_data_end   DATE         NOT NULL,
