@@ -60,8 +60,8 @@ SELECT
     geo_value,
     age_group,
     fill_method,
-    -- Dual-write: derived exactly when the fill label is not 'source'.
-    (fill_method <> 'source') AS delphi_derived,
+    -- Every nickel row is geomapped from zip and a 7-day sum of noised counts.
+    TRUE AS delphi_derived,
     time_value,
     clipped_pct * 100.0 as value,
     -- The noise term can push center +/- margin outside [0, 1]; clip before scaling.
