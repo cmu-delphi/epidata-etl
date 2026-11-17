@@ -40,7 +40,8 @@ rate_input AS (
     -- first new-season value is on the min_required-th day of incidence. The shared smoother can't
     -- do this: it partitions by fixed columns and withholds every leading partial window.
     SELECT
-        signal, geo_type, geo_value, fill_method, delphi_derived, time_value,
+        signal, geo_type, geo_value, fill_method, TRUE AS delphi_derived,  -- smoothed, so derived
+        time_value,
         CASE WHEN COUNT(value) OVER w >= {{ params.smoothing_min_required }} THEN AVG(value) OVER w END AS value
     FROM {{ params.source }}.{{ params.rate_input_table_name }}
     WINDOW w AS (
