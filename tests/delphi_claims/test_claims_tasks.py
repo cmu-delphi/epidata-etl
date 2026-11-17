@@ -9,7 +9,8 @@ from dags.delphi_claims_data.utils.claims_utils import ClaimsFTPMetadata
 from tests.conftest import get_callable_from_task
 
 
-def test_get_relevant_file_dicts_returns_expected(mocker):
+def test_get_relevant_file_dicts_returns_expected(mocker, monkeypatch):
+    monkeypatch.setenv("CLAIMS_DIR", "/vendor/receiving")
     get_relevant_file_dicts_fn = get_callable_from_task(claims_tasks.get_relevant_file_dicts)
 
     # Patch VERSIONING_DAG_RUN_PARAMS to a simple, predictable mapping
@@ -104,7 +105,7 @@ def test_get_relevant_file_dicts_returns_expected(mocker):
     assert file_dict["filenames"] == ["file1.parquet", "file2.parquet"]
 
     # Ensure SFTP chdir was called to enter the FTP directory
-    assert fake_sftp.chdir_calls[0] == "/claims/receiving"
+    assert fake_sftp.chdir_calls[0] == "/vendor/receiving"
 
 
 def test_get_relevant_file_dicts_raises_when_no_files(mocker):

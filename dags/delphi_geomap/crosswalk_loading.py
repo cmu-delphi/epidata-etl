@@ -198,8 +198,10 @@ def insert_crosswalk_version(
     """
     final_table = f"crosswalk_{version_id}"
     # psycopg3 refuses multiple commands in one parameterized execute, so run the
-    # two statements separately; the connection context commits or rolls back both.
-    with pg_hook.get_conn() as conn, conn.cursor() as cur:
+    # two statements separately and commit or roll back both together.
+    conn = pg_hook.get_conn()
+    try:
+        cur = conn.cursor()
         cur.execute(
             f"""
             INSERT INTO {schema_name}.crosswalk_versions
@@ -217,3 +219,9 @@ def insert_crosswalk_version(
         )
         # ALTER TABLE expects a bare relation name on the right-hand side.
         cur.execute(f"ALTER TABLE {load_table_name} RENAME TO {final_table}")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
