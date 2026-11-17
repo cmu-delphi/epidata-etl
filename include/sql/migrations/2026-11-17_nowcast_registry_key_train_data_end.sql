@@ -22,13 +22,12 @@
 -- 3. Points those prediction rows to the new registry row.
 --
 -- Rows are only added and updated, so no superuser is needed.
--- Apply after 2026-11-17_nowcast_canonical_artifact_ids. 2026-11-17_nowcast_canonical_artifact_ids maps registry rows by data_hash only, so it can map
--- the row of one report date to the row of another report date with the
--- same data. Step 2 splits those rows too.
--- Pause the nowcast, nowcast backfill and nowcast evaluation DAGs of all
--- pipelines, and deploy the nowcast image with the new register_artifact
--- first. To do a dry run, replace the COMMIT at the end with ROLLBACK; the
--- NOTICEs list each split.
+-- Apply after 2026-11-17_nowcast_canonical_artifact_ids. That migration maps
+-- registry rows by data_hash only, so it can map the row of one report date to
+-- the row of another report date with the same data. Step 2 splits those rows too.
+-- Pause the nowcast and nowcast backfill DAGs of all pipelines, and deploy
+-- the nowcast image with the new register_artifact first. To do a dry run,
+-- replace the COMMIT at the end with ROLLBACK; the NOTICEs list each split.
 -- No metadata rebuild is needed. Safe to re-run: when no prediction rows
 -- remain on a shared row, nothing changes.
 -- =============================================================================

@@ -1,11 +1,12 @@
 -- =============================================================================
 -- copy nowcast fits without training exclusions to the artifacts with exclusions
 --
--- The NSSP nowcast DAGs and the NHSN evaluation DAGs now pass the training
--- exclusions of their pipeline to run_nowcast.R (TRAINING_EXCLUSIONS in
--- dags/delphi_{nssp,nhsn}/utils/constants.py). The exclusions are part of the
--- artifact ID, so each of these configs gets a new artifact without
--- predictions, and the backfill would fit all report dates again.
+-- The NSSP and NHSN nowcast DAGs pass the training exclusions of their
+-- pipeline to run_nowcast.R (TRAINING_EXCLUSIONS in
+-- dags/delphi_{nssp,nhsn}/utils/constants.py). Before, the NSSP DAGs and the
+-- NHSN evaluation DAGs (now removed) ran without exclusions. The exclusions
+-- are part of the artifact ID, so each of these configs gets a new artifact
+-- without predictions, and the backfill would fit all report dates again.
 --
 -- An exclusion removes rows by time_value, and run_nowcast.R reads only
 -- time_value <= report date. For a report date before the earliest exclusion
@@ -27,11 +28,13 @@
 -- ["exclusions"] (dags/common/pipeline/nowcast/registry.py) for each source.
 -- The artifact ID functions are those of 2026-11-17_nowcast_canonical_artifact_ids.
 --
--- Rows are only added, so no superuser is needed. Apply after 2026-11-17_nowcast_canonical_artifact_ids and 2026-11-17_nowcast_registry_key_train_data_end.
--- Pause the nowcast, nowcast backfill and nowcast evaluation DAGs of NSSP and
--- NHSN, and deploy the DAGs with the exclusions first, but do not run them
--- before this migration. To do a dry run, replace the COMMIT at the end with
--- ROLLBACK; the NOTICEs list each copy.
+-- Rows are only added, so no superuser is needed.
+-- Apply after 2026-11-17_nowcast_canonical_artifact_ids and
+-- 2026-11-17_nowcast_registry_key_train_data_end.
+-- Pause the nowcast and nowcast backfill DAGs of NSSP and NHSN, and deploy
+-- the DAGs with the exclusions first, but do not run them before this
+-- migration. To do a dry run, replace the COMMIT at the end with ROLLBACK;
+-- the NOTICEs list each copy.
 -- No metadata rebuild is needed. Safe to re-run: copies that exist are kept.
 -- =============================================================================
 

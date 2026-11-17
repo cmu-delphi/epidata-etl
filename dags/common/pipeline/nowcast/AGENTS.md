@@ -14,9 +14,7 @@ DAG factories and helpers for running the nowcast R image (`nowcast/run_nowcast.
   - `drop_nowcasts` is used by the `drop_nowcasts` DAG in `dags/delphi_utility_dags.py`.
   - Each registry row has the `geo_types` of the geo group of its run.
 - `training_exclusions.py` — exclusion rules that more than one pipeline uses (the 2025 government shutdown).
-  Each pipeline's nowcast, backfill and evaluation DAGs must get the same `training_exclusions`, otherwise they write to different artifacts.
-- `eval_index.py` — the `index.html` page that lists the evaluation notebooks in a prefix; `parse_eval_filename` reads `{signal}_{start}_{end}_{dow}_{geo_type}.html`.
-  `evaluation_dag.py` uploads it next to the notebooks, and `tools/render_nowcast_eval.py` writes it locally.
+  Each pipeline's nowcast and backfill DAGs must get the same `training_exclusions`, otherwise they write to different artifacts.
 - `resources.py` — pod resources from the `nowcast_pod_resources` Airflow Variable (rules that match on pipeline, source, model, signal, and geo type).
   `../utils/nowcast_container.py` applies them to the KubernetesPodOperator; pods without a matching rule get the Astro default.
   The `parallel_cores` rule key is not a Kubernetes resource; the container gets it as the `NOWCAST_PARALLEL_CORES` environment variable.
@@ -24,23 +22,10 @@ DAG factories and helpers for running the nowcast R image (`nowcast/run_nowcast.
   The pool size times the pod CPU equals that quota, so a pod that stays after its task stops blocks new pods.
   `run_nowcast_container` sets the `on_kill` of the outer task to that of the KubernetesPodOperator, so that a stopped task deletes its pod.
 
-- `score_evaluation.py` — `score_nowcast_evaluation` writes the `{nowcaster}_{artifact_id}_scores` tables and the two null tables (`null_scores`, `null_fill_forward_scores`).
-  The null nowcast and the truth are computed only for the geo types (and the null also only for the signals) that the models predict in the date window (`value_filter`).
-  All score tables keep the rows outside the date window, so `score_models=False` or `score_null=False` keeps the earlier scores.
-  The `score` task in `evaluation_dag.py` skips each kind when the run grid is empty, unless the `force_score` or `force_null_score` param is set.
-  It also scores the models if an artifact has predictions but no score table (for example after the backfill DAG made all nowcasts, or after migration 0019, which copies predictions but not scores).
-- `render_evaluation_notebook` in `evaluation_dag.py` runs on the `notebook-generation` Astro worker queue, which has more memory.
-  Each Astro deployment must have this queue, otherwise the task stays queued.
-- `assemble_evaluation.py` — `assemble_evaluation_data` reads the scores, predictions, truth and versioned context for the evaluation notebook.
-  All bulk reads go through `get_polars_df` (Arrow).
-  `read_null_scores` semi-joins the null tables onto the model score keys in Postgres, because all consumers inner-join null rows onto model rows.
-- `scoring_exclusions.py` — `compared_rows_clause` leaves stale keys (see `data_latency` in `null_score_ddl.sql`, limit `max_data_latency_weeks`) and the training exclusion windows out of the score and prediction reads of `assemble_evaluation.py`.
-  `stale_keys_sql` lists the stale keys for the notebook.
-- `evaluation.py` — helpers of the evaluation notebook; `restrict_to_common_support` keeps, for each lag, the keys that every model at that lag has.
-
-`evaluation_dag.py` takes `fill_methods` for pipelines whose geos have more than one `fill_method` (e.g. NSSP).
-`fill_method_filter` turns it into one SQL clause for the truth, null nowcast, versioning summary and context reads, and the container passes it to `run_nowcast.R` as `--fill-methods`.
+`make_nowcast_dag` takes `fill_methods` for pipelines whose geos have more than one `fill_method` (e.g. NSSP); the container passes it to `run_nowcast.R` as `--fill-methods`.
 The fill methods are not part of the artifact ID.
+
+Evaluation of the nowcasts is not in this repository; it reads the predictions from the API.
 
 A config's identity comes from its params, `probs`, `preferred_dow`, and training exclusions (see `.artifact_params` in `delphi-api-nowcasters/R/db.R`).
 If the R side changes how it serializes these, `registry_params` must change with it.

@@ -89,37 +89,31 @@ NOWCAST_SIGNALS = [
 
 # AutoDelphiRF (RevRoute-pooled DelphiRF). The params are the AutoDelphiRF
 # diagnosis for NHSN: target lag 28, 189 training days, lag terms 7 and 14, and
-# Wed/Fri report-day groups. Daily needs smoothed=True because the daily grid
+# Wed/Fri report-day groups. It needs smoothed=True because the daily grid
 # holds weekly totals.
-AUTODELPHIRF_PARAMS = {
-    "weekly": {
-        "temporal_resol": "weekly",
-        "ref_lag": 28,
-        "training_days": 189,
-        "lagged_term_list": [7, 14],
-        "pool_by_geo_type": True,
-        "min_pool_rows": 200,
-    },
-    "daily": {
-        "temporal_resol": "daily",
-        "ref_lag": 28,
-        "training_days": 189,
-        "lagged_term_list": [7, 14],
-        "smoothed": True,
-        "weekday_groups": {"wed": ["Wed"], "fri": ["Fri"]},
-        "pool_by_geo_type": True,
-        "min_pool_rows": 200,
-    },
+AUTODELPHIRF_DAILY_PARAMS = {
+    "temporal_resol": "daily",
+    "ref_lag": 28,
+    "training_days": 189,
+    "lagged_term_list": [7, 14],
+    "smoothed": True,
+    "weekday_groups": {"wed": ["Wed"], "fri": ["Fri"]},
+    "pool_by_geo_type": True,
+    "min_pool_rows": 200,
 }
 
-# ref_lag 28 is the target lag that AutoDelphiRF diagnoses for NHSN. Both target lags run until evaluation selects one.
+# ref_lag 28 is the target lag that AutoDelphiRF diagnoses for NHSN. DelphiRF runs with both target lags.
 NOWCAST_CONFIGS = [
     {**_NOWCAST_BASE, "params": {**_NOWCAST_BASE["params"], "ref_lag": ref_lag}, "signal": signal}
     for ref_lag in [182, 28]
     for signal in NOWCAST_SIGNALS
 ] + [
-    {"model": "autodelphirf", "geo_groups": _NOWCAST_BASE["geo_groups"], "params": params, "signal": signal}
-    for params in AUTODELPHIRF_PARAMS.values()
+    {
+        "model": "autodelphirf",
+        "geo_groups": _NOWCAST_BASE["geo_groups"],
+        "params": AUTODELPHIRF_DAILY_PARAMS,
+        "signal": signal,
+    }
     for signal in NOWCAST_SIGNALS
 ]
 

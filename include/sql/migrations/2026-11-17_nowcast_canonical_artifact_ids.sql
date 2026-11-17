@@ -42,10 +42,10 @@
 -- foreign key check scans all prediction tables once per deleted row. Only the
 -- OLD tables referenced the deleted rows, and step 2 removes those references.
 --
--- Pause the nowcast, nowcast backfill and nowcast evaluation DAGs of all
--- pipelines, and deploy the nowcast image with the new .serialize_params
--- first. To do a dry run, replace the COMMIT at the end with ROLLBACK; the
--- NOTICEs list each move.
+-- Apply after 2026-11-16_nowcast_registry_finished_at.
+-- Pause the nowcast and nowcast backfill DAGs of all pipelines, and deploy
+-- the nowcast image with the new .serialize_params first. To do a dry run,
+-- replace the COMMIT at the end with ROLLBACK; the NOTICEs list each move.
 -- No metadata rebuild is needed. Safe to re-run: when all IDs are canonical,
 -- nothing moves.
 -- =============================================================================

@@ -13,7 +13,6 @@ from dags.common.pipeline.nowcast.registry import (
     drop_nowcasts,
     missing_report_dates,
     registry_params,
-    resolve_artifact_id,
 )
 
 PIPELINE_ID = "pytest_nowcast_registry"
@@ -49,7 +48,7 @@ def test_registry_params_without_exclusions():
     assert registry_params(CONFIG, "Sun", None)["preferred_dow"] == 0
 
 
-# Params of an NSSP evaluation config, and the registry params JSON that run_nowcast.R wrote for it.
+# Params of an NSSP nowcast config, and the registry params JSON that run_nowcast.R wrote for it.
 WEEKDAY_CONFIG = {
     "model": "autodelphirf",
     "signal": "sig_a",
@@ -70,11 +69,11 @@ def _pipeline_nowcast_constants() -> dict[str, object]:
     constants = {}
     for path in sorted(Path("dags").glob("delphi_*/utils/*.py")):
         module_name = ".".join(path.with_suffix("").parts)
-        if not re.search(r"NOWCAST_CONFIGS|EVAL_CONFIGS|TRAINING_EXCLUSIONS", path.read_text()):
+        if not re.search(r"NOWCAST_CONFIGS|TRAINING_EXCLUSIONS", path.read_text()):
             continue
         module = importlib.import_module(module_name)
         for name, value in vars(module).items():
-            if re.fullmatch(r"\w*NOWCAST_CONFIGS|EVAL_CONFIGS|TRAINING_EXCLUSIONS", name):
+            if re.fullmatch(r"\w*NOWCAST_CONFIGS|TRAINING_EXCLUSIONS", name):
                 constants[f"{module_name}.{name}"] = value
     return constants
 
@@ -87,60 +86,12 @@ def test_nowcast_configs_and_exclusions_are_ascii():
     assert non_ascii == []
 
 
-def test_resolve_artifact_id_matches_the_run_nowcast_r_registry_row(pg_hook_delphi):
-    pg_hook_delphi.run(Path("include/sql/nowcasting/init_registry_ddl.sql").read_text())
-    _cleanup(pg_hook_delphi)
-    pg_hook_delphi.run(
-        "INSERT INTO nowcast_registry.model_artifacts"
-        " (source, signal, nowcaster, artifact_id, train_data_start, train_data_end, data_hash, params, geo_types)"
-        " VALUES (%s, 'sig_a', 'autodelphirf', %s, '2025-01-01', '2026-04-15', %s, %s::jsonb, ARRAY['state'])",
-        parameters=(PIPELINE_ID, ARTIFACT_ID, "d" * 64, WEEKDAY_REGISTRY_JSON),
-    )
-    try:
-        assert resolve_artifact_id(pg_hook_delphi, WEEKDAY_CONFIG, "Wed", PIPELINE_ID, None) == ARTIFACT_ID
-        assert resolve_artifact_id(pg_hook_delphi, WEEKDAY_CONFIG, "Sat", PIPELINE_ID, None) is None
-    finally:
-        _cleanup(pg_hook_delphi)
-
-
-def test_resolve_artifact_id_rejects_two_artifact_ids_for_one_config(pg_hook_delphi):
-    pg_hook_delphi.run(Path("include/sql/nowcasting/init_registry_ddl.sql").read_text())
-    _cleanup(pg_hook_delphi)
-    for artifact_id, data_hash in [(ARTIFACT_ID, "d"), ("fedcba9876543210", "e")]:
-        pg_hook_delphi.run(
-            "INSERT INTO nowcast_registry.model_artifacts"
-            " (source, signal, nowcaster, artifact_id, train_data_start, train_data_end, data_hash, params, geo_types)"
-            " VALUES (%s, 'sig_a', 'autodelphirf', %s, '2025-01-01', '2026-04-15', %s, %s::jsonb, ARRAY['state'])",
-            parameters=(PIPELINE_ID, artifact_id, data_hash * 64, WEEKDAY_REGISTRY_JSON),
-        )
-    try:
-        with pytest.raises(ValueError, match="more than one artifact ID"):
-            resolve_artifact_id(pg_hook_delphi, WEEKDAY_CONFIG, "Wed", PIPELINE_ID, None)
-    finally:
-        _cleanup(pg_hook_delphi)
-
-
-def test_resolve_artifact_id_matches_the_training_exclusions(pg_hook_delphi):
-    pg_hook_delphi.run(Path("include/sql/nowcasting/init_registry_ddl.sql").read_text())
-    _cleanup(pg_hook_delphi)
-    excluded_id = "fedcba9876543210"
-    for artifact_id, exclusions in [(ARTIFACT_ID, None), (excluded_id, EXCLUSIONS)]:
-        pg_hook_delphi.run(
-            "INSERT INTO nowcast_registry.model_artifacts"
-            " (source, signal, nowcaster, artifact_id, train_data_start, train_data_end, data_hash, params, geo_types)"
-            " VALUES (%s, 'sig_a', 'delphirf', %s, '2025-01-01', '2026-04-15', %s, %s::jsonb, ARRAY['state'])",
-            parameters=(
-                PIPELINE_ID,
-                artifact_id,
-                artifact_id * 4,
-                json.dumps(registry_params(CONFIG, "Wed", exclusions)),
-            ),
-        )
-    try:
-        assert resolve_artifact_id(pg_hook_delphi, CONFIG, "Wed", PIPELINE_ID, None) == ARTIFACT_ID
-        assert resolve_artifact_id(pg_hook_delphi, CONFIG, "Wed", PIPELINE_ID, EXCLUSIONS) == excluded_id
-    finally:
-        _cleanup(pg_hook_delphi)
+def test_registry_params_equals_the_run_nowcast_r_registry_row(pg_hook_delphi):
+    equal = pg_hook_delphi.get_first(
+        "SELECT %s::jsonb = %s::jsonb",
+        parameters=(json.dumps(registry_params(WEEKDAY_CONFIG, "Wed", None)), WEEKDAY_REGISTRY_JSON),
+    )[0]
+    assert equal
 
 
 def _cleanup(pg_hook):
