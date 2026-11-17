@@ -1,7 +1,7 @@
 # /// script
 # requires-python = ">=3.12"
 # dependencies = [
-#     "psycopg2-binary",
+#     "psycopg[binary]>=3.3.3",
 #     "typer",
 # ]
 # ///

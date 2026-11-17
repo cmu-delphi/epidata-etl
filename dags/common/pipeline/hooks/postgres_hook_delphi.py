@@ -160,7 +160,7 @@ class PostgresHookDelphi(PostgresHook):
         the rows you need reach Postgres.
         """
         import duckdb
-        from psycopg2.extensions import make_dsn
+        from psycopg.conninfo import make_conninfo
 
         # DDL runs through Postgres itself so type names never round-trip
         # through DuckDB's parser, and before ATTACH so DuckDB's catalog
@@ -172,7 +172,7 @@ class PostgresHookDelphi(PostgresHook):
             self.run(f"CREATE TABLE {postgres_table_name} ({column_defs});")
 
         conn = self.get_connection(self.get_conn_id())
-        dsn = make_dsn(
+        dsn = make_conninfo(
             host=conn.host,
             port=conn.port or 5432,
             dbname=self.database or conn.schema,
