@@ -14,6 +14,7 @@ epiweeks==2.4.0
 fastexcel==0.21.0 # Needed for Polars to read the NCI HSA .xls in the geomap crosswalk build
 google-cloud-bigquery-storage==2.43.0 # Need for faster BigQuery downloads
 polars==1.44.2
+psycopg[binary]==3.3.9 # Runtime 3.4-1 ships 3.3.8, whose COPY buffers the whole file in memory when Postgres falls behind
 sentry-sdk==2.73.0
 sodapy==2.2.0
 xmlsec
