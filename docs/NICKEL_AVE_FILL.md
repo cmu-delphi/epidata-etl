@@ -47,11 +47,11 @@ County→other geos is the heaviest geomap in the DAG. One multi-column call kee
 
 ### 6. Replay
 
-All nickel history is `fill_method='zero'`. The switch needs a migration (0024) that deletes it and a full replay, followed by `refresh_metadata_tables`. Run it in batches; the tables are large.
+All nickel history was zero-filled (the `fill_method` label is gone; see docs/DERIVED.md). The switch needs a migration (migration `2026-11-17_nrevss_smoothed_derived`) that deletes it and a full replay, followed by `refresh_metadata_tables`. Run it in batches; the tables are large.
 
 ## Order of work
 
 1. `variance_cols` (or the loop) with a test for problem 1.
 2. Pick the numerator/denominator rule for problem 2.
-3. Nickel switch: drop `fill_type="zero"` and the `COALESCE(...,0)`, label every geo `ave`/TRUE, add migration 0024, update the README.
+3. Nickel switch: drop `fill_type="zero"` and the `COALESCE(...,0)`, label every geo `ave`/TRUE, add migration `2026-11-17_nrevss_smoothed_derived`, update the README.
 4. Re-check problems 3 and 4 against a replayed sample before applying anywhere real.

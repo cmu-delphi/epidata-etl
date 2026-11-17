@@ -303,7 +303,7 @@ Geo mapping
 | state / <2-letter>        | <2-letter> |
 | state / ny_minus_nyc      | ny_minus_jfk  (CDC "New York", excludes NYC) |
 | state / nyc               | jfk           (CDC "New York City") |
-| state / ny                | ny            (derived on both sides; fill_method='nyc_plus_ny_minus_nyc') |
+| state / ny                | ny            (derived on both sides; delphi_derived=TRUE) |
 | --                        | ord, lax - dead since ~2010, API returns -2 no results |
 
 
@@ -333,7 +333,7 @@ New York arrives split into NYC and the rest of the state (counts from NYC not i
   (sum the underlying numerator and denominator counts and re-divide), so the denominator
   does the weighting rather than a naive average of two rates. Both parts are required per
   (signal, week) or the `ny` cell is skipped. `ny` rows carry
-  `fill_method = 'nyc_plus_ny_minus_nyc'`. `wili` has no `ny` (dropped at state level).
+  `delphi_derived = TRUE`. `wili` has no `ny` (dropped at state level).
 - Open: whether cast-api's geo_value verification accepts `ny_minus_nyc`, `as` and `gu`.
 
 NYC and New York state are both reported.
