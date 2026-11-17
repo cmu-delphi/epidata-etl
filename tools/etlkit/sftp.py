@@ -1,4 +1,4 @@
-"""`etl sftp`: the Vendor claims SFTP server. Uses the CLAIMS_* env vars, not profiles."""
+"""`etl sftp`: the claims SFTP server. Uses the CLAIMS_* env vars, not profiles."""
 
 import os
 from collections import defaultdict
@@ -6,15 +6,15 @@ from typing import Optional
 
 import typer
 
-app = typer.Typer(help="Vendor claims SFTP: list and download.", no_args_is_help=True)
+app = typer.Typer(help="Claims SFTP: list and download.", no_args_is_help=True)
 
-SFTP_DIR = "/claims/receiving"
+SFTP_DIR = os.getenv("CLAIMS_DIR", "")  # the vendor directory on the server, e.g. /<vendor>/receiving
 
 
 def _sftp_connect():
     import paramiko
 
-    required = ["CLAIMS_HOST", "CLAIMS_USER", "CLAIMS_PASS"]
+    required = ["CLAIMS_HOST", "CLAIMS_USER", "CLAIMS_PASS", "CLAIMS_DIR"]
     missing = [k for k in required if not os.getenv(k)]
     if missing:
         typer.echo(f"Missing env vars (load them via direnv): {', '.join(missing)}", err=True)
@@ -39,7 +39,7 @@ def ls(
     end_date: Optional[str] = typer.Option(None, help="Show files on or before this date (YYYY-MM-DD)."),
     source_filter: Optional[str] = typer.Option(None, "--source", help="Filter by group: inpatient or outpatient."),
 ):
-    """List files on the Vendor SFTP server, newest first, with per-year counts."""
+    """List files on the claims SFTP server, newest first, with per-year counts."""
     import pendulum
     from dags.delphi_claims_data.utils.claims_utils import parse_claims_ftp_filename
 
@@ -100,8 +100,8 @@ def ls(
 
 
 @app.command()
-def get(filename: str = typer.Argument(help="Filename to download from /claims/receiving")):
-    """Download a single file from the Vendor SFTP server."""
+def get(filename: str = typer.Argument(help="Filename to download from CLAIMS_DIR")):
+    """Download a single file from the claims SFTP server."""
     client = _sftp_connect()
     sftp = client.open_sftp()
     sftp.chdir(SFTP_DIR)

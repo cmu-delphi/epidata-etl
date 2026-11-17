@@ -1,5 +1,5 @@
 -- =============================================================================
--- 0017: move nowcast artifacts to canonical artifact IDs
+-- move nowcast artifacts to canonical artifact IDs
 --
 -- compute_artifact_id (delphi-api-nowcasters/R/db.R) hashes the params JSON.
 -- Before this change, .serialize_params sorted only the top-level keys, in
@@ -206,5 +206,8 @@ BEGIN
         DROP TABLE run_map;
     END LOOP;
 END $$;
+
+INSERT INTO public.schema_migrations (name) VALUES ('2026-11-17_nowcast_canonical_artifact_ids')
+ON CONFLICT (name) DO NOTHING;
 
 COMMIT;

@@ -1,5 +1,5 @@
 -- =============================================================================
--- 0016: add nowcast_registry.model_artifacts.finished_at
+-- add nowcast_registry.model_artifacts.finished_at
 --
 -- run_nowcast.R registers a row before the model fit. Before this migration,
 -- a run that died during the fit (OOM, R error, pod eviction) left a row that
@@ -14,6 +14,7 @@
 -- The next backfill re-runs those once; their rerun then sets finished_at.
 --
 -- Apply before deploying the nowcast image that calls finish_artifact().
+-- Apply after 2026-11-13_schema_migrations.
 -- No metadata rebuild is needed. Safe to re-run.
 -- =============================================================================
 
@@ -52,5 +53,8 @@ END $$;
 SELECT count(*) FILTER (WHERE finished_at IS NOT NULL) AS finished,
        count(*) FILTER (WHERE finished_at IS NULL) AS unfinished
 FROM nowcast_registry.model_artifacts;
+
+INSERT INTO public.schema_migrations (name) VALUES ('2026-11-16_nowcast_registry_finished_at')
+ON CONFLICT (name) DO NOTHING;
 
 COMMIT;

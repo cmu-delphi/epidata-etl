@@ -304,7 +304,7 @@ contract points behind those vectors:
   freeze time).
 
 Requires `CREATE EXTENSION pgcrypto` on the pipeline database (migration
-`0005_enable_pgcrypto.sql`).
+`2026-08-10_enable_pgcrypto.sql`).
 
 A runnable Python implementation of the same mechanism lives in the prototype
 notebook `dags/delphi_sleepcycle/docs/short_simulations.py`, for the

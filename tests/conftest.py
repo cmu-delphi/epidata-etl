@@ -10,6 +10,7 @@ from unittest.mock import MagicMock, patch
 # Default to the repo root when direnv hasn't set it. Must run before any Airflow
 # or DAG import, or Airflow falls back to ~/airflow.
 os.environ.setdefault("AIRFLOW_HOME", str(Path(__file__).resolve().parents[1]))
+os.environ.setdefault("CLAIMS_DIR", "/claims/receiving")
 
 import boto3
 import jinja2
@@ -109,6 +110,15 @@ def mock_airflow_connections():
             mock_conn = Connection(
                 conn_id="sftp_default",
                 conn_type="sftp",
+                host="localhost",
+                login="test_user",
+                password="test_pass",
+                port=2222,
+            )
+        elif conn_id == "ftp_delphi_default":
+            mock_conn = Connection(
+                conn_id="ftp_delphi_default",
+                conn_type="ssh",
                 host="localhost",
                 login="test_user",
                 password="test_pass",

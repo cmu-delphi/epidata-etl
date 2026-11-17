@@ -9,7 +9,7 @@ To write a new one, see [AGENTS.md](AGENTS.md).
   `etl s3 apply-manifest`; see [docs/REPORT_TIME.md](../../docs/REPORT_TIME.md).
 - `2026-10-19_va_respiratory_split.py`: builds the manifest that moved `va_respiratory/` keys to
   the separate cases and vaccinations prefixes.
-- `2026-10-08_claims_fill_method.py`: the batched driver that applied migration 0012
+- `2026-10-08_claims_fill_method.py`: the batched driver that applied migration `2026-09-21_claims_fill_method_source`
   (claims `fill_method` relabel) to the billion-row claims tables.
 - Historical backfills. Each built a source's raw archive once and uploaded it; the
   input data under `tools/` may no longer exist.
@@ -189,7 +189,7 @@ By source:
   20260904), and none is identical to the file before it, so nothing is
   deleted.
 - **TODO: quartz.** Parked until the `quartz/` prefix matches in dev and prod
-  (the old `quartz/` prefix is still in both buckets). Rename `20220729/covid_20220729T000000` to `T090000` UTC. It is
+  (the pre-rename prefix is still in both buckets). Rename `20220729/covid_20220729T000000` to `T090000` UTC. It is
   the real 20220729 drop: like every drop, it holds the previous day's
   `StorageDate` (07/28). Only its 00:00 time is made up.
   `20220730/covid_20220730T083000` is a byte-identical re-delivery, and
@@ -200,7 +200,7 @@ By source:
   - Why `T090000`: quartz drops land at 08:26 to 12:53 UTC in the summer
     of 2022, with a median around 09:45. No other drop shares the folder.
 - **TODO: nickel.** Parked until the `nickel/` prefix matches in dev and prod
-  (the old `nickel/` prefix is still in both buckets).
+  (the pre-rename prefix is still in both buckets).
   - Rename `20260731/pull_data_20260731T000000` to `T150000` UTC (11am
     Eastern in summer, 10am in winter). It is the real 20260731 release,
     uploaded by hand at 17:31 UTC that day, shaped like every live pull.

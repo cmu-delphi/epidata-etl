@@ -1,5 +1,5 @@
 -- =============================================================================
--- 0018: add train_data_end to the nowcast registry key, and split shared rows
+-- add train_data_end to the nowcast registry key, and split shared rows
 --
 -- The key of nowcast_registry.model_artifacts was (artifact_id, data_hash).
 -- When a source publishes a release that does not change the training data
@@ -22,7 +22,7 @@
 -- 3. Points those prediction rows to the new registry row.
 --
 -- Rows are only added and updated, so no superuser is needed.
--- Apply after 0017. 0017 maps registry rows by data_hash only, so it can map
+-- Apply after 2026-11-17_nowcast_canonical_artifact_ids. 2026-11-17_nowcast_canonical_artifact_ids maps registry rows by data_hash only, so it can map
 -- the row of one report date to the row of another report date with the
 -- same data. Step 2 splits those rows too.
 -- Pause the nowcast, nowcast backfill and nowcast evaluation DAGs of all
@@ -113,5 +113,8 @@ BEGIN
         DROP TABLE shared_predictions;
     END LOOP;
 END $$;
+
+INSERT INTO public.schema_migrations (name) VALUES ('2026-11-17_nowcast_registry_key_train_data_end')
+ON CONFLICT (name) DO NOTHING;
 
 COMMIT;

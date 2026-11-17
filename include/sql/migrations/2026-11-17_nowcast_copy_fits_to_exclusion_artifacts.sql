@@ -1,5 +1,5 @@
 -- =============================================================================
--- 0019: copy nowcast fits without training exclusions to the artifacts with exclusions
+-- copy nowcast fits without training exclusions to the artifacts with exclusions
 --
 -- The NSSP nowcast DAGs and the NHSN evaluation DAGs now pass the training
 -- exclusions of their pipeline to run_nowcast.R (TRAINING_EXCLUSIONS in
@@ -25,9 +25,9 @@
 -- OLD stays unchanged. Registry rows and predictions that NEW already has stay.
 -- The exclusions below must equal registry_params(config, dow, TRAINING_EXCLUSIONS)
 -- ["exclusions"] (dags/common/pipeline/nowcast/registry.py) for each source.
--- The artifact ID functions are those of 0017.
+-- The artifact ID functions are those of 2026-11-17_nowcast_canonical_artifact_ids.
 --
--- Rows are only added, so no superuser is needed. Apply after 0017 and 0018.
+-- Rows are only added, so no superuser is needed. Apply after 2026-11-17_nowcast_canonical_artifact_ids and 2026-11-17_nowcast_registry_key_train_data_end.
 -- Pause the nowcast, nowcast backfill and nowcast evaluation DAGs of NSSP and
 -- NHSN, and deploy the DAGs with the exclusions first, but do not run them
 -- before this migration. To do a dry run, replace the COMMIT at the end with
@@ -192,5 +192,8 @@ BEGIN
         DROP TABLE run_map;
     END LOOP;
 END $$;
+
+INSERT INTO public.schema_migrations (name) VALUES ('2026-11-17_nowcast_copy_fits_to_exclusion_artifacts')
+ON CONFLICT (name) DO NOTHING;
 
 COMMIT;

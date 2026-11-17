@@ -43,6 +43,7 @@ def _require_repo_root():
         typer.echo(f"etl regression must run from the repo root ({_DATA_DIR} not found).", err=True)
         raise typer.Exit(1)
 
+
 # ── Airflow connection ────────────────────────────────────────────────────────
 _airflow_port = os.getenv("AIRFLOW__API__PORT", "8080")
 AIRFLOW_HOST = os.getenv("AIRFLOW_HOST", f"localhost:{_airflow_port}")
@@ -151,6 +152,13 @@ PIPELINES: list[Pipeline] = [
             ),
             # Triggers 6 Asset events (one per signal) from your latest snapshot in the lake
             DagRun(dag_id="nwss_socrata_asset_ingestion", params=COMMON_PARAMS),
+        ],
+    ),
+    Pipeline(
+        "nwss_wval",
+        [
+            # Triggers 1 Asset event from your latest snapshot in the lake
+            DagRun(dag_id="nwss_wval_socrata_asset_ingestion", params=COMMON_PARAMS),
         ],
     ),
     Pipeline(
@@ -263,6 +271,7 @@ VERSIONED_TABLES: list[VersionedTable] = [
     VersionedTable("nssp_versioned.main"),
     VersionedTable("pophive_versioned.main", extra_keys=["age_group"]),
     VersionedTable("nwss_versioned.main", extra_keys=["nwss_source", "pcr_target", "sample_index"]),
+    VersionedTable("nwss_wval_versioned.main"),
     VersionedTable("nrevss_versioned.main"),
     VersionedTable("flusurv_versioned.main"),
     VersionedTable("rvdss_versioned.main"),

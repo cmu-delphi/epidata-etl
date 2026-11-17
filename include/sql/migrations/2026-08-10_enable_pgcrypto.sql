@@ -1,5 +1,5 @@
 -- =============================================================================
--- 0005: enable pgcrypto
+-- enable pgcrypto
 --
 -- The sleepcycle DP noise step now runs in-database (see
 -- dags/common/pipeline/utils/dp_noise.py) and needs pgcrypto's hmac() for

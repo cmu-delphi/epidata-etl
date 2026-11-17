@@ -1,9 +1,10 @@
 """Profiles: one name selects both the Postgres target and the S3 bucket/AWS creds.
 
-  profile   PG env prefix   AWS profile              S3 bucket
-    local   LOCAL_*         (minio)                  localdev
-    dev     DEV_*           delphi-etl-development   delphi-source-stash-test
-    prod    PROD_*          delphi-etl-production    delphi-data-ops-s3-production
+       profile   PG env prefix    AWS profile               S3 bucket
+         local   LOCAL_*          (minio)                   localdev
+           dev   DEV_*            delphi-etl-development    delphi-source-stash-test
+          prod   PROD_*           delphi-etl-production     delphi-data-ops-s3-production
+  experimental   EXPERIMENTAL_*   delphi-etl-experimental   delphi-forecasting-s3-development
 
 Each PG profile reads HOST, USER, PASSWORD, and optionally PORT (5432) and DATABASE
 (postgres). Unset LOCAL_* vars fall back to the local compose stack (127.0.0.1:5433,
@@ -21,18 +22,20 @@ class Profile(str, Enum):
     local = "local"
     dev = "dev"
     prod = "prod"
+    experimental = "experimental"
 
 
 PROFILE_PREFIXES: dict[Profile, str] = {
     Profile.local: "LOCAL",
     Profile.dev: "DEV",
     Profile.prod: "PROD",
+    Profile.experimental: "EXPERIMENTAL",
 }
 
 PROFILE_OPTION = typer.Option(
     Profile.local,
     "--profile",
-    help="Profile (local | dev | prod).",
+    help="Profile (local | dev | prod | experimental).",
 )
 
 # The data Postgres from docker-compose.override.yml.
@@ -86,6 +89,8 @@ PROFILE_AWS: dict[Profile, tuple[str | None, str]] = {
     Profile.local: (None, "localdev"),
     Profile.dev: ("delphi-etl-development", "delphi-source-stash-test"),
     Profile.prod: ("delphi-etl-production", "delphi-data-ops-s3-production"),
+    # The experimental Astro deployment reads the forecasting bucket.
+    Profile.experimental: ("delphi-etl-experimental", "delphi-forecasting-s3-development"),
 }
 
 # AWS_* env vars that .envrc / direnv tend to inject; we clear them for dev/prod so boto3
