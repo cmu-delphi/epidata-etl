@@ -65,6 +65,7 @@ CROSSWALK_VERSION: int = 20251017
 
 
 # see delphi-api-nowcasters/R/model_* for available models and params
+# genuine_training "fallback" also nowcasts horizon 0; the R default TRUE does not.
 _NOWCAST_BASE = {
     "model": "delphirf",
     # One nowcast pod per geo group; see make_nowcast_dag.
@@ -78,6 +79,7 @@ _NOWCAST_BASE = {
         "smoothed_target": False,
         "lambda": 0.1,
         "gamma": 0.1,
+        "genuine_training": "fallback",
     },
 }
 
@@ -90,7 +92,8 @@ NOWCAST_SIGNALS = [
 # AutoDelphiRF (RevRoute-pooled DelphiRF). The params are the AutoDelphiRF
 # diagnosis for NHSN: target lag 28, 189 training days, lag terms 7 and 14, and
 # Wed/Fri report-day groups. It needs smoothed=True because the daily grid
-# holds weekly totals.
+# holds weekly totals. genuine_training "fallback" also nowcasts horizon 0,
+# from lags that are never reported; with TRUE there is no horizon 0.
 AUTODELPHIRF_DAILY_PARAMS = {
     "temporal_resol": "daily",
     "ref_lag": 28,
@@ -100,7 +103,11 @@ AUTODELPHIRF_DAILY_PARAMS = {
     "weekday_groups": {"wed": ["Wed"], "fri": ["Fri"]},
     "pool_by_geo_type": True,
     "min_pool_rows": 200,
+    "genuine_training": "fallback",
 }
+# Variant for later evaluation: RevRoute pools the never-reported lags, instead
+# of one pool per lag ("single", the default of run_autodelphirf).
+AUTODELPHIRF_DAILY_REVROUTE_PARAMS = {**AUTODELPHIRF_DAILY_PARAMS, "unreported_pooling": "revroute"}
 
 # ref_lag 28 is the target lag that AutoDelphiRF diagnoses for NHSN. DelphiRF runs with both target lags.
 NOWCAST_CONFIGS = [
@@ -111,9 +118,10 @@ NOWCAST_CONFIGS = [
     {
         "model": "autodelphirf",
         "geo_groups": _NOWCAST_BASE["geo_groups"],
-        "params": AUTODELPHIRF_DAILY_PARAMS,
+        "params": params,
         "signal": signal,
     }
+    for params in [AUTODELPHIRF_DAILY_PARAMS, AUTODELPHIRF_DAILY_REVROUTE_PARAMS]
     for signal in NOWCAST_SIGNALS
 ]
 

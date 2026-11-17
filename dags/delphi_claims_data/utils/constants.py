@@ -88,6 +88,8 @@ _NOWCAST_BASE = {
         "smoothed_target": False,
         "lambda": 0.1,
         "gamma": 0.1,
+        # "fallback" also nowcasts the lags that are never reported; the R default TRUE does not.
+        "genuine_training": "fallback",
     },
 }
 
