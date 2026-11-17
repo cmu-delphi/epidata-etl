@@ -10,7 +10,7 @@ import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nhsn.utils.constants as CONST
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.pipeline.operators.geomap_operator import run_geomap
-from dags.common.pipeline.utils.derived import fill_method_for_geo, is_derived_geo, sql_bool
+from dags.common.pipeline.utils.derived import is_derived_geo, sql_bool
 from dags.common.pipeline.utils.helper_functions import get_table_columns, log_rows, log_signal_breakdown
 
 
@@ -99,12 +99,6 @@ def nhsn_geomapping(
     # signal) breakdown recovers the same information: one row group per merge.
     long_table = f"{load_table_prefix}_{CONST.LONG_TABLE_NAME}_{file_ts}"
     log_signal_breakdown(pg_hook, CONST.PIPELINE_ID, long_table, step="geomapped")
-    # Each geo must carry exactly one label: 'source' iff the source reports it.
-    for geo_type, fill_method in pg_hook.get_records(
-        f"SELECT DISTINCT geo_type, fill_method FROM {CONST.PIPELINE_ID}.{long_table}"
-    ):
-        if (fill_method == "source") != (geo_type in CONST.SOURCE_GEOS):
-            raise ValueError(f"unexpected fill_method {fill_method!r} for geo_type {geo_type!r}")
     log_rows(pg_hook, CONST.PIPELINE_ID, long_table, step="long_total")
 
 
@@ -142,14 +136,13 @@ def extract_present(
 def merge_nhsn_into_long_table(from_table_name, signal, geo_res, load_table_prefix, file_ts, **context):
     # Source geos pass through as reported. The other geos come from run_geomap
     # with missing_fill_ave=True, so missing states are imputed with the local average.
-    insert_fill_type = fill_method_for_geo(geo_res, CONST.SOURCE_GEOS)
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
     pg_hook.run_template(
         sql=f"""
             INSERT INTO {CONST.PIPELINE_ID}.{load_table_prefix}_{CONST.LONG_TABLE_NAME}_{file_ts} (
-                signal, geo_type, geo_value, fill_method, delphi_derived, time_value, value
+                signal, geo_type, geo_value, delphi_derived, time_value, value
             )
-            SELECT '{signal}' as signal, '{geo_res}' as geo_type, geo_value, '{insert_fill_type}' as fill_method, {sql_bool(is_derived_geo(geo_res, CONST.SOURCE_GEOS))} as delphi_derived, time_value, value
+            SELECT '{signal}' as signal, '{geo_res}' as geo_type, geo_value, {sql_bool(is_derived_geo(geo_res, CONST.SOURCE_GEOS))} as delphi_derived, time_value, value
             FROM {CONST.PIPELINE_ID}.{from_table_name};
             TRUNCATE TABLE {CONST.PIPELINE_ID}.{from_table_name};
         """,

@@ -9,7 +9,7 @@ import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nssp.utils.constants as CONST
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.pipeline.operators.geomap_operator import run_geomap
-from dags.common.pipeline.utils.derived import fill_method_for_geo, sql_bool
+from dags.common.pipeline.utils.derived import is_derived_geo, sql_bool
 from dags.common.pipeline.utils.helper_functions import get_table_columns, log_rows
 
 logger = structlog.get_logger("nssp_tasks")
@@ -41,7 +41,7 @@ def _build_present_geos_sql(
     for geo_res, filter_cond, geo_value_col in _EXTRACT_GEO_CONFIGS:
         union_parts.append(
             f"SELECT signal, '{geo_res}' as geo_type, "
-            f"{geo_value_col} as geo_value, 'source' as fill_method, FALSE as delphi_derived, "
+            f"{geo_value_col} as geo_value, FALSE as delphi_derived, "
             f"time_value, MIN(value) as {value_col} "
             f"FROM {normalized_long} data_table "
             f"WHERE {filter_cond} "
@@ -49,7 +49,7 @@ def _build_present_geos_sql(
         )
 
     return (
-        f"INSERT INTO {long_table} (signal, geo_type, geo_value, fill_method, delphi_derived, time_value, {value_col})\n"
+        f"INSERT INTO {long_table} (signal, geo_type, geo_value, delphi_derived, time_value, {value_col})\n"
         f"{'\n UNION ALL '.join(union_parts)};"
     )
 
@@ -57,7 +57,7 @@ def _build_present_geos_sql(
 def _build_merge_sql(
     geomapped_table: str,
     geo_res: str,
-    fill_method: str,
+    derived: bool,
     load_table_prefix: str,
     file_ts: str,
     value_col: str,
@@ -72,9 +72,9 @@ def _build_merge_sql(
     # Truncate after merging so leftover rows can never be double-inserted by
     # a later iteration reusing the staging table.
     return (
-        f"INSERT INTO {long_table} (signal, geo_type, geo_value, fill_method, delphi_derived, time_value, {value_col})\n"
-        f"SELECT signal, '{geo_res}' as geo_type, geo_value, '{fill_method}' as fill_method, "
-        f"{sql_bool(fill_method != 'source')} as delphi_derived, time_value, {value_col}\n"
+        f"INSERT INTO {long_table} (signal, geo_type, geo_value, delphi_derived, time_value, {value_col})\n"
+        f"SELECT signal, '{geo_res}' as geo_type, geo_value, "
+        f"{sql_bool(derived)} as delphi_derived, time_value, {value_col}\n"
         f"FROM {CONST.PIPELINE_ID}.{geomapped_table};\n"
         f"TRUNCATE TABLE {CONST.PIPELINE_ID}.{geomapped_table};"
     )
@@ -192,7 +192,7 @@ def nssp_geomapping(
             _build_merge_sql(
                 staging_table_name,
                 geo_res,
-                fill_method_for_geo(geo_res, CONST.SOURCE_GEOS),
+                is_derived_geo(geo_res, CONST.SOURCE_GEOS),
                 load_table_prefix,
                 file_ts,
                 value_col,
@@ -202,15 +202,10 @@ def nssp_geomapping(
     pg_hook.run("\n".join(statements))
 
     # The transaction above truncates the staging table, so per-stage counts are
-    # gone. The long table's (geo_type, fill_method) breakdown recovers them, one
-    # row group per merge statement.
+    # gone. The long table's per-geo_type breakdown recovers them.
     long_table = f"{load_table_prefix}_{CONST.LONG_TABLE_NAME}_{file_ts}"
-    for geo_type, fill_method, rows in pg_hook.get_records(
-        f"SELECT geo_type, fill_method, count(*) FROM {CONST.PIPELINE_ID}.{long_table} "
-        f"GROUP BY geo_type, fill_method ORDER BY geo_type, fill_method"
+    for geo_type, rows in pg_hook.get_records(
+        f"SELECT geo_type, count(*) FROM {CONST.PIPELINE_ID}.{long_table} GROUP BY geo_type ORDER BY geo_type"
     ):
-        logger.info("stage rowcount", step="geomapped", geo_type=geo_type, fill_method=fill_method, rows=rows)
-        # Each geo must carry exactly one label: 'source' iff the source reports it.
-        if (fill_method == "source") != (geo_type in CONST.SOURCE_GEOS):
-            raise ValueError(f"unexpected fill_method {fill_method!r} for geo_type {geo_type!r}")
+        logger.info("stage rowcount", step="geomapped", geo_type=geo_type, rows=rows)
     log_rows(pg_hook, CONST.PIPELINE_ID, long_table, step="long_total")

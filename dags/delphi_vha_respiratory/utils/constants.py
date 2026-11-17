@@ -112,7 +112,7 @@ RATE_SUFFIXES = {CASES: "_per_100k_7dav", VACCINATIONS: "_cumulative_per_100k"}
 # included, exactly as served. If False, omits the rows where the deflation guard fired.
 PUBLISH_DEFLATED_CUMULATIVE = True
 
-# Output of normalize_cases.sql / normalize_vaccines.sql. fill_method is added later, by geomap.
+# Output of normalize_cases.sql / normalize_vaccines.sql. delphi_derived is added later, by geomap.
 NORMALIZED_TABLE_COLUMN_TYPES = {
     "signal": "VARCHAR(255)",
     "geo_type": "VARCHAR(255)",
@@ -121,12 +121,11 @@ NORMALIZED_TABLE_COLUMN_TYPES = {
     "value": "DOUBLE PRECISION",
 }
 
-LONG_TABLE_PRIMARY_KEYS = ["signal", "geo_type", "geo_value", "fill_method", "time_value"]
-# The long table is the normalized shape plus fill_method and the Wilson 90%
+LONG_TABLE_PRIMARY_KEYS = ["signal", "geo_type", "geo_value", "time_value"]
+# The long table is the normalized shape plus delphi_derived and the Wilson 90%
 # CI bounds.
 LONG_TABLE_COLUMN_TYPES = {
     **NORMALIZED_TABLE_COLUMN_TYPES,
-    "fill_method": "VARCHAR(255)",
     "delphi_derived": "BOOLEAN NOT NULL",
     "ci_lower": "DOUBLE PRECISION",
     "ci_upper": "DOUBLE PRECISION",
@@ -135,7 +134,7 @@ VERSIONING_SCHEMA = {
     "column_types": LONG_TABLE_COLUMN_TYPES,
     "primary_keys": LONG_TABLE_PRIMARY_KEYS,
     "value_columns": ["value", "ci_lower", "ci_upper"],
-    "metadata_keys": ["signal", "fill_method", "geo_type", "geo_value"],
+    "metadata_keys": ["signal", "geo_type", "geo_value"],
     "attribute_columns": ["delphi_derived"],
     "partition_values": None,
 }

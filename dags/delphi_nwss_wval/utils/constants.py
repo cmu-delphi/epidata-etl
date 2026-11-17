@@ -69,7 +69,6 @@ LONG_TABLE_PK_TYPED = {
     "signal": "TEXT",
     "geo_type": "TEXT",
     "geo_value": "TEXT",
-    "fill_method": "TEXT",
     "time_value": "DATE",
 }
 LONG_TABLE_PK = list(LONG_TABLE_PK_TYPED.keys())
@@ -82,7 +81,7 @@ VERSIONING_SCHEMA = {
     "column_types": LONG_TABLE_COLUMNS,
     "primary_keys": LONG_TABLE_PK,
     "value_columns": list(VALUE_COLUMNS_TYPED.keys()),
-    "metadata_keys": ["signal", "fill_method", "geo_type", "geo_value"],
+    "metadata_keys": ["signal", "geo_type", "geo_value"],
     "attribute_columns": ["delphi_derived"],
     "partition_values": None,
 }

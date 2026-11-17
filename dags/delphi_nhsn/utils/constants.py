@@ -42,12 +42,11 @@ EXTRACT_ONLY_GEOS = [
 ]
 # Geos the source reports directly; everything else is geomapped (delphi_derived).
 SOURCE_GEOS = list(EXTRACT_ONLY_GEOS)
-LONG_TABLE_PRIMARY_KEYS = ["signal", "geo_type", "geo_value", "fill_method", "time_value"]
+LONG_TABLE_PRIMARY_KEYS = ["signal", "geo_type", "geo_value", "time_value"]
 LONG_TABLE_COLUMN_TYPES = {
     "signal": "TEXT",
     "geo_type": "TEXT",
     "geo_value": "TEXT",
-    "fill_method": "TEXT",
     "time_value": "DATE",
     "value": "DOUBLE PRECISION",
     "delphi_derived": "BOOLEAN NOT NULL",
@@ -56,7 +55,7 @@ VERSIONING_SCHEMA = {
     "column_types": LONG_TABLE_COLUMN_TYPES,
     "primary_keys": LONG_TABLE_PRIMARY_KEYS,
     "value_columns": ["value"],
-    "metadata_keys": ["signal", "fill_method", "geo_type", "geo_value"],
+    "metadata_keys": ["signal", "geo_type", "geo_value"],
     "attribute_columns": ["delphi_derived"],
     "partition_values": None,
 }

@@ -16,7 +16,7 @@ from dags.common.pipeline.operators.geomap_operator import run_geomap
 from dags.common.pipeline.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
 from dags.common.pipeline.utils.crosswalk import resolve_crosswalk_table_task
-from dags.common.pipeline.utils.derived import fill_method_for_geo
+from dags.common.pipeline.utils.derived import is_derived_geo, sql_bool
 from dags.common.pipeline.utils.helper_functions import (
     drop_temp_tables_by_pattern,
     get_asset_metadata,
@@ -169,7 +169,7 @@ def nrevss():
             """
         ]
         for geo in CONST.CENSUS_GEOS:
-            fill_method = fill_method_for_geo(geo, CONST.SOURCE_GEOS)
+            derived = sql_bool(is_derived_geo(geo, CONST.SOURCE_GEOS))
             statements.append(
                 run_geomap(
                     pg_hook=pg_hook,
@@ -191,9 +191,9 @@ def nrevss():
             statements.append(
                 f"""
                 insert into {CONST.PIPELINE_ID}.{processed_table_name}
-                    (geo_type, geo_value, pathogen, time_value, fill_method,
+                    (geo_type, geo_value, pathogen, time_value, delphi_derived,
                      tests_est, pct_positive_est, tests_3wma, detections_5wma)
-                select '{geo}', geo_value, pathogen, time_value, '{fill_method}',
+                select '{geo}', geo_value, pathogen, time_value, {derived},
                        round(tests_est::numeric, 2),
                        case when tests_est > 0
                             then round(least(greatest(positive_tests_est / tests_est * 100, 0), 100)::numeric, 2)
@@ -233,8 +233,8 @@ def nrevss():
             statements.append(
                 f"""
                 insert into {CONST.PIPELINE_ID}.{processed_table_name}
-                    (geo_type, geo_value, pathogen, time_value, fill_method, percent_pos_3wma)
-                select '{geo}', geo_value, pathogen, time_value, '{fill_method}',
+                    (geo_type, geo_value, pathogen, time_value, delphi_derived, percent_pos_3wma)
+                select '{geo}', geo_value, pathogen, time_value, {derived},
                        round(least(greatest(value, 0), 100)::numeric, 2)
                 from {CONST.PIPELINE_ID}.{pct_staging};
                 """
@@ -244,13 +244,6 @@ def nrevss():
             f" drop table if exists {CONST.PIPELINE_ID}.{pct_staging};"
         )
         pg_hook.run("\n".join(statements))
-
-        # Each geo must carry exactly one label: 'source' iff the source reports it.
-        for geo_type, fill_method in pg_hook.get_records(
-            f"select distinct geo_type, fill_method from {CONST.PIPELINE_ID}.{processed_table_name}"
-        ):
-            if (fill_method == "source") != (geo_type in CONST.SOURCE_GEOS):
-                raise ValueError(f"unexpected fill_method {fill_method!r} for geo_type {geo_type!r}")
 
     config = resolve_pipeline_config()
     create_schemas = make_create_schema_task(CONST.PIPELINE_ID)
@@ -316,7 +309,7 @@ def nrevss():
                 drop table if exists {CONST.PIPELINE_ID}.{config["processed_table_name"]};
                 create table {CONST.PIPELINE_ID}.{config["processed_table_name"]} as
                 select source.*,
-                       'source'::text AS fill_method,
+                       FALSE AS delphi_derived,
                        _3wma.Detections AS {smoothed_col},
                        w.tests_est,
                        w.pct_positive_est

@@ -16,7 +16,7 @@ from dags.common.pipeline.operators.s3_postgres_operator import S3ToPostgresOper
 from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
 from dags.common.pipeline.utils.crosswalk import resolve_crosswalk_table_task
 from dags.common.pipeline.utils.datadog_metrics import increment, timed
-from dags.common.pipeline.utils.derived import fill_method_for_geo, is_derived_geo, sql_bool
+from dags.common.pipeline.utils.derived import is_derived_geo, sql_bool
 from dags.common.pipeline.utils.helper_functions import (
     drop_temp_tables_by_pattern,
     get_asset_metadata,
@@ -189,13 +189,12 @@ def pophive_geomapping_tasks(
         staging_table_name = f"geomap_staging_{file_ts}"
 
         def _merge_to_long_table(signal, geo_type, from_table):
-            fill_method = fill_method_for_geo(geo_type, CONST.SOURCE_GEOS)
             pg_hook.run(f"""
                 INSERT INTO {CONST.PIPELINE_ID}.{CONST.LONG_TABLE_PREFIX}_{file_ts} (
-                    signal, geo_type, geo_value, age_group, fill_method, delphi_derived, time_value, value
+                    signal, geo_type, geo_value, age_group, delphi_derived, time_value, value
                 )
                 SELECT '{signal}' as signal, '{geo_type}' as geo_type, geo_value, age_group,
-                       '{fill_method}' as fill_method, {sql_bool(is_derived_geo(geo_type, CONST.SOURCE_GEOS))} as delphi_derived,
+                       {sql_bool(is_derived_geo(geo_type, CONST.SOURCE_GEOS))} as delphi_derived,
                        time_value, value
                 FROM {CONST.PIPELINE_ID}.{from_table}
                 -- This filters out critical NULLs in early versions of the data.
@@ -274,16 +273,12 @@ def pophive_geomapping_tasks(
             _merge_to_long_table(signal, "hhs", staging_table_name)
 
     # Every _merge_to_long_table call truncates the staging table, so per-merge
-    # counts must come from the long table's (geo_type, fill_method) groups.
+    # counts must come from the long table's geo_type groups.
     long_table_name = f"{CONST.LONG_TABLE_PREFIX}_{file_ts}"
-    for geo_type, fill_method, rows in pg_hook.get_records(
-        f"SELECT geo_type, fill_method, count(*) FROM {CONST.PIPELINE_ID}.{long_table_name} "
-        f"GROUP BY geo_type, fill_method ORDER BY geo_type, fill_method"
+    for geo_type, rows in pg_hook.get_records(
+        f"SELECT geo_type, count(*) FROM {CONST.PIPELINE_ID}.{long_table_name} GROUP BY geo_type ORDER BY geo_type"
     ):
-        logger.info("stage rowcount", step="geomapped", geo_type=geo_type, fill_method=fill_method, rows=rows)
-        # Each geo must carry exactly one label: 'source' iff the source reports it.
-        if (fill_method == "source") != (geo_type in CONST.SOURCE_GEOS):
-            raise ValueError(f"unexpected fill_method {fill_method!r} for geo_type {geo_type!r}")
+        logger.info("stage rowcount", step="geomapped", geo_type=geo_type, rows=rows)
     log_rows(pg_hook, CONST.PIPELINE_ID, long_table_name, step="long_total")
 
 
