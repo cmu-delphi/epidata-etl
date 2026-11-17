@@ -24,7 +24,7 @@ COMMIT;
 ```
 
 `tests/common/test_migrations.py` fails if a migration does not record itself.
-If a migration cannot run in a transaction (for example `CREATE INDEX CONCURRENTLY`), put the `INSERT` last so it only runs after the changes succeed.
+If a migration cannot run in a transaction (for example `CREATE INDEX CONCURRENTLY`), run it with `psql -v ON_ERROR_STOP=1 -f path/to/migration.sql` (plus your connection options) and put the `INSERT` last. Stopping on the first SQL error prevents failed migrations from being recorded as applied.
 
 ### Metadata tables must be rebuilt after editing versioned rows
 
