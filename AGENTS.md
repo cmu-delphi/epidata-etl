@@ -17,7 +17,7 @@ in general, for running python in this project use `uv run` rather than the syst
 
 ## Historical code
 
-- `tools/raw_fixes/` scripts and the migrations marked applied in `include/sql/migrations/AGENTS.md` have already run. They are kept as a record of what was done. Review them only for whether they match what was run. Don't suggest hardening, refactors or follow-up steps.
+- `tools/raw_fixes/` scripts and the migrations in `include/sql/migrations/` that are already on `dev` have already run. They are kept as a record of what was done. Review them only for whether they match what was run. Don't suggest hardening, refactors or follow-up steps.
 
 ## Airflow setup
 
