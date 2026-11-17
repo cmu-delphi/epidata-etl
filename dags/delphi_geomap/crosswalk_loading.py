@@ -197,22 +197,23 @@ def insert_crosswalk_version(
     underlying table appear atomically.
     """
     final_table = f"crosswalk_{version_id}"
-    # ALTER TABLE expects a bare relation name on the right-hand side.
-    # pg_hook.run() runs both statements in one transaction (autocommit=False)
-    # and rolls back on exception.
-    pg_hook.run(
-        f"""
-        INSERT INTO {schema_name}.crosswalk_versions
-            (version_id, table_name, schema, source_file, source_file_etag, created_timestamp)
-        VALUES (%s, %s, %s::jsonb, %s, %s, %s);
-        ALTER TABLE {load_table_name} RENAME TO {final_table};
-        """,
-        parameters=(
-            version_id,
-            final_table,
-            json.dumps(table_schema),
-            source_file,
-            source_file_etag,
-            created_timestamp,
-        ),
-    )
+    # psycopg3 refuses multiple commands in one parameterized execute, so run the
+    # two statements separately; the connection context commits or rolls back both.
+    with pg_hook.get_conn() as conn, conn.cursor() as cur:
+        cur.execute(
+            f"""
+            INSERT INTO {schema_name}.crosswalk_versions
+                (version_id, table_name, schema, source_file, source_file_etag, created_timestamp)
+            VALUES (%s, %s, %s::jsonb, %s, %s, %s)
+            """,
+            (
+                version_id,
+                final_table,
+                json.dumps(table_schema),
+                source_file,
+                source_file_etag,
+                created_timestamp,
+            ),
+        )
+        # ALTER TABLE expects a bare relation name on the right-hand side.
+        cur.execute(f"ALTER TABLE {load_table_name} RENAME TO {final_table}")
