@@ -34,7 +34,7 @@ DAG_PARAMS = (
     start_date=datetime(2026, 9, 1),
     catchup=False,
     tags=[
-        GLOBAL_CONST.TAG_REAL_INDICATOR,
+        GLOBAL_CONST.TAG_DATA_PIPELINE,
         CONST.PIPELINE_ID,
         GLOBAL_CONST.TAG_BACKFILL,
         GLOBAL_CONST.TAG_ASSET_GENERATOR,

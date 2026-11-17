@@ -26,7 +26,7 @@ def _branch_on_s3_key(s3_key: str, key_exists_task_id: str, key_missing_task_id:
     schedule=None,
     start_date=pendulum.DateTime(2020, 2, 1),
     catchup=False,
-    tags=["rate_conversion_data", GLOBAL_CONST.TAG_UTILS],
+    tags=[GLOBAL_CONST.TAG_UTILS],
     template_searchpath=[f"{GLOBAL_CONST.BASE_SQL_PATH}/population", f"{GLOBAL_CONST.BASE_SQL_PATH}/common"],
     max_active_runs=1,
 )

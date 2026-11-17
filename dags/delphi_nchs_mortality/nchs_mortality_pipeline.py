@@ -33,7 +33,7 @@ from dags.delphi_nchs_mortality.utils.nchs_mortality_tasks import (
     start_date=datetime(2020, 2, 1),
     catchup=False,
     tags=[
-        GLOBAL_CONST.TAG_REAL_INDICATOR,
+        GLOBAL_CONST.TAG_DATA_PIPELINE,
         GLOBAL_CONST.TAG_ASSET_CONSUMER,
         CONST.PIPELINE_ID,
     ],
