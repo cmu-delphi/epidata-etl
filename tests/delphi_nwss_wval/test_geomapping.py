@@ -241,12 +241,12 @@ def test_median_counts_cross_state_sites_only_in_home_state(pg_hook_delphi):
 
 
 @pytest.mark.usefixtures("geomapped")
-def test_fill_methods(pg_hook_delphi):
+def test_pop_weighted_is_derived_and_median_is_not(pg_hook_delphi):
     out = _aggregates(pg_hook_delphi)
-    fill_by_method = dict(
-        out.select(pl.col("signal").str.replace("^[a-z]+", ""), "fill_method").unique().iter_rows()
+    derived_by_method = dict(
+        out.select(pl.col("signal").str.replace("^[a-z]+", ""), "delphi_derived").unique().iter_rows()
     )
-    assert fill_by_method == {PW: "ave", MEDIAN: CONST.MEDIAN_FILL_METHOD}
+    assert derived_by_method == {PW: True, MEDIAN: False}
 
 
 @pytest.mark.usefixtures("geomapped")

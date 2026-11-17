@@ -73,7 +73,6 @@ def test_maps_raw_row_to_long_row(pg_hook_delphi):
             "signal": "covid",
             "geo_type": "sewershed",
             "geo_value": "4",
-            "fill_method": "source",
             "delphi_derived": False,
             "time_value": date(2026, 10, 10),
             "value": pytest.approx(9.44),
