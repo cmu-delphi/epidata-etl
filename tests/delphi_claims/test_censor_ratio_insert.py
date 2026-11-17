@@ -68,7 +68,7 @@ def test_native_geos_are_source_and_geomapped_geos_are_ave(pg_hook_delphi):
             .agg(pl.col("fill_method").unique(), pl.col("delphi_derived").unique().alias("derived"))
         )
         assert {g: (f, d) for g, f, d in labels.iter_rows()} == {
-            geo_type: (["source"], [False]) if geo_type in ("county", "hrr") else (["ave"], [True])
+            geo_type: (["source"], [True]) if geo_type in ("county", "hrr") else (["ave"], [True])
             for geo_type in GEO_TYPES
         }
     finally:
