@@ -78,8 +78,8 @@ pooled AS (
         ON combined.time_value BETWEEN target_dates.time_value - {{ params.pool_window_days }} AND target_dates.time_value
     GROUP BY combined.geo_value, combined.age_group, target_dates.time_value
 )
-INSERT INTO {{ params.pipeline_id }}.{{ params.long_table_name }} (signal, geo_type, geo_value, age_group, fill_method, delphi_derived, time_value, value)
-SELECT '{{ params.smoothed_signal }}', '{{ params.geo_res }}', geo_value, age_group, 'source', TRUE, time_value,  -- pooled over a trailing window, so derived
+INSERT INTO {{ params.pipeline_id }}.{{ params.long_table_name }} (signal, geo_type, geo_value, age_group, delphi_derived, time_value, value)
+SELECT '{{ params.smoothed_signal }}', '{{ params.geo_res }}', geo_value, age_group, TRUE, time_value,  -- pooled over a trailing window, so derived
        100.0 * (pooled_positive + 0.5) / (pooled_tests + 1)
 FROM pooled
 WHERE pooled_tests IS NOT NULL AND pooled_tests >= {{ params.min_obs }};

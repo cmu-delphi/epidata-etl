@@ -203,7 +203,6 @@ BASE_KEYS = [
     "signal",
     "geo_type",
     "geo_value",
-    "fill_method",
     "time_value",
 ]
 

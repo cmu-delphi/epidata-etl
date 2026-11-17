@@ -2,7 +2,7 @@
 
 Normalizes the raw RVD_CurrentWeekTable.csv pull and unpivots its 38 derived
 signal columns (across nation/region/province/lab geo levels) into the long
-signal/geo_type/geo_value/fill_method/time_value/value table shape used by
+signal/geo_type/geo_value/time_value/value table shape used by
 versioning. No smoothing step -- the dashboard already publishes finished
 weekly counts/rates.
 """
