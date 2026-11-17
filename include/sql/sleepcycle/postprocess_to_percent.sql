@@ -82,7 +82,7 @@ SELECT
     geo_type,
     geo_value,
     'source' AS fill_method,
-    FALSE AS delphi_derived,  -- same rule as fill_method: <> 'source'
+    TRUE AS delphi_derived,  -- every published signal is a 7-day sum
     time_value,
     100.0 * prop AS value,
     100.0 * GREATEST(center - margin, 0.0) AS ci_lower,
