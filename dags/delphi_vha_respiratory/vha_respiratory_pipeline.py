@@ -64,7 +64,6 @@ def make_pipeline_dag(source: str):
         create_tables = create_run_tables(
             long_table_name=config["long_table_name"],
             rate_input_table_name=config["rate_input_table_name"],
-            overwrite=config["overwrite_flag"],
         )
 
         # The latest upload per reference date, each normalized to its own time_value.

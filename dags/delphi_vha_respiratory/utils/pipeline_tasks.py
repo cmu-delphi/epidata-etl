@@ -49,7 +49,6 @@ def resolve_run_config(source: str, context: dict) -> dict:
     window_start_time_value = datetime.strptime(window_start_source_date, "%Y%m%d").strftime("%Y-%m-%d")
     file_ts = re.search(r"(\d{8}T\d{6})", asset_metadata["filename"]).group(1).lower()
 
-    overwrite_flag = asset_metadata.get("overwrite_flag", False) or CONST.RUNTIME_ENVIRONMENT == "local"
     versioning_config = resolve_config_bundle(GLOBAL_CONST.VERSIONING_CONFIG, triggering_asset_events, asset, context)
     # run_id token makes the suffix unique per run, so replayed events for the same file get
     # isolated tables instead of clobbering each other.
@@ -72,16 +71,18 @@ def resolve_run_config(source: str, context: dict) -> dict:
         "long_table_name": f"{CONST.LONG_TABLE_NAME}_{run_suffix}",
         # drop_temp_tables_by_pattern adds the % wildcards itself.
         "temp_table_pattern": run_suffix,
-        "overwrite_flag": overwrite_flag,
         "versioning_config": versioning_config,
     }
 
 
 @task
-def create_run_tables(long_table_name: str, rate_input_table_name: str, overwrite: bool, **context):
-    """Create this run's long table and the geomapped rate-input table, in one task."""
+def create_run_tables(long_table_name: str, rate_input_table_name: str, **context):
+    """Create this run's long table and the geomapped rate-input table, in one task.
+
+    Names are fixed per run_id, so a retry or rerun of the same run drops and recreates them.
+    """
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-    for table_name, table_overwrite in [(long_table_name, overwrite), (rate_input_table_name, True)]:
+    for table_name in [long_table_name, rate_input_table_name]:
         pg_hook.run_template(
             sql=_COMMON_SQL_DIR / "create_and_overwrite_tables.sql",
             params={
@@ -89,7 +90,7 @@ def create_run_tables(long_table_name: str, rate_input_table_name: str, overwrit
                 "table_name": table_name,
                 "columns": CONST.LONG_TABLE_COLUMN_TYPES,
                 "primary_keys": CONST.LONG_TABLE_PRIMARY_KEYS,
-                "overwrite": table_overwrite,
+                "overwrite": True,
             },
             context=context,
         )
