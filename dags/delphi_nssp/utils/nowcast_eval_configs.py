@@ -48,6 +48,8 @@ EVAL_CONFIGS = [
     {**_UNIVERSAL, "model": "autodelphirf", "params": _AUTODELPHIRF_DAILY},
     {**_UNIVERSAL, "model": "autodelphirf", "params": {**_AUTODELPHIRF_DAILY, "ref_lag": 14}},
     {**_UNIVERSAL, "model": "autodelphirf", "params": {**_AUTODELPHIRF_DAILY, "pool_by_geo_type": False}},
+    # RevRoute pools the never-reported horizon-0 lags instead of one pool per lag.
+    {**_UNIVERSAL, "model": "autodelphirf", "params": {**_AUTODELPHIRF_DAILY, "unreported_pooling": "revroute"}},
     {
         **_UNIVERSAL,
         "model": "autodelphirf",
