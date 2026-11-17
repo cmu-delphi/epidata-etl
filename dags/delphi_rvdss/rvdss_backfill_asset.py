@@ -60,7 +60,7 @@ def _epiweek_of(date_str: str) -> int:
     start_date=datetime(2025, 4, 1),
     catchup=False,
     tags=[
-        GLOBAL_CONST.TAG_REAL_INDICATOR,
+        GLOBAL_CONST.TAG_DATA_PIPELINE,
         CONST.PIPELINE_ID,
         GLOBAL_CONST.TAG_BACKFILL,
         GLOBAL_CONST.TAG_ASSET_GENERATOR,

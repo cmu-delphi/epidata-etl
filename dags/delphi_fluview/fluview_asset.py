@@ -34,7 +34,7 @@ PIPELINE_ID = "fluview"
     schedule=CONST.SCHEDULE,
     start_date=datetime(2025, 3, 5),
     catchup=False,
-    tags=[GLOBAL_CONST.TAG_ASSET_GENERATOR, "fluview"],
+    tags=[GLOBAL_CONST.TAG_DATA_PIPELINE, CONST.PIPELINE_ID, GLOBAL_CONST.TAG_ASSET_GENERATOR],
     max_active_runs=1,
 )
 def fluview_asset():

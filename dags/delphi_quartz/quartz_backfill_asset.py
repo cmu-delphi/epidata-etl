@@ -91,7 +91,7 @@ def make_quartz_backfill_asset(source: CONST.QuartzSource):
         start_date=datetime(2025, 4, 1),
         catchup=False,
         tags=[
-            GLOBAL_CONST.TAG_REAL_INDICATOR,
+            GLOBAL_CONST.TAG_DATA_PIPELINE,
             GLOBAL_CONST.TAG_UNDER_CONSTRUCTION,
             f"{CONST.PIPELINE_ID}_{source.key}",
             GLOBAL_CONST.TAG_BACKFILL,

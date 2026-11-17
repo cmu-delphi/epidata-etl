@@ -32,9 +32,10 @@ from dags.delphi_nndss.utils.nndss_tasks import nndss_geomapping, normalize_nnds
     render_template_as_native_obj=True,
     catchup=False,
     tags=[
-        GLOBAL_CONST.TAG_REAL_INDICATOR,
+        GLOBAL_CONST.TAG_DATA_PIPELINE,
         GLOBAL_CONST.TAG_UNDER_CONSTRUCTION,
         GLOBAL_CONST.TAG_ASSET_CONSUMER,
+        CONST.PIPELINE_ID,
     ],
     template_searchpath=[
         f"{GLOBAL_CONST.BASE_SQL_PATH}/nndss",

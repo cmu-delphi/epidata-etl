@@ -66,7 +66,7 @@ DAG_PARAMS = (
     schedule=None,
     start_date=datetime(2024, 4, 17),
     catchup=False,
-    tags=["indicator", "nickel", "backfill"],
+    tags=[GLOBAL_CONST.TAG_DATA_PIPELINE, CONST.PIPELINE_ID, GLOBAL_CONST.TAG_BACKFILL, GLOBAL_CONST.TAG_ASSET_GENERATOR],
     params=DAG_PARAMS,
 )
 def nickel_backfill_dag():
