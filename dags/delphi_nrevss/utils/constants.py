@@ -62,6 +62,9 @@ SIGNAL_COLUMNS = {
     "tests_est": "tests_est",
     "pct_positive_est": "pct_positive_est",
 }
+# Signals Delphi computes from time windows (our 3-week average and the weekly estimates
+# built from it). The other signals come from the source as published.
+DERIVED_SIGNALS = ["positive_tests_3wav", "tests_est", "pct_positive_est"]
 # Restricted per spec (available on request), but server-side blocking isn't ready.
 RESTRICTED_SIGNALS = ["tests_est"]
 

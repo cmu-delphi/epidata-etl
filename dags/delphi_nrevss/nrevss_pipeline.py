@@ -381,6 +381,7 @@ def nrevss():
                     "columns": list(CONST.LONG_TABLE_COLUMNS.keys()),
                     "signal": f"{signal}",
                     "signal_aliases": CONST.SIGNAL_COLUMNS,
+                    "signal_derived": signal in CONST.DERIVED_SIGNALS,
                     "pathogen_aliases": CONST.PATHOGEN_ALIASES,
                     "unique_cols": CONST.LONG_TABLE_PRIMARY_KEYS,
                 },
