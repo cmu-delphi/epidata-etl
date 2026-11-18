@@ -29,4 +29,4 @@ Evaluation of the nowcasts is not in this repository; it reads the predictions f
 
 A config's identity comes from its params, `probs`, `preferred_dow`, and training exclusions (see `.artifact_params` in `delphi-api-nowcasters/R/db.R`).
 If the R side changes how it serializes these, `registry_params` must change with it.
-Nowcast configs and training exclusions must be ASCII, also in free text such as an exclusion `reason` (see `nowcast/AGENTS.md`).
+Nowcast configs and training exclusions must be ASCII, also in free text such as an exclusion `reason` (see `nowcast/delphi-api-nowcasters/AGENTS.md`).
