@@ -8,6 +8,7 @@ from airflow.sdk import dag, task
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nhsn.utils.constants as CONST
+from dags.common.core.queue_ts import nominal_ts_from_key
 from dags.common.pipeline.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
 from dags.common.pipeline.utils.crosswalk import resolve_crosswalk_table_task
@@ -28,7 +29,7 @@ from dags.delphi_nhsn.utils.nhsn_tasks import nhsn_geomapping, normalize_nhsn_ta
     start_date=datetime(2020, 2, 1),
     catchup=False,
     tags=[
-        GLOBAL_CONST.TAG_REAL_INDICATOR,
+        GLOBAL_CONST.TAG_DATA_PIPELINE,
         GLOBAL_CONST.TAG_ASSET_CONSUMER,
         CONST.PIPELINE_ID,
     ],
@@ -53,11 +54,6 @@ def nhsn():
                 "Expected 'metadata' field in asset metadata to determine table prefix, but it wasn't present. Check upstream asset events."
             )
 
-        source_date = asset_metadata.get("source_date", None)
-        if source_date is None:
-            raise ValueError(
-                "Expected 'source_date' field in asset metadata, but it wasn't present. Check upstream asset events."
-            )
         file_ts = re.search(r"(\d{8}T\d{6})", asset_metadata["filename"]).group(1).lower()
 
         versioning_config = resolve_config_bundle(
@@ -66,6 +62,7 @@ def nhsn():
         return {
             **{k: v for k, v in asset_metadata.items() if k not in versioning_config},
             "file_ts": file_ts,
+            "report_ts_nominal": nominal_ts_from_key(asset_metadata["filename"]),
             "table_prefix": table_prefix,
             "load_table_name": f"{table_prefix}_{file_ts}",
             "normalized_table_name": f"{table_prefix}_normalized_{file_ts}",
@@ -121,10 +118,11 @@ def nhsn():
         CONST.PIPELINE_ID,
         schema=CONST.VERSIONING_SCHEMA,
         source_table_name=config["long_table_name"],
-        report_ts_nominal=config["source_date"],
+        report_ts_nominal=config["report_ts_nominal"],
         raw_file_name=config["filename"],
         versioning_config=config["versioning_config"],
         version_table_name="main",  # We use a single versioning table.
+        versioned_asset=CONST.VERSIONED_ASSET,
     )
 
     cleanup = drop_temp_tables_by_pattern(

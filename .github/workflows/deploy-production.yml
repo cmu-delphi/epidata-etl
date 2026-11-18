@@ -51,25 +51,51 @@ jobs:
               exit 1
           fi
 
+      - name: create nowcast_containers pool
+        id: create_nowcast_containers_pool
+        run: |
+          echo "Deleting any existing nowcast_containers pool"
+          response=$(curl --retry 5 --retry-delay 5 -s -w "%{http_code}" -X DELETE "https://${{ env.DEPLOYMENT_URL }}/api/v2/pools/nowcast_containers" \
+              -H 'Content-Type: application/json' \
+              -H 'Cache-Control: no-cache' \
+              -H "Authorization: Bearer ${{ env.ASTRO_API_TOKEN }}")
+
+          echo "HTTP code from delete attempt: $response"
+          # We don't care if the delete failed - it might not exist.
+
+          echo "Creating nowcast_containers pool with 4 slots"
+          response=$(curl --retry 5 --retry-delay 5 -s -w "%{http_code}" -X POST "https://${{ env.DEPLOYMENT_URL }}/api/v2/pools" \
+              -H 'Content-Type: application/json' \
+              -H 'Cache-Control: no-cache' \
+              -H "Authorization: Bearer ${{ env.ASTRO_API_TOKEN }}" \
+              -d '{
+                  "name": "nowcast_containers",
+                  "slots": 4,
+                  "description": "Caps concurrent nowcast model containers across all nowcaster DAGs"
+                  }')
+
+          http_code="${response: -3}"
+          if [[ "$http_code" -ne 201 && "$http_code" -ne 409 ]]; then
+              echo "ERROR: Failed to create nowcast_containers pool. HTTP code: $http_code"
+              echo "$response"
+              exit 1
+          fi
+
   # Rebuild the geo crosswalk tables on every deploy so schema/data changes in the
   # deploy take effect. The rebuild is destructive (drop + recreate), so block on
-  # the run via trigger-and-wait; a failed reload fails the deploy.
+  # the run via `etl airflow trigger`; a failed reload fails the deploy.
   reload-geomap:
     runs-on: ubuntu-latest
     needs: deploy
-    env:
-      # deploy_development.py imports project code, so DAG modules must import.
-      AIRFLOW_HOME: ${{ github.workspace }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
       - name: Set up uv Python manager
         uses: astral-sh/setup-uv@v7
         with:
-          version: "0.9.5"
+          version: "0.13.6"
       - name: Install dependencies
         run: |
-          uv venv
-          uv pip install -e ".[dev]"
+          uv sync --locked --extra dev
       - name: Reload geo crosswalk tables
-        run: uv run tools/deploy_development.py trigger-and-wait geomap --quiet-window --wait
+        run: uv run tools/etl.py airflow trigger geomap --quiet-window --wait

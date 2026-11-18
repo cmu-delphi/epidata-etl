@@ -3,7 +3,6 @@
 import logging
 from datetime import datetime
 
-import pendulum
 from airflow.sdk import Metadata, Param, dag, task
 
 import dags.common.core.constants as GLOBAL_CONST
@@ -12,6 +11,7 @@ from dags.common.asset.utils.helper_functions import (
     apply_backfill_order_flags,
     ensure_dag_params,
     get_s3_all_files_metadata,
+    select_backfill_files,
     throttle_asset_event,
 )
 
@@ -36,7 +36,7 @@ DAG_PARAMS = (
     start_date=datetime(2024, 4, 17),
     catchup=False,
     tags=[
-        GLOBAL_CONST.TAG_REAL_INDICATOR,
+        GLOBAL_CONST.TAG_DATA_PIPELINE,
         CONST.PIPELINE_ID,
         GLOBAL_CONST.TAG_BACKFILL,
         GLOBAL_CONST.TAG_ASSET_GENERATOR,
@@ -49,59 +49,36 @@ def nwss_backfill_dag():
         logger = logging.getLogger("nwss_backfill_dag.get_files_list")
         logger.info("Starting to get files list for backfill.")
 
-        start_date = pendulum.from_format(context["params"]["start_date"], "YYYY-MM-DD")
-        end_date = pendulum.from_format(context["params"]["end_date"], "YYYY-MM-DD")
-
-        metadata_prefix = context["params"].get("dataset_id")
+        dataset = context["params"].get("dataset_id")
         s3_files = list()
-        if metadata_prefix == "all":
-            for disease in CONST.DATASET_MAPPING.keys():
+        if dataset == "all":
+            for metadata_prefix in CONST.S3_METADATA_PREFIX.values():
                 sublist = get_s3_all_files_metadata(
                     GLOBAL_CONST.AWS_CONN_ID,
                     GLOBAL_CONST.AWS_S3_BUCKET,
                     CONST.PIPELINE_ID,
-                    metadata_prefix=disease,
+                    metadata_prefix=metadata_prefix,
                     file_suffix=".csv.gz",
                 )
                 s3_files.extend(sublist)
         else:
-            # "flu*" also matches flu_h5_*; delphi_ts starts with "2", so "flu_2"
-            # matches only flu files.
-            if metadata_prefix == "flu":
-                metadata_prefix = "flu_2"
             s3_files = get_s3_all_files_metadata(
                 GLOBAL_CONST.AWS_CONN_ID,
                 GLOBAL_CONST.AWS_S3_BUCKET,
                 CONST.PIPELINE_ID,
-                metadata_prefix=metadata_prefix,
+                metadata_prefix=CONST.S3_METADATA_PREFIX[dataset],
                 file_suffix=".csv.gz",
             )
 
-        s3_files = [f for f in s3_files if f.filename not in CONST.IGNORED_FILES]
-
-        s3_files = [
-            s3_file
-            for s3_file in s3_files
-            if start_date <= pendulum.from_format(s3_file.source_date, "YYYYMMDD", tz="UTC") <= end_date
-        ]
-
-        if context["params"]["load_all_files"]:
-            result = [s3_file.__dict__ for s3_file in s3_files]
-        else:
-            # One file per (source_date, pathogen): the one with the latest delphi_ts.
-            latest_file_by_date = {}
-            for s3_file in s3_files:
-                source_date = s3_file.source_date
-                pathogen = s3_file.metadata
-                if (source_date, pathogen) not in latest_file_by_date:
-                    latest_file_by_date[(source_date, pathogen)] = s3_file
-                else:
-                    existing_file = latest_file_by_date[(source_date, pathogen)]
-                    if s3_file.delphi_ts > existing_file.delphi_ts:
-                        latest_file_by_date[(source_date, pathogen)] = s3_file
-            result = [s3_file.__dict__ for s3_file in latest_file_by_date.values()]
-
-        result.sort(key=lambda f: (f["source_date"], f.get("metadata", "")))
+        # latest_file_per_date keeps one file per (source_date, pathogen).
+        result = select_backfill_files(
+            s3_files,
+            context["params"]["start_date"],
+            context["params"]["end_date"],
+            CONST.IGNORED_FILES,
+            per_metadata=True,
+            latest_per_date=context["params"]["latest_file_per_date"],
+        )
         apply_backfill_order_flags(result, context, source_key="metadata")
         return result
 
@@ -120,7 +97,6 @@ def nwss_backfill_dag():
             # of every versioning group in nwss_pipeline.
             sources=["main", "aux_data"],
             queue_key=merged_file["filename"],
-            report_ts_nominal=pendulum.from_format(merged_file["source_date"], "YYYYMMDD"),
         )
         yield Metadata(asset=CONST.ASSET, extra=merged_file)
 

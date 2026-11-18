@@ -12,6 +12,7 @@ from airflow.sdk.exceptions import AirflowFailException, AirflowSkipException
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nssp.utils.constants as CONST
+from dags.common.core.queue_ts import nominal_ts_from_key
 from dags.common.pipeline.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
 from dags.common.pipeline.utils.crosswalk import resolve_crosswalk_table_task
@@ -32,7 +33,7 @@ from dags.delphi_nssp.utils.nssp_tasks import normalize_nssp_table, nssp_geomapp
     start_date=datetime(2024, 4, 17),
     render_template_as_native_obj=True,
     catchup=False,
-    tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, CONST.PIPELINE_ID, GLOBAL_CONST.TAG_ASSET_CONSUMER],
+    tags=[GLOBAL_CONST.TAG_DATA_PIPELINE, CONST.PIPELINE_ID, GLOBAL_CONST.TAG_ASSET_CONSUMER],
     template_searchpath=[
         f"{GLOBAL_CONST.BASE_SQL_PATH}/nssp",
         f"{GLOBAL_CONST.BASE_SQL_PATH}/common",
@@ -57,11 +58,6 @@ def nssp():
         if table_prefix not in CONST.VALID_PREFIXES:
             raise AirflowFailException(f"{table_prefix} isn't one of the allowed prefixes: {CONST.VALID_PREFIXES}")
 
-        source_date = asset_metadata.get("source_date", None)
-        if source_date is None:
-            raise ValueError(
-                "Expected 'source_date' field in asset metadata, but it wasn't present. Check upstream asset events."
-            )
         file_ts = re.search(r"(\d{8}T\d{6})", asset_metadata["filename"]).group(1).lower()
 
         versioning_config = resolve_config_bundle(
@@ -70,6 +66,7 @@ def nssp():
         return {
             **{k: v for k, v in asset_metadata.items() if k not in versioning_config},
             "file_ts": file_ts,
+            "report_ts_nominal": nominal_ts_from_key(asset_metadata["filename"]),
             "table_prefix": table_prefix,
             "load_table_name": f"{table_prefix}_{file_ts}",
             "normalized_table_name": f"{table_prefix}_normalized_{file_ts}",
@@ -123,7 +120,7 @@ def nssp():
         CONST.PIPELINE_ID,
         schema=CONST.VERSIONING_SCHEMA,
         source_table_name=config["long_table_name"],
-        report_ts_nominal=config["source_date"],
+        report_ts_nominal=config["report_ts_nominal"],
         raw_file_name=config["filename"],
         versioning_config=config["versioning_config"],
     )
@@ -144,15 +141,13 @@ def nssp():
 
     @task
     def notify_slack(table_prefix: str) -> None:
-        """Post the API query to Slack when a github run lands on the notify weekday."""
+        """Post the API query to Slack when a run lands on the notify weekday."""
         logger = structlog.get_logger("airflow.task")
         if not CONST.SLACK_CHANNEL:
             raise AirflowSkipException("NSSP_SLACK_CHANNEL not set; skipping slack notification")
-        if table_prefix != CONST.GITHUB_PREFIX:
-            raise AirflowSkipException(f"{table_prefix} run; slack is only notified for github runs")
         if pendulum.now(CONST.SLACK_NOTIFY_TZ).day_of_week != CONST.SLACK_NOTIFY_WEEKDAY:
             raise AirflowSkipException("Not the notify weekday; skipping slack notification")
-        text = f"NSSP github data is ingested and available in the API:\n```{CONST.SLACK_API_CURL}```"
+        text = f"NSSP {table_prefix} data is ingested and available in the API:\n```{CONST.SLACK_API_CURL}```"
         logger.info("Sending slack notification for nssp", channel=CONST.SLACK_CHANNEL)
         SlackNotifier(slack_conn_id=CONST.NSSP_SLACK_CONN_ID, channel=CONST.SLACK_CHANNEL, text=text).notify({})
 

@@ -40,7 +40,8 @@ What can break is the payload, not the scraping:
   at mmwrid 2179 = 2003w40. Every pull checks that offset against the metadata's
   own `mmwr` table and fails on a mismatch.
 - `loaddatetime` is one global date per pull, not per record. It becomes the S3
-  key's `source_date` and the versioning system's `report_ts_nominal`.
+  key's folder date. `report_ts_nominal` is the key's pull stamp, or 23:59:59
+  on the folder date when the pull came on a later day (docs/REPORT_TIME.md).
 - Catchment names map to short codes in `utils/constants.py`: USPS codes for
   states, `NY_albany`/`NY_rochester`, and `network_all`/`network_eip`/
   `network_ihsp` for the "Entire Network" rows. The state map covers every US
@@ -68,7 +69,7 @@ What can break is the payload, not the scraping:
 One gzipped CSV per pull at `flusurv/<loaddatetime YYYYMMDD>/grasp_<fetch ts>.csv.gz`.
 The asset DAG has already pivoted the GRASP response, so the file is wide: one
 row per `(location, epiweek)` and one column per stratum. Example row from
-`flusurv/20260814/grasp_20260814T000000.csv.gz` (17 locations, 45 weeks):
+`flusurv/20260814/grasp_20260814T160000.csv.gz` (17 locations, 45 weeks):
 
 ```
 location,epiweek,time_value,season,rate_overall,rate_age_0,...,rate_age_7,rate_age_18t29,...,rate_age_0tlt1,rate_race_white,...,rate_race_natamer,rate_sex_male,rate_sex_female,rate_flu_a,rate_flu_b
@@ -103,9 +104,10 @@ built from the legacy `epidata.flusurv` table.
    `tools/legacy_data/data/duckfile.db` (needs the `EPIDATA_PROD_*` env vars).
 2. `uv run python tools/legacy_data/flusurv_to_pseudo_raw.py` writes one gzipped
    CSV per legacy `release_date`, shaped exactly like a live asset file, under
-   `_local/bucket_merge/flusurv/<YYYYMMDD>/grasp_<YYYYMMDD>T000000.csv.gz`.
-   `--dry-run` prints the plan.
-3. `uv run tools/etl_utils.py s3-sync _local/bucket_merge/flusurv <profile>:flusurv/ --no-dry-run`
+   `_local/prod_bucket_mirror/flusurv/<YYYYMMDD>/grasp_<YYYYMMDD>T000000.csv.gz`.
+   `--dry-run` prints the plan. In S3 these stamps are `T160000`, set by
+   `tools/raw_fixes/2026-10-13_flusurv_stamps.csv` (docs/REPORT_TIME.md).
+3. `uv run tools/etl.py s3 sync _local/prod_bucket_mirror/flusurv <profile>:flusurv/ --no-dry-run`
    uploads them next to the live files.
 4. Run `flusurv_backfill_asset` over the date range.
 
@@ -135,8 +137,8 @@ as-of comparison must key on `release_date`.
 
 ## Known differences from legacy
 
-- `report_ts_nominal` is CDC's `loaddatetime`; legacy's `issue` was the epiweek
-  of that date and its `release_date` was Delphi's fetch date.
+- `report_ts_nominal` falls on CDC's `loaddatetime`; legacy's `issue` was the
+  epiweek of that date and its `release_date` was Delphi's fetch date.
 - Legacy upserts coalesced, so a NULL never erased a stored value. The long
   table gets the same effect by not inserting NULL cells.
 - `rate_overall` is NULL in legacy issue 202538 for 12 sites over

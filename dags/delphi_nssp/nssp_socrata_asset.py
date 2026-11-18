@@ -26,7 +26,7 @@ DAG_PARAMS = GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS | GLOBAL_CONST.DAG_CONTROL_P
 @dag(
     start_date=datetime(2025, 4, 1),
     dag_id=f"{CONST.PIPELINE_ID}_socrata_asset_ingestion",
-    tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, CONST.PIPELINE_ID, "nssp_socrata", GLOBAL_CONST.TAG_ASSET_GENERATOR],
+    tags=[GLOBAL_CONST.TAG_DATA_PIPELINE, CONST.PIPELINE_ID, GLOBAL_CONST.TAG_ASSET_GENERATOR],
     schedule=CONST.SCHEDULE,
     max_active_runs=1,
     params=DAG_PARAMS,
@@ -94,7 +94,6 @@ def nssp_socrata_asset():
             dag_id=CONST.PIPELINE_ID,
             sources=["main"],
             queue_key=merged_file["filename"],
-            report_ts_nominal=pendulum.from_format(merged_file["source_date"], "YYYYMMDD"),
         )
         yield Metadata(asset=CONST.ASSET, extra=merged_file, alias=CONST.ASSET)
 

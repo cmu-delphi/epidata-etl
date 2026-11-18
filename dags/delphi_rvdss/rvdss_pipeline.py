@@ -16,6 +16,7 @@ from airflow.sdk.exceptions import AirflowFailException
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_rvdss.utils.constants as CONST
+from dags.common.core.queue_ts import nominal_ts_from_key
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.pipeline.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
@@ -36,7 +37,7 @@ from dags.common.pipeline.utils.helper_functions import (
     start_date=datetime(2026, 2, 1),
     render_template_as_native_obj=True,
     catchup=False,
-    tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, CONST.PIPELINE_ID, GLOBAL_CONST.TAG_ASSET_CONSUMER],
+    tags=[GLOBAL_CONST.TAG_DATA_PIPELINE, CONST.PIPELINE_ID, GLOBAL_CONST.TAG_ASSET_CONSUMER],
     template_searchpath=[
         f"{GLOBAL_CONST.BASE_SQL_PATH}/rvdss",
         f"{GLOBAL_CONST.BASE_SQL_PATH}/common",
@@ -52,11 +53,6 @@ def rvdss():
         print_asset_metadata(triggering_asset_events, CONST.ASSET)
         asset_metadata = get_asset_metadata(triggering_asset_events, CONST.ASSET)
 
-        source_date = asset_metadata.get("source_date")
-        if source_date is None:
-            raise AirflowFailException(
-                "Expected 'source_date' in asset metadata but it wasn't present. Check upstream asset events."
-            )
         filename = asset_metadata.get("filename")
         if filename is None:
             raise AirflowFailException(
@@ -70,6 +66,7 @@ def rvdss():
         return {
             **{k: v for k, v in asset_metadata.items() if k not in versioning_config},
             "file_ts": file_ts,
+            "report_ts_nominal": nominal_ts_from_key(filename),
             "pull_table_name": f"{CONST.PIPELINE_ID}_{file_ts}",
             "norm_table_name": f"{CONST.PIPELINE_ID}_norm_{file_ts}",
             "long_table_name": f"{CONST.PIPELINE_ID}_long_{file_ts}",
@@ -159,7 +156,7 @@ def rvdss():
         DAG_ID=CONST.PIPELINE_ID,
         schema=CONST.VERSIONING_SCHEMA,
         source_table_name=config["long_table_name"],
-        report_ts_nominal=config["source_date"],
+        report_ts_nominal=config["report_ts_nominal"],
         raw_file_name=config["filename"],
         versioning_config=config["versioning_config"],
     )

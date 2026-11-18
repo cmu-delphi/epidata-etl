@@ -1,15 +1,15 @@
-"""Constants for the Quartz Instrument antigen-test DAGs (covid + flu).
+"""Constants for the Quartz antigen-test DAGs (covid + flu).
 
-Quartz Corp delivers daily CSV exports of Instrument point-of-care antigen test
+The vendor delivers daily CSV exports of point-of-care antigen test
 results for two assays, SARS-CoV-2 and flu, sharing one raw schema, one
 transform, and one Postgres schema. Each assay has its own asset/backfill DAG
 so it can be paused/scheduled independently, but both feed the shared
 `quartz` pipeline DAG. Raw files are staged in a separate "stash" S3 bucket,
 outside Airflow, by a process this repo doesn't manage.
 
-Column mappings and estimator formulas are ported from covidcast-indicators'
-`quartz_covidtest` package, not from delphi-epidata's legacy `quartz` MySQL
-table (a different, older, flu-only signal).
+Column mappings and estimator formulas are ported from the legacy
+covidcast-indicators antigen-test package, not from delphi-epidata's older
+flu-only table (a different signal).
 
 See INDICATOR_ANALYSIS_SUMMARY.md for the full background.
 """
@@ -17,6 +17,7 @@ See INDICATOR_ANALYSIS_SUMMARY.md for the full background.
 import os
 from typing import NamedTuple
 
+import pendulum
 from airflow.sdk import Asset
 
 from dags.common.core.constants import ASSET_SUFFIX, RUNTIME_ENVIRONMENT
@@ -31,11 +32,12 @@ ASSET = Asset(ASSET_NAME)
 # from the main data lake (GLOBAL_CONST.AWS_S3_BUCKET/AWS_CONN_ID) -- this is
 # effectively a mailbox we copy out of, not our own managed storage. Shared by
 # both assays -- same connection/bucket, different prefix (see SOURCES).
+# Set in each Astro deployment's Environment Manager.
 STASH_AWS_CONN_ID = "quartz_default"
 
 
 def get_stash_bucket() -> str:
-    """Bucket name for the `quartz_default` connection.
+    """Bucket name for the stash connection.
 
     Read from the connection's extra.bucket_name, falling back to the
     QUARTZ_STASH_S3_BUCKET env var, then "localdev".
@@ -50,29 +52,54 @@ def get_stash_bucket() -> str:
     return extra.get("bucket_name") or os.getenv("QUARTZ_STASH_S3_BUCKET", "localdev")
 
 
+def get_stash_prefix(source_key: str) -> str:
+    """S3 prefix of one assay's drops in the stash bucket.
+
+    Read from the connection's extra.stash_prefixes, keyed by QuartzSource.key.
+    The external process that fills the stash bucket owns that layout, so the
+    prefixes are deployment config, not code. Lazy for the same reason as
+    get_stash_bucket.
+    """
+    from airflow.hooks.base import BaseHook
+
+    extra = BaseHook.get_connection(STASH_AWS_CONN_ID).extra_dejson
+    return extra["stash_prefixes"][source_key]
+
+
 class QuartzSource(NamedTuple):
-    """Per-assay config for the two Instrument tests sharing this pipeline.
+    """Per-assay config for the two assays sharing this pipeline.
 
     Everything else (raw schema, age groups, geo levels, MIN_OBS/POOL_DAYS,
-    borrowing logic, Postgres schema) is shared -- only where each assay is
-    watched in the stash bucket, how its lake files are named/found, and its
-    signal name prefix differ.
+    Postgres schema) is shared -- only how each assay's lake files are
+    named/found and its signal name prefix differ. Where each assay is
+    watched in the stash bucket is deployment config, keyed by `key`; see
+    get_stash_prefix.
     """
 
     key: str  # "covid" / "flu" -- builds this assay's own asset/backfill dag_id: f"quartz_{key}_..."
-    stash_prefix: str  # S3 prefix for this assay under the quartz_default connection's bucket
     lake_prefix: str  # filename token for raw files in our lake; quartz_pipeline.py dispatches on it
     signal_prefix: str  # e.g. "covid_ag" / "flu_ag"
 
 
 SOURCES = [
-    QuartzSource(key="covid", stash_prefix="quartz-sars", lake_prefix="covid", signal_prefix="covid_ag"),
-    QuartzSource(key="flu", stash_prefix="quartz-flu", lake_prefix="flu", signal_prefix="flu_ag"),
+    QuartzSource(key="covid", lake_prefix="covid", signal_prefix="covid_ag"),
+    QuartzSource(key="flu", lake_prefix="flu", signal_prefix="flu_ag"),
 ]
 SOURCES_BY_LAKE_PREFIX = {source.lake_prefix: source for source in SOURCES}
 
 POKE_INTERVAL_IN_MIN = 30
 TIMEOUT_IN_DAYS = 10
+
+# Retries for every task in the quartz DAGs, against transient Postgres/S3
+# connection drops. Each task is safe to repeat. Without a retry, a failed
+# pipeline run holds its run_queue entry for STALE_QUEUE_ENTRY_HOURS, which
+# stalls a backfill for that long and then skips the drop.
+DEFAULT_ARGS = {
+    "retries": 4,
+    "retry_delay": pendulum.duration(minutes=1),
+    "retry_exponential_backoff": True,
+    "max_retry_delay": pendulum.duration(minutes=10),
+}
 
 
 def asset_schedule(key: str) -> str | None:
@@ -97,8 +124,12 @@ def asset_schedule(key: str) -> str | None:
 #
 # Raw CSV header, shared by both assays. Result3/SCO3/TestNumber are extra
 # columns from older exports and are harmless; see INDICATOR_ANALYSIS_SUMMARY.md.
+# The vendor's header name for the device serial column names its instrument,
+# so each deployment sets it. The sample CSV and local runs use the default.
+DEVICE_SERIAL_COLUMN = os.getenv("QUARTZ_DEVICE_SERIAL_COLUMN", "DeviceSerNum")
+
 ALL_SOURCE_COLUMNS = {
-    "DeviceSerNum": "text",
+    DEVICE_SERIAL_COLUMN: "text",
     "TestDate": "text",  # MM/DD/YYYY; parsed in normalize_table.sql
     "Facility": "text",
     "City": "text",
@@ -125,7 +156,7 @@ ALL_SOURCE_COLUMNS = {
 }
 
 # ============================================================================
-# Age groups (ported from quartz_covidtest's pull.py binning)
+# Age groups (ported from the legacy indicator's pull.py binning)
 # ============================================================================
 #
 # `label -> SQL boolean condition on the normalized `age_years` column`. Drives
@@ -154,19 +185,15 @@ AGE_GROUPS = [
 # Geography
 # ============================================================================
 #
-# All levels come from zip through the shared geomap. Only county borrows
-# from its parent state (BORROWING_GEO_LEVELS). The zip->hrr weighting
-# differs from upstream; see INDICATOR_ANALYSIS_SUMMARY.md.
+# All levels come from zip through the shared geomap. No level borrows from a
+# parent geo (legacy did for county/hrr/msa). The zip->hrr weighting differs
+# from upstream; see INDICATOR_ANALYSIS_SUMMARY.md.
 GEO_LEVELS = ["nation", "hhs", "state", "county", "hrr", "msa"]
-# Geo levels that borrow from a parent state when undersampled (matches
-# upstream: state/hhs/nation have no parent to borrow from). hrr/msa are
-# undersampled too but don't borrow here yet -- see the comment above.
-BORROWING_GEO_LEVELS = ["county"]
 
 CROSSWALK_VERSION = 20251017
 
 # ============================================================================
-# Estimator constants (ported from quartz_covidtest's constants.py/data_tools.py)
+# Estimator constants (ported from the legacy indicator's constants.py/data_tools.py)
 # ============================================================================
 # Shared by both assays.
 MIN_OBS = 50  # Minimum pooled test count to publish a cell (raw or smoothed) at all.
@@ -226,6 +253,7 @@ RAW_RECORDS_COLUMNS = {
     "is_valid_test": "BOOLEAN",
     "time_value": "DATE",
 }
+
 
 def signal_name(signal_prefix: str, metric: str) -> str:
     """e.g. signal_name("covid_ag", "raw_pct_positive") -> "covid_ag_raw_pct_positive"

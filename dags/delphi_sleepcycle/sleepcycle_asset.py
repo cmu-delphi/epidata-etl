@@ -40,7 +40,7 @@ DAG_PARAMS = (
 @dag(
     start_date=datetime(2025, 4, 1),
     dag_id=f"{CONST.PIPELINE_ID}_asset_ingestion",
-    tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, CONST.PIPELINE_ID, GLOBAL_CONST.TAG_ASSET_GENERATOR],
+    tags=[GLOBAL_CONST.TAG_DATA_PIPELINE, CONST.PIPELINE_ID, GLOBAL_CONST.TAG_ASSET_GENERATOR],
     schedule=CONST.SCHEDULE,
     max_active_runs=1,
     params=DAG_PARAMS,
@@ -142,9 +142,6 @@ def sleep_cycle_asset():
             dag_id=CONST.PIPELINE_ID,
             sources=["main"],  # Must match the pipeline's version_table_name.
             queue_key=merged_file["filename"],
-            # Full file timestamp, not source_date: same-date files must have
-            # distinct values for the FIFO gate's strict < comparison.
-            report_ts_nominal=merged_file["delphi_ts"],
         )
         yield Metadata(asset=CONST.ASSET, extra=merged_file)
 

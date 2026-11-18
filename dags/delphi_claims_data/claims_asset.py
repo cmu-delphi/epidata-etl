@@ -34,14 +34,14 @@ def make_claims_asset(source: str, schedule=CONST.SCHEDULE):
                 "Must be smaller than lookback_days to be meaningful.",
             ),
             "time_window_days": Param(
-                default=365,
+                default=60,
                 type="integer",
                 description="Restricts versioning's previous-version scan to this many days before the report date. -1 means scan all data.",
             ),
             "monthly_snapshots": Param(
                 True,
                 type="boolean",
-                description="When True, only the first data drop of each calendar month skips time windowing (time_window_days=-1); subsequent drops in the same month use a 365-day window.",
+                description="When True, only the first data drop of each calendar month skips time windowing (time_window_days=-1); subsequent drops in the same month use the time_window_days window.",
             ),
             GLOBAL_CONST.QUEUE_THROTTLE_ASSETS_PARAM_KEY: Param(
                 default=True,
@@ -60,7 +60,7 @@ def make_claims_asset(source: str, schedule=CONST.SCHEDULE):
         schedule=schedule,
         start_date=pendulum.datetime(2017, 8, 15, tz="America/New_York"),
         catchup=False,
-        tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, CONST.PIPELINE_ID, GLOBAL_CONST.TAG_ASSET_GENERATOR],
+        tags=[GLOBAL_CONST.TAG_DATA_PIPELINE, CONST.PIPELINE_ID, GLOBAL_CONST.TAG_ASSET_GENERATOR],
         template_searchpath=CONST.SEARCHPATH,
         params=dag_params,
     )
@@ -94,7 +94,6 @@ def make_claims_asset(source: str, schedule=CONST.SCHEDULE):
                 dag_id=CONST.PIPELINE_ID,
                 sources=[merged_file["source"]],
                 queue_key=merged_file["source_timestamp_key"],
-                report_ts_nominal=merged_file["date"],
             )
             yield Metadata(
                 asset=CONST.ASSET,

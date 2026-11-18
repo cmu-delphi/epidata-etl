@@ -1,7 +1,9 @@
 ---
 services:
+  # MinIO no longer available, but Silo has almost the same commands.
+  # Can mostly use as a drop-in replacement.
   minio:
-    image: "minio/minio:latest"
+    image: "pgsty/silo:latest" # previously minio/minio:latest
     ports:
       - "127.0.0.1:${FORWARD_MINIO_PORT:-9000}:9000"
       - "127.0.0.1:${FORWARD_MINIO_CONSOLE_PORT:-9090}:9090"
@@ -10,12 +12,12 @@ services:
       MINIO_ROOT_PASSWORD: "password4321!"
     volumes:
       - "minio:/data/minio"
-    command: minio server /data/minio --console-address ":9090"
+    command: server /data/minio --console-address ":9090"
     networks:
       - airflow
 
   minio-client:
-    image: "minio/mc"
+    image: "pgsty/mc" # previously minio/mc
     depends_on:
       - minio
     entrypoint: /bin/sh -c "chmod +x minio-init.sh && /minio-init.sh && tail -f /dev/null"
@@ -25,8 +27,32 @@ services:
       - airflow
 
   netdebug:
-    image: jrecord/nettools
+    image: netdebug:local
+    pull_policy: never
     command: /bin/sh -c "sleep infinity"
+    networks:
+      - airflow
+
+  # Isolated Docker daemon for running nowcast model containers locally. The
+  # scheduler talks to it over DOCKER_HOST=tcp://nowcast-docker:2375.
+  # It has its own empty image store, so images must be pulled from the local
+  # registry rather than relying on the host's image cache (see
+  # `just build-nowcast-image`).
+  nowcast-docker:
+    image: docker:29-dind
+    privileged: true
+    # registry:5000 has no TLS, so this daemon needs to be told explicitly
+    # to trust it rather than refusing the plain-HTTP connection.
+    command: ["--insecure-registry=registry:5000"]
+    environment:
+      DOCKER_TLS_CERTDIR: ""
+    volumes:
+      - nowcast-docker-storage:/var/lib/docker
+      # Bind-mounted here (not just on the host) so containers spawned by
+      # this daemon can mount the same path: bind-mount sources for sibling
+      # containers resolve against this daemon's own filesystem, which is
+      # this container's filesystem since it's containerized.
+      - ./nowcast:/nowcast-src:ro
     networks:
       - airflow
 
@@ -128,4 +154,6 @@ volumes:
   # epidata-db-data:
   #   driver: local
   minio:
+    driver: local
+  nowcast-docker-storage:
     driver: local

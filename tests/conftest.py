@@ -10,11 +10,12 @@ from unittest.mock import MagicMock, patch
 # Default to the repo root when direnv hasn't set it. Must run before any Airflow
 # or DAG import, or Airflow falls back to ~/airflow.
 os.environ.setdefault("AIRFLOW_HOME", str(Path(__file__).resolve().parents[1]))
+os.environ.setdefault("CLAIMS_DIR", "/claims/receiving")
 
 import boto3
 import jinja2
 import polars as pl
-import psycopg2
+import psycopg
 import pytest
 from datetime import datetime
 from airflow.providers.postgres.hooks.postgres import PostgresHook
@@ -66,7 +67,8 @@ def mock_airflow_connections():
                 conn_id="postgres_default",
                 conn_type="postgres",
                 host="localhost",
-                port=int(os.getenv("POSTGRES_PORT", 5432)),
+                # data-postgres (PG 18, matching RDS), not Airflow's metadata Postgres on 5432.
+                port=int(os.getenv("POSTGRES_PORT", 5433)),
                 login="postgres",
                 password="postgres",
                 schema="postgres",
@@ -113,6 +115,15 @@ def mock_airflow_connections():
                 password="test_pass",
                 port=2222,
             )
+        elif conn_id == "ftp_delphi_default":
+            mock_conn = Connection(
+                conn_id="ftp_delphi_default",
+                conn_type="ssh",
+                host="localhost",
+                login="test_user",
+                password="test_pass",
+                port=2222,
+            )
         else:
             raise ValueError(f"Unknown connection ID: {conn_id}")
         return mock_conn
@@ -143,35 +154,6 @@ def test_dag():
     )
     yield test_dag
     test_dag.clear()
-
-@pytest.fixture
-def dagbag():
-    """Fixture to load the DAGs from the dags folder."""
-    try:
-        # Test if database is available.
-        conn = psycopg2.connect(
-            host="localhost",
-            port=5432,
-            user="postgres",
-            password="postgres",
-            dbname="postgres",
-            connect_timeout=5,
-        )
-
-        # Check if Airflow tables exist (specifically the dag table)
-        with conn.cursor() as cursor:
-            cursor.execute("SELECT * FROM dag LIMIT 1")
-            dag_table_exists = cursor.fetchone() is not None
-            print(dag_table_exists)
-        conn.close()
-
-        if dag_table_exists:
-            # Import DagBag, now that we know the real database is available
-            from airflow.models import DagBag
-            yield DagBag(dag_folder=f"{CONSTS.PROJ_DIR}/dags/", include_examples=False)
-    except psycopg2.OperationalError as e:
-        pytest.skip(f"Could not connect to Postgres database: {e}")
-
 
 @pytest.fixture
 def mock_context():
@@ -233,7 +215,7 @@ def postgres_conn(mock_airflow_connections):
     try:
         # TODO: Make this read .envrc or whatever local config we settle on.
         # Test if database is available.
-        conn = psycopg2.connect(
+        conn = psycopg.connect(
             host=conn.host,
             port=conn.port,
             user=conn.login,
@@ -242,7 +224,7 @@ def postgres_conn(mock_airflow_connections):
             connect_timeout=conn.extra_dejson["connect_timeout"],
         )
         yield conn
-    except psycopg2.OperationalError as e:
+    except psycopg.OperationalError as e:
         pytest.skip(f"Could not connect to Postgres database: {e}")
     finally:
         if "conn" in locals():
@@ -284,7 +266,7 @@ def pg_hook_delphi(mock_airflow_connections):
         pg_hook.run("CREATE SCHEMA IF NOT EXISTS test_schema;")
         yield pg_hook
         pg_hook.run("DROP SCHEMA IF EXISTS test_schema CASCADE;")
-    except psycopg2.OperationalError as e:
+    except psycopg.OperationalError as e:
         pytest.skip(f"Could not connect to Postgres database: {e}")
     finally:
         if "real_conn" in locals():

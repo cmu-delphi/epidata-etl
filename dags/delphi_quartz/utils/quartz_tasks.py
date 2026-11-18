@@ -59,9 +59,7 @@ def geomap_all_levels(agg_table_name: str, geo_table_names: dict, crosswalk_tabl
 def insert_all_signals(
     geo_table_names: dict,
     long_table_name: str,
-    crosswalk_table_name: str,
     signal_prefix: str,
-    today_date: str,
     **context,
 ):
     """Insert raw + smoothed signals for every geo_res.
@@ -80,22 +78,21 @@ def insert_all_signals(
     compute yet regardless. `signal_prefix` ("covid_ag" / "flu_ag") picks
     which assay's signals this run inserts.
 
-    `today_date`: `geo_table_names` can now span more than one time_value in
-    one run (raw_records accumulation folds a whole drop's affected dates
-    into aggregate_by_zip.sql -- see quartz_pipeline.py's get_affected_dates),
-    but the smoothed signal is NOT yet safe to compute for more than one date
-    per run: its history window is anchored to MIN(today_counts.time_value)
-    (a pre-existing, separately-flagged issue -- see
-    docs/raw_accumulation_proposal.md), which breaks if today_counts spans
-    several disjoint dates at once. So insert_raw_signal.sql gets every
-    affected date (that's the actual accumulation fix), while the smoothed
-    templates get an explicit `today_date` filter restricting them to just
-    this run's own most-recent date, same as before this change -- older
-    affected dates get their raw counts corrected but not yet a re-smoothed
-    value; re-triggering smoothing for those is deliberately deferred (see
-    the proposal doc's open scope question).
+    `geo_table_names` span every date this drop touched (see
+    quartz_pipeline.py's get_affected_dates). Raw signals are inserted for
+    each of those dates; smoothed signals are re-computed for each of them
+    plus the following POOL_DAYS - 1 days, since a straggler changes every
+    smoothed value whose window contains its date.
+
+    Smoothed values do not borrow from a parent geo: an undersampled region
+    is suppressed (fewer than MIN_OBS pooled tests), the same way this repo's
+    other pipelines censor small regions. The legacy indicator borrowed
+    for county/hrr/msa; see INDICATOR_ANALYSIS_SUMMARY.md.
     """
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+    # Each template below commits on its own; empty the table so a retry
+    # does not collide with rows from a failed earlier attempt.
+    pg_hook.run(f"TRUNCATE {CONST.PIPELINE_ID}.{long_table_name}")
     versioned_table_exists = (
         pg_hook.get_first(f"SELECT to_regclass('{CONST.PIPELINE_ID}_versioned.main')")[0] is not None
     )
@@ -124,36 +121,20 @@ def insert_all_signals(
         if not versioned_table_exists:
             continue
 
-        smoothed_params = {
-            "pipeline_id": CONST.PIPELINE_ID,
-            "long_table_name": long_table_name,
-            "tests_signal": tests_signal,
-            "positive_signal": positive_signal,
-            "smoothed_signal": CONST.signal_name(signal_prefix, "smoothed_pct_positive"),
-            "min_obs": CONST.MIN_OBS,
-            "pool_window_days": _POOL_WINDOW_DAYS,
-            "today_date": today_date,
-        }
-        if geo_res in CONST.BORROWING_GEO_LEVELS:
-            pg_hook.run_template(
-                sql=Path("include/sql/quartz/insert_smoothed_signal_county.sql"),
-                params={
-                    **smoothed_params,
-                    "from_table_name": geo_table_names["county"],
-                    "state_staging_table": geo_table_names["state"],
-                    "crosswalk_table_name": crosswalk_table_name,
-                },
-                context=context,
-            )
-        else:
-            pg_hook.run_template(
-                sql=Path("include/sql/quartz/insert_smoothed_signal.sql"),
-                params={
-                    **smoothed_params,
-                    "from_table_name": geo_table_names[geo_res],
-                    "geo_res": geo_res,
-                },
-                context=context,
-            )
+        pg_hook.run_template(
+            sql=Path("include/sql/quartz/insert_smoothed_signal.sql"),
+            params={
+                "pipeline_id": CONST.PIPELINE_ID,
+                "long_table_name": long_table_name,
+                "from_table_name": geo_table_names[geo_res],
+                "geo_res": geo_res,
+                "tests_signal": tests_signal,
+                "positive_signal": positive_signal,
+                "smoothed_signal": CONST.signal_name(signal_prefix, "smoothed_pct_positive"),
+                "min_obs": CONST.MIN_OBS,
+                "pool_window_days": _POOL_WINDOW_DAYS,
+            },
+            context=context,
+        )
 
     log_rows(pg_hook, CONST.PIPELINE_ID, long_table_name, step="long_total")

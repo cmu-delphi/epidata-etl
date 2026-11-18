@@ -34,7 +34,7 @@ DAG_PARAMS = (
     start_date=datetime(2026, 9, 1),
     catchup=False,
     tags=[
-        GLOBAL_CONST.TAG_REAL_INDICATOR,
+        GLOBAL_CONST.TAG_DATA_PIPELINE,
         CONST.PIPELINE_ID,
         GLOBAL_CONST.TAG_BACKFILL,
         GLOBAL_CONST.TAG_ASSET_GENERATOR,
@@ -81,7 +81,7 @@ def fluview_backfill_asset():
             entry["delphi_ts"] = entry["delphi_ts"].isoformat()
             result.append(entry)
 
-        if not context["params"]["load_all_files"]:
+        if context["params"]["latest_file_per_date"]:
             latest_by_source_date = {}
             for entry in result:
                 existing = latest_by_source_date.get(entry["source_date"])
@@ -106,7 +106,6 @@ def fluview_backfill_asset():
             dag_id=CONST.PIPELINE_ID,
             sources=[sheet_spec["version_table_name"] for sheet_spec in CONST.SHEETS.values()],
             queue_key=merged["filename"],
-            report_ts_nominal=pendulum.parse(file_dict["delphi_ts"]),
         )
         yield Metadata(CONST.PULL_ASSET, extra=merged)
 

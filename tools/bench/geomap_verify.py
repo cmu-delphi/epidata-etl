@@ -9,7 +9,7 @@ Run: ``uv run python bench/geomap_verify.py``
 
 from __future__ import annotations
 
-import psycopg2
+import psycopg
 from tools.bench.geomap_bench import (
     CROSSWALK_VERSION,
     DSN,
@@ -23,7 +23,7 @@ from tools.bench.geomap_bench import (
 
 
 def main() -> None:
-    conn = psycopg2.connect(DSN)
+    conn = psycopg.connect(DSN)
     conn.autocommit = True
 
     build_rollups(conn, CROSSWALK_VERSION)

@@ -5,10 +5,16 @@
 -- restored-value rows (split_right, split_middle) into a single INSERT
 -- via UNION ALL.
 --
+-- The keys and version start of every inserted row are kept in the `_inserted`
+-- temp table, which metadata.sql reads. It is one statement so it can be
+-- prefixed with EXPLAIN.
+--
 -- Jinja parameters:
 --   dag_schema, version_table_name, all_columns, primary_keys, value_columns
 --   add_versioning_debug_comments
 
+CREATE TEMPORARY TABLE _inserted ON COMMIT DROP AS
+WITH ins AS (
 INSERT INTO {{ params.dag_schema }}_versioned.{{ params.version_table_name }} (
     report_ts_nominal_start,
     report_ts_nominal_end,
@@ -66,4 +72,11 @@ SELECT
     ''
     {% endif -%}
 FROM _enriched AS e
-WHERE e.case_type IN ('split_right', 'split_middle');
+WHERE e.case_type IN ('split_right', 'split_middle')
+RETURNING
+    report_ts_nominal_start,
+    {% for key in params.primary_keys -%}
+        {{ key }}{{ "" if loop.last else "," }}
+    {% endfor %}
+)
+SELECT * FROM ins;

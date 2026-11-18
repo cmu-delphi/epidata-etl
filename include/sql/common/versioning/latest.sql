@@ -23,7 +23,7 @@
 -- Jinja parameters:
 --   dag_schema, version_table_name, source_table_name, column_types, primary_keys
 --   value_columns, value_changed_sql (from value_changed_sql() in versioning_ingest.py)
---   report_ts_nominal, current_pipeline_id, current_pipeline_ts
+--   report_ts_nominal, report_ts_actual, current_pipeline_id
 --   time_window_column, time_window_days
 --   latest_mode (optional, default upsert)
 
@@ -63,7 +63,7 @@ SELECT
         r.{{ column }},
     {% endfor -%}
     {{ params.current_pipeline_id }},
-    '{{ params.current_pipeline_ts }}'::timestamp
+    '{{ params.report_ts_actual }}'::timestamp
 FROM {{ params.dag_schema }}.{{ params.source_table_name }} AS r
 {% if params.time_window_days >= 0 -%}
 WHERE r.{{ params.time_window_column }} >= '{{ params.report_ts_nominal }}'::date - INTERVAL '{{ params.time_window_days }} days'

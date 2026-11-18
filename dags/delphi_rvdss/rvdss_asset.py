@@ -12,7 +12,6 @@ include/sql/rvdss/normalize_table.sql.
 import re
 from datetime import datetime
 
-import pendulum
 from airflow.sdk import Label, Metadata, dag, task
 from airflow.sdk.bases.sensor import PokeReturnValue
 from airflow.sdk.exceptions import AirflowFailException
@@ -42,9 +41,8 @@ def _resolve_filename(context) -> str:
     start_date=datetime(2025, 4, 1),
     dag_id=f"{CONST.PIPELINE_ID}_asset_ingestion",
     tags=[
-        GLOBAL_CONST.TAG_REAL_INDICATOR,
+        GLOBAL_CONST.TAG_DATA_PIPELINE,
         CONST.PIPELINE_ID,
-        f"{CONST.PIPELINE_ID}_asset",
         GLOBAL_CONST.TAG_ASSET_GENERATOR,
     ],
     schedule=CONST.SCHEDULE,
@@ -112,7 +110,6 @@ def rvdss_asset():
             dag_id=CONST.PIPELINE_ID,
             sources=["main"],
             queue_key=merged_file["filename"],
-            report_ts_nominal=pendulum.from_format(merged_file["source_date"], "YYYYMMDD"),
         )
         yield Metadata(asset=CONST.ASSET, extra=merged_file)
 

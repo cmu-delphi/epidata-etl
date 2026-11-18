@@ -3,7 +3,6 @@
 import re
 from datetime import datetime
 
-import pendulum
 from airflow.sdk import Label, Metadata, dag, task
 from airflow.sdk.bases.sensor import PokeReturnValue
 from airflow.sdk.exceptions import AirflowFailException
@@ -29,12 +28,11 @@ DAG_PARAMS = GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS | GLOBAL_CONST.DAG_CONTROL_P
     start_date=datetime(2025, 4, 1),
     dag_id=f"{CONST.PIPELINE_ID}_github_asset_ingestion",
     tags=[
-        GLOBAL_CONST.TAG_REAL_INDICATOR,
+        GLOBAL_CONST.TAG_DATA_PIPELINE,
         CONST.PIPELINE_ID,
-        f"{CONST.PIPELINE_ID}_github",
         GLOBAL_CONST.TAG_ASSET_GENERATOR,
     ],
-    schedule=CONST.SCHEDULE,
+    schedule=CONST.GITHUB_SCHEDULE,
     max_active_runs=1,
     params=DAG_PARAMS,
 )
@@ -71,7 +69,7 @@ def nssp_github_asset():
     def check_for_updates(**context):
         if check_if_github_updated(
             GLOBAL_CONST.AWS_CONN_ID,
-            f"repos/{CONST.OWNER}/{CONST.REPO}/commits?path={CONST.PATH}&per_page=1",
+            f"repos/{CONST.GITHUB_OWNER}/{CONST.GITHUB_REPO}/commits?path={CONST.GITHUB_PATH}&per_page=1",
             GLOBAL_CONST.AWS_S3_BUCKET,
             CONST.PIPELINE_ID,
             CONST.GITHUB_PREFIX,
@@ -86,7 +84,7 @@ def nssp_github_asset():
     pull_nssp_from_github = HttpToS3Operator(
         task_id="pull_from_github",
         aws_conn_id=GLOBAL_CONST.AWS_CONN_ID,
-        url=f"{GLOBAL_CONST.GITHUB_RAW_BASE_URL}/{CONST.OWNER}/{CONST.REPO}/refs/heads/main/{CONST.PATH}/latest{FILE_EXT}",
+        url=f"{GLOBAL_CONST.GITHUB_RAW_BASE_URL}/{CONST.GITHUB_OWNER}/{CONST.GITHUB_REPO}/refs/heads/main/{CONST.GITHUB_PATH}/latest{FILE_EXT}",
         s3_bucket=GLOBAL_CONST.AWS_S3_BUCKET,
         s3_key="{{ ti.xcom_pull(task_ids='branch_on_run_type', key='filename') or ti.xcom_pull(task_ids='check_for_updates', key='filename') }}",
         trigger_rule="none_failed_min_one_success",
@@ -107,9 +105,8 @@ def nssp_github_asset():
             dag_id=CONST.PIPELINE_ID,
             sources=["main"],
             queue_key=merged_file["filename"],
-            report_ts_nominal=pendulum.from_format(merged_file["source_date"], "YYYYMMDD"),
         )
-        yield Metadata(asset=CONST.ASSET, extra=merged_file)
+        yield Metadata(asset=CONST.ASSET, extra=merged_file, alias=CONST.ASSET)
 
     branch = branch_on_run_type()
     sensor = check_for_updates()

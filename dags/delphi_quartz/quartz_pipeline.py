@@ -1,12 +1,12 @@
-"""Quartz Instrument antigen test indicator pipeline (covid + flu, shared).
+"""Quartz antigen test indicator pipeline (covid + flu, shared).
 
-Normalizes the raw daily Instrument test-record export, folds it into the
+Normalizes the raw daily test-record export, folds it into the
 persistent `quartz_raw_records` table, re-aggregates whatever TestDates the
 drop touched from the *whole* accumulated pile (not just this drop's own
-rows), geomaps those counts to nation/hhs/state/county, then computes both
-the Jeffreys-corrected raw percent-positive and a 7-day-pooled (with
-parent-state borrowing at county level) smoothed percent-positive -- all
-ported from covidcast-indicators' `quartz_covidtest` package. See
+rows), geomaps those counts to nation/hhs/state/county/hrr/msa, then computes
+both the Jeffreys-corrected raw percent-positive and a 7-day-pooled smoothed
+percent-positive -- all
+ported from the legacy covidcast-indicators antigen-test package. See
 INDICATOR_ANALYSIS_SUMMARY.md for the full design.
 
 The persistent raw table (rather than treating each drop as a self-contained
@@ -14,7 +14,7 @@ delivery) matters because Quartz's raw feed isn't a finished aggregate the
 way most vendors' deliveries are: a TestDate's true count can arrive split
 across several drops over time (stragglers observed up to 90 days late), so
 no single drop is ever "the complete picture" for a date on its own. This
-DAG plays the role a vendor like Nickel's own database plays for them: it
+DAG plays the role a vendor's own database plays for the vendor: it
 keeps the growing raw pile and re-derives a date's true value from the
 *whole* pile whenever a new record for it arrives. See
 docs/raw_accumulation_proposal.md for the full history of why this design
@@ -67,7 +67,7 @@ from dags.delphi_quartz.utils.quartz_tasks import geomap_all_levels, insert_all_
     render_template_as_native_obj=True,
     catchup=False,
     tags=[
-        GLOBAL_CONST.TAG_REAL_INDICATOR,
+        GLOBAL_CONST.TAG_DATA_PIPELINE,
         GLOBAL_CONST.TAG_UNDER_CONSTRUCTION,
         CONST.PIPELINE_ID,
         *[f"{CONST.PIPELINE_ID}_{source.key}" for source in CONST.SOURCES],
@@ -79,6 +79,7 @@ from dags.delphi_quartz.utils.quartz_tasks import geomap_all_levels, insert_all_
         f"{GLOBAL_CONST.BASE_SQL_PATH}/common/versioning",
     ],
     max_active_runs=1000,
+    default_args=CONST.DEFAULT_ARGS,
 )
 def quartz():
     @task(inlets=[CONST.ASSET], multiple_outputs=True)
@@ -183,6 +184,7 @@ def quartz():
             "to_table_name": config["norm_table_name"],
             "from_table_name": config["pull_table_name"],
             "assay": config["assay"],
+            "device_serial_column": CONST.DEVICE_SERIAL_COLUMN,
         },
     )
 
@@ -204,9 +206,6 @@ def quartz():
         usually just one date, sometimes several if this drop carried
         stragglers for older dates too (real drops have spanned up to 90
         days back). See docs/raw_accumulation_proposal.md.
-
-        `today_date` (the max of these) is what the smoothed-signal step
-        stays restricted to -- see insert_all_signals' today_date docstring.
         """
         pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
         rows = pg_hook.get_records(
@@ -216,7 +215,7 @@ def quartz():
         dates = [row[0].isoformat() for row in rows]
         if not dates:
             raise AirflowFailException(f"No valid time_value rows found in {norm_table_name}; nothing to aggregate.")
-        return {"affected_dates": dates, "today_date": dates[-1]}
+        return {"affected_dates": dates}
 
     affected = get_affected_dates(norm_table_name=config["norm_table_name"])
 
@@ -257,9 +256,7 @@ def quartz():
     signals_inserted = insert_all_signals(
         geo_table_names=config["geo_table_names"],
         long_table_name=config["long_table_name"],
-        crosswalk_table_name=crosswalk_table_name,
         signal_prefix=config["signal_prefix"],
-        today_date=affected["today_date"],
     )
 
     versioning_tasks = make_versioning_tasks(

@@ -3,7 +3,6 @@
 import re
 from datetime import datetime
 
-import pendulum
 from airflow.sdk import Label, Metadata, dag, task
 from airflow.sdk.bases.sensor import PokeReturnValue
 from airflow.sdk.exceptions import AirflowFailException
@@ -26,7 +25,12 @@ DAG_PARAMS = GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS | GLOBAL_CONST.DAG_CONTROL_P
 @dag(
     start_date=datetime(2025, 2, 13),
     dag_id=f"{CONST.PIPELINE_ID}_socrata_asset_ingestion",
-    tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, CONST.PIPELINE_ID, GLOBAL_CONST.TAG_ASSET_GENERATOR],
+    tags=[
+        GLOBAL_CONST.TAG_DATA_PIPELINE,
+        GLOBAL_CONST.TAG_UNDER_CONSTRUCTION,
+        CONST.PIPELINE_ID,
+        GLOBAL_CONST.TAG_ASSET_GENERATOR,
+    ],
     schedule=CONST.SCHEDULE,
     max_active_runs=1,
     params=DAG_PARAMS,
@@ -93,7 +97,6 @@ def nndss_socrata_asset():
             dag_id=CONST.PIPELINE_ID,
             sources=["main"],
             queue_key=merged_file["filename"],
-            report_ts_nominal=pendulum.from_format(merged_file["source_date"], "YYYYMMDD"),
         )
         yield Metadata(asset=CONST.ASSET, extra=merged_file)
 

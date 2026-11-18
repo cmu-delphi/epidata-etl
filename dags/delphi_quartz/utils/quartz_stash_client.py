@@ -4,8 +4,8 @@ Quartz data arrives via a private feed (historically IMAP email, now S3 per
 covidcast-indicators) handled entirely outside this repo -- some external
 process deposits one CSV per day under `{stash_prefix}/{YYYY_MM_DD_HH_MM}/*.csv`
 in a separate "stash" bucket, one `stash_prefix` per assay (see
-`constants.SOURCES` -- `quartz-sars` for covid, `quartz-flu` for flu; both
-under the same bucket/connection). These helpers detect new drops and copy
+`constants.get_stash_prefix`; both under the same bucket/connection). These
+helpers detect new drops and copy
 them into our own managed lake (via `copy_drop_to_lake`), after which
 everything downstream works exactly like any other source's
 `S3FileMetadata`/versioning conventions.
@@ -43,10 +43,20 @@ def parse_drop_folder(folder_name: str) -> pendulum.DateTime:
     `find_next_stash_drop`) that only ever see already-validated folder names.
 
     Public (not `_`-prefixed) because quartz_backfill_asset.py's
-    get_drops_in_range uses it too, to filter stash drops against the
-    backfill's own start_date/end_date range.
+    get_drops_in_range filters stash drops with drops_in_range below.
     """
     return pendulum.from_format(folder_name, "YYYY_MM_DD_HH_mm", tz="UTC")
+
+
+def drops_in_range(drop_folders: list[str], start_date: str, end_date: str) -> list[str]:
+    """Keep the drop folders dated within [start_date, end_date], two YYYY-MM-DD calendar days.
+
+    The end day is inclusive: a drop at any time of day on end_date is kept,
+    so start_date == end_date replays that one day.
+    """
+    start = pendulum.from_format(start_date, "YYYY-MM-DD", tz="UTC")
+    end = pendulum.from_format(end_date, "YYYY-MM-DD", tz="UTC").add(days=1)
+    return [folder for folder in drop_folders if start <= parse_drop_folder(folder) < end]
 
 
 def list_stash_drops(stash_aws_conn_id: str, stash_bucket: str, stash_prefix: str) -> list[str]:

@@ -4,7 +4,7 @@
 -- name suffix, so one INSERT here covers all 7 age groups instead of 7
 -- separate runs). From an already zip->geo_res-mapped counts table (see
 -- geomap_operator.run_geomap).
--- Jeffreys-corrected proportion (ported from quartz_covidtest's data_tools.raw_positive_prop):
+-- Jeffreys-corrected proportion (ported from the legacy indicator's data_tools.raw_positive_prop):
 --   p = 100 * (positive + 0.5) / (tests + 1)
 -- suppressed entirely (no row emitted) when tests < MIN_OBS.
 INSERT INTO {{ params.pipeline_id }}.{{ params.long_table_name }} (signal, geo_type, geo_value, age_group, fill_method, time_value, value)

@@ -31,7 +31,7 @@ from dags.delphi_claims_data.utils.claims_tasks import (
     schedule=CONST.ASSET,
     start_date=pendulum.datetime(2017, 8, 15, tz="America/New_York"),
     catchup=False,
-    tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, CONST.PIPELINE_ID, GLOBAL_CONST.TAG_ASSET_CONSUMER],
+    tags=[GLOBAL_CONST.TAG_DATA_PIPELINE, CONST.PIPELINE_ID, GLOBAL_CONST.TAG_ASSET_CONSUMER],
     template_searchpath=CONST.SEARCHPATH,
 )
 def claims_data():
@@ -116,6 +116,7 @@ def claims_data():
         raw_file_name=config["source_timestamp_key"],
         version_table_name=config["source"],
         versioning_config=config["versioning_config"],
+        versioned_asset=CONST.VERSIONED_ASSET,
     )
 
     cleanup = drop_temp_tables_by_pattern(

@@ -1,249 +1,178 @@
 # Report time
 
-What `report_ts_nominal` and `report_ts_actual` are meant to hold, where
-pipelines deviate, what that does to stored data and to cast-api users, and the
-order we fix it in. Started 2026-09-23 as an NSSP audit, after cast-api began
-serving `report_time` as a UTC datetime on 2026-09-22. Updated 2026-09-24.
+The timestamps the versioning system records, where each comes from, and what
+cast-api users see.
 
-## Intended design
+## Design
 
-Every S3 key carries both times the versioning system needs:
+Every raw file's S3 key carries a folder date and a UTC stamp:
 
 ```
-nssp/20240418/socrata_20240418T090000.csv.gz
+nssp/20260417/socrata_20260417T161052.csv.gz
      ^^^^^^^^         ^^^^^^^^^^^^^^^
-  report_ts_nominal   report_ts_actual
+    folder date        stamp (UTC)
 ```
 
-| Column | Meaning | Source |
+The asset stamps the key when it pulls the file, with `pendulum.now("UTC")`.
+The pipeline reads both timestamps it versions on back out of the key, so a
+backfill or rebuild writes the same values the live run wrote.
+
+| Name | Column | Meaning | Source |
+|---|---|---|---|
+| Version time | `report_ts_nominal` | The SCD2 version key. Served by cast-api as `report_time` | `nominal_ts_from_key`: the stamp, or 23:59:59 on the folder date for a [late file](#late-files) |
+| Delphi time | `report_ts_actual` | When Delphi pulled the file. Internal audit only | `queue_ts_from_key`: the stamp |
+| Pipeline run time | `pipeline_runs.started_at`, `finished_at` | When a run started and committed its ingest | Wall clock in UTC, see [below](#pipeline-run-time) |
+
+Both key functions are in `dags/common/core/queue_ts.py`. Every pipeline that
+reads raw S3 files uses them. Claims is the one exception (see
+[Claims](#claims)). All `report_ts_*` columns are `TIMESTAMP WITHOUT TIME ZONE`
+holding UTC.
+
+Each pull is its own version, including same-day pulls. `run_queue` orders
+runs by the stamp too, so files ingest in pull order. The asset side enqueues
+under `queue_key` and the pipeline side checks `raw_file_name`. Both are the
+same key, so neither side passes a separate timestamp.
+
+Ingesting a key a second time collides with its own version
+(`update_exact_match` in `ingest-enrich.sql`) and overwrites it in place. The
+audit table keeps the old values.
+
+### Late files
+
+A late file is one stamped after its folder date, for example a source's
+release that we pulled days later, or a corrected file filed under the day it
+corrects. `nominal_ts_from_key` versions it at the end of its folder day:
+
+| Stamp | `report_ts_nominal` |
+|---|---|
+| On the folder date | The stamp |
+| After the folder date | 23:59:59 on the folder date |
+| Before the folder date | Error |
+
+`report_ts_actual` keeps the real stamp. A query by date sees a late file as
+part of its folder day.
+
+Several late files in one folder share the 23:59:59 nominal, so they collide:
+the last one ingested overwrites the others in place, per row, and the earlier
+values survive only in the audit table. For example:
+
+```
+nhsn/20250117/main_20250117T120112.parquet  -> 2025-01-17 12:01:12
+nhsn/20250117/main_20250118T150000.csv.gz   -> 2025-01-17 23:59:59
+nhsn/20250117/main_20250120T150000.csv.gz   -> 2025-01-17 23:59:59
+```
+
+A late file whose stamp is later than the next folder's pull ingests after it.
+Its nominal is older than one already recorded, so it goes in as a patch that
+splits the existing interval, and `run_versioning_ingest` logs an out-of-order
+warning.
+
+## What each asset puts in the key
+
+| DAG | Folder date | Stamp |
 |---|---|---|
-| `report_ts_nominal` | Release date: which release the file is. The SCD2 version key | Key folder (`source_date`), at midnight UTC |
-| `report_ts_actual` | Acquisition time: when Delphi pulled the file. Internal audit only | Filename stamp (`delphi_ts`), UTC |
+| Most DAGs (`make_asset_result`, `helper_functions.py`) | Pull date | Pull time |
+| fluview (`fluview_asset.py`) | Date of the stamp | Pull time at the sensor poke, shared by all four geo tier zips |
+| flusurv | GRASP `loaddatetime` | Pull time. A pull on a later day is a late file |
+| nickel | Vendor SFTP directory name. The lake prefix is `nickel/` | Pull time |
+| vha_respiratory | Upload date | Upload time. The filename leads with the VHA reference date (`{ref}_{stamp}`) |
+| quartz (`quartz_stash_client.py`) | Stash drop folder | The drop time, read as UTC, not our pull time |
 
-Both come from the key, so a backfill writes exactly what the regular run wrote.
-A patch is a file whose folder names an old release. It collides with that
-release's rows (`update_exact_match` in `ingest-enrich.sql`) and overwrites them
-instead of splitting the interval; the audit table keeps the old values. This
-matches legacy epidata `issue`. The cost: a patch to D pulled on D+3 shows up in
-an "as of D+1" query.
+Quartz's drop folders are UTC: hour 08 shows up every April to October and
+never December to February, so the folder records a fixed US local time in UTC.
 
-`run_queue` doesn't use either column. It orders runs by the pull stamp in the
-key (`dags/common/core/queue_ts.py`, on `ds/queue-ts`), so same-day pulls ingest
-in order even when they share a release date.
+Legacy files loaded by archive tools carry the source's own publish time where
+one exists (GitHub commit time for nssp's github archive and pophive, Socrata
+`rowsUpdatedAt` for nhsn), and otherwise a fixed time of day near the source's
+usual release. See [Fixing raw file timestamps](#fixing-raw-file-timestamps).
 
-See [Options considered](#options-considered) for why the version key is the
-release date and not the pull time.
+Assets pass datetimes to pipelines through the asset event's `extra`, which must
+be JSON. `ensure_dag_params` (`helper_functions.py`), which every asset calls
+before emitting, turns aware datetimes into UTC ISO strings with a `Z` suffix.
+Fluview's pull asset skips it and emits only S3 keys.
 
-## Where pipelines deviate
+## Pipeline notes
 
-### `report_ts_nominal`
+- **fluview.** The pipeline versions all three sheet tables on the first
+  key's stamp.
+- **nhsn.** Main and prelim share one version table, `main`. The nowcast
+  backfill takes its report dates from `report_ts_nominal_start::date`.
+- **nssp.** github and socrata files share one version table, `main`, so a
+  same-day github pull and socrata pull are two versions, in stamp order.
+- **nwss.** Every pathogen's files write to `main` and `aux_data`. Both keys
+  include `pcr_target`, so a covid and a flu pull on the same day touch
+  different rows.
+- **nchs_mortality.** One version table, `main`, shared by the legacy
+  `nchs_from_v4` snapshots and the socrata `main` files.
+- **vha_respiratory.** A run that merges several files must pass a
+  `raw_file_name` whose stamp is the one to version on.
 
-| Pipeline | Stored value | Example |
-|---|---|---|
-| nhsn, nssp, nwss, nrevss, nndss, rvdss, nickel, pophive, flusurv, nchs_mortality, quartz | Release date, midnight UTC (intended) | `2026-08-19 00:00` |
-| sleepcycle | Pull time from the filename stamp, UTC | `2026-08-19 16:13` |
-| fluview | Pull time from the filename stamp, UTC. Older rows are midnight, so the table mixes both | `2026-08-19 16:13` |
-| va_respiratory | Upload time from the key, UTC. The folder is the reference date, not the release | `2026-08-19 14:02` |
-| claims (inpatient_adm, outpatient_ov) | Delivery time from the Vendor filename, converted to UTC | `2020-11-25 20:51` |
+### Claims
 
-Claims reads as Chicago wall time in our code, but Airflow converts it to UTC
-on the way. Path for `EDI_AGG_INPATIENT_20201125_1451CDT.csv.gz`:
+Claims has no raw S3 file. It versions on the vendor's delivery time in the
+filename. For `EDI_AGG_INPATIENT_20201125_1451CDT.csv.gz`:
 
 1. `parse_claims_ftp_filename` (`claims_utils.py`) parses it as
    `2020-11-25 14:51` in `America/Chicago`.
-2. `add_asset_metadata` (`claims_asset.py`) puts that zoned datetime in the
-   asset event's `extra` as `report_date`.
-3. The Task SDK sends outlet events to the supervisor as msgpack
-   (`airflow/sdk/execution_time/comms.py`), which encodes an aware datetime as a
-   UTC instant. The stored event carries `"2020-11-25T20:51:00Z"`.
-4. `claims_pipeline` reads that string and passes it as `report_ts_nominal`.
-5. The versioning SQL casts it to `timestamp`: `2020-11-25 20:51:00`, UTC.
+2. `add_asset_metadata` (`claims_asset.py`) sets `report_date` to that zoned
+   datetime, and `ensure_dag_params` turns it into `"2020-11-25T20:51:00Z"`.
+3. `claims_pipeline` passes that string as `report_ts_nominal`.
+4. The versioning SQL casts it to `timestamp`, giving `2020-11-25 20:51:00`.
 
-Verified on the dev database: `report_ts_nominal` matches the UTC stamp in
-`raw_file_name` for every claims run, in both DST and standard time. The UTC
-result depends on step 3, not our code (see [Small fixes](#small-fixes)).
-Open question: suffixes say `CDT` year-round, but `America/Chicago` applies CST
-in winter, so winter stamps may be an hour off.
+`source_timestamp_key` carries the same time for `run_queue` and
+`report_ts_actual`.
 
-The split comes from how each pipeline was written, not from the sources. Within
-a pipeline, regular runs and backfills agree, since both read the key.
+## Fixing raw file timestamps
 
-### `report_ts_actual`
+Every stamp in a raw key must be a real UTC time, since it is the version key.
+When a file's stamp is wrong, fix the key in S3 with a manifest rather than
+special-casing it in parsing code. A pipeline whose keys change has to be
+rebuilt from scratch.
 
-Every pipeline deviates. `versioning_ingest_task` fills it with
-`pendulum.now()`, the ingest time. Prod history was seeded by backfill, so every
-historical row carries its backfill date instead of its pull time.
+`tools/raw_fixes/README.md` has the procedure, the manifests applied so far,
+and why each source's made-up stamps got the time they did.
 
-### Other findings from the audit
+## Pipeline run time
 
-- **Legacy stamps are mixed.** NSSP's `T090000` files (2024-04 to 2026-01) have a
-  made-up time meant as 9am Eastern. Some other legacy files may carry Eastern
-  stamps. Live pulls are UTC.
-- **UTC by accident.** `make_asset_result` calls `pendulum.now()` without a zone,
-  so key stamps are UTC only because Astro containers run `TZ=Etc/UTC`. All
-  `report_ts_*` columns are `TIMESTAMP WITHOUT TIME ZONE`.
+- **`started_at`.** `ingest-setup.sql` writes `now() AT TIME ZONE 'UTC'` when it
+  inserts the `pipeline_runs` row, in its own short transaction.
+- **`finished_at`.** `run_versioning_ingest` writes
+  `clock_timestamp() AT TIME ZONE 'UTC'` in the transaction that commits the
+  data, so a run never reads as finished before its rows are visible. NULL
+  means the run is in flight or died before committing. The
+  `sweep_unfinished_pipeline_runs` DAG deletes old unfinished runs that no
+  versioned row references.
 
-## Effect on stored data
+Every ingest inserts a new `pipeline_runs` row, and a versioned row's
+`pipeline_run_id` points at the latest run that wrote it. For a live run both
+times are minutes to hours after Delphi time. For a backfill they fall on the
+day of the backfill. cast-api uses `MAX(finished_at)` per DAG to invalidate its
+metadata cache.
 
-- **Release-date pipelines are correct.** In the local ledger, NSSP has 163 runs
-  per versioned table over 154 release dates. Every nominal is midnight, and every
-  one matches its key folder. The 7 dates with more than one file collapse into
-  one version as designed. None are patches.
-- **Deviating pipelines have more versions than intended, not wrong values.**
-  Pull-time keys split intervals on same-day re-pulls instead of collapsing them.
-  Values and ordering are right.
-- **`report_ts_actual` is ingest time.** Nothing reads it except as a tie-break
-  in `ingest-setup.sql`'s `next_pipeline` CTE (`ORDER BY report_ts_nominal ASC,
-  report_ts_actual DESC`), and that CTE returns only `report_ts_nominal`, so the
-  tie-break can't change its result.
+## What cast-api users see
 
-## Consequences for users
+cast-api serves `report_ts_nominal` as `report_time`, a UTC instant, and
+doesn't expose `report_ts_actual`. It serves a stored midnight as noon UTC
+(cast-api's `docs/time-filters.md`, "Noon serving"), which only matters for
+rows written before the move to key stamps.
 
-cast-api serves `report_ts_nominal` as `report_time` and doesn't expose
-`report_ts_actual`, so only the nominal side reaches users.
+## Why the key stamp
 
-- **Midnight reads as the day before in US time.** `2025-10-03T00:00:00Z` is an
-  instant. A client that converts it to US local time and takes the date gets
-  Oct 2. This affects every release-date source, which is most of them.
-- **Filters are right.** Date bounds on `report_time_query` and `snapshot_date`
-  compare against whole days, so they select the correct releases for every
-  source.
-- **Intraday bounds imply precision we don't have.** For release-date sources an
-  intraday filter like `<=2026-08-19T10:00Z` matches a release pulled at 16:13 UTC.
-  That's lookahead, though only for clients that pass sub-day bounds.
+Each pull versions at the time we had it, so same-day pulls are separate
+versions and an "as of" query at a given time sees only the pulls made by
+then. The exception is a late file: it stays on its folder day at 23:59:59, so
+a file filed under D but pulled on D+3 shows up in an "as of D+1" query, as
+legacy epidata `issue` did. The earlier design versioned every file at
+midnight on its folder date, which also collapsed same-day pulls into one
+version.
 
-Nobody gets wrong data values. The damage is to the date a client displays and
-to the precision the timestamp implies.
+## Open questions
 
-## Fix plan
-
-Ordered by user impact. Nothing past step 1 blocks users, so the later steps can
-wait for a quiet period and go one pipeline at a time.
-
-### 1. Now: serve midnight at noon (cast-api)
-
-cast-api `ds/fix` (`rlunpvnv`) serves every stored midnight as noon UTC:
-`2025-10-03T12:00:00Z`. That keeps the date in every zone from UTC-12 to UTC+11.
-Filters compare bounds against the served time and rewrite them onto the raw
-column, so no database or pipeline change is needed. Details are in cast-api's
-`docs/time-filters.md`, under "Noon serving".
-
-This supersedes `ds/filter2` (reject sub-day bounds for day-precision sources),
-which never merged.
-
-The rule works by value, so non-midnight stamps pass through unchanged as UTC
-instants. The cast-api doc lists sleepcycle, va_respiratory, and fluview as the
-pass-through sources; claims belongs on that list too.
-
-### 2. Later: switch the deviating pipelines to the release date
-
-The commits for sleepcycle, fluview, and va_respiratory already sit on
-`ds/report-time-fixes`, unpushed, and are parked there:
-
-- **fluview:** the pull date. Same-day pulls collapse, and the later one
-  overwrites through `update_exact_match`. Before replaying, check that no archive
-  zip and pseudo-raw zip share a date, or one silently overwrites the other.
-- **sleepcycle:** the pull date. The source only revises the last day or two and
-  is pulled daily, so nothing is lost.
-- **va_respiratory:** the date of the upload stamp, since the folder is the
-  reference date. `stage_window` filters uploads by `as_of=report_ts_nominal`; at
-  midnight a timestamp comparison would drop same-day uploads, so it compares by
-  date.
-
-Claims still needs a commit: the UTC date of the delivery stamp, at midnight.
-
-Switching one pipeline at a time works for new data, but mixes stamp formats in
-each table until a migration. Consequences to plan for:
-
-- **Forward runs are fine.** The first run after the switch has a later release
-  date than anything stored.
-- **Patches and replays of dates before the switch don't collide.** A replay of
-  sleepcycle 2026-09-20 gets `2026-09-20 00:00`, which doesn't match the stored
-  `2026-09-20 14:00` rows. It splits the interval instead of overwriting, and
-  takes the out-of-order path because it's earlier than the stored run
-  (`versioning.py` only logs a warning for this).
-- **A second same-day run on switch day** hits the same case. Deploy when the
-  pipeline has no pending run for the current release date.
-- Record each pipeline's switch date here, so readers know which stamp format a
-  row has.
-
-### 3. Later: fill `report_ts_actual` from the key
-
-The commit is also on `ds/report-time-fixes`: `versioning_ingest_task` calls
-`queue_ts_from_key(raw_file_name)` instead of `pendulum.now()`. Claims'
-`source_timestamp_key` parses too. Pipelines that merge several files into one run
-(va_respiratory) must pass a `raw_file_name` whose stamp is the one we want.
-
-This is safe one pipeline at a time or all at once. The only reader is the
-`next_pipeline` tie-break, which can't change the result, and the `pipeline_runs`
-index on it isn't unique, so replays sharing a stamp are fine. Old rows keep
-ingest time; record the switch date here.
-
-A migration to fix old rows is optional, since nothing user-facing reads the
-column. If we do it: recompute `pipeline_runs.report_ts_actual` from
-`raw_file_name`, then update versioned and audit rows through `pipeline_run_id`.
-The versioned tables are large (claims is billions of rows), so this wants the
-batched approach of the migration 0009 driver.
-
-For live runs, pull time and ingest time differ by minutes to hours. The ideal
-value is when the run finished and the data became queryable (a `finished_at`),
-which would mean writing the stamp after the run commits. The pull stamp is a
-close lower bound.
-
-### 4. Before any migration: decide the stored representation
-
-Step 1 moves midnight to noon at serving time. We could store noon instead, or
-migrate the `report_ts_nominal*` columns to `DATE` so the version key can't hold a
-time of day. Pick one before steps 2 or 3 get a migration, so each pipeline
-changes its stamp once and the big tables get rewritten once.
-
-After that, cast-api can serve `report_time` as a date and expose
-`report_ts_actual` as acquisition time.
-
-### Small fixes
-
-Done on the stack, unpushed:
-
-- `make_asset_result` stamps keys with `pendulum.now(tz="UTC")` (`sxrysxzv` on
-  `ds/report-time-fixes`).
-- `run_queue` orders by the key's pull stamp (`ds/queue-ts`). That also removes
-  its dependence on the Postgres session time zone. quartz's enqueue/versioning
-  mismatch (enqueue with `delphi_ts`, version with `source_date`) no longer
-  matters, since neither value orders the queue.
-
-Not started:
-
-- **Turn datetimes into strings before they go into asset metadata.**
-  `Metadata.extra` is typed `dict[str, JsonValue]`, but assets put pendulum
-  datetimes in it: every S3 pipeline's `S3FileMetadata.delphi_ts`, and claims'
-  `date`/`report_date`. Airflow's msgpack encoder turns them into UTC strings, so
-  pipelines receive strings where the asset side built datetimes. For S3
-  pipelines this changes nothing, since `delphi_ts` is already UTC. For claims
-  it's the only reason `report_ts_nominal` is UTC and not Chicago wall time (see
-  [the claims path](#report_ts_nominal)). Fix: one shared helper, e.g. in
-  `ensure_dag_params`, which every asset calls, that converts any datetime to a
-  UTC ISO string. Pipelines already receive strings, so output should be
-  unchanged; confirm with `just regression-test`. Then `report_date.format(...)`
-  in claims can become a plain date parse.
-
-## Options considered
-
-What should `report_ts_nominal` mean? Decided 2026-09-23: the release date.
-
-**Release date (chosen).** Day resolution. Patches overwrite their release in
-place, and same-day re-pulls collapse into one version. As-of queries rewrite
-history for patches, as legacy did.
-
-**Acquisition time.** Use the filename stamp everywhere. A pull could only open
-intervals at its own pull time, so it would never change what an earlier interval
-says: a patch to D pulled on D+3 splits at D+3, and "as of D+1" returns the
-pre-patch value. Rejected because the stamp is our pull time, not the source's
-publish time, and some legacy stamps are made up or Eastern. Keying intervals on
-it would claim a precision that doesn't measure what users care about, and would
-cost a stamp audit first.
-
-**Both.** The chosen design is the release date for `report_ts_nominal` plus
-acquisition time in `report_ts_actual`. The column already exists on every row,
-so acquisition time costs only a change to how it's filled. It doesn't give
-interval boundaries: a patch to D still overwrites D's rows in place, but the
-row's `report_ts_actual` then reads D+3, which makes the rewrite visible.
+- **Claims' `CDT` suffix.** Filenames say `CDT` year-round, but
+  `America/Chicago` applies CST in winter, so winter stamps may be an hour off.
+- **Claims' `report_date` handling.** `normalize_claims` and
+  `shrink_melted_table` (`claims_tasks.py`) call
+  `report_date.format("YYYY-MM-DD")`, but `report_date` arrives as a string, so
+  `str.format` returns the full `2020-11-25T20:51:00Z` unchanged. The SQL works
+  only because Postgres casts it to the date `2020-11-25`. A plain date parse
+  would make that explicit.

@@ -10,6 +10,7 @@ from dags.common.core.constants import ASSET_SUFFIX, RUNTIME_ENVIRONMENT
 PIPELINE_ID = "nssp"
 ASSET_NAME = f"{PIPELINE_ID}_{ASSET_SUFFIX}"
 ASSET = Asset(ASSET_NAME)
+VERSIONED_ASSET = Asset(f"{PIPELINE_ID}_versioned_asset")
 
 SCHEDULE_OVERRIDE = os.getenv("NSSP_SOCRATA_ASSET_SCHEDULE", None)
 # Continuous everywhere except local, where it's manual (set NSSP_SOCRATA_ASSET_SCHEDULE to override).
@@ -19,11 +20,6 @@ SCHEDULE = SCHEDULE_OVERRIDE or (None if RUNTIME_ENVIRONMENT == "local" else "@c
 POKE_INTERVAL_IN_MIN = 10
 TIMEOUT_IN_DAYS = 8
 
-# Github endpoint variables
-OWNER = "CDCgov"
-REPO = "covid19-forecast-hub"
-PATH = "auxiliary-data/nssp-raw-data"
-
 LONG_TABLE_NAME = "long"
 
 # Slack notifications are skipped unless NSSP_SLACK_CHANNEL is set to a channel.
@@ -32,7 +28,13 @@ SLACK_CHANNEL = os.getenv("NSSP_SLACK_CHANNEL")
 SOCRATA_PREFIX = "socrata"
 DATASET_MAPPING = {SOCRATA_PREFIX: "rdmq-nq56"}
 
+GITHUB_SCHEDULE_OVERRIDE = os.getenv("NSSP_GITHUB_ASSET_SCHEDULE", None)
+GITHUB_SCHEDULE = GITHUB_SCHEDULE_OVERRIDE or (None if RUNTIME_ENVIRONMENT == "local" else "@continuous")
+
 GITHUB_PREFIX = "github"
+GITHUB_OWNER = "CDCgov"
+GITHUB_REPO = "covid19-forecast-hub"
+GITHUB_PATH = "auxiliary-data/nssp-raw-data"
 VALID_PREFIXES = [SOCRATA_PREFIX, GITHUB_PREFIX]
 
 DATE_COLUMN_NAME = "week_end"
@@ -42,7 +44,7 @@ EXTRACT_ONLY_GEOS = ["nation", "county", "hsa_nci"]
 CROSSWALK_VERSION = 20251017
 
 NSSP_SLACK_CONN_ID = "nssp_slack_conn_id"
-# Slack is notified when a github run finishes on this weekday, in SLACK_NOTIFY_TZ.
+# Slack is notified when a run finishes on this weekday, in SLACK_NOTIFY_TZ.
 SLACK_NOTIFY_WEEKDAY = pendulum.WEDNESDAY
 SLACK_NOTIFY_TZ = "America/New_York"
 SLACK_API_CURL = (

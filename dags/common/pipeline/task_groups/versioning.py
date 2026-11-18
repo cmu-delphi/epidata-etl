@@ -3,14 +3,16 @@
 import math
 import sys
 
-import pendulum
 import structlog
-from airflow.sdk import PokeReturnValue, task, task_group
+from airflow.sdk import Asset, PokeReturnValue, task, task_group
 from airflow.task.trigger_rule import TriggerRule
+from epiweeks import Week
 
 from dags.common.core.constants import STALE_QUEUE_ENTRY_HOURS
+from dags.common.core.queue_ts import queue_ts_from_key
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.pipeline.task_groups.versioning_ingest import SQL_DIR, run_versioning_ingest
+from dags.common.pipeline.utils.datadog_metrics import report_freshness
 
 logger = structlog.get_logger("versioning_task_group")
 
@@ -28,6 +30,7 @@ def make_versioning_tasks(
     # sqrt(double-precision epsilon) is ~1e-08. https://docs.python.org/3/library/sys.html#sys.float_info
     value_tolerance: float = math.sqrt(sys.float_info.epsilon),
     pipeline_run_schema: str = "versioning",
+    versioned_asset: Asset | None = None,
 ):  # pragma: no cover
     """Create versioning tasks for a pipeline.
 
@@ -72,8 +75,10 @@ def make_versioning_tasks(
     all_columns = list(column_types.keys())
 
     @task.sensor(poke_interval=10, timeout=24 * 60 * 60, mode="poke")
-    def wait_for_queue_ordering(report_ts_nominal, version_table_name):
+    def wait_for_queue_ordering(raw_file_name, version_table_name):
         """Pipeline-side dequeue check (consumer).
+
+        Orders by the pull timestamp in raw_file_name (see dags/common/core/queue_ts.py).
 
         Regular runs do not use this (queue is empty, so they pass through
         immediately); backfill DAGs use this queue by default (unless
@@ -116,11 +121,11 @@ def make_versioning_tasks(
               AND report_ts_nominal < %s::timestamp
               AND created_at > NOW() - INTERVAL '{STALE_QUEUE_ENTRY_HOURS} hours'
             LIMIT 1""",
-            parameters=(DAG_ID, version_table_name, str(report_ts_nominal)),
+            parameters=(DAG_ID, version_table_name, queue_ts_from_key(raw_file_name)),
         )
         return PokeReturnValue(is_done=blocking is None)
 
-    _wait_for_earlier_runs = wait_for_queue_ordering(report_ts_nominal, version_table_name)
+    _wait_for_earlier_runs = wait_for_queue_ordering(raw_file_name, version_table_name)
 
     @task(max_active_tis_per_dag=1)
     def versioning_setup_task(version_table_name, versioning_config, **context):
@@ -197,10 +202,9 @@ def make_versioning_tasks(
     ):
         pg_hook = PostgresHookDelphi(postgres_conn_id=PG_CONN_ID)
 
-        # report_ts_actual is the wall-clock ingest time, so pipeline_runs rows for
-        # the same report_ts_nominal are ordered by ingest (ingest-setup.sql breaks
-        # ties on report_ts_actual DESC).
-        report_ts_actual = pendulum.now(tz="UTC").to_datetime_string()
+        # The key's pull stamp, so backfills record when the file was pulled rather
+        # than when they ran (docs/REPORT_TIME.md).
+        report_ts_actual = queue_ts_from_key(raw_file_name)
 
         init_versioning_with_indices = versioning_config.get("init_versioning_with_indices", True)
 
@@ -225,6 +229,8 @@ def make_versioning_tasks(
         }
 
         run_versioning_ingest(pg_hook, params, context)
+        if versioning_config.get("emit_freshness_metric", True):
+            report_source_freshness(pg_hook, params, context)
 
     versioning_ingest = versioning_ingest_task(
         source_table_name,
@@ -261,21 +267,79 @@ def make_versioning_tasks(
     # in claims (inpatient vs outpatient) from dequeueing the active branch's
     # entry. If the active branch fails, the stale entry timeout cleans up.
     @task(trigger_rule=TriggerRule.NONE_FAILED_MIN_ONE_SUCCESS)
-    def dequeue_run(raw_file_name, version_table_name, **context):
+    def dequeue_run(raw_file_name, version_table_name):
+        from dags.common.asset.utils.helper_functions import remove_from_run_queue
+
         pg_hook = PostgresHookDelphi(postgres_conn_id=PG_CONN_ID)
-        pg_hook.run_template(
-            f"DELETE FROM {pipeline_run_schema}.run_queue WHERE dag_id = '{DAG_ID}' AND source = '{version_table_name}' AND queue_key = '{raw_file_name}'",
-            params={},
-            context=context,
-        )
+        remove_from_run_queue(pg_hook, DAG_ID, version_table_name, raw_file_name, pipeline_run_schema)
 
     _dequeue = dequeue_run(raw_file_name, version_table_name)
 
     (_wait_for_earlier_runs >> versioning_setup >> versioning_ingest >> [_dequeue, _rebuild])
+    if versioned_asset is not None:
+
+        @task(outlets=[versioned_asset])
+        def emit_versioned_asset_task(report_ts_nominal, versioning_config, source, **context):
+            if not versioning_config.get("emit_versioned_asset", True):
+                from airflow.exceptions import AirflowSkipException
+
+                raise AirflowSkipException("Skipping versioned_asset emit (emit_versioned_asset=False)")
+            from airflow.sdk import Metadata
+
+            yield Metadata(
+                asset=versioned_asset,
+                extra={"report_ts_nominal": str(report_ts_nominal), "source": str(source)},
+                alias=versioned_asset,
+            )
+
+        _emit = emit_versioned_asset_task(report_ts_nominal, versioning_config, version_table_name)
+        versioning_ingest >> _emit
+
     return {
         "before": versioning_setup,
         "after": versioning_ingest,
     }
+
+
+def report_source_freshness(pg_hook, params, context):
+    """Report lag_days and row_count of this run's source table to Datadog.
+
+    The source table holds only the rows that this run landed, so
+    MAX(time_value) is the newest date that the source published. A DATE
+    time_value is used as is. An INTEGER time_value (NNDSS) is a YYYYWW MMWR
+    epiweek, and the last day of that week is used. Tags are
+    pipeline:<dag_schema> and source:<version_table_name>.
+
+    The ingest transaction is committed before this runs. Thus a failure here
+    must not fail the task, because an Airflow retry would ingest the same
+    report again.
+    """
+    try:
+        latest_time_value, row_count = pg_hook.get_first(
+            PostgresHookDelphi.render_sql(
+                "SELECT MAX(time_value), COUNT(*) FROM {{ params.dag_schema }}.{{ params.source_table_name }}",
+                {key: params[key] for key in ("dag_schema", "source_table_name")},
+                context,
+            )
+        )
+        latest_date = (
+            Week.fromstring(str(latest_time_value)).enddate()
+            if isinstance(latest_time_value, int)
+            else latest_time_value
+        )
+    except Exception:
+        logger.exception(
+            "failed to read source table freshness",
+            dag_schema=params["dag_schema"],
+            source_table_name=params["source_table_name"],
+        )
+        return
+    report_freshness(
+        params["dag_schema"],
+        latest_date,
+        row_count,
+        extra_tags=[f"source:{params['version_table_name']}"],
+    )
 
 
 def build_versioning_indices(
@@ -455,14 +519,21 @@ def drop_versioning_indices(pg_hook, dag_schema: str, version_table_name: str):
     logger.info("Constraints and indexes dropped", table=table)
 
 
-def grant_schema_permissions(pg_hook, dag_schema: str, role: str = "cast_api_read"):
-    """Grant SELECT on a pipeline's versioned schema (and versioning) to `role`.
+SHARED_SCHEMA_BY_KIND = {"versioned": "versioning", "nowcasts": "nowcast_registry"}
+
+
+def grant_schema_permissions(pg_hook, dag_schema: str, role: str = "cast_api_read", schema_kind: str = "versioned"):
+    """Grant SELECT on `{dag_schema}_{schema_kind}` (and its shared schema) to `role`.
+
+    The shared schema is `versioning` for `versioned` and `nowcast_registry`
+    for `nowcasts`, per `SHARED_SCHEMA_BY_KIND`.
 
     Shared between the in-pipeline finalize step (so a fresh backfill is
     immediately readable by the API role) and the `grant_schema_permissions`
     utility DAG (manual recovery / one-off role grants).
     """
-    schema = f"{dag_schema}_versioned"
+    schema = f"{dag_schema}_{schema_kind}"
+    shared_schema = SHARED_SCHEMA_BY_KIND[schema_kind]
     # Local dev environments often don't have the API role provisioned; skip
     # rather than failing the finalize step.
     if not pg_hook.get_first("SELECT 1 FROM pg_roles WHERE rolname = %s", parameters=(role,)):
@@ -489,18 +560,18 @@ def grant_schema_permissions(pg_hook, dag_schema: str, role: str = "cast_api_rea
         name=f"grant SELECT on {schema} to {role}",
     )
 
-    # The versioning schema is shared across all pipelines. Multiple pipelines
+    # The shared schema is shared across all pipelines. Multiple pipelines
     # finalizing concurrently all attempt this grant simultaneously, which causes
     # deadlocks on pg_class as each holds row locks in a different order.
     # check_sql skips the grant when already applied; the advisory lock in
     # ddl_sql serialises the rare case where two pipelines both see it as needed.
     pg_hook.run_locked(
-        check_sql=f"SELECT 1 WHERE has_schema_privilege('{role}', 'versioning', 'USAGE')",
+        check_sql=f"SELECT 1 WHERE has_schema_privilege('{role}', '{shared_schema}', 'USAGE')",
         ddl_sql=f"""
-            SELECT pg_advisory_xact_lock(hashtext('grant_schema:versioning'));
-            GRANT USAGE ON SCHEMA versioning TO {role};
-            GRANT SELECT ON ALL TABLES IN SCHEMA versioning TO {role};
-            ALTER DEFAULT PRIVILEGES IN SCHEMA versioning GRANT SELECT ON TABLES TO {role};
+            SELECT pg_advisory_xact_lock(hashtext('grant_schema:{shared_schema}'));
+            GRANT USAGE ON SCHEMA {shared_schema} TO {role};
+            GRANT SELECT ON ALL TABLES IN SCHEMA {shared_schema} TO {role};
+            ALTER DEFAULT PRIVILEGES IN SCHEMA {shared_schema} GRANT SELECT ON TABLES TO {role};
         """,
-        name=f"grant SELECT on versioning to {role}",
+        name=f"grant SELECT on {shared_schema} to {role}",
     )

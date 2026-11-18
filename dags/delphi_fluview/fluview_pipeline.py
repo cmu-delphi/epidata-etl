@@ -12,12 +12,12 @@ import re
 from datetime import datetime
 from pathlib import Path
 
-import pendulum
 from airflow.exceptions import AirflowFailException
 from airflow.sdk import dag, task
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_fluview.utils.constants as CONST
+from dags.common.core.queue_ts import nominal_ts_from_key
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
 from dags.common.pipeline.utils.helper_functions import (
@@ -36,7 +36,7 @@ from dags.delphi_fluview.utils.fluview_tasks import load_sheets_to_pg
     start_date=datetime(2026, 2, 1),
     render_template_as_native_obj=True,
     catchup=False,
-    tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, CONST.PIPELINE_ID, GLOBAL_CONST.TAG_ASSET_CONSUMER],
+    tags=[GLOBAL_CONST.TAG_DATA_PIPELINE, CONST.PIPELINE_ID, GLOBAL_CONST.TAG_ASSET_CONSUMER],
     params=GLOBAL_CONST.DAG_CONTROL_PARAMS,
     template_searchpath=[
         f"{GLOBAL_CONST.BASE_SQL_PATH}/fluview",
@@ -67,13 +67,12 @@ def fluview():
         if ts_match is None:
             raise AirflowFailException(f"Could not parse a timestamp from key: {s3_keys[0]!r}")
         file_ts = ts_match.group(1).lower()
-        report_ts_nominal = pendulum.from_format(ts_match.group(1), "YYYYMMDDTHHmmss").to_datetime_string()
 
         versioning_config = resolve_config_bundle(GLOBAL_CONST.VERSIONING_CONFIG, events, CONST.PULL_ASSET, context)
 
         config = {
             "file_ts": file_ts,
-            "report_ts_nominal": report_ts_nominal,
+            "report_ts_nominal": nominal_ts_from_key(s3_keys[0]),
             "raw_file_name": s3_keys[0],
             "s3_keys": s3_keys,
             "drop_temp_tables": context["params"]["drop_temp_tables"],

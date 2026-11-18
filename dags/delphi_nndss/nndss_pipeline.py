@@ -9,6 +9,7 @@ from airflow.sdk.exceptions import AirflowFailException
 
 import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nndss.utils.constants as CONST
+from dags.common.core.queue_ts import nominal_ts_from_key
 from dags.common.pipeline.operators.s3_postgres_operator import S3ToPostgresOperator
 from dags.common.pipeline.task_groups.versioning import make_versioning_tasks
 from dags.common.pipeline.utils.crosswalk import resolve_crosswalk_table_task
@@ -31,9 +32,10 @@ from dags.delphi_nndss.utils.nndss_tasks import nndss_geomapping, normalize_nnds
     render_template_as_native_obj=True,
     catchup=False,
     tags=[
-        GLOBAL_CONST.TAG_REAL_INDICATOR,
+        GLOBAL_CONST.TAG_DATA_PIPELINE,
         GLOBAL_CONST.TAG_UNDER_CONSTRUCTION,
         GLOBAL_CONST.TAG_ASSET_CONSUMER,
+        CONST.PIPELINE_ID,
     ],
     template_searchpath=[
         f"{GLOBAL_CONST.BASE_SQL_PATH}/nndss",
@@ -74,6 +76,7 @@ def nndss():
         return {
             **{k: v for k, v in asset_metadata.items() if k not in versioning_config},
             "file_ts": file_ts,
+            "report_ts_nominal": nominal_ts_from_key(asset_metadata["filename"]),
             "table_prefix": table_prefix,
             "load_table_name": f"{table_prefix}_{file_ts}",
             "normalized_table_name": f"{table_prefix}_normalized_{file_ts}",
@@ -126,7 +129,7 @@ def nndss():
         CONST.PIPELINE_ID,
         schema=CONST.VERSIONING_SCHEMA,
         source_table_name=config["long_table_name"],
-        report_ts_nominal=config["source_date"],
+        report_ts_nominal=config["report_ts_nominal"],
         raw_file_name=config["filename"],
         versioning_config=config["versioning_config"],
     )

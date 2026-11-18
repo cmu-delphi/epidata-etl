@@ -4,7 +4,7 @@ GRASP has no snapshot archive of its own -- it only exposes the current
 best-known values for every epiweek -- so the archive this DAG replays is
 seeded from the legacy epidata `flusurv` table instead:
 `tools/legacy_data/flusurv_to_pseudo_raw.py` writes one gzipped CSV per
-legacy issue and uploads it to S3 as `flusurv/{YYYYMMDD}/grasp_{YYYYMMDD}T000000.csv.gz`,
+legacy issue, stored in S3 as `flusurv/{YYYYMMDD}/grasp_{YYYYMMDD}T160000.csv.gz`,
 alongside whatever files the live `flusurv_asset_ingestion` DAG has archived
 since. This DAG simply replays that archive in `source_date` order, one
 asset event per file, the same way the nrevss/nhsn backfills do.
@@ -12,7 +12,6 @@ asset event per file, the same way the nrevss/nhsn backfills do.
 
 from datetime import datetime
 
-import pendulum
 from airflow.sdk import Metadata, dag, task
 
 import dags.common.core.constants as GLOBAL_CONST
@@ -21,6 +20,7 @@ from dags.common.asset.utils.helper_functions import (
     apply_backfill_order_flags,
     ensure_dag_params,
     get_s3_all_files_metadata,
+    select_backfill_files,
     throttle_asset_event,
 )
 
@@ -35,7 +35,7 @@ DAG_PARAMS = (
     start_date=datetime(2025, 4, 1),
     catchup=False,
     tags=[
-        GLOBAL_CONST.TAG_REAL_INDICATOR,
+        GLOBAL_CONST.TAG_DATA_PIPELINE,
         CONST.PIPELINE_ID,
         GLOBAL_CONST.TAG_BACKFILL,
         GLOBAL_CONST.TAG_ASSET_GENERATOR,
@@ -45,39 +45,15 @@ DAG_PARAMS = (
 def flusurv_backfill_asset():
     @task
     def get_files_list(**context):
-        start_date = pendulum.from_format(context["params"]["start_date"], "YYYY-MM-DD")
-        end_date = pendulum.from_format(context["params"]["end_date"], "YYYY-MM-DD")
-
         # Get all files metadata from S3 for this pipeline.
         s3_files = get_s3_all_files_metadata(GLOBAL_CONST.AWS_CONN_ID, GLOBAL_CONST.AWS_S3_BUCKET, CONST.PIPELINE_ID)
-
-        # Filter down to just the files within the date range.
-        s3_files = [
-            s3_file
-            for s3_file in s3_files
-            if start_date <= pendulum.from_format(s3_file.source_date, "YYYYMMDD", tz="UTC") <= end_date
-        ]
-
-        # Filter out problematic files before any further processing.
-        s3_files = [f for f in s3_files if f.filename not in CONST.IGNORED_FILES]
-
-        # If all files are requested, just return.
-        if context["params"]["load_all_files"]:
-            result = [s3_file.__dict__ for s3_file in s3_files]
-        else:
-            # Else, group by source date and pick out the latest file for each date.
-            latest_file_by_date = {}
-            for s3_file in s3_files:
-                source_date = s3_file.source_date
-                if source_date not in latest_file_by_date:
-                    latest_file_by_date[source_date] = s3_file
-                else:
-                    existing_file = latest_file_by_date[source_date]
-                    if s3_file.delphi_ts > existing_file.delphi_ts:
-                        latest_file_by_date[source_date] = s3_file
-            result = [s3_file.__dict__ for s3_file in latest_file_by_date.values()]
-
-        result.sort(key=lambda f: f["source_date"])
+        result = select_backfill_files(
+            s3_files,
+            context["params"]["start_date"],
+            context["params"]["end_date"],
+            CONST.IGNORED_FILES,
+            latest_per_date=context["params"]["latest_file_per_date"],
+        )
         apply_backfill_order_flags(result, context)
         return result
 
@@ -94,7 +70,6 @@ def flusurv_backfill_asset():
             dag_id=CONST.PIPELINE_ID,
             sources=["main"],  # Only one dataset/queue for flusurv.
             queue_key=merged_file["filename"],
-            report_ts_nominal=pendulum.from_format(file_dict["source_date"], "YYYYMMDD"),
         )
         yield Metadata(CONST.ASSET, extra=merged_file)
 

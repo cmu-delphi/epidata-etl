@@ -102,10 +102,13 @@ def report_freshness(
     """Report data freshness (lag in days behind today) and row volume to Datadog.
 
     Call this once a pipeline run has finished loading data, with the max data
-    date and row count actually landed *by this run* (not a running total) --
-    that's what makes `data_freshness.lag_days` catch "succeeded but stale"
-    runs: a DAG can go green while the underlying source stops updating, and
-    lag_days is the metric that keeps climbing when that happens.
+    date and row count actually landed *by this run* (not a running total).
+    Versioning ingest calls this for every pipeline (see
+    `report_source_freshness` in task_groups/versioning.py).
+
+    Pipelines run only when their source publishes, so a high lag_days means
+    the source published late data. A source that stops publishing sends no
+    points at all, so a monitor must also alert on missing data.
 
     `latest_date` may be `None` (e.g. an empty load) -- lag_days is skipped in
     that case, but row_count (0) still reports, so a Datadog monitor on
@@ -113,6 +116,8 @@ def report_freshness(
     """
     tags = _pipeline_tags(pipeline_name, extra_tags)
     try:
+        # Sent first, so a lag_days failure does not also drop row_count.
+        _metric_sender("data_freshness.row_count", row_count, "gauge", tags)
         if latest_date is None:
             logger.warning(
                 "report_freshness: no latest_date available, skipping lag_days gauge",
@@ -129,7 +134,6 @@ def report_freshness(
                 latest_date=str(latest_date),
                 row_count=row_count,
             )
-        _metric_sender("data_freshness.row_count", row_count, "gauge", tags)
     except Exception:
         # Observability must never fail the pipeline it's observing.
         logger.exception(

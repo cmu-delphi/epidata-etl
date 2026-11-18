@@ -89,7 +89,7 @@ def _check_versioning_ledger(pg_hook, params):
     fix_hint = (
         f"Fix: run drop_versioning_tables with pipeline_id={dag_schema}, "
         f"version_table_name={version_table_name} (it clears pipeline_runs), or use the "
-        "cleanup_pipeline_runs DAG. Override with allow_ledger_mismatch=True."
+        "cleanup_pipeline_runs or sweep_unfinished_pipeline_runs DAG. Override with allow_ledger_mismatch=True."
     )
 
     if prior_runs > 0 and not has_rows:
@@ -134,6 +134,9 @@ def _run_transaction(pg_hook, steps: list[tuple[str, str]], report_ts_nominal: s
                     report_ts_nominal=report_ts_nominal,
                 )
             if fetch_one:
+                # psycopg3 keeps one result set per statement; the row we want is in the last.
+                while cursor.nextset():
+                    pass
                 result = cursor.fetchone()
         conn.commit()
     except Exception:
@@ -149,13 +152,15 @@ def run_versioning_ingest(pg_hook, params, context):
 
     1. Register the run with ingest-setup.sql. Committing it releases the shared
        advisory lock in ingest-setup.sql before the bulk work begins. A failure
-       later leaves a dangling pipeline_runs row.
+       later leaves the row behind with finished_at NULL; the
+       sweep_unfinished_pipeline_runs DAG removes those.
     2. In-order runs only: upsert the latest table with latest.sql. This is fast
        (the latest table holds only current values), so latest data is readable
        long before step 3 finishes.
     3. Load the versioned table (ingest-previous-version, -enrich, -update,
-       -insert) and, if metadata_keys is set, the metadata tables. metadata.sql
-       reads the ingest delta from `_enriched`, so it must run on every ingest
+       -insert), stamp finished_at, and, if metadata_keys is set, load the
+       metadata tables. metadata.sql reads the ingest delta from the
+       `_enriched` and `_inserted` temp tables, so it must run on every ingest
        and in this transaction. Out-of-order runs also patch the latest table
        here, from `_enriched` (see latest.sql).
 
@@ -178,14 +183,13 @@ def run_versioning_ingest(pg_hook, params, context):
 
     _check_versioning_ledger(pg_hook, params)
 
-    is_latest, current_pipeline_id, current_pipeline_ts, next_pipeline_ts = _run_transaction(
+    is_latest, current_pipeline_id, next_pipeline_ts = _run_transaction(
         pg_hook, [("ingest_setup", _render("ingest-setup.sql"))], report_ts_nominal, fetch_one=True
     )
 
     run_params = {
         "is_latest": is_latest,
         "current_pipeline_id": current_pipeline_id,
-        "current_pipeline_ts": str(current_pipeline_ts),
         "next_pipeline_ts": str(next_pipeline_ts) if next_pipeline_ts is not None else None,
     }
 
@@ -223,6 +227,16 @@ def run_versioning_ingest(pg_hook, params, context):
         # anyway.
         # ("delete_invalid_rows", _render("ingest-delete.sql", run_params)),
         ("archive_update_time", _render("update-time.sql", {"update_time_column": "archive_update_time"})),
+        # Stamped in the same transaction as the data so readers never see a
+        # finished run whose rows are not yet visible.
+        (
+            "ingest_finish",
+            (
+                f"UPDATE {params['pipeline_run_schema']}.pipeline_runs "
+                f"SET finished_at = clock_timestamp() AT TIME ZONE 'UTC' "
+                f"WHERE pipeline_run_id = {int(current_pipeline_id)}"
+            ),
+        ),
     ]
     if not is_in_order:
         archive_steps += [("patch_latest", _render("latest.sql", {"latest_mode": "patch"})), latest_update_time]

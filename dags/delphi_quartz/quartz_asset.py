@@ -1,4 +1,4 @@
-"""Manage the datalake asset for the Quartz Instrument antigen tests (covid + flu).
+"""Manage the datalake asset for the Quartz antigen tests (covid + flu).
 
 Like claims data (delivered via a private SFTP server this repo only scans,
 never fetches from actively -- see `claims_asset.py`), Quartz data arrives
@@ -7,8 +7,8 @@ or dataset this DAG queries directly: a private feed (historically IMAP
 email, now S3 per covidcast-indicators) is handled entirely outside Airflow,
 and an external process deposits raw daily CSVs into a separate "stash"
 bucket/connection (`quartz_default`) under `{stash_prefix}/{YYYY_MM_DD_HH_MM}/*.csv`
--- one prefix per assay (`quartz-sars` for covid, `quartz-flu` for flu; see
-`constants.SOURCES`). All this DAG does is notice a new drop and re-home it
+-- one prefix per assay, read from the connection's extras (see
+`constants.get_stash_prefix`). All this DAG does is notice a new drop and re-home it
 into our own managed lake (`copy_drop_to_lake`) -- from that point on it's a
 completely ordinary S3FileMetadata-tracked asset, ingested by
 `quartz_pipeline.py` the same way as every other source: normalize, fold into
@@ -76,11 +76,11 @@ def make_quartz_asset(source: CONST.QuartzSource):
         start_date=datetime(2025, 4, 1),
         dag_id=f"{CONST.PIPELINE_ID}_{source.key}_asset_ingestion",
         render_template_as_native_obj=True,
+        default_args=CONST.DEFAULT_ARGS,
         tags=[
-            GLOBAL_CONST.TAG_REAL_INDICATOR,
+            GLOBAL_CONST.TAG_DATA_PIPELINE,
             GLOBAL_CONST.TAG_UNDER_CONSTRUCTION,
             f"{CONST.PIPELINE_ID}_{source.key}",
-            f"{CONST.PIPELINE_ID}_{source.key}_asset",
             GLOBAL_CONST.TAG_ASSET_GENERATOR,
         ],
         schedule=CONST.asset_schedule(source.key),
@@ -97,7 +97,7 @@ def make_quartz_asset(source: CONST.QuartzSource):
                     GLOBAL_CONST.AWS_CONN_ID,
                     GLOBAL_CONST.AWS_S3_BUCKET,
                     lake_prefix=source.lake_prefix,
-                    stash_prefix=source.stash_prefix,
+                    stash_prefix=CONST.get_stash_prefix(source.key),
                 )
                 if context["params"].get("force_download_new") or drop:
                     if drop is None:
@@ -142,7 +142,7 @@ def make_quartz_asset(source: CONST.QuartzSource):
                 GLOBAL_CONST.AWS_CONN_ID,
                 GLOBAL_CONST.AWS_S3_BUCKET,
                 lake_prefix=source.lake_prefix,
-                stash_prefix=source.stash_prefix,
+                stash_prefix=CONST.get_stash_prefix(source.key),
             )
             if drop:
                 context["ti"].xcom_push(key="drop_folder", value=drop)
@@ -155,7 +155,7 @@ def make_quartz_asset(source: CONST.QuartzSource):
                 CONST.STASH_AWS_CONN_ID,
                 CONST.get_stash_bucket(),
                 _resolve_drop_folder(context),
-                source.stash_prefix,
+                CONST.get_stash_prefix(source.key),
                 source.lake_prefix,
                 GLOBAL_CONST.AWS_CONN_ID,
                 GLOBAL_CONST.AWS_S3_BUCKET,
@@ -181,7 +181,6 @@ def make_quartz_asset(source: CONST.QuartzSource):
                 dag_id=CONST.PIPELINE_ID,
                 sources=["main"],
                 queue_key=merged_file["filename"],
-                report_ts_nominal=merged_file["delphi_ts"],
             )
             yield Metadata(asset=CONST.ASSET, extra=merged_file)
 
@@ -199,7 +198,6 @@ def make_quartz_asset(source: CONST.QuartzSource):
                 dag_id=CONST.PIPELINE_ID,
                 sources=["main"],
                 queue_key=merged_file["filename"],
-                report_ts_nominal=merged_file["delphi_ts"],
             )
             yield Metadata(asset=CONST.ASSET, extra=merged_file)
 
