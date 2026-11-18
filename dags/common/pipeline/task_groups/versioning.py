@@ -394,7 +394,13 @@ def run_versioning_ingest(pg_hook, params, context):
         if not profile_mode:
             logger.info("Executing SQL", name=name, sql=sql)
         cursor.execute(sql)
-        result = cursor.fetchone() if fetch_one else None
+        if fetch_one:
+            # psycopg3 keeps one result set per statement; the row we want is in the last.
+            while cursor.nextset():
+                pass
+            result = cursor.fetchone()
+        else:
+            result = None
         duration_ms = (time.perf_counter() - t) * 1000
         logger.info(
             "SQL completed",

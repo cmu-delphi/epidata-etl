@@ -380,10 +380,10 @@ def _trigger(client: AirflowClient, dag_run: DagRun, offset_sec: int = 0) -> Non
 
 
 def _airflow_meta_conn():
-    import psycopg2
+    import psycopg
 
     creds = get_creds(Profile.local)
-    return psycopg2.connect(
+    return psycopg.connect(
         host=creds["host"],
         port=AIRFLOW_PG_PORT,
         user=creds["user"],

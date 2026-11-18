@@ -43,7 +43,7 @@ def make_pipeline_dag(source: str):
         start_date=datetime(2025, 4, 1),
         render_template_as_native_obj=True,
         catchup=False,
-        tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, CONST.PIPELINE_ID, GLOBAL_CONST.TAG_ASSET_CONSUMER],
+        tags=[GLOBAL_CONST.TAG_DATA_PIPELINE, CONST.PIPELINE_ID, GLOBAL_CONST.TAG_ASSET_CONSUMER],
         template_searchpath=[
             f"{GLOBAL_CONST.BASE_SQL_PATH}/vha_respiratory",
             f"{GLOBAL_CONST.BASE_SQL_PATH}/common",
@@ -64,7 +64,6 @@ def make_pipeline_dag(source: str):
         create_tables = create_run_tables(
             long_table_name=config["long_table_name"],
             rate_input_table_name=config["rate_input_table_name"],
-            overwrite=config["overwrite_flag"],
         )
 
         # The latest upload per reference date, each normalized to its own time_value.

@@ -5,7 +5,7 @@
 #     "paramiko>=4.0.0",
 #     "pendulum>=3.2.0",
 #     "polars>=1.39.3",
-#     "psycopg2-binary>=2.9.11",
+#     "psycopg[binary]>=3.3.3",
 #     "requests>=2.33.1",
 #     "typer>=0.24.1",
 # ]

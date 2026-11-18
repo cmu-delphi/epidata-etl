@@ -59,7 +59,7 @@ def make_asset_dag(source: str):
         start_date=pendulum.datetime(2025, 4, 1),
         dag_id=f"{CONST.PIPELINE_ID}_{source}_asset_ingestion",
         tags=[
-            GLOBAL_CONST.TAG_REAL_INDICATOR,
+            GLOBAL_CONST.TAG_DATA_PIPELINE,
             CONST.PIPELINE_ID,
             GLOBAL_CONST.TAG_ASSET_GENERATOR,
         ],

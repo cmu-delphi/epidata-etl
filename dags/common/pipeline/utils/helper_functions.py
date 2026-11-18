@@ -172,7 +172,7 @@ def log_rows(pg_hook, schema: str, table_name: str, step: str) -> int:
     """Log the row count of a stage's output table.
 
     A debugging aid for pipeline observability: run_template executes whole
-    multi-statement files in one cursor, so psycopg2 only exposes the LAST
+    multi-statement files in one cursor, so the cursor only reports one
     statement's rowcount -- useless when a file ends in ANALYZE. A COUNT(*) on
     the table we just wrote is a few ms and needs no changes to the shared hook.
     """

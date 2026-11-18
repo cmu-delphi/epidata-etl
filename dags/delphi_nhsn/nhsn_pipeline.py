@@ -29,7 +29,7 @@ from dags.delphi_nhsn.utils.nhsn_tasks import nhsn_geomapping, normalize_nhsn_ta
     start_date=datetime(2020, 2, 1),
     catchup=False,
     tags=[
-        GLOBAL_CONST.TAG_REAL_INDICATOR,
+        GLOBAL_CONST.TAG_DATA_PIPELINE,
         GLOBAL_CONST.TAG_ASSET_CONSUMER,
         CONST.PIPELINE_ID,
     ],

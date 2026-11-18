@@ -772,7 +772,7 @@ _drop_versioning_indices()
     schedule=None,
     start_date=datetime(2025, 1, 1),
     catchup=False,
-    tags=[GLOBAL_CONST.TAG_UTILS, GLOBAL_CONST.TAG_NOWCAST],
+    tags=[GLOBAL_CONST.TAG_UTILS],
     params={
         "source": Param(
             type="string",
