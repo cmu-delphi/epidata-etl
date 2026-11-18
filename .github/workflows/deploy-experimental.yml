@@ -8,6 +8,12 @@ on:
         required: false
         default: ""
 
+# One experimental deployment and one image tag, so runs from different refs
+# must not interleave their build and deploy jobs.
+concurrency:
+  group: deploy-experimental
+  cancel-in-progress: false
+
 env:
   ASTRO_API_TOKEN: ${{ secrets.EPIDATA_ETL_DATA_OPS_WORKSPACE_AUTHOR_TOKEN }}
   DEPLOYMENT_URL: ${{ vars.EPIDATA_ETL_EXPERIMENTAL_DEPLOYMENT_URL }}
@@ -43,8 +49,10 @@ jobs:
         run: |
           description="${DEPLOYMENT_COMMENT:-$(git log -1 --format=%s)}"
           # astronomer/deploy-action pastes the description into a shell script,
-          # so shell syntax in it runs as code.
-          description="$(printf '%s' "${description}" | head -n 1 | tr -d '`$"\\')"
+          # inside single quotes, so shell syntax in it runs as code. Keep only
+          # safe characters; replace each run of other characters with a space.
+          description="$(printf '%s' "${description}" | head -n 1 | tr -cs '[:alnum:] .,:;_()/#+=-' ' ')"
+          description="${description% }"
           echo "description=${description}" >> "$GITHUB_OUTPUT"
       - name: Commit .airflowignore changes so we don't have to --force deploy to Astro
         env:

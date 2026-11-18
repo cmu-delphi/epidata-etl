@@ -14,7 +14,6 @@ epiweeks==2.4.0
 fastexcel==0.21.0 # Needed for Polars to read the NCI HSA .xls in the geomap crosswalk build
 google-cloud-bigquery-storage==2.43.0 # Need for faster BigQuery downloads
 polars==1.44.2
-adbc-driver-postgresql==1.13.0 # Arrow reads from Postgres (PostgresHookDelphi.get_polars_df)
 sentry-sdk==2.73.0
 sodapy==2.2.0
 xmlsec

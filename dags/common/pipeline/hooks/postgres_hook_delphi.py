@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import gzip
 import tempfile
-from contextlib import closing
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
@@ -34,35 +33,6 @@ class PostgresHookDelphi(PostgresHook):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.logger = structlog.get_logger("postgres_hook_delphi")
-
-    def _libpq_dsn(self) -> str:
-        from psycopg2.extensions import make_dsn
-
-        conn = self.get_connection(self.get_conn_id())
-        return make_dsn(
-            host=conn.host,
-            port=conn.port or 5432,
-            dbname=self.database or conn.schema,
-            user=conn.login,
-            password=conn.password,
-        )
-
-    def get_polars_df(self, sql: str, parameters=None) -> pl.DataFrame:
-        """Read a query result into polars as Arrow through ADBC.
-
-        Use this instead of get_records for large results.
-        get_records makes one Python tuple per row, which uses approximately 10x
-        more memory than the Arrow columns.
-        Parameters use the psycopg2 placeholder style (``%s``); psycopg2 binds
-        them on the client, because ADBC does not bind list parameters.
-        """
-        import adbc_driver_postgresql.dbapi
-        import polars as pl
-
-        with closing(self.get_conn()) as conn, conn.cursor() as cur:
-            query = cur.mogrify(sql, parameters).decode()
-        with adbc_driver_postgresql.dbapi.connect(self._libpq_dsn()) as adbc_conn:
-            return pl.read_database(query, adbc_conn)
 
     def write_polars_df_to_postgres(
         self,
@@ -190,6 +160,7 @@ class PostgresHookDelphi(PostgresHook):
         the rows you need reach Postgres.
         """
         import duckdb
+        from psycopg2.extensions import make_dsn
 
         # DDL runs through Postgres itself so type names never round-trip
         # through DuckDB's parser, and before ATTACH so DuckDB's catalog
@@ -200,7 +171,14 @@ class PostgresHookDelphi(PostgresHook):
             column_defs = ", ".join(f"{k} {v}" for k, v in schema_types.items())
             self.run(f"CREATE TABLE {postgres_table_name} ({column_defs});")
 
-        dsn = self._libpq_dsn()
+        conn = self.get_connection(self.get_conn_id())
+        dsn = make_dsn(
+            host=conn.host,
+            port=conn.port or 5432,
+            dbname=self.database or conn.schema,
+            user=conn.login,
+            password=conn.password,
+        )
         duck = duckdb.connect()
         # The extension download is cached in ~/.duckdb after the first task run.
         duck.execute("INSTALL postgres; LOAD postgres;")

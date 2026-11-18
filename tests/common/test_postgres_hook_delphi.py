@@ -13,7 +13,6 @@ for that.
 
 import gzip
 import io
-from datetime import date
 from unittest.mock import patch
 
 import pandas as pd
@@ -240,24 +239,6 @@ def test_get_df(pg_hook_delphi, sample_csv_data, sample_schema_types):
     # Verify data was loaded correctly
     result = get_table_data(pg_hook_delphi, f"{schema}.{table_name}", "polars")
     assert result.equals(pl_df)
-
-
-def test_get_polars_df_binds_psycopg2_parameters(pg_hook_delphi):
-    """Scalar and list parameters bind client-side; Arrow types map to polars types."""
-    result = pg_hook_delphi.get_polars_df(
-        "SELECT %s::date AS day, 2::int AS num, NULL::boolean AS flag, val"
-        " FROM unnest(ARRAY['a', 'b', 'c']) AS val WHERE val = ANY(%s) ORDER BY val",
-        ("2024-01-03", ["a", "c"]),
-    )
-    assert result.schema == {"day": pl.Date, "num": pl.Int32, "flag": pl.Boolean, "val": pl.String}
-    assert result["val"].to_list() == ["a", "c"]
-    assert result["day"].to_list() == [date(2024, 1, 3)] * 2
-
-
-def test_get_polars_df_empty_result_keeps_types(pg_hook_delphi):
-    result = pg_hook_delphi.get_polars_df("SELECT 1.5::double precision AS val WHERE FALSE")
-    assert result.is_empty()
-    assert result.schema == {"val": pl.Float64}
 
 
 @patch("airflow.providers.amazon.aws.hooks.s3.S3Hook.download_file")
