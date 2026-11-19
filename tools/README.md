@@ -110,10 +110,12 @@ with `uv run tools/etl.py ...` or `just etl ...`; `--help` works at every level.
 
 **Profiles.** `--profile {local, dev, prod, experimental}` (default `local`) selects both the
 Postgres credentials and the S3 side. PG creds come from env vars with the
-matching prefix — `{LOCAL,DEV,PROD,EXPERIMENTAL}_HOST`, `_USER`, `_PASSWORD` required,
-`_PORT`/`_DATABASE` optional (defaults 5432/`postgres`) — loaded via direnv.
+matching prefix — `{LOCAL,DEV,PROD,EXPERIMENTAL}_HOST`, `_USER`, `_PASSWORD`, `_DATABASE`
+required, `_PORT` optional (default 5432) — loaded via direnv.
+The epi data is in the `data_ops` database on dev and prod; the server's default `postgres`
+database has no versioned tables.
 When the `LOCAL_*` vars are unset, `local` falls back to the compose stack's data
-Postgres (`127.0.0.1:5433`, `postgres`/`postgres`).
+Postgres (`127.0.0.1:5433`, `postgres`/`postgres`, database `postgres`).
 S3: `local` targets MinIO (`localdev` bucket); `dev`/`prod` use the named
 `~/.aws/credentials` profiles (`delphi-etl-development`/`-production`) against
 `delphi-source-stash-test` / `delphi-data-ops-s3-production`, clearing any
@@ -184,6 +186,33 @@ uv run tools/etl.py sftp get <filename>
 The geomap crosswalk recipes are documented under §Geo Crosswalk below. `raw_fixes/archive_dedup.py`
 holds the raw-archive dedup primitives used by one-off scripts; see
 [raw_fixes/AGENTS.md](raw_fixes/AGENTS.md).
+
+## Compress Versions
+
+`etl compress-versions` (code in `tools/etlkit/compress_versions.py`, SQL in `include/sql/common/versioning/compress_versions*.sql`)
+repairs version chains that ingests broke when an orphaned `pipeline_runs` row made them insert closed rows.
+It keeps the first row of each run of equal values per key, and rebuilds each end from the next kept start.
+`compress_versions.sql` has the full rule and its limits (exact value equality, no `is_deleted` rows).
+The estimates count the rows kept, deleted, and updated (rows whose end changes).
+A table with no deleted rows can still need updates, for example a gap between two different values.
+
+```sh
+# Sampled estimate for every versioned table (or --source <dag_schema>, repeatable). Read-only.
+# Writes a CSV to temp/compress_versions_survey/.
+uv run tools/etl.py compress-versions survey --profile prod
+
+# Sampled estimate per signal for one table. Read-only.
+uv run tools/etl.py compress-versions estimate claims_data --table outpatient_ov --profile prod
+
+# Exact counts and timing for one signal (dry run by default).
+uv run tools/etl.py compress-versions apply claims_data --table outpatient_ov --signal <signal> --profile prod
+
+# Apply, one transaction per signal. Each signal blocks ingests into the table until it commits.
+uv run tools/etl.py compress-versions apply claims_data --table outpatient_ov --all-signals --no-dry-run --profile prod
+```
+
+After applying, `VACUUM (ANALYZE)` the table and run the `refresh_metadata_tables` DAG for it.
+The audit table is not changed.
 
 ## Airflow Trigger
 

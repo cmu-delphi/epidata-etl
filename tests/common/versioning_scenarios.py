@@ -639,6 +639,30 @@ def get_all_scenarios() -> dict[str, Scenario]:
             ("2025-01-05", None, "A", 1, "2025-01-04", "?"),
         ],
     )
+    scenarios["forward_repeats_and_absences"] = Scenario(
+        name="forward_repeats_and_absences",
+        description="Forward only: repeated values, a key missing from some files, a key in one file",
+        category="category_a",
+        timeline=[
+            ("2025-01-01", "2025-01-01", "A", 1),
+            ("2025-01-01", "2025-01-01", "B", 5),
+            ("2025-02-01", "2025-02-01", "A", 1),
+            ("2025-03-01", "2025-03-01", "A", 2),
+            ("2025-03-01", "2025-03-01", "C", 7),
+            ("2025-04-01", "2025-04-01", "A", 2),
+            ("2025-04-01", "2025-04-01", "B", 5),
+            ("2025-05-01", "2025-05-01", "A", 1),
+            ("2025-05-01", "2025-05-01", "B", 6),
+        ],
+        expected_ranges=[
+            ("2025-01-01", "2025-03-01", "A", 1, "2025-03-01", "split_left"),
+            ("2025-03-01", "2025-05-01", "A", 2, "2025-05-01", "split_left"),
+            ("2025-05-01", None, "A", 1, "2025-05-01", "split_left"),
+            ("2025-01-01", "2025-05-01", "B", 5, "2025-05-01", "split_left"),
+            ("2025-05-01", None, "B", 6, "2025-05-01", "split_left"),
+            ("2025-03-01", None, "C", 7, "2025-03-01", "new_key"),
+        ],
+    )
     # fmt: on
 
     return scenarios

@@ -69,6 +69,7 @@ There are two separate Postgres instances locally:
 Use `uv run tools/etl.py` for S3 and Postgres access across environments (`--profile local|dev|prod`).
 It handles credentials and clears the local minio `AWS_*` env vars for dev/prod, so do not call `aws` directly.
 Common commands: `pg sql`, `pg info`, `s3 ls`, `s3 cat`, `s3 get`, `s3 sync`. Run `--help` on any group.
+`s3 cat` cannot filter rows. To check specific rows in a raw file, `s3 get` it into `tmp/` and query it with `uv run --with polars`.
 See `tools/README.md` for more.
 
 ### Regression testing

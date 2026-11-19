@@ -6,9 +6,10 @@
           prod   PROD_*           delphi-etl-production     delphi-data-ops-s3-production
   experimental   EXPERIMENTAL_*   delphi-etl-experimental   delphi-forecasting-s3-development
 
-Each PG profile reads HOST, USER, PASSWORD, and optionally PORT (5432) and DATABASE
-(postgres). Unset LOCAL_* vars fall back to the local compose stack (127.0.0.1:5433,
-postgres/postgres).
+Each PG profile reads HOST, USER, PASSWORD, DATABASE, and optionally PORT (5432).
+The epi data is in the data_ops database on dev and prod.
+Unset LOCAL_* vars fall back to the local compose stack (127.0.0.1:5433,
+postgres/postgres, database postgres).
 """
 
 import contextlib
@@ -39,7 +40,13 @@ PROFILE_OPTION = typer.Option(
 )
 
 # The data Postgres from docker-compose.override.yml.
-LOCAL_PG_DEFAULTS = {"HOST": "127.0.0.1", "PORT": "5433", "USER": "postgres", "PASSWORD": "postgres"}
+LOCAL_PG_DEFAULTS = {
+    "HOST": "127.0.0.1",
+    "PORT": "5433",
+    "USER": "postgres",
+    "PASSWORD": "postgres",
+    "DATABASE": "postgres",
+}
 
 
 def get_creds(profile: Profile) -> dict:
@@ -49,7 +56,7 @@ def get_creds(profile: Profile) -> dict:
     def env(key: str) -> str | None:
         return os.environ.get(f"{prefix}_{key}") or defaults.get(key)
 
-    missing = [f"{prefix}_{k}" for k in ("HOST", "USER", "PASSWORD") if not env(k)]
+    missing = [f"{prefix}_{k}" for k in ("HOST", "USER", "PASSWORD", "DATABASE") if not env(k)]
     if missing:
         typer.echo(
             f"Missing env vars for profile '{profile.value}' (load them via direnv): {', '.join(missing)}", err=True
@@ -60,7 +67,7 @@ def get_creds(profile: Profile) -> dict:
         "user": env("USER"),
         "password": env("PASSWORD"),
         "port": int(env("PORT") or 5432),
-        "database": env("DATABASE") or "postgres",
+        "database": env("DATABASE"),
     }
 
 
