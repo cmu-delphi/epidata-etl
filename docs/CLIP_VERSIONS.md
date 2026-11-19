@@ -43,6 +43,10 @@ For a cutoff `c`, the clipped runs are this table's `pipeline_runs` with
 2. **Delete rows the clipped runs created** (`start >= c`).
 3. **Delete the audit rows the clipped runs wrote.**
 4. **Delete the clipped `pipeline_runs`.**
+5. **Log the clip** in `versioning.table_operations`: the cutoff, the counts from steps 1 to 4, and who ran it.
+   `userid` is the DAG's `userid` param, or else the Airflow user who triggered the run.
+   `etl airflow trigger` fills the param from git `user.name`.
+   A dry run logs nothing.
 
 The user triggers on the table and its partitions are disabled during the
 clip, so the restore isn't itself audited. Disabling them also locks out

@@ -17,7 +17,7 @@ from pathlib import Path
 
 import jinja2
 import typer
-from tools.etlkit.profiles import PROFILE_OPTION, PROFILE_PREFIXES, Profile, get_conn
+from tools.etlkit.profiles import PROFILE_OPTION, PROFILE_PREFIXES, Profile, get_conn, git_user_name
 from tools.etlkit.versioned import (
     VersionedTable,
     describe_table,
@@ -103,11 +103,25 @@ def print_estimates(estimates: list[Estimate], label_header: str) -> None:
 
 
 def compress_signal(
-    conn, table: VersionedTable, signal: str | None, *, dry_run: bool, pipeline_run_schema: str = "versioning"
+    conn,
+    table: VersionedTable,
+    signal: str | None,
+    *,
+    dry_run: bool,
+    userid: str,
+    pipeline_run_schema: str = "versioning",
 ) -> dict[str, int]:
-    """Compress the versions of one signal (None: the whole table) in one transaction. Return the counts."""
+    """Compress the versions of one signal (None: the whole table) in one transaction. Return the counts.
+
+    Without dry_run, the transaction also writes a table_operations row with userid.
+    """
     sql = render(
-        "compress_versions.sql", table, signal=signal, dry_run=dry_run, pipeline_run_schema=pipeline_run_schema
+        "compress_versions.sql",
+        table,
+        signal=signal,
+        dry_run=dry_run,
+        userid=userid,
+        pipeline_run_schema=pipeline_run_schema,
     )
     try:
         with conn.cursor() as cur:
@@ -250,6 +264,10 @@ def apply(
     if bool(signals) == all_signals:
         typer.echo("Pass --signal (repeatable) or --all-signals, not both.", err=True)
         raise typer.Exit(1)
+    userid = git_user_name()
+    if not dry_run and not userid:
+        typer.echo("Set git config user.name: it identifies you in versioning.table_operations.", err=True)
+        raise typer.Exit(1)
     conn = get_conn(profile)
     try:
         with conn.cursor() as cur:
@@ -264,7 +282,7 @@ def apply(
         prefix = "[DRY RUN] " if dry_run else ""
         for signal in signals:
             started = time.perf_counter()
-            counts = compress_signal(conn, table, signal, dry_run=dry_run)
+            counts = compress_signal(conn, table, signal, dry_run=dry_run, userid=userid or "")
             print(
                 f"{prefix}{signal}: {counts['rows_in_scope']:,} rows, keep {counts['kept']:,}, "
                 f"delete {counts['deleted']:,}, update {counts['updated']:,} ({time.perf_counter() - started:.0f}s)",

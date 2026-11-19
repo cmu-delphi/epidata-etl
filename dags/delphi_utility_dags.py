@@ -17,7 +17,7 @@ Manual trigger only — schedule=None.
 """
 
 import importlib
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 from airflow.sdk import Param, dag, task
@@ -116,6 +116,24 @@ def drop_temp_tables():
 drop_temp_tables()
 
 
+OPERATOR_USERID_PARAM = Param(
+    None,
+    type=["string", "null"],
+    description=(
+        "Who is running this, recorded in versioning.table_operations. Leave empty to use the Airflow user "
+        "who triggered the run; `etl airflow trigger` fills it from git user.name."
+    ),
+)
+
+
+def _operator_userid(context) -> str:
+    """The userid param, or else the Airflow user who triggered the run."""
+    userid = context["params"]["userid"] or context["dag_run"].triggering_user_name
+    if not userid:
+        raise ValueError("Set the userid param: it identifies you in versioning.table_operations.")
+    return userid
+
+
 @dag(
     dag_id="drop_versioning_tables",
     schedule=None,
@@ -146,6 +164,7 @@ drop_temp_tables()
             title="I have double checked that this is what I want to do, I understand that this is a very destructive action",
             description="Red button cover: must be checked to proceed. Running this DROPs the entire versioned schema for the selected pipeline — all versioned data is irrecoverably destroyed.",
         ),
+        "userid": OPERATOR_USERID_PARAM,
     },
 )
 def drop_versioning_tables():
@@ -157,7 +176,15 @@ def drop_versioning_tables():
             raise ValueError("pipeline_id is required — select a pipeline before running.")
         if not context["params"]["i_understand_this_is_destructive"]:
             raise ValueError("Refusing to run: check 'I have double checked ...' to confirm this destructive action.")
+        userid = _operator_userid(context)
+        started_at = datetime.now(UTC).replace(tzinfo=None)
         pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+        # Check before the DDL: a failed log write after the drop would leave the
+        # pipeline_runs rows behind, which closes every row a later ingest inserts.
+        if not pg_hook.get_first("SELECT to_regclass('versioning.table_operations')")[0]:
+            raise ValueError(
+                "versioning.table_operations is missing: run include/sql/migrations/2026-11-19_table_operations.sql."
+            )
         schema = f"{pipeline_id}_versioned"
 
         # DDL must run before the pipeline_runs delete: the versioned table FKs to
@@ -205,7 +232,18 @@ def drop_versioning_tables():
         # path (which matches only open rows) stops matching for good.
         count = pg_hook.get_first(count_sql, parameters=delete_params)
         rows_to_delete = count[0] if count else 0
-        pg_hook.run(delete_sql, parameters=delete_params)
+        # One statement, so the delete and its table_operations row commit together.
+        pg_hook.run(
+            f"""
+            WITH deleted AS ({delete_sql} RETURNING 1)
+            INSERT INTO versioning.table_operations
+                (operation, dag_schema, version_table_name, counts, userid, started_at, finished_at)
+            SELECT 'drop_versioning_tables', %s, %s, jsonb_build_object('deleted_pipeline_runs', count(*)),
+                   %s, %s, clock_timestamp() AT TIME ZONE 'UTC'
+            FROM deleted
+            """,
+            parameters=(*delete_params, pipeline_id, version_table_name, userid, started_at),
+        )
         target = f"dag_name = '{pipeline_id}'"
         if version_table_name:
             target += f", version_table_name = '{version_table_name}'"
@@ -458,6 +496,7 @@ def _rebuild_metadata_tables(pg_hook, context):
             title="I have paused the pipeline and its backfill, and I understand this deletes versioned data",
             description="Red button cover: must be checked when dry_run is off.",
         ),
+        "userid": OPERATOR_USERID_PARAM,
     },
 )
 def clip_versioned_table():
@@ -500,7 +539,8 @@ def clip_versioned_table():
 
         sql_path = Path(GLOBAL_CONST.BASE_SQL_PATH) / "common" / "versioning" / "clip.sql"
         print(f"Clipping {pipeline_id}_versioned.{table} from {params['cutoff']} (dry_run={params['dry_run']})")
-        pg_hook.run(PostgresHookDelphi.render_sql(sql_path, params, context))
+        userid = "" if params["dry_run"] else _operator_userid(context)
+        pg_hook.run(PostgresHookDelphi.render_sql(sql_path, params | {"userid": userid}, context))
 
     @task
     def finish(**context):

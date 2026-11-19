@@ -25,6 +25,7 @@
 -- Audit triggers are disabled, so the audit table is not changed.
 -- Rows with is_deleted = TRUE stop the run: this logic does not handle them.
 -- With dry_run, it computes the counts but changes nothing, and takes no lock.
+-- Without dry_run, it records the signal and its counts in table_operations.
 -- Afterwards, rebuild the table's metadata tables (refresh_metadata_tables DAG)
 -- and VACUUM (ANALYZE) the table.
 --
@@ -37,9 +38,12 @@
 --   value_columns       {column: is_float}
 --   signal              limit to this signal; None for the whole table
 --   dry_run
+--   userid              who ran it, for table_operations
 
 {% set table = params.table -%}
 {% set runs = params.pipeline_run_schema ~ '.pipeline_runs' -%}
+{% set operations = params.pipeline_run_schema ~ '.table_operations' -%}
+{% set signal_literal = "'" ~ (params.signal | replace("'", "''")) ~ "'" if params.signal is not none else 'NULL' -%}
 {% set keys = params.key_columns | join(', ') -%}
 {% import 'compress_versions_macros.sql' as macros -%}
 
@@ -173,6 +177,19 @@ BEGIN
         EXECUTE format('ALTER TABLE %s ENABLE TRIGGER USER', part);
     END LOOP;
 END $$;
+
+INSERT INTO {{ operations }} (operation, dag_schema, version_table_name, params, counts, userid, started_at, finished_at)
+SELECT
+    'compress_versions', '{{ params.dag_schema }}', '{{ params.version_table_name }}',
+    jsonb_build_object('signal', {{ signal_literal }}::text),
+    jsonb_build_object(
+        'rows_in_scope', (SELECT count(*) FROM compress_rows),
+        'kept', (SELECT count(*) FROM compress_kept),
+        'deleted', (SELECT count(*) FROM compress_rows WHERE NOT keep),
+        'updated', (SELECT count(*) FROM compress_kept WHERE changed)
+    ),
+    '{{ params.userid | replace("'", "''") }}',
+    now() AT TIME ZONE 'UTC', clock_timestamp() AT TIME ZONE 'UTC';
 {% endif -%}
 
 SELECT

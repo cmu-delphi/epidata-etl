@@ -31,7 +31,7 @@ from unittest.mock import MagicMock
 import polars as pl
 import pytest
 
-from ..conftest import CONSTS, get_table_data, load_csv_to_postgres, run_sql_file
+from ..conftest import CONSTS, get_table_data, get_table_data_query, load_csv_to_postgres, run_sql_file
 from .versioning_scenarios import write_all
 from dags.common.pipeline.task_groups.versioning import run_versioning_ingest
 
@@ -84,6 +84,7 @@ def clean_data(pg_hook_delphi, versioning_schema):
     pg_hook_delphi.run(f"TRUNCATE {dag}_versioned.{sub} CASCADE")
     pg_hook_delphi.run(f"TRUNCATE {dag}_versioned.{sub}_audit CASCADE")
     pg_hook_delphi.run(f"TRUNCATE {prs}.pipeline_runs CASCADE")
+    pg_hook_delphi.run(f"TRUNCATE {prs}.table_operations")
 
 
 def clear_everything(pg_hook, params: dict):
@@ -362,7 +363,7 @@ def test_clip_restores_state_before_cutoff(pg_hook_delphi, scenario: Scenario, c
     for f in scenario.files:
         if f.report_ts_nominal >= cutoff:
             run_insert_procedure(pg_hook_delphi, f.path, params, f.report_ts_nominal, f.report_ts_actual)
-    clip_params = {"params": params["params"] | {"cutoff": cutoff}}
+    clip_params = {"params": params["params"] | {"cutoff": cutoff, "userid": "pytest_user"}}
 
     full = _snapshot(pg_hook_delphi, params)
     run_sql_file(pg_hook_delphi, SQL_DIR / "clip.sql", {"params": clip_params["params"] | {"dry_run": True}})
@@ -381,3 +382,19 @@ def test_clip_restores_state_before_cutoff(pg_hook_delphi, scenario: Scenario, c
         )
     for t in expected:
         assert actual[t].equals(expected[t]), f"{t} differs after clipping at {cutoff}"
+
+    operations = get_table_data_query(
+        pg_hook_delphi,
+        f"SELECT operation, dag_schema, version_table_name, params, counts, userid "
+        f"FROM {params['params']['pipeline_run_schema']}.table_operations",
+        "records",
+    )
+    assert len(operations) == 1, "the dry run must not log; the clip must log once"
+    operation, dag_schema, version_table_name, op_params, counts, userid = operations[0]
+    assert (operation, dag_schema, version_table_name, userid) == (
+        "clip", params["params"]["dag_schema"], params["params"]["version_table_name"], "pytest_user"
+    )
+    assert op_params == {"cutoff": f"{cutoff}T00:00:00"}
+    runs_table = f"{params['params']['pipeline_run_schema']}.pipeline_runs"
+    clipped_runs = len(full[runs_table]) - len(actual[runs_table])
+    assert counts["deleted_pipeline_runs"] == clipped_runs

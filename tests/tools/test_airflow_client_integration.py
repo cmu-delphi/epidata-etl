@@ -114,6 +114,14 @@ def test_dag_details_expose_fields_wait_parsed_depends_on(airflow):
     assert "last_parsed_time" in details
 
 
+def test_dag_params_are_keyed_by_name(airflow):
+    """`etl airflow trigger` fills conf userid only when the DAG declares a userid param."""
+    client, _ = airflow
+    if client.request("GET", "/api/v2/dags/clip_versioned_table").status_code == 404:
+        pytest.skip("clip_versioned_table is not registered in local Airflow")
+    assert "userid" in client.dag_params("clip_versioned_table")
+
+
 def test_reparse_bumps_last_parsed_time_even_without_code_changes(airflow):
     client, dag_id = airflow
     before = client.get_dag(dag_id)["last_parsed_time"]

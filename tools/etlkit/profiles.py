@@ -14,6 +14,7 @@ postgres/postgres, database postgres).
 
 import contextlib
 import os
+import subprocess
 from enum import Enum
 
 import typer
@@ -69,6 +70,12 @@ def get_creds(profile: Profile) -> dict:
         "port": int(env("PORT") or 5432),
         "database": env("DATABASE"),
     }
+
+
+def git_user_name() -> str | None:
+    """The operator's git user.name, which identifies them in versioning.table_operations."""
+    result = subprocess.run(["git", "config", "user.name"], capture_output=True, text=True, check=False)
+    return result.stdout.strip() or None
 
 
 def get_conn(profile: Profile = Profile.local, dbname: str | None = None):

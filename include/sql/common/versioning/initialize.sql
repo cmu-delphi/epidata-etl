@@ -40,6 +40,21 @@ CREATE TABLE IF NOT EXISTS {{ params.pipeline_run_schema }}.pipeline_runs (
 CREATE INDEX IF NOT EXISTS pipeline_runs_dag_version_ts
     ON {{ params.pipeline_run_schema }}.pipeline_runs (dag_name, version_table_name, report_ts_nominal, report_ts_actual);
 
+-- One row per committed operator change to versioned tables outside the ingest
+-- (clip, compress_versions, drop_versioning_tables). Written in the same
+-- transaction as the change. Dry runs write nothing.
+CREATE TABLE IF NOT EXISTS {{ params.pipeline_run_schema }}.table_operations (
+    operation_id SERIAL PRIMARY KEY,
+    operation TEXT NOT NULL,
+    dag_schema TEXT NOT NULL,
+    version_table_name TEXT, -- NULL when the operation covers the whole schema
+    params JSONB NOT NULL DEFAULT '{}',
+    counts JSONB NOT NULL DEFAULT '{}',
+    userid TEXT NOT NULL, -- git user.name, or the Airflow user who triggered the run
+    started_at TIMESTAMP NOT NULL,
+    finished_at TIMESTAMP NOT NULL
+);
+
 -- =============================================================================
 -- Main versioned table
 -- =============================================================================

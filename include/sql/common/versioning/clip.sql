@@ -10,16 +10,19 @@
 -- 2. Rows the clipped runs created (start >= cutoff) are deleted.
 -- 3. Audit rows the clipped runs wrote are deleted.
 -- 4. The clipped pipeline_runs rows are deleted.
+-- 5. A row in table_operations records the clip and its counts.
 -- The guards raise, rolling everything back, if an assumption fails.
 -- With dry_run, it checks the guards and reports counts, but changes nothing.
 --
 -- Jinja parameters:
 --   dag_schema, version_table_name, cutoff (YYYY-MM-DD), dry_run
+--   userid (who ran the clip, for table_operations)
 --   pipeline_run_schema (optional, default versioning)
 
 {% set table = params.dag_schema ~ '_versioned.' ~ params.version_table_name -%}
 {% set audit = table ~ '_audit' -%}
 {% set runs = (params.pipeline_run_schema | default('versioning')) ~ '.pipeline_runs' -%}
+{% set operations = (params.pipeline_run_schema | default('versioning')) ~ '.table_operations' -%}
 {% set this_table = "dag_name = '" ~ params.dag_schema ~ "' AND version_table_name = '" ~ params.version_table_name ~ "'" -%}
 
 DO $$
@@ -29,6 +32,9 @@ DECLARE
     first_clipped INT;
     part REGCLASS;
     n BIGINT;
+    reopened BIGINT;
+    deleted_rows BIGINT;
+    deleted_audit_rows BIGINT;
 BEGIN
     CREATE TEMP TABLE clip_runs ON COMMIT DROP AS
         SELECT pipeline_run_id FROM {{ runs }}
@@ -87,6 +93,7 @@ BEGIN
         GET DIAGNOSTICS n = ROW_COUNT;
     END IF;
     RAISE NOTICE '{{ table }}: % % rows', CASE WHEN dry_run THEN 'would reopen' ELSE 'reopened' END, n;
+    reopened := n;
 
     -- 2. Delete the rows the clipped runs created.
     SELECT count(*) INTO n FROM {{ table }}
@@ -102,6 +109,7 @@ BEGIN
         GET DIAGNOSTICS n = ROW_COUNT;
     END IF;
     RAISE NOTICE '{{ table }}: % % rows', CASE WHEN dry_run THEN 'would delete' ELSE 'deleted' END, n;
+    deleted_rows := n;
 
     -- 3. Delete the audit rows the clipped runs wrote. By the ordering guard, they are the
     -- audit rows from first_clipped on; the range keeps the scan to the end of the pipeline_run_id index.
@@ -114,6 +122,7 @@ BEGIN
         GET DIAGNOSTICS n = ROW_COUNT;
     END IF;
     RAISE NOTICE '{{ table }}: % % audit rows', CASE WHEN dry_run THEN 'would delete' ELSE 'deleted' END, n;
+    deleted_audit_rows := n;
 
     IF dry_run THEN
         RETURN;
@@ -127,4 +136,15 @@ BEGIN
     DELETE FROM {{ runs }} WHERE pipeline_run_id IN (SELECT pipeline_run_id FROM clip_runs);
     GET DIAGNOSTICS n = ROW_COUNT;
     RAISE NOTICE '{{ table }}: deleted % pipeline_runs', n;
+
+    -- 5. Record the clip.
+    INSERT INTO {{ operations }} (operation, dag_schema, version_table_name, params, counts, userid, started_at, finished_at)
+    VALUES (
+        'clip', '{{ params.dag_schema }}', '{{ params.version_table_name }}',
+        jsonb_build_object('cutoff', cutoff),
+        jsonb_build_object('reopened', reopened, 'deleted_rows', deleted_rows,
+                           'deleted_audit_rows', deleted_audit_rows, 'deleted_pipeline_runs', n),
+        '{{ params.userid | replace("'", "''") }}',
+        now() AT TIME ZONE 'UTC', clock_timestamp() AT TIME ZONE 'UTC'
+    );
 END $$;

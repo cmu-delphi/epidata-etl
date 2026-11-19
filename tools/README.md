@@ -211,6 +211,9 @@ uv run tools/etl.py compress-versions apply claims_data --table outpatient_ov --
 uv run tools/etl.py compress-versions apply claims_data --table outpatient_ov --all-signals --no-dry-run --profile prod
 ```
 
+Each applied signal writes a row to `versioning.table_operations` with its counts and your git `user.name`, in the same transaction.
+`apply --no-dry-run` refuses to run without a git `user.name`.
+The clip and drop_versioning_tables DAGs log there too.
 After applying, `VACUUM (ANALYZE)` the table and run the `refresh_metadata_tables` DAG for it.
 The audit table is not changed.
 

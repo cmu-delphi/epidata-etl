@@ -14,6 +14,7 @@ from typing import Literal, Optional
 import requests
 import typer
 from requests.adapters import HTTPAdapter
+from tools.etlkit.profiles import git_user_name
 from urllib3.util.retry import Retry
 
 app = typer.Typer(help="Airflow: trigger DAG runs over REST.", no_args_is_help=True)
@@ -120,6 +121,10 @@ class AirflowClient:
         return f"{self.base_url}/dags/{dag_id}/runs/{run_id}"
 
     # ── DAGs ──────────────────────────────────────────────────────────────────
+
+    def dag_params(self, dag_id: str) -> dict:
+        """The DAG's declared params, by name."""
+        return self._json("GET", f"/api/v2/dags/{dag_id}/details").get("params") or {}
 
     def get_dag(self, dag_id: str) -> dict:
         """DAG details (file_token, last_parsed_time, is_paused, ...)."""
@@ -397,6 +402,9 @@ def trigger(
         typer.echo(f"Error: {e}; not triggering {dag_id}", err=True)
         raise typer.Exit(1)
 
+    # DAGs that log to versioning.table_operations take a userid param; fill it from git.
+    if "userid" not in conf_dict and "userid" in client.dag_params(dag_id) and (userid := git_user_name()):
+        conf_dict["userid"] = userid
     run = client.trigger(dag_id, conf_dict, note or f"etl airflow trigger by CD/CI ({dag_id})")
     run_id = run["dag_run_id"]
     typer.echo(f"triggered {dag_id} run {run_id!r}")

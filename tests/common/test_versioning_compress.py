@@ -11,7 +11,7 @@ from typing import cast
 import polars as pl
 import pytest
 
-from ..conftest import get_table_data
+from ..conftest import get_table_data, get_table_data_query
 from .test_versioning_scenarios import (  # noqa: F401 - clean_data and versioning_schema are fixtures
     SCENARIOS,
     SHARED_PARAMS,
@@ -27,6 +27,7 @@ PARAMS = SHARED_PARAMS["params"]
 TABLE = f"{PARAMS['dag_schema']}_versioned.{PARAMS['version_table_name']}"
 AUDIT = f"{TABLE}_audit"
 RUNS = f"{PARAMS['pipeline_run_schema']}.pipeline_runs"
+OPERATIONS = f"{PARAMS['pipeline_run_schema']}.table_operations"
 CHAIN_COLUMNS = ["key", "report_ts_nominal_start", "report_ts_nominal_end", "value", "report_ts_actual"]
 
 # Damage needs strictly increasing nominal times: a same-nominal re-pull under
@@ -62,7 +63,7 @@ def insert_orphans(pg_hook, scenario: Scenario, layout: str) -> None:
 
 
 def reset(pg_hook) -> None:
-    pg_hook.run(f"TRUNCATE {TABLE}, {AUDIT}, {RUNS} CASCADE")
+    pg_hook.run(f"TRUNCATE {TABLE}, {AUDIT}, {RUNS}, {OPERATIONS} CASCADE")
 
 
 def snapshot(pg_hook, table: str, columns: list[str] | None = None) -> pl.DataFrame:
@@ -78,7 +79,12 @@ def describe(pg_hook):
 
 def compress(pg_hook, *, dry_run: bool) -> dict[str, int]:
     return compress_signal(
-        pg_hook.get_conn(), describe(pg_hook), None, dry_run=dry_run, pipeline_run_schema=PARAMS["pipeline_run_schema"]
+        pg_hook.get_conn(),
+        describe(pg_hook),
+        None,
+        dry_run=dry_run,
+        userid="pytest_user",
+        pipeline_run_schema=PARAMS["pipeline_run_schema"],
     )
 
 
@@ -110,6 +116,13 @@ def test_compress_repairs_orphan_damage(pg_hook_delphi, scenario: Scenario, layo
     assert sum(updated for _, _, _, updated in sampled) == pytest.approx(counts["updated"])
     assert snapshot(pg_hook_delphi, TABLE, CHAIN_COLUMNS).equals(expected)
     assert snapshot(pg_hook_delphi, AUDIT).equals(audit_before), "compress-versions must not write audit rows"
+
+    operations = get_table_data_query(
+        pg_hook_delphi, f"SELECT operation, params, counts, userid FROM {OPERATIONS}", "records"
+    )
+    assert operations == [("compress_versions", {"signal": None}, counts, "pytest_user")], (
+        "the dry run must not log; the apply must log its counts once"
+    )
 
 
 def boundaries(frame: pl.DataFrame) -> set:
