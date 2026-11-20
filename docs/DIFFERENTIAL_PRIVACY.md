@@ -139,6 +139,8 @@ nickel shows the same core under a different table shape. The checklist:
 - **`n` (`user_count`) is assumed public / low-sensitivity.** It is essentially
   released un-noised (can be rederived from two revisions or from CI). If that
   assumption falls, pin a conservative `n` or noise it separately (requires re-deriving the CI formula).
+  It falls for nickel, whose `n` is vendor volume, so nickel publishes no CI
+  (`dags/delphi_nickel/docs/README.md` § No confidence intervals).
 - **The source percentage is assumed full float precision.** Δ=1 requires the
   backed-out `k = pct/100 * n` to recover the true integer count. A provider
   that rounds the pct puts the recovered statistic on a grid of `n·unit/100`:

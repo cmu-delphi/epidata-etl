@@ -81,8 +81,6 @@ LONG_TABLE_COLUMN_TYPES = {
     "value": "DOUBLE PRECISION",
     # The denominator rides with the numerator, so the percent step needs no self-join.
     "denom": "DOUBLE PRECISION",
-    # Count-space DP noise variance; see README § noise_var propagation into the CI.
-    "noise_var": "DOUBLE PRECISION",
 }
 
 # Output of postprocess_to_percent: what gets versioned and published.
@@ -93,16 +91,14 @@ PERC_POS_TABLE_COLUMN_TYPES = {
     "age_group": "TEXT",
     "fill_method": "TEXT",
     "time_value": "DATE",
+    # No interval columns; see README § No confidence intervals.
     "value": "DOUBLE PRECISION",
-    # 90% Wilson score interval; see postprocess_to_percent.sql.
-    "ci_lower": "DOUBLE PRECISION",
-    "ci_upper": "DOUBLE PRECISION",
 }
 
 VERSIONING_SCHEMA = {
     "column_types": PERC_POS_TABLE_COLUMN_TYPES,
     "primary_keys": ["signal", "geo_type", "geo_value", "age_group", "fill_method", "time_value"],
-    "value_columns": ["value", "ci_lower", "ci_upper"],
+    "value_columns": ["value"],
     "metadata_keys": ["signal", "fill_method", "age_group", "geo_type", "geo_value"],
     "partition_values": None,
 }

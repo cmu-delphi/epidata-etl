@@ -29,8 +29,8 @@ geomap county       zip -> county, one wide count-like call -> nickel_long_count
 DP noise            PRF-keyed Laplace on DAILY county numerator counts -> nickel_long_county_noised_*
 geomap other geos   county -> msa/hrr/state, then state -> hhs/census_*/nation, long, per
                     target geo; published series only -> nickel_long_all_geos_*
-calculate_7d_sums   one wide 7-day SUM window pass over value/denom/noise_var -> summed_pull_data_normalized_*
-calc_percent_positive  numerator/denominator -> percent + Wilson CI, clipped
+calculate_7d_sums   one wide 7-day SUM window pass over value/denom -> summed_pull_data_normalized_*
+calc_percent_positive  numerator/denominator -> percent, clipped (no CI)
 versioning          SCD2 ingest of the percent table
 cleanup             drop the per-run intermediates
 ```
@@ -104,8 +104,8 @@ What it removes is the smoothed intermediate for the censored, non-keep-list ser
 ### Count space
 
 Everything from `normalize` through smoothing stays in count space: each row
-carries a numerator count (`value`), a denominator count (`denom`), and
-`noise_var`. Percent positivity is computed once, at the end. Counts are
+carries a numerator count (`value`) and a denominator count (`denom`).
+Percent positivity is computed once, at the end. Counts are
 additive, so geo-aggregation and the 7-day window are exact linear sums, and
 the only non-linear step (clipping to [0, 100]) runs last, where it cannot
 bias an upstream aggregate. Same shape as sleepcycle, except nickel carries
@@ -129,14 +129,12 @@ The rule and the benchmarks behind it are in
 - **county → other geos geomap: long.** The table is long by then, so one call
   per target geo covers every signal, grouped by
   `signal, age_group, time_value`.
-- **Smoothing: wide, one pass.** `smooth_long_table` smooths `value`,
-  `denom`, and `noise_var` as three `value_cols` over one shared scaffold,
-  each gated on its own present count. Long (melt -> smooth with `measure`
-  as a partition -> pivot) is only needed when the columns' presence
-  patterns differ, and here they cannot: `value` and `denom` are zero-filled
-  at county, so they are present on every row, and `noise_var` is either
-  present on every row of a signal (noised) or on none (passthrough, where
-  it stays NULL either way). The two shapes produce bit-identical output
+- **Smoothing: wide, one pass.** `smooth_long_table` smooths `value` and
+  `denom` as two `value_cols` over one shared scaffold, each gated on its
+  own present count. Long (melt -> smooth with `measure` as a partition ->
+  pivot) is only needed when the columns' presence patterns differ, and here
+  they cannot: `value` and `denom` are zero-filled at county, so they are
+  present on every row. The two shapes produce bit-identical output
   (checked on a 3.2M-row subset). Long melted ~88M rows into ~263M and took
   over 95 minutes locally; wide is one pass over the ~88M.
 
@@ -144,7 +142,7 @@ The rule and the benchmarks behind it are in
 
 Every state maps to exactly one hhs region, census region, census division, and the nation (crosswalk weight 1).
 Those four geos therefore aggregate the state table (~2.6M rows) instead of the county table (~57M rows): ~10s each instead of ~400s.
-The sums equal the county-based sums up to float summation order (~1e-13 relative, far below versioning's `value_tolerance` of ~1.5e-8), and `noise_var` still adds exactly, since weight-1 sums of sums are sums.
+The sums equal the county-based sums up to float summation order (~1e-13 relative, far below versioning's `value_tolerance` of ~1.5e-8).
 `raise_on_non_nested_geos` checks the pinned crosswalk at run time and fails the task if any state is missing from, or split across, one of these geos.
 
 ### Step ordering
@@ -192,17 +190,16 @@ does:
   stand-in for the insufficient-window gate, which runs later on the
   aggregated series.
 - **Incomplete windows are dropped, not published.** `calculate_7d_sums`
-  deletes the rows `min_required` NULLed. `noise_var` rides every noised
-  numerator's row and is SUMmed alongside `value`, so it gates identically;
-  passthrough signals carry NULL `noise_var` throughout (COALESCEd to 0 in the
-  CI). A `value`/`denom` NULL is therefore the complete criterion.
-- **`denom` is treated as exact / public.** DP noise never touches it, and its
-  own sampling variance is not folded into the CI.
+  deletes the rows `min_required` NULLed. A `value`/`denom` NULL is the
+  complete criterion.
+- **`denom` is exact and is not public.** DP noise never touches it, so no
+  published column may be a function of it except through `value`. See
+  [No confidence intervals](#no-confidence-intervals).
 - **`geo_type` is not part of the DP row key.** `geo_value`s don't overlap
   across nickel's geo types (state abbreviations, FIPS, MSA/HRR codes, "US"),
   so `DP_KEY_COLS` omits it.
-- **Rows with `denom <= 0` are not published.** Wilson is undefined at n=0 and
-  a zero-denominator percent is meaningless.
+- **Rows with `denom <= 0` are not published.** A zero-denominator percent is
+  meaningless.
 - **Unknown-age counts fold into `age_group = 'All'`, then drop.**
   Normalization builds an "All" stratum whose `GROUP BY` omits `age_group`
   entirely, so NULL-age rows join the real buckets rather than forming their
@@ -225,9 +222,11 @@ wiring:
 - Only the `value` (numerator) column is perturbed. Denominator signals (the
   self-mapped `total_encounters_*` entries in `SIGNAL_ENCOUNTERTYPE_COLUMNS`)
   plus the explicit `UNNOISED_MEASURES` allowlist (empty today) pass through
-  un-noised, with no variance row -- their `noise_var` stays NULL and the CI
-  coalesces it to 0. Any other signal missing from the config hard-fails in
-  the pre-flight `raise_on_invalid_measures` check.
+  un-noised. Any other signal missing from the config hard-fails in the
+  pre-flight `raise_on_invalid_measures` check.
+- `noise_long_table` also emits a `<signal>_noise_var` row per noised row.
+  Nickel publishes no interval, so `dp_noise_nickel_table` does not join
+  those rows back.
 
 ### TODO: epsilon is not agreed yet
 
@@ -263,32 +262,26 @@ before release:
 
 Until this is resolved, treat nickel's DP output as not-yet-releasable.
 
-### noise_var propagation into the CI
+## No confidence intervals
 
-`noise_long_table` emits each noised signal's count-space variance
-(`2b²` per daily county draw) as its own `<signal>_noise_var` measure row;
-`dp_noise_nickel_table` folds that row back onto its numerator's wide row,
-row-aligned like `denom`. Independent draws mean variances add, so the
-county→geo aggregation and the 7-day sum both `SUM` it alongside `value` (a
-plain data column there, a melted measure in the smoother, with no DP-specific
-plumbing), and `calculate_percent_positive.sql` folds it into the Wilson score
-equation as `c = noise_var / n²` (count-space variance converted to proportion
-space).
+Nickel publishes `value` only, with no `ci_lower` or `ci_upper`.
+Until 2026-11-20 it published a 90% Wilson score interval with the DP noise variance folded in.
+That interval leaked two things the vendor treats as confidential:
 
-One approximation: `map_count_like.sql` applies the same population weight to
-every data column, so summing `noise_var` linearly is exact only for nested
-county→geo mappings (weight 1: state, msa, hhs, census_region/division,
-nation in the 20200101 crosswalk). For split-county hrr the strictly-correct
-term is `Σ w²·var`. This affects only the CI *width* of hrr.
+- **The exact denominator.** The Wilson center moves toward 50% by an amount that depends on `n`, so `value`, `ci_lower` and `ci_upper` give `n` in closed form. The signals that share a denominator agree on it to about 1e-14.
+- **The count of reporting counties.** With `n` known, the margin gives `noise_var`, and `noise_var / 2b²` is the count of county-days with data in the geo.
 
-## Confidence intervals
+The daily denominator shows where the vendor has volume, and the days on which that volume steps up or down across a group of counties.
+That is enough to name the provider networks behind the data.
+Differencing adds to it: an MSA total minus its published counties gives the total of its unpublished counties.
 
-`calculate_percent_positive.sql` publishes an asymmetric **Wilson score
-interval** (z = 1.645, 90% level) with the DP noise variance folded in,
-matching sleepcycle's `postprocess_to_percent.sql`. Wilson is well-behaved
-near 0/1 and for small n, where the DP perturbation dominates, so we publish
-both bounds rather than a single symmetric SE. The derivation and the closed
-form are in that file's header comment.
+A noised denominator does not fix this.
+The width of any honest interval scales with `1/√n`, so an interval from a noised `n` still shows the steps.
+Bring an interval back only with a design that hides the provider networks, not just the exact count: for example, suppress geos that one network dominates, publish a few coarse reliability tiers, or publish weekly.
+
+The keep list is also a footprint, because it lists the geos where the vendor has high volume.
+`generate_geo_keep_list.Rmd` chose it from the old interval widths.
+That file is a record of the choice; a rerun needs a different reliability measure.
 
 ## Temporary scaffolding
 

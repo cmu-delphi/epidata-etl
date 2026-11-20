@@ -129,7 +129,7 @@ def nickel():
         config["chunk_end"],
     )
 
-    # Percent positive + Wilson CI + publish gate; see postprocess_to_percent.sql.
+    # Percent positive + publish gate; see postprocess_to_percent.sql.
     @task
     def postprocess_to_percent_task(from_table, to_table, **context):
         hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
@@ -173,7 +173,7 @@ def nickel():
 
     @task
     def calculate_7d_sums(all_geos_table_name, sum_7d_table_name, chunk_start, chunk_end, **context):
-        """7-day SUM per series, one wide pass over value/denom/noise_var; see README § Wide vs. long, per step."""
+        """7-day SUM per series, one wide pass over value/denom; see README § Wide vs. long, per step."""
         hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
         hook.run_template(
             sql=Path(f"{GLOBAL_CONST.BASE_SQL_PATH}/common/smooth_long_table.sql"),
@@ -182,7 +182,7 @@ def nickel():
                 "from_table_name": all_geos_table_name,
                 "to_table_name": sum_7d_table_name,
                 "partition_cols": ["signal", "geo_type", "geo_value", "age_group", "fill_method"],
-                "value_cols": ["value", "denom", "noise_var"],
+                "value_cols": ["value", "denom"],
                 "agg": "sum",
                 "window_periods": CONST.SMOOTHING_WINDOW_DAYS,
                 "min_required": 5,
