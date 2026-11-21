@@ -68,7 +68,13 @@ DELPHIRF_DAILY_PARAMS = {
 # AutoDelphiRF is the default nowcast of each signal. Influenza also runs DelphiRF.
 # The params and TRAINING_EXCLUSIONS set the artifact ID, so a change starts a new artifact.
 NOWCAST_CONFIGS = [
-    {"model": "autodelphirf", "signal": signal, "params": AUTODELPHIRF_DAILY_PARAMS, "geo_groups": [NOWCAST_GEO_TYPES]}
+    {
+        "model": "autodelphirf",
+        "signal": signal,
+        "params": AUTODELPHIRF_DAILY_PARAMS,
+        "geo_groups": [NOWCAST_GEO_TYPES],
+        "recommended": {"default": True},
+    }
     for signal in NOWCAST_SIGNALS
 ] + [
     {

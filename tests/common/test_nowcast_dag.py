@@ -151,6 +151,35 @@ def test_run_nowcast_retries_with_delay_to_wait_for_quota():
     assert run_nowcast.pool == "nowcast_containers"
 
 
+def test_sync_recommendations_runs_after_failed_runs():
+    nowcast_config = {"model": "delphirf", "signal": "sig", "params": {}, "geo_groups": [["state"]]}
+    nowcast_dag = make_nowcast_dag(
+        "fake_pipeline",
+        Asset("fake_pipeline_versioned"),
+        [nowcast_config],
+        versioned_table="main",
+        preferred_dow="Wed",
+        lookback_days=70,
+    )
+    sync = nowcast_dag.get_task("sync_recommendations")
+    assert sync.trigger_rule == "all_done"
+    assert sync.upstream_task_ids == {"run_nowcast"}
+
+
+def test_make_nowcast_dag_rejects_conflicting_recommendations():
+    nowcast_config = {"model": "delphirf", "signal": "sig", "params": {}, "geo_groups": [["state"]]}
+    recommended = {**nowcast_config, "recommended": {"default": True}}
+    with pytest.raises(ValueError, match="Conflicting nowcast recommendations"):
+        make_nowcast_dag(
+            "fake_pipeline",
+            Asset("fake_pipeline_versioned"),
+            [recommended, {**recommended, "params": {"lag_pad": 2}}],
+            versioned_table="main",
+            preferred_dow="Wed",
+            lookback_days=70,
+        )
+
+
 def test_resolve_config_gives_run_nowcast_kwargs_for_selected_configs(monkeypatch):
     calls = []
     monkeypatch.setattr(nowcast_container, "run_nowcast_container", lambda *args, **kwargs: calls.append(args))
