@@ -60,7 +60,7 @@ def make_claims_asset(source: str, schedule=CONST.SCHEDULE):
         schedule=schedule,
         start_date=pendulum.datetime(2017, 8, 15, tz="America/New_York"),
         catchup=False,
-        tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, CONST.PIPELINE_ID, GLOBAL_CONST.TAG_ASSET_GENERATOR],
+        tags=[GLOBAL_CONST.TAG_DATA_PIPELINE, CONST.PIPELINE_ID, GLOBAL_CONST.TAG_ASSET_GENERATOR],
         template_searchpath=CONST.SEARCHPATH,
         params=dag_params,
     )

@@ -3,7 +3,7 @@
 import hashlib
 import json
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from airflow.sdk import DAG, Asset, task, teardown
@@ -102,6 +102,7 @@ def make_nowcast_dag(
     extra_tags: list[str] | None = None,
     dag_id_suffix: str | None = None,
     source: str | None = None,
+    fill_methods: list[str] | None = None,
 ) -> DAG:
     """Return a ``{pipeline_id}_nowcast`` DAG object.
 
@@ -111,6 +112,8 @@ def make_nowcast_dag(
     so a large geo type can get its own pod and pod resources.
     An event with a ``configs`` list (from the nowcast backfill) runs only the
     geo groups of configs with those ``config_key`` values.
+    *fill_methods* limits the imported rows to these ``fill_method`` values; set it
+    when a geo has more than one fill method (see ``run_nowcast_container``).
 
     Assign the return value to a module-level variable so Airflow's file
     scanner can discover it.
@@ -168,8 +171,13 @@ def make_nowcast_dag(
             hook.run(f"CREATE SCHEMA IF NOT EXISTS {pipeline_id}_nowcasts")
             grant_schema_permissions(hook, dag_schema=pipeline_id, schema_kind="nowcasts")
 
+        # The pool size times the pod CPU is the namespace CPU quota, so pods that stay after their
+        # task stops can block new pods. A retry waits outside the pool slot until those pods stop.
         @task(
             pool="nowcast_containers",
+            retries=3,
+            retry_delay=timedelta(minutes=5),
+            retry_exponential_backoff=True,
             map_index_template=(
                 "{{ nowcast_config['model'] }}__{{ nowcast_config['signal'] }}"
                 "__{{ nowcast_config['geo_type'] | join('+') }}"
@@ -189,6 +197,7 @@ def make_nowcast_dag(
                 training_exclusions=training_exclusions,
                 context=context,
                 source=source,
+                fill_methods=fill_methods,
             )
 
         # Teardown: it also frees the backfill slot when the run fails, and the run state ignores it.

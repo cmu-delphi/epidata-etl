@@ -18,9 +18,11 @@ _ARRAY_PARAMS = frozenset({"exogenous_signals"})
 
 
 def _simplify_vectors(params: dict) -> dict:
-    """Mirror jsonlite::fromJSON(simplifyVector=TRUE): length-1 scalar arrays become scalars."""
+    """Mirror jsonlite::fromJSON(simplifyVector=TRUE): length-1 scalar arrays become scalars, also in nested dicts."""
     return {
-        key: value[0]
+        key: _simplify_vectors(value)
+        if isinstance(value, dict)
+        else value[0]
         if key not in _ARRAY_PARAMS
         and isinstance(value, list)
         and len(value) == 1
@@ -144,8 +146,8 @@ def drop_nowcasts(
 
     Registry rows are deleted too, so that ``missing_report_dates`` reports the
     dates as missing again. A registry row stays when predictions outside the
-    range still reference its ``run_id`` (reruns on identical training data share
-    one row). With *dry_run*, only count the rows.
+    range still reference its ``run_id`` (before migration 0018, report dates with
+    identical training data shared one row). With *dry_run*, only count the rows.
 
     Returns the number of ``predictions`` and ``registry`` rows that match.
     """

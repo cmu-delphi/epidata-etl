@@ -1,5 +1,5 @@
 -- =============================================================================
--- 0010: convert the metadata_<table>_* materialized views to plain tables
+-- convert the metadata_<table>_* materialized views to plain tables
 --
 -- metadata.sql now upserts the ingest delta into plain tables instead of
 -- refreshing materialized views. A plain REFRESH took an ACCESS EXCLUSIVE lock

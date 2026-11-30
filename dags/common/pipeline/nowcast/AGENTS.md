@@ -13,9 +13,20 @@ DAG factories and helpers for running the nowcast R image (`nowcast/run_nowcast.
     The backfill event carries them as `configs` (`config_key` values), and `select_configs` in `dag.py` runs only those.
   - `drop_nowcasts` is used by the `drop_nowcasts` DAG in `dags/delphi_utility_dags.py`.
   - Each registry row has the `geo_types` of the geo group of its run.
+- `training_exclusions.py` — exclusion rules that more than one pipeline uses (the 2025 government shutdown).
+  Each pipeline's nowcast and backfill DAGs must get the same `training_exclusions`, otherwise they write to different artifacts.
 - `resources.py` — pod resources from the `nowcast_pod_resources` Airflow Variable (rules that match on pipeline, source, model, signal, and geo type).
   `../utils/nowcast_container.py` applies them to the KubernetesPodOperator; pods without a matching rule get the Astro default.
   The `parallel_cores` rule key is not a Kubernetes resource; the container gets it as the `NOWCAST_PARALLEL_CORES` environment variable.
+- `run_nowcast` (in `dag.py`) retries only when Kubernetes refuses the pod because the namespace CPU quota is full (`is_quota_rejection`); all other failures fail at once.
+  The pool size times the pod CPU equals that quota, so a pod that stays after its task stops blocks new pods.
+  `run_nowcast_container` sets the `on_kill` of the outer task to that of the KubernetesPodOperator, so that a stopped task deletes its pod.
+
+`make_nowcast_dag` takes `fill_methods` for pipelines whose geos have more than one `fill_method` (e.g. NSSP); the container passes it to `run_nowcast.R` as `--fill-methods`.
+The fill methods are not part of the artifact ID.
+
+Evaluation of the nowcasts is not in this repository; it reads the predictions from the API.
 
 A config's identity comes from its params, `probs`, `preferred_dow`, and training exclusions (see `.artifact_params` in `delphi-api-nowcasters/R/db.R`).
 If the R side changes how it serializes these, `registry_params` must change with it.
+Nowcast configs and training exclusions must be ASCII, also in free text such as an exclusion `reason` (see `nowcast/delphi-api-nowcasters/AGENTS.md`).

@@ -67,7 +67,7 @@ from dags.delphi_quartz.utils.quartz_tasks import geomap_all_levels, insert_all_
     render_template_as_native_obj=True,
     catchup=False,
     tags=[
-        GLOBAL_CONST.TAG_REAL_INDICATOR,
+        GLOBAL_CONST.TAG_DATA_PIPELINE,
         GLOBAL_CONST.TAG_UNDER_CONSTRUCTION,
         CONST.PIPELINE_ID,
         *[f"{CONST.PIPELINE_ID}_{source.key}" for source in CONST.SOURCES],

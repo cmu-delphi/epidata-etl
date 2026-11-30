@@ -60,7 +60,7 @@ def _source_file(date_str: str) -> dict:
 @dag(
     start_date=datetime(2025, 4, 1),
     dag_id=f"{CONST.PIPELINE_ID}_asset_ingestion",
-    tags=[CONST.PIPELINE_ID, GLOBAL_CONST.TAG_ASSET_GENERATOR],
+    tags=[GLOBAL_CONST.TAG_DATA_PIPELINE, CONST.PIPELINE_ID, GLOBAL_CONST.TAG_ASSET_GENERATOR],
     params=DAG_PARAMS
     | {
         "source_date": Param(default=None, type=["string", "null"], format="date"),

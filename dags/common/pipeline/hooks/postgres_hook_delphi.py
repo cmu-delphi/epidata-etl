@@ -160,7 +160,7 @@ class PostgresHookDelphi(PostgresHook):
         the rows you need reach Postgres.
         """
         import duckdb
-        from psycopg2.extensions import make_dsn
+        from psycopg.conninfo import make_conninfo
 
         # DDL runs through Postgres itself so type names never round-trip
         # through DuckDB's parser, and before ATTACH so DuckDB's catalog
@@ -172,7 +172,7 @@ class PostgresHookDelphi(PostgresHook):
             self.run(f"CREATE TABLE {postgres_table_name} ({column_defs});")
 
         conn = self.get_connection(self.get_conn_id())
-        dsn = make_dsn(
+        dsn = make_conninfo(
             host=conn.host,
             port=conn.port or 5432,
             dbname=self.database or conn.schema,
@@ -317,7 +317,7 @@ class PostgresHookDelphi(PostgresHook):
         )
 
         if mode == "append":
-            sql_to_execute = copy_sql
+            ddl_sql = ""
         elif mode in ["create", "drop-create"]:
             if mode == "drop-create":
                 drop_sql = f"DROP TABLE IF EXISTS {postgres_table_name};"
@@ -333,17 +333,21 @@ class PostgresHookDelphi(PostgresHook):
                 alter_table_sql = f"ALTER TABLE {postgres_table_name} " + ", ".join(alter_stmts) + ";"
             else:
                 alter_table_sql = ""
-            sql_to_execute = f"{drop_sql}\n{create_table_sql}\n{alter_table_sql}\n{copy_sql}\n"
+            ddl_sql = f"{drop_sql}\n{create_table_sql}\n{alter_table_sql}\n"
         else:
             raise NotImplementedError(f"Postgres upload mode {mode} is not implemented")
 
-        # Use copy_expert to submit a user-provided COPY command. See
-        # https://www.psycopg.org/docs/cursor.html#cursor.copy_expert
+        # psycopg3: run any DDL (no parameters, so multiple statements are fine),
+        # then stream the CSV through COPY, all in one transaction.
         conn = self.get_conn()
         cursor = conn.cursor()
         try:
-            self.logger.info(sql_to_execute)
-            cursor.copy_expert(sql_to_execute, csv_reader)
+            self.logger.info(ddl_sql + copy_sql)
+            if ddl_sql:
+                cursor.execute(ddl_sql)
+            with cursor.copy(copy_sql) as copy:
+                while chunk := csv_reader.read(1 << 20):
+                    copy.write(chunk)
             conn.commit()
             self.logger.info("Loaded CSV into Postgres", postgres_table_name=postgres_table_name, rows=cursor.rowcount)
         except Exception as e:

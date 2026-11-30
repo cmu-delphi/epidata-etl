@@ -110,7 +110,7 @@ VHA_FACILITY_S3_KEY = f"{VHA_SOURCE_S3_PREFIX}/fips_vha_facility.csv"
     schedule=None,
     start_date=pendulum.DateTime(year=2020, month=2, day=1),
     catchup=False,
-    tags=["geo", "crosswalk", "data-management", TAG_UTILS],
+    tags=[TAG_UTILS],
     template_searchpath=[
         f"{BASE_SQL_PATH}/geo_crosswalk_manager",
         f"{BASE_SQL_PATH}/common",

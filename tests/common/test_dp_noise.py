@@ -26,7 +26,7 @@ decide which of these is true BEFORE touching the constants:
 import os
 from fractions import Fraction
 
-import psycopg2
+import psycopg
 import pytest
 
 from dags.common.pipeline.utils.dp_noise import (
@@ -196,7 +196,7 @@ def test_resolve_dp_config_scopes_key_epoch_by_source_time(monkeypatch):
 @pytest.fixture
 def pg_cursor():
     try:
-        conn = psycopg2.connect(
+        conn = psycopg.connect(
             host=os.getenv("DATA_POSTGRES_HOST", "localhost"),
             port=int(os.getenv("DATA_POSTGRES_PORT", 5433)),
             user="postgres",
@@ -204,7 +204,7 @@ def pg_cursor():
             dbname="postgres",
             connect_timeout=5,
         )
-    except psycopg2.OperationalError as e:
+    except psycopg.OperationalError as e:
         pytest.skip(f"Could not connect to data Postgres: {e}")
     conn.autocommit = True
     cur = conn.cursor()

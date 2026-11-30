@@ -88,26 +88,48 @@ _NOWCAST_BASE = {
         "smoothed_target": False,
         "lambda": 0.1,
         "gamma": 0.1,
+        # "fallback" also nowcasts the lags that are never reported; the R default TRUE does not.
+        "genuine_training": "fallback",
     },
 }
 
-NOWCAST_CONFIGS = [
-    {**_NOWCAST_BASE, "signal": signal}
-    for signal in [
+# AutoDelphiRF with the claims DelphiRF settings. Claims is daily data, so the
+# lag terms are 1 and 7 days, and there are no report-day groups.
+_AUTODELPHIRF_PARAMS = {
+    "temporal_resol": "daily",
+    "snap_output_to_preferred_dow": False,
+    "ref_lag": 60,
+    "training_days": 189,
+    "lagged_term_list": [1, 7],
+    "smoothed": True,
+    "pool_by_geo_type": True,
+    "min_pool_rows": 200,
+    "genuine_training": "fallback",
+}
+
+
+def _nowcast_configs(signals: list[str]) -> list[dict]:
+    return [{**_NOWCAST_BASE, "signal": signal} for signal in signals] + [
+        {**_NOWCAST_BASE, "model": "autodelphirf", "params": _AUTODELPHIRF_PARAMS, "signal": signal}
+        for signal in signals
+    ]
+
+
+NOWCAST_CONFIGS = _nowcast_configs(
+    [
         "claims_outpatient_ov_pct_claims_covid",
         "claims_outpatient_ov_pct_claims_flu",
         "claims_outpatient_ov_pct_ari_other",
     ]
-]
+)
 
-INPATIENT_NOWCAST_CONFIGS = [
-    {**_NOWCAST_BASE, "signal": signal}
-    for signal in [
+INPATIENT_NOWCAST_CONFIGS = _nowcast_configs(
+    [
         "claims_inpatient_adm_pct_claims_covid",
         "claims_inpatient_adm_pct_claims_flu",
         "claims_inpatient_adm_pct_ari_other",
     ]
-]
+)
 
 # Do not rename unless the environment starts from scratch, or you are willing
 # to migrate the Airflow metadata DB.

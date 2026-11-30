@@ -11,7 +11,7 @@ _DATE_QUERY = """
     SELECT MIN(report_ts_nominal_start)
     FROM claims_data_versioned.outpatient_ov
     WHERE report_ts_nominal_start BETWEEN %s AND %s
-      AND EXTRACT(DOW FROM report_ts_nominal_start) = 3
+      AND EXTRACT(DOW FROM report_ts_nominal_start) = 2
     GROUP BY report_ts_nominal_start::date
     ORDER BY MIN(report_ts_nominal_start)
 """

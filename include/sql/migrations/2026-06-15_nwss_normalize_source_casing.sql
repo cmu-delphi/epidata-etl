@@ -1,5 +1,5 @@
 -- =============================================================================
--- 0001: normalize nwss_source casing in versioned tables
+-- normalize nwss_source casing in versioned tables
 --
 -- The NWSS pipeline ingested ~3 days of data (2026-02-25 to 2026-02-27) with
 -- lowercase/abbreviated source values before the normalization CASE mapping was
