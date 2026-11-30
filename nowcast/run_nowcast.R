@@ -6,7 +6,7 @@ library(optparse)
 pkgload::load_all("/app/delphi-api-nowcasters", quiet = TRUE, export_all = FALSE)
 
 option_list <- list(
-  make_option("--model", type = "character", help = "Nowcasting model: epinowcast, delphirf, or autodelphirf"),
+  make_option("--model", type = "character", help = "Nowcasting model: delphirf or autodelphirf"),
   make_option("--signal", type = "character", default = "confirmed_admissions_covid_ew"),
   make_option("--report-date", type = "character", default = "2025-09-24"),
   make_option("--lookback-weeks",
@@ -39,7 +39,6 @@ option_list <- list(
       "JSON object of model-specific keyword arguments, passed straight",
       "through to the model's run_<model>() function. See that function's",
       "docs for available parameters and defaults:",
-      "\n    epinowcast: nowcast/delphi-api-nowcasters/R/model_epinowcast.R",
       "\n    delphirf:   nowcast/delphi-api-nowcasters/R/model_delphirf.R",
       "\n    autodelphirf: nowcast/delphi-api-nowcasters/R/model_autodelphirf.R"
     )
@@ -173,13 +172,12 @@ probs <- as.numeric(strsplit(opts$probs, ",")[[1]])
 model_params <- jsonlite::fromJSON(opts$params, simplifyVector = TRUE)
 if (length(model_params) == 0) model_params <- list()
 
-if (is.null(model)) stop("--model is required (epinowcast, delphirf, or autodelphirf)")
+if (is.null(model)) stop("--model is required (delphirf or autodelphirf)")
 
 geo_types <- strsplit(opts$`geo-type`, ",")[[1]]
 fill_methods <- if (is.null(opts$`fill-methods`)) NULL else strsplit(opts$`fill-methods`, ",")[[1]]
 
 model_fn <- switch(model,
-  epinowcast = run_epinowcast,
   delphirf   = run_delphirf,
   autodelphirf = run_autodelphirf,
   stop(sprintf("Unknown model: %s", model))

@@ -12,8 +12,6 @@ options(
   renv.config.install.staged = FALSE,
   renv.config.cache.enabled = FALSE,
   repos = c(
-    epinowcast = "https://epinowcast.r-universe.dev",
-    stan = "https://stan-dev.r-universe.dev",
     CRAN = "https://packagemanager.posit.co/cran/__linux__/noble/latest"
   )
 )
@@ -21,7 +19,7 @@ options(
 lib <- "/usr/local/lib/R/site-library"
 
 pkgs <- c(
-  "epinowcast", "cmdstanr", "RPostgres", "Rglpk", "optparse",
+  "RPostgres", "Rglpk", "optparse",
   # delphiNowcasters imports, run_nowcast.R, and tests
   "DBI", "data.table", "digest", "dplyr", "jsonlite", "purrr", "rlang", "tidyr",
   "pkgload", "testthat"
