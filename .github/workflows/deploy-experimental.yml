@@ -6,14 +6,33 @@ on:
       deployment_comment:
         description: "Comment for this deployment (optional)"
         required: false
-        default: "Deploying to Astro data-ops/epidata-etl-experimental"
+        default: ""
+
+# One experimental deployment and one image tag, so runs from different refs
+# must not interleave their build and deploy jobs.
+concurrency:
+  group: deploy-experimental
+  cancel-in-progress: false
 
 env:
   ASTRO_API_TOKEN: ${{ secrets.EPIDATA_ETL_DATA_OPS_WORKSPACE_AUTHOR_TOKEN }}
   DEPLOYMENT_URL: ${{ vars.EPIDATA_ETL_EXPERIMENTAL_DEPLOYMENT_URL }}
 
 jobs:
+  # The experimental deployment reads NOWCAST_R_IMAGE=...-nowcast_r:experimental,
+  # so the nowcast image must come from the same ref as the DAGs.
+  build-nowcast-image:
+    uses: ./.github/workflows/build-nowcast_r.yml
+    with:
+      custom_tag: experimental
+    secrets: inherit
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+
   customize-and-deploy-epidata-etl-experimental:
+    needs: build-nowcast-image
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -23,12 +42,26 @@ jobs:
         run: |
           echo "Updating .airflowignore for epidata-etl-experimental deployment."
           cat .airflowignore-epidata-etl-experimental >> .airflowignore
+      - name: Resolve deployment description
+        id: describe
+        env:
+          DEPLOYMENT_COMMENT: ${{ inputs.deployment_comment }}
+        run: |
+          description="${DEPLOYMENT_COMMENT:-$(git log -1 --format=%s)}"
+          # astronomer/deploy-action pastes the description into a shell script,
+          # inside single quotes, so shell syntax in it runs as code. Keep only
+          # safe characters; replace each run of other characters with a space.
+          description="$(printf '%s' "${description}" | head -n 1 | tr -cs '[:alnum:] .,:;_()/#+=-' ' ')"
+          description="${description% }"
+          echo "description=${description}" >> "$GITHUB_OUTPUT"
       - name: Commit .airflowignore changes so we don't have to --force deploy to Astro
+        env:
+          DESCRIPTION: ${{ steps.describe.outputs.description }}
         run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
           git add dags/.airflowignore
-          git commit -m "Update .airflowignore for epidata-etl-experimental deployment" || echo "CI not committing anything"
+          git commit -m "${DESCRIPTION}" -m "Update .airflowignore for epidata-etl-experimental deployment" || echo "CI not committing anything"
       - name: Deploy to Astro data-ops/epidata-etl-experimental
         uses: astronomer/deploy-action@v0.10.1
         with:
@@ -36,6 +69,7 @@ jobs:
           workspace: data-ops
           wake-on-deploy: true
           checkout: false
+          description: ${{ steps.describe.outputs.description }}
       - name: create postgres_pool
         id: create_postgres_pool
         run: |

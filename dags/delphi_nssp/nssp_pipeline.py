@@ -123,6 +123,7 @@ def nssp():
         report_ts_nominal=config["report_ts_nominal"],
         raw_file_name=config["filename"],
         versioning_config=config["versioning_config"],
+        versioned_asset=CONST.VERSIONED_ASSET,
     )
 
     _cleanup = drop_temp_tables_by_pattern(

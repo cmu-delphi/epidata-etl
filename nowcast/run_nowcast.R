@@ -6,7 +6,7 @@ library(optparse)
 pkgload::load_all("/app/delphi-api-nowcasters", quiet = TRUE, export_all = FALSE)
 
 option_list <- list(
-  make_option("--model", type = "character", help = "Nowcasting model: epinowcast or delphirf"),
+  make_option("--model", type = "character", help = "Nowcasting model: epinowcast, delphirf, or autodelphirf"),
   make_option("--signal", type = "character", default = "confirmed_admissions_covid_ew"),
   make_option("--report-date", type = "character", default = "2025-09-24"),
   make_option("--lookback-weeks",
@@ -40,7 +40,8 @@ option_list <- list(
       "through to the model's run_<model>() function. See that function's",
       "docs for available parameters and defaults:",
       "\n    epinowcast: nowcast/delphi-api-nowcasters/R/model_epinowcast.R",
-      "\n    delphirf:   nowcast/delphi-api-nowcasters/R/model_delphirf.R"
+      "\n    delphirf:   nowcast/delphi-api-nowcasters/R/model_delphirf.R",
+      "\n    autodelphirf: nowcast/delphi-api-nowcasters/R/model_autodelphirf.R"
     )
   ),
   make_option("--versioned-schema",
@@ -50,6 +51,13 @@ option_list <- list(
   make_option("--versioned-table",
     type = "character", default = "main",
     help = "Versioned signal table name. Default 'main'."
+  ),
+  make_option("--fill-methods",
+    type = "character", default = NULL,
+    help = paste(
+      "Comma-separated fill_method values to import (e.g. source,ave).",
+      "Default: all rows. Use when a geo has more than one fill method."
+    )
   ),
   make_option("--preferred-dow",
     type = "integer", default = 3L,
@@ -165,17 +173,19 @@ probs <- as.numeric(strsplit(opts$probs, ",")[[1]])
 model_params <- jsonlite::fromJSON(opts$params, simplifyVector = TRUE)
 if (length(model_params) == 0) model_params <- list()
 
-if (is.null(model)) stop("--model is required (epinowcast or delphirf)")
+if (is.null(model)) stop("--model is required (epinowcast, delphirf, or autodelphirf)")
 
 geo_types <- strsplit(opts$`geo-type`, ",")[[1]]
+fill_methods <- if (is.null(opts$`fill-methods`)) NULL else strsplit(opts$`fill-methods`, ",")[[1]]
 
 model_fn <- switch(model,
   epinowcast = run_epinowcast,
   delphirf   = run_delphirf,
+  autodelphirf = run_autodelphirf,
   stop(sprintf("Unknown model: %s", model))
 )
 
-start_date <- if (model == "delphirf") {
+start_date <- if (model %in% c("delphirf", "autodelphirf")) {
   training_days <- model_params$training_days %||% 365L
   ref_lag <- model_params$ref_lag %||% 182L
   report_date - (training_days + ref_lag)
@@ -208,7 +218,8 @@ raw_data <- import_versioned_signal(
   con, signal, report_date, start_date, geo_types,
   versioned_schema = opts$`versioned-schema`,
   versioned_table = opts$`versioned-table`,
-  exclusions = exclusions
+  exclusions = exclusions,
+  fill_methods = fill_methods
 )
 
 aux_triangles <- if (!is.null(exogenous_signal_names)) {
@@ -218,7 +229,8 @@ aux_triangles <- if (!is.null(exogenous_signal_names)) {
         con, sig, report_date, start_date, geo_types,
         versioned_schema = opts$`versioned-schema`,
         versioned_table = opts$`versioned-table`,
-        exclusions = exclusions
+        exclusions = exclusions,
+        fill_methods = fill_methods
       )
     }),
     exogenous_signal_names
@@ -234,10 +246,22 @@ artifact <- register_artifact(
   train_data_start = start_date,
   train_data_end = report_date,
   geo_types = geo_types,
-  source = source
+  source = source,
+  aux_data = aux_triangles
 )
 cat(sprintf("artifact_id=%s run_id=%s table=%s.%s\n",
             artifact$artifact_id, artifact$run_id, artifact$schema, artifact$table))
+
+same_fit <- find_same_fit(con, artifact$run_id, model_args, report_date)
+if (!is.null(same_fit)) {
+  copied <- copy_predictions(con, artifact, same_fit, report_date, signal, geo_types)
+  cat(sprintf(
+    "Same training data and fit date as run_id=%g (report_date=%s); copied %d predictions instead of fitting\n",
+    same_fit$run_id, format(same_fit$train_data_end), copied
+  ))
+  finish_artifact(con, artifact$run_id)
+  quit(save = "no", status = 0)
+}
 
 results <- do.call(model_fn, c(
   list(data = raw_data, report_date = report_date, start_date = start_date,
