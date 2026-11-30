@@ -305,19 +305,13 @@ nowcast-renv-lock:
     docker run --rm -it -v "$(pwd)/nowcast:/app" -w /app rocker/tidyverse:4.5.3 Rscript install_packages.R
 
 # Run a nowcast model locally against the dev Postgres instance.
-# Usage: just run-nowcast epinowcast
-#        just run-nowcast delphirf --signal confirmed_admissions_flu_ew
-# Run a nowcast model locally. All args are forwarded to run_nowcast.R.
+# All args are forwarded to run_nowcast.R.
 # Examples:
 #   just run-nowcast --help
 #   just run-nowcast --model delphirf
-#   just run-nowcast --model epinowcast --signal confirmed_admissions_flu_ew
-run-nowcast *args="--model epinowcast":
+#   just run-nowcast --model autodelphirf --signal confirmed_admissions_flu_ew
+run-nowcast *args="--model delphirf":
     nowcast/run_local.sh {{args}}
-
-# Fast iteration variant (epinowcast only): 1 chain, 50 warmup, 100 sampling.
-run-nowcast-fast *args="--model epinowcast":
-    NOWCAST_FAST_MODE=1 nowcast/run_local.sh {{args}}
 
 # Regression test revisions: end-to-end versioning regression check between two
 # commits. Builds a baseline from `base`, snapshots its versioning tables, then

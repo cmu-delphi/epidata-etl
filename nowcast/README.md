@@ -1,6 +1,6 @@
 # Nowcast_R
 
-Docker image for R-based nowcasting, currently using [epinowcast](https://package.epinowcast.org/).
+Docker image for R-based nowcasting, currently using DelphiRF and AutoDelphiRF.
 Used by the `nhsn_nowcast` Airflow DAG.
 
 ## Models used
@@ -9,7 +9,7 @@ Used by the `nhsn_nowcast` Airflow DAG.
 
 See `install_packages.R` for the list of installed packages.
 
-- **epinowcast** + **cmdstanr** + CmdStan — Bayesian nowcasting via Stan
+- **DelphiRF** + **quantgen** + **Rglpk** — quantile regression nowcasting
 - **RPostgres** — reads from and writes to the ETL data DB
 - **dplyr**, **tidyr**, **purrr** — data munging; the base image is the minimal `rocker/r-ver`
 
@@ -33,7 +33,6 @@ This tags the image `localhost:5002/nowcast_r:latest` and pushes it to the local
 Both the Airflow DinD sidecar and `just run-nowcast` use this image.
 
 R packages are installed from [Posit Package Manager](https://packagemanager.posit.co/) pre-built Linux binaries where available.
-CmdStan is compiled from source — this is unavoidable and slow on first build, but cached in subsequent builds.
 
 ## Updating packages
 
@@ -54,9 +53,8 @@ The container's entrypoint is `run_nowcast.R`, invoked with CLI flags (see
 Rscript /app/run_nowcast.R --model <model> --signal <signal> --report-date <date> --pipeline <pipeline> [model-specific args...]
 ```
 
-Run `Rscript run_nowcast.R --help` for the full flag list, including model-specific options for
-`epinowcast` (`--chains`, `--iter-warmup`, `--iter-sampling`) and `delphirf` (`--ref-lag`,
-`--training-days`, `--lp-solver`).
+Run `Rscript run_nowcast.R --help` for the full flag list.
+Model-specific options go in the `--params` JSON; see each model's `run_<model>()` docs.
 
 The DB connection is read from the environment, not CLI flags:
 
@@ -67,8 +65,6 @@ The DB connection is read from the environment, not CLI flags:
 | `PGDATABASE` | Database name |
 | `PGUSER` | Database user |
 | `PGPASSWORD` | Database password |
-
-`NOWCAST_FAST_MODE=1` overrides chain/iteration counts to minimal values, for smoke-testing.
 
 After the import, fit, and write stages, the script logs `memory stage=<stage> current_mib=<n> peak_mib=<n> limit_mib=<n>` from the container's cgroup.
 `limit_mib` is `unlimited` when the container has no memory limit, as in local Docker.
