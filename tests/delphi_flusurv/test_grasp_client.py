@@ -5,7 +5,6 @@ import pytest
 
 import dags.delphi_flusurv.utils.constants as CONST
 from dags.delphi_flusurv.utils.grasp_client import (
-    date_to_epiweek,
     epiweek_to_time_value,
     fetch_flat_rows,
     groupid_to_signal,
@@ -29,12 +28,6 @@ def test_mmwrid_to_epiweek_matches_real_example():
 def test_epiweek_to_time_value_is_a_saturday():
     d = epiweek_to_time_value(202001)
     assert d.weekday() == 5  # Saturday
-
-
-def test_date_to_epiweek_round_trips_with_epiweek_to_time_value():
-    epiweek = 202112
-    d = epiweek_to_time_value(epiweek)
-    assert date_to_epiweek(d) == epiweek
 
 
 def test_groupid_to_signal_overall():

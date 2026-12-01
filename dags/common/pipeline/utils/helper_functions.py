@@ -5,34 +5,10 @@ from pathlib import Path
 import pendulum
 import structlog
 from airflow.sdk import task
-from pendulum.tz import Timezone
 
 import dags.common.core.constants as GLOBAL_CONST
 
 logger = structlog.get_logger("airflow.task")
-
-
-@task
-def get_report_ts_nominal(resolution: str, format: str, tz: Timezone = Timezone("UTC"), **context):  # pragma: no cover
-    """Get the nominal timestamp for the report.
-
-    Should be approximately the logical date, but rounded to the DAG-appropriate
-    resolution, i.e. for daily DAGs, round it to the start of the day, for hourly
-    DAGs, round it to the start of the hour, for weekly DAGs, round it to the
-    start of the week, etc.
-    """
-
-    parsed = pendulum.from_format(context["ts"], format, tz=tz)
-    return parsed.start_of(resolution).to_datetime_string()
-
-
-@task
-def get_report_ts_actual(tz: Timezone = Timezone("UTC"), **context):  # noqa: ARG001  # pragma: no cover
-    """Get the actual timestamp for the report.
-
-    Should generally be the timestamp of the pipeline run.
-    """
-    return pendulum.now(tz=tz).to_datetime_string()
 
 
 @task

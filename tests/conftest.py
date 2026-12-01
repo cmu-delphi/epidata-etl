@@ -48,13 +48,11 @@ DAG_IDS = [
     "nssp",
     "nwss_wastewater",
     "pipeline_init",
-    "population",
     "quartz",
 ]
 INDICATOR_DAGS = [id for id in DAG_IDS if "init" not in id]
 SOCRATA_DATA_FILEPATH = list(Path(f"{CONSTS.TEST_ROOT_DIR}/data/sample/socrata").glob("*page.json"))
 SOCRATA_METADATA_FILEPATH = list(Path(f"{CONSTS.TEST_ROOT_DIR}/data/sample/socrata").glob("*metadata.json"))
-CENSUS_DATA_ROOT = f"{CONSTS.TEST_ROOT_DIR}/data/sample/census"
 
 
 @pytest.fixture(autouse=True, scope="session")
@@ -141,7 +139,6 @@ def mock_airflow_connections():
         # Custom hooks:
         patch('common.pipeline.hooks.postgres_hook_delphi.PostgresHookDelphi.get_connection', side_effect=mock_get_connection),
         patch('common.asset.hooks.socrata_hook.SocrataHook.get_connection', side_effect=mock_get_connection),
-        patch('common.asset.hooks.census_hook.CensusHook.get_connection', side_effect=mock_get_connection),
     ):
         yield
 

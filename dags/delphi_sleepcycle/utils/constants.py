@@ -43,14 +43,6 @@ DATE_COLUMN_NAME = "date"
 GEO_COLUMN_NAME = "county_geoid"  # 5-digit county FIPS, e.g. 27127
 SAMPLE_SIZE_COLUMN = "user_count"  # denominator n; normalize multiplies proportions by it to back out counts
 
-# Every value column we *could* expand to long format (measure == column name).
-ALL_MEASURES = [
-    "avg_cough",
-    "pct_cough_2_plus",
-    "pct_cough_10_plus",
-    "avg_median_respiratory_rate",
-    "avg_median_respiratory_rate_deviation",
-]
 # pct_cough_2_plus and pct_cough_10_plus are both genuine count proportions (so the
 # DP count back-out is valid), unlike avg_cough (an unbounded average). Measure
 # slugs are frozen on release (part of the DP canonical key) -- never rename in

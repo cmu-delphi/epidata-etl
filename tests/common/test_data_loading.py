@@ -17,39 +17,7 @@ from dags.common.asset.utils.data_loading import (
     load_from_sftp_to_postgres,
     load_from_sftp_to_s3,
     load_from_socrata_to_s3,
-    load_list_iterator_to_s3_csv_gz,
 )
-
-
-@mock.patch("airflow.providers.amazon.aws.hooks.s3.S3Hook.load_file")
-def test_load_list_iterator_to_s3_csv_gz(mock_load_file):
-    """Test saving list of lists to S3 as compressed CSV.
-
-    Verifies that the actual file content is correctly written as gzipped CSV.
-    """
-    test_data = [["key1", "key2", "key3", "key4", "key5"], ["value1", "value2", None, "", 123]]
-
-    # Capture the file content when load_file is called
-    captured_content = {}
-    def capture_file(filename, **kwargs):
-        with open(filename, "rb") as f:
-            captured_content["bytes"] = f.read()
-    mock_load_file.side_effect = capture_file
-
-    load_list_iterator_to_s3_csv_gz(
-        aws_conn_id="aws_default", data=iter(test_data), key="test-key", bucket="test-bucket"
-    )
-
-    # Decompress and parse the CSV
-    with gzip.open(io.BytesIO(captured_content["bytes"]), "rt", encoding="utf-8") as f:
-        reader = csv.reader(f)
-        rows = list(reader)
-
-    # Verify header and data rows
-    assert len(rows) == 2
-    assert rows[0] == ["key1", "key2", "key3", "key4", "key5"]
-    # Note: CSV writer converts None to empty string and numbers to strings
-    assert rows[1] == ["value1", "value2", "", "", "123"]
 
 
 @mock.patch("airflow.providers.amazon.aws.hooks.s3.S3Hook.load_file")

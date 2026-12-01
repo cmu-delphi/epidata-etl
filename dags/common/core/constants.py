@@ -19,7 +19,6 @@ TAG_BACKFILL = "backfill"
 TAG_DATA_PIPELINE = "data_pipeline"
 TAG_NOWCAST = "nowcast"
 TAG_UNDER_CONSTRUCTION = "under_construction"
-TAG_DEPRECATED = "deprecated"
 TAG_UTILS = "utils"
 
 # DAG param keys shared across pipelines.
@@ -171,12 +170,8 @@ DAG_CONTROL_PARAMS = {
 
 # Timestamps used in file path generation. They carry no tz information, but the
 # convention is always UTC, so be explicit at the call site: pendulum.now(tz='UTC').
-# TIMESTAMP_FORMAT and VERBOSE_TIMESTAMP_FORMAT are pendulum formats;
-# VERBOSE_TIMESTAMP_DATETIME_FORMAT is the strftime equivalent of the latter, and
-# TIMESTAMP_REGEX matches TIMESTAMP_FORMAT output.
+# TIMESTAMP_FORMAT is a pendulum format; TIMESTAMP_REGEX matches its output.
 TIMESTAMP_FORMAT = "YYYYMMDDTHHmmss"
-VERBOSE_TIMESTAMP_FORMAT = "YYYY-MM-DDTHH:mm:ss"
-VERBOSE_TIMESTAMP_DATETIME_FORMAT = "%Y-%m-%dT%H:%M:%S"
 TIMESTAMP_REGEX = r"\d{4}\d{2}\d{2}T\d{2}\d{2}\d{2}"
 
 # include/ ships in the image under AIRFLOW_HOME, but a deployed DAG bundle

@@ -139,7 +139,6 @@ the relevant changelogs before bumping versions.
     - [delphi_nwss](dags/delphi_nwss)
     - [delphi_pipeline_init](dags/delphi_pipeline_init)
     - [delphi_pophive](dags/delphi_pophive)
-    - [delphi_population](dags/delphi_population)
     - [delphi_quartz](dags/delphi_quartz)
   - [include](include) - Airflow includes (e.g. SQL commands, etc.)
   - [tests](tests) - Unit tests
