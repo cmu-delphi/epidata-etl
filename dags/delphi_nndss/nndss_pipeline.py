@@ -114,8 +114,10 @@ def nndss():
         trigger_rule="none_failed_min_one_success",
     )
 
-    normalize_load_table = normalize_nndss_table(config["load_table_name"], config["normalized_table_name"])
     crosswalk_table_name = resolve_crosswalk_table_task(version_id=CONST.CROSSWALK_VERSION)
+    normalize_load_table = normalize_nndss_table(
+        config["load_table_name"], config["normalized_table_name"], crosswalk_table_name
+    )
     geomapping_task = nndss_geomapping(
         normalized_table_name=config["normalized_table_name"],
         long_table_name=config["long_table_name"],

@@ -75,7 +75,7 @@ def _merge_geo_into_long_table(
 
 
 @task
-def normalize_nndss_table(from_table_name, to_table_name, **context):  # pragma: no cover
+def normalize_nndss_table(from_table_name, to_table_name, crosswalk_table_name, **context):  # pragma: no cover
     """Create a normalized table from the raw one. See normalize_nndss_table.sql."""
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
 
@@ -88,6 +88,7 @@ def normalize_nndss_table(from_table_name, to_table_name, **context):  # pragma:
             "from_table_name": from_table_name,
             "to_table_name": to_table_name,
             "excluded_locations": tuple(CONST.EXCLUDED_LOCATIONS),
+            "crosswalk_table_name": crosswalk_table_name,
             "has_flag": "m1_flag" in present_columns,
         },
         context=context,
