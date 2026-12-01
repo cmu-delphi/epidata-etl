@@ -64,7 +64,8 @@ def restate_dates(start_date: str, end_date: str) -> list[str]:
 
     The range is extended by POOL_DAYS - 1 days, because the smoothed value of
     each of those days pools counts from inside the range.
-    insert_smoothed_signal.sql re-smooths no date after the last aggregated one.
+    The last date is also the `smooth_through` bound of the smoothed signal,
+    because the extended days can have no raw records of their own.
     """
     first = date.fromisoformat(start_date)
     last = date.fromisoformat(end_date) + timedelta(days=CONST.POOL_DAYS - 1)
@@ -113,6 +114,7 @@ def quartz_restate():
         if params["end_date"] < params["start_date"]:
             raise AirflowFailException(f"end_date {params['end_date']} is before start_date {params['start_date']}.")
         source = SOURCES_BY_KEY[params["assay"]]
+        affected_dates = restate_dates(params["start_date"], params["end_date"])
 
         # Lower case, because Postgres folds table names and the cleanup pattern is case-sensitive.
         run_stamp = pendulum.now("UTC").format(GLOBAL_CONST.TIMESTAMP_FORMAT).lower()
@@ -121,7 +123,8 @@ def quartz_restate():
         return {
             "assay": source.key,
             "signal_prefix": source.signal_prefix,
-            "affected_dates": restate_dates(params["start_date"], params["end_date"]),
+            "affected_dates": affected_dates,
+            "smooth_through": affected_dates[-1],
             # Not an S3 key. Versioning reads report_ts_actual from the stamp and stores the name for audit.
             "raw_file_name": f"{CONST.PIPELINE_ID}/restate/{source.key}_{run_stamp}_{date_span}",
             "cleanup_pattern": f"{source.key}_%{table_suffix}",
@@ -174,6 +177,7 @@ def quartz_restate():
         geo_table_names=config["geo_table_names"],
         long_table_name=config["long_table_name"],
         signal_prefix=config["signal_prefix"],
+        smooth_through=config["smooth_through"],
     )
 
     @task

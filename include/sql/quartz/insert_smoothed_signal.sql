@@ -16,6 +16,10 @@
 -- date plus the POOL_DAYS - 1 days after it, up to the latest affected date),
 -- so a straggler for an old date also corrects that date's smoothed value
 -- and the smoothed values whose windows contain it.
+--
+-- params.smooth_through, when set, replaces the latest affected date as the
+-- upper bound. A restate sets it, because the dates after its range can have
+-- published smoothed values and no raw records.
 WITH today_counts AS (
     SELECT geo_value, age_group, time_value, num_tests, num_positive
     FROM {{ params.pipeline_id }}.{{ params.from_table_name }}
@@ -24,7 +28,7 @@ target_dates AS (
     SELECT DISTINCT (affected.time_value + offset_days)::date AS time_value
     FROM (SELECT DISTINCT time_value FROM today_counts) affected,
         generate_series(0, {{ params.pool_window_days }}) offset_days
-    WHERE affected.time_value + offset_days <= (SELECT MAX(time_value) FROM today_counts)
+    WHERE affected.time_value + offset_days <= {% if params.smooth_through %}'{{ params.smooth_through }}'::date{% else %}(SELECT MAX(time_value) FROM today_counts){% endif %}
 ),
 history_counts AS (
     -- Read the versioned table's own open rows directly rather than the

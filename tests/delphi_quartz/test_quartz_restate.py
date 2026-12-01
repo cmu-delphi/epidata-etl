@@ -97,7 +97,9 @@ def add_records(pg_hook, drop_label: str, time_value: str, num_tests: int, num_p
     )
 
 
-def aggregate_and_version(pg_hook, affected_dates: list[str], report_ts_nominal: str, run_label: str):
+def aggregate_and_version(
+    pg_hook, affected_dates: list[str], report_ts_nominal: str, run_label: str, smooth_through: str | None = None
+):
     """The quartz steps after accumulate: aggregate, signals, versioning ingest."""
     agg_table = f"agg_{run_label}"
     long_table = f"long_{run_label}"
@@ -127,6 +129,7 @@ def aggregate_and_version(pg_hook, affected_dates: list[str], report_ts_nominal:
         "smoothed_signal": SMOOTHED_SIGNAL,
         "min_obs": CONST.MIN_OBS,
         "pool_window_days": CONST.POOL_DAYS - 1,
+        "smooth_through": smooth_through,
     }
     run_sql_file(pg_hook, QUARTZ_SQL / "insert_raw_signal.sql", {"params": signal_params})
     run_sql_file(pg_hook, QUARTZ_SQL / "insert_smoothed_signal.sql", {"params": signal_params})
@@ -158,6 +161,19 @@ def open_value(pg_hook, signal: str, time_value: str) -> float | None:
     return row[0] if row else None
 
 
+def restate(pg_hook, start_date: str, end_date: str):
+    """The quartz_restate steps: extended dates, newest ledger report time, smoothing bound."""
+    affected_dates = restate_dates(start_date, end_date)
+    report_ts = latest_report_ts(pg_hook, dag_name=SCHEMA, pipeline_run_schema=LEDGER_SCHEMA)
+    aggregate_and_version(
+        pg_hook,
+        affected_dates,
+        report_ts.strftime("%Y-%m-%d %H:%M:%S"),
+        "restate",
+        smooth_through=affected_dates[-1],
+    )
+
+
 def test_restate_publishes_records_from_an_out_of_order_drop(quartz_schema):
     pg_hook = quartz_schema
 
@@ -174,11 +190,8 @@ def test_restate_publishes_records_from_an_out_of_order_drop(quartz_schema):
     assert open_value(pg_hook, TESTS_SIGNAL, "2026-01-01") == 60
     assert open_value(pg_hook, SMOOTHED_SIGNAL, "2026-01-07") == pytest.approx(100 * 12.5 / 121)
 
-    report_ts = latest_report_ts(pg_hook, dag_name=SCHEMA, pipeline_run_schema=LEDGER_SCHEMA)
-    assert report_ts.strftime("%Y-%m-%d") == "2026-01-08"
-    aggregate_and_version(
-        pg_hook, restate_dates("2026-01-01", "2026-01-01"), report_ts.strftime("%Y-%m-%d %H:%M:%S"), "restate"
-    )
+    assert latest_report_ts(pg_hook, dag_name=SCHEMA, pipeline_run_schema=LEDGER_SCHEMA).day == 8
+    restate(pg_hook, "2026-01-01", "2026-01-01")
 
     assert open_value(pg_hook, TESTS_SIGNAL, "2026-01-01") == 100
     assert open_value(pg_hook, POSITIVE_SIGNAL, "2026-01-01") == 16
@@ -202,3 +215,27 @@ def test_restate_publishes_records_from_an_out_of_order_drop(quartz_schema):
         ("2026-01-06", "2026-01-08", 100),
         ("2026-01-08", None, 100),
     ]
+
+
+def test_restate_corrects_smoothed_dates_that_have_no_raw_records(quartz_schema):
+    pg_hook = quartz_schema
+
+    # One drop holds 01-01 and 01-09, so it publishes smoothed values for the empty days 01-02 to 01-07.
+    add_records(pg_hook, "drop_0110_a", "2026-01-01", num_tests=60, num_positive=6)
+    add_records(pg_hook, "drop_0110_b", "2026-01-09", num_tests=60, num_positive=6)
+    aggregate_and_version(pg_hook, ["2026-01-01", "2026-01-09"], "2026-01-10", "drop_0110")
+    assert open_value(pg_hook, SMOOTHED_SIGNAL, "2026-01-07") == pytest.approx(100 * 6.5 / 61)
+
+    add_records(pg_hook, "drop_0112", "2026-01-11", num_tests=60, num_positive=6)
+    aggregate_and_version(pg_hook, ["2026-01-11"], "2026-01-12", "drop_0112")
+    add_records(pg_hook, "drop_0111", "2026-01-01", num_tests=40, num_positive=10)
+    aggregate_and_version(pg_hook, ["2026-01-01"], "2026-01-11", "drop_0111")
+    assert open_value(pg_hook, SMOOTHED_SIGNAL, "2026-01-07") == pytest.approx(100 * 6.5 / 61)
+
+    # 01-01 is the only date of the extended range 01-01 to 01-07 that has raw records.
+    restate(pg_hook, "2026-01-01", "2026-01-01")
+
+    for day in range(1, 8):
+        assert open_value(pg_hook, SMOOTHED_SIGNAL, f"2026-01-0{day}") == pytest.approx(100 * 16.5 / 101)
+    # The 01-09 window starts at 01-03, so the restate does not change it.
+    assert open_value(pg_hook, SMOOTHED_SIGNAL, "2026-01-09") == pytest.approx(100 * 6.5 / 61)

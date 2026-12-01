@@ -60,6 +60,7 @@ def insert_all_signals(
     geo_table_names: dict,
     long_table_name: str,
     signal_prefix: str,
+    smooth_through: str | None = None,
     **context,
 ):
     """Insert raw + smoothed signals for every geo_res.
@@ -82,7 +83,9 @@ def insert_all_signals(
     quartz_pipeline.py's get_affected_dates). Raw signals are inserted for
     each of those dates; smoothed signals are re-computed for each of them
     plus the following POOL_DAYS - 1 days, since a straggler changes every
-    smoothed value whose window contains its date.
+    smoothed value whose window contains its date. The re-smoothed dates stop
+    at the last date in `geo_table_names`, or at `smooth_through` (an ISO
+    date) when the caller sets it.
 
     Smoothed values do not borrow from a parent geo: an undersampled region
     is suppressed (fewer than MIN_OBS pooled tests), the same way this repo's
@@ -133,6 +136,7 @@ def insert_all_signals(
                 "smoothed_signal": CONST.signal_name(signal_prefix, "smoothed_pct_positive"),
                 "min_obs": CONST.MIN_OBS,
                 "pool_window_days": _POOL_WINDOW_DAYS,
+                "smooth_through": smooth_through,
             },
             context=context,
         )
