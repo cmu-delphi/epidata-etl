@@ -24,3 +24,6 @@ SELECT {% for key in params.columns.keys() -%}
                      WHEN Level = 'National' THEN 'us'
                 END AS geo_value
 FROM {{ params.source }}.{{ params.from_table_name }}
+-- Keep one row per (geo, pathogen, week). Smoothing and the joins downstream need this.
+-- No signal is published per subtype.
+WHERE Subtype IS NULL OR Subtype = 'Combined Type'
