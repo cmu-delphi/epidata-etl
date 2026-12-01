@@ -65,10 +65,10 @@ def get_creds(profile: Profile) -> dict:
 
 
 def get_conn(profile: Profile = Profile.local, dbname: str | None = None):
-    import psycopg2
+    import psycopg
 
     creds = get_creds(profile)
-    return psycopg2.connect(
+    conn = psycopg.connect(
         host=creds["host"],
         port=creds["port"],
         user=creds["user"],
@@ -80,6 +80,10 @@ def get_conn(profile: Profile = Profile.local, dbname: str | None = None):
         keepalives_interval=15,
         keepalives_count=4,
     )
+    # Collect server NOTICE/WARNING messages in conn.notices (see output.print_query_result).
+    conn.notices = []
+    conn.add_notice_handler(lambda d: conn.notices.append(f"{d.severity}:  {d.message_primary}"))
+    return conn
 
 
 # Profile -> (aws credentials profile name, S3 bucket).

@@ -7,6 +7,7 @@ from pathlib import Path
 from airflow.sdk import Asset
 
 from dags.common.core.constants import ASSET_SUFFIX, RUNTIME_ENVIRONMENT
+from dags.common.pipeline.nowcast.training_exclusions import GOVERNMENT_SHUTDOWN_2025
 
 _COLUMN_MAP_PATH = Path(__file__).parent / "column_map.csv"
 
@@ -64,6 +65,7 @@ CROSSWALK_VERSION: int = 20251017
 
 
 # see delphi-api-nowcasters/R/model_* for available models and params
+# genuine_training "fallback" also nowcasts horizon 0; the R default TRUE does not.
 _NOWCAST_BASE = {
     "model": "delphirf",
     # One nowcast pod per geo group; see make_nowcast_dag.
@@ -77,18 +79,50 @@ _NOWCAST_BASE = {
         "smoothed_target": False,
         "lambda": 0.1,
         "gamma": 0.1,
+        "genuine_training": "fallback",
     },
 }
 
-# ref_lag 28 is the target lag that AutoDelphiRF diagnoses for NHSN. Both target lags run until evaluation selects one.
+NOWCAST_SIGNALS = [
+    "confirmed_admissions_covid_ew",
+    "confirmed_admissions_flu_ew",
+    "confirmed_admissions_rsv_ew",
+]
+
+# AutoDelphiRF (RevRoute-pooled DelphiRF). The params are the AutoDelphiRF
+# diagnosis for NHSN: target lag 28, 189 training days, lag terms 7 and 14, and
+# Wed/Fri report-day groups. It needs smoothed=True because the daily grid
+# holds weekly totals. genuine_training "fallback" also nowcasts horizon 0,
+# from lags that are never reported; with TRUE there is no horizon 0.
+AUTODELPHIRF_DAILY_PARAMS = {
+    "temporal_resol": "daily",
+    "ref_lag": 28,
+    "training_days": 189,
+    "lagged_term_list": [7, 14],
+    "smoothed": True,
+    "weekday_groups": {"wed": ["Wed"], "fri": ["Fri"]},
+    "pool_by_geo_type": True,
+    "min_pool_rows": 200,
+    "genuine_training": "fallback",
+}
+# Variant for later evaluation: RevRoute pools the never-reported lags, instead
+# of one pool per lag ("single", the default of run_autodelphirf).
+AUTODELPHIRF_DAILY_REVROUTE_PARAMS = {**AUTODELPHIRF_DAILY_PARAMS, "unreported_pooling": "revroute"}
+
+# ref_lag 28 is the target lag that AutoDelphiRF diagnoses for NHSN. DelphiRF runs with both target lags.
 NOWCAST_CONFIGS = [
     {**_NOWCAST_BASE, "params": {**_NOWCAST_BASE["params"], "ref_lag": ref_lag}, "signal": signal}
     for ref_lag in [182, 28]
-    for signal in [
-        "confirmed_admissions_covid_ew",
-        "confirmed_admissions_flu_ew",
-        "confirmed_admissions_rsv_ew",
-    ]
+    for signal in NOWCAST_SIGNALS
+] + [
+    {
+        "model": "autodelphirf",
+        "geo_groups": _NOWCAST_BASE["geo_groups"],
+        "params": params,
+        "signal": signal,
+    }
+    for params in [AUTODELPHIRF_DAILY_PARAMS, AUTODELPHIRF_DAILY_REVROUTE_PARAMS]
+    for signal in NOWCAST_SIGNALS
 ]
 
 # Ignore these files during backfill. These can either be temporary or permanent
@@ -99,13 +133,7 @@ IGNORED_FILES = set()
 # and an optional geo_type + geo_values list. Omitting geo_type/geo_values applies the exclusion
 # to all geos.
 TRAINING_EXCLUSIONS: list[dict] = [
-    {
-        "reason": "Government shutdown: CDC stopped publishing data",
-        "start": "2025-09-27",
-        "end": "2025-11-13",
-        "geo_type": None,
-        "geo_values": None,
-    },
+    GOVERNMENT_SHUTDOWN_2025,
     {
         "reason": "Initial backfill: 4 years of data in one week",
         "start": "2024-11-20",

@@ -36,7 +36,7 @@ from dags.delphi_fluview.utils.fluview_tasks import load_sheets_to_pg
     start_date=datetime(2026, 2, 1),
     render_template_as_native_obj=True,
     catchup=False,
-    tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, CONST.PIPELINE_ID, GLOBAL_CONST.TAG_ASSET_CONSUMER],
+    tags=[GLOBAL_CONST.TAG_DATA_PIPELINE, CONST.PIPELINE_ID, GLOBAL_CONST.TAG_ASSET_CONSUMER],
     params=GLOBAL_CONST.DAG_CONTROL_PARAMS,
     template_searchpath=[
         f"{GLOBAL_CONST.BASE_SQL_PATH}/fluview",

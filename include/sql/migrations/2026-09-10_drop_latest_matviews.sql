@@ -1,5 +1,5 @@
 -- =============================================================================
--- 0008: drop the <table>_latest materialized views
+-- drop the <table>_latest materialized views
 --
 -- Versioning no longer creates or refreshes a per-table "latest" matview; the
 -- open snapshot is read directly from the versioned table

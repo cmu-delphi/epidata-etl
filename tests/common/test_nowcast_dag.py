@@ -2,6 +2,7 @@
 
 from unittest.mock import MagicMock
 
+import pytest
 from airflow.sdk import Asset
 
 from dags.common.pipeline.nowcast.dag import (
@@ -111,6 +112,43 @@ def test_dequeue_without_queue_table_does_nothing():
     hook = queue_hook(table_exists=False)
     dequeue_events(hook, "nhsn", [OUTPATIENT_1], None)
     hook.run.assert_not_called()
+
+
+@pytest.mark.parametrize("fill_methods", [["source", "ave"], None])
+def test_run_nowcast_passes_factory_arguments_to_container(monkeypatch, fill_methods):
+    calls = []
+    monkeypatch.setattr(nowcast_container, "run_nowcast_container", lambda *args, **kwargs: calls.append(kwargs))
+    nowcast_config = {"model": "delphirf", "signal": "sig", "params": {}, "geo_groups": [["state"]]}
+    nowcast_dag = make_nowcast_dag(
+        "fake_pipeline",
+        Asset("fake_pipeline_versioned"),
+        [nowcast_config],
+        versioned_table="main",
+        preferred_dow="Wed",
+        lookback_days=70,
+        fill_methods=fill_methods,
+    )
+    nowcast_dag.get_task("run_nowcast").python_callable(
+        nowcast_config=split_geo_groups([nowcast_config])[0], report_ts_nominal="2026-11-04T00:00:00+00:00"
+    )
+    assert calls[0]["fill_methods"] == fill_methods
+    assert calls[0]["versioned_table"] == "main"
+
+
+def test_run_nowcast_retries_with_delay_to_wait_for_quota():
+    nowcast_config = {"model": "delphirf", "signal": "sig", "params": {}, "geo_groups": [["state"]]}
+    nowcast_dag = make_nowcast_dag(
+        "fake_pipeline",
+        Asset("fake_pipeline_versioned"),
+        [nowcast_config],
+        versioned_table="main",
+        preferred_dow="Wed",
+        lookback_days=70,
+    )
+    run_nowcast = nowcast_dag.get_task("run_nowcast")
+    assert run_nowcast.retries > 0
+    assert run_nowcast.retry_delay.total_seconds() >= 60
+    assert run_nowcast.pool == "nowcast_containers"
 
 
 def test_resolve_config_gives_run_nowcast_kwargs_for_selected_configs(monkeypatch):

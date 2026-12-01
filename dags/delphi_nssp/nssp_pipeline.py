@@ -33,7 +33,7 @@ from dags.delphi_nssp.utils.nssp_tasks import normalize_nssp_table, nssp_geomapp
     start_date=datetime(2024, 4, 17),
     render_template_as_native_obj=True,
     catchup=False,
-    tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, CONST.PIPELINE_ID, GLOBAL_CONST.TAG_ASSET_CONSUMER],
+    tags=[GLOBAL_CONST.TAG_DATA_PIPELINE, CONST.PIPELINE_ID, GLOBAL_CONST.TAG_ASSET_CONSUMER],
     template_searchpath=[
         f"{GLOBAL_CONST.BASE_SQL_PATH}/nssp",
         f"{GLOBAL_CONST.BASE_SQL_PATH}/common",
@@ -123,6 +123,7 @@ def nssp():
         report_ts_nominal=config["report_ts_nominal"],
         raw_file_name=config["filename"],
         versioning_config=config["versioning_config"],
+        versioned_asset=CONST.VERSIONED_ASSET,
     )
 
     _cleanup = drop_temp_tables_by_pattern(

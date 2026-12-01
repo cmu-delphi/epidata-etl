@@ -16,12 +16,11 @@ ASSET_SUFFIX = "raw_asset"
 TAG_ASSET_CONSUMER = "asset_consumer"
 TAG_ASSET_GENERATOR = "asset_generator"
 TAG_BACKFILL = "backfill"
-TAG_REAL_INDICATOR = "indicator"
+TAG_DATA_PIPELINE = "data_pipeline"
 TAG_NOWCAST = "nowcast"
 TAG_UNDER_CONSTRUCTION = "under_construction"
 TAG_DEPRECATED = "deprecated"
 TAG_UTILS = "utils"
-TAG_SOCRATA = "socrata"
 
 # DAG param keys shared across pipelines.
 QUEUE_THROTTLE_ASSETS_PARAM_KEY = "queue_throttle_assets"

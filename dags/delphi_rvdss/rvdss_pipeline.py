@@ -37,7 +37,7 @@ from dags.common.pipeline.utils.helper_functions import (
     start_date=datetime(2026, 2, 1),
     render_template_as_native_obj=True,
     catchup=False,
-    tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, CONST.PIPELINE_ID, GLOBAL_CONST.TAG_ASSET_CONSUMER],
+    tags=[GLOBAL_CONST.TAG_DATA_PIPELINE, CONST.PIPELINE_ID, GLOBAL_CONST.TAG_ASSET_CONSUMER],
     template_searchpath=[
         f"{GLOBAL_CONST.BASE_SQL_PATH}/rvdss",
         f"{GLOBAL_CONST.BASE_SQL_PATH}/common",

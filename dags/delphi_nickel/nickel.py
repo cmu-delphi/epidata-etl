@@ -1,4 +1,4 @@
-"""indicator pipeline for nickel"""
+"""Data pipeline for nickel"""
 
 from datetime import datetime
 from pathlib import Path
@@ -32,7 +32,7 @@ from dags.delphi_nickel.utils.nickel_tasks import (
     start_date=datetime(2025, 12, 1),
     render_template_as_native_obj=True,
     catchup=False,
-    tags=["indicator", CONST.PIPELINE_ID],
+    tags=[GLOBAL_CONST.TAG_DATA_PIPELINE, CONST.PIPELINE_ID, GLOBAL_CONST.TAG_ASSET_CONSUMER],
     template_searchpath=[
         f"{GLOBAL_CONST.BASE_SQL_PATH}/{CONST.PIPELINE_ID}",
         f"{GLOBAL_CONST.BASE_SQL_PATH}/common/versioning",

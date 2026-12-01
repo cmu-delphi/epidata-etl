@@ -1,6 +1,8 @@
 """Tests for the nowcast registry lookups and deletes in dags/common/pipeline/nowcast/registry.py."""
 
+import importlib
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -44,6 +46,52 @@ def test_registry_params_matches_run_nowcast_r_serialization():
 def test_registry_params_without_exclusions():
     assert registry_params(CONFIG, "Sun", None)["exclusions"] == []
     assert registry_params(CONFIG, "Sun", None)["preferred_dow"] == 0
+
+
+# Params of an NSSP nowcast config, and the registry params JSON that run_nowcast.R wrote for it.
+WEEKDAY_CONFIG = {
+    "model": "autodelphirf",
+    "signal": "sig_a",
+    "params": {"temporal_resol": "daily", "ref_lag": 28, "weekday_groups": {"wed": ["Wed"], "fri": ["Fri"]}},
+}
+WEEKDAY_REGISTRY_JSON = (
+    '{"probs": [0.05, 0.1, 0.2, 0.5, 0.8, 0.9, 0.95], "ref_lag": 28, "exclusions": [], "preferred_dow": 3,'
+    ' "temporal_resol": "daily", "weekday_groups": {"fri": "Fri", "wed": "Wed"}}'
+)
+
+
+def test_registry_params_simplifies_nested_vectors():
+    assert registry_params(WEEKDAY_CONFIG, "Wed", None)["weekday_groups"] == {"wed": "Wed", "fri": "Fri"}
+
+
+def _pipeline_nowcast_constants() -> dict[str, object]:
+    """Return the nowcast configs and training exclusions of all pipelines, by ``module.name``."""
+    constants = {}
+    for path in sorted(Path("dags").glob("delphi_*/utils/*.py")):
+        module_name = ".".join(path.with_suffix("").parts)
+        if not re.search(r"NOWCAST_CONFIGS|TRAINING_EXCLUSIONS", path.read_text()):
+            continue
+        module = importlib.import_module(module_name)
+        for name, value in vars(module).items():
+            if re.fullmatch(r"\w*NOWCAST_CONFIGS|TRAINING_EXCLUSIONS", name):
+                constants[f"{module_name}.{name}"] = value
+    return constants
+
+
+def test_nowcast_configs_and_exclusions_are_ascii():
+    """Non-ASCII params make the artifact ID depend on the string encoding of R (see nowcast/AGENTS.md)."""
+    constants = _pipeline_nowcast_constants()
+    assert constants
+    non_ascii = [name for name, value in constants.items() if not json.dumps(value, ensure_ascii=False).isascii()]
+    assert non_ascii == []
+
+
+def test_registry_params_equals_the_run_nowcast_r_registry_row(pg_hook_delphi):
+    equal = pg_hook_delphi.get_first(
+        "SELECT %s::jsonb = %s::jsonb",
+        parameters=(json.dumps(registry_params(WEEKDAY_CONFIG, "Wed", None)), WEEKDAY_REGISTRY_JSON),
+    )[0]
+    assert equal
 
 
 def _cleanup(pg_hook):

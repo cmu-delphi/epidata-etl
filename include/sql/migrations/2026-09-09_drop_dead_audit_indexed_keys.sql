@@ -1,5 +1,5 @@
 -- =============================================================================
--- 0007: drop the dead *_audit_indexed_keys indices across all versioned schemas
+-- drop the dead *_audit_indexed_keys indices across all versioned schemas
 --
 -- Every audit table carries an audit_indexed_keys index covering
 --   (primary_keys..., report_ts_nominal_start, report_ts_actual,

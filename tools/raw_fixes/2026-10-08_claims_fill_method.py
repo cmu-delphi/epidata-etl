@@ -1,16 +1,16 @@
 # /// script
 # requires-python = ">=3.12"
 # dependencies = [
-#     "psycopg2-binary",
+#     "psycopg[binary]>=3.3.3",
 #     "typer",
 # ]
 # ///
-"""Driver for migration 0012 (claims fill_method '' -> 'source' / 'zero').
+"""Driver for migration 2026-09-21_claims_fill_method_source (claims fill_method '' -> 'source' / 'zero').
 
 Historical: a one-time workflow, applied on prod 2026-10-08 and kept for reference;
 see tools/raw_fixes/README.md.
 
-See include/sql/migrations/0012_claims_fill_method_source.sql for the intent. The
+See include/sql/migrations/2026-09-21_claims_fill_method_source.sql for the intent. The
 tables are billions of rows, so it walks ctid block ranges in small transactions,
 drops the fill_method indexes first so they are rebuilt once instead of doubling,
 and prints progress.
@@ -241,7 +241,7 @@ def claims_fill_method(
     ),
     yes: bool = typer.Option(False, "--yes", help="Skip the confirmation prompt in run mode."),
 ):
-    """Migration 0012: rewrite claims fill_method '' -> 'source'/'zero' in resumable ctid batches.
+    """Migration 2026-09-21_claims_fill_method_source: rewrite claims fill_method '' -> 'source'/'zero' in resumable ctid batches.
 
     Also relabels hrr rows ingested as 'zero' to 'source'. Only rows matching FM_TODO are updated, so a batch is idempotent and a killed run
     resumes with --start-block. Index definitions are saved to _local/migrations/ before dropping.
@@ -301,7 +301,9 @@ def claims_fill_method(
     if blocked:
         typer.echo(f"Refusing to run: this role cannot ALTER {blocked}.", err=True)
         raise typer.Exit(1)
-    if not yes and not typer.confirm(f"Run migration 0012 on profile '{profile.value}' for {tables}?"):
+    if not yes and not typer.confirm(
+        f"Run migration 2026-09-21_claims_fill_method_source on profile '{profile.value}' for {tables}?"
+    ):
         raise typer.Exit(1)
 
     conn.autocommit = True

@@ -192,7 +192,7 @@ def info(
     on billion-row tables.
     """
     with contextlib.closing(get_conn(profile)) as conn:
-        conn.set_session(readonly=True)
+        conn.read_only = True
         with conn.cursor() as cur:
             cur.execute(
                 "SELECT c.reltuples::bigint, pg_relation_size(c.oid), "

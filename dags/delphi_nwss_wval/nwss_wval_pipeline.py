@@ -31,7 +31,7 @@ from dags.delphi_nwss_wval.utils.nwss_wval_tasks import nwss_wval_geomapping, va
     schedule=CONST.ASSET,
     start_date=datetime(2026, 10, 1),
     catchup=False,
-    tags=[GLOBAL_CONST.TAG_REAL_INDICATOR, CONST.PIPELINE_ID, GLOBAL_CONST.TAG_ASSET_CONSUMER],
+    tags=[GLOBAL_CONST.TAG_DATA_PIPELINE, CONST.PIPELINE_ID, GLOBAL_CONST.TAG_ASSET_CONSUMER],
     template_searchpath=[
         f"{GLOBAL_CONST.BASE_SQL_PATH}/nwss_wval",
         f"{GLOBAL_CONST.BASE_SQL_PATH}/common",

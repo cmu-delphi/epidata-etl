@@ -78,10 +78,9 @@ def make_quartz_asset(source: CONST.QuartzSource):
         render_template_as_native_obj=True,
         default_args=CONST.DEFAULT_ARGS,
         tags=[
-            GLOBAL_CONST.TAG_REAL_INDICATOR,
+            GLOBAL_CONST.TAG_DATA_PIPELINE,
             GLOBAL_CONST.TAG_UNDER_CONSTRUCTION,
             f"{CONST.PIPELINE_ID}_{source.key}",
-            f"{CONST.PIPELINE_ID}_{source.key}_asset",
             GLOBAL_CONST.TAG_ASSET_GENERATOR,
         ],
         schedule=CONST.asset_schedule(source.key),
