@@ -1,0 +1,79 @@
+# GitHub requests reviews from these owners automatically.
+# The last matching pattern has priority. Keep the fallback at the top.
+# Each pipeline has its DAG directory and its SQL directory together.
+
+*                              @dshemetov @dsweber2
+
+# Shared infrastructure
+.github/                       @dsweber2 @dshemetov
+include/sql/migrations/        @dsweber2 @dshemetov
+include/sql/common/            @dshemetov @dsweber2
+dags/common/                   @dshemetov @dsweber2
+dags/common/core/              @dshemetov
+dags/common/asset/             @dshemetov
+dags/common/pipeline/hooks/    @dshemetov
+dags/common/pipeline/utils/crosswalk*.py              @dsweber2 @JavierMtzRdz
+dags/common/pipeline/utils/datadog_metrics.py         @nolangormley
+dags/common/pipeline/utils/dp_noise.py                @dshemetov @nmdefries
+
+# Nowcasting
+nowcast/                       @dsweber2
+include/sql/nowcasting/        @dsweber2
+dags/common/pipeline/nowcast/  @dsweber2
+dags/common/pipeline/versioned_asset_backfill_dag.py  @dsweber2
+dags/common/pipeline/utils/nowcast_container.py       @dsweber2
+
+# Pipelines
+dags/delphi_claims_data/       @dsweber2
+include/sql/claims/            @dsweber2
+
+dags/delphi_flusurv/           @nolangormley @nmdefries
+include/sql/flusurv/           @nolangormley @nmdefries
+
+dags/delphi_fluview/           @dshemetov @minhkhul
+include/sql/fluview/           @dshemetov @minhkhul
+
+dags/delphi_geomap/            @dshemetov @dsweber2
+include/sql/common/geomap/     @dshemetov @dsweber2
+include/sql/geo_crosswalk_manager/  @dshemetov @dsweber2
+
+dags/delphi_nchs_mortality/    @dshemetov @dsweber2
+include/sql/nchs_mortality/    @dshemetov @dsweber2
+
+dags/delphi_nhsn/              @dsweber2 @dshemetov
+include/sql/nhsn/              @dsweber2 @dshemetov
+
+dags/delphi_nickel/            @nolangormley @nmdefries
+include/sql/nickel/            @nolangormley @nmdefries
+
+dags/delphi_nndss/             @dshemetov
+include/sql/nndss/             @dshemetov
+
+dags/delphi_nrevss/            @JavierMtzRdz @dsweber2
+include/sql/nrevss/            @JavierMtzRdz @dsweber2
+
+dags/delphi_nssp/              @dsweber2 @dshemetov
+include/sql/nssp/              @dsweber2 @dshemetov
+
+dags/delphi_nwss/              @dsweber2
+include/sql/nwss_wastewater/   @dsweber2
+
+dags/delphi_nwss_wval/         @dsweber2
+include/sql/nwss_wval/         @dsweber2
+
+dags/delphi_pophive/           @nolangormley
+include/sql/pophive/           @nolangormley
+
+dags/delphi_population/        @dsweber2
+
+dags/delphi_quartz/            @nolangormley
+include/sql/quartz/            @nolangormley
+
+dags/delphi_rvdss/             @nolangormley @nmdefries
+include/sql/rvdss/             @nolangormley @nmdefries
+
+dags/delphi_sleepcycle/        @dshemetov @nmdefries
+include/sql/sleepcycle/        @dshemetov @nmdefries
+
+dags/delphi_vha_respiratory/   @JavierMtzRdz
+include/sql/vha_respiratory/   @JavierMtzRdz
