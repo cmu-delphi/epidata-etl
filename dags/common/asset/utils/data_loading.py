@@ -284,8 +284,8 @@ def concat_csvs_from_s3_to_s3(
     """Concatenate CSV objects that share one header into one object in another bucket/connection.
 
     Keeps the header of the first object and removes the header of each later
-    object. Raises ValueError if the headers are not the same. One key gives the
-    same result as load_from_s3_to_s3.
+    object. Raises ValueError if the headers are not the same. With one key, it
+    copies that object.
     """
     import tempfile
 

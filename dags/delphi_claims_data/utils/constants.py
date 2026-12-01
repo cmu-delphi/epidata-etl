@@ -168,7 +168,6 @@ VERSIONING_SCHEMA = {
     "value_columns": ["value"],
     "metadata_keys": ["signal", "fill_method", "geo_type", "geo_value"],
     "partition_values": None,
-    # "partition_values": VERSIONED_SIGNALS,
 }
 
 # Files skipped by every scan. Workarounds may be temporary or permanent, so

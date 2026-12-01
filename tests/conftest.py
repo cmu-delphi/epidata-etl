@@ -93,12 +93,6 @@ def mock_airflow_connections():
                 host="localhost",
                 password="fake_app_token",
             )
-        elif conn_id == "census_default":
-            mock_conn = Connection(
-                conn_id="census_default",
-                conn_type="generic",
-                password="testing123",
-            )
         elif conn_id == "gcp_conn_default":
             mock_conn = Connection(
                 conn_id="gcp_conn_default",
