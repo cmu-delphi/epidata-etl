@@ -52,6 +52,7 @@ def test_reconstruct_raw_row_province():
         "flu_tests": 1382.0,
         "flu_positive_tests": 8.0,
         "hpiv1_positive_tests": 20.0,
+        "hpiv_positive_tests": 31.0,
         "hpiv_tests": 1082.0,
     }
 
@@ -62,6 +63,7 @@ def test_reconstruct_raw_row_province():
     assert raw["test_flu"] == 1382.0
     assert raw["pos_flu"] == 8.0
     assert raw["pos_hpiv_1"] == 20.0
+    assert raw[CONST.HPIV_TOTAL_RAW] == 31.0
     assert raw["test_hpiv"] == 1082.0
     # Every raw column should be present (None if the signal wasn't in the row).
     assert set(raw.keys()) == set(CONST.CSV_COLUMNS.keys())

@@ -64,7 +64,7 @@ RAW_TO_SIGNAL = {
     "pos_hpiv_2": "hpiv2_positive_tests",
     "pos_hpiv_3": "hpiv3_positive_tests",
     "pos_hpiv_4": "hpiv4_positive_tests",
-    "pos_hpiv_other": "hpivother_positive_tests",
+    "pos_hpiv_untyp": "hpivother_positive_tests",
     "test_adv": "adv_tests",
     "pos_adv": "adv_positive_tests",
     "test_hmpv": "hmpv_tests",
@@ -78,10 +78,15 @@ RAW_TO_SIGNAL = {
 # Signals derived in SQL (not present as raw columns) -- see
 # include/sql/rvdss/normalize_table.sql. `flua_tests`/`flub_tests` are always
 # just copies of `flu_tests` (flu panels aren't split by subtype at the test
-# level, only at the positive-result level); `hpiv_positive_tests` is the sum
-# of the 5 HPIV subtype positive columns; every `*_pct_positive` is
+# level, only at the positive-result level); `hpiv_positive_tests` is the
+# reported HPIV total if there is one, else the sum of the 5 HPIV subtype
+# positive columns (NULL when all 5 are NULL); every `*_pct_positive` is
 # `positive/tests*100`, guarded against divide-by-zero.
 DERIVED_COPY_SIGNALS = {"flua_tests": "flu_tests", "flub_tests": "flu_tests"}
+# The live dashboard has no HPIV total column. Backfill files carry
+# production's `hpiv_positive_tests` here, because many pre-2024 reports gave a
+# total without a subtype breakdown.
+HPIV_TOTAL_RAW = "pos_hpiv"
 HPIV_SUBTYPE_SIGNALS = [
     "hpiv1_positive_tests",
     "hpiv2_positive_tests",
@@ -173,12 +178,14 @@ NATION_ABBR_TO_NAME = {"ca": "Canada"}
 # Raw load-table columns (straight from RVD_CurrentWeekTable.csv's header).
 # `date`/`week`/`weekorder` are dropped after normalize (time_value derived
 # from `date`; `week`/`weekorder` are redundant with `time_value`).
+# HPIV_TOTAL_RAW is only present in backfill files.
 CSV_COLUMNS = {
     "week": "TEXT",
     "weekorder": "TEXT",
     "date": "TEXT",
     "ReportingLaboratory": "TEXT",
     **{col: "DOUBLE PRECISION" for col in RAW_TO_SIGNAL},
+    HPIV_TOTAL_RAW: "DOUBLE PRECISION",
 }
 
 LONG_TABLE_PRIMARY_KEYS = {

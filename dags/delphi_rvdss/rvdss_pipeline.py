@@ -111,6 +111,7 @@ def rvdss():
             "raw_to_signal": CONST.RAW_TO_SIGNAL,
             "derived_copy_signals": CONST.DERIVED_COPY_SIGNALS,
             "hpiv_subtype_signals": CONST.HPIV_SUBTYPE_SIGNALS,
+            "hpiv_total_raw": CONST.HPIV_TOTAL_RAW,
             "pct_positive_pairs": CONST.PCT_POSITIVE_PAIRS,
             "all_signals": CONST.EXPECTED_SIGNALS,
             "dual_province_region_abbrs": CONST.DUAL_PROVINCE_REGION_ABBRS,

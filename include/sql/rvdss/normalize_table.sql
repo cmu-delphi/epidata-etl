@@ -8,6 +8,8 @@
 {% macro safe_num(col) -%}
 CAST(NULLIF(NULLIF(NULLIF(NULLIF(NULLIF(NULLIF(NULLIF({{ col }}, ''), 'N/A'), 'NA'), 'NC'), 'NR'), 'Not tested'), 'Not Available') AS DOUBLE PRECISION)
 {%- endmacro %}
+{# Live files have no HPIV total column; only backfill files do. #}
+ALTER TABLE {{ params.source }}.{{ params.from_table_name }} ADD COLUMN IF NOT EXISTS {{ params.hpiv_total_raw }} TEXT;
 DROP TABLE IF EXISTS {{ params.source }}.{{ params.to_table_name }};
 CREATE TABLE IF NOT EXISTS {{ params.source }}.{{ params.to_table_name }} AS
 WITH base AS (
@@ -35,7 +37,7 @@ WITH base AS (
         {% for raw, signal in params.raw_to_signal.items() -%}
         {{ safe_num(raw) }} AS {{ signal }},
         {% endfor -%}
-        1 AS _unused
+        {{ safe_num(params.hpiv_total_raw) }} AS hpiv_total_reported
     FROM {{ params.source }}.{{ params.from_table_name }}
 ),
 derived AS (
@@ -47,7 +49,12 @@ derived AS (
         {% for signal, source in params.derived_copy_signals.items() -%}
         {{ source }} AS {{ signal }},
         {% endfor -%}
-        ({% for s in params.hpiv_subtype_signals %}COALESCE({{ s }}, 0){{ " + " if not loop.last }}{% endfor %}) AS hpiv_positive_tests
+        COALESCE(
+            hpiv_total_reported,
+            CASE WHEN {% for s in params.hpiv_subtype_signals %}{{ s }} IS NULL{{ " AND " if not loop.last }}{% endfor %} THEN NULL
+                 ELSE {% for s in params.hpiv_subtype_signals %}COALESCE({{ s }}, 0){{ " + " if not loop.last }}{% endfor %}
+            END
+        ) AS hpiv_positive_tests
     FROM base
 ),
 final AS (
