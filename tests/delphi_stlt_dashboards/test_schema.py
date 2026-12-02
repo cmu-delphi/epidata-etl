@@ -470,3 +470,17 @@ def test_long_to_canonical_accepts_per_row_report_time_and_geo_level() -> None:
     validate_canonical(finalize_canonical(out))
     assert set(out["geo_level"].to_list()) == {"state", "county"}
     assert out["report_time"].unique().to_list() == [date(2026, 8, 1)]
+
+
+def test_validate_accepts_a_pull_timestamp_and_checks_the_reference_against_its_date() -> None:
+    from datetime import datetime, time, timedelta
+
+    df = finalize_canonical(_melted())
+    last = df["reference_time"].max()
+
+    def stamped(day: date) -> pl.DataFrame:
+        return df.with_columns(report_time=pl.lit(datetime.combine(day, time(23, 30)), dtype=pl.Datetime("us")))
+
+    validate_canonical(stamped(last))  # pulled late on the reference day: allowed
+    with pytest.raises(CanonicalSchemaError, match="after report_time"):
+        validate_canonical(stamped(last - timedelta(days=1)))

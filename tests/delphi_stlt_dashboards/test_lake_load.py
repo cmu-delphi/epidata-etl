@@ -29,14 +29,16 @@ def test_load_canonical_skips_unchanged_data(tmp_path):
 
     # NaN and NULL values must compare equal to themselves, or every day would look changed.
     _stage(tmp_path, d1, [1.0, float("nan"), None])
-    assert load_canonical(con, tmp_path, d1) == ["aa/s1"]
+    assert load_canonical(con, tmp_path, d1) == ["stlt_dash_aa_s1"]
     _stage(tmp_path, d2, [1.0, float("nan"), None])
     assert load_canonical(con, tmp_path, d2) == []
     _stage(tmp_path, d3, [1.0, 2.0, None])
-    assert load_canonical(con, tmp_path, d3) == ["aa/s1"]
+    assert load_canonical(con, tmp_path, d3) == ["stlt_dash_aa_s1"]
 
     versions = con.execute(f"SELECT DISTINCT report_time FROM {SNAPSHOT} ORDER BY 1").fetchall()
-    assert [v[0] for v in versions] == [d1, d3]
+    assert [v[0].date() for v in versions] == [d1, d3]
+    # Rows are stored under the lake name, not the pipeline name inside the file.
+    assert con.execute(f"SELECT DISTINCT source FROM {SNAPSHOT}").fetchall() == [("stlt_dash_aa_s1",)]
 
 
 def test_load_canonical_ingests_backfills_and_reruns(tmp_path):
@@ -50,9 +52,9 @@ def test_load_canonical_ingests_backfills_and_reruns(tmp_path):
 
     # D2 holds the same data as the newest version (D3) but is older, so it is a backfill, not a repeat.
     _stage(tmp_path, d2, [2.0])
-    assert load_canonical(con, tmp_path, d2) == ["aa/s1"]
+    assert load_canonical(con, tmp_path, d2) == ["stlt_dash_aa_s1"]
     # A rerun of an already stored date is loaded again.
-    assert load_canonical(con, tmp_path, d3) == ["aa/s1"]
+    assert load_canonical(con, tmp_path, d3) == ["stlt_dash_aa_s1"]
 
     versions = con.execute(f"SELECT DISTINCT report_time FROM {SNAPSHOT} ORDER BY 1").fetchall()
-    assert [v[0] for v in versions] == [d1, d2, d3]
+    assert [v[0].date() for v in versions] == [d1, d2, d3]

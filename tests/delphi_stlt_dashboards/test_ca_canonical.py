@@ -169,3 +169,16 @@ def test_season_total_is_one_row_per_season_at_the_season_end() -> None:
     seasonal = out.filter(pl.col("measure") == "covid_pediatric_season_death_count").sort("reference_time")
     assert seasonal["reference_time"].to_list() == [date(2025, 6, 28), date(2026, 7, 4)]
     assert seasonal["value"].to_list() == [3.0, 1.0]
+
+
+def test_report_time_is_the_utc_pull_time(monkeypatch, tmp_path) -> None:
+    from datetime import datetime
+
+    import fiftystate.common.pipeline as base
+
+    written = {}
+    monkeypatch.setattr(base, "parquet_path", lambda *a, **k: tmp_path / "canonical.parquet")
+    monkeypatch.setattr(base, "write_parquet", lambda df, path: written.update(df=df))
+    pulled = datetime(2026, 10, 23, 14, 5, 9)
+    pipeline._write_canonical(_frame([_row()]), REPORT, pulled)
+    assert written["df"]["report_time"].unique().to_list() == [pulled]

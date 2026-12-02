@@ -24,7 +24,9 @@ CODE_DIR = Path(__file__).resolve().parent
 
 @dag(
     dag_id=PIPELINE_ID,
-    schedule="0 14 * * *",
+    # Hourly while the CHHS source is flaky and the DAG is new. Unchanged data adds no lake version, so this
+    # costs only a pull; go back to once a day (e.g. "0 14 * * *") once it has settled.
+    schedule="0 * * * *",
     start_date=datetime(2026, 11, 1),
     catchup=False,
     max_active_runs=1,
@@ -37,7 +39,7 @@ def stlt_dashboards():
     # One task on purpose: the pipelines work on local disk, which tasks on
     # different workers do not share.
     @task(execution_timeout=timedelta(hours=3))
-    def run_pipelines(as_of: str, params: dict):
+    def run_pipelines(params: dict, dag_run=None):
         from airflow.providers.amazon.aws.hooks.s3 import S3Hook
 
         from dags.common.pipeline.ducklake.connection import (
@@ -46,7 +48,10 @@ def stlt_dashboards():
             lake_config_from_airflow,
         )
         from dags.common.pipeline.ducklake.tables import ensure_tables
+        from dags.delphi_stlt_dashboards.utils.eastern import eastern_date
 
+        # Folders and files are named by the Eastern date of the run (docs/STLT_DASHBOARDS_MIGRATION.md).
+        as_of = eastern_date(dag_run.run_after).isoformat()
         hook = S3Hook(aws_conn_id=GLOBAL_CONST.AWS_CONN_ID)
         bucket = GLOBAL_CONST.AWS_S3_BUCKET
         data_dir = Path(tempfile.mkdtemp(prefix="stlt_dashboards_"))
@@ -77,7 +82,7 @@ def stlt_dashboards():
         if result.returncode != 0:
             raise RuntimeError(f"run_all exited {result.returncode}; see the log for failed pipelines")
 
-    run_pipelines(as_of="{{ dag_run.run_after | ds }}")
+    run_pipelines()
 
 
 stlt_dashboards()

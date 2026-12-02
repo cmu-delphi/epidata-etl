@@ -1,6 +1,6 @@
 """Snapshot and archive ingest, against a real local DuckLake (file catalog, no mocks)."""
 
-from datetime import date
+from datetime import date, datetime
 
 import polars as pl
 import pytest
@@ -46,7 +46,7 @@ def snapshot_file(tmp_path, report_time, rows, state="aa", source="s1"):
     ]
     schema = {c: pl.String for c in CANONICAL_COLUMNS} | {
         "reference_time": pl.Date,
-        "report_time": pl.Date,
+        "report_time": pl.Datetime("us") if isinstance(report_time, datetime) else pl.Date,
         "value": pl.Float64,
     }
     path = tmp_path / f"{state}_{source}_{report_time}_{len(list(tmp_path.glob('*.parquet')))}.parquet"
@@ -123,7 +123,7 @@ def test_patching_mid_history_replays_later_versions(con, tmp_path):
     assert archive_rows(con, D3) == (2, 0)
     # A version that arrives late, between the two: x already had its final value, y did not exist yet.
     replayed = load(con, tmp_path, D2, [("cases", "x", None, 9.0)])
-    assert replayed == [D2, D3]
+    assert [v.date() for v in replayed] == [D2, D3]
     assert archive_rows(con, D2) == (1, 0)
     assert archive_rows(con, D3) == (1, 0)  # only y is new at D3 now
     for d in (D1, D2, D3):
@@ -160,3 +160,14 @@ def test_snapshot_for_the_wrong_pipeline_or_date_is_rejected(con, tmp_path):
         ingest_run(con, path, "bb", "s1", D1)
     with pytest.raises(SnapshotError):
         ingest_run(con, path, "aa", "s1", D2)
+
+
+def test_versions_keep_their_time_of_day_in_the_snapshot_and_the_archive(con, tmp_path):
+    """Two pulls on one day are two versions, and the archive stores the same timestamp as the snapshot."""
+    morning, afternoon = datetime(2026, 2, 3, 9, 0, 0), datetime(2026, 2, 3, 16, 30, 0)
+    load(con, tmp_path, morning, [("m", "x", None, 1.0)])
+    load(con, tmp_path, afternoon, [("m", "x", None, 2.0)])
+    for table in (SNAPSHOT, ARCHIVE):
+        times = [r[0] for r in con.execute(f"SELECT report_time FROM {table} ORDER BY 1").fetchall()]
+        assert times == [morning, afternoon]
+    verify_version(con, "aa", "s1", afternoon)

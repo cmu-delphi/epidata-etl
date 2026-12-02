@@ -148,6 +148,7 @@ class CaRespiratoryDashboardPipeline(Pipeline):
     state: str = "ca"
     source: str = "respiratory_dashboard"
     output_name: str = "respiratory_dashboard"
+    report_time_is_pull_time: bool = True
     dashboard_urls = {
         "Respiratory Virus Report": "https://www.cdph.ca.gov/Programs/CID/DCDC/Pages/RespiratoryVirusReport.aspx",
         "Data download (CHHS)": "https://data.chhs.ca.gov/dataset/6724b36f-b89e-4fa7-9cbb-290526894511",

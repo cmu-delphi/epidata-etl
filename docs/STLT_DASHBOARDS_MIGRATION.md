@@ -52,7 +52,7 @@ waits. The stack is ordered so CA can merge alone:
 
 1. `dags/common/pipeline/ducklake/`: connection, tables, snapshot and archive ingest.
 2. CA port: `src/fiftystate`, `projects/ca`, `scripts/run_all.py`, the shared tests, and the DAG.
-   The daily DAG (`0 14 * * *`, unpaused) runs `run_all`, loads each canonical file it wrote into the
+   The DAG (hourly for now, `0 * * * *`, unpaused; once a day, `0 14 * * *`, once it has settled) runs `run_all`, loads each canonical file it wrote into the
    DuckLake (`utils/lake_load.py`), then pushes state to S3. A pipeline whose data equals its newest
    stored snapshot is not loaded again, so weekly sources get a version only when they change.
 3. This note and the ducklake README, which record the design, the current state and what is left.
@@ -202,6 +202,28 @@ signals as `value`, trend text as `value_text`, nulls dropped), loaded with `ing
 - `stlt_dash` source prefix dispatches to it from `/snapshot/` and `/archive/`; stubs first, tested against a small local fixture lake.
 - Decide the response columns early (canonical to API names, and where `stratum` lands).
 - Later: parquet or redirect-based archive downloads behind a CDN, and a byte-based rate limit.
+
+## Report time and folder dates (decision, 2026-12-01)
+
+- **`report_time` is the UTC time of the pull**, a naive UTC timestamp, as for the other pipelines (`docs/REPORT_TIME.md`). The lake's `report_time` is a TIMESTAMP. A pipeline opts in with `report_time_is_pull_time = True` (CA does); the base class then stamps the canonical frame in `_write_canonical`. Other pipelines still write the run date, which the lake loader reads as midnight UTC.
+- **`as_of`, the date that names folders and files, is the Eastern (America/New_York) date of the run.** The DAG computes it from `dag_run.run_after`.
+  - *Assumption:* the team and nearly all publishing agencies are on the US East coast, and nothing is dropped late in the Eastern evening.
+  - *Consequence:* a pull after about 19:00 EST has a UTC stamp on the next day. If it were stamped into a UTC-dated folder, NSSP's late-file rule (`nominal_ts_from_key`) would clamp it to 23:59:59 of the folder day. That is acceptable for a rare late patch, but it is a real edge, so revisit it if evening pulls become normal.
+- **cast-api reads date bounds as whole days**: `snapshot_date=d` and `report_time_query=<=d` include every report before `d+1`, so a day's snapshot is its last report. Report times are served as stored; a value at exactly midnight is served at noon.
+- **Not done yet:** the raw file is not stamped with the pull time (NSSP puts it in the S3 key). Canonical files carry their own `report_time`, so the lake can be rebuilt from them, but a rebuild from raw alone would get a new pull time.
+
+## TODO next (other pipelines and clean-up; deliberately not part of the CA release)
+
+- Set `report_time_is_pull_time = True` on each other STLT pipeline and update their tests; the base already supports it.
+- Stamp the pull time into the raw artifact (NSSP-style S3 key) and read it back, so a rebuild from raw reproduces `report_time`.
+- Rename the canonical `source` column to `pipeline_id` and revisit the canonical schema against this repo's conventions.
+- API key gating for the `stlt_dash` sources in cast-api. Today they are open: `authorize_source` passes any `stlt_dash*` name, `/metadata/` reports `restricted: false`, and only the anonymous rate limit applies (3 requests a minute without a key). Decide which sources need a key, then map them to roles. Roles are keyed by exact source name (`SOURCE_TO_ALLOWED_ROLES`), and lake source names are open-ended, so this needs a prefix or pattern rule. `/metadata/`'s `restricted` and `accessible` fields should follow, and so should the access log.
+- `/schema/`, `/aux_data/` and the other discovery endpoints in cast-api for lake sources (`/metadata/` is done).
+- Re-check the evening-pull edge above once real publishing times are known.
+
+## Source naming (subject to revision)
+
+Rows land in the lake under `stlt_dash_<state>_<pipeline>` (CA: `stlt_dash_ca_respiratory_dashboard`), built by `lake_source()` in `dags/delphi_stlt_dashboards/utils/lake_load.py`. That is the `source` cast-api serves; its `stlt_dash` prefix is what routes a request to the lake. The raw and canonical files keep the pipeline's own name, so the lake can be dropped and rebuilt from the canonical files under any naming scheme. The naming and the canonical schema are expected to change as more pipelines move here.
 
 ## Later, not blocking
 

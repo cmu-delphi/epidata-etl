@@ -37,9 +37,17 @@ class ArchiveMismatchError(RuntimeError):
 
 
 def write_snapshot(
-    con: duckdb.DuckDBPyConnection, parquet_path: str | Path, state: str, source: str, report_time: date
+    con: duckdb.DuckDBPyConnection,
+    parquet_path: str | Path,
+    state: str,
+    source: str,
+    report_time: date,
+    file_source: str | None = None,
 ) -> int:
     """Replace the snapshot for (state, source, report_time) with a canonical parquet file.
+
+    The file's own `source` column must equal `file_source` (default: `source`); the rows are
+    stored under `source`, so the lake name can differ from the name inside the file.
 
     Raises SnapshotError, before writing anything, if the file is empty, has the
     wrong columns, mixes report_times or pipelines, or has duplicate keys.
@@ -55,10 +63,10 @@ def write_snapshot(
     stray = con.execute(
         "SELECT count(*) FROM incoming WHERE state IS DISTINCT FROM ? OR source IS DISTINCT FROM ? "
         "OR report_time IS DISTINCT FROM ?",
-        [state, source, report_time],
+        [state, file_source or source, report_time],
     ).fetchone()[0]
     if stray:
-        raise SnapshotError(f"{stray} rows are not for {state}/{source} at report_time {report_time}")
+        raise SnapshotError(f"{stray} rows are not for {state}/{file_source or source} at report_time {report_time}")
     dupes = con.execute(
         f"SELECT count(*) FROM (SELECT 1 FROM incoming GROUP BY {_KEY} HAVING count(*) > 1)"
     ).fetchone()[0]
@@ -68,7 +76,10 @@ def write_snapshot(
     con.execute(
         f"DELETE FROM {SNAPSHOT} WHERE state = ? AND source = ? AND report_time = ?", [state, source, report_time]
     )
-    con.execute(f"INSERT INTO {SNAPSHOT} BY NAME SELECT {_COLS} FROM incoming")
+    con.execute(
+        f"INSERT INTO {SNAPSHOT} BY NAME "
+        f"SELECT {_COLS} FROM (SELECT * REPLACE ('{_lit(source)}' AS source) FROM incoming)"
+    )
     return n_rows
 
 
@@ -106,7 +117,7 @@ def materialize_version(con: duckdb.DuckDBPyConnection, state: str, source: str,
         WITH n AS (SELECT *, TRUE AS _in FROM {SNAPSHOT} WHERE state = ? AND source = ? AND report_time = ?),
              p AS (SELECT *, TRUE AS _in FROM {SNAPSHOT} WHERE state = ? AND source = ? AND {prev_filter})
         SELECT {key_out},
-               CAST(? AS DATE) AS report_time,
+               CAST(? AS TIMESTAMP) AS report_time,
                n.value, n.value_text,
                n._in IS NULL AS is_deleted
         FROM n FULL OUTER JOIN p ON {on}
@@ -142,9 +153,9 @@ def verify_version(con: duckdb.DuckDBPyConnection, state: str, source: str, repo
     """
     snap = (
         f"SELECT {_KEY}, value, value_text FROM {SNAPSHOT} "
-        f"WHERE state = '{_lit(state)}' AND source = '{_lit(source)}' AND report_time = DATE '{report_time}'"
+        f"WHERE state = '{_lit(state)}' AND source = '{_lit(source)}' AND report_time = TIMESTAMP '{report_time}'"
     )
-    asof = archive_as_of_sql(f"'{_lit(state)}'", f"'{_lit(source)}'", f"DATE '{report_time}'")
+    asof = archive_as_of_sql(f"'{_lit(state)}'", f"'{_lit(source)}'", f"TIMESTAMP '{report_time}'")
     missing = con.execute(f"SELECT count(*) FROM (({snap}) EXCEPT ({asof}))").fetchone()[0]
     extra = con.execute(f"SELECT count(*) FROM (({asof}) EXCEPT ({snap}))").fetchone()[0]
     if missing or extra:
@@ -177,7 +188,12 @@ def replay_archive(con: duckdb.DuckDBPyConnection, state: str, source: str, from
 
 
 def ingest_run(
-    con: duckdb.DuckDBPyConnection, parquet_path: str | Path, state: str, source: str, report_time: date
+    con: duckdb.DuckDBPyConnection,
+    parquet_path: str | Path,
+    state: str,
+    source: str,
+    report_time: date,
+    file_source: str | None = None,
 ) -> list[date]:
     """Load one pipeline run's canonical output: write the snapshot, then update the archive.
 
@@ -187,7 +203,7 @@ def ingest_run(
     """
     con.execute("BEGIN")
     try:
-        write_snapshot(con, parquet_path, state, source, report_time)
+        write_snapshot(con, parquet_path, state, source, report_time, file_source)
         versions = replay_archive(con, state, source, report_time)
         con.execute("COMMIT")
     except BaseException:

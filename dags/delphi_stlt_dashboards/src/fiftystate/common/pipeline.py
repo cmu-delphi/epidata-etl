@@ -26,7 +26,7 @@ from __future__ import annotations
 import logging
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -55,6 +55,10 @@ class Pipeline(ABC):
     staleness_days: int | None = None  # yellow when max data date older; default 2*cadence+7
     date_column: str | None = None  # override auto-detection of the data-date column
     validate_on_run: bool = True
+    # True: canonical `report_time` is the UTC time the data was pulled (a naive UTC datetime), and the
+    # run date `as_of` (an Eastern date) only names folders and files. False: `report_time` stays whatever
+    # `to_canonical` wrote, normally the run date.
+    report_time_is_pull_time: bool = False
     # Reviewer links, name -> URL. Rules in projects/README.md.
     dashboard_urls: ClassVar[dict[str, str]] = {}
 
@@ -127,7 +131,9 @@ class Pipeline(ABC):
         del frames, as_of
         return None
 
-    def _write_canonical(self, frames: dict[str, pl.DataFrame], as_of: date | None) -> str | None:
+    def _write_canonical(
+        self, frames: dict[str, pl.DataFrame], as_of: date | None, pulled_at: datetime | None = None
+    ) -> str | None:
         """Convert + validate + persist the canonical frame, if implemented.
 
         Validation failure here is fatal to the run, unlike `_validate()`'s
@@ -140,6 +146,9 @@ class Pipeline(ABC):
         canonical = self.to_canonical(frames, as_of=as_of)
         if canonical is None:
             return None
+        if self.report_time_is_pull_time:
+            pulled_at = pulled_at or datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
+            canonical = canonical.with_columns(report_time=pl.lit(pulled_at, dtype=pl.Datetime("us")))
         validate_canonical(canonical, name=f"{self.pipeline_id} canonical")
         as_of_str = as_of.isoformat() if as_of else None
         path = str(parquet_path(self.state, self.source, layer="canonical", name="canonical", as_of=as_of_str))
@@ -218,7 +227,8 @@ class Pipeline(ABC):
         Unmigrated pipelines override run() entirely and never reach this
         implementation.
         """
-        del kwargs  # reserved for Airflow context / future overrides
+        # The pull time stamps the version; callers (tests, replays) may pass one in.
+        pulled_at = kwargs.get("pulled_at") or datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
         as_of = as_of or date.today()
         ensure_data_dirs()
         logger.info("starting pipeline %s as_of=%s", self.pipeline_id, as_of)
@@ -245,7 +255,7 @@ class Pipeline(ABC):
         transformed = self.transform(self.parse(raw, as_of=as_of), as_of=as_of)
         path = self.load(transformed, as_of=as_of)
         frames = transformed if isinstance(transformed, dict) else {self.output_name: transformed}
-        self._write_canonical(frames, as_of)
+        self._write_canonical(frames, as_of, pulled_at)
         # Only now — after load() and the canonical conversion have succeeded —
         # does this digest become the dedup baseline, so a failed conversion is
         # retried on the next run instead of skipped.

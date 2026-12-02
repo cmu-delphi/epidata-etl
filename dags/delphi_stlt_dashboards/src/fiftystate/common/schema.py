@@ -17,8 +17,9 @@ Design decisions worth knowing:
   `epiweek_ending()`. This makes cross-source comparison a plain join.
 - **`report_time` is when the *data* was published, not when we fetched**,
   where the source exposes it. Most sources overwrite in place and carry no
-  version axis, so `report_time = as_of` (the `snapshot_at_fetch` strategy in
-  notes/spec-schema.md) is the honest default and the fallback.
+  version axis, so the pull itself is the version: `report_time` is the UTC time
+  of the pull (naive datetime, `snapshot_at_fetch` in notes/spec-schema.md) for
+  pipelines with `report_time_is_pull_time`, and the run date `as_of` otherwise.
 - **Units live in the measure name**, not a column: a measure ends in one of
   `MEASURE_UNIT_SUFFIXES`. One column fewer, and it makes an accidental
   count/rate mixup a name collision rather than a silent unit error.
@@ -56,7 +57,9 @@ CANONICAL_SCHEMA: dict[str, pl.DataType] = {
     "stratum": pl.String,  # nullable; "age=0-17;sex=female" or None for "all"
     "time_type": pl.String,  # one of TIME_TYPES
     "reference_time": pl.Date,  # period END date (week-ending for weekly)
-    "report_time": pl.Date,  # when this value was published (as_of fallback)
+    # Date when only the run date is known; Datetime (naive UTC) when it is the UTC time of the pull, which is
+    # what a pipeline with `report_time_is_pull_time` writes. validate_canonical accepts both.
+    "report_time": pl.Date,
     "value": pl.Float64,  # nullable; numeric measures
     "value_text": pl.String,  # nullable; categorical measures (activity levels)
 }
@@ -339,7 +342,9 @@ def melt_to_canonical(
         # A literal covers snapshot_at_fetch (most sources); a column/expression
         # supports sources that publish a genuine per-row publish date.
         "report_time": (
-            pl.lit(report_time, dtype=pl.Date)
+            pl.lit(report_time, dtype=pl.Datetime("us"))
+            if isinstance(report_time, _dt.datetime)
+            else pl.lit(report_time, dtype=pl.Date)
             if isinstance(report_time, _dt.date)
             else as_expr(report_time).cast(pl.Date)
         ),
@@ -421,7 +426,9 @@ def long_to_canonical(
         time_type=pl.lit(time_type) if isinstance(time_type, str) else time_type.cast(pl.String),
         reference_time=as_expr(reference_time).cast(pl.Date),
         report_time=(
-            pl.lit(report_time, dtype=pl.Date)
+            pl.lit(report_time, dtype=pl.Datetime("us"))
+            if isinstance(report_time, _dt.datetime)
+            else pl.lit(report_time, dtype=pl.Date)
             if isinstance(report_time, _dt.date)
             else as_expr(report_time).cast(pl.Date)
         ),
@@ -526,7 +533,8 @@ def validate_canonical(df: pl.DataFrame, *, name: str = "frame") -> pl.DataFrame
         errors.append(f"columns are {tuple(df.columns)}, expected {CANONICAL_COLUMNS}")
     else:
         for column, dtype in CANONICAL_SCHEMA.items():
-            if df.schema[column] != dtype:
+            allowed = (pl.Date, pl.Datetime("us")) if column == "report_time" else (dtype,)
+            if df.schema[column] not in allowed:
                 errors.append(f"column {column!r} has dtype {df.schema[column]}, expected {dtype}")
 
     if errors:  # dtype/shape problems make the row-level checks meaningless
@@ -577,7 +585,8 @@ def validate_canonical(df: pl.DataFrame, *, name: str = "frame") -> pl.DataFrame
             errors.append(f"{duplicates} duplicate rows on KEY_COLUMNS; worst: {sample}")
 
         # A season's reference_time is its scheduled end, which is still ahead while it is in progress.
-        future = df.filter((pl.col("reference_time") > pl.col("report_time")) & (pl.col("time_type") != "season")).height
+        report_date = pl.col("report_time").dt.date() if df.schema["report_time"] != pl.Date else pl.col("report_time")
+        future = df.filter((pl.col("reference_time") > report_date) & (pl.col("time_type") != "season")).height
         if future:
             errors.append(f"{future} rows have reference_time after report_time")
 

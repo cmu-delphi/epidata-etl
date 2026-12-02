@@ -32,7 +32,7 @@ CANONICAL_COLUMNS = (*SERIES_KEY, "report_time", *VALUE_COLUMNS)
 
 _CANONICAL_DDL = """
     state VARCHAR, source VARCHAR, measure VARCHAR, geo_level VARCHAR, geo VARCHAR,
-    stratum VARCHAR, time_type VARCHAR, reference_time DATE, report_time DATE,
+    stratum VARCHAR, time_type VARCHAR, reference_time DATE, report_time TIMESTAMP,
     value DOUBLE, value_text VARCHAR
 """
 # Data for one pipeline is always read and rewritten together.
