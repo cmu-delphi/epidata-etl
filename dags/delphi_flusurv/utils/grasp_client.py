@@ -98,12 +98,6 @@ def epiweek_to_time_value(epiweek: int) -> date:
     return Week(year, week, system="cdc").enddate()
 
 
-def date_to_epiweek(d: date) -> int:
-    """Return the (CDC/MMWR) epiweek (YYYYWW) containing the given date."""
-    week = Week.fromdate(d, system="cdc")
-    return week.year * 100 + week.week
-
-
 def parse_loaddatetime(loaddatetime: str) -> date:
     """Parse GRASP's `loaddatetime` field, e.g. "Aug 26, 2023"."""
     return datetime.strptime(loaddatetime, "%b %d, %Y").date()

@@ -54,15 +54,6 @@ airflow:
 
           }
         }
-    - conn_id: census_conn_id
-      conn_type: http
-      conn_host:
-      conn_extra: >
-        {
-          "X-App-token": ""
-        }
-    - conn_id: census_default
-      conn_type: generic
     - conn_id: ftp_delphi_default
       conn_type: ssh
       conn_host: ftp.delphi.cmu.edu

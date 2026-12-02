@@ -49,9 +49,8 @@ def resolve_crosswalk_table(
 def resolve_crosswalk_table_task(version_id: int | str, pg_conn_id: str = "postgres_default") -> str:
     """Airflow task wrapper around `resolve_crosswalk_table`.
 
-    DAGs feed the XCom output into `GeomapOperator.crosswalk_table_name` (or
-    pass it directly to `run_geomap`), keeping the version pin in the DAG's
-    constants and the table lookup at task time.
+    DAGs pass the XCom output to `run_geomap`, keeping the version pin in the
+    DAG's constants and the table lookup at task time.
     """
     return resolve_crosswalk_table(
         pg_hook=PostgresHook(postgres_conn_id=pg_conn_id),

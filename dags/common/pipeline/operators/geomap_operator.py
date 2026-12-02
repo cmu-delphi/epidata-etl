@@ -1,4 +1,4 @@
-"""Operator for mapping between different geographic levels.
+"""Map data between different geographic levels.
 
 See https://github.com/cmu-delphi/epidata-etl/wiki/Geomapping-Documentation
 for architecture details and instructions on adding new geographic types.
@@ -6,8 +6,6 @@ for architecture details and instructions on adding new geographic types.
 
 from pathlib import Path
 from typing import Literal, get_args, overload
-
-from airflow.sdk import BaseOperator
 
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 
@@ -216,76 +214,3 @@ def run_geomap(
         context=context,
     )
     return None
-
-
-class GeomapOperator(BaseOperator):
-    """Airflow operator that wraps run_geomap() for use in DAG definitions.
-
-    See ``run_geomap`` for full parameter documentation.
-    """
-
-    # crosswalk_table_name is templated so DAGs can pipe the XCom output of
-    # resolve_crosswalk_table_task into it.
-    template_fields = (
-        "from_table_name",
-        "to_table_name",
-        "crosswalk_table_name",
-        "filter_conditions",
-    )
-
-    def __init__(
-        self,
-        conn_id: str,
-        source: str,
-        rate_like: bool,
-        missing_fill_ave: bool,
-        from_table_name: str,
-        to_table_name: str,
-        from_code: LIT_GEO_TYPES,
-        to_code: LIT_GEO_TYPES,
-        data_col: str | list[str],
-        group_by_cols: list[str],
-        crosswalk_table_name: str,
-        filter_conditions: str = "TRUE",
-        from_geo_col: str = "geo_value",
-        to_geo_col: str = "geo_value",
-        data_col_to: str | list[str] = "value",
-        **kwargs,
-    ):
-        super().__init__(**kwargs)
-        self.conn_id = conn_id
-        self.source = source
-        self.rate_like = rate_like
-        self.missing_fill_ave = missing_fill_ave
-        self.from_table_name = from_table_name
-        self.to_table_name = to_table_name
-        self.from_code = from_code
-        self.to_code = to_code
-        self.data_col = data_col
-        self.group_by_cols = group_by_cols
-        self.filter_conditions = filter_conditions
-        self.from_geo_col = from_geo_col
-        self.to_geo_col = to_geo_col
-        self.crosswalk_table_name = crosswalk_table_name
-        self.data_col_to = data_col_to
-
-    def execute(self, context):
-        pg_hook = PostgresHookDelphi(postgres_conn_id=self.conn_id)
-        run_geomap(
-            pg_hook=pg_hook,
-            context=context,
-            source=self.source,
-            rate_like=self.rate_like,
-            missing_fill_ave=self.missing_fill_ave,
-            from_table_name=self.from_table_name,
-            to_table_name=self.to_table_name,
-            from_code=self.from_code,
-            to_code=self.to_code,
-            data_col=self.data_col,
-            group_by_cols=self.group_by_cols,
-            filter_conditions=self.filter_conditions,
-            from_geo_col=self.from_geo_col,
-            to_geo_col=self.to_geo_col,
-            crosswalk_table_name=self.crosswalk_table_name,
-            data_col_to=self.data_col_to,
-        )

@@ -8,4 +8,3 @@
 # !dag_to_deploy1/* # whitelist
 # !dag_to_deploy2/* # whitelist
 
-delphi_population/*

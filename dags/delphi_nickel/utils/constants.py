@@ -33,8 +33,6 @@ MAX_LOOKBACK_DAYS = 14
 ASSET_NAME = f"{PIPELINE_ID}_{GLOBAL_CONST.ASSET_SUFFIX}"
 ASSET = Asset(ASSET_NAME)
 
-TIMETYPE = "day"
-
 RAW_LOCATION_COLUMNS = {
     "state": "text",
     "zip": "text",
