@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 from datetime import date, datetime
+from pathlib import Path
 
 from fiftystate.common.logging import setup_logging
 from fiftystate.registry import discover_pipelines
@@ -39,6 +41,11 @@ def _build_parser() -> argparse.ArgumentParser:
         dest="as_of",
         metavar="YYYY-MM-DD",
         help="Logical date for extract/transform (backfills, Airflow ds)",
+    )
+    parser.add_argument(
+        "--failures-file",
+        metavar="PATH",
+        help="Write a JSON list of 'pipeline_id: error' strings here (for the Airflow task's error message)",
     )
     parser.add_argument(
         "--list",
@@ -110,14 +117,16 @@ def run_all(argv: list[str] | None = None) -> int:
             log.info("completed %s → %s", pipeline.pipeline_id, path)
             ran += 1
         except Exception as exc:
-            msg = f"{pipeline.pipeline_id}: {exc}"
+            msg = f"{pipeline.pipeline_id}: {str(exc)[:300]}"
             log.exception("pipeline failed: %s", pipeline.pipeline_id)
             errors.append(msg)
             if args.fail_fast:
-                return 1
+                break
 
+    if args.failures_file:
+        Path(args.failures_file).write_text(json.dumps(errors))
     if errors:
-        log.error("%d pipeline(s) failed", len(errors))
+        log.error("%d pipeline(s) failed:\n  %s", len(errors), "\n  ".join(errors))
         return 1
 
     log.info("finished %d pipeline(s)", ran)
