@@ -115,17 +115,28 @@ def connect_lake(
     return con
 
 
-def ensure_catalog_schema(cfg: LakeConfig) -> None:
+def ensure_catalog_schema(cfg: LakeConfig, reader_role: str = "cast_api_read") -> None:
     """Create the Postgres schema holding the catalog tables, if the catalog is in Postgres.
 
-    DuckLake creates its metadata tables on first attach but not the schema.
+    DuckLake creates its metadata tables on first attach but not the schema. The reader role
+    (cast-api) gets USAGE and SELECT on it; the grant is skipped where the role does not exist
+    (local dev) and is repeated on every call, which covers tables created after the first one.
     """
     if not cfg.catalog.startswith("postgres:"):
         return
     import psycopg
+    from psycopg import sql
 
+    schema, role = sql.Identifier(cfg.metadata_schema), sql.Identifier(reader_role)
     with psycopg.connect(cfg.catalog.removeprefix("postgres:"), autocommit=True) as pg:
-        pg.execute(f'CREATE SCHEMA IF NOT EXISTS "{cfg.metadata_schema}"')
+        pg.execute(sql.SQL("CREATE SCHEMA IF NOT EXISTS {}").format(schema))
+        if pg.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", [reader_role]).fetchone():
+            for stmt in (
+                "GRANT USAGE ON SCHEMA {s} TO {r}",
+                "GRANT SELECT ON ALL TABLES IN SCHEMA {s} TO {r}",
+                "ALTER DEFAULT PRIVILEGES IN SCHEMA {s} GRANT SELECT ON TABLES TO {r}",
+            ):
+                pg.execute(sql.SQL(stmt).format(s=schema, r=role))
 
 
 def lake_config_from_airflow(
