@@ -239,6 +239,12 @@ Still open: county smoothing only emits for counties with tests on the target da
 
 Fixed with a new `propagate_correction_if_needed` task (`quartz_pipeline.py`): checks whether this run's own `report_ts_nominal` is already behind `MAX(report_ts_nominal)` in `versioning.pipeline_runs`; if so, re-submits the same corrected rows at that later date, reusing `versioning.run_versioning_ingest` directly (the same ingest SQL `versioning_ingest_task` itself calls) rather than a second full `make_versioning_tasks` task group -- the queue/refresh/finalize/dequeue machinery in that group coordinates *separate* drops against each other, which isn't what this is. Verified against the exact same real example: re-triggered the Aug 2nd drop a second time, and the currently-open value for county 01073/2026-07-31 went from 0.962 to the correct 3.848, fully traceable in `main_audit` (`raw_file_name = 'propagated-correction:<run_id>'`). Confirmed it only fires when actually needed -- across 42 real pipeline runs, exactly 1 propagation event, the one deliberate out-of-order reprocess used to test it. One accepted residual risk, not fully eliminated: this task's own `max_active_tis_per_dag=1` self-serializes it, but doesn't extend to *another* run's normal `versioning_ingest_task`, so the two could in principle still overlap -- accepted given how narrow this path is. Full writeup in `docs/raw_accumulation_proposal.md`.
 
+**2026-12-01: `propagate_correction_if_needed` no longer exists.**
+The 2026-09-11 refactor that moved the raw table into the pipeline (181f6b8d) dropped the task, so an out-of-order run again leaves the open values stale.
+The manual `quartz_restate` DAG (`quartz_restate.py`) replaces it.
+It re-aggregates a range of test dates from `quartz_raw_records` and versions the result at the newest report time in the ledger.
+Run it after any replay of a drop that is older than the newest versioned drop.
+
 ### Indicator sets (default is 1 source-pathogen combo = 1 set)
 
 <!--
