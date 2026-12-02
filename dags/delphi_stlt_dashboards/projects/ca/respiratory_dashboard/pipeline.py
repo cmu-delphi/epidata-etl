@@ -158,7 +158,11 @@ class CaRespiratoryDashboardPipeline(Pipeline):
         return pl.read_csv(io.BytesIO(content), infer_schema_length=0)
 
     def pull_raw(self, as_of: date | None = None) -> RawArtifact:
-        return RawArtifact(parts={"data.csv": fetch_bytes(_URL)})
+        content = fetch_bytes(_URL)
+        # During portal outages the CSV URL redirects to an HTML status page with a 200.
+        if content.lstrip()[:15].lower().startswith((b"<!doctype html", b"<html")):
+            raise RuntimeError(f"CHHS served an HTML page instead of the CSV (portal outage?): {_URL}")
+        return RawArtifact(parts={"data.csv": content})
 
     def parse(self, raw: RawArtifact, as_of: date | None = None) -> pl.DataFrame:
         return self._parse(raw.parts["data.csv"])

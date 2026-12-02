@@ -4,6 +4,7 @@ The pipeline code lives next to this file (`src/`, `projects/`, `scripts/`) and
 is run as a subprocess so the scheduler never imports it. See AGENTS.md.
 """
 
+import json
 import os
 import shutil
 import subprocess
@@ -57,7 +58,9 @@ def stlt_dashboards():
         data_dir = Path(tempfile.mkdtemp(prefix="stlt_dashboards_"))
         try:
             pull_state(hook, bucket, data_dir)
+            failures_file = data_dir / "failures.json"
             cmd = [sys.executable, "scripts/run_all.py", "--no-fail-fast", "--as-of", as_of]
+            cmd += ["--failures-file", str(failures_file)]
             for flag in ("state", "source"):
                 if params.get(flag):
                     cmd += [f"--{flag}", params[flag]]
@@ -76,11 +79,14 @@ def stlt_dashboards():
                 load_canonical(con, data_dir, date.fromisoformat(as_of))
             finally:
                 con.close()
+            failures = (
+                json.loads(failures_file.read_text()) if failures_file.exists() else ["(none recorded; see the log)"]
+            )
         finally:
             push_state(hook, bucket, data_dir)
             shutil.rmtree(data_dir, ignore_errors=True)
         if result.returncode != 0:
-            raise RuntimeError(f"run_all exited {result.returncode}; see the log for failed pipelines")
+            raise RuntimeError(f"run_all exited {result.returncode}. Failed pipelines:\n" + "\n".join(failures))
 
     run_pipelines()
 
