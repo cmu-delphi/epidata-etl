@@ -48,8 +48,12 @@ def _repeats_newest_snapshot(
     stored = f"SELECT {_COMPARED} FROM {SNAPSHOT} WHERE state = ? AND source = ? AND report_time = ?"
     incoming = f"SELECT {_COMPARED} FROM (SELECT * REPLACE ('{source}' AS source) FROM read_parquet(?))"
     params = [state, source, latest, str(path)]
-    new_only = con.execute(f"SELECT count(*) FROM (({incoming}) EXCEPT ({stored}))", [params[3], *params[:3]]).fetchone()[0]
-    old_only = con.execute(f"SELECT count(*) FROM (({stored}) EXCEPT ({incoming}))", [*params[:3], params[3]]).fetchone()[0]
+    new_only = con.execute(
+        f"SELECT count(*) FROM (({incoming}) EXCEPT ({stored}))", [params[3], *params[:3]]
+    ).fetchone()[0]
+    old_only = con.execute(
+        f"SELECT count(*) FROM (({stored}) EXCEPT ({incoming}))", [*params[:3], params[3]]
+    ).fetchone()[0]
     return new_only == 0 and old_only == 0
 
 

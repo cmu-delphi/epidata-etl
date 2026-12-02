@@ -110,7 +110,9 @@ def materialize_version(con: duckdb.DuckDBPyConnection, state: str, source: str,
     # With no previous snapshot, `p` is empty and every series counts as new.
     prev_filter = "report_time = ?" if prev is not None else "FALSE"
     params = [state, source, report_time, state, source] + ([prev] if prev is not None else [])
-    con.execute(f"DELETE FROM {ARCHIVE} WHERE state = ? AND source = ? AND report_time = ?", [state, source, report_time])
+    con.execute(
+        f"DELETE FROM {ARCHIVE} WHERE state = ? AND source = ? AND report_time = ?", [state, source, report_time]
+    )
     con.execute(
         f"""
         INSERT INTO {ARCHIVE} BY NAME
