@@ -7,6 +7,15 @@ networks:
     name: delphi-etl-network
 
 services:
+  # Astro's default metadata DB is Postgres 12.6, which lacks gen_random_uuid() (built in from 13),
+  # so Airflow 3.4's migration fails there. PGDATA keeps the data inside the Astro volume.
+  # Existing local volumes are Postgres 12 format: run `astro dev kill` and
+  # `docker volume rm <project>_postgres_data` once after pulling this.
+  postgres:
+    image: postgres:18.3
+    environment:
+      PGDATA: /var/lib/postgresql/data
+
   scheduler:
     depends_on:
       - nowcast-docker

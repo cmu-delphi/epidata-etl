@@ -1,2 +1,6 @@
 *.md
 */docs/*
+# stlt dashboards: scraper code run by a subprocess, not DAG files
+delphi_stlt_dashboards/src/
+delphi_stlt_dashboards/projects/
+delphi_stlt_dashboards/scripts/

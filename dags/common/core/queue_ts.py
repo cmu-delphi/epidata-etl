@@ -16,6 +16,7 @@ import pendulum
 # S3 keys use YYYYMMDDTHHMMSS; claims' source_timestamp_key uses YYYY_MM_DDtHH_mm. Seconds optional.
 _KEY_TS = re.compile(r"(\d{4})_?(\d{2})_?(\d{2})[Tt](\d{2})_?(\d{2})(?:_?(\d{2}))?")
 
+
 def queue_ts_from_key(key: str) -> str:
     """Pull timestamp embedded in KEY as a naive UTC 'YYYY-MM-DD HH:MM:SS'."""
     m = _KEY_TS.search(key)

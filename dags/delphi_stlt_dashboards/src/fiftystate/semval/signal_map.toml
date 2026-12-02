@@ -1,0 +1,60 @@
+# Signal mapping: scraped state signals -> federal reference signals.
+#
+# THE primary artifact of the semantic validation layer. Machine-readable and
+# strictly validated by fiftystate.semval.mapping.load_signal_map(); the human
+# report is a rendering of this file. Do not create a second representation.
+#
+# Pair statuses:
+#   candidate        — plausible match, not yet vetted against data (EDA pending)
+#   confirmed        — vetted; divergence is actionable
+#   no_federal_match — we looked, nothing usable exists; never force a comparison
+#   retired          — pair no longer maintained (keep for history)
+#
+# Population of this file is deferred to a dedicated EDA session
+# (2026-07-18). The entries below are worked examples of each shape, kept
+# real enough to exercise the tooling.
+
+version = 1
+
+# --- Worked example: state weekly ED-visit rate vs NSSP via Epidata ---------
+[[pair]]
+id = "nc/respiratory_dashboard:flu_ed_pct--nssp:pct_ed_visits_influenza"
+status = "candidate"
+confidence = "low"
+geo_alignment = "direct"
+notes = "Example candidate pair; verify column + units in the EDA session before confirming."
+
+[pair.state]
+state = "nc"
+source = "respiratory_dashboard"
+output = "data"
+signal = "flu_ed_pct"
+date_col = "report_date"
+geo_level = "state"
+cadence = "weekly"
+week_convention = "week_ending_sat"
+
+[pair.federal]
+endpoint = "covidcast"
+data_source = "nssp"
+signal = "pct_ed_visits_influenza"
+geo_type = "state"
+cadence = "weekly"
+
+[pair.compare]
+lag_band_days = [-14, 7]
+per_capita = false
+transform = "diff"
+agg = "mean"
+
+# --- Worked example: explicit no-match ---------------------------------------
+[[pair]]
+id = "mt/rsv_testing:tests--no_federal_match"
+status = "no_federal_match"
+confidence = "high"
+notes = "Example: state-run RSV test volumes have no federal counterpart at usable geo/cadence."
+
+[pair.state]
+state = "mt"
+source = "rsv_testing"
+signal = "tests"
