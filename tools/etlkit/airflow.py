@@ -37,6 +37,10 @@ TERMINAL_RUN_STATES = {"success", "failed"}
 IN_FLIGHT_RUN_STATES = ("queued", "running")
 QUIET_WINDOW_TIMEOUT_MIN = 60
 QUIET_WINDOW_POLL_INTERVAL_SEC = 30
+# Abort a wait when no task finishes and no run changes state for this long. Catches worker-slot
+# starvation (e.g. poke-mode sensors holding every slot while the runs they wait on stay scheduled).
+STALL_TIMEOUT_MIN = 15
+FINISHED_TASK_STATES = ["success", "failed", "skipped", "upstream_failed"]
 
 
 def _build_retrying_session() -> requests.Session:
@@ -325,6 +329,21 @@ class AirflowClient:
         typer.echo(f"timed out after {timeout_min} min waiting for {dag_id} {run_id} to finish", err=True)
         return False
 
+    def finished_task_count(self) -> int:
+        """Number of task instances in a finished state, across all DAG runs."""
+        params = {"limit": 1, "state": FINISHED_TASK_STATES}
+        return self._json("GET", "/api/v2/dags/~/dagRuns/~/taskInstances", params=params)["total_entries"]
+
+    def _slot_holders(self) -> str:
+        """One line per task id currently running, with counts, for stall diagnostics."""
+        params = {"limit": 500, "state": ["running"]}
+        tis = self._json("GET", "/api/v2/dags/~/dagRuns/~/taskInstances", params=params)["task_instances"]
+        counts: dict[str, int] = {}
+        for ti in tis:
+            key = f"{ti['dag_id']}.{ti['task_id']}"
+            counts[key] = counts.get(key, 0) + 1
+        return "; ".join(f"{k} x{v}" for k, v in sorted(counts.items())) or "(none running)"
+
     def wait_quiet(
         self,
         consumers_only: bool = False,
@@ -332,6 +351,7 @@ class AirflowClient:
         timeout_min: Optional[int] = QUIET_WINDOW_TIMEOUT_MIN,
         interval_sec: int = QUIET_WINDOW_POLL_INTERVAL_SEC,
         label: str = "quiet window",
+        stall_timeout_min: Optional[int] = STALL_TIMEOUT_MIN,
     ) -> None:
         """Block until no runs are queued or running, then return.
 
@@ -340,6 +360,8 @@ class AirflowClient:
         raises TimeoutError.
         """
         deadline = None if timeout_min is None else time.monotonic() + timeout_min * 60
+        last_progress = time.monotonic()
+        last_fingerprint: Optional[tuple] = None
         while True:
             dag_ids = None
             if consumers_only:
@@ -351,6 +373,15 @@ class AirflowClient:
                 return
             if deadline is not None and time.monotonic() >= deadline:
                 raise TimeoutError(f"DAGs still queued or running after {timeout_min} min: {busy}")
+            if stall_timeout_min is not None:
+                fingerprint = (self.finished_task_count(), tuple(sorted((r["dag_id"], r["dag_run_id"]) for r in in_flight)))
+                if fingerprint != last_fingerprint:
+                    last_fingerprint, last_progress = fingerprint, time.monotonic()
+                elif time.monotonic() - last_progress >= stall_timeout_min * 60:
+                    raise TimeoutError(
+                        f"No task finished and no run changed in {stall_timeout_min} min; likely worker-slot "
+                        f"starvation. Running tasks: {self._slot_holders()}"
+                    )
             typer.echo(f"  [{label}] waiting {interval_sec}s; queued or running: {busy}")
             time.sleep(interval_sec)
 
