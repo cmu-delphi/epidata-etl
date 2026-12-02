@@ -86,7 +86,7 @@ def insert_all_signals(
 
     Smoothed values do not borrow from a parent geo: an undersampled region
     is suppressed (fewer than MIN_OBS pooled tests), the same way this repo's
-    other pipelines censor small regions. Legacy quartz_covidtest borrowed
+    other pipelines censor small regions. The legacy indicator borrowed
     for county/hrr/msa; see INDICATOR_ANALYSIS_SUMMARY.md.
     """
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)

@@ -229,9 +229,9 @@ def build_geocorr_crosswalk(
         .join(hhs_codes, left_on="state_num", right_on="state_code")
         .with_columns(nation=pl.lit("us"), state=pl.col("state").str.to_lowercase())
         .join(nci_hsa, on="county", how="left")
-        # Census-population crosswalks carry no VA facilities; the VA-enrollee
+        # Census-population crosswalks carry no VHA facilities; the VHA-enrollee
         # version supplies them. "" is normalized to NULL by normalize_crosswalk.
-        .with_columns(va_facility=pl.lit(""), va_facility_name=pl.lit(""))
+        .with_columns(vha_catchment=pl.lit(""), vha_catchment_name=pl.lit(""))
     )
     df = _add_census_columns(df, census_csv)
 
@@ -312,8 +312,8 @@ def build_legacy_crosswalk(
             hsa_dha_name=pl.lit(""),
             hrr_name=pl.lit(""),
             nation=pl.lit("us"),
-            va_facility=pl.lit(""),
-            va_facility_name=pl.lit(""),
+            vha_catchment=pl.lit(""),
+            vha_catchment_name=pl.lit(""),
         )
         .join(tables["fips_state"], on="fips", how="left")
         .rename(_LEGACY_RENAMES)
@@ -326,28 +326,28 @@ def build_legacy_crosswalk(
     return normalize_crosswalk(df)
 
 
-# --- VA-enrollee crosswalk ---------------------------------------------------
-# The VA respiratory pipeline needs a crosswalk whose `population` column holds
-# VA county ENROLLMENT rather than census population, and whose `va_facility`
+# --- VHA-enrollee crosswalk ---------------------------------------------------
+# The VHA respiratory pipeline needs a crosswalk whose `population` column holds
+# VHA county ENROLLMENT rather than census population, and whose `vha_catchment`
 # columns are populated. That makes the geomap engine's facility->geo splits
 # enrollee-weighted and the derived `_geo_pop` table double as the per-100k
 # denominator.
 
-# Where to get the enrollees workbook: VA "Enrollees by County" on
+# Where to get the enrollees workbook: VHA "Enrollees by County" on
 # data.va.gov (stable Socrata file URL). Upload to S3 for the DAG, or read live.
-VA_ENROLLEES_URL = (
+VHA_ENROLLEES_URL = (
     "https://www.data.va.gov/api/views/yrqn-8ty6/files/"
     "cca74e83-4ecc-4861-bf70-21baab5e78a6?filename=VAEnrolleesByCountyFY2015.xlsx"
 )
 
 
-def load_va_enrollees(source: CrosswalkSource = VA_ENROLLEES_URL) -> pl.DataFrame:
-    """County (5-digit FIPS) -> VA enrollee count, from the VA enrollees workbook.
+def load_vha_enrollees(source: CrosswalkSource = VHA_ENROLLEES_URL) -> pl.DataFrame:
+    """County (5-digit FIPS) -> VHA enrollee count, from the VHA enrollees workbook.
 
     Reads the `ExportReport` sheet and returns (county, vetpop). FIPS is coerced
     through numeric so a value stored as `6075` or `"06075"` both land as the
     zero-padded `"06075"`; rows whose FIPS isn't numeric (totals/footers) drop out.
-    `source` defaults to the public `VA_ENROLLEES_URL`.
+    `source` defaults to the public `VHA_ENROLLEES_URL`.
     """
     return (
         pl.read_excel(source, sheet_name="ExportReport")
@@ -360,31 +360,31 @@ def load_va_enrollees(source: CrosswalkSource = VA_ENROLLEES_URL) -> pl.DataFram
     )
 
 
-def load_fips_va_facility(source: CrosswalkSource) -> pl.DataFrame:
-    """County (5-digit FIPS) -> VA facility, from the fips_va_facility source.
+def load_fips_vha_facility(source: CrosswalkSource) -> pl.DataFrame:
+    """County (5-digit FIPS) -> VHA facility, from the fips_vha_facility source.
 
     One row per county from the producer's dominant-catchment pick
     (`signal_analysis/va/build_facility_county_weights.py`), plus a handful of counties
     deliberately duplicated across facilities for the co-located sites (Long Beach, New
-    York Harbor) that own no catchment of their own. VA uses the facility string for
+    York Harbor) that own no catchment of their own. VHA uses the facility string for
     both the code and the name column.
     """
     return pl.read_csv(source).select(
         pl.col("fips").cast(pl.String).str.zfill(5).alias("county"),
-        pl.col("facility").alias("va_facility"),
-        pl.col("facility").alias("va_facility_name"),
+        pl.col("facility").alias("vha_catchment"),
+        pl.col("facility").alias("vha_catchment_name"),
     )
 
 
-def build_va_crosswalk(
+def build_vha_crosswalk(
     base: pl.DataFrame,
     county_facility: pl.DataFrame,
     county_enrollees: pl.DataFrame,
 ) -> pl.DataFrame:
-    """Rebase a census crosswalk onto VA enrollment + facilities.
+    """Rebase a census crosswalk onto VHA enrollment + facilities.
 
     - `base`: a frame conforming to CROSSWALK_PARQUET_SCHEMA (census population).
-    - `county_facility`: columns (county, va_facility, va_facility_name).
+    - `county_facility`: columns (county, vha_catchment, vha_catchment_name).
     - `county_enrollees`: columns (county, vetpop).
 
     Population per tract = county vetpop * (tract census pop / county census pop),
@@ -397,7 +397,8 @@ def build_va_crosswalk(
         pl.len().alias("n_tracts"),
     )
     df = (
-        base.drop("va_facility", "va_facility_name")
+        # Census parquets built before the va_facility -> va_catchment -> vha_catchment renames carry old names.
+        base.select(pl.exclude("^vha?_.*$"))
         .join(county_census, on="county", how="left")
         .join(county_enrollees, on="county", how="left")
         .join(county_facility, on="county", how="left")

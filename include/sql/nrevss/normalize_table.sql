@@ -12,6 +12,9 @@ SELECT {% for key in params.columns.keys() -%}
                 CAST({{ key }} AS {{ params.columns[key] }}) AS {{ key }},
             {% endif -%}
        {% endfor -%}
+       {% for key in params.suppressed_flag_columns -%}
+                COALESCE({{ key }} = '*', FALSE) AS {{ key }}_suppressed, -- '*' = censored, '.' = missing
+       {% endfor -%}
                 CASE WHEN Level LIKE 'Region%' THEN 'hhs'
                      WHEN Level = 'State' THEN 'state'
                      WHEN Level = 'National' THEN 'nation'
@@ -21,3 +24,6 @@ SELECT {% for key in params.columns.keys() -%}
                      WHEN Level = 'National' THEN 'us'
                 END AS geo_value
 FROM {{ params.source }}.{{ params.from_table_name }}
+-- Keep one row per (geo, pathogen, week). Smoothing and the joins downstream need this.
+-- No signal is published per subtype.
+WHERE Subtype IS NULL OR Subtype = 'Combined Type'

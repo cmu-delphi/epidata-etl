@@ -1,17 +1,17 @@
 # Nowcast_R
 
-Docker image for R-based nowcasting, currently using [epinowcast](https://package.epinowcast.org/).
+Docker image for R-based nowcasting, currently using DelphiRF and AutoDelphiRF.
 Used by the `nhsn_nowcast` Airflow DAG.
 
 ## Models used
 - DelphiRF: see [their paper](https://journals.plos.org/ploscompbiol/article?id=10.1371/journal.pcbi.1013709) for discussion
 ## Contents
 
-See `install_packages.R` for a list of the packages installed beyond tidyverse.
+See `install_packages.R` for the list of installed packages.
 
-- **epinowcast** + **cmdstanr** + CmdStan — Bayesian nowcasting via Stan
+- **DelphiRF** + **quantgen** + **Rglpk** — quantile regression nowcasting
 - **RPostgres** — reads from and writes to the ETL data DB
-- **tidyverse** — via the `rocker/tidyverse` base image
+- **dplyr**, **tidyr**, **purrr** — data munging; the base image is the minimal `rocker/r-ver`
 
 ## Building
 
@@ -23,21 +23,23 @@ The Dockerfile `COPY`s it in, so initialize it first (from the repo root), or th
 git submodule update --init nowcast/delphi-api-nowcasters
 ```
 
-To build, from this directory call:
+To build, from the repo root call:
 
 ```bash
-docker build -t nowcast_r:latest .
+just build-nowcast-image
 ```
 
+This tags the image `localhost:5002/nowcast_r:latest` and pushes it to the local registry.
+Both the Airflow DinD sidecar and `just run-nowcast` use this image.
+
 R packages are installed from [Posit Package Manager](https://packagemanager.posit.co/) pre-built Linux binaries where available.
-CmdStan is compiled from source — this is unavoidable and slow on first build, but cached in subsequent builds.
 
 ## Updating packages
 
 Regenerate the lockfile using the same base image as the Dockerfile, from the `nowcast/` directory:
 
 ```bash
-docker run --rm -v "$PWD:/app" -w /app rocker/tidyverse:4.5.3 Rscript install_packages.R
+docker run --rm -v "$PWD:/app" -w /app rocker/r-ver:4.5.3 Rscript install_packages.R
 ```
 
 This writes a fresh `renv.lock`. Commit it, then rebuild the image.
@@ -51,9 +53,8 @@ The container's entrypoint is `run_nowcast.R`, invoked with CLI flags (see
 Rscript /app/run_nowcast.R --model <model> --signal <signal> --report-date <date> --pipeline <pipeline> [model-specific args...]
 ```
 
-Run `Rscript run_nowcast.R --help` for the full flag list, including model-specific options for
-`epinowcast` (`--chains`, `--iter-warmup`, `--iter-sampling`) and `delphirf` (`--ref-lag`,
-`--training-days`, `--lp-solver`).
+Run `Rscript run_nowcast.R --help` for the full flag list.
+Model-specific options go in the `--params` JSON; see each model's `run_<model>()` docs.
 
 The DB connection is read from the environment, not CLI flags:
 
@@ -65,7 +66,13 @@ The DB connection is read from the environment, not CLI flags:
 | `PGUSER` | Database user |
 | `PGPASSWORD` | Database password |
 
-`NOWCAST_FAST_MODE=1` overrides chain/iteration counts to minimal values, for smoke-testing.
+After the import, fit, and write stages, the script logs `memory stage=<stage> current_mib=<n> peak_mib=<n> limit_mib=<n>` from the container's cgroup.
+`limit_mib` is `unlimited` when the container has no memory limit, as in local Docker.
+It also logs `cpu stage=<stage> cores_avg=<n> limit=<n> throttled_pct=<n>` for the time since the previous stage.
+`throttled_pct` is the percent of wall time in which the CPU limit stopped the container: if it is high, more CPU makes the stage faster.
+The R code is single-threaded, so more than 1 CPU does not help.
+Use the peak to size the pod with the `nowcast_pod_resources` Airflow Variable (see the `Nowcasting` wiki page).
+If the pod is OOM-killed, the last logged stage shows how far it got.
 
 ## Local dev notes
 

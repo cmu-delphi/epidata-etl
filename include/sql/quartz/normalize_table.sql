@@ -10,7 +10,7 @@ SELECT
     ResultId AS result_id,
     TestNumber AS test_number,
     '{{ params.assay }}' AS assay,
-    DeviceSerNum AS device_id,
+    {{ params.device_serial_column }} AS device_id,
     -- zip5: strip any ZIP+4 suffix / stray characters, keep the first 5 digits.
     LEFT(REGEXP_REPLACE(TRIM(Zip), '[^0-9]', '', 'g'), 5) AS zip5,
     CASE
@@ -27,7 +27,7 @@ SELECT
     -- Any non-blank OverallResult (including "invalid") counts as a real test
     -- record for volume purposes -- only truly missing/blank values are excluded.
     (NULLIF(TRIM(OverallResult), '') IS NOT NULL) AS is_valid_test,
-    -- Receipt-date fix (ported from quartz_covidtest's fix_date()): drop
+    -- Receipt-date fix (ported from the legacy indicator's fix_date()): drop
     -- records where StorageDate predates TestDate (data error); if
     -- StorageDate is >90 days after TestDate, trust StorageDate instead (the
     -- TestDate is presumed stale/wrong), otherwise use TestDate as-is.

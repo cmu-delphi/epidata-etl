@@ -66,7 +66,12 @@ DAG_PARAMS = (
     schedule=None,
     start_date=datetime(2024, 4, 17),
     catchup=False,
-    tags=["indicator", "nickel", "backfill"],
+    tags=[
+        GLOBAL_CONST.TAG_DATA_PIPELINE,
+        CONST.PIPELINE_ID,
+        GLOBAL_CONST.TAG_BACKFILL,
+        GLOBAL_CONST.TAG_ASSET_GENERATOR,
+    ],
     params=DAG_PARAMS,
 )
 def nickel_backfill_dag():
@@ -144,7 +149,7 @@ def nickel_backfill_dag():
 
     @task(
         outlets=[CONST.ASSET],
-        map_index_template="{{ file_dict.filename }} {{ file_dict.chunk_start or '' }}",
+        map_index_template="{{ file_dict['filename'] }} {{ file_dict.get('chunk_start', '') }}",
         max_active_tis_per_dag=1,
     )
     def create_asset_events(file_dict, **context):

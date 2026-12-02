@@ -26,9 +26,8 @@ DAG_PARAMS = GLOBAL_CONST.VERSIONING_DAG_RUN_PARAMS | GLOBAL_CONST.DAG_CONTROL_P
     start_date=datetime(2025, 4, 1),
     dag_id=f"{CONST.PIPELINE_ID}_asset_ingestion",
     tags=[
-        GLOBAL_CONST.TAG_REAL_INDICATOR,
+        GLOBAL_CONST.TAG_DATA_PIPELINE,
         CONST.PIPELINE_ID,
-        f"{CONST.PIPELINE_ID}_asset",
         GLOBAL_CONST.TAG_ASSET_GENERATOR,
     ],
     schedule=CONST.SCHEDULE,

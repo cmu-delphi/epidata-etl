@@ -1,10 +1,9 @@
 """Real-postgres test for sleepcycle's postprocess_to_percent.sql.
 
-Covers only the DP variance handling, which is the part with a raw/smoothed
-asymmetry: the noise variance arrives as a `<num>_noise_var` measure row, which
-the smoother AVGed (leaving SUM(var)/m), so the smoothed invocation must divide
-by m (`present_count_value`) to get the variance of the mean while the raw one
-uses the value as-is. Un-noised numerators have no variance row at all.
+Covers only the DP variance handling: the noise variance arrives as a
+`<num>_noise_var` measure row that the smoother SUMs like any other count, so
+both the raw and smoothed invocations fold it into Wilson as-is. Un-noised
+numerators have no variance row at all.
 """
 
 from datetime import date
@@ -23,8 +22,7 @@ _Z = 1.645
 _TIME = date(2025, 1, 10)
 _NUM, _DENOM = 10.0, 100.0
 _VAR = 8.0  # the (already geo-summed, already smoothed) noise-variance measure
-_M = 4  # present days in the smoothing window
-
+_M = 4 # present days in the smoothing window
 
 def _params(signal_suffix: str) -> dict:
     return {
@@ -40,15 +38,16 @@ def _params(signal_suffix: str) -> dict:
     }
 
 
-def _wilson_bounds(noise_var: float) -> tuple[float, float]:
+def _wilson_bounds(noise_var: float, days_in_window: int = 1) -> tuple[float, float]:
     """The template's interval, recomputed independently (see its header)."""
     prop = _NUM / _DENOM
     c = noise_var / _DENOM**2
-    center = (prop + _Z**2 / (2 * _DENOM)) / (1 + _Z**2 / _DENOM)
+    denom_daily_avg = _DENOM / days_in_window
+    center = (prop + _Z**2 / (2 * denom_daily_avg)) / (1 + _Z**2 / denom_daily_avg)
     margin = (
         _Z
-        * sqrt(prop * (1 - prop) / _DENOM + _Z**2 / (4 * _DENOM**2) + c * (1 + _Z**2 / _DENOM))
-        / (1 + _Z**2 / _DENOM)
+        * sqrt(prop * (1 - prop) / denom_daily_avg + _Z**2 / (4 * denom_daily_avg**2) + c * (1 + _Z**2 / denom_daily_avg))
+        / (1 + _Z**2 / denom_daily_avg)
     )
     return 100.0 * (center - margin), 100.0 * (center + margin)
 
@@ -96,27 +95,16 @@ def _row(pg_hook) -> dict:
     return df.to_dicts()[0]
 
 
-def test_raw_uses_the_noise_var_measure_as_is(pg_hook_delphi, counts_table):
-    """m = 1 on the unsmoothed path: the joined variance measure IS the variance."""
-    counts_table(False, [("pct_x", _NUM), ("user_count", _DENOM), ("pct_x_noise_var", _VAR)])
-    run_sql_file(pg_hook_delphi, SQL, _params(""))
+@pytest.mark.parametrize("suffix", ["", "_7dav"])
+def test_smoothed_and_raw_give_correct_cis(pg_hook_delphi, counts_table, suffix):
+    """Raw and SUM-smoothed paths alike: the joined variance measure IS the variance."""
+    counts_table(suffix == "_7dav", [("pct_x", _NUM), ("user_count", _DENOM), ("pct_x_noise_var", _VAR)])
+    run_sql_file(pg_hook_delphi, SQL, _params(suffix))
 
     row = _row(pg_hook_delphi)
-    lower, upper = _wilson_bounds(_VAR)
-    assert row["signal"] == "pct_x"
+    lower, upper = _wilson_bounds(_VAR, days_in_window = _M if suffix == "_7dav" else 1)
+    assert row["signal"] == f"pct_x{suffix}"
     assert row["value"] == pytest.approx(100.0 * _NUM / _DENOM)
-    assert (row["ci_lower"], row["ci_upper"]) == (pytest.approx(lower), pytest.approx(upper))
-
-
-def test_smoothed_divides_the_noise_var_measure_by_m(pg_hook_delphi, counts_table):
-    """The smoother left AVG(var) = SUM(var)/m; the variance of the smoothed mean
-    is SUM(var)/m^2, so the template divides the measure by present_count_value."""
-    counts_table(True, [("pct_x", _NUM), ("user_count", _DENOM), ("pct_x_noise_var", _VAR)])
-    run_sql_file(pg_hook_delphi, SQL, _params("_7dav"))
-
-    row = _row(pg_hook_delphi)
-    lower, upper = _wilson_bounds(_VAR / _M)
-    assert row["signal"] == "pct_x_7dav"
     assert (row["ci_lower"], row["ci_upper"]) == (pytest.approx(lower), pytest.approx(upper))
 
 

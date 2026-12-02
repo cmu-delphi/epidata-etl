@@ -3,6 +3,7 @@
 import json
 import logging
 
+from dags.common.pipeline.nowcast.dag import config_key, split_geo_groups
 from dags.common.pipeline.utils.nowcast_container import DOW_TO_INT
 
 logger = logging.getLogger(__name__)
@@ -17,9 +18,11 @@ _ARRAY_PARAMS = frozenset({"exogenous_signals"})
 
 
 def _simplify_vectors(params: dict) -> dict:
-    """Mirror jsonlite::fromJSON(simplifyVector=TRUE): length-1 scalar arrays become scalars."""
+    """Mirror jsonlite::fromJSON(simplifyVector=TRUE): length-1 scalar arrays become scalars, also in nested dicts."""
     return {
-        key: value[0]
+        key: _simplify_vectors(value)
+        if isinstance(value, dict)
+        else value[0]
         if key not in _ARRAY_PARAMS
         and isinstance(value, list)
         and len(value) == 1
@@ -66,46 +69,57 @@ def missing_report_dates(
     nowcast_configs_by_source: dict[str, list[dict]],
     preferred_dow: str,
     training_exclusions: list[dict] | None,
-) -> dict[str, list[str]]:
-    """Return, for each source, the dates in *report_dates* that at least one config of that source has not attempted.
+) -> dict[str, dict[str, list[str]]]:
+    """Return, for each source, the dates in *report_dates* with the geo groups of configs that did not finish them.
 
     *nowcast_configs_by_source* maps each registry source label to its configs.
-    A date is attempted when the registry has a row for the config and source with
-    ``train_data_end`` on that date. run_nowcast.R registers the artifact before
-    the model runs, so dates that produce zero predictions (too little training
-    history, or reference values not yet final) count as attempted and are not
-    re-run.
+    The result maps each source to ``{report_date: [config_key, ...]}`` and has only
+    dates with at least one unfinished geo group. A date is finished when the registry
+    has a row for the config, source, and geo group with ``train_data_end`` on that date
+    and a ``finished_at``. run_nowcast.R sets ``finished_at`` also when a date produces
+    zero predictions (too little training history, or reference values not yet final),
+    so those are not re-run. A run that died during the fit has no ``finished_at`` and
+    is re-run, also if it is still in progress.
     """
     if not _registry_exists(hook):
         logger.info("%s does not exist; all %d report dates are missing", REGISTRY_TABLE, len(report_dates))
-        return {source: report_dates for source in nowcast_configs_by_source}
+        return {
+            source: {
+                report_date: [config_key(nowcast_config) for nowcast_config in split_geo_groups(nowcast_configs)]
+                for report_date in report_dates
+            }
+            for source, nowcast_configs in nowcast_configs_by_source.items()
+        }
 
-    missing_by_source: dict[str, list[str]] = {}
+    missing_by_source: dict[str, dict[str, list[str]]] = {}
     for source, nowcast_configs in nowcast_configs_by_source.items():
-        missing: set[str] = set()
-        for nowcast_config in nowcast_configs:
+        missing: dict[str, list[str]] = {report_date: [] for report_date in report_dates}
+        for nowcast_config in split_geo_groups(nowcast_configs):
             rows = hook.get_records(
                 f"SELECT DISTINCT train_data_end::text FROM {REGISTRY_TABLE}"
-                " WHERE nowcaster = %s AND signal = %s AND source = %s AND params = %s::jsonb",
+                " WHERE nowcaster = %s AND signal = %s AND source = %s AND params = %s::jsonb"
+                " AND geo_types = %s::text[] AND finished_at IS NOT NULL",
                 parameters=(
                     nowcast_config["model"],
                     nowcast_config["signal"],
                     source,
                     json.dumps(registry_params(nowcast_config, preferred_dow, training_exclusions)),
+                    sorted(set(nowcast_config["geo_type"])),
                 ),
             )
-            attempted = {row[0] for row in rows}
-            config_missing = {report_date for report_date in report_dates if report_date[:10] not in attempted}
+            finished = {row[0] for row in rows}
+            key = config_key(nowcast_config)
+            config_missing = [report_date for report_date in report_dates if report_date[:10] not in finished]
             logger.info(
-                "%s/%s__%s: %d of %d report dates already attempted",
+                "%s/%s: %d of %d report dates already finished",
                 source,
-                nowcast_config["model"],
-                nowcast_config["signal"],
+                key,
                 len(report_dates) - len(config_missing),
                 len(report_dates),
             )
-            missing |= config_missing
-        missing_by_source[source] = [report_date for report_date in report_dates if report_date in missing]
+            for report_date in config_missing:
+                missing[report_date].append(key)
+        missing_by_source[source] = {report_date: keys for report_date, keys in missing.items() if keys}
     return missing_by_source
 
 
@@ -132,8 +146,8 @@ def drop_nowcasts(
 
     Registry rows are deleted too, so that ``missing_report_dates`` reports the
     dates as missing again. A registry row stays when predictions outside the
-    range still reference its ``run_id`` (reruns on identical training data share
-    one row). With *dry_run*, only count the rows.
+    range still reference its ``run_id`` (before migration 0018, report dates with
+    identical training data shared one row). With *dry_run*, only count the rows.
 
     Returns the number of ``predictions`` and ``registry`` rows that match.
     """

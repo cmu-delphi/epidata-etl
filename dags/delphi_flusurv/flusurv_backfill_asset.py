@@ -4,7 +4,7 @@ GRASP has no snapshot archive of its own -- it only exposes the current
 best-known values for every epiweek -- so the archive this DAG replays is
 seeded from the legacy epidata `flusurv` table instead:
 `tools/legacy_data/flusurv_to_pseudo_raw.py` writes one gzipped CSV per
-legacy issue and uploads it to S3 as `flusurv/{YYYYMMDD}/grasp_{YYYYMMDD}T000000.csv.gz`,
+legacy issue, stored in S3 as `flusurv/{YYYYMMDD}/grasp_{YYYYMMDD}T160000.csv.gz`,
 alongside whatever files the live `flusurv_asset_ingestion` DAG has archived
 since. This DAG simply replays that archive in `source_date` order, one
 asset event per file, the same way the nrevss/nhsn backfills do.
@@ -35,7 +35,7 @@ DAG_PARAMS = (
     start_date=datetime(2025, 4, 1),
     catchup=False,
     tags=[
-        GLOBAL_CONST.TAG_REAL_INDICATOR,
+        GLOBAL_CONST.TAG_DATA_PIPELINE,
         CONST.PIPELINE_ID,
         GLOBAL_CONST.TAG_BACKFILL,
         GLOBAL_CONST.TAG_ASSET_GENERATOR,

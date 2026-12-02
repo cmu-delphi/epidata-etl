@@ -53,9 +53,14 @@ And to whom -- publicly, or only limited to specific API key holders?
 This is considered a ["government works"](https://www.usa.gov/government-works) of the federal government (CDC), according to the NREVSS dashboard page, and is therefore public domain.
 The NREVSS-derived datasets on healthdata.gov list different licenses.
 The dataset we're using says license unset, but also "public access".
-One of the 5 NREVSS-derived sources says public domain.
+One of the 5 NREVSS-derived sources says public domain. 
 
-We'll conclude that it's public domain.
+> **Meeting decision (Sep 28, 2026)**
+>
+> - All source-reported signals (`tests`, `positive_tests`, `pct_positive`, `tests_3wav`, `pct_positive_3wav`, `positive_tests_5wav`) and the derived weekly percent positivity estimate (`pct_positive_est`) are public.
+> - The derived weekly test count estimate at the state level (`tests_est`) is documented in the catalog, but access is available upon request rather than public. This respects CDC's choice to suppress raw state test counts.
+
+Server-side blocking of restricted signals isn't available yet, so the pipeline still computes `tests_est` (it's needed to aggregate `pct_positive_est` to census geos) but drops it before the long table, so it isn't published. The list lives in `RESTRICTED_SIGNALS` in `utils/constants.py`.
 
 ### Values
 <!--
@@ -94,7 +99,7 @@ This is odd.
 For state-level RSV and SARS-COV-2, number of positive tests are reported as 5-week _trailing_ rolling averages (i.e., includes data from the 4 previous weeks and the current week).
 This is in accordance with the [recommendations for assessing RSV trends by detections](https://academic.oup.com/jid/article/216/3/345/3860464).
 
-**Note**: 1-week and smoothed (3-week or 5-week moving average) are never available for the same location-reference date key.
+**Note**: Temporal smoothing depends on geographic level. National and HHS regional data include only raw one-week values. State data includes only smoothed moving averages (three-week centered averages for `Tests` and `Percent_pos`, and five-week trailing averages for `Detections`). This holds in current data, but the pipeline should not depend on it.
 
 To protect confidentiality, counts of positive tests (numerators) between 1-4 and their corresponding total test counts (denominators) are suppressed and reported by the source as "\*".
 Note that the meaning of suppression for numerators and denominators is different; numerators are small values, but denominators are suppressed by association, regardless of how large their values are.
@@ -114,28 +119,30 @@ We will report these.
 | `Detections_5wma` | float | 5-week moving average of `Detections`. Used only at the state level. | `Detections_5wma` | Sentinel values `'.'` or `'*'` coerced to NULL;<br/> used in build signal                                       |
 | `Percent_Pos_3wma` | float | 3-week moving average of `Percent_pos`. Used only at the state level. | `Percent_Pos_3wma` | Sentinel values `'.'` or `'*'` coerced to NULL; not used                                                        |
 | `Percent_pos` | float | Percent positivity = (Detections / Tests) × 100; published even when raw counts are suppressed. Not available at the state level. | `Percent_pos` | Sentinel values `'.'` or `'*'` coerced to NULL;<br/> used in build signal                                                                  |
-| `Subtype` | string | Pathogen subtype (e.g., `229E`, `HKU1`, `PIV 1`-`PIV 4`, `Combined Type`; blank or `NaN` for some pathogens). Only provided for human parainfluenza (HPIV) and human coronavirus | `Subtype` | No change                                                                                                       |
+| `Subtype` | string | Pathogen subtype (e.g., `229E`, `HKU1`, `PIV 1`-`PIV 4`, `Combined Type`; blank or `NaN` for some pathogens). Only provided for human parainfluenza (HPIV) and human coronavirus | `Subtype` | Rows other than `Combined Type` dropped at normalization (they carry only `Percent_pos`)                          |
 | `Pathogen` | string | Pathogen name: `Adenovirus`, `HCOV`, `HMPV`, `PIV`, `RSV`, `RV/EV`, `SARS-CoV-2` (+ influenza when present) | `Pathogen` | No change; <br/>used in build signal                                                                            |
 | `Posted` | datetime | Date the record was posted/last updated | `Posted` | No change                                                                                                       |
 
 We will report all viruses.
-We will report denominator (total test counts) and percentages.
-TODO Still want denominators? Moved to preferring std errs or confidence intervals.
-Percentages will be mirrored as calculated by NREVSS, keeping the range [0, 100].
+We will report denominators (total test counts) and percentages.
 
-For state data, we want to estimate underlying weekly values instead of reporting the provided 3-week/5-week moving average values.
-We will store the 3-week and 5-week moving averages but _not report_ them.
-See below for calculation details.
+> **Meeting decision (Sep 28, 2026)**
+>
+> We want to report denominators. Delphi acts as a mirror and revision archive for this dataset.
+> Percentages will be mirrored as calculated by NREVSS, keeping the range [0, 100].
 
-`Subtype` column will be ignored (not used in production) _but_ we will save it in the backups we keep.
-Also, for viruses with subtypes provided (only for HPIV and human coronavirus), we need to filter to the subtype labelled "combined".
-We don't need to aggregate subtypes to calculate a "combined" value, it's already provided.
+> **Meeting decision (Sep 28, 2026)**
+>
+> Publish both the source moving averages and derived weekly estimates:
+>
+> - Mirror the source-reported three-week centered moving averages and five-week trailing moving average at the state level.
+> - Publish derived weekly estimates under separate indicator names, leaving the raw state columns NULL as reported by CDC.
 
-The NREVSS project apparently also collects flu type-specific data (for A/B and subtypes H1N1, etc).
-However, the flu type data is not available in the Socrata endpoint we're using for this pipeline.
-It _is_ available from the [FluView dashboard](https://gis.cdc.gov/grasp/fluview/fluportaldashboard.html), which we scrape in [our old FluView pipeline](https://cmu-delphi.github.io/delphi-epidata/api/fluview.html).
-In the past we did scrape the type-specific data, although it's currently out of date (latest data from Aug 2020).
-We are interested in publishing this data, but due to data access differences will be a separate pipeline from this Socrata-based pipeline.
+For pathogen subtypes, filter `Subtype` to "Combined Type" for HPIV and human coronavirus, leaving it NULL for other pathogens. Raw snapshots preserve all subtype data. Adding individual subtypes is deferred as a future task pending feedback from Jules on external demand. 
+
+> Jule's response: It will only be important to a very particular sub-group of people (research-types) --- imo, it would be cool to have, but would not functionally change usage all that much (and the people who are interested likely would send an email to ask about it anyway).
+
+Influenza data is not published in this Socrata endpoint. Flu surveillance is reported through CDC's FluView / Respiratory Labs dashboard and maintained in a separate pipeline.
 
 Pathogen is provided by source as a key column, not in field names.
 We will pivot on pathogen so that we end up with a set of value columns for each virus (`covid_tests`, `covid_pct_positive`, etc).
@@ -150,36 +157,43 @@ Data can be updated for up to 2 years after the initial reporting week."
 
 Comparing two recent report dates (2026 June 12 vs June 18), we see O(1) revisions to counts going back at least 6 months.
 We see O(10) revisions to counts going back 3 months, although percent positivity is fairly stable after a week.
-Revisions to percent positivity within the first week of a value first being reported change the value O(0.01)-O(0.10) (TODO forgot if this is decimal scale or % scale).
+
+> **Meeting decision (Sep 28, 2026)**
+>
+> Although revisions after several months are typically minor, we will retain the full 2-year revision window on every ingestion run because the geographic volume for NREVSS is modest (national, HHS, and state).
 
 #### Backing out weekly values from 3-week moving averages
 
 Both the 3-week and 5-week moving averages are odd, the 3-week for being centered and the 5-week for the window size (3 weeks is more standard).
 
 If the source had no revisions, we could back out single-week values for total tests by subtracting the 2-value 3wma (for date `t` released on date `t`) and the 3-value 3wma (for date `t` released on date `t+1`) reported in contiguous weeks for the same location-reference date key.
-However, the data _has_ revisions, small ones going back several months and larger ones going back several weeks, over a longer period than the size of the smoothing window.
+However, because data revisions occur over multiple weeks and months, the shared historical values change between releases.
+Instead, every report date, we solve a linear system over the reported time series using smoothing assumptions.
 
-That means that we can't simply subtract the 2-value "3-week" moving average from the 3-value 3-week moving average reported the following week, since the 3-value version will also have changes to the estimate due to revisions to the 2 underlying weekly observations that are shared.
-Instead, every report date, we need to solve a system of equations for the complete history (deconvolution).
+> **Meeting decision (Sep 28, 2026)**
+>
+> This process must be framed strictly as an estimate (or approximation) derived under smoothing assumptions. We are not attempting to circumvent CDC suppression, but providing a smoothed mathematical approximation that aligns with published moving averages for downstream modeling.
 
-The system is `avg(x_1, x_2, x_3) = val_2`, `avg(x_2, x_3, x_4) = val_3`, ..., `avg(x_n-2, x_n-1, x_n) = val_n-1`, and `avg(x_n-1, x_n) = val_n`.
-It has `n` unknowns (`x_1` through `x_n`), but only `n-1` known values (`val_2` through `val_n`).
-That means there is one free parameter.
-To make the system solvable, we will assume that `x_1 = x_2`.
-This is a reasonable assumption, since epidemiological trends are relatively smooth, but does introduce some error.
+##### Implementation notes
 
-We could make a slightly fancier guess, e.g. for a given state, assume that the relationship is `x_1 = m*x_2` where `m` is the factor that `x_1'` and `x_2'` differ in the HHS region containing that state.
-This would probably reduce the error somewhat but requires some analysis to decide the value of the parameter `m`, which also depends on location and time of year, plus support storage and reading in of location/time of year-specific params.
-The basic assumption is much easier, but we can revisit this if we want.
+- The terminal run ends at the latest reported week, where CDC computes a 2-value average (current + previous week). This makes the system invertible with one boundary condition. Then, we assume $x_1 = x_2$ (the earliest two weekly values in the run are equal).
 
-We will use this approach to derive estimates of underlying weekly values for total tests and percent positive tests.
-Using total tests and percent positivity, we _can_ calculate positive tests if we want, but aren't planning to report positive tests.
+- Bounded runs separated by suppressed or missing weeks are full 3-week centered averages. We solve these by assuming constant endpoint conditions ($x_{k-1} = x_k = x_{k+1}$), yielding well-conditioned linear system solved via matrix inversion.
+
+> **Meeting decision (Sep 28, 2026)**
+>
+> We should solve all runs regardless of length using "smoothing assumptions". Derived estimates are published under distinct indicator names ending in `_est`.
+
+Each report date is solved from scratch. State series cover a rolling 105-week window, so the date where the $x_1 = x_2$ assumption is used moves forward one week per release rather than staying fixed. Missing (`'.'`) weeks stay NULL, except that a run fills the week just outside it when the gap is at least two weeks wide. A one-week gap stays NULL because both neighboring runs would claim it.
+
+Censored (`'*'`) weeks of `tests_3wma` are filled before solving. Each censored span is interpolated log-linearly between the nearest reported weeks on either side. Spans with a reported week on only one side stay NULL, and spans are never bridged across missing weeks or date gaps. The filled values are only an input to the estimate.
 
 #### How to report suppressed values?
 
 Sentinel values `'.'` or `'*'` are coerced to NULL.
-We will tag these with particular missingness codes (for missingness and low-count censoring) in an auxiliary table.
-Then during processing/use, we can replace tagged values with some reasonable guess if desired.
+To protect privacy, CDC suppresses numerators between 1-4 and denominators by association.
+
+In the Sep 28 meeting, Roni noted that when counts are censored, approximating them with a threshold midpoint for aggregation, but true missing data should not be assumed to be 0. Later, we decided to follow the `fill_method` as either `ave` or `zero`.
 
 ### Uncertainty
 
@@ -187,8 +201,9 @@ Then during processing/use, we can replace tagged values with some reasonable gu
 Should we also publish a measure of uncertainty (sample size, standard error, or quantiles)?
 -->
 
-We should calculate and report standard error for percentages.
-We also want to include sample size (denominator) as an additional field.
+> **Meeting decision (Sep 28, 2026)**
+>
+> We will not report standard errors or confidence intervals for percentages or counts. Sample size and numerator are published directly whenever unsuppressed by the source.
 
 ### Temporal granularity
 <!--
@@ -217,13 +232,17 @@ Do any need new geotypes supported in the geomapper?
 
 - National (1 row per week × pathogen/subtype)
 - HHS Regions 1-10 (10 rows per week × pathogen/subtype)
-- State level for RSV and SARS-CoV-2 only (prior 2 years); all 50 states + DC + Puerto Rico + U.S. Virgin Islands; this only includes 3-week moving averages.
+- State level for RSV and SARS-CoV-2 only (prior 2 years); all 50 states + DC + Puerto Rico + U.S. Virgin Islands; this only includes moving averages (3-week centered for tests and percent positivity, 5-week trailing for positive tests).
 
 State level data are only included when two or more labs report SARS-COV-2 testing data for at least 30 of the previous 52 weeks with an average of 10 tests per week.
 
-We add census regions and census divisions by aggregating the state weekly values
-up through the geomapper (`run_geomap`, count-like sum), publishing `tests` and a
-`pct_positive` recomputed from the summed counts — mirroring the state level.
+We add census regions and divisions from the state values through the geomapper (`run_geomap`).
+
+- `tests_est`, `pct_positive_est` is summed state estimates
+- `tests_3wav`, `positive_tests_5wav` sums of CDC's state averages
+- `pct_positive_3wav` is population-weighted averaged
+
+Each is published with both fills (`zero`, `ave`), except `pct_positive_3wav`, which only has `ave` (zero-filling a rate counts a missing state as 0%).
 
 ### Privacy and censoring
 
@@ -253,20 +272,21 @@ This has the effect of treating each regional value as fully representative of i
 However, it's possible that sample size in a region is so tiny or known to be so biased that we don't trust it to be representative for that region.
 -->
 
-TODO check that we can turn state values into their national values. are they summing counts?
-
-I think we prefer to sum counts (but fill_ave and fill_zero makes this not matter).
+National and HHS regional data are provided directly by CDC as 1-week counts and percentages.
+State data are provided directly by CDC as moving averages (for RSV and SARS-CoV-2 only).
+Census regions (4) and Census divisions (9) are aggregated up from the state weekly values via the shared geomapper (`run_geomap`, count-like sum), summing `tests_est` and recomputing `pct_positive_est` from the summed counts (`sum(positive_tests_est) / sum(tests_est) * 100`, with `positive_tests_est = tests_est * pct_positive_est / 100` per state). Census geos get the estimate signals (`tests_est`, `pct_positive_est`), since the state inputs are themselves estimates, plus straight sums of CDC's state count averages (`tests_3wav`, `positive_tests_5wav`) and a population-weighted `pct_positive_3wav` (`ave` fill only).
 
 #### Pipeline order
 
 1. **Pull** (`pull_nrevss_from_s3`): Raw CSV ingested from S3 into a staging table (`nrevss_{source_date}`).
 2. **Normalize** (`normalize_table`): Cast and clean columns, derive `geo_type` and `geo_value`, coerce sentinel values (`'.'`, `'*'`) to NULL. Output: `nrevss_norm_{source_date}`.
-3. **Smooth** (`calculate_3wma_positive`): Compute a 3-week moving average of `Detections` → `positive_tests_3wav`. Results joined back to the normalized table. Output: `nrevss_processed_{source_date}`.
-4. **Insert signals** (`process_signal_tasks`): Fan out across all signal columns; insert rows into the long-format output table (`nrevss_long_{source_date}`).
-5. **Version** (`make_versioning_tasks`): Versioning
-6. **Cleanup**: Drop temporary staging tables.
-
-No geo-aggregation is performed in this pipeline — data arrives pre-aggregated at national, HHS region, and state levels from the source.
+3. **Smooth & Estimate** (`calculate_3wma_positive`):
+   - Compute a 3-week moving average of `Detections` → `positive_tests_3wav` for national and HHS regions.
+   - Estimate state-level weekly values  from the 3-week centered moving averages using smoothing assumptions (`derive_weekly_from_3wma`).
+4. **Census Aggregation** (`geomap_census`): Aggregate state weekly estimates up to Census regions (4) and divisions (9) via `run_geomap` (count-like sum), recomputing percent positivity from the summed counts, and insert into `processed_table_name`.
+5. **Insert signals** (`process_signal_tasks`): Fan out across all signal columns; insert rows into the long-format output table (`nrevss_long_{source_date}`).
+6. **Version** (`make_versioning_tasks`): Compute delta versioning against the previous version table.
+7. **Cleanup**: Drop temporary staging tables.
 
 ### Indicator sets (default is 1 source-pathogen combo = 1 set)
 
@@ -276,7 +296,7 @@ Are we using the default or defining another grouping?
 
 Default
 
-Pathogen (and pathogen subytpe) are provided as key columns, not in field names.
+Pathogen (and pathogen subtype) are provided as key columns, not in field names.
 We are ignoring pathogen subtype (for now) and pivoting on pathogen so that we end up with a set of value columns for each virus (`covid_tests`, `covid_pct_positive`, etc).
 
 ### Display names for EpiPortal and EpiVis
@@ -296,37 +316,45 @@ Name for each indicator.
 See Naming Conventions in wiki https://github.com/cmu-delphi/epidata-etl/wiki/Naming-Conventions#7-source-and-indicator
 -->
 
-...
-
 Source name: `nrevss`
 
 #### Column names
 
-* Mmwrweek_end -> time_value
-* Posted -> version TODO
-* Level -> geo value for national and HHS regions (listed separately)
-* State -> geo value for states only
-* Pathogen -> prefixes to signal names
-	* Adenovirus -> adv
-	* HCOV -> hcov
-	* HMPV -> hmpv
-	* PIV -> hpiv (adding "h" for "human". HPIV is the more standard name)
-	* RSV -> rsv
-	* EV/RV -> evrv
-	* SARS-COV-2 -> covid
-	* influenza -> flu
-* Subtype -> (ignore for now)
-* Tests -> `\_tests` (base name)
-* Detections -> `\_positive_tests` (base name)
-* Percent_pos -> `\_pct_positive` (base name)
-* Tests_3wma -> `\_tests_3wav` (base name)
-* Detections_5wma -> (ignore for now)
-* Detections_3wma -> `\_positive_tests_3wav` (calculate ourselves)
-* Percent_Pos_3wma -> `\_pct_positive_3wav` (base name)
+* `Mmwrweek_end` -> `time_value`
+* `Posted` -> tracked for pipeline versioning
+* `Level` -> `geo_type` and `geo_value` for national (`nation`/`us`) and HHS regions (`hhs`/`1`-`10`)
+* `State` -> `geo_value` for states (`state`/postal code lowercased)
+* `Pathogen` -> prefix to signal names:
+	* Adenovirus -> `adv`
+	* HCOV -> `hcov`
+	* HMPV -> `hmpv`
+	* PIV -> `hpiv` (adding "h" for "human", standard nomenclature)
+	* RSV -> `rsv`
+	* EV/RV -> `evrv`
+	* SARS-COV-2 -> `covid`
+	* (influenza not present in this dataset; handled by FluView / Respiratory Labs)
+* `Subtype` -> ignore for now
 
-Virus abbreviation is used as a prefix, so for covid columns, we end up with...
-	* `covid_tests`
-	* `covid_positive_tests`
-	* `covid_positive_tests_3wav`
-	* `covid_pct_positive`
-	* `covid_pct_positive_3wav`
+Source-reported signals:
+* `Tests` -> `_{pathogen}_tests` (National, HHS)
+* `Detections` -> `_{pathogen}_positive_tests` (National, HHS)
+* `Percent_pos` -> `_{pathogen}_pct_positive` (National, HHS)
+* `Tests_3wma` -> `_{pathogen}_tests_3wav` (CDC 3wma centered; State)
+* `Detections_5wma` -> `_{pathogen}_positive_tests_5wav` (CDC 5wma trailing; State)
+* `Percent_Pos_3wma` -> `_{pathogen}_pct_positive_3wav` (CDC 3wma centered; State)
+
+Delphi-derived signals:
+* `positive_tests_3wav` -> `_{pathogen}_positive_tests_3wav` (from Detections; National, HHS)
+* `tests_est` -> `_{pathogen}_tests_est` (weekly estimate derived via smoothing assumptions; State, Census; available upon request)
+* `pct_positive_est` -> `_{pathogen}_pct_positive_est` (weekly estimate derived via smoothing assumptions; State, Census; public access)
+
+Example signal set for COVID-19 (`covid`):
+* `covid_tests` (National, HHS)
+* `covid_positive_tests` (National, HHS)
+* `covid_positive_tests_3wav` (National, HHS)
+* `covid_pct_positive` (National, HHS)
+* `covid_tests_3wav` (State, Census)
+* `covid_positive_tests_5wav` (State, Census)
+* `covid_pct_positive_3wav` (State, Census)
+* `covid_tests_est` (State, Census; restricted access)
+* `covid_pct_positive_est` (State, Census; public)

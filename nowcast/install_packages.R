@@ -1,6 +1,6 @@
 # Bootstrap script for generating renv.lock.
 # Run from the nowcast/ directory using the same base image as the Dockerfile:
-#   docker run --rm -it -v "$(pwd):/app" -w /app rocker/tidyverse:4.5.3 Rscript install_packages.R
+#   docker run --rm -it -v "$(pwd):/app" -w /app rocker/r-ver:4.5.3 Rscript install_packages.R
 # then commit the updated renv.lock.
 
 system("apt-get update -qq && apt-get install -y --no-install-recommends libglpk-dev libv8-dev libpq-dev")
@@ -12,15 +12,18 @@ options(
   renv.config.install.staged = FALSE,
   renv.config.cache.enabled = FALSE,
   repos = c(
-    epinowcast = "https://epinowcast.r-universe.dev",
-    stan = "https://stan-dev.r-universe.dev",
     CRAN = "https://packagemanager.posit.co/cran/__linux__/noble/latest"
   )
 )
 
 lib <- "/usr/local/lib/R/site-library"
 
-pkgs <- c("epinowcast", "cmdstanr", "RPostgres", "Rglpk", "optparse")
+pkgs <- c(
+  "RPostgres", "Rglpk", "optparse",
+  # delphiNowcasters imports, run_nowcast.R, and tests
+  "DBI", "data.table", "digest", "dplyr", "jsonlite", "purrr", "rlang", "tidyr",
+  "pkgload", "testthat"
+)
 renv::install(pkgs, library = lib)
 
 # GitHub-only packages

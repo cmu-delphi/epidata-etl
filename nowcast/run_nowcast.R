@@ -6,7 +6,7 @@ library(optparse)
 pkgload::load_all("/app/delphi-api-nowcasters", quiet = TRUE, export_all = FALSE)
 
 option_list <- list(
-  make_option("--model", type = "character", help = "Nowcasting model: epinowcast or delphirf"),
+  make_option("--model", type = "character", help = "Nowcasting model: delphirf or autodelphirf"),
   make_option("--signal", type = "character", default = "confirmed_admissions_covid_ew"),
   make_option("--report-date", type = "character", default = "2025-09-24"),
   make_option("--lookback-weeks",
@@ -39,8 +39,8 @@ option_list <- list(
       "JSON object of model-specific keyword arguments, passed straight",
       "through to the model's run_<model>() function. See that function's",
       "docs for available parameters and defaults:",
-      "\n    epinowcast: nowcast/delphi-api-nowcasters/R/model_epinowcast.R",
-      "\n    delphirf:   nowcast/delphi-api-nowcasters/R/model_delphirf.R"
+      "\n    delphirf:   nowcast/delphi-api-nowcasters/R/model_delphirf.R",
+      "\n    autodelphirf: nowcast/delphi-api-nowcasters/R/model_autodelphirf.R"
     )
   ),
   make_option("--versioned-schema",
@@ -50,6 +50,13 @@ option_list <- list(
   make_option("--versioned-table",
     type = "character", default = "main",
     help = "Versioned signal table name. Default 'main'."
+  ),
+  make_option("--fill-methods",
+    type = "character", default = NULL,
+    help = paste(
+      "Comma-separated fill_method values to import (e.g. source,ave).",
+      "Default: all rows. Use when a geo has more than one fill method."
+    )
   ),
   make_option("--preferred-dow",
     type = "integer", default = 3L,
@@ -84,6 +91,78 @@ opts <- parse_args(OptionParser(
   )
 ))
 
+# Log container memory use and limit from the cgroup (v2, then v1). Peak includes
+# forked workers and the page cache of files the container reads, which is what the
+# OOM killer compares to the limit. Use it to size the pod; the last line before an
+# OOM kill shows the stage.
+log_memory <- function(stage) {
+  cgroup_files <- list(
+    c(
+      current = "/sys/fs/cgroup/memory.current",
+      peak = "/sys/fs/cgroup/memory.peak",
+      limit = "/sys/fs/cgroup/memory.max"
+    ),
+    c(
+      current = "/sys/fs/cgroup/memory/memory.usage_in_bytes",
+      peak = "/sys/fs/cgroup/memory/memory.max_usage_in_bytes",
+      limit = "/sys/fs/cgroup/memory/memory.limit_in_bytes"
+    )
+  )
+  # cgroup v2 writes "max" for no limit; cgroup v1 writes a value near 2^63.
+  read_mib <- function(path) {
+    value <- readLines(path, n = 1L)
+    if (value == "max" || as.numeric(value) >= 2^62) NA_real_ else as.numeric(value) / 2^20
+  }
+  for (paths in cgroup_files) {
+    if (all(file.exists(paths))) {
+      mib <- vapply(paths, read_mib, numeric(1))
+      limit <- if (is.na(mib[["limit"]])) "unlimited" else sprintf("%.0f", mib[["limit"]])
+      message(sprintf(
+        "memory stage=%s current_mib=%.0f peak_mib=%.0f limit_mib=%s",
+        stage, mib[["current"]], mib[["peak"]], limit
+      ))
+      return(invisible())
+    }
+  }
+}
+
+# Log container CPU use from the cgroup (v2 only) since the previous call: average
+# cores used, the CPU limit, and the percent of wall time in which the limit stopped
+# the container. A high throttled_pct means more CPU makes the stage faster; a low
+# one means more CPU is not used.
+log_cpu <- local({
+  read_cpu_stat <- function() {
+    path <- "/sys/fs/cgroup/cpu.stat"
+    if (!file.exists(path)) {
+      return(NULL)
+    }
+    fields <- strsplit(readLines(path), " ", fixed = TRUE)
+    stats <- stats::setNames(
+      as.numeric(vapply(fields, `[`, character(1), 2L)),
+      vapply(fields, `[`, character(1), 1L)
+    )
+    c(stats[c("usage_usec", "throttled_usec")], wall_usec = as.numeric(Sys.time()) * 1e6)
+  }
+  previous <- read_cpu_stat()
+
+  function(stage) {
+    current <- read_cpu_stat()
+    if (is.null(current)) {
+      return(invisible())
+    }
+    delta <- current - previous
+    previous <<- current
+    # cpu.max is "<quota> <period>" in microseconds, with quota "max" for no limit.
+    cpu_max <- strsplit(readLines("/sys/fs/cgroup/cpu.max", n = 1L), " ", fixed = TRUE)[[1]]
+    limit <- if (cpu_max[1] == "max") "unlimited" else sprintf("%.2f", as.numeric(cpu_max[1]) / as.numeric(cpu_max[2]))
+    message(sprintf(
+      "cpu stage=%s cores_avg=%.2f limit=%s throttled_pct=%.0f",
+      stage, delta[["usage_usec"]] / delta[["wall_usec"]], limit,
+      100 * delta[["throttled_usec"]] / delta[["wall_usec"]]
+    ))
+  }
+})
+
 model <- opts$model
 signal <- opts$signal
 report_date <- as.Date(opts$`report-date`)
@@ -93,17 +172,18 @@ probs <- as.numeric(strsplit(opts$probs, ",")[[1]])
 model_params <- jsonlite::fromJSON(opts$params, simplifyVector = TRUE)
 if (length(model_params) == 0) model_params <- list()
 
-if (is.null(model)) stop("--model is required (epinowcast or delphirf)")
+if (is.null(model)) stop("--model is required (delphirf or autodelphirf)")
 
 geo_types <- strsplit(opts$`geo-type`, ",")[[1]]
+fill_methods <- if (is.null(opts$`fill-methods`)) NULL else strsplit(opts$`fill-methods`, ",")[[1]]
 
 model_fn <- switch(model,
-  epinowcast = run_epinowcast,
   delphirf   = run_delphirf,
+  autodelphirf = run_autodelphirf,
   stop(sprintf("Unknown model: %s", model))
 )
 
-start_date <- if (model == "delphirf") {
+start_date <- if (model %in% c("delphirf", "autodelphirf")) {
   training_days <- model_params$training_days %||% 365L
   ref_lag <- model_params$ref_lag %||% 182L
   report_date - (training_days + ref_lag)
@@ -123,7 +203,8 @@ exclusions <- jsonlite::fromJSON(opts$`exclude-dates`, simplifyVector = FALSE)
 con <- pg_connect()
 on.exit(DBI::dbDisconnect(con))
 
-if (opts$`skip-existing` && prediction_exists(con, pipeline, model, signal, model_args, exclusions, report_date)) {
+if (opts$`skip-existing` &&
+    prediction_exists(con, pipeline, model, signal, model_args, exclusions, report_date, geo_types)) {
   cat(sprintf(
     "Predictions already exist [model=%s signal=%s report_date=%s]; skipping\n",
     model, signal, format(report_date)
@@ -132,44 +213,61 @@ if (opts$`skip-existing` && prediction_exists(con, pipeline, model, signal, mode
 }
 
 raw_data <- import_versioned_signal(
-  con, signal, report_date, start_date,
+  con, signal, report_date, start_date, geo_types,
   versioned_schema = opts$`versioned-schema`,
   versioned_table = opts$`versioned-table`,
-  exclusions = exclusions
+  exclusions = exclusions,
+  fill_methods = fill_methods
 )
-raw_data <- raw_data[raw_data$geo_type %in% geo_types, ]
 
 aux_triangles <- if (!is.null(exogenous_signal_names)) {
   stats::setNames(
     lapply(exogenous_signal_names, function(sig) {
-      aux_raw <- import_versioned_signal(
-        con, sig, report_date, start_date,
+      import_versioned_signal(
+        con, sig, report_date, start_date, geo_types,
         versioned_schema = opts$`versioned-schema`,
         versioned_table = opts$`versioned-table`,
-        exclusions = exclusions
+        exclusions = exclusions,
+        fill_methods = fill_methods
       )
-      aux_raw[aux_raw$geo_type %in% geo_types, ]
     }),
     exogenous_signal_names
   )
 } else {
   NULL
 }
+log_memory("import")
+log_cpu("import")
 
 artifact <- register_artifact(
   con, pipeline, model, signal, model_args, exclusions, raw_data,
   train_data_start = start_date,
   train_data_end = report_date,
-  source = source
+  geo_types = geo_types,
+  source = source,
+  aux_data = aux_triangles
 )
 cat(sprintf("artifact_id=%s run_id=%s table=%s.%s\n",
             artifact$artifact_id, artifact$run_id, artifact$schema, artifact$table))
+
+same_fit <- find_same_fit(con, artifact$run_id, model_args, report_date)
+if (!is.null(same_fit)) {
+  copied <- copy_predictions(con, artifact, same_fit, report_date, signal, geo_types)
+  cat(sprintf(
+    "Same training data and fit date as run_id=%g (report_date=%s); copied %d predictions instead of fitting\n",
+    same_fit$run_id, format(same_fit$train_data_end), copied
+  ))
+  finish_artifact(con, artifact$run_id)
+  quit(save = "no", status = 0)
+}
 
 results <- do.call(model_fn, c(
   list(data = raw_data, report_date = report_date, start_date = start_date,
        signal = signal, aux_triangles = aux_triangles, verbose = opts$verbose),
   model_args[names(model_args) != "exogenous_signals"]
 ))
+log_memory("fit")
+log_cpu("fit")
 if (nrow(results) == 0) {
   message(sprintf(
     paste(
@@ -180,15 +278,18 @@ if (nrow(results) == 0) {
     ),
     model, signal, format(report_date), format(min(raw_data$report_ts_nominal_start))
   ))
+  finish_artifact(con, artifact$run_id)
   quit(save = "no", status = 0)
 }
 results$run_id <- artifact$run_id
 
+# Other geo groups of this configuration write to the same table, so delete
+# only the rows of this group.
 for (od in as.character(unique(results$report_time))) {
   DBI::dbExecute(con, sprintf(
-    "DELETE FROM %s.%s WHERE report_time = '%s' AND signal = '%s'",
-    artifact$schema, artifact$table, od, signal
-  ))
+    "DELETE FROM %s.%s WHERE report_time = $1 AND signal = $2 AND geo_type IN (%s)",
+    artifact$schema, artifact$table, paste(DBI::dbQuoteString(con, geo_types), collapse = ", ")
+  ), params = list(od, signal))
 }
 DBI::dbWriteTable(
   con,
@@ -204,3 +305,6 @@ cat(sprintf(
   paste(sort(unique(as.character(results$report_time))), collapse = ", "),
   model, signal, artifact$artifact_id
 ))
+finish_artifact(con, artifact$run_id)
+log_memory("write")
+log_cpu("write")

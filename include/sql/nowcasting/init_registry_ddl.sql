@@ -10,13 +10,15 @@ CREATE TABLE IF NOT EXISTS nowcast_registry.model_artifacts (
     nowcaster        TEXT         NOT NULL,
     artifact_id      CHAR(16)     NOT NULL,
     created_at       TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    finished_at      TIMESTAMPTZ,
     obsolete_at      TIMESTAMPTZ,
     train_data_start DATE         NOT NULL,
     train_data_end   DATE         NOT NULL,
     data_hash        CHAR(64)     NOT NULL,
     s3_model_uri     TEXT,
     params           JSONB        NOT NULL,
-    UNIQUE (artifact_id, data_hash)
+    geo_types        TEXT[]       NOT NULL,
+    UNIQUE (artifact_id, data_hash, train_data_end)
 );
 
 -- Serves the config -> artifact_id lookup (nowcaster + signal + exact params);

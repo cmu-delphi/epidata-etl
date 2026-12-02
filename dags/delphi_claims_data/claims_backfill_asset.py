@@ -17,14 +17,14 @@ DAG_PARAMS = (
     | GLOBAL_CONST.BACKFILL_DAG_RUN_PARAMS
     | {
         "time_window_days": Param(
-            default=365,
+            default=60,
             type="integer",
             description="Restricts versioning's previous-version scan to this many days before the report date. -1 means scan all data.",
         ),
         "monthly_snapshots": Param(
             True,
             type="boolean",
-            description="When True, only the first data drop of each calendar month skips time windowing (time_window_days=-1); subsequent drops in the same month use a 365-day window.",
+            description="When True, only the first data drop of each calendar month skips time windowing (time_window_days=-1); subsequent drops in the same month use the time_window_days window.",
         ),
         "source_filter": Param(
             default="both",
@@ -49,7 +49,7 @@ DAG_PARAMS = (
     start_date=datetime(2024, 4, 17),
     catchup=False,
     tags=[
-        GLOBAL_CONST.TAG_REAL_INDICATOR,
+        GLOBAL_CONST.TAG_DATA_PIPELINE,
         CONST.PIPELINE_ID,
         GLOBAL_CONST.TAG_BACKFILL,
         GLOBAL_CONST.TAG_ASSET_GENERATOR,

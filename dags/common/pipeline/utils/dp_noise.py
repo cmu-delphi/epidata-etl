@@ -1,10 +1,10 @@
 """PRF-keyed Laplace noise for count-space measures, run in-database via pgcrypto.
 
-The noise builders return psycopg2-parameterized (sql, params) pairs (not Jinja)
+The noise builders return psycopg-parameterized (sql, params) pairs (not Jinja)
 so `secret_key` is only ever a bind parameter -- never in SQL text, never
 logged. Identifiers (table/column names) are interpolated directly,
 caller-controlled like the rest of include/sql. Requires pgcrypto on the
-pipeline database (migration 0005).
+pipeline database (migration 2026-08-10_enable_pgcrypto).
 
 The one invariant that matters: noise is keyed on *content*
 (`field1|...|fieldN|measure|epsilon`, identity fields ascending by column

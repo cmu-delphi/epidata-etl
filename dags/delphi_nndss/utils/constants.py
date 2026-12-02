@@ -45,23 +45,18 @@ VERSIONING_SCHEMA = {
 # EXTRACT_ONLY_GEOS = ["nation"]
 GEOS = os.getenv("NNDSS_GEOS", "state,hhs,census_region,census_division").split(",")
 EXTRACT_ONLY_GEOS = []
+# Geos the source reports. They go through geomapping only to map state names
+# to codes, one to one, so no value is filled.
+SOURCE_GEOS = ["state"]
 
-# (socrata_name, postgres_type, final_name) for the columns the pipeline uses.
-COLUMNS = [
-    ("states", "text", "reporting_area"),
-    ("label", "text", "signal"),
-    ("m1", "numeric", "cases"),
-    ("m1_flag", "text", "cases_flag"),
-]
-
-# Territories (not in the state crosswalk) and NYC (reported separately from NY state).
+# Territories that are not in the state crosswalk. Puerto Rico is in it, so it
+# is kept: excluding it would make geomapping fill it into HHS region 2.
+# New York City is not excluded: normalize_nndss_table.sql adds it to New York.
 EXCLUDED_LOCATIONS = [
     "american samoa",
     "commonwealth of northern mariana islands",
     "guam",
-    "puerto rico",
     "virgin islands",
-    "new york city",
     "u.s. virgin islands",
     "northern mariana islands",
 ]

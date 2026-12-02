@@ -7,7 +7,7 @@
 - refresh_metadata_tables: rebuild a pipeline table's metadata tables from a full scan. Ingests keep them current incrementally; run this after a pipeline_runs rollback.
 - clip_versioned_table: roll a versioned table back to its state before a cutoff report date, so a backfill can replay from there. See docs/CLIP_VERSIONS.md.
 - grant_schema_permissions: grant SELECT on a pipeline's versioned schema + versioning (or nowcasts schema + nowcast_registry) to a role.
-- clear_run_queue: delete rows from versioning.run_queue, optionally filtering by dag_id and/or queue_key, or drop the table entirely.
+- clear_run_queue: delete a DAG's rows from versioning.run_queue, optionally filtering by source and limiting to the earliest N.
 - build_versioning_indices: build primary key and foreign key constraints, and create necessary indexes on versioned tables and their audit tables.
 - drop_versioning_indices: drop the PK/FK constraints and indexes built by build_versioning_indices. Useful if scheduling a large backfill on an existing versioning table.
 - build_audit_table_indices: build the on-demand forensic key index on an audit table. Not maintained on the ingest write path, so build it only when audit-history lookups are needed.
@@ -52,7 +52,7 @@ def _discover_versioned_pipeline_ids() -> list[str]:
 
 PIPELINE_IDS = _discover_versioned_pipeline_ids()
 
-VERSION_TABLE_NAMES = ["main", "aux_data", "inpatient_adm", "outpatient_ov"]
+VERSION_TABLE_NAMES = ["main", "aux_data", "inpatient_adm", "outpatient_ov", "cases", "vaccinations"]
 
 
 @dag(
@@ -576,72 +576,58 @@ _grant_schema_permissions()
     catchup=False,
     tags=[GLOBAL_CONST.TAG_UTILS],
     params={
-        "drop": Param(
-            False,
-            type="boolean",
-            description="If True, DROP the run_queue table entirely. If False (default), DELETE rows.",
-        ),
         "dag_id": Param(
+            type="string",
+            enum=PIPELINE_IDS,
+            description="Delete rows for this dag_id.",
+        ),
+        "version_table_name": Param(
             None,
             type=["string", "null"],
-            enum=[None, *PIPELINE_IDS],
-            description="If set, only delete rows matching this dag_id. Ignored when drop=True.",
+            enum=[None, *VERSION_TABLE_NAMES],
+            description=(
+                "If set, only delete rows for this source (the run_queue `source` column, which matches the "
+                "pipeline's version_table_name, e.g. claims_data's inpatient_adm)."
+            ),
         ),
-        "queue_key": Param(
-            "",
-            description="If set, delete rows matching this queue_key (optionally scoped by dag_id). Ignored when drop=True.",
+        "earliest_n": Param(
+            None,
+            type=["integer", "null"],
+            minimum=1,
+            description=(
+                "If set, delete only the N matching rows with the earliest pull timestamp (report_ts_nominal). "
+                "Use 1 to unblock a queue whose head run is stuck. Leave null to delete every matching row."
+            ),
         ),
+        "dry_run": Param(False, type="boolean", description="List the rows that would be deleted without deleting."),
     },
 )
 def clear_run_queue():
     @task
     def clear(**context):
+        params = context["params"]
         pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
-        dag_id_filter = context["params"].get("dag_id") or None
-        queue_key_filter = context["params"].get("queue_key") or None
-        if context["params"]["drop"]:
-            print("Dropping versioning.run_queue")
-            pg_hook.run_locked(
-                check_sql="SELECT 1 WHERE to_regclass('versioning.run_queue') IS NULL",
-                ddl_sql="""
-                    SELECT pg_advisory_xact_lock(hashtext('create_table:versioning.run_queue'));
-                    DROP TABLE IF EXISTS versioning.run_queue
-                """,
-                name="drop versioning.run_queue",
-            )
-        elif queue_key_filter and dag_id_filter:
-            result = pg_hook.get_first(
-                "SELECT COUNT(*) FROM versioning.run_queue WHERE queue_key = %s AND dag_id = %s",
-                parameters=(queue_key_filter, dag_id_filter),
-            )
-            count = result[0] if result else 0
-            print(
-                f"Deleting {count} rows from versioning.run_queue where queue_key = '{queue_key_filter}' and dag_id = '{dag_id_filter}'"
-            )
-            pg_hook.run(
-                "DELETE FROM versioning.run_queue WHERE queue_key = %s AND dag_id = %s",
-                parameters=(queue_key_filter, dag_id_filter),
-            )
-        elif queue_key_filter:
-            result = pg_hook.get_first(
-                "SELECT COUNT(*) FROM versioning.run_queue WHERE queue_key = %s", parameters=(queue_key_filter,)
-            )
-            count = result[0] if result else 0
-            print(f"Deleting {count} rows from versioning.run_queue where queue_key = '{queue_key_filter}'")
-            pg_hook.run("DELETE FROM versioning.run_queue WHERE queue_key = %s", parameters=(queue_key_filter,))
-        elif dag_id_filter:
-            result = pg_hook.get_first(
-                "SELECT COUNT(*) FROM versioning.run_queue WHERE dag_id = %s", parameters=(dag_id_filter,)
-            )
-            count = result[0] if result else 0
-            print(f"Deleting {count} rows from versioning.run_queue where dag_id = '{dag_id_filter}'")
-            pg_hook.run("DELETE FROM versioning.run_queue WHERE dag_id = %s", parameters=(dag_id_filter,))
-        else:
-            result = pg_hook.get_first("SELECT COUNT(*) FROM versioning.run_queue")
-            count = result[0] if result else 0
-            print(f"Deleting {count} rows from versioning.run_queue")
-            pg_hook.run("DELETE FROM versioning.run_queue")
-        print("Done.")
+        filters = {"dag_id": params["dag_id"], "source": params["version_table_name"]}
+        filters = {col: val for col, val in filters.items() if val}
+        where = " AND ".join(f"{col} = %s" for col in filters)
+        limit = "LIMIT %s" if params["earliest_n"] else ""
+        args = (*filters.values(), *([params["earliest_n"]] if params["earliest_n"] else []))
+        rows = pg_hook.get_records(
+            f"SELECT dag_id, source, queue_key, report_ts_nominal FROM versioning.run_queue "
+            f"WHERE {where} ORDER BY report_ts_nominal {limit}",
+            parameters=args,
+        )
+        for row in rows:
+            print(f"{'Would delete' if params['dry_run'] else 'Deleting'}: {row}")
+        if params["dry_run"] or not rows:
+            print(f"{len(rows)} matching row(s); dry_run={params['dry_run']}.")
+            return
+        # Delete by the listed primary keys so only the printed rows go.
+        pg_hook.run(
+            "DELETE FROM versioning.run_queue WHERE (dag_id, source, queue_key) IN %s",
+            parameters=(tuple(row[:3] for row in rows),),
+        )
+        print(f"Deleted {len(rows)} row(s) from versioning.run_queue.")
 
     clear()
 
@@ -786,7 +772,7 @@ _drop_versioning_indices()
     schedule=None,
     start_date=datetime(2025, 1, 1),
     catchup=False,
-    tags=[GLOBAL_CONST.TAG_UTILS, GLOBAL_CONST.TAG_NOWCAST],
+    tags=[GLOBAL_CONST.TAG_UTILS],
     params={
         "source": Param(
             type="string",

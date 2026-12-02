@@ -6,6 +6,7 @@ import pendulum
 from airflow.sdk import Asset
 
 from dags.common.core.constants import ASSET_SUFFIX, RUNTIME_ENVIRONMENT
+from dags.common.pipeline.nowcast.training_exclusions import GOVERNMENT_SHUTDOWN_2025
 
 PIPELINE_ID = "nssp"
 ASSET_NAME = f"{PIPELINE_ID}_{ASSET_SUFFIX}"
@@ -21,6 +22,59 @@ POKE_INTERVAL_IN_MIN = 10
 TIMEOUT_IN_DAYS = 8
 
 LONG_TABLE_NAME = "long"
+# Geomapped geos carry both 'zero' and 'ave' rows; nowcasts read one row per cell.
+NOWCAST_FILL_METHODS = ["source", "ave"]
+# NSSP published no data from 2025-10-03 to 2025-11-19.
+TRAINING_EXCLUSIONS: list[dict] = [GOVERNMENT_SHUTDOWN_2025]
+NOWCAST_GEO_TYPES = ["census_division", "census_region", "hhs", "nation", "state"]
+NOWCAST_SIGNALS = ["pct_ed_visits_covid", "pct_ed_visits_influenza", "pct_ed_visits_rsv"]
+
+# AutoDelphiRF settings from the controlled NSSP experiment in
+# nowcast/autodelphirf_nhsn_nssp/EXPERIMENT_SETTINGS.md: target lag 28, 365
+# training days, lag terms 7 and 14, and Wed/Fri report-day groups.
+# genuine_training "fallback" nowcasts horizon 0: it trains the never-reported
+# lag of the placeholder for the current week. See DelphiRF::DelphiRF() and
+# run_autodelphirf() in nowcast/delphi-api-nowcasters.
+AUTODELPHIRF_DAILY_PARAMS = {
+    "temporal_resol": "daily",
+    "ref_lag": 28,
+    "training_days": 365,
+    "lagged_term_list": [7, 14],
+    "smoothed": True,
+    "weekday_groups": {"wed": ["Wed"], "fri": ["Fri"]},
+    "pool_by_geo_type": True,
+    "min_pool_rows": 200,
+    "genuine_training": "fallback",
+}
+# The unpooled DelphiRF comparator of AUTODELPHIRF_DAILY_PARAMS. DelphiRF has no
+# weekday_groups or pool_by_geo_type.
+DELPHIRF_DAILY_PARAMS = {
+    "temporal_resol": "daily",
+    "ref_lag": 28,
+    "training_days": 365,
+    "lagged_term_list": [7, 14],
+    "smoothed": True,
+    "lambda": 0.1,
+    "lag_pad": 0,
+    "smoothed_target": True,
+    "gamma": 0.1,
+    "lp_solver": "glpk",
+    "genuine_training": "fallback",
+}
+
+# AutoDelphiRF is the default nowcast of each signal. Influenza also runs DelphiRF.
+# The params and TRAINING_EXCLUSIONS set the artifact ID, so a change starts a new artifact.
+NOWCAST_CONFIGS = [
+    {"model": "autodelphirf", "signal": signal, "params": AUTODELPHIRF_DAILY_PARAMS, "geo_groups": [NOWCAST_GEO_TYPES]}
+    for signal in NOWCAST_SIGNALS
+] + [
+    {
+        "model": "delphirf",
+        "signal": "pct_ed_visits_influenza",
+        "params": DELPHIRF_DAILY_PARAMS,
+        "geo_groups": [NOWCAST_GEO_TYPES],
+    },
+]
 
 # Slack notifications are skipped unless NSSP_SLACK_CHANNEL is set to a channel.
 SLACK_CHANNEL = os.getenv("NSSP_SLACK_CHANNEL")
@@ -28,9 +82,13 @@ SLACK_CHANNEL = os.getenv("NSSP_SLACK_CHANNEL")
 SOCRATA_PREFIX = "socrata"
 DATASET_MAPPING = {SOCRATA_PREFIX: "rdmq-nq56"}
 
-# The github ingestion DAG is removed, but the lake still holds github files for
-# dates with no socrata file, so backfills must accept this prefix.
+GITHUB_SCHEDULE_OVERRIDE = os.getenv("NSSP_GITHUB_ASSET_SCHEDULE", None)
+GITHUB_SCHEDULE = GITHUB_SCHEDULE_OVERRIDE or (None if RUNTIME_ENVIRONMENT == "local" else "@continuous")
+
 GITHUB_PREFIX = "github"
+GITHUB_OWNER = "CDCgov"
+GITHUB_REPO = "covid19-forecast-hub"
+GITHUB_PATH = "auxiliary-data/nssp-raw-data"
 VALID_PREFIXES = [SOCRATA_PREFIX, GITHUB_PREFIX]
 
 DATE_COLUMN_NAME = "week_end"
@@ -40,7 +98,7 @@ EXTRACT_ONLY_GEOS = ["nation", "county", "hsa_nci"]
 CROSSWALK_VERSION = 20251017
 
 NSSP_SLACK_CONN_ID = "nssp_slack_conn_id"
-# Slack is notified when a socrata run finishes on this weekday, in SLACK_NOTIFY_TZ.
+# Slack is notified when a run finishes on this weekday, in SLACK_NOTIFY_TZ.
 SLACK_NOTIFY_WEEKDAY = pendulum.WEDNESDAY
 SLACK_NOTIFY_TZ = "America/New_York"
 SLACK_API_CURL = (

@@ -1,12 +1,12 @@
-"""Quartz Instrument antigen test indicator pipeline (covid + flu, shared).
+"""Quartz antigen test indicator pipeline (covid + flu, shared).
 
-Normalizes the raw daily Instrument test-record export, folds it into the
+Normalizes the raw daily test-record export, folds it into the
 persistent `quartz_raw_records` table, re-aggregates whatever TestDates the
 drop touched from the *whole* accumulated pile (not just this drop's own
 rows), geomaps those counts to nation/hhs/state/county/hrr/msa, then computes
 both the Jeffreys-corrected raw percent-positive and a 7-day-pooled smoothed
 percent-positive -- all
-ported from covidcast-indicators' `quartz_covidtest` package. See
+ported from the legacy covidcast-indicators antigen-test package. See
 INDICATOR_ANALYSIS_SUMMARY.md for the full design.
 
 The persistent raw table (rather than treating each drop as a self-contained
@@ -14,7 +14,7 @@ delivery) matters because Quartz's raw feed isn't a finished aggregate the
 way most vendors' deliveries are: a TestDate's true count can arrive split
 across several drops over time (stragglers observed up to 90 days late), so
 no single drop is ever "the complete picture" for a date on its own. This
-DAG plays the role a vendor like Nickel's own database plays for them: it
+DAG plays the role a vendor's own database plays for the vendor: it
 keeps the growing raw pile and re-derives a date's true value from the
 *whole* pile whenever a new record for it arrives. See
 docs/raw_accumulation_proposal.md for the full history of why this design
@@ -67,7 +67,7 @@ from dags.delphi_quartz.utils.quartz_tasks import geomap_all_levels, insert_all_
     render_template_as_native_obj=True,
     catchup=False,
     tags=[
-        GLOBAL_CONST.TAG_REAL_INDICATOR,
+        GLOBAL_CONST.TAG_DATA_PIPELINE,
         GLOBAL_CONST.TAG_UNDER_CONSTRUCTION,
         CONST.PIPELINE_ID,
         *[f"{CONST.PIPELINE_ID}_{source.key}" for source in CONST.SOURCES],
@@ -184,6 +184,7 @@ def quartz():
             "to_table_name": config["norm_table_name"],
             "from_table_name": config["pull_table_name"],
             "assay": config["assay"],
+            "device_serial_column": CONST.DEVICE_SERIAL_COLUMN,
         },
     )
 

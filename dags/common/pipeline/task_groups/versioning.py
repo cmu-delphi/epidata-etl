@@ -10,10 +10,12 @@ import structlog
 from airflow.sdk import Asset, PokeReturnValue, task, task_group
 from airflow.sdk.exceptions import AirflowFailException
 from airflow.task.trigger_rule import TriggerRule
+from epiweeks import Week
 
 from dags.common.core.constants import STALE_QUEUE_ENTRY_HOURS
 from dags.common.core.queue_ts import queue_ts_from_key
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
+from dags.common.pipeline.utils.datadog_metrics import report_freshness
 
 logger = structlog.get_logger("versioning_task_group")
 
@@ -221,6 +223,8 @@ def make_versioning_tasks(
         }
 
         run_versioning_ingest(pg_hook, params, context)
+        if versioning_config.get("emit_freshness_metric", True):
+            report_source_freshness(pg_hook, params, context)
 
     versioning_ingest = versioning_ingest_task(
         source_table_name,
@@ -257,13 +261,11 @@ def make_versioning_tasks(
     # in claims (inpatient vs outpatient) from dequeueing the active branch's
     # entry. If the active branch fails, the stale entry timeout cleans up.
     @task(trigger_rule=TriggerRule.NONE_FAILED_MIN_ONE_SUCCESS)
-    def dequeue_run(raw_file_name, version_table_name, **context):
+    def dequeue_run(raw_file_name, version_table_name):
+        from dags.common.asset.utils.helper_functions import remove_from_run_queue
+
         pg_hook = PostgresHookDelphi(postgres_conn_id=PG_CONN_ID)
-        pg_hook.run_template(
-            f"DELETE FROM {pipeline_run_schema}.run_queue WHERE dag_id = '{DAG_ID}' AND source = '{version_table_name}' AND queue_key = '{raw_file_name}'",
-            params={},
-            context=context,
-        )
+        remove_from_run_queue(pg_hook, DAG_ID, version_table_name, raw_file_name, pipeline_run_schema)
 
     _dequeue = dequeue_run(raw_file_name, version_table_name)
 
@@ -392,7 +394,13 @@ def run_versioning_ingest(pg_hook, params, context):
         if not profile_mode:
             logger.info("Executing SQL", name=name, sql=sql)
         cursor.execute(sql)
-        result = cursor.fetchone() if fetch_one else None
+        if fetch_one:
+            # psycopg3 keeps one result set per statement; the row we want is in the last.
+            while cursor.nextset():
+                pass
+            result = cursor.fetchone()
+        else:
+            result = None
         duration_ms = (time.perf_counter() - t) * 1000
         logger.info(
             "SQL completed",
@@ -467,6 +475,47 @@ def run_versioning_ingest(pg_hook, params, context):
         raise
     finally:
         conn.close()
+
+
+def report_source_freshness(pg_hook, params, context):
+    """Report lag_days and row_count of this run's source table to Datadog.
+
+    The source table holds only the rows that this run landed, so
+    MAX(time_value) is the newest date that the source published. A DATE
+    time_value is used as is. An INTEGER time_value (NNDSS) is a YYYYWW MMWR
+    epiweek, and the last day of that week is used. Tags are
+    pipeline:<dag_schema> and source:<version_table_name>.
+
+    The ingest transaction is committed before this runs. Thus a failure here
+    must not fail the task, because an Airflow retry would ingest the same
+    report again.
+    """
+    try:
+        latest_time_value, row_count = pg_hook.get_first(
+            PostgresHookDelphi.render_sql(
+                "SELECT MAX(time_value), COUNT(*) FROM {{ params.dag_schema }}.{{ params.source_table_name }}",
+                {key: params[key] for key in ("dag_schema", "source_table_name")},
+                context,
+            )
+        )
+        latest_date = (
+            Week.fromstring(str(latest_time_value)).enddate()
+            if isinstance(latest_time_value, int)
+            else latest_time_value
+        )
+    except Exception:
+        logger.exception(
+            "failed to read source table freshness",
+            dag_schema=params["dag_schema"],
+            source_table_name=params["source_table_name"],
+        )
+        return
+    report_freshness(
+        params["dag_schema"],
+        latest_date,
+        row_count,
+        extra_tags=[f"source:{params['version_table_name']}"],
+    )
 
 
 def build_versioning_indices(

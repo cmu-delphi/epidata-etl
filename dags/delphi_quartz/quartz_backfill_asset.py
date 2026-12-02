@@ -1,4 +1,4 @@
-"""Backfill asset DAG for the Quartz Instrument antigen tests (covid + flu).
+"""Backfill asset DAG for the Quartz antigen tests (covid + flu).
 
 Enumerates every drop already sitting in one assay's stash bucket prefix
 within a date range (e.g. historical drops that predate when live ingestion
@@ -40,7 +40,6 @@ what the run_queue does and does not guarantee past that point.
 
 from datetime import datetime
 
-import pendulum
 import structlog
 from airflow.sdk import Metadata, Param, dag, task
 from airflow.sdk.exceptions import AirflowSkipException
@@ -56,9 +55,9 @@ from dags.common.asset.utils.helper_functions import (
 from dags.delphi_quartz.utils.quartz_stash_client import (
     build_lake_filename,
     copy_drop_to_lake,
+    drops_in_range,
     get_stash_csv_keys,
     list_stash_drops,
-    parse_drop_folder,
     stash_csv_has_records,
 )
 
@@ -92,7 +91,7 @@ def make_quartz_backfill_asset(source: CONST.QuartzSource):
         start_date=datetime(2025, 4, 1),
         catchup=False,
         tags=[
-            GLOBAL_CONST.TAG_REAL_INDICATOR,
+            GLOBAL_CONST.TAG_DATA_PIPELINE,
             GLOBAL_CONST.TAG_UNDER_CONSTRUCTION,
             f"{CONST.PIPELINE_ID}_{source.key}",
             GLOBAL_CONST.TAG_BACKFILL,
@@ -110,19 +109,17 @@ def make_quartz_backfill_asset(source: CONST.QuartzSource):
             No copy here: one task that copies thousands of drops runs out
             of memory. create_asset_events copies each drop in its own task.
             """
-            start_date = pendulum.from_format(context["params"]["start_date"], "YYYY-MM-DD", tz="UTC")
-            end_date = pendulum.from_format(context["params"]["end_date"], "YYYY-MM-DD", tz="UTC")
-
             stash_bucket = CONST.get_stash_bucket()
-            drops = list_stash_drops(CONST.STASH_AWS_CONN_ID, stash_bucket, source.stash_prefix)
+            stash_prefix = CONST.get_stash_prefix(source.key)
+            drops = list_stash_drops(CONST.STASH_AWS_CONN_ID, stash_bucket, stash_prefix)
             drops = [d for d in drops if d not in CONST.IGNORED_FILES]
-            in_range = [d for d in drops if start_date <= parse_drop_folder(d) <= end_date]
+            in_range = drops_in_range(drops, context["params"]["start_date"], context["params"]["end_date"])
 
             # The last entry carries the finalize flags, so it must not be a
             # header-only drop that create_asset_events skips.
             while in_range and not any(
                 stash_csv_has_records(CONST.STASH_AWS_CONN_ID, stash_bucket, key)
-                for key in get_stash_csv_keys(CONST.STASH_AWS_CONN_ID, stash_bucket, in_range[-1], source.stash_prefix)
+                for key in get_stash_csv_keys(CONST.STASH_AWS_CONN_ID, stash_bucket, in_range[-1], stash_prefix)
             ):
                 logger.warning("Dropping trailing header-only stash drop", drop_folder=in_range.pop())
 
@@ -152,7 +149,7 @@ def make_quartz_backfill_asset(source: CONST.QuartzSource):
                 CONST.STASH_AWS_CONN_ID,
                 CONST.get_stash_bucket(),
                 drop_folder,
-                source.stash_prefix,
+                CONST.get_stash_prefix(source.key),
                 source.lake_prefix,
                 GLOBAL_CONST.AWS_CONN_ID,
                 GLOBAL_CONST.AWS_S3_BUCKET,

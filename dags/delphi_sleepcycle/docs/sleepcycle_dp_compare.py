@@ -27,12 +27,12 @@ def _(pl):
     # This file is expected to come from either a tarball or you can pull one from the S3 bucket after running the pipeline
     RAW_PATH = "_local/s_raw_table.parquet"
     # This file can be created by dumping the sleepcycle versioning table to a Parquet file.
-    # This tool can help 'uv run tools/etl_utils.py dump-table --help'
-    #   'uv run tools/etl_utils.py dump-table "sleepcycle_versioned.main"'
+    # This tool can help 'uv run tools/etl.py pg dump-table --help'
+    #   'uv run tools/etl.py pg dump-table "sleepcycle_versioned.main"'
     PARQUET_PATH = "_local/sleepcycle_versioned_main.parquet"
     # The pipeline's noised *count* table -- the true Laplace draw in count space,
     # pre-clip and pre-percent (so the noised count can be negative). Dump with:
-    #   'uv run tools/etl_utils.py dump-table \
+    #   'uv run tools/etl.py pg dump-table \
     #      "sleepcycle.sleepcycle_noised_<file_ts>" -o _local/sleepcycle_noised.parquet'
     NOISED_COUNTS_PATH = "_local/sleepcycle_noised.parquet"
 

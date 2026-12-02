@@ -26,7 +26,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-import psycopg2
+import psycopg
 import typer
 from dags.common.pipeline.utils.crosswalk_schema import CROSSWALK_PARQUET_SCHEMA
 from jinja2 import Template
@@ -227,7 +227,7 @@ def main(
     version: int = typer.Option(CROSSWALK_VERSION, help="Crosswalk version_id."),
     modes: list[str] = typer.Option(["tract", "rollup", "long"], help="Crosswalk modes to run."),
 ) -> None:
-    conn = psycopg2.connect(DSN)
+    conn = psycopg.connect(DSN)
     try:
         with conn.cursor() as cur:
             cur.execute(f"SELECT count(*) FROM {SOURCE}.{NORMALIZED_TABLE}")

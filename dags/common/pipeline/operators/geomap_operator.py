@@ -23,7 +23,10 @@ LIT_GEO_KEY_TYPES = Literal[
     "census_region",
     "census_division",
     "nation",
-    "va_facility",
+    "vha_catchment",
+    "sewershed",
+    # The intersection of one msa and one state. Only pipeline-built crosswalks have it.
+    "msa_state",
 ]
 LIT_GEO_VALUE_TYPES = Literal[
     "state_num",
@@ -34,7 +37,7 @@ LIT_GEO_VALUE_TYPES = Literal[
     "hsa_dha_name",
     "hsa_nci_name",
     "hrr_name",
-    "va_facility_name",
+    "vha_catchment_name",
 ]
 LIT_GEO_TYPES = LIT_GEO_KEY_TYPES | LIT_GEO_VALUE_TYPES
 geo_key_types = get_args(LIT_GEO_KEY_TYPES)
@@ -59,6 +62,7 @@ def run_geomap(
     group_by_cols: list[str],
     crosswalk_table_name: str,
     filter_conditions: str = "TRUE",
+    crosswalk_keys: list[str] | None = None,
     from_geo_col: str = "geo_value",
     to_geo_col: str = "geo_value",
     data_col_to: str | list[str] = "value",
@@ -80,6 +84,7 @@ def run_geomap(
     group_by_cols: list[str],
     crosswalk_table_name: str,
     filter_conditions: str = "TRUE",
+    crosswalk_keys: list[str] | None = None,
     from_geo_col: str = "geo_value",
     to_geo_col: str = "geo_value",
     data_col_to: str | list[str] = "value",
@@ -99,6 +104,7 @@ def run_geomap(
     group_by_cols: list[str],
     crosswalk_table_name: str,
     filter_conditions: str = "TRUE",
+    crosswalk_keys: list[str] | None = None,
     from_geo_col: str = "geo_value",
     to_geo_col: str = "geo_value",
     data_col_to: str | list[str] = "value",
@@ -139,6 +145,10 @@ def run_geomap(
         ``dags.common.pipeline.utils.crosswalk.resolve_crosswalk_table_task``.
     filter_conditions
         SQL WHERE clause fragment applied to the source data.
+    crosswalk_keys
+        More columns that the ``_pairs`` table and ``from_table_name`` must both
+        match on, for crosswalks whose weights change with them (for example
+        ``["time_value", "signal"]``). Only rate-like ave-fill supports them.
     from_geo_col
         Column in ``from_table_name`` containing the source geo code.
     to_geo_col
@@ -154,6 +164,7 @@ def run_geomap(
     assert from_code in geo_types, f"'{from_code}' is not in {geo_types}"
     assert to_code in geo_key_types, f"'{to_code}' is not in {geo_key_types}"
     assert isinstance(group_by_cols, list), "group_by_cols must be a list"
+    assert not crosswalk_keys or (rate_like and missing_fill_ave), "crosswalk_keys needs rate_like ave-fill"
 
     if missing_fill_ave:
         assert isinstance(data_col, str), "data_col must be a string when missing_fill_ave is True"
@@ -192,6 +203,7 @@ def run_geomap(
         "from_geo_col": from_geo_col,
         "to_geo_col": to_geo_col,
         "filter_conditions": filter_conditions,
+        "crosswalk_keys": crosswalk_keys or [],
         "source": source,
     }
 
@@ -214,7 +226,12 @@ class GeomapOperator(BaseOperator):
 
     # crosswalk_table_name is templated so DAGs can pipe the XCom output of
     # resolve_crosswalk_table_task into it.
-    template_fields = ("from_table_name", "to_table_name", "crosswalk_table_name", "filter_conditions")
+    template_fields = (
+        "from_table_name",
+        "to_table_name",
+        "crosswalk_table_name",
+        "filter_conditions",
+    )
 
     def __init__(
         self,

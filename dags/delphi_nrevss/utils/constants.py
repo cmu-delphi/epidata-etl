@@ -24,7 +24,7 @@ DATASET_MAPPING = {
 }
 
 CSV_COLUMNS = {
-    "Mmwrweek_end": "TIMESTAMP",
+    "Mmwrweek_end": "DATE",
     "Level": "TEXT",
     "State": "TEXT",
     "Tests": "INT",
@@ -58,14 +58,19 @@ SIGNAL_COLUMNS = {
     "Detections_5wma": "positive_tests_5wav",
     "Percent_Pos_3wma": "pct_positive_3wav",
     "positive_tests_3wav": "positive_tests_3wav",
+    # Weekly estimates from the state 3wma
+    "tests_est": "tests_est",
+    "pct_positive_est": "pct_positive_est",
 }
+# Restricted per spec (available on request), but server-side blocking isn't ready.
+RESTRICTED_SIGNALS = ["tests_est"]
 
 LONG_TABLE_PRIMARY_KEYS = {
     "signal": "TEXT",
     "geo_type": "TEXT",
     "geo_value": "TEXT",
     "fill_method": "TEXT",
-    "time_value": "TIMESTAMP",
+    "time_value": "DATE",
 }
 LONG_TABLE_COLUMNS = {
     **LONG_TABLE_PRIMARY_KEYS,

@@ -8,10 +8,10 @@ from dags.common.pipeline.nowcast.dag import make_nowcast_dag
 from dags.common.pipeline.versioned_asset_backfill_dag import make_versioned_asset_backfill_dag
 
 _DATE_QUERY = """
-    SELECT DISTINCT report_ts_nominal_start
+    SELECT DISTINCT report_ts_nominal_start::date AS report_date
     FROM nhsn_versioned.metadata_main_all_versions
-    WHERE report_ts_nominal_start BETWEEN %s AND %s
-    ORDER BY report_ts_nominal_start
+    WHERE report_ts_nominal_start::date BETWEEN %s AND %s
+    ORDER BY report_date
 """
 
 _NHSN_LOOKBACK_DAYS = 70  # 10 weeks

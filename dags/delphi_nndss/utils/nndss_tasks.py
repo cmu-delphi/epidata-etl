@@ -51,23 +51,22 @@ def _merge_geo_into_long_table(
     from_table_name: str,
     disease_signal: tuple[str, str],
     geo_res: str,
-    fill_type: str,
     long_table_name: str,
-) -> None:  # pragma: no cover
+) -> None:
     """Merge a geomapped table into the long table."""
-    if geo_res in CONST.EXTRACT_ONLY_GEOS or geo_res == "state":
-        insert_fill_type = "source"
-    else:
-        insert_fill_type = fill_type
+    fill_method = "source" if geo_res in CONST.EXTRACT_ONLY_GEOS + CONST.SOURCE_GEOS else "ave"
 
     api_signal = f"{disease_signal[1]}_cases"
+    # Puerto Rico has no Census region or division. The crosswalk maps it to the
+    # sentinel '0', which is not a geo to publish.
     pg_hook.run_template(
         sql=f"""
             INSERT INTO {CONST.PIPELINE_ID}.{long_table_name} (
                 signal, geo_type, geo_value, fill_method, time_value, value
             )
-            SELECT '{api_signal}' as signal, '{geo_res}' as geo_type, geo_value, '{insert_fill_type}' as fill_method, time_value, value
-            FROM {CONST.PIPELINE_ID}.{from_table_name};
+            SELECT '{api_signal}' as signal, '{geo_res}' as geo_type, geo_value, '{fill_method}' as fill_method, time_value, value
+            FROM {CONST.PIPELINE_ID}.{from_table_name}
+            WHERE geo_value <> '0';
             TRUNCATE TABLE {CONST.PIPELINE_ID}.{from_table_name};
         """,
         params={},
@@ -76,19 +75,11 @@ def _merge_geo_into_long_table(
 
 
 @task
-def normalize_nndss_table(from_table_name, to_table_name, **context):  # pragma: no cover
-    """Create a normalized table from the raw one.
-
-    This converts MMWR year+week to YYYYWW format and structures data for geomapping.
-    """
+def normalize_nndss_table(from_table_name, to_table_name, crosswalk_table_name, **context):  # pragma: no cover
+    """Create a normalized table from the raw one. See normalize_nndss_table.sql."""
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
 
     present_columns = get_table_columns(pg_hook, from_table_name, CONST.PIPELINE_ID)
-
-    value_columns = [old_name for old_name, _, _ in CONST.COLUMNS if old_name.startswith("m")]
-    rename_and_type_mapping = [
-        (old_name, col_type, new_name) for old_name, col_type, new_name in CONST.COLUMNS if old_name in present_columns
-    ]
 
     pg_hook.run_template(
         sql=Path("include/sql/nndss/normalize_nndss_table.sql"),
@@ -96,9 +87,9 @@ def normalize_nndss_table(from_table_name, to_table_name, **context):  # pragma:
             "source": CONST.PIPELINE_ID,
             "from_table_name": from_table_name,
             "to_table_name": to_table_name,
-            "value_columns": [col for col in value_columns if col in present_columns],
-            "rename_column_mapping": rename_and_type_mapping,
             "excluded_locations": tuple(CONST.EXCLUDED_LOCATIONS),
+            "crosswalk_table_name": crosswalk_table_name,
+            "has_flag": "m1_flag" in present_columns,
         },
         context=context,
     )
@@ -116,7 +107,7 @@ def nndss_geomapping(
     file_ts: str,
     crosswalk_table_name: str,
     **context,
-):  # pragma: no cover
+):
     """Perform all geomapping operations in a single task."""
     logger = structlog.get_logger("airflow.task")
     pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
@@ -156,47 +147,34 @@ def nndss_geomapping(
     for disease_signal in disease_signals_name_map:
         for geo_res in CONST.EXTRACT_ONLY_GEOS:
             _extract_present_geo(pg_hook, context, normalized_table_name, staging_table_name, geo_res, disease_signal)
-            _merge_geo_into_long_table(
-                pg_hook, context, staging_table_name, disease_signal, geo_res, "", long_table_name
-            )
+            _merge_geo_into_long_table(pg_hook, context, staging_table_name, disease_signal, geo_res, long_table_name)
             logger.debug(f"Completed extracting geos for disease: {disease_signal[1]}, geo_res: {geo_res}")
 
     # Phase 2: Geomap the remaining geos (CONST.GEOS minus EXTRACT_ONLY_GEOS).
+    # Missing states are filled with the population-weighted average of the
+    # present ones. SOURCE_GEOS map one-to-one, so they get no fill.
     mapped_geos = list(set(CONST.GEOS) - set(CONST.EXTRACT_ONLY_GEOS))
-    fill_types = ["zero"]
 
     for disease_signal in disease_signals_name_map:
         for geo_res in mapped_geos:
-            for fill_type in fill_types:
-                from_code = "state_name"
-                filter_conditions = (
-                    f"data_table.reporting_area != 'TOTAL' AND data_table.signal = '{disease_signal[0]}'"
-                )
-                from_geo_col = "reporting_area"
-
-                run_geomap(
-                    pg_hook=pg_hook,
-                    context=context,
-                    source=CONST.PIPELINE_ID,
-                    rate_like=False,  # NNDSS reports counts, not rates
-                    missing_fill_ave=(fill_type == "ave"),
-                    from_table_name=normalized_table_name,
-                    to_table_name=staging_table_name,
-                    from_code=from_code,
-                    to_code=geo_res,
-                    data_col="cases",
-                    group_by_cols=["time_value"],
-                    crosswalk_table_name=crosswalk_table_name,
-                    filter_conditions=filter_conditions,
-                    from_geo_col=from_geo_col,
-                )
-
-                _merge_geo_into_long_table(
-                    pg_hook, context, staging_table_name, disease_signal, geo_res, fill_type, long_table_name
-                )
-                logger.debug(
-                    f"Completed geomapping for disease: {disease_signal[1]}, geo_res: {geo_res}, fill_type: {fill_type}"
-                )
+            run_geomap(
+                pg_hook=pg_hook,
+                context=context,
+                source=CONST.PIPELINE_ID,
+                rate_like=False,  # NNDSS reports counts, not rates
+                missing_fill_ave=True,
+                from_table_name=normalized_table_name,
+                to_table_name=staging_table_name,
+                from_code="state_name",
+                to_code=geo_res,
+                data_col="cases",
+                group_by_cols=["time_value"],
+                crosswalk_table_name=crosswalk_table_name,
+                filter_conditions=f"data_table.signal = '{disease_signal[0]}'",
+                from_geo_col="reporting_area",
+            )
+            _merge_geo_into_long_table(pg_hook, context, staging_table_name, disease_signal, geo_res, long_table_name)
+            logger.debug(f"Completed geomapping for disease: {disease_signal[1]}, geo_res: {geo_res}")
 
     # staging_table_name is truncated by every merge call, so per-(disease,geo)
     # counts can't be read from it afterwards. The long table's (geo_type,
