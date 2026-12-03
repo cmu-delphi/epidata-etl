@@ -56,6 +56,28 @@ into one file, the highest issue winning on collisions, and the tool prints whic
 `--max-issue 202632` is the last issue legacy holds: its cron stopped capturing GRASP loads
 after 2026-08-14, so newer data comes only from the live asset.
 
+## HHS
+
+The legacy covidcast `hhs` source (daily hospital admissions, 2020-11-16 to 2024-05-04 issues) is a
+one-time load. `copy_hhs.py` pulls it from prod `covid.epimetric_full` one `signal_key_id` at a
+time (the table is ~14B rows, so never query it through `epimetric_full_v`), and `hhs_to_raw.py`
+writes one long-table parquet per issue. Each file is versioned at 23:59:59 UTC on its issue date.
+
+    (cd tools/legacy_data && uv run copy_hhs.py --skip-latest)
+    uv run tools/legacy_data/hhs_to_raw.py
+    uv run tools/etl.py s3 sync _local/prod_bucket_mirror/hhs <profile>:hhs/ --no-dry-run
+
+Then trigger `hhs_backfill_asset` (no schedule) with `userid` set. It emits one ordered asset event
+per file, and the `hhs` pipeline versions each into `hhs_versioned.main`. Unchanged values do not
+create new versions, so the table has fewer rows than the parquet.
+
+The old `hhs` pipeline is in `../covidcast-indicators/hhs_hosp`. It pulls from an even older API,
+whose pipeline is in `../delphi-epidata-dev/driver/repos/delphi/delphi-epidata/src/acquisition/covid_hosp`.
+
+TODO: check whether to port the `covid_hosp_*` tables too (e.g. `covid_hosp_state_timeseries`,
+`covid_hosp_facility`, both in `epidata`). The `hhs` signals mirror that data, so the tables may
+hold extra columns we want.
+
 ## Pushing to a bucket
 
     uv run tools/etl.py s3 sync _local/prod_bucket_mirror/fluview <profile>:fluview/ --no-dry-run
