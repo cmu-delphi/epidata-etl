@@ -58,19 +58,27 @@ uploads them to dev or prod.
 
 ## The `geomap` DAG
 
-Manual runs only, one at a time.
+Manual runs only, one at a time. Deploys do not trigger it, so run it yourself
+(`uv run tools/etl.py airflow trigger geomap --quiet-window --wait`, or from the
+Airflow UI) when a crosswalk input or the build code changes: a new `geocorr_*`
+file or aux CSV in S3, or an edit to the build. Crosswalks change about once a
+quarter, mostly by adding versions.
 
-1. Drop every `geomap.crosswalk_*` table, then recreate the registry.
-2. Rebuild a crosswalk parquet from every `geocorr_*` file and for the 2019 and
-   2020 legacy years, overwriting `geomapper_crosswalk_<version>.parquet`.
-3. Build the VHA crosswalk from the base version and the VHA sources.
-4. Load every parquet: validate the schema, create the table and its derived
-   tables, and register it in `crosswalk_versions`.
+1. Drop leftover `crosswalk_raw_*` staging tables and create the registry if it
+   is missing. Loaded versions are not touched.
+2. Build a crosswalk parquet for each `geocorr_*` file, and for the 2019 and 2020
+   legacy years and VHA, only when the parquet doesn't exist yet. Set the
+   `rebuild_parquets` param to overwrite existing ones.
+3. Load every parquet that is new or whose S3 ETag differs from the one stored
+   in `crosswalk_versions.source_file_etag`: load it to a staging table, build
+   its derived tables, then in one transaction replace the version's tables and
+   registry row. DAGs that are running see either the old version or the new
+   one, and unchanged versions are never touched.
 
-Every run rebuilds everything, so a change to the build code or to an input file
-(like `state_regions.csv`) shows up in all versions after one run. Pinned
-versions can therefore change under an indicator, so rerun the affected DAGs
-after a rebuild that changes a column they use.
+After changing build code or an aux input (such as `state_regions.csv`), run once
+with `rebuild_parquets` on. The changed versions are reloaded and the rest are
+left alone. A pinned version can change under an indicator that way, so rerun
+the affected DAGs for any column they use.
 
 To add a version, drop a new `geocorr_YYYYMMDD.csv` in S3 and run the DAG.
 Indicator DAGs pin a version and migrate on purpose.
