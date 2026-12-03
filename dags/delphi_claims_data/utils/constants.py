@@ -43,7 +43,9 @@ DATA_COLUMNS = ["denominator", "flu1", "covid_like", "flu_like", "mixed"]
 GEO_LEVEL_COLUMNS = [("county", "patcountyfips"), ("hrr", "pathrrid")]
 
 # geos, minus the already included county/fips and hrr
-OTHER_GEOS = ["msa", "hhs", "state", "census_region", "census_division", "nation"]
+# state_region (California RPHO regions only) is exempt from CENSOR_THRESHOLD; see
+# include/sql/claims/censor_ratio_insert.sql.
+OTHER_GEOS = ["msa", "hhs", "state", "state_region", "census_region", "census_division", "nation"]
 
 # 7-day trailing sum window used by calc_seven_day_sum. The shared smoother
 # (include/sql/common/smooth_long_table.sql) trims each series' leading partial
