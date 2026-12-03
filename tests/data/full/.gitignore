@@ -3,3 +3,8 @@
 
 # Allow .gitignore itself
 !.gitignore
+# Small geomap inputs that are checked in
+!geomap/
+geomap/*
+!geomap/census_regions_divisions.csv
+!geomap/state_regions.csv

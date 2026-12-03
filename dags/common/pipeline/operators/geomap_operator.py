@@ -20,6 +20,7 @@ LIT_GEO_KEY_TYPES = Literal[
     "hhs",
     "census_region",
     "census_division",
+    "state_region",
     "nation",
     "vha_catchment",
     "sewershed",

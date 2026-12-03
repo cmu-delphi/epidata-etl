@@ -535,7 +535,7 @@ crosswalk-push *args:
             uv run tools/etl.py s3 sync "$p:geomap/" "tools/geomap_backups/${p}_${ts}/" --no-dry-run
         fi
         uv run tools/etl.py s3 sync tests/data/full/geomap "$p:geomap/" \
-            --pattern 'geocorr_*.csv' --pattern 'geocorr_*.csv.gz' --pattern census_regions_divisions.csv \
+            --pattern 'geocorr_*.csv' --pattern 'geocorr_*.csv.gz' --pattern census_regions_divisions.csv --pattern state_regions.csv \
             --pattern sources/va/fips_va_facility.csv {{args}}
     done
 

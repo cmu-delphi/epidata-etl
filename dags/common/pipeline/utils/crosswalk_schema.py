@@ -34,6 +34,9 @@ CROSSWALK_PARQUET_SCHEMA: dict[str, pl.DataType] = {
     "hhs": pl.String(),
     "census_region": pl.String(),
     "census_division": pl.String(),
+    # California Regional Public Health Office region (e.g. "Bay Area"); NULL
+    # outside California. See geomap/state_regions.csv.
+    "state_region": pl.String(),
     "nation": pl.String(),
     "county_name": pl.String(),
     "zip_name": pl.String(),
