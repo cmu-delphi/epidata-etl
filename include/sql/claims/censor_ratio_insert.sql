@@ -2,12 +2,9 @@
 -- time_value) with the five wide measure columns), so one pass covers every
 -- geo level; geo_type is read from the column rather than a parameter.
 
--- 1. Censor low-denominator rows and NULLs. state_region rows skip the threshold
--- but still need a positive denominator, since the ratios below divide by it.
+-- 1. Censor low-denominator rows and NULLs.
 DELETE FROM {{ params.pipeline_id }}.{{ params.source_table }}
-WHERE denominator IS NULL
-   OR denominator <= 0
-   OR (denominator < {{ params.censor_threshold }} AND geo_type <> 'state_region');
+WHERE denominator < {{ params.censor_threshold }} OR denominator IS NULL;
 
 -- 2. Add the ratio columns for the target signals.
 ALTER TABLE {{ params.pipeline_id }}.{{ params.source_table }} ADD COLUMN IF NOT EXISTS pct_covid NUMERIC;
