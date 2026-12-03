@@ -2,12 +2,6 @@
 
 Open work on `tools/etl.py` and `tools/etlkit/`. See `tools/README.md` for what exists today.
 
-## Verify in CI
-
-- [ ] Watch the first `deploy-development` run that uses `etl airflow trigger geomap --quiet-window --wait`.
-  It installs `etl.py`'s inline deps and no longer sets `AIRFLOW_HOME`.
-- [ ] Same for the next `deploy-production` and `deploy-experimental` runs.
-
 ## Infra and sync
 
 - [ ] Check S3 bucket versioning on dev and prod (`aws s3api get-bucket-versioning --bucket <name> --profile <p>`).

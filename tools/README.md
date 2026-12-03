@@ -220,8 +220,8 @@ holds the raw-archive dedup primitives used by one-off scripts; see
 ## Airflow Trigger
 
 `etl airflow trigger <dag_id>` triggers a DAG over the Airflow REST API and can block
-on the result. The deploy workflows run it after each deploy to reload the geo
-crosswalk tables (`etl airflow trigger geomap --quiet-window --wait`). It targets
+on the result. Deploys don't trigger the geomap DAG; run it by hand when crosswalk
+inputs change (see §Geo Crosswalk). It targets
 `DEPLOYMENT_URL` / `ASTRO_API_TOKEN` when set, otherwise local Airflow on `:8080`.
 The REST client is `AirflowClient` in `tools/etlkit/airflow.py`, and
 `tests/tools/test_airflow_client_integration.py` pins the Airflow responses it
