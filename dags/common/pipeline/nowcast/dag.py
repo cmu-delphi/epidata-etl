@@ -178,6 +178,9 @@ def make_nowcast_dag(
             retries=3,
             retry_delay=timedelta(minutes=5),
             retry_exponential_backoff=True,
+            # An R process that crashes in its signal handler can hang and keep the pod running.
+            # The timeout stops the task, and on_kill deletes the pod.
+            execution_timeout=timedelta(minutes=15),
             map_index_template=(
                 "{{ nowcast_config['model'] }}__{{ nowcast_config['signal'] }}"
                 "__{{ nowcast_config['geo_type'] | join('+') }}"
