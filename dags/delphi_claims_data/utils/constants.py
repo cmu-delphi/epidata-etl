@@ -113,7 +113,13 @@ _AUTODELPHIRF_PARAMS = {
 
 def _nowcast_configs(signals: list[str]) -> list[dict]:
     return [{**_NOWCAST_BASE, "signal": signal} for signal in signals] + [
-        {**_NOWCAST_BASE, "model": "autodelphirf", "params": _AUTODELPHIRF_PARAMS, "signal": signal}
+        {
+            **_NOWCAST_BASE,
+            "model": "autodelphirf",
+            "params": _AUTODELPHIRF_PARAMS,
+            "signal": signal,
+            "recommended": {"default": True},
+        }
         for signal in signals
     ]
 
