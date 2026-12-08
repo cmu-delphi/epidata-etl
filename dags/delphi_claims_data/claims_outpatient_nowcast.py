@@ -7,9 +7,11 @@ import dags.delphi_claims_data.utils.constants as CONST
 from dags.common.pipeline.nowcast.dag import make_nowcast_dag
 from dags.common.pipeline.versioned_asset_backfill_dag import make_versioned_asset_backfill_dag
 
+# Both claims tables are loaded from the same drop, so they have the same report dates.
+# The query reads inpatient_adm because it is the smaller table.
 _DATE_QUERY = """
     SELECT MIN(report_ts_nominal_start)
-    FROM claims_data_versioned.outpatient_ov
+    FROM claims_data_versioned.inpatient_adm
     WHERE report_ts_nominal_start BETWEEN %s AND %s
       AND EXTRACT(DOW FROM report_ts_nominal_start) = 2
     GROUP BY report_ts_nominal_start::date

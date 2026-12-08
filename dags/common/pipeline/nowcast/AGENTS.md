@@ -13,6 +13,9 @@ DAG factories and helpers for running the nowcast R image (`nowcast/run_nowcast.
     The backfill event carries them as `configs` (`config_key` values), and `select_configs` in `dag.py` runs only those.
   - `drop_nowcasts` is used by the `drop_nowcasts` DAG in `dags/delphi_utility_dags.py`.
   - Each registry row has the `geo_types` of the geo group of its run.
+- `model_version.py` — `NOWCAST_MODEL_VERSION`, which every config has as `model_version` in its params, so it is in the artifact ID and the config key.
+  Increase it when a change in DelphiRF or delphiNowcasters changes the predictions; the configs then write to new artifacts and the old ones stay for comparison.
+  `run_nowcast.R` removes it before it calls the model; `test_nowcast_configs_have_the_current_model_version` checks every pipeline's configs.
 - `training_exclusions.py` — exclusion rules that more than one pipeline uses (the 2025 government shutdown).
   Each pipeline's nowcast and backfill DAGs must get the same `training_exclusions`, otherwise they write to different artifacts.
 - `resources.py` — pod resources from the `nowcast_pod_resources` Airflow Variable (rules that match on pipeline, source, model, signal, and geo type).

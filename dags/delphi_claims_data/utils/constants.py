@@ -6,6 +6,7 @@ from airflow.sdk import Asset
 from airflow.timetables.trigger import CronTriggerTimetable
 
 from dags.common.core.constants import BASE_SQL_PATH, RUNTIME_ENVIRONMENT
+from dags.common.pipeline.nowcast.model_version import NOWCAST_MODEL_VERSION
 
 SCHEDULE_OVERRIDE = os.getenv("CLAIMS_ASSET_SCHEDULE", None)
 # Claims has a regular update cadence, so a daily cron beats @continuous. Local
@@ -77,6 +78,7 @@ _NOWCAST_BASE = {
     # One nowcast pod per geo group; see make_nowcast_dag.
     "geo_groups": [["nation", "state"]],
     "params": {
+        "model_version": NOWCAST_MODEL_VERSION,
         "temporal_resol": "daily",
         "snap_output_to_preferred_dow": False,
         "ref_lag": 60,
@@ -96,6 +98,7 @@ _NOWCAST_BASE = {
 # AutoDelphiRF with the claims DelphiRF settings. Claims is daily data, so the
 # lag terms are 1 and 7 days, and there are no report-day groups.
 _AUTODELPHIRF_PARAMS = {
+    "model_version": NOWCAST_MODEL_VERSION,
     "temporal_resol": "daily",
     "snap_output_to_preferred_dow": False,
     "ref_lag": 60,

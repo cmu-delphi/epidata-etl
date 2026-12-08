@@ -174,6 +174,14 @@ uv run tools/etl.py pg kill --profile prod --like '%claims_data%' --no-dry-run
 # Dry-run delete run_queue entries before a given YYYYMMDDTHHMM (add --no-dry-run to actually delete).
 uv run tools/etl.py pg dequeue 20260101T0000 --profile local
 
+# Replace a slice of a table on one profile with the same slice from another (never --to prod).
+# Binary COPY in one transaction with the table's user triggers off; it commits only if the row
+# count and a row hash agree on both sides. Dry run (row counts only) by default.
+uv run tools/etl.py pg copy claims_data_versioned.inpatient_adm --from prod --to experimental \
+    --where "geo_type IN ('nation','state') AND report_ts_nominal_start < '2021-02-01'"
+uv run tools/etl.py pg copy claims_data_versioned.inpatient_adm --from prod --to experimental \
+    --where "geo_type IN ('nation','state') AND report_ts_nominal_start < '2021-02-01'" --no-dry-run
+
 # Dump any single table to parquet.
 uv run tools/etl.py pg dump-table sleepcycle.sleepcycle_long_20260624t232915 --profile local
 

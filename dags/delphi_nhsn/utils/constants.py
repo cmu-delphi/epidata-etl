@@ -7,6 +7,7 @@ from pathlib import Path
 from airflow.sdk import Asset
 
 from dags.common.core.constants import ASSET_SUFFIX, RUNTIME_ENVIRONMENT
+from dags.common.pipeline.nowcast.model_version import NOWCAST_MODEL_VERSION
 from dags.common.pipeline.nowcast.training_exclusions import GOVERNMENT_SHUTDOWN_2025
 
 _COLUMN_MAP_PATH = Path(__file__).parent / "column_map.csv"
@@ -71,6 +72,7 @@ _NOWCAST_BASE = {
     # One nowcast pod per geo group; see make_nowcast_dag.
     "geo_groups": [["census_division", "census_region", "hhs", "nation", "state"]],
     "params": {
+        "model_version": NOWCAST_MODEL_VERSION,
         "temporal_resol": "weekly",
         "ref_lag": 182,
         "lp_solver": "glpk",
@@ -95,6 +97,7 @@ NOWCAST_SIGNALS = [
 # holds weekly totals. genuine_training "fallback" also nowcasts horizon 0,
 # from lags that are never reported; with TRUE there is no horizon 0.
 AUTODELPHIRF_DAILY_PARAMS = {
+    "model_version": NOWCAST_MODEL_VERSION,
     "temporal_resol": "daily",
     "ref_lag": 28,
     "training_days": 189,
