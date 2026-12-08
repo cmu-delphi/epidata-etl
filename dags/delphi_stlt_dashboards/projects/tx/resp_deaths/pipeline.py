@@ -1,6 +1,10 @@
 """Texas DSHS — Viral Respiratory Deaths (% of all-cause deaths, ICD-10 coded, statewide).
 
 Primary data sheet is named 'Resp_Deaths_ALL', not 'Data'.
+
+Per DSHS's notes (read 2026-12-08): the values are the weekly percent of all deaths, not counts;
+the newest two weeks are held back on purpose; and the percent is suppressed when a week has 1 to
+9 deaths from the virus, which may be published as 0. A zero here is therefore not always "none".
 """
 
 from __future__ import annotations

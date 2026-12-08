@@ -156,9 +156,14 @@ def _command_models(body: bytes) -> tuple[dict[str, Any], dict[str, Any]]:
 
 
 def _worksheet_rows(model: dict[str, Any], pools: dict[str, list[Any]]) -> pl.DataFrame:
-    """One worksheet's rows, every pane. Numbers come from their typed pool; anything else as the page shows it."""
+    """One worksheet's rows, every pane. Numbers come from their typed pool; anything else as the page shows it.
+
+    Panes can hold different fields (a line and the shaded bands behind it are two panes of one worksheet): a
+    field is null on the rows of a pane that does not have it.
+    """
     strings = pools.get("cstring", [])
-    columns: dict[str, list[Any]] = {}
+    panes = model["paneColumnsList"]
+    columns: dict[str, dict[int, list[Any]]] = {}  # caption -> pane -> values
     for column in model["vizDataColumns"]:
         caption = column.get("fieldCaption")
         if not caption:
@@ -167,16 +172,21 @@ def _worksheet_rows(model: dict[str, Any], pools: dict[str, list[Any]]) -> pl.Da
             caption = column.get("fn") or f"{caption}#{len(columns)}"
         pool = pools.get(column["dataType"], [])
         numeric = column["dataType"] in ("integer", "real")
-        values: list[Any] = []
+        by_pane: dict[int, list[Any]] = {}
         for pane, index in zip(column["paneIndices"], column["columnIndices"], strict=True):
-            cells = model["paneColumnsList"][pane]["vizPaneColumns"][index]
+            cells = panes[pane]["vizPaneColumns"][index]
             if numeric and cells.get("valueIndices"):
-                values.extend(pool[i] for i in cells["valueIndices"])
+                by_pane[pane] = [pool[i] for i in cells["valueIndices"]]
             else:
                 # An alias is an index into the column's own pool, or, when negative, a display string.
-                values.extend(pool[i] if i >= 0 else strings[-i - 1] for i in cells["aliasIndices"])
-        columns[caption] = values
-    lengths = {len(values) for values in columns.values()}
-    if len(lengths) > 1:
-        raise ValueError(f"Tableau worksheet columns differ in length: { {k: len(v) for k, v in columns.items()} }")
-    return pl.DataFrame(columns, strict=False)
+                by_pane[pane] = [pool[i] if i >= 0 else strings[-i - 1] for i in cells["aliasIndices"]]
+        columns[caption] = by_pane
+    out: dict[str, list[Any]] = {caption: [] for caption in columns}
+    for pane in range(len(panes)):
+        lengths = {len(by_pane[pane]) for by_pane in columns.values() if pane in by_pane}
+        if len(lengths) > 1:
+            raise ValueError(f"Tableau worksheet pane {pane} has columns of different lengths: {sorted(lengths)}")
+        rows = lengths.pop() if lengths else 0
+        for caption, by_pane in columns.items():
+            out[caption].extend(by_pane.get(pane, [None] * rows))
+    return pl.DataFrame(out, strict=False)

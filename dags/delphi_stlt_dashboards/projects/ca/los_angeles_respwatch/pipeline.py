@@ -1,8 +1,8 @@
 """Los Angeles County (CA) — RESPWatch respiratory surveillance (Power BI).
 
 Page: http://publichealth.lacounty.gov/acd/respwatch/
-Whole tables of the hospitalization report's data model are queried over
-plain HTTP (`fiftystate.common.powerbi_http`, no browser).
+Whole tables of the data models behind six of the page's Power BI reports are
+queried over plain HTTP (`fiftystate.common.powerbi_http`, no browser).
 Tables, measures and quirks: README.md next to this file.
 """
 
@@ -26,23 +26,41 @@ from fiftystate.common.schema import (
     finalize_canonical,
     long_to_canonical,
     melt_to_canonical,
+    month_ending_expr,
+    parse_date_expr,
     week_ending_expr,
 )
 
 logger = logging.getLogger("fiftystate.ca.los_angeles_respwatch")
 
-#: The "Hospitalizations" report embedded on the RESPWatch page. Its model also holds the death tables.
-_REPORT_URL = (
-    "https://app.powerbigov.us/view?r=eyJrIjoiNzVjNzFkOGEtOTE2NC00YWZmLTlhOTEtMjAyNjcxZWZlYTkzIiwidCI6"
-    "IjA3NTk3MjQ4LWVhMzgtNDUxYi04YWJlLWE2MzhlZGRiYWM4MSJ9"
-)
+_VIEW = "https://app.powerbigov.us/view?r="
+_TENANT = "IiwidCI6IjA3NTk3MjQ4LWVhMzgtNDUxYi04YWJlLWE2MzhlZGRiYWM4MSJ9"
 
-#: Frame name -> table of the model.
-_TABLES: dict[str, str] = {
-    "hosp_census": "Total Hosp (3)",
-    "hosp_admissions": "New Hosp (3)",
-    "deaths": "Death Counts",
-    "pic_mortality": "PIC Thresholds",
+#: The reports embedded on the RESPWatch page that this pipeline reads, by the page's section.
+_REPORTS: dict[str, str] = {
+    "viruses": f"{_VIEW}eyJrIjoiNGEwMjI3YjEtZDc2ZS00NTIxLWJhZTItMmFiMmY3MzhhZGRi{_TENANT}",
+    "wastewater": f"{_VIEW}eyJrIjoiNTM4MTBjMGItYWIwYy00ZGM4LTgyYWMtZjI4N2ZlZmVjYTZm{_TENANT}",
+    "emergency": f"{_VIEW}eyJrIjoiNjk5ODcxYjUtODlkMS00MDBhLTk3MjQtMzc1MjE2Y2JhOTY5{_TENANT}",
+    "hospitalizations": f"{_VIEW}eyJrIjoiNzVjNzFkOGEtOTE2NC00YWZmLTlhOTEtMjAyNjcxZWZlYTkz{_TENANT}",
+    "mortality": f"{_VIEW}eyJrIjoiNzVlOTUxZTUtNjgzMS00ZjVjLTg1ZmItMWRkOTc5MDkyMjg2{_TENANT}",
+    "misc": f"{_VIEW}eyJrIjoiMWRiNTdjNDAtNzVmNi00MDRjLWFlMDktZTBmN2Y5YTAzZjZk{_TENANT}",
+}
+
+#: Frame name -> (report, table of that report's model). The reports' models share many tables, in
+#: versions of different ages; each frame is read from the report whose page shows it.
+_TABLES: dict[str, tuple[str, str]] = {
+    "lab_tests": ("viruses", "Summary (2)"),
+    "lab_positivity_history": ("viruses", "Past seasons"),
+    "lab_positivity_by_season": ("viruses", "Figure 2 Historic influenza (2)"),
+    "wastewater": ("wastewater", "Table 1 (Master)"),
+    "wastewater_history": ("wastewater", "Past Seasons (2)"),
+    "ed_visits": ("emergency", "Season V2"),
+    "hosp_census": ("hospitalizations", "Total Hosp (3)"),
+    "hosp_admissions": ("hospitalizations", "New Hosp (3)"),
+    "deaths": ("mortality", "Death Counts"),
+    "pic_deaths": ("mortality", "PIC"),
+    "pic_mortality": ("mortality", "PIC Thresholds"),
+    "misc": ("misc", "MIS-C"),
 }
 
 _COUNTY_FIPS = "06037"
@@ -58,8 +76,81 @@ _CENSUS_MEASURES: dict[str, str] = {
 
 _DEATH_MEASURES: dict[str, str] = {"Influenza": "flu_death_count", "COVID": "covid_death_count", "RSV": "rsv_death_count"}
 
-#: Column prefix in the admissions table -> pathogen.
-_ADMISSION_PATHOGENS: dict[str, str] = {"Covid": "covid", "Influenza": "flu", "RSV": "rsv"}
+#: Death-certificate counts behind the PIC percentage. Not the same counts as `_DEATH_MEASURES`.
+_PIC_MEASURES: dict[str, str] = {
+    "Influenza": "pic_flu_death_count",
+    "Pneumonia": "pic_pneumonia_death_count",
+    "COVID-19": "pic_covid_death_count",
+    "Total Deaths": "all_cause_death_count",
+}
+
+#: Laboratory table: virus -> (positive tests column, total tests column, positivity column).
+_LAB_VIRUSES: dict[str, tuple[str, str, str]] = {
+    "flu": ("TOTAL Flu Positive Tests", "TOTAL FLU TESTS ", "TOTAL FLU % POSITIVITY"),
+    "rsv": ("RSV POSITIVE TESTS", "RSV TOTAL TESTS", "RSV % POSITIVITY"),
+    "covid": ("SARS-CoV-2 POSITIVE TESTS", "SARS-CoV-2 TOTAL TESTS", "SARS-CoV-2 % POSITIVITY"),
+    "rhino_enterovirus": ("Rhino/Entero POSITIVE TESTS", "Rhino/Entero TOTAL TESTS", "Rhino/Entero % POSITIVITY"),
+    "parainfluenza": ("Paraflu POSITIVE TESTS", "Paraflu TOTAL TESTS", "Paraflu % POSITIVITY"),
+    "hmpv": ("Human Meta POSITIVE TESTS", "Human Meta TOTAL TESTS", "Human Meta % POSITIVITY"),
+    "adenovirus": ("Adeno POSITIVE TESTS", "Adeno TOTAL TESTS", "Adeno % POSITIVITY"),
+    "seasonal_coronavirus": ("Endemic Corona POSITIVE TESTS", "Endemic Corona TOTAL TESTS", "Endemic Corona % POSITIVTY"),
+}
+_LAB_FLU_TYPES: dict[str, str] = {"TOTAL FLU A TESTS": "flu_a_positive_test_count", "TOTAL FLU B TESTS": "flu_b_positive_test_count"}
+
+#: Positivity history table: column -> virus.
+_LAB_HISTORY: dict[str, str] = {
+    "Flu": "flu",
+    "RSV": "rsv",
+    "SARS-CoV-2": "covid",
+    "Rhino": "rhino_enterovirus",
+    "Paraflu": "parainfluenza",
+    "HPMV": "hmpv",
+    "Adeno": "adenovirus",
+    "Corona": "seasonal_coronavirus",
+}
+
+#: Names the tables use for a virus, in column prefixes and in the ED table's `Disease` column.
+_PATHOGENS: dict[str, str] = {
+    "Covid": "covid",
+    "COVID": "covid",
+    "COVID-19": "covid",
+    "Flu": "flu",
+    "Influenza": "flu",
+    "Influenza A": "flu_a",
+    "Influenza B": "flu_b",
+    "RSV": "rsv",
+    "ILI": "ili",
+}
+
+_SEASON_RE = r"(\d{4})-\d{2,4}$"
+
+
+def _numbers(df: pl.DataFrame, columns: list[str]) -> pl.DataFrame:
+    return df.with_columns(pl.col(columns).cast(pl.Float64, strict=False))
+
+
+def _season_year(week: str = "week") -> pl.Expr:
+    """Calendar year of an MMWR week within a season that starts in week 40 of `season_start`."""
+    return (pl.col("season_start") + (pl.col(week) < 40).cast(pl.Int32)).alias("year")
+
+
+def _by_season(wide: pl.DataFrame, week: str) -> pl.DataFrame:
+    """Unpivot a table with one row per MMWR week and one column per virus and season ("Covid 2025-2026").
+
+    Returns `pathogen`, `year`, `week`, `value`. A new season adds columns, which are picked up by name.
+    """
+    columns = [c for c in wide.columns if c.rsplit(" ", 1)[0] in _PATHOGENS and " " in c]
+    return (
+        _numbers(wide, columns)
+        .unpivot(index=week, on=columns, variable_name="series", value_name="value")
+        .filter(pl.col("value").is_not_null())
+        .with_columns(
+            pl.col(week).cast(pl.Int32).alias("week"),
+            pl.col("series").str.replace(r" \d{4}-\d{2,4}$", "").replace_strict(_PATHOGENS).alias("pathogen"),
+            pl.col("series").str.extract(_SEASON_RE).cast(pl.Int32).alias("season_start"),
+        )
+        .with_columns(_season_year())
+    )
 
 
 @dataclass
@@ -71,14 +162,18 @@ class CaLosAngelesRespwatchPipeline(Pipeline):
     report_time_is_pull_time: bool = True
     dashboard_urls: ClassVar[dict[str, str]] = {
         "RESPWatch": "http://publichealth.lacounty.gov/acd/respwatch/",
-        "Hospitalizations report (Power BI)": _REPORT_URL,
+        **{f"{name} report (Power BI)": url for name, url in _REPORTS.items()},
     }
 
     def pull_raw(self, as_of: date | None = None) -> RawArtifact:
-        return RawArtifact(parts=fetch_tables(_REPORT_URL, list(_TABLES.values())))
+        parts: dict[str, bytes] = {}
+        for report, url in _REPORTS.items():
+            tables = [table for owner, table in _TABLES.values() if owner == report]
+            parts.update({f"{report}.{name}": body for name, body in fetch_tables(url, tables).items()})
+        return RawArtifact(parts=parts)
 
     def parse(self, raw: RawArtifact, as_of: date | None = None) -> dict[str, pl.DataFrame]:
-        return {name: decode_table(raw.parts[table]) for name, table in _TABLES.items()}
+        return {name: decode_table(raw.parts[f"{report}.{table}"]) for name, (report, table) in _TABLES.items()}
 
     def transform(self, raw: dict[str, pl.DataFrame], as_of: date | None = None) -> dict[str, pl.DataFrame]:
         return raw
@@ -90,58 +185,159 @@ class CaLosAngelesRespwatchPipeline(Pipeline):
             report_time=as_of or date.today(),
             geo=pl.lit(_COUNTY_FIPS),
             geo_level="county",
-            time_type="week",
         )
+        parts: list[pl.DataFrame] = []
 
-        def numbers(df: pl.DataFrame, columns: list[str]) -> pl.DataFrame:
-            return df.with_columns(pl.col(columns).cast(pl.Float64, strict=False))
+        def week_ending(column: str) -> pl.Expr:
+            return week_ending_expr(epoch_ms_to_date_expr(column), reported="end")
 
-        census = melt_to_canonical(
-            numbers(frames["hosp_census"], list(_CENSUS_MEASURES)).filter(pl.col("Week Ending").is_not_null()),
-            measures=_CENSUS_MEASURES,
-            reference_time=week_ending_expr(epoch_ms_to_date_expr("Week Ending"), reported="end"),
-            **common,
+        # --- Laboratory tests. The current season's table lists every week of the season; weeks
+        # not reported yet have no flu test total.
+        lab = frames["lab_tests"]
+        lab_columns = [c for columns in _LAB_VIRUSES.values() for c in columns] + list(_LAB_FLU_TYPES)
+        lab = _numbers(lab, lab_columns).filter(pl.col("TOTAL FLU TESTS ") > 0)
+        lab = lab.with_columns([pl.col(pct) * 100 for _, _, pct in _LAB_VIRUSES.values()])
+        lab_measures = dict(_LAB_FLU_TYPES)
+        for virus, (positive, total, pct) in _LAB_VIRUSES.items():
+            lab_measures |= {positive: f"{virus}_positive_test_count", total: f"{virus}_test_count", pct: f"{virus}_test_positivity_pct"}
+        parts.append(melt_to_canonical(lab, measures=lab_measures, reference_time=week_ending("End Date"), **common))
+
+        # Earlier seasons: positivity only. Weeks the current table covers are left to it.
+        history = _numbers(frames["lab_positivity_history"], list(_LAB_HISTORY)).with_columns(
+            pl.col(list(_LAB_HISTORY)) * 100, epoch_ms_to_date_expr("End").alias("end")
         )
-
-        # One row per MMWR week, one column per virus and season ("Covid 2025-2026"). A season runs
-        # from week 40 of its first year to week 39 of its second.
-        wide = frames["hosp_admissions"]
-        seasons = [c for c in wide.columns if c.split(" ")[0] in _ADMISSION_PATHOGENS]
-        long = (
-            numbers(wide, seasons)
-            .unpivot(index="MMWR Week", on=seasons, variable_name="series", value_name="admissions")
-            .filter(pl.col("admissions").is_not_null())
-            .with_columns(
-                pl.col("MMWR Week").cast(pl.Int32).alias("week"),
-                pl.col("series").str.split(" ").list.get(0).replace_strict(_ADMISSION_PATHOGENS).alias("pathogen"),
-                pl.col("series").str.extract(r"(\d{4})-\d{4}$").cast(pl.Int32).alias("season_start"),
+        first_current = lab.select(epoch_ms_to_date_expr("End Date").min()).item()
+        history = history.filter(pl.col("end") < first_current)
+        parts.append(
+            melt_to_canonical(
+                history,
+                measures={column: f"{virus}_test_positivity_pct" for column, virus in _LAB_HISTORY.items()},
+                reference_time=week_ending_expr("end", reported="end"),
+                **common,
             )
-            .with_columns((pl.col("season_start") + (pl.col("week") < 40).cast(pl.Int32)).alias("year"))
-        )
-        admissions = long_to_canonical(
-            long,
-            measure=pl.concat_str(pl.col("pathogen"), pl.lit("_hosp_admission_count")),
-            value="admissions",
-            reference_time=epiweek_ending_expr("year", "week"),
-            **common,
         )
 
-        deaths = melt_to_canonical(
-            numbers(frames["deaths"], list(_DEATH_MEASURES)),
-            measures=_DEATH_MEASURES,
-            reference_time=week_ending_expr(epoch_ms_to_date_expr("Week Ending Date"), reported="end"),
-            **common,
+        # The seasons between that table's end and this season exist only in the season-comparison
+        # table (flu, RSV and SARS-CoV-2).
+        last_history = history.select(pl.col("end").max()).item()
+        between = _by_season(frames["lab_positivity_by_season"], "MMWR week").with_columns(
+            epiweek_ending_expr("year", "week").alias("end"), (pl.col("value") * 100).alias("pct")
+        )
+        between = between.filter((pl.col("end") > last_history) & (pl.col("end") < first_current))
+        parts.append(
+            long_to_canonical(
+                between,
+                measure=pl.concat_str(pl.col("pathogen"), pl.lit("_test_positivity_pct")),
+                value="pct",
+                reference_time="end",
+                **common,
+            )
         )
 
-        pic = long_to_canonical(
-            numbers(frames["pic_mortality"], ["Observed PIC mortality"]).filter(pl.col("Observed PIC mortality").is_not_null()),
-            measure=pl.lit("pic_death_pct"),
-            value="Observed PIC mortality",
-            reference_time=week_ending_expr(epoch_ms_to_date_expr("Week Ending Date"), reported="end"),
-            **common,
+        # --- Wastewater: this season by week-ending date, earlier seasons by week and season.
+        viruses = ["COVID-19", "RSV", "Influenza A", "Influenza B"]
+        parts.append(
+            melt_to_canonical(
+                _numbers(frames["wastewater"], viruses),
+                measures={v: f"{_PATHOGENS[v]}_wastewater_ratio" for v in viruses},
+                reference_time=week_ending("Week ending date"),
+                **common,
+            )
+        )
+        parts.append(
+            long_to_canonical(
+                _by_season(frames["wastewater_history"], "Week"),
+                measure=pl.concat_str(pl.col("pathogen"), pl.lit("_wastewater_ratio")),
+                value="value",
+                reference_time=epiweek_ending_expr("year", "week"),
+                **common,
+            )
         )
 
-        out = pl.concat([census, admissions, deaths, pic]).filter(pl.col("value").is_not_null())
+        # --- Emergency department: one row per MMWR week and condition, one column per season,
+        # as a fraction of all ED visits.
+        ed = frames["ed_visits"]
+        seasons = [c for c in ed.columns if c[:4].isdigit()]
+        ed_long = (
+            _numbers(ed, seasons)
+            .unpivot(index=["CDCWeek", "Disease"], on=seasons, variable_name="season", value_name="fraction")
+            .filter(pl.col("fraction").is_not_null())
+            .with_columns(
+                pl.col("CDCWeek").cast(pl.Int32).alias("week"),
+                pl.col("season").str.extract(_SEASON_RE).cast(pl.Int32).alias("season_start"),
+                (pl.col("fraction") * 100).alias("pct"),
+            )
+            .with_columns(_season_year())
+        )
+        parts.append(
+            long_to_canonical(
+                ed_long,
+                measure=pl.concat_str(pl.col("Disease").replace_strict(_PATHOGENS), pl.lit("_ed_visits_pct")),
+                value="pct",
+                reference_time=epiweek_ending_expr("year", "week"),
+                **common,
+            )
+        )
+
+        # --- Hospitalizations.
+        parts.append(
+            melt_to_canonical(
+                _numbers(frames["hosp_census"], list(_CENSUS_MEASURES)).filter(pl.col("Week Ending").is_not_null()),
+                measures=_CENSUS_MEASURES,
+                reference_time=week_ending("Week Ending"),
+                **common,
+            )
+        )
+        parts.append(
+            long_to_canonical(
+                _by_season(frames["hosp_admissions"], "MMWR Week"),
+                measure=pl.concat_str(pl.col("pathogen"), pl.lit("_hosp_admission_count")),
+                value="value",
+                reference_time=epiweek_ending_expr("year", "week"),
+                **common,
+            )
+        )
+
+        # --- Mortality.
+        parts.append(
+            melt_to_canonical(
+                _numbers(frames["deaths"], list(_DEATH_MEASURES)),
+                measures=_DEATH_MEASURES,
+                reference_time=week_ending("Week Ending Date"),
+                **common,
+            )
+        )
+        parts.append(
+            melt_to_canonical(
+                _numbers(frames["pic_deaths"], list(_PIC_MEASURES)).filter(pl.col("Total Deaths").is_not_null()),
+                measures=_PIC_MEASURES,
+                reference_time=week_ending_expr(parse_date_expr("Week ending date", formats=("%m/%d/%Y",)), reported="end"),
+                **common,
+            )
+        )
+        parts.append(
+            long_to_canonical(
+                _numbers(frames["pic_mortality"], ["Observed PIC mortality"]),
+                measure=pl.lit("pic_death_pct"),
+                value="Observed PIC mortality",
+                reference_time=week_ending("Week Ending Date"),
+                **common,
+            )
+        )
+
+        # --- MIS-C, by month.
+        parts.append(
+            long_to_canonical(
+                _numbers(frames["misc"], ["Confirmed Cases"]),
+                measure=pl.lit("misc_case_count"),
+                value="Confirmed Cases",
+                reference_time=month_ending_expr(epoch_ms_to_date_expr("Month")),
+                time_type="month",
+                **common,
+            )
+        )
+
+        out = pl.concat(parts).filter(pl.col("value").is_not_null() & pl.col("reference_time").is_not_null())
         out = drop_key_conflicts(drop_in_progress_weeks(out, name=self.pipeline_id), name=self.pipeline_id)
         return finalize_canonical(out)
 

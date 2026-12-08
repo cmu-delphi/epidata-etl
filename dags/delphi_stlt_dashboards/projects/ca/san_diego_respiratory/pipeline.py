@@ -1,8 +1,10 @@
-"""San Diego County (CA) — respiratory virus surveillance dashboard (Tableau Public).
+"""San Diego County (CA) — respiratory virus dashboards (Tableau Public).
 
-Dashboard: https://public.tableau.com/views/DraftRespDash_750/RespDash_750
-Read through a Tableau session over plain HTTP (no browser); the dashboard's
-metric filter is switched to reach hospitalizations and deaths.
+Three workbooks, each read through Tableau sessions over plain HTTP (no browser):
+the surveillance dashboard (cases, hospitalizations, deaths; its metric filter is
+switched to reach the last two), the combined dashboard the county page now embeds
+(test positivity, emergency department share, share of deaths) and the emergency
+department syndromic dashboard.
 Measures and quirks: README.md next to this file.
 """
 
@@ -51,6 +53,40 @@ _RATE_PER_100K: dict[str, float] = {"100K": 1.0, "Million": 0.1}
 
 _COUNTY_FIPS = "06073"
 
+#: The combined dashboard: view -> (worksheet, measure after the pathogen prefix for the percent, and for the count
+#: beside it; a count name without "{p}" is one figure for all pathogens).
+_COMBINED_WORKBOOK = "DraftCombinedUpdates"
+_COMBINED: dict[str, tuple[str, str, str | None]] = {
+    "DashPercPos": ("PercPos", "test_positivity_pct", "{p}_test_count"),
+    "DashED": ("ED", "ed_visits_pct", "ed_visit_count"),
+    "DashDeaths": ("Deaths", "death_pct", None),
+}
+_COMBINED_PATHOGENS: dict[str, str] = {"COVID": "covid", "Influenza": "flu", "RSV": "rsv"}
+
+#: The syndromic dashboard: share of emergency department visits by syndrome, already in percent.
+_SYNDROMIC_WORKBOOK = "COVID-19Syndromic"
+_SYNDROMIC_VIEW = "Syndromic"
+_SYNDROMIC_WORKSHEET = "Syndrome"
+_SYNDROMES: dict[str, str] = {
+    "Respiratory Symptoms": "all_respiratory_ed_visits_pct",
+    "Influenza-like Illness": "ili_ed_visits_pct",
+    "COVID-Like Illness": "cli_ed_visits_pct",
+}
+
+_LONG = {"measure": pl.String, "week_end": pl.String, "value": pl.Float64}
+
+
+def _view_parts(parts: dict[str, bytes], view: str) -> dict[str, bytes]:
+    """One view's session out of the raw parts, which are named `<view>.<part>`."""
+    return {name.removeprefix(f"{view}."): body for name, body in parts.items() if name.startswith(f"{view}.")}
+
+
+def _worksheet(parts: dict[str, bytes], view: str, part: str, worksheet: str) -> pl.DataFrame:
+    df = decode_session(_view_parts(parts, view))[part].get(worksheet)
+    if df is None or df.is_empty():
+        raise RuntimeError(f"ca/san_diego_respiratory: no {worksheet} rows in {view} ({part})")
+    return df
+
 
 @dataclass
 class CaSanDiegoRespiratoryPipeline(Pipeline):
@@ -61,6 +97,8 @@ class CaSanDiegoRespiratoryPipeline(Pipeline):
     report_time_is_pull_time: bool = True
     dashboard_urls: ClassVar[dict[str, str]] = {
         "Respiratory virus surveillance dashboard": f"{_HOST}/views/{_WORKBOOK}/{_VIEW}",
+        "Combined dashboard (test positivity)": f"{_HOST}/views/DraftCombinedUpdates/DashPercPos",
+        "Emergency department syndromic dashboard": f"{_HOST}/views/COVID-19Syndromic/Syndromic",
         "County page": "https://www.sandiegocounty.gov/content/sdc/hhsa/programs/phs/community_epidemiology/dc/respiratoryviruses/surveillance.html",
     }
 
@@ -70,60 +108,91 @@ class CaSanDiegoRespiratoryPipeline(Pipeline):
             for metric, (part, _) in _METRICS.items()
             if part != LAYOUT_PART
         }
-        return RawArtifact(parts=fetch_session(_HOST, _WORKBOOK, _VIEW, commands=commands))
+        sessions = {_VIEW: fetch_session(_HOST, _WORKBOOK, _VIEW, commands=commands)}
+        for view in _COMBINED:
+            sessions[view] = fetch_session(_HOST, _COMBINED_WORKBOOK, view)
+        sessions[_SYNDROMIC_VIEW] = fetch_session(_HOST, _SYNDROMIC_WORKBOOK, _SYNDROMIC_VIEW)
+        return RawArtifact(parts={f"{view}.{part}": body for view, parts in sessions.items() for part, body in parts.items()})
 
     def parse(self, raw: RawArtifact, as_of: date | None = None) -> pl.DataFrame:
-        sheets = decode_session(raw.parts)
+        """Every dashboard as long rows: measure, week-ending date as the dashboard writes it, value."""
+        return pl.concat([self._surveillance(raw.parts), self._combined(raw.parts), self._syndromic(raw.parts)])
+
+    def _surveillance(self, parts: dict[str, bytes]) -> pl.DataFrame:
         frames = []
-        for metric, (part, _) in _METRICS.items():
-            df = sheets[part].get(_WORKSHEET)
-            if df is None or df.is_empty():
-                raise RuntimeError(f"ca/san_diego_respiratory: no {_WORKSHEET} rows for {metric}")
+        for metric, (part, name) in _METRICS.items():
+            df = _worksheet(parts, _VIEW, part, _WORKSHEET)
             shown = df["Metric (Time Series)"].unique().to_list()
             if shown != [metric]:
                 raise RuntimeError(f"ca/san_diego_respiratory: asked for {metric}, the dashboard returned {shown}")
+            unknown = set(df["Rate Name"].unique()) - set(_RATE_PER_100K)
+            if unknown:
+                raise RuntimeError(f"ca/san_diego_respiratory: rates in a unit this pipeline does not know: {unknown}")
+            prefix = pl.concat_str(pl.col("Disease").replace_strict(_PATHOGENS, default=None), pl.lit(f"_{name}_"))
+            rate = pl.col("SUM(Rate)").cast(pl.Float64) * pl.col("Rate Name").replace_strict(_RATE_PER_100K, return_dtype=pl.Float64)
+            for column, value in (("count", pl.col("SUM(Count)").cast(pl.Float64)), ("rate", rate)):
+                frames.append(
+                    df.select(
+                        pl.concat_str(prefix, pl.lit(column)).alias("measure"),
+                        pl.col("ATTR(WkEndActual)").alias("week_end"),
+                        value.alias("value"),
+                    )
+                )
+        return pl.concat(frames).cast(_LONG)
+
+    def _combined(self, parts: dict[str, bytes]) -> pl.DataFrame:
+        frames = []
+        for view, (worksheet, percent, count) in _COMBINED.items():
+            # The worksheet's second pane is the shaded activity-level bands, which have no week.
+            df = _worksheet(parts, view, LAYOUT_PART, worksheet).filter(pl.col("ATTR(Wk End)").is_not_null())
+            pathogen = pl.col("Disease").replace_strict(_COMBINED_PATHOGENS, default=None)
             frames.append(
                 df.select(
-                    pl.col("Metric (Time Series)").alias("metric"),
-                    pl.col("Disease").alias("disease"),
-                    pl.col("ATTR(WkEndActual)").alias("week_end"),
-                    pl.col("SUM(Count)").cast(pl.Float64).alias("count"),
-                    pl.col("SUM(Rate)").cast(pl.Float64).alias("rate"),
-                    pl.col("Rate Name").alias("rate_name"),
+                    pl.concat_str(pathogen, pl.lit(f"_{percent}")).alias("measure"),
+                    pl.col("ATTR(Wk End)").alias("week_end"),
+                    (pl.col("SUM(Percent)").cast(pl.Float64) * 100).alias("value"),
                 )
             )
-        return pl.concat(frames)
+            if count is None:
+                continue
+            counts = df.select(
+                pl.format(count.replace("{p}", "{}"), pathogen).alias("measure") if "{p}" in count else pl.lit(count).alias("measure"),
+                pl.col("ATTR(Wk End)").alias("week_end"),
+                pl.col("SUM(Tests_Visits)").cast(pl.String).str.replace_all(",", "").cast(pl.Float64, strict=False).alias("value"),
+            ).filter(pl.col("value").is_not_null())
+            # A count for all pathogens is repeated on each pathogen's row.
+            frames.append(counts.unique(maintain_order=True))
+        return pl.concat(frames).cast(_LONG)
+
+    def _syndromic(self, parts: dict[str, bytes]) -> pl.DataFrame:
+        df = _worksheet(parts, _SYNDROMIC_VIEW, LAYOUT_PART, _SYNDROMIC_WORKSHEET)
+        unknown = set(df["Pivot Field Names"].unique()) - set(_SYNDROMES)
+        if unknown:
+            raise RuntimeError(f"ca/san_diego_respiratory: syndromes this pipeline does not know: {unknown}")
+        return df.select(
+            pl.col("Pivot Field Names").replace_strict(_SYNDROMES).alias("measure"),
+            pl.col("ATTR(week_ending)").alias("week_end"),
+            pl.col("SUM(Pivot Field Values)").alias("value"),
+        ).cast(_LONG)
 
     def transform(self, raw: pl.DataFrame, as_of: date | None = None) -> pl.DataFrame:
         return raw
 
     def to_canonical(self, frames: dict[str, pl.DataFrame], as_of: date | None = None) -> pl.DataFrame:
         df = frames[self.output_name]
-        unknown = set(df["rate_name"].unique()) - set(_RATE_PER_100K)
-        if unknown:
-            raise RuntimeError(f"ca/san_diego_respiratory: rates in a unit this pipeline does not know: {unknown}")
-        df = df.with_columns(pl.col("rate") * pl.col("rate_name").replace_strict(_RATE_PER_100K, return_dtype=pl.Float64))
-        prefix = pl.concat_str(
-            pl.col("disease").replace_strict(_PATHOGENS, default=None),
-            pl.lit("_"),
-            pl.col("metric").replace_strict({metric: name for metric, (_, name) in _METRICS.items()}, default=None),
+        out = long_to_canonical(
+            df.filter(pl.col("value").is_not_null() & pl.col("measure").is_not_null()),
+            state=self.state,
+            source=self.source,
+            measure=pl.col("measure"),
+            value="value",
+            reference_time=week_ending_expr(parse_date_expr("week_end", formats=("%m/%d/%Y",)), reported="end"),
+            report_time=as_of or date.today(),
+            geo=pl.lit(_COUNTY_FIPS),
+            geo_level="county",
+            time_type="week",
         )
-        parts = [
-            long_to_canonical(
-                df.filter(pl.col(column).is_not_null()),
-                state=self.state,
-                source=self.source,
-                measure=pl.concat_str(prefix, pl.lit(f"_{column}")),
-                value=column,
-                reference_time=week_ending_expr(parse_date_expr("week_end", formats=("%m/%d/%Y",)), reported="end"),
-                report_time=as_of or date.today(),
-                geo=pl.lit(_COUNTY_FIPS),
-                geo_level="county",
-                time_type="week",
-            )
-            for column in ("count", "rate")
-        ]
-        out = drop_in_progress_weeks(pl.concat(parts), name=self.pipeline_id)
+        out = drop_in_progress_weeks(out, name=self.pipeline_id)
         return finalize_canonical(drop_key_conflicts(out, name=self.pipeline_id))
 
 
