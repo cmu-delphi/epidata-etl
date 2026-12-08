@@ -115,8 +115,10 @@ def sync_recommendations(
         for row in rows
     ]
     # One transaction, so that the API never sees the table without the rows of this source.
+    # The lock serializes concurrent runs of the source; without it, an INSERT can conflict with rows of another run.
     hook.run(
         [
+            "SELECT pg_advisory_xact_lock(hashtext('recommended_artifacts:' || %(source)s))",
             f"DELETE FROM {RECOMMENDED_TABLE} WHERE source = %(source)s",
             f"INSERT INTO {RECOMMENDED_TABLE} (source, signal, nowcaster, geo_type, artifact_id, is_default)"
             " SELECT %(source)s, signal, nowcaster, geo_type, artifact_id, is_default"

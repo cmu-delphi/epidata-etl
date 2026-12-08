@@ -117,6 +117,7 @@ def make_nowcast_dag(
 
     After the runs, ``sync_recommendations`` writes the configs with a ``recommended``
     key to ``nowcast_registry.recommended_artifacts`` (see ``recommendations.py``).
+    It also runs when runs fail; ``nowcasts_succeeded`` then fails the DAG run.
 
     Assign the return value to a module-level variable so Airflow's file
     scanner can discover it.
@@ -220,6 +221,11 @@ def make_nowcast_dag(
                 hook, source or pipeline_id, nowcast_configs, preferred_dow, training_exclusions
             )
 
+        # Leaf with all_success: sync_recommendations succeeds after failed runs, so the run state needs this task.
+        @task
+        def nowcasts_succeeded():
+            pass
+
         # Teardown: it also frees the backfill slot when the run fails, and the run state ignores it.
         @teardown
         def dequeue_backfill_events(**context):
@@ -234,5 +240,6 @@ def make_nowcast_dag(
         expanded = run_nowcast.expand_kwargs(config)
         config >> registry_ready >> expanded >> dequeue_backfill_events().as_teardown(setups=config)
         expanded >> sync_recommendations()
+        expanded >> nowcasts_succeeded()
 
     return dag_obj
