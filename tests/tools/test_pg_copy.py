@@ -3,7 +3,6 @@
 Two databases on the same server stand in for the source and target profiles.
 """
 
-import contextlib
 import math
 
 import psycopg
@@ -85,10 +84,9 @@ def connections():
                 cur.execute(CREATE_REJECTING_TRIGGER)
         yield source, target
     finally:
-        with contextlib.suppress(psycopg.Error):
-            source.rollback()
-            with source.transaction(), source.cursor() as cur:
-                cur.execute("DROP SCHEMA IF EXISTS etlkit_copy_test CASCADE")
+        source.rollback()
+        with source.transaction(), source.cursor() as cur:
+            cur.execute("DROP SCHEMA IF EXISTS etlkit_copy_test CASCADE")
         source.close()
         target.close()
         with admin.cursor() as cur:
@@ -120,6 +118,67 @@ def test_copy_reenables_the_triggers(connections):
         assert cur.fetchone() == ("O",)
     with pytest.raises(psycopg.errors.RaiseException, match="trigger ran"):
         _insert(target, [("wa", "2020-01-01", "2020-01-02 00:00:00", 1.0)])
+
+
+def test_copy_refuses_a_target_with_a_disabled_trigger(connections):
+    source, target = connections
+    target.rollback()
+    with target.transaction(), target.cursor() as cur:
+        cur.execute(f"ALTER TABLE {TABLE} DISABLE TRIGGER reject_insert")
+
+    with pytest.raises(ValueError, match=r"reject_insert \(tgenabled D\)"):
+        copy_slice(source, target, TABLE, SLICE)
+
+
+def test_copy_restores_the_source_connection_settings(connections):
+    source, target = connections
+    source.rollback()
+    before = (source.isolation_level, source.read_only)
+
+    copy_slice(source, target, TABLE, SLICE)
+
+    assert (source.isolation_level, source.read_only) == before
+
+
+SERIAL_TABLE = "etlkit_copy_test.runs"
+
+
+def _create_serial_table(conn, ids):
+    with conn.transaction(), conn.cursor() as cur:
+        cur.execute(f"CREATE TABLE {SERIAL_TABLE} (id bigserial PRIMARY KEY, note text)")
+        cur.executemany(f"INSERT INTO {SERIAL_TABLE} (id, note) VALUES (%s, 'explicit')", [(row_id,) for row_id in ids])
+
+
+def _insert_default_id(conn):
+    with conn.transaction(), conn.cursor() as cur:
+        cur.execute(f"INSERT INTO {SERIAL_TABLE} (note) VALUES ('default') RETURNING id")
+        return cur.fetchone()[0]
+
+
+def test_copy_moves_the_target_sequence_past_the_copied_ids(connections):
+    source, target = connections
+    source.rollback()
+    target.rollback()
+    _create_serial_table(source, [1, 2, 3])
+    _create_serial_table(target, [])
+
+    copy_slice(source, target, SERIAL_TABLE, "true")
+
+    assert _insert_default_id(target) == 4
+
+
+def test_copy_does_not_move_the_target_sequence_backward(connections):
+    source, target = connections
+    source.rollback()
+    target.rollback()
+    _create_serial_table(source, [1, 2, 3])
+    _create_serial_table(target, [])
+    with target.transaction(), target.cursor() as cur:
+        cur.execute("SELECT setval(pg_get_serial_sequence(%s, 'id'), 10)", (SERIAL_TABLE,))
+
+    copy_slice(source, target, SERIAL_TABLE, "true")
+
+    assert _insert_default_id(target) == 11
 
 
 def test_copy_rolls_back_on_a_column_type_mismatch(connections):
