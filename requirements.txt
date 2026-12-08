@@ -7,13 +7,12 @@ apache-airflow-providers-postgres==7.1.2 # uses psycopg3; PostgresHookDelphi's C
 apache-airflow-providers-slack==9.11.1
 apache-airflow-providers-ssh==6.1.0
 apache-airflow-providers-sftp==6.1.0
-census==0.8.27
 datadog==0.55.0 # DogStatsD client for custom metrics (dags/common/pipeline/utils/datadog_metrics.py)
-duckdb==1.5.6 # Streams S3 parquet into Postgres in PostgresHookDelphi
+duckdb==2.0.0 # Streams S3 parquet into Postgres in PostgresHookDelphi
 epiweeks==2.4.0
 fastexcel==0.21.0 # Needed for Polars to read the NCI HSA .xls in the geomap crosswalk build
 google-cloud-bigquery-storage==2.43.0 # Need for faster BigQuery downloads
-polars==1.44.2
+polars==2.1.0
 psycopg[binary]==3.3.9 # Runtime 3.4-1 ships 3.3.8, whose COPY buffers the whole file in memory when Postgres falls behind
 sentry-sdk==2.73.0
 sodapy==2.2.0

@@ -6,6 +6,7 @@ import pendulum
 from airflow.sdk import Asset
 
 from dags.common.core.constants import ASSET_SUFFIX, RUNTIME_ENVIRONMENT
+from dags.common.pipeline.nowcast.model_version import NOWCAST_MODEL_VERSION
 from dags.common.pipeline.nowcast.training_exclusions import GOVERNMENT_SHUTDOWN_2025
 
 PIPELINE_ID = "nssp"
@@ -36,6 +37,7 @@ NOWCAST_SIGNALS = ["pct_ed_visits_covid", "pct_ed_visits_influenza", "pct_ed_vis
 # lag of the placeholder for the current week. See DelphiRF::DelphiRF() and
 # run_autodelphirf() in nowcast/delphi-api-nowcasters.
 AUTODELPHIRF_DAILY_PARAMS = {
+    "model_version": NOWCAST_MODEL_VERSION,
     "temporal_resol": "daily",
     "ref_lag": 28,
     "training_days": 365,
@@ -49,6 +51,7 @@ AUTODELPHIRF_DAILY_PARAMS = {
 # The unpooled DelphiRF comparator of AUTODELPHIRF_DAILY_PARAMS. DelphiRF has no
 # weekday_groups or pool_by_geo_type.
 DELPHIRF_DAILY_PARAMS = {
+    "model_version": NOWCAST_MODEL_VERSION,
     "temporal_resol": "daily",
     "ref_lag": 28,
     "training_days": 365,

@@ -88,6 +88,30 @@ tar tzf epidata-mini-s3.tar.gz | less
 mkdir -p tests/data/full/ && tar xzf epidata-mini-s3.tar.gz -C tests/data/full/
 ```
 
+### Coverage
+
+Each pipeline fires about one asset event, so a full pass takes roughly 10 minutes. The source of truth is
+`PIPELINES` and `VERSIONED_TABLES` in `tools/etlkit/regression.py`; only `*_versioned.*` Postgres tables are diffed.
+
+| Pipeline | What runs | Notes |
+|---|---|---|
+| nhsn, nssp, pophive | one narrowed backfill window (1 event) | Fixtures in MinIO. |
+| nwss | one backfill date, all 6 datasets (6 events) | `nwss_wval` and other consumers read tables built from every dataset. |
+| nrevss, flusurv, sleepcycle, quartz | one `*_asset_ingestion` run (quartz: covid only) | flusurv fetches live GRASP data on its first run; it is then cached in MinIO, so later passes reuse it as long as MinIO is not wiped. |
+| claims_data | `claims_data_inpatient_adm_asset` with `lookback_days: 1` | Needs real credentials in `ftp_delphi_default`; skipped with a message otherwise. The DAG default of 7 days gives about 10 events. |
+| nickel | `nickel_asset_ingestion` with `source_date: 2026-11-27` | Needs the `nickel_default` SFTP connection. A manual run defaults to today's date, which is not on the server. |
+| rvdss | excluded | Falls back to a live dashboard fetch; the current upstream file has `pos_hpiv_untyp` instead of `pos_hpiv_other`, so `normalize_rvdss_table` fails. Add a pinned fixture to re-enable. |
+| nwss_wval | excluded | Falls back to a live Socrata fetch whose sites the frozen nwss fixture does not know, so `validate_sewershed_coverage` fails. `Pipeline(late=True)` already fires it after everything else (it reads the crosswalk `nwss` builds). |
+| fluview, nndss, vha_respiratory | no runs defined | |
+| delphi_stlt_dashboards | not covered | It writes parquet and a DuckLake, not versioned tables. |
+
+Operating notes:
+
+- A run aborts if no task finishes and no run changes state for 15 minutes (`STALL_TIMEOUT_MIN`), and prints which tasks hold the worker slots. Each in-flight pipeline run holds a poke-mode `wait_for_queue_ordering` slot, so `max_concurrent_pipeline_runs` is 2; with 10, enough queued runs filled Airflow's 32 slots and nothing could progress.
+- Wait for `just load-minio-test-data` to finish before the first run, and run `just load-airflow-connections` after a fresh `astro dev start` (claims and nickel need the credentials in it).
+- The geomap DAG expects `geomap/sources/vha/fips_vha_facility.csv` and `.../vha/VAEnrolleesByCounty.xlsx` in MinIO; the fixture bundle ships them under `va/`, so copy them across until the bundle is fixed.
+- Moving the stack to a new Postgres major version needs the metadata volume (`<project>_postgres_data`) removed. The data Postgres is a bind mount, so the snapshot schema survives.
+
 ### Adding a DAG to the harness
 
 Three touch points in `tools/etlkit/regression.py` (sleepcycle is a minimal example of all
@@ -149,6 +173,14 @@ uv run tools/etl.py pg kill --profile prod --like '%claims_data%' --no-dry-run
 
 # Dry-run delete run_queue entries before a given YYYYMMDDTHHMM (add --no-dry-run to actually delete).
 uv run tools/etl.py pg dequeue 20260101T0000 --profile local
+
+# Replace a slice of a table on one profile with the same slice from another (never --to prod).
+# Binary COPY in one transaction with the table's user triggers off; it commits only if the row
+# count and a row hash agree on both sides. Dry run (row counts only) by default.
+uv run tools/etl.py pg copy claims_data_versioned.inpatient_adm --from prod --to experimental \
+    --where "geo_type IN ('nation','state') AND report_ts_nominal_start < '2021-02-01'"
+uv run tools/etl.py pg copy claims_data_versioned.inpatient_adm --from prod --to experimental \
+    --where "geo_type IN ('nation','state') AND report_ts_nominal_start < '2021-02-01'" --no-dry-run
 
 # Dump any single table to parquet.
 uv run tools/etl.py pg dump-table sleepcycle.sleepcycle_long_20260624t232915 --profile local

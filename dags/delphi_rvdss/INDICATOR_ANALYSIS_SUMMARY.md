@@ -56,7 +56,7 @@ Which units to we want to keep vs transform (e.g. percents to proportions)?
 | (none -- copies of `flu_tests`) | `flua_tests`, `flub_tests` | Flu panels aren't split by subtype at the *test* level, only at the *positive* level -- these are always exact copies of `flu_tests` |
 | `pos_flua_h1`, `pos_flua_h3`, `pos_flua_uns`, `pos_flua`, `pos_flub` | `fluah1n1pdm09_positive_tests`, `fluah3_positive_tests`, `fluauns_positive_tests`, `flua_positive_tests`, `flua_pct_positive`, `flub_positive_tests`, `flub_pct_positive` | pct denominators are `flu_tests` |
 | `test_rsv`, `pos_rsv` | `rsv_tests`, `rsv_positive_tests`, `rsv_pct_positive` | |
-| `test_hpiv`, `pos_hpiv_1..4`, `pos_hpiv_other` | `hpiv_tests`, `hpiv1..4_positive_tests`, `hpivother_positive_tests`, `hpiv_positive_tests` (sum of the 5 subtypes), `hpiv_pct_positive` | |
+| `test_hpiv`, `pos_hpiv_1..4`, `pos_hpiv_untyp` | `hpiv_tests`, `hpiv1..4_positive_tests`, `hpivother_positive_tests`, `hpiv_positive_tests` (reported total if present, else sum of the 5 subtypes; NULL if all 5 are NULL), `hpiv_pct_positive` | The live CSV has no HPIV total; backfill files carry production's total as `pos_hpiv`, because many pre-2024 reports gave a total without subtypes. |
 | `test_adv`, `pos_adv` | `adv_tests`, `adv_positive_tests`, `adv_pct_positive` | |
 | `test_hmpv`, `pos_hmpv` | `hmpv_tests`, `hmpv_positive_tests`, `hmpv_pct_positive` | |
 | `test_evrv`, `pos_evrv` | `evrv_tests`, `evrv_positive_tests`, `evrv_pct_positive` | |
@@ -106,7 +106,8 @@ Reported directly by source (no geoaggregation performed by us):
 - **`province`**: the 13 standard 2-letter codes (`nl, pe, ns, nb, qc, on, mb, sk, ab, bc, yt, nt, nu`).
 - **`lab`**: individual public-health labs, reported only for Ontario and Quebec (confirmed against production: names like `hamilton phl`, `québec chaudière appalaches`, etc.).
 
-**Known minor difference from delphi-epidata:** lab names with accented characters (French Quebec lab names) are lowercased but not accent-folded (delphi-epidata applies `unidecode` to strip accents; we don't, to avoid requiring Postgres's `unaccent` extension for what's a small fraction of rows). This means our `geo_value` for those labs keeps accents where delphi-epidata's wouldn't.
+**Accented lab names:** lab names with accented characters (French Quebec lab names) are lowercased but not accent-folded.
+Production's API also keeps the accents (e.g. `montréal laval`, `région nord est`), so lab `geo_value`s match production exactly (confirmed in the 2026-10-14 parity check).
 
 Nation, province groups (TODO what is the formal name? "Health region"?), provinces, labs (TODO useful to Canadian public health folks? correspond to geographic division? provinces with no labs reported actually have multiple public health labs?)
 
@@ -155,7 +156,7 @@ However, it's possible that sample size in a region is so tiny or known to be so
 #### Pipeline (`rvdss`)
 
 1. **Pull** (`pull_rvdss_from_s3`): raw CSV into a staging table.
-2. **Normalize** (`normalize_rvdss_table`): all transformation happens here in SQL -- column renames, `geo_type`/`geo_value` classification, `*_pct_positive` derivation, `hpiv_positive_tests` subtype sum, `flua_tests`/`flub_tests` copies, and the BC/ON/QC province+region duplication.
+2. **Normalize** (`normalize_rvdss_table`): all transformation happens here in SQL -- column renames, `geo_type`/`geo_value` classification, `*_pct_positive` derivation, `hpiv_positive_tests` (reported total, else subtype sum), `flua_tests`/`flub_tests` copies, and the BC/ON/QC province+region duplication.
 3. **Insert signals** (`process_signal_tasks`): fan out across all 38 derived signal columns; unpivot into the long table.
 4. **Version** (`make_versioning_tasks`).
 5. **Cleanup**: drop temp staging tables.
@@ -167,14 +168,17 @@ No smoothing, no geoaggregation step.
 Faithfully porting `pull_historic.py` (dozens of hardcoded season/week-specific patches across a decade of format changes -- see the "Short description" section above) is large, fragile effort for value that's mostly redundant with work delphi-epidata's production system already did once. Instead, `rvdss_backfill_asset` bootstraps history directly from `api.delphi.cmu.edu/epidata/rvdss/`:
 
 1. Fetches every `(geo_type, geo_value, epiweek)` row production has in the requested `start_date`/`end_date` range (one bulk request per geo_type using `geo_values=*`).
-2. Groups rows by their reported `issue` date (~450 distinct weekly issues across 2015w35-2024w34) and emits **one asset event per issue group** -- mirroring nrevss/nhsn's "one event per historical snapshot" shape -- so backfilled rows get a real historical `report_ts_nominal` (the date production itself last confirmed that value, at `T160000` UTC), not "today" for everything.
+2. Groups rows by their reported `issue` date (457 distinct issues across 2015w35-2024w34) and emits **one asset event per issue group** -- mirroring nrevss/nhsn's "one event per historical snapshot" shape -- so backfilled rows get a real historical `report_ts_nominal` (the issue date production published that value under, at `T160000` UTC), not "today" for everything.
+`issue` is a calendar date (usually a Thursday, sometimes Mon-Fri), not an epiweek; 5 weeks have two issues, which stay separate versions.
+Compare our versions to production by date, not by epiweek.
 3. Each group's rows are reshaped back into `RVD_CurrentWeekTable.csv`'s raw column shape (`rvdss_client.reconstruct_raw_row`: production's `(geo_type, geo_value)` becomes a reconstructed `ReportingLaboratory` string, e.g. `on` → `"Ontario"`) so they flow through the **exact same** `normalize_table.sql` as live-scraped rows -- no second code path to maintain. Production's own `(region, bc|on|qc)` rows are dropped before reshaping, since `normalize_table.sql`'s own BC/ON/QC duplication regenerates them from the `(province, bc|on|qc)` row.
 
 **Known limitations of this approach** (deliberate, documented tradeoffs, not bugs):
 
-- **Does not reconstruct production's full revision history** -- only each key's most-recently-confirmed value as of the requested range, tagged with the issue it was confirmed under. Production's API only exposes the current best-known issue per key unless every intermediate issue is requested individually, which isn't practical at ~450 issues x 4 geo levels.
+- **Full revision history is replayed**: without `issues`/`as_of`, the rvdss endpoint returns every issue of every key (about 52 per week), so the per-issue events reproduce production's revisions.
+- **NULLs do not retract earlier values**: `insert_signal.sql` skips NULL values, so when a later issue blanks a value that an earlier issue reported, we keep the earlier value as current. Production returns NULL for these keys (about 64k latest keys in the 2026-10-14 parity check).
+- **`*_pct_positive` rounding**: production stored the percentages scraped from the reports (1 decimal place); we recompute `positive/tests*100`, so values differ by less than 0.05pp.
 - **Inherits production's own gaps**: nothing before 2015w35 (despite docs claiming 2013w36), and a likely-permanent gap for the entire Sept-2024-to-Aug-2025 season, which neither production nor the live dashboard (which only exposes the *current* season's data at any moment) has a record of -- confirmed by checking `RVD_WeeklyData.csv` live (only returns the current season, ~Aug 2025-present) and the dashboard's own archived-snapshot list (`ArchiveData.json`, only 11 entries, all from the initial June-Sept 2024 transition window).
-- **Accented lab names**: see the geo section above.
 
 ### Indicator sets (default is 1 source-pathogen combo = 1 set)
 

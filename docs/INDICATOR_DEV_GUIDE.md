@@ -222,27 +222,29 @@ In an ideal case, the data exists at one of our [already covered geos](https://c
 * Nation
 
 If you want to map from one of these to a higher level, the [geomapper(https://github.com/cmu-delphi/epidata-etl/wiki/Geomapping-Documentation) utility covers most cases.
-Here's a brief example of generic aggregating, from county or state any non-state, non-county geotype (so HHS, MSA, national, etc):
+Here's a brief example of aggregating from state to a higher geotype (HHS, nation, etc.), called from inside a task:
 
 ```{python}
-from dags.common.operators.geomap_operator import GeomapOperator
-geomap_task = GeomapOperator(
-    task_id=task_id,
-    conn_id=PG_CONN_ID,
+from dags.common.pipeline.operators.geomap_operator import run_geomap
+
+run_geomap(
+    pg_hook=pg_hook,
+    context=context,
+    source=CONST.PIPELINE_ID,
     rate_like=True,
-    missing_fill_ave=True,
-    from_table_name=from_table_name,
-    to_table_name=to_table_name,
-    from_code="state_abbr" if from_code == "state" else "county",
-    to_code=to_code,
+    missing_fill_ave=False,
+    from_table_name=normalized_table_name,
+    to_table_name=staging_table_name,
+    from_code="state",
+    to_code=geo_res,
     data_col=signal,
-    group_by_cols=["date"],
-    from_geo_col="geo_value",
-    crosswalk_version_id=CROSSWALK_VERSION,
+    group_by_cols=["time_value"],
+    crosswalk_table_name=crosswalk_table_name,
 )
 ```
 
-This example is taken from [`google-symptoms`](https://github.com/cmu-delphi/epidata-etl/blob/b08c082eb371d79a5735947ba4ae92b80efb0c34/dags/delphi_google_symptoms/google_symptoms.py#L238); more documentation can be found in the geomapper utility.
+`crosswalk_table_name` comes from `resolve_crosswalk_table_task`.
+This example is taken from `dags/delphi_nhsn/utils/nhsn_tasks.py`; more documentation can be found in the geomapper utility.
 
 #### Naming
 

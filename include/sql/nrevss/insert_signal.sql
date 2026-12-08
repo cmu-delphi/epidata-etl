@@ -18,5 +18,4 @@ SELECT  CASE {% for pathogen in params.pathogen_aliases -%}
       , CAST({{ params.signal }} AS DOUBLE PRECISION) AS value
 FROM {{ params.pipeline_id }}.{{ params.from_table_name }}
 WHERE {{ params.signal }} IS NOT NULL
-      AND (Subtype IS NULL OR Subtype = 'Combined Type') -- Ignoring subtypes
 ON CONFLICT ({% for unq in params.unique_cols %}{% if not loop.first %}, {% endif %}{{ unq }}{% endfor %}) DO NOTHING;

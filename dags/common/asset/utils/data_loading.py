@@ -272,59 +272,6 @@ def load_from_sftp_to_s3(
         logger.info("Loaded SFTP file to S3", **log_kwargs)
 
 
-def load_from_s3_to_s3(
-    source_aws_conn_id: str,
-    dest_aws_conn_id: str,
-    source_bucket: str,
-    source_key: str,
-    dest_bucket: str,
-    dest_key: str,
-    gzip_content: bool = False,
-):
-    """Copy an object from one S3-compatible bucket/connection to another.
-
-    For private sources where an external process (outside Airflow) deposits
-    raw files into a separate "stash" bucket/connection -- e.g. quartz, whose
-    data arrives via a private feed handled elsewhere and is stashed for
-    Airflow to pick up. This re-homes that file into our own managed lake
-    under our own naming convention, so everything downstream (S3FileMetadata,
-    versioning) works exactly like any other source, regardless of how
-    unusual the original delivery mechanism is.
-    """
-    import os
-    import tempfile
-
-    import structlog
-    from airflow.providers.amazon.aws.hooks.s3 import S3Hook
-
-    logger = structlog.get_logger("data_loading")
-
-    source_hook = S3Hook(aws_conn_id=source_aws_conn_id)
-    with tempfile.NamedTemporaryFile() as tmp:
-        source_hook.get_conn().download_file(source_bucket, source_key, tmp.name)
-        source_bytes = os.path.getsize(tmp.name)
-
-        if gzip_content:
-            with open(tmp.name, "rb") as raw:
-                chunks = iter(lambda: raw.read(1024 * 1024), b"")
-                with _stream_to_gzip_tempfile(chunks, gzip_content=True) as upload_path:
-                    S3Hook(aws_conn_id=dest_aws_conn_id).load_file(
-                        filename=upload_path, key=dest_key, bucket_name=dest_bucket, replace=True
-                    )
-        else:
-            S3Hook(aws_conn_id=dest_aws_conn_id).load_file(
-                filename=tmp.name, key=dest_key, bucket_name=dest_bucket, replace=True
-            )
-    logger.info(
-        "Copied S3 object between connections",
-        source_bucket=source_bucket,
-        source_key=source_key,
-        dest_bucket=dest_bucket,
-        dest_key=dest_key,
-        source_bytes=source_bytes,
-    )
-
-
 def concat_csvs_from_s3_to_s3(
     source_aws_conn_id: str,
     dest_aws_conn_id: str,
@@ -337,8 +284,8 @@ def concat_csvs_from_s3_to_s3(
     """Concatenate CSV objects that share one header into one object in another bucket/connection.
 
     Keeps the header of the first object and removes the header of each later
-    object. Raises ValueError if the headers are not the same. One key gives the
-    same result as load_from_s3_to_s3.
+    object. Raises ValueError if the headers are not the same. With one key, it
+    copies that object.
     """
     import tempfile
 
@@ -471,53 +418,6 @@ def load_fluview_zip_to_s3(
     with http_retry.fail_fast_unless_transient("Failed to download CDC FluView zip"):
         zip_bytes = fetch_fluview_zip(tier_id, location_ids, season_ids)
     S3Hook(aws_conn_id=aws_conn_id).load_bytes(zip_bytes, key=s3_key, bucket_name=s3_bucket, replace=True)
-
-
-def load_list_iterator_to_s3_csv_gz(
-    aws_conn_id: str, data: Iterator[list[Any]] | list[list[Any]], key: str, bucket: str
-):
-    """Stream an iterator of row lists to S3 as a compressed CSV file.
-
-    This function is written carefully to avoid loading all data into
-    memory. It will work correctly as long as the `data` iterator also loads
-    incrementally (like, for instance, `socrata_hook.get_data()` does).
-
-    Parameters
-    ----------
-    data: Iterator[list[Any]] | list[list[Any]]
-        Iterator of lists (each list is a row, each element is a column
-        value).
-    key: str
-        The rows will be saved to this S3 key.
-    bucket: str
-        The rows will be saved to this S3 bucket.
-
-    Returns
-    -------
-    None
-        Saves the data to S3.
-    """
-    import os
-    import tempfile
-
-    import structlog
-    from airflow.providers.amazon.aws.hooks.s3 import S3Hook
-
-    logger = structlog.get_logger("data_loading")
-    s3_hook = S3Hook(aws_conn_id=aws_conn_id)
-    data = data if isinstance(data, Iterator) else iter(data)
-
-    rows = 0
-    with tempfile.NamedTemporaryFile(suffix=".csv.gz") as tmp:
-        with _deterministic_gzip_writer(tmp.name, text=True) as f:
-            writer = csv.writer(f)
-            for row in data:
-                writer.writerow(row)
-                rows += 1
-        gz_bytes = os.path.getsize(tmp.name)
-
-        s3_hook.load_file(filename=tmp.name, key=key, bucket_name=bucket, replace=True)
-    logger.info("Saved CSV data to S3", key=key, bucket=bucket, rows=rows, gz_bytes=gz_bytes)
 
 
 def load_dict_iterator_to_s3_csv_gz(

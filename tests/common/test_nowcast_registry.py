@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from dags.common.pipeline.nowcast.dag import config_key, split_geo_groups
+from dags.common.pipeline.nowcast.model_version import NOWCAST_MODEL_VERSION
 from dags.common.pipeline.nowcast.registry import (
     DEFAULT_PROBS,
     drop_nowcasts,
@@ -84,6 +85,21 @@ def test_nowcast_configs_and_exclusions_are_ascii():
     assert constants
     non_ascii = [name for name, value in constants.items() if not json.dumps(value, ensure_ascii=False).isascii()]
     assert non_ascii == []
+
+
+def test_nowcast_configs_have_the_current_model_version():
+    """A config without the current version would mix predictions of two model versions in one artifact."""
+    configs = {
+        name: value for name, value in _pipeline_nowcast_constants().items() if name.endswith("NOWCAST_CONFIGS")
+    }
+    assert configs
+    outdated = [
+        f"{name}: {config['model']} {config['signal']}"
+        for name, value in configs.items()
+        for config in value
+        if config["params"].get("model_version") != NOWCAST_MODEL_VERSION
+    ]
+    assert outdated == []
 
 
 def test_registry_params_equals_the_run_nowcast_r_registry_row(pg_hook_delphi):

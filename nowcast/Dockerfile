@@ -31,6 +31,5 @@ COPY delphi-api-nowcasters/ /app/delphi-api-nowcasters/
 COPY run_nowcast.R /app/run_nowcast.R
 
 # Parallelism comes from NOWCAST_PARALLEL_CORES (mclapply workers). OpenBLAS
-# otherwise starts one thread per node core in each worker, which exceeds the
-# pod CPU limit.
+# starts threads per node core in each worker, which exceeds the pod CPU limit.
 ENV OPENBLAS_NUM_THREADS=1

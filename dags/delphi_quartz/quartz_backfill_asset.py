@@ -36,6 +36,11 @@ chronologically for the 7-day pooling to mean anything. That keeps
 quartz_{key}_asset_ingestion in order, but the `quartz` pipeline DAG it
 asset-triggers still fires asynchronously; see docs/BACKFILL_ORDERING.md for
 what the run_queue does and does not guarantee past that point.
+
+A replay of drops older than the newest versioned drop adds their records to
+`quartz_raw_records`, but versioning bounds their rows at the next recorded
+report time, so the open values do not change. Run `quartz_restate` for the
+affected test dates after such a replay.
 """
 
 from datetime import datetime

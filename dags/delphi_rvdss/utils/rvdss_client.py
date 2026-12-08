@@ -86,9 +86,8 @@ def fetch_prod_history(
     """Fetch every (geo_type, geo_value, epiweek) row from delphi-epidata's production API.
 
     One request per geo_type (using geo_values=* to get every location at
-    once), for the given epiweek range. Only the latest issue per key is
-    returned by the API when `issues`/`as_of` aren't specified -- see
-    INDICATOR_ANALYSIS_SUMMARY.md for what that means for backfill fidelity.
+    once), for the given epiweek range. Without `issues`/`as_of`, the rvdss
+    endpoint returns every issue of every key, not only the latest.
     """
     rows: list[dict[str, Any]] = []
     for geo_type in GEO_TYPES:
@@ -116,12 +115,9 @@ def group_rows_by_issue(rows: list[dict[str, Any]]) -> dict[int, list[dict[str, 
     """Group production-API rows by their `issue` field (YYYYMMDD int).
 
     Each group becomes one asset event in the backfill DAG, so historical
-    rows land in our own versioning system tagged with the same issue date
-    production last confirmed them under -- not "today" for everything. This
-    only captures each key's *final* known value, not its full revision
-    history (production's API only returns the current best-known issue per
-    key unless every intermediate issue is requested individually, which
-    isn't practical at this scale -- see INDICATOR_ANALYSIS_SUMMARY.md).
+    rows land in our own versioning system tagged with the issue date
+    production published them under -- not "today" for everything. Because
+    the API returns every issue, this replays the full revision history.
     """
     groups: dict[int, list[dict[str, Any]]] = defaultdict(list)
     for row in rows:
@@ -166,6 +162,7 @@ def reconstruct_raw_row(prod_row: dict[str, Any]) -> dict[str, Any]:
         "ReportingLaboratory": _reporting_laboratory_for(prod_row["geo_type"], prod_row["geo_value"]),
     }
     raw.update({raw_col: prod_row.get(signal) for signal, raw_col in _SIGNAL_TO_RAW.items()})
+    raw[CONST.HPIV_TOTAL_RAW] = prod_row.get("hpiv_positive_tests")
     return raw
 
 

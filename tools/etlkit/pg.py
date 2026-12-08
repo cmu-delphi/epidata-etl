@@ -13,6 +13,7 @@ app = typer.Typer(help="Postgres: ad-hoc SQL, activity, table info.", no_args_is
 
 RUN_QUEUE_TABLE = "versioning.run_queue"
 
+
 @app.command()
 def sql(
     sql: str = typer.Argument(..., help="SQL to execute. Pass '-' to read from stdin."),
@@ -175,6 +176,51 @@ def dump_table(
         df = pl.read_database(sql, connection=conn)
     df.write_parquet(out)
     typer.echo(f"Wrote {df.height} rows x {df.width} cols to {out} ({out.stat().st_size / 1024 / 1024:.1f} MB)")
+
+
+@app.command("copy")
+def copy_rows(
+    table: str = typer.Argument(..., help="Schema-qualified table, the same on both sides."),
+    where: str = typer.Option(..., "--where", help="SQL condition that selects the rows to copy."),
+    source: Profile = typer.Option(..., "--from", help="Profile to read from."),
+    target: Profile = typer.Option(..., "--to", help="Profile to write to. Never prod."),
+    dry_run: bool = typer.Option(True, help="Only count the rows on both sides."),
+):
+    """Replace the rows of TABLE that match --where on the target with the rows from the source.
+
+    Dry run by default; --no-dry-run copies.
+
+    The target slice is deleted and loaded with binary COPY in one transaction, so values are bit-identical.
+
+    The user triggers of the table are off during the load, so versioning triggers do not run.
+
+    The transaction commits only when the row count and a row hash of the slice agree on both sides.
+    """
+    from tools.etlkit.pg_copy import column_mismatches, copy_slice, count_rows, table_columns
+
+    if target == Profile.prod:
+        typer.echo("Refusing to write to prod.", err=True)
+        raise typer.Exit(1)
+    if source == target:
+        typer.echo("--from and --to must differ.", err=True)
+        raise typer.Exit(1)
+
+    with contextlib.closing(get_conn(source)) as source_conn, contextlib.closing(get_conn(target)) as target_conn:
+        source_conn.read_only = True
+        if dry_run:
+            mismatches = column_mismatches(table_columns(source_conn, table), table_columns(target_conn, table))
+            for mismatch in mismatches:
+                typer.echo(f"column mismatch: {mismatch}", err=True)
+            print(f"[DRY RUN] {table} WHERE {where}")
+            print(f"  {source.value}: {count_rows(source_conn, table, where):,} row(s) to copy")
+            print(f"  {target.value}: {count_rows(target_conn, table, where):,} row(s) to replace")
+            print("Pass --no-dry-run to copy.")
+            if mismatches:
+                raise typer.Exit(1)
+            return
+        deleted, summary = copy_slice(source_conn, target_conn, table, where)
+    print(f"{table}: replaced {deleted:,} row(s) on {target.value} with {summary.rows:,} from {source.value}.")
+    print(f"  row count and hash match on both sides (hash {summary.digest}).")
 
 
 def _mb(n: int | None) -> str:

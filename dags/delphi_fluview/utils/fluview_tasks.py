@@ -47,7 +47,9 @@ def read_zip_sheets(zip_bytes: bytes) -> dict[str, str]:
         return {sheet_for_member(n): zf.read(n).decode("utf-8") for n in zf.namelist() if sheet_for_member(n)}
 
 
-def _write_raw_table(pg_hook: PostgresHookDelphi, postgres_table_name: str, columns: list[str], rows: list[list[str]]) -> int:
+def _write_raw_table(
+    pg_hook: PostgresHookDelphi, postgres_table_name: str, columns: list[str], rows: list[list[str]]
+) -> int:
     """Write one sheet's already-reshaped rows into a raw all-TEXT staging table."""
     out_buf = io.StringIO()
     writer = csv.writer(out_buf)

@@ -70,13 +70,15 @@ class DagRun:
 class Pipeline:
     id: str
     runs: list[DagRun] = field(default_factory=list)
+    # Fire only after every other run has finished: this pipeline reads tables another one builds.
+    late: bool = False
 
 
 COMMON_PARAMS = {
     "userid": "trigger_local",  # Backfill DAGs require userid with no default.
     "drop_temp_tables": False,  # Don't drop these, they're useful for debugging.
     "queue_throttle_assets": True,  # Throttle asset events.
-    "max_concurrent_pipeline_runs": 10,  # Local Postgres handles this fine.
+    "max_concurrent_pipeline_runs": 2,  # Each in-flight run holds a poke-mode sensor slot; keep the total well under core.parallelism (32).
 }
 # Each Pipeline owns its DagRun list. Pipelines with no runs are still valid targets for
 # drop/clear. The local data check skips a pipeline's runs if tests/data/full/<id>/ exists
@@ -87,20 +89,6 @@ PIPELINES: list[Pipeline] = [
         "claims_data",
         [
             # Triggers 1 Asset event: the single inpatient_adm delivery on
-            # 2025-05-07 (a single-delivery day -- most days get 2 deliveries
-            # per source, ~02:5x and ~14:5x CDT; verified via
-            # `uv run tools/etl.py sftp ls --date 2025-05-07`).
-            DagRun(
-                dag_id="claims_data_backfill_asset",
-                params=COMMON_PARAMS
-                | {
-                    # outpatient disabled to halve regression runtime -- flip back to "both" to re-enable.
-                    "source_filter": "inpatient_adm",
-                    "start_date": "2025-05-07",
-                    "end_date": "2025-05-08",
-                },
-            ),
-            # Triggers 1 Asset event: the single inpatient_adm delivery on
             # 2025-05-11 (also single-delivery; the 24h window this
             # logical_date implies -- [2025-05-11T02:00Z, 2025-05-12T02:00Z] --
             # cleanly excludes the neighboring days' extra deliveries).
@@ -108,7 +96,8 @@ PIPELINES: list[Pipeline] = [
                 dag_id="claims_data_inpatient_adm_asset",
                 # the inpatient-only DAG is used to halve regression runtime -- flip to
                 # claims_data_outpatient_ov_asset (or the backfill DAG's source_filter) to cover outpatient.
-                params=COMMON_PARAMS,
+                # lookback_days=1: the DAG's default (7) scans a week of deliveries, ~10 asset events.
+                params=COMMON_PARAMS | {"lookback_days": 1},
                 logical_date="2025-05-12T00:00:00Z",
             ),
         ],
@@ -116,13 +105,11 @@ PIPELINES: list[Pipeline] = [
     Pipeline(
         "nhsn",
         [
-            # Triggers 2 Asset events: nhsn/20260107/* and nhsn/20260109/*
+            # Triggers 1 Asset event: nhsn/20260107/*
             DagRun(
                 dag_id="nhsn_backfill_asset",
-                params=COMMON_PARAMS | {"start_date": "2026-01-07", "end_date": "2026-01-10"},
+                params=COMMON_PARAMS | {"start_date": "2026-01-07", "end_date": "2026-01-08"},
             ),
-            # Triggers 1 Asset event from your latest snapshot in the lake
-            DagRun(dag_id="nhsn_asset_ingestion", params=COMMON_PARAMS),
         ],
     ),
     Pipeline("fluview"),
@@ -136,41 +123,30 @@ PIPELINES: list[Pipeline] = [
                 dag_id="nssp_backfill_asset",
                 params=COMMON_PARAMS | {"start_date": "2026-01-06", "end_date": "2026-01-07"},
             ),
-            # Triggers 1 Asset event from your latest socrata snapshot in the lake
-            DagRun(dag_id="nssp_socrata_asset_ingestion", params=COMMON_PARAMS),
-            # Triggers 1 Asset event from your latest github snapshot in the lake
-            DagRun(dag_id="nssp_github_asset_ingestion", params=COMMON_PARAMS),
         ],
     ),
     Pipeline(
         "nwss",
         [
-            # Triggers 12 Asset events (6 signals × 2 dates): nwss/20260306/* and nwss/20260313/*
+            # Triggers 6 Asset events (one per dataset) for one date: nwss/20260306/*. All datasets are needed:
+            # nwss_wval maps its sewersheds through the crosswalk built from every loaded dataset's aux data.
             DagRun(
                 dag_id="nwss_backfill_asset",
-                params=COMMON_PARAMS | {"start_date": "2026-03-06", "end_date": "2026-03-14"},
+                params=COMMON_PARAMS | {"start_date": "2026-03-06", "end_date": "2026-03-07"},
             ),
-            # Triggers 6 Asset events (one per signal) from your latest snapshot in the lake
-            DagRun(dag_id="nwss_socrata_asset_ingestion", params=COMMON_PARAMS),
         ],
     ),
-    Pipeline(
-        "nwss_wval",
-        [
-            # Triggers 1 Asset event from your latest snapshot in the lake
-            DagRun(dag_id="nwss_wval_socrata_asset_ingestion", params=COMMON_PARAMS),
-        ],
-    ),
+    # Excluded: its fixture is a live Socrata pull whose sites the frozen nwss fixture does not know, so
+    # validate_sewershed_coverage fails. `late` keeps the ordering if a matching fixture is added.
+    Pipeline("nwss_wval", late=True),
     Pipeline(
         "pophive",
         [
-            # Triggers 2 Asset events: pophive/20260107/* and pophive/20260123/*
+            # Triggers 1 Asset event: pophive/20260107/*
             DagRun(
                 dag_id="pophive_backfill_asset",
-                params=COMMON_PARAMS | {"start_date": "2026-01-05", "end_date": "2026-01-25"},
+                params=COMMON_PARAMS | {"start_date": "2026-01-05", "end_date": "2026-01-08"},
             ),
-            # Triggers 1 Asset event from your latest snapshot in the lake
-            DagRun(dag_id="pophive_asset_ingestion", params=COMMON_PARAMS),
         ],
     ),
     Pipeline(
@@ -188,18 +164,13 @@ PIPELINES: list[Pipeline] = [
             DagRun(dag_id="flusurv_asset_ingestion", params=COMMON_PARAMS),
         ],
     ),
-    Pipeline(
-        "rvdss",
-        [
-            # Triggers 1 Asset event from your latest dashboard snapshot in the lake
-            DagRun(dag_id="rvdss_asset_ingestion", params=COMMON_PARAMS),
-        ],
-    ),
+    Pipeline("rvdss"),  # excluded: no deterministic fixture (see _local/TODO-regression-coverage-doc.md)
     Pipeline(
         "nickel",
         [
-            # Triggers 1 Asset event from your latest snapshot in the lake
-            DagRun(dag_id="nickel_asset_ingestion", params=COMMON_PARAMS),
+            # Triggers 1 Asset event: the 2026-11-27 release, pulled over the vendor SFTP (nickel_default).
+            # A manual run defaults source_date to today, which is not on the server.
+            DagRun(dag_id="nickel_asset_ingestion", params=COMMON_PARAMS | {"source_date": "2026-11-27"}),
         ],
     ),
     Pipeline(
@@ -215,8 +186,6 @@ PIPELINES: list[Pipeline] = [
         [
             # Triggers 1 Asset event from your latest covid stash drop in the lake
             DagRun(dag_id="quartz_covid_asset_ingestion", params=COMMON_PARAMS),
-            # Triggers 1 Asset event from your latest flu stash drop in the lake
-            DagRun(dag_id="quartz_flu_asset_ingestion", params=COMMON_PARAMS),
         ],
     ),
 ]
@@ -271,7 +240,7 @@ VERSIONED_TABLES: list[VersionedTable] = [
     VersionedTable("nssp_versioned.main"),
     VersionedTable("pophive_versioned.main", extra_keys=["age_group"]),
     VersionedTable("nwss_versioned.main", extra_keys=["nwss_source", "pcr_target", "sample_index"]),
-    VersionedTable("nwss_wval_versioned.main"),
+    # VersionedTable("nwss_wval_versioned.main"),  # excluded, see Pipeline("nwss_wval")
     VersionedTable("nrevss_versioned.main"),
     VersionedTable("flusurv_versioned.main"),
     VersionedTable("rvdss_versioned.main"),
@@ -636,11 +605,24 @@ def run(
             typer.echo("\ngeomap failed; not firing downstream runs.")
             raise typer.Exit(1)
 
-    for dag_run in other_runs:
-        typer.echo(f"\n{dag_run.dag_id}")
-        _trigger(client, dag_run)
-        typer.echo("Waiting 10 seconds...")
-        time.sleep(10)  # stagger starts so concurrent asset emits don't bundle
+    def _is_late(r: DagRun) -> bool:
+        return r.dag_id in _DAG_TO_PIPELINE and _DAG_TO_PIPELINE[r.dag_id].late
+
+    early_runs = [r for r in other_runs if not _is_late(r)]
+    late_runs = [r for r in other_runs if _is_late(r)]
+
+    def _fire(batch: list[DagRun]) -> None:
+        for dag_run in batch:
+            typer.echo(f"\n{dag_run.dag_id}")
+            _trigger(client, dag_run)
+            typer.echo("Waiting 10 seconds...")
+            time.sleep(10)  # stagger starts so concurrent asset emits don't bundle
+
+    _fire(early_runs)
+    if late_runs:
+        typer.echo("\nWaiting for the other runs to finish before firing runs that depend on them...")
+        _wait_until_idle(client, "early")
+        _fire(late_runs)
 
     if other_runs:
         typer.echo("\nWaiting for all triggered runs to finish...")

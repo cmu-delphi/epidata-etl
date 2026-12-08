@@ -264,7 +264,8 @@ if (!is.null(same_fit)) {
 results <- do.call(model_fn, c(
   list(data = raw_data, report_date = report_date, start_date = start_date,
        signal = signal, aux_triangles = aux_triangles, verbose = opts$verbose),
-  model_args[names(model_args) != "exogenous_signals"]
+  # model_version only identifies the artifact; the model functions do not take it.
+  model_args[!names(model_args) %in% c("exogenous_signals", "model_version")]
 ))
 log_memory("fit")
 log_cpu("fit")

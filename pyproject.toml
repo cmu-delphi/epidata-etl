@@ -26,9 +26,9 @@ license = "MIT"
 [project.optional-dependencies]
 dev = [
     "duckdb",
-    "pytest==8.3.4",
-    "pytest-cov==6.0.0",
-    "pytest-mock==3.14.0",
+    "pytest==9.2.0",
+    "pytest-cov==7.1.0",
+    "pytest-mock==3.17.0",
     "importlib_resources==6.5.2",
     "ruff==0.11.12",
     "pre-commit==4.2.0",
@@ -40,7 +40,7 @@ dev = [
 ]
 
 [tool.pytest.ini_options]
-pythonpath = [".", "dags"]
+pythonpath = [".", "dags", "dags/delphi_stlt_dashboards", "dags/delphi_stlt_dashboards/src"]
 testpaths = [
     "tests/common",
     "tests/delphi_*",
@@ -75,7 +75,13 @@ not-subscriptable = "ignore"
 line-length = 120
 force-exclude = true
 src = ["dags"]
-extend-exclude = ["tests", "dags/**/docs/*"]
+extend-exclude = [
+    "tests",
+    "dags/**/docs/*",
+    "dags/delphi_stlt_dashboards/src",
+    "dags/delphi_stlt_dashboards/projects",
+    "dags/delphi_stlt_dashboards/scripts",
+]
 
 [tool.ruff.lint]
 extend-select = ["I"]
