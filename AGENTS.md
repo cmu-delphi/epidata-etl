@@ -9,6 +9,13 @@ in general, for running python in this project use `uv run` rather than the syst
 - `include/sql/common/versioning/` holds the SCD2-style versioning system used across pipelines.
 - Tests live in `tests/` and use pytest.
 
+## State and local sources (STLT)
+
+- `dags/delphi_stlt_dashboards/` holds the state and local health department pipelines, one folder per source under `projects/<state>/<source>/`. To add or change one, follow the `stlt-source` skill (`.claude/skills/stlt-source/`).
+- This work lives on the long-running branch `aj/stlt-local`, not `dev`.
+- These pipelines write Parquet and a DuckLake, not the versioned Postgres tables; `tools/etl.py regression` does not cover them. Run them locally with `uv run tools/stlt_local.py`.
+- Call what they publish **indicators** in prose. Code and API fields keep their names (`measure`, `signal`).
+
 ## Testing
 
 - Focus unit-tests on tricky SQL transformations and tricky Python logic.
