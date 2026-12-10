@@ -472,7 +472,7 @@ def get_all_scenarios() -> dict[str, Scenario]:
 
     # fmt: off
     # TODO: Fix these or route around them. 
-    # Discussion thread: https://github.com/cmu-delphi/epidata-etl/pull/587
+    # Discussion thread: https://github.com/cmu-delphi/epidata-etl-archive/pull/587
     # scenarios["idfk1"] = Scenario(
     #     name="idfk1",
     #     description="patches with sporadically-appearing keys",
