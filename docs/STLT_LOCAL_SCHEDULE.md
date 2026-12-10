@@ -113,7 +113,7 @@ What we know about the platforms (measured 2026-12-10):
 
 ## Every source
 
-One pull of each source, counted from the code and the raw archive of 2026-12-10. "Setup" is Power BI's
+One pull of each source, counted from the code and the raw archive of 2026-12-10. The San Luis Obispo, Ventura and San Antonio rows were measured on scratch pulls when those pipelines were added the same day. "Setup" is Power BI's
 three requests per report before any table is read; their size is not in the archive (4 MB measured for one
 report).
 
@@ -127,7 +127,9 @@ report).
 | `ca/san_bernardino_ili` | change_check | ArcGIS Online (3 layers) | 14 pages | 5.8 MB | 3 requests, 24 KB |
 | `ca/san_diego_respiratory` | daily | Tableau Public (3 workbooks) | 12: 5 sessions, 2 filter changes | 4.0 MB | none |
 | `ca/san_francisco_respiratory` | change_check | DataSF (Socrata, 3 datasets) | 3 | 0.1 MB | 3 requests, 66 KB |
+| `ca/san_luis_obispo_respiratory` | daily | Power BI (3 reports) | 12: 9 setup, 3 tables | 0.5 MB plus setup | none |
 | `ca/santa_clara_respiratory` | daily | Power BI | 12: 3 setup, 9 tables | 6.6 MB plus setup | none |
+| `ca/ventura_respiratory` | daily | Power BI | 6: 3 setup, 3 tables | 1.3 MB plus setup | none |
 | `tx/bed_occupancy` | change_check | ArcGIS Online (a file) | 1 | 0.1 MB | 1 request, 5 KB |
 | `tx/dallas_county_respiratory` | daily | Power BI | 7: 3 setup, 4 tables | 0.2 MB plus setup | none |
 | `tx/ed_visits_age` | change_check | ArcGIS Online (a file) | 1 | 0.5 MB | 1 request, 5 KB |
@@ -136,6 +138,7 @@ report).
 | `tx/harris_county_respiratory` | daily | Power BI | 15: 3 setup, 12 tables | 0.2 MB plus setup | none |
 | `tx/hosp_rates` | change_check | ArcGIS Online (a file) | 1 | 0.04 MB | 1 request, 5 KB |
 | `tx/resp_deaths` | change_check | ArcGIS Online (a file) | 1 | 0.1 MB | 1 request, 5 KB |
+| `tx/san_antonio_respiratory` | daily | Power BI | 9: 3 setup, 6 tables | 0.1 MB plus setup | none |
 | `tx/tarrant_county_respiratory` | daily | Power BI | 6: 3 setup, 3 tables | 1.1 MB plus setup | none |
 
 ## What a run costs the hosts
@@ -148,7 +151,7 @@ department's Power BI tenant.
 |---|---|---|
 | A run that finds nothing due (most runs) | 13, the change checks | about 120 KB |
 | Pulling the nine `change_check` sources (each when its token changes, and once a day) | 1 to 14 per source, 24 for all nine | 9 MB for all nine |
-| The daily pull of the nine `daily` sources | 111 | 14 MB of tables, plus Power BI's setup calls (4 MB measured for one of 13 reports; the rest not measured) |
+| The daily pull of the twelve `daily` sources | 138 | 16 MB of tables, plus Power BI's setup calls (4 MB measured for one of 18 reports; the rest not measured) |
 
 A full pull of all 18 sources took 82 seconds. For comparison, one person opening Los Angeles's RESPWatch
 page loads the same six Power BI reports and queries every chart on them.
@@ -279,7 +282,7 @@ tracked on the roadmap in Epidata Canary (`docs/roadmap.md`); look again on or a
 
 | # | What | What to look at | Look again |
 |---|---|---|---|
-| W1 | **Expected update days.** Only 3 of 18 pipelines set `update_weekday`, so "Overdue" works for those alone. | In `runs.jsonl`, the weekday and hour of each source's `new_data` outcomes. Set `update_weekday` where they agree for three weeks running; leave irregular sources unset. | 2026-12-31 |
+| W1 | **Expected update days.** Only 5 of 21 pipelines set `update_weekday`, so "Overdue" works for those alone. | In `runs.jsonl`, the weekday and hour of each source's `new_data` outcomes. Set `update_weekday` where they agree for three weeks running; leave irregular sources unset. | 2026-12-31 |
 | W2 | **Los Angeles reports new data on every pull.** It had three versions within 30 minutes on 2026-12-08. If each daily pull makes a version, its "last new data" means nothing and the lake grows a version a day. | Whether `ca/los_angeles_respwatch` is `new_data` on days the dashboard did not change, and which rows differ between two such versions (a timestamp or a float that moves). | 2026-12-17 |
 | W3 | **Whether requests should say who we are.** They carry a browser's User-Agent and nothing identifying us. A scheduled poller is a better citizen if a department can find out who is asking; the repo's guide says to send nothing identifying. | A decision, not data. It matters more once a server polls from a fixed address. | When the server is chosen |
 | W4 | **The shrink threshold.** 20% of rows is a guess. | Whether `shrunk` fires on ordinary weeks (too tight) in the log. | 2026-12-31 |
