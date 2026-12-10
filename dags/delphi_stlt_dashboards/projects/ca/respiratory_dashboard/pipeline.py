@@ -43,6 +43,7 @@ from datetime import date
 import polars as pl
 
 from fiftystate.common.http import fetch_bytes
+from fiftystate.common.change import ckan_resource_token
 from fiftystate.common.pipeline import Pipeline
 from fiftystate.common.raw import RawArtifact
 from fiftystate.common.schema import (
@@ -137,16 +138,16 @@ _SEASON_MEASURES: dict[str, str] = {
 #: RPHO_REGION carries the statewide rollup under the state's own name.
 _STATEWIDE = "California"
 
-_URL = (
-    "https://data.chhs.ca.gov/dataset/6724b36f-b89e-4fa7-9cbb-290526894511"
-    "/resource/00a147ba-0410-4699-9e34-fd18bbb7017d/download/rv-dashboard.csv"
-)
+_PORTAL = "https://data.chhs.ca.gov"
+_RESOURCE_ID = "00a147ba-0410-4699-9e34-fd18bbb7017d"
+_URL = f"{_PORTAL}/dataset/6724b36f-b89e-4fa7-9cbb-290526894511/resource/{_RESOURCE_ID}/download/rv-dashboard.csv"
 
 
 @dataclass
 class CaRespiratoryDashboardPipeline(Pipeline):
     state: str = "ca"
     source: str = "respiratory_dashboard"
+    update_weekday: int | None = 4  # Fridays (README)
     output_name: str = "respiratory_dashboard"
     report_time_is_pull_time: bool = True
     dashboard_urls = {
@@ -156,6 +157,9 @@ class CaRespiratoryDashboardPipeline(Pipeline):
 
     def _parse(self, content: bytes) -> pl.DataFrame:
         return pl.read_csv(io.BytesIO(content), infer_schema_length=0)
+
+    def change_token(self) -> str | None:
+        return ckan_resource_token(_PORTAL, _RESOURCE_ID)
 
     def pull_raw(self, as_of: date | None = None) -> RawArtifact:
         content = fetch_bytes(_URL)

@@ -15,6 +15,7 @@ from typing import ClassVar
 import polars as pl
 
 from fiftystate.common.http import fetch_bytes
+from fiftystate.common.change import socrata_token
 from fiftystate.common.pipeline import Pipeline
 from fiftystate.common.raw import RawArtifact
 from fiftystate.common.schema import (
@@ -75,6 +76,9 @@ class CaSanFranciscoRespiratoryPipeline(Pipeline):
         "Test results (DataSF)": "https://data.sf.gov/d/xtu7-vn3r",
         "Vaccinations (DataSF)": "https://data.sf.gov/d/3p28-dfga",
     }
+
+    def change_token(self) -> str | None:
+        return socrata_token(_DOMAIN, list(_DATASETS.values()))
 
     def pull_raw(self, as_of: date | None = None) -> RawArtifact:
         parts = {}

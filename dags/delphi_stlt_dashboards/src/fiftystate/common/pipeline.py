@@ -52,6 +52,9 @@ class Pipeline(ABC):
     # History-derived bands need no per-source tuning; these are the only
     # static knobs and their defaults suit most weekly sources.
     cadence_days: int = 7  # expected data-update cadence (data max-date, not run)
+    # The weekday the source says it updates (0 = Monday), when its page or README says so. Informational:
+    # the run log carries it so a reader can tell "not due yet" from "overdue".
+    update_weekday: int | None = None
     staleness_days: int | None = None  # yellow when max data date older; default 2*cadence+7
     date_column: str | None = None  # override auto-detection of the data-date column
     validate_on_run: bool = True
@@ -65,6 +68,15 @@ class Pipeline(ABC):
     @property
     def pipeline_id(self) -> str:
         return f"{self.state.lower()}/{self.source.lower()}"
+
+    def change_token(self) -> str | None:
+        """A cheap fingerprint of upstream's current state, or None when the source has no cheap check.
+
+        Implementations make one or a few small metadata requests (`fiftystate.common.change`) and
+        return text that changes when the data does. A scheduler (`tools/stlt_scheduled.py`) pulls
+        only when the token differs from the one seen at its last pull; `run()` itself ignores it.
+        """
+        return None
 
     def pull_raw(self, as_of: date | None = None) -> RawArtifact:
         """Fetch upstream bytes, returned unmodified as a RawArtifact.

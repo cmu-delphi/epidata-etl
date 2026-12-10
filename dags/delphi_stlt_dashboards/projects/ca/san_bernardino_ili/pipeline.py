@@ -15,6 +15,7 @@ from typing import ClassVar
 import polars as pl
 
 from fiftystate.common.arcgis import decode_table_pages, fetch_table_pages
+from fiftystate.common.change import arcgis_layers_token
 from fiftystate.common.pipeline import Pipeline
 from fiftystate.common.raw import RawArtifact
 from fiftystate.common.schema import (
@@ -79,6 +80,9 @@ class CaSanBernardinoIliPipeline(Pipeline):
     dashboard_urls: ClassVar[dict[str, str]] = {
         "ILI surveillance dashboard": "https://sbcph.maps.arcgis.com/apps/dashboards/2ebca2289c3e422db7d17559f5479933",
     }
+
+    def change_token(self) -> str | None:
+        return arcgis_layers_token([f"{_SERVICES}/{service}/FeatureServer/0" for service in _LAYERS.values()])
 
     def pull_raw(self, as_of: date | None = None) -> RawArtifact:
         parts: dict[str, bytes] = {}

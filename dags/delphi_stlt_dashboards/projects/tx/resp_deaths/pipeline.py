@@ -15,6 +15,7 @@ from datetime import date
 
 import polars as pl
 
+from fiftystate.common.change import arcgis_item_token
 from fiftystate.common.pipeline import Pipeline
 from fiftystate.common.raw import RawArtifact
 from fiftystate.common.schema import finalize_canonical, melt_to_canonical, week_ending_expr
@@ -41,6 +42,9 @@ class TxRespDeathsPipeline(Pipeline):
     state: str = "tx"
     source: str = "resp_deaths"
     output_name: str = "resp_deaths"
+
+    def change_token(self) -> str | None:
+        return arcgis_item_token(_URL)
 
     def pull_raw(self, as_of: date | None = None) -> RawArtifact:
         return RawArtifact(parts={"data.xlsx": fetch_excel(_URL)})

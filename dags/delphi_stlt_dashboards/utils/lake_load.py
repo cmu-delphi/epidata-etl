@@ -57,6 +57,32 @@ def _repeats_newest_snapshot(
     return new_only == 0 and old_only == 0
 
 
+def load_one(
+    con: duckdb.DuckDBPyConnection, data_dir: Path, as_of: date, state: str, pipeline: str
+) -> tuple[str, datetime | None]:
+    """Load one pipeline's canonical file for `as_of` if it holds something the lake does not.
+
+    Returns ("new_data" | "unchanged" | "missing", the file's report_time). Unlike `load_canonical`,
+    a file whose report_time the lake already holds is left alone, so a scheduler can call this
+    after every pull, including pulls the pipeline skipped because the raw bytes had not changed.
+    """
+    path = data_dir / "canonical" / state / pipeline / f"canonical_{as_of}.parquet"
+    if not path.exists():
+        return "missing", None
+    source = lake_source(state, pipeline)
+    report_time = _report_time(con, path)
+    latest = con.execute(
+        f"SELECT max(report_time) FROM {SNAPSHOT} WHERE state = ? AND source = ?", [state, source]
+    ).fetchone()[0]
+    if latest is not None and report_time <= latest:
+        return "unchanged", report_time
+    if _repeats_newest_snapshot(con, path, state, source, report_time):
+        log.info("lake: %s unchanged, skipping %s", source, report_time)
+        return "unchanged", report_time
+    ingest_run(con, path, state, source, report_time, file_source=pipeline)
+    return "new_data", report_time
+
+
 def load_canonical(con: duckdb.DuckDBPyConnection, data_dir: Path, as_of: date) -> list[str]:
     """Ingest every `canonical/<state>/<source>/canonical_<as_of>.parquet` the run wrote.
 

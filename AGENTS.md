@@ -13,7 +13,7 @@ in general, for running python in this project use `uv run` rather than the syst
 
 - `dags/delphi_stlt_dashboards/` holds the state and local health department pipelines, one folder per source under `projects/<state>/<source>/`. To add or change one, follow the `stlt-source` skill (`.claude/skills/stlt-source/`).
 - This work lives on the long-running branch `aj/stlt-local`, not `dev`.
-- These pipelines write Parquet and a DuckLake, not the versioned Postgres tables; `tools/etl.py regression` does not cover them. Run them locally with `uv run tools/stlt_local.py`.
+- These pipelines write Parquet and a DuckLake, not the versioned Postgres tables; `tools/etl.py regression` does not cover them. Run them locally with `uv run tools/stlt_local.py`. On this branch they also run on a schedule from a laptop (`tools/stlt_scheduled.py`, launchd): read [docs/STLT_LOCAL_SCHEDULE.md](docs/STLT_LOCAL_SCHEDULE.md) before changing when or how often a source is pulled.
 - Call what they publish **indicators** in prose. Code and API fields keep their names (`measure`, `signal`).
 
 ## Testing

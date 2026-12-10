@@ -5,4 +5,5 @@ __marimo__/
 !/scripts/
 /scripts/*
 !/scripts/run_all.py
+!/scripts/change_tokens.py
 !/src/fiftystate/semval/reference/*.csv
