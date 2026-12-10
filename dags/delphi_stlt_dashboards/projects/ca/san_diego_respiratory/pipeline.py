@@ -92,6 +92,7 @@ def _worksheet(parts: dict[str, bytes], view: str, part: str, worksheet: str) ->
 class CaSanDiegoRespiratoryPipeline(Pipeline):
     state: str = "ca"
     source: str = "san_diego_respiratory"
+    schedule: str | None = "daily"
     output_name: str = "weekly"
     cadence_days: int = 7
     report_time_is_pull_time: bool = True

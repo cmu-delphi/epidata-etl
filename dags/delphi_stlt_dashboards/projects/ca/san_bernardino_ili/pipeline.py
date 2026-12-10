@@ -74,6 +74,7 @@ def _local_date(col: str) -> pl.Expr:
 class CaSanBernardinoIliPipeline(Pipeline):
     state: str = "ca"
     source: str = "san_bernardino_ili"
+    schedule: str | None = "change_check"
     output_name: str = "hospital_daily"
     cadence_days: int = 7
     report_time_is_pull_time: bool = True

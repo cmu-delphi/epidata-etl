@@ -49,6 +49,7 @@ _MEASURES_BY_BED_TYPE: dict[str, dict[str, str]] = {
 class TxBedOccupancyPipeline(Pipeline):
     state: str = "tx"
     source: str = "bed_occupancy"
+    schedule: str | None = "change_check"
     output_name: str = "bed_occupancy"
 
     def change_token(self) -> str | None:

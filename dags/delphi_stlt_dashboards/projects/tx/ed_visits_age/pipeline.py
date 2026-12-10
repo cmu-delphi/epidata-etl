@@ -53,6 +53,7 @@ _AGE_MAP: dict[str, str] = {
 class TxEdVisitsAgePipeline(Pipeline):
     state: str = "tx"
     source: str = "ed_visits_age"
+    schedule: str | None = "change_check"
     output_name: str = "ed_visits_age"
 
     def change_token(self) -> str | None:

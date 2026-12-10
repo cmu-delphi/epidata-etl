@@ -147,6 +147,7 @@ _URL = f"{_PORTAL}/dataset/6724b36f-b89e-4fa7-9cbb-290526894511/resource/{_RESOU
 class CaRespiratoryDashboardPipeline(Pipeline):
     state: str = "ca"
     source: str = "respiratory_dashboard"
+    schedule: str | None = "change_check"
     update_weekday: int | None = 4  # Fridays (README)
     output_name: str = "respiratory_dashboard"
     report_time_is_pull_time: bool = True

@@ -86,6 +86,7 @@ def _numbers(df: pl.DataFrame, columns: list[str]) -> pl.DataFrame:
 class TxDallasCountyRespiratoryPipeline(Pipeline):
     state: str = "tx"
     source: str = "dallas_county_respiratory"
+    schedule: str | None = "daily"
     output_name: str = "ili_ed_daily"
     cadence_days: int = 7
     report_time_is_pull_time: bool = True

@@ -52,6 +52,7 @@ _AGE_COLUMNS: dict[str, str] = {
 class TxEdVisitsAgeRespiratoryPipeline(Pipeline):
     state: str = "tx"
     source: str = "ed_visits_age_respiratory"
+    schedule: str | None = "change_check"
     output_name: str = "ed_visits_age_respiratory"
 
     def change_token(self) -> str | None:

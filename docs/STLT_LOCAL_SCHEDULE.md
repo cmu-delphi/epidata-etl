@@ -5,6 +5,19 @@ does, when runs happen, what each costs the dashboards' hosts, and how to see wh
 **temporary** setup, until the pipelines run on a server or in Delphi's Airflow deployment
 (`docs/STLT_DASHBOARDS_MIGRATION.md`).
 
+## Rules
+
+1. **Every pipeline gets a schedule.** Each `Pipeline` sets `schedule` to `"change_check"` or `"daily"`, and
+   has a row in [Every source](#every-source) below. A pipeline without one is not finished.
+2. **Work out what it costs the other side before choosing.** For a new or changed source, count the requests
+   one pull makes and the bytes it downloads, note who serves them, and look for a cheap change check. Record
+   the result in the source's row. The criteria are in [Choosing a schedule](#choosing-a-schedule).
+3. **Every pipeline must register in Canary.** After its first scheduled run a source must be in the local
+   API's metadata, in Canary's Catalog with every indicator tagged, and on Canary's Pipelines page.
+   `uv run tools/stlt_registration.py` checks all of it ([Registering in Canary](#registering-in-canary)).
+
+`tests/delphi_stlt_dashboards/test_schedule_rules.py` enforces rule 1 and the row of rule 2.
+
 ## The pieces
 
 | Piece | Where | Role |
@@ -38,38 +51,86 @@ does, when runs happen, what each costs the dashboards' hosts, and how to see wh
 
 ## When sources are pulled
 
-The dashboards are other people's servers. A run asks for as little as it can.
+The dashboards are other people's servers. A run asks for as little as it can. A run starts every three
+hours; what it does about a source depends on the source's `schedule`.
 
-**Tier 1, a cheap change check every run.** Nine sources sit on platforms that publish a "last modified"
-time. `Pipeline.change_token` asks for it (`fiftystate/common/change.py`), a few kilobytes, and the source is
-pulled only when the token differs from the one seen at its last good pull.
+**`change_check`: a cheap look every run, a pull only on a change.** The pipeline implements
+`Pipeline.change_token` with a helper from `fiftystate/common/change.py`: one small request per dataset for
+the host's own "last modified" time. The source is pulled when the token differs from the one seen at its
+last good pull.
 
-| Sources | Check | Size |
-|---|---|---|
-| `ca/respiratory_dashboard` | CKAN `resource_show` → `last_modified` | 1 KB |
-| `ca/san_francisco_respiratory` | Socrata `/api/views/<id>.json` → `rowsUpdatedAt`, 3 datasets | 22 KB each |
-| `tx/bed_occupancy`, `ed_visits_age`, `ed_visits_age_respiratory`, `ed_visits_viral_type`, `hosp_rates`, `resp_deaths` | ArcGIS item `?f=json` → `modified` | 5 KB each |
-| `ca/san_bernardino_ili` | ArcGIS layer `?f=json` → `dataLastEditDate`, 3 layers | 8 KB each |
+**`daily`: one pull a day.** The source has no cheap check, so the only way to see a change is to pull
+everything.
 
-**Tier 2, one pull a day.** The Power BI sources (Los Angeles, Orange, Riverside, Sacramento, Santa Clara,
-Dallas, Harris, Tarrant) and Tableau (San Diego) have no cheap check:
-
-- Power BI's `LastRefreshTime` moves when the model refreshes, whether or not the data changed (Orange
-  County's refreshed on a day its weekly data had not), and the call that returns it was 4 MB for Orange County.
-- A Tableau session's first response is the whole dashboard.
-
-So the only check is a full pull, and they get one a day.
-
-**The daily pull applies to every source**, tier 1 included, in case a token fails to move. A daily period
-starts at 20:00 Eastern (`DAILY_HOUR`: 17:00 Pacific, after the working day in both states), not midnight. A
-pull is due when the last good one is older than the latest 20:00. A machine that was asleep at 20:00
-therefore catches up at its next run, however late.
+**The daily pull applies to every source**, `change_check` included, in case a token fails to move. A daily
+period starts at 20:00 Eastern (`DAILY_HOUR`: 17:00 Pacific, after the working day in both states), not
+midnight. A pull is due when the last good one is older than the latest 20:00. A machine that was asleep at
+20:00 therefore catches up at its next run, however late.
 
 **Failures** are retried at the next run, at most three times per daily period (`MAX_FAILURES`), then left
 until the next.
 
-Adding a change check to a new pipeline: implement `change_token` with a helper from `common/change.py`. A
-pipeline without one is tier 2.
+The rules are in `dags/delphi_stlt_dashboards/utils/schedule.py` (`decide`).
+
+## Choosing a schedule
+
+Measure first: run the pipeline once into a scratch directory, then count the parts it archived under
+`raw/<state>/<source>/<date>/` (one request each, plus any setup requests) and their size.
+
+**A source may be `change_check` (looked at every three hours) only if all of these hold:**
+
+- the host publishes a modification time for the data itself, not for a page or a model refresh;
+- one small request per dataset returns it: under about 50 KB, with no session and no download of the data;
+- the time has been seen to stay put while the data is unchanged. A time that moves on every refresh would
+  turn every look into a pull.
+
+**Otherwise it is `daily`.** Never pull a source without a change check more than once a day.
+
+**Stop and ask before scheduling at all** when a single pull:
+
+- makes more than about 50 requests or downloads more than about 25 MB;
+- goes to a health department's own web server rather than a hosting platform;
+- needs a browser, or a login, or works around a block (the `stlt-source` skill already forbids the last two).
+
+Such a source may need a weekly pull on its update day, or the department's permission.
+
+What we know about the platforms (measured 2026-12-10):
+
+| Platform | Change check | Why |
+|---|---|---|
+| CKAN (data.chhs.ca.gov) | `resource_show` → `last_modified`, 1 KB | |
+| Socrata | `/api/views/<id>.json` → `rowsUpdatedAt`, 22 KB per dataset | |
+| ArcGIS Online item (a file) | item `?f=json` → `modified`, 5 KB | |
+| ArcGIS feature layer | layer `?f=json` → `dataLastEditDate`, 8 KB per layer | |
+| Power BI, public link | none | `LastRefreshTime` moves when the model refreshes, whether or not the data changed (Orange County's refreshed on a day its weekly data had not), and the call that returns it was 4 MB. |
+| Tableau Public | none | A session's first response is the whole dashboard. |
+
+## Every source
+
+One pull of each source, counted from the code and the raw archive of 2026-12-10. "Setup" is Power BI's
+three requests per report before any table is read; their size is not in the archive (4 MB measured for one
+report).
+
+| Pipeline | Schedule | Served by | Requests per pull | Download per pull | Change check |
+|---|---|---|---|---|---|
+| `ca/los_angeles_respwatch` | daily | Power BI (6 reports) | 30: 18 setup, 12 tables | 0.5 MB plus setup | none |
+| `ca/orange_county_respiratory` | daily | Power BI | 7: 3 setup, 4 tables | 0.1 MB plus setup | none |
+| `ca/respiratory_dashboard` | change_check | CHHS portal (CKAN) | 1 | 1.5 MB | 1 request, 1 KB |
+| `ca/riverside_respiratory` | daily | Power BI | 7: 5 setup, 1 table, 1 measure | 0.1 MB plus setup | none |
+| `ca/sacramento_respiratory` | daily | Power BI | 15: 5 setup, 9 tables, 1 measure | 0.9 MB plus setup | none |
+| `ca/san_bernardino_ili` | change_check | ArcGIS Online (3 layers) | 14 pages | 5.8 MB | 3 requests, 24 KB |
+| `ca/san_diego_respiratory` | daily | Tableau Public (3 workbooks) | 12: 5 sessions, 2 filter changes | 4.0 MB | none |
+| `ca/san_francisco_respiratory` | change_check | DataSF (Socrata, 3 datasets) | 3 | 0.1 MB | 3 requests, 66 KB |
+| `ca/santa_clara_respiratory` | daily | Power BI | 12: 3 setup, 9 tables | 6.6 MB plus setup | none |
+| `tx/bed_occupancy` | change_check | ArcGIS Online (a file) | 1 | 0.1 MB | 1 request, 5 KB |
+| `tx/dallas_county_respiratory` | daily | Power BI | 7: 3 setup, 4 tables | 0.2 MB plus setup | none |
+| `tx/ed_visits_age` | change_check | ArcGIS Online (a file) | 1 | 0.5 MB | 1 request, 5 KB |
+| `tx/ed_visits_age_respiratory` | change_check | ArcGIS Online (a file) | 1 | 0.7 MB | 1 request, 5 KB |
+| `tx/ed_visits_viral_type` | change_check | ArcGIS Online (a file) | 1 | 0.2 MB | 1 request, 5 KB |
+| `tx/harris_county_respiratory` | daily | Power BI | 15: 3 setup, 12 tables | 0.2 MB plus setup | none |
+| `tx/hosp_rates` | change_check | ArcGIS Online (a file) | 1 | 0.04 MB | 1 request, 5 KB |
+| `tx/resp_deaths` | change_check | ArcGIS Online (a file) | 1 | 0.1 MB | 1 request, 5 KB |
+| `tx/tarrant_county_respiratory` | daily | Power BI | 6: 3 setup, 3 tables | 1.1 MB plus setup | none |
 
 ## What a run costs the hosts
 
@@ -80,8 +141,8 @@ department's Power BI tenant.
 | | Requests | Download |
 |---|---|---|
 | A run that finds nothing due (most runs) | 13, the change checks | about 120 KB |
-| A tier 1 pull (when its token changes, and once a day) | 1 to 15 per source, 25 for all nine | 9 MB for all nine |
-| The daily tier 2 pull | about 120 | about 20 MB of tables, plus Power BI's setup call per report (4 MB measured for one of 13 reports; the rest not measured) |
+| Pulling the nine `change_check` sources (each when its token changes, and once a day) | 1 to 14 per source, 24 for all nine | 9 MB for all nine |
+| The daily pull of the nine `daily` sources | 111 | 14 MB of tables, plus Power BI's setup calls (4 MB measured for one of 13 reports; the rest not measured) |
 
 A full pull of all 18 sources took 82 seconds. For comparison, one person opening Los Angeles's RESPWatch
 page loads the same six Power BI reports and queries every chart on them.
@@ -89,7 +150,7 @@ page loads the same six Power BI reports and queries every chart on them.
 The pipelines send a desktop browser's User-Agent (`common/http.py`, `_HEADERS`), and nothing identifying us.
 Whether to send an honest one with a contact address is an open question.
 
-The Airflow DAG (`stlt_dashboards_dag.py`) still runs everything hourly with no tiers. Whoever deploys it
+The Airflow DAG (`stlt_dashboards_dag.py`) still runs everything hourly, with none of these rules. Whoever deploys it
 should apply these rules there.
 
 ## The schedule on a laptop
@@ -125,6 +186,25 @@ source's real change.
   (0 = Monday). Three do today: `ca/respiratory_dashboard` and `ca/sacramento_respiratory` (Fridays),
   `ca/riverside_respiratory` (Thursdays). The log carries it, and Canary flags a source as overdue from it.
 
+## Registering in Canary
+
+A source is registered when all of these are true. `uv run tools/stlt_registration.py` checks each one for
+every pipeline and exits non-zero if any fails:
+
+| Check | Means | If it fails |
+|---|---|---|
+| **Schedule** | The pipeline sets `schedule`. | Set it (rule 1). |
+| **Lake** | The run log shows a good pull, so the lake holds a snapshot. | Run `uv run tools/stlt_scheduled.py --force --source <source>`. |
+| **API** | The local cast-api lists `stlt_dash_<state>_<source>` with its indicators. | Start it from cast-api (`just up-stlt-local`). |
+| **Catalog** | Canary's merged catalog lists the source (its "Local" endpoint). | Check `Epidata:Endpoints` in Canary's settings, and that Canary is running. |
+| **Pipelines page** | Canary's `/api/pipelines` has a row for the source. | Canary must run on this machine, on code that has the Pipelines page. |
+| **Tags** | Every indicator name follows the naming pattern, so Canary files it under a pathogen and a measure, not "Other". | Rename the measure, or add the new word to Canary's `IndicatorTags.cs`. |
+
+The tags check has two halves. This tool writes every source's indicator names to a fixture in the Canary
+checkout (`--write-indicators`, default `../epidata_canary/tests/EpidataCanary.Tests/Fixtures/stlt_indicators.tsv`),
+and Canary's test `Every_local_indicator_is_tagged` fails for any name it can't tag. So after adding a
+source: run this tool, then Canary's tests, and commit the fixture in Canary.
+
 ## By hand
 
 ```sh
@@ -137,8 +217,7 @@ tools/stlt_schedule/install.sh --remove                       # stop scheduling
 
 ## When this moves
 
-On a server the same runner works under cron or systemd; only `install.sh` is macOS-specific. Under Airflow,
-the DAG replaces the launchd job and Airflow's run history replaces the run log, but the tier rules
-(`utils/schedule.py`) and the change checks should move into the DAG. A server for the pipelines, cast-api,
-the catalog and Canary needs about 2 vCPU, 8 GB of memory and 50 GB of disk (everything stored so far is
-under 100 MB); 4 vCPU and 16 GB if it also runs a local Airflow stack.
+The plan for a server is in [STLT_SERVER_PLAN.md](STLT_SERVER_PLAN.md). The runner works unchanged under
+systemd or cron; only `install.sh` is macOS-specific. Under Airflow the DAG replaces the launchd job and
+Airflow's run history replaces the run log, but the schedule rules (`utils/schedule.py`) and the change
+checks must move into the DAG.

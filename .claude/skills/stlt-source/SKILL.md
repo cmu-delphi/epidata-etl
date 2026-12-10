@@ -114,7 +114,27 @@ table of frames, model tables or layers, canonical measures and the department's
 geography and time step; definitions quoted from the source's notes; then **Decisions and open
 questions**, including what was left unloaded and why. Write what you verified. Mark a guess as a guess.
 
-## 7. Run and check
+## 7. Schedule, and what it costs them
+
+Every pipeline gets a schedule; a pipeline without one fails the tests. The rules, the criteria and the
+table are in `docs/STLT_LOCAL_SCHEDULE.md` ("Rules", "Choosing a schedule", "Every source"). In short:
+
+1. **Measure one pull.** After the scratch run of step 8, count the parts under
+   `raw/<state>/<source>/<date>/` (one request each, plus any setup requests) and their total size. Note who
+   serves them: a hosting platform, or the department's own server.
+2. **Look for a cheap change check:** one small request that returns the host's modification time for the
+   data itself. CKAN, Socrata and ArcGIS have one (`fiftystate/common/change.py`). Power BI and Tableau
+   don't.
+3. **Set `schedule` on the pipeline.** `"change_check"` if there is such a check: implement `change_token`
+   with the helper, and the source is looked at every three hours and pulled only on a change. Otherwise
+   `"daily"`: one pull a day. Never pull a source without a change check more often than that.
+4. **Stop and ask** if one pull makes more than about 50 requests, downloads more than about 25 MB, or goes
+   to a department's own web server.
+5. **Add the source's row** to "Every source" in `docs/STLT_LOCAL_SCHEDULE.md`: schedule, host, requests,
+   download, change check.
+6. If the source says which day it updates, set `update_weekday` (0 is Monday).
+
+## 8. Run and check
 
 Run it without touching the shared local lake:
 
@@ -137,8 +157,23 @@ Loading into the lake that the local API serves is `uv run tools/stlt_local.py -
 (`just up-stlt-local`). When several sessions are adding sources at once, leave this step to whoever is
 collecting the work.
 
-## 8. Report
+## 9. Register
 
-Finish with: what was loaded (measures, geography, dates), what was left out and why, anything the
-source's notes leave undefined, new measure words Canary needs, and whether the values were checked
+A source is not done until it shows up everywhere it should. Once it is loaded into the local lake (above),
+from the repo root:
+
+```bash
+uv run tools/stlt_registration.py
+```
+
+It checks, for every pipeline: a schedule, a good pull in the run log, the local API listing it, Canary's
+catalog listing it, and Canary's Pipelines page listing it. It also writes every indicator name to a
+fixture in the Canary checkout; then run Canary's tests (`dotnet test` there), which fail for a name Canary
+can't tag. Every check must pass. When several sessions are adding sources, whoever collects the work runs
+this once at the end.
+
+## 10. Report
+
+Finish with: what was loaded (measures, geography, dates), the schedule chosen with the measured cost of one pull, what was left out and why, anything the
+source's notes leave undefined, new measure words Canary needs, the result of the registration check (or that it was left to the collector), and whether the values were checked
 against the dashboard. Commit only if asked; never push.

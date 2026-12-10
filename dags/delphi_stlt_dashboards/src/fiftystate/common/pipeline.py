@@ -55,6 +55,10 @@ class Pipeline(ABC):
     # The weekday the source says it updates (0 = Monday), when its page or README says so. Informational:
     # the run log carries it so a reader can tell "not due yet" from "overdue".
     update_weekday: int | None = None
+    # How the scheduler looks at this source (docs/STLT_LOCAL_SCHEDULE.md). Every pipeline must choose:
+    # "change_check": `change_token` is implemented, so every run asks for it and pulls only on a change;
+    # "daily": there is no cheap check, so the source is pulled once a day.
+    schedule: str | None = None
     staleness_days: int | None = None  # yellow when max data date older; default 2*cadence+7
     date_column: str | None = None  # override auto-detection of the data-date column
     validate_on_run: bool = True

@@ -73,6 +73,7 @@ _TABLES: dict[str, tuple[str, str, str, str, dict[str, str]]] = {
 class CaOrangeCountyRespiratoryPipeline(Pipeline):
     state: str = "ca"
     source: str = "orange_county_respiratory"
+    schedule: str | None = "daily"
     output_name: str = "lab"
     cadence_days: int = 7
     report_time_is_pull_time: bool = True

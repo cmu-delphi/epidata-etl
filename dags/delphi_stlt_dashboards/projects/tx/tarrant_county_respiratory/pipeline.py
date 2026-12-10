@@ -81,6 +81,7 @@ def _numbers(df: pl.DataFrame, measures: dict[str, str]) -> pl.DataFrame:
 class TxTarrantCountyRespiratoryPipeline(Pipeline):
     state: str = "tx"
     source: str = "tarrant_county_respiratory"
+    schedule: str | None = "daily"
     output_name: str = "ed_daily"
     cadence_days: int = 7
     report_time_is_pull_time: bool = True

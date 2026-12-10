@@ -157,6 +157,7 @@ def _by_season(wide: pl.DataFrame, week: str) -> pl.DataFrame:
 class CaLosAngelesRespwatchPipeline(Pipeline):
     state: str = "ca"
     source: str = "los_angeles_respwatch"
+    schedule: str | None = "daily"
     output_name: str = "hosp_census"
     cadence_days: int = 7
     report_time_is_pull_time: bool = True

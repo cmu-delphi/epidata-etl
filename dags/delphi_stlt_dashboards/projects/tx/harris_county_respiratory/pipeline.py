@@ -78,6 +78,7 @@ _TABLES = {**_COUNTY_TABLES, **_NREVSS_TABLES}
 class TxHarrisCountyRespiratoryPipeline(Pipeline):
     state: str = "tx"
     source: str = "harris_county_respiratory"
+    schedule: str | None = "daily"
     output_name: str = "ili_visits"
     cadence_days: int = 7
     report_time_is_pull_time: bool = True

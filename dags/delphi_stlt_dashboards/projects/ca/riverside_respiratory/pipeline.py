@@ -101,6 +101,7 @@ def last_complete_week_end(labels: bytes) -> date:
 class CaRiversideRespiratoryPipeline(Pipeline):
     state: str = "ca"
     source: str = "riverside_respiratory"
+    schedule: str | None = "daily"
     update_weekday: int | None = 3  # Thursdays (README)
     output_name: str = "ed_visits"
     cadence_days: int = 7

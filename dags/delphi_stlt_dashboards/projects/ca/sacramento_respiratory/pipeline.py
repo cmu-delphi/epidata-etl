@@ -136,6 +136,7 @@ def _unknown(name: str, values: pl.Series, known: dict) -> None:
 class CaSacramentoRespiratoryPipeline(Pipeline):
     state: str = "ca"
     source: str = "sacramento_respiratory"
+    schedule: str | None = "daily"
     update_weekday: int | None = 4  # Fridays (README)
     output_name: str = "ed_visits"
     cadence_days: int = 7

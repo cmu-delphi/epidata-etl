@@ -133,6 +133,7 @@ def daily_deaths(deaths: pl.DataFrame, through: date) -> pl.DataFrame:
 class CaSantaClaraRespiratoryPipeline(Pipeline):
     state: str = "ca"
     source: str = "santa_clara_respiratory"
+    schedule: str | None = "daily"
     output_name: str = "ed_visits"
     cadence_days: int = 7
     report_time_is_pull_time: bool = True

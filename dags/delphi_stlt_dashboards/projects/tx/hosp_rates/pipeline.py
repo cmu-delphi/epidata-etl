@@ -33,6 +33,7 @@ _MEASURES: dict[str, str] = {
 class TxHospRatesPipeline(Pipeline):
     state: str = "tx"
     source: str = "hosp_rates"
+    schedule: str | None = "change_check"
     output_name: str = "hosp_rates"
 
     def change_token(self) -> str | None:
