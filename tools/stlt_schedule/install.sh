@@ -4,8 +4,9 @@
 #   tools/stlt_schedule/install.sh             install or update the job, and load it
 #   tools/stlt_schedule/install.sh --remove    unload and delete it
 #
-# The job runs every three hours (02:00, 05:00, ... 23:00 local time) from this checkout, on whatever
-# branch is checked out when it fires. launchd runs a slot missed while the Mac slept once on wake;
+# The job runs every three hours (02:00, 05:00, ... 23:00 local time) from the checkout this script is
+# in, on whatever is checked out there when it fires. Run it from the schedule's own clone
+# (~/stlt-local/epidata-etl), not from a working checkout. launchd runs a slot missed while the Mac slept once on wake;
 # a slot missed while it was off is skipped, and the next run catches up.
 set -euo pipefail
 

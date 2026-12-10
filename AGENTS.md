@@ -18,6 +18,7 @@ in general, for running python in this project use `uv run` rather than the syst
   1. It has a schedule: `schedule = "change_check"` or `"daily"` on the `Pipeline`.
   2. Its cost to the other side is measured (requests and bytes per pull, and who serves them) and recorded in that document's "Every source" table. A source with no cheap change check is pulled at most once a day.
   3. It registers in Canary: `uv run tools/stlt_registration.py` passes, and Canary's tests pass with the indicator list it writes.
+- The scheduled job runs from its own clone, `~/stlt-local/epidata-etl`: a change reaches it only once pushed and pulled there. Each run also checks pulls for shrinking, backs the lake up to `cmu-delphi/stlt-lake-backup`, and notifies on failure.
 - The plan for moving off the laptop is [docs/STLT_SERVER_PLAN.md](docs/STLT_SERVER_PLAN.md).
 - Call what they publish **indicators** in prose. Code and API fields keep their names (`measure`, `signal`).
 

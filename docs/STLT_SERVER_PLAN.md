@@ -15,6 +15,8 @@ the order to do it, and what is still undecided.
 | Lake catalog | Postgres container `stlt_lake_catalog` | the same container, with a nightly dump |
 | API | cast-api container, port 8005 | the same, behind the server's reverse proxy |
 | Canary | a dev server on the laptop | the published container, pointed at the server's API |
+| Backup | git, to `cmu-delphi/stlt-lake-backup`, after each run that pulls | S3, nightly (git will not hold a year of the raw archive) |
+| Failure notice | a macOS notification | email or chat from the server, and a check from outside it |
 | Run log | `~/stlt-local/runs/runs.jsonl`, read by Canary's Pipelines page | the same file, mounted read-only into Canary |
 
 ## Size
@@ -38,8 +40,8 @@ is.
 1. Install Docker and `uv`; clone epidata-etl and cast-api.
 2. Start the catalog and cast-api with cast-api's `just up-stlt-local`, with `STLT_LOCAL_DIR` set to the
    server's data directory.
-3. Either copy the laptop's history, or start empty. To copy: stop the laptop's job, `pg_dump` the catalog,
-   copy `lake/`, `fiftystate/raw/` and `runs/`, and restore at **the same absolute path**. DuckLake records
+3. Either copy the laptop's history, or start empty. To copy: stop the laptop's job, then restore from the
+   backup repository (`cmu-delphi/stlt-lake-backup`; its README has the steps) at **the same absolute path**. DuckLake records
    the data path in the catalog and refuses another, so the path must match or the catalog must be
    re-pointed. Starting empty loses three days of versions and is simpler.
 4. Add a systemd service and timer for `uv run tools/stlt_scheduled.py` at the same eight slots, with

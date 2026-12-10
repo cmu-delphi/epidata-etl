@@ -9,7 +9,10 @@ by hand. Each run:
 3. asks every pipeline for its cheap change token (`scripts/change_tokens.py`);
 4. pulls the sources that are due (`dags/delphi_stlt_dashboards/utils/schedule.py`), one at a time;
 5. loads each pulled source into the lake;
-6. appends one line to the run log, `$STLT_LOCAL_DIR/runs/runs.jsonl`.
+6. compares each pull's size with the previous one's (`utils/shape.py`);
+7. backs everything up, if a backup clone exists (`tools/stlt_backup.py`);
+8. appends one line to the run log, `$STLT_LOCAL_DIR/runs/runs.jsonl`;
+9. shows a notification on this Mac if anything went wrong.
 
     uv run tools/stlt_scheduled.py              # a normal run
     uv run tools/stlt_scheduled.py --dry-run    # checks and decisions only: no pulls, nothing recorded
@@ -44,6 +47,8 @@ from dags.delphi_stlt_dashboards.utils.schedule import (  # noqa: E402
     after_pull,
     decide,
 )
+from dags.delphi_stlt_dashboards.utils.shape import describe, measure_rows, shrink  # noqa: E402
+from tools.stlt_backup import backup  # noqa: E402
 from tools.stlt_local import CODE_DIR, lake_config, local_dir  # noqa: E402
 
 #: How often launchd starts a run; written to the log so a reader knows when a run is overdue.
@@ -132,6 +137,38 @@ def pull(state: str, source: str, as_of: str, data_dir: Path) -> str | None:
     return "; ".join(map(str, failures)) or f"run_all exited {code}"
 
 
+def problems(record: dict) -> list[str]:
+    """What in a run someone should be told about, one line each; empty when the run was fine."""
+    found = []
+    if record.get("error") and "another run is in progress" not in record["error"]:
+        found.append(record["error"])
+    looks = record.get("sources") or []
+    failed = [look["pipeline"] for look in looks if look["outcome"] == "failed"]
+    if failed:
+        found.append(f"{len(failed)} pull{'s' if len(failed) > 1 else ''} failed: {', '.join(failed)}")
+    found += [f"{look['pipeline']} shrank: {describe(look['shrunk'])}" for look in looks if look.get("shrunk")]
+    saved = record.get("backup")
+    if saved and not saved["ok"]:
+        found.append(f"backup failed: {saved['error']}")
+    return found
+
+
+def notify(lines: list[str]) -> None:
+    """A macOS notification. Best effort: never fails a run. STLT_NOTIFY=0 turns it off."""
+    if not lines or sys.platform != "darwin" or os.environ.get("STLT_NOTIFY") == "0":
+        return
+    text = "; ".join(lines)[:240].replace("\\", " ").replace('"', "'")
+    script = f'display notification "{text}" with title "State and local pipelines" sound name "Basso"'
+    try:
+        subprocess.run(["/usr/bin/osascript", "-e", script], capture_output=True, timeout=20, check=False)
+    except Exception as exc:  # the log has it either way
+        print(f"stlt_scheduled: could not notify: {exc}", file=sys.stderr)
+
+
+def read_shapes(path: Path) -> dict[str, dict[str, int]]:
+    return json.loads(path.read_text()) if path.exists() else {}
+
+
 def append_log(record: dict) -> None:
     with (runs_dir() / "runs.jsonl").open("a") as log:
         log.write(json.dumps(record) + "\n")
@@ -154,6 +191,7 @@ def main() -> int:
         "interval_hours": INTERVAL_HOURS,
         "daily_hour_eastern": DAILY_HOUR,
         "error": None,
+        "backup": None,  # {"ok", "error", "commit", "changed"} when a backup clone exists and something was pulled
         "sources": [],
     }
 
@@ -164,6 +202,7 @@ def main() -> int:
             print(f"stlt_scheduled: {error}", file=sys.stderr)
         if not args.dry_run:
             append_log(record)
+            notify(problems(record))
         return code
 
     lock = (runs_dir() / "lock").open("w")
@@ -192,6 +231,9 @@ def main() -> int:
 
         state_path = runs_dir() / "state.json"
         states = read_state(state_path)
+        shapes_path = runs_dir() / "shape.json"
+        shapes = read_shapes(shapes_path)
+        pulled = 0
         as_of = eastern_date(started).isoformat()
         failed = 0
         for pipeline_id, info in sorted(pipelines.items()):
@@ -216,6 +258,9 @@ def main() -> int:
                 "error": None,
                 "seconds": None,
                 "report_time": None,
+                "measures": None,  # indicators and rows in the pulled file
+                "rows": None,
+                "shrunk": None,  # what was lost since the previous good pull (utils/shape.py), if anything
             }
             record["sources"].append(entry)
             print(f"{pipeline_id}: {entry['action']} ({decision.reason})", flush=True)
@@ -223,6 +268,7 @@ def main() -> int:
                 continue
 
             clock = time.monotonic()
+            pulled += 1
             error = pull(state, source, as_of, data_dir)
             if error is None:
                 try:
@@ -231,6 +277,13 @@ def main() -> int:
                         error = "the pull wrote no canonical file"
                     else:
                         entry["outcome"], entry["report_time"] = outcome, _iso(report_time.replace(tzinfo=timezone.utc))
+                        counts = measure_rows(
+                            con, data_dir / "canonical" / state / source / f"canonical_{as_of}.parquet"
+                        )
+                        entry["measures"], entry["rows"] = len(counts), sum(counts.values())
+                        entry["shrunk"] = shrink(shapes.get(pipeline_id), counts)
+                        shapes[pipeline_id] = counts
+                        shapes_path.write_text(json.dumps(shapes, indent=1, sort_keys=True))
                 except Exception as exc:
                     error = f"load failed: {type(exc).__name__}: {str(exc)[:300]}"
             if error is not None:
@@ -246,6 +299,8 @@ def main() -> int:
     finally:
         con.close()
 
+    if pulled and not args.dry_run:  # still holding the lock, so the files and the catalog dump match
+        record["backup"] = backup(message=f"run {record['started']}")
     return finish(None, 1 if failed else 0)
 
 

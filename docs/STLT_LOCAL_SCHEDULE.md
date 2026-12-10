@@ -28,6 +28,8 @@ does, when runs happen, what each costs the dashboards' hosts, and how to see wh
 | API | cast-api container, `localhost:8005` | Serves the lake as `stlt_dash_<state>_<source>` sources by running DuckDB over the Parquet files (cast-api `docs/ducklake-backend.md`). |
 | Scheduled runner | `tools/stlt_scheduled.py` | One scheduled look at every source. |
 | Schedule | launchd job `edu.cmu.delphi.stlt-local`, installed by `tools/stlt_schedule/install.sh` | Starts the runner every three hours. |
+| The schedule's checkout | `~/stlt-local/epidata-etl`, a clone on `aj/stlt-local` | What the job runs. Separate from any working checkout, so switching branches while developing can't break a scheduled run. |
+| Backup | `$STLT_LOCAL_DIR/backup`, a clone of the private repo `cmu-delphi/stlt-lake-backup` | The lake, a dump of its catalog, the raw archive and the run log (`tools/stlt_backup.py`). |
 | Run log | `$STLT_LOCAL_DIR/runs/runs.jsonl` | One line per run. Epidata Canary's Pipelines page reads it. |
 
 `tools/stlt_local.py` still runs everything once, by hand, with no schedule logic and no log.
@@ -46,8 +48,12 @@ does, when runs happen, what each costs the dashboards' hosts, and how to see wh
    canonical file.
 6. **Loads it** (`lake_load.load_one`). Data identical to the newest stored snapshot adds no version, so a
    version's `report_time` marks a real change.
-7. **Appends one line to the run log**, and saves each source's state (`runs/state.json`) after every pull,
+7. **Compares its size with the previous good pull** ([Shrinking](#shrinking)).
+8. **Backs up**, if anything was pulled and a backup clone exists ([Backup](#backup)). The lock is still
+   held, so the files and the catalog dump belong together.
+9. **Appends one line to the run log.** Each source's state (`runs/state.json`) is saved after every pull,
    so a killed run loses nothing.
+10. **Shows a notification** if anything went wrong ([Notifications](#notifications)).
 
 ## When sources are pulled
 
@@ -166,12 +172,61 @@ What a laptop does to the schedule:
 - **Lid closed** without an external display: the Mac sleeps whatever the power settings say. On AC with the
   lid open this Mac never idle-sleeps (`pmset -g custom`: `sleep 0`).
 - **Docker not running:** the run logs "the lake's catalog is not reachable" and pulls nothing.
-- **The checkout:** the job runs `tools/stlt_scheduled.py` from this checkout, on whatever branch is checked
-  out when it fires. Switching to a branch without the file makes runs fail, and launchd logs it to
+- **The checkout:** the job runs from whichever checkout `install.sh` was run in. Run it from the schedule's
+  own clone, `~/stlt-local/epidata-etl`, never from a working checkout. Scheduled runs use what that clone
+  has checked out, so **a change takes effect only after it is pushed and pulled there**:
+  `git -C ~/stlt-local/epidata-etl pull --ff-only`. Re-run its `tools/stlt_schedule/install.sh` only when
+  `install.sh` itself changed. If the script can't start at all, launchd logs it to
   `~/Library/Logs/StltLocal/scheduled.log`, not to the run log.
 
 So missed runs cost lateness, not data: the worst case is a version whose `report_time` is later than the
 source's real change.
+
+## Shrinking
+
+A pull can succeed and still be wrong: a dashboard is redesigned, and the pipeline loads half of what it
+did without an error. After every good pull the runner counts the rows of each indicator in the canonical
+file and compares them with the previous good pull (`dags/delphi_stlt_dashboards/utils/shape.py`, counts
+kept in `runs/shape.json`). It sets `shrunk` on the source's log entry when:
+
+- an indicator that had rows before has none now, or
+- total rows fell by more than 20% (`ROWS_DROP`). Sources that publish a rolling window lose a week as they
+  gain one, far less than that.
+
+Growth and first pulls are never flagged. The comparison is always with the pull before, so one shrunken
+pull is flagged once; Canary keeps showing it for a week, or until a later pull is back to size. Nothing is
+blocked: the smaller data is loaded as a new version, because it may be right.
+
+## Backup
+
+The version history exists only on this machine, and for sources that publish a rolling window our own
+pulls are the only record of older data. So after every run that pulled something, `tools/stlt_backup.py`
+mirrors into the clone at `$STLT_LOCAL_DIR/backup`, commits and pushes:
+
+| In the backup | From |
+|---|---|
+| `lake/` | `$STLT_LOCAL_DIR/lake` |
+| `catalog.sql` | `pg_dump` of the catalog container, taken in the same run |
+| `DATA_PATH` | the lake's absolute path, which the catalog records |
+| `raw/` | `$STLT_LOCAL_DIR/fiftystate/raw` |
+| `runs/` | the run log, `state.json`, `shape.json` |
+
+The repository is `cmu-delphi/stlt-lake-backup` (private); its README has the restore steps. A machine with
+no clone at `$STLT_LOCAL_DIR/backup` backs nothing up, which is how to opt out. The run log's `backup` field
+records each one (`ok`, `error`, `commit`).
+
+**It will outgrow git.** The first backup was 12 MB. The raw archive adds up to about 15 MB on a day when
+every source is re-archived, so allow a few GB a year. That is fine for the weeks this setup is meant to
+last; a server should back up to S3 instead ([STLT_SERVER_PLAN.md](STLT_SERVER_PLAN.md)).
+
+## Notifications
+
+At the end of a run the runner shows one macOS notification (`osascript`) if the run could not start (the
+catalog was unreachable), a pull failed, a pull shrank, or the backup failed. A clean run shows nothing.
+`STLT_NOTIFY=0` turns it off. macOS may ask once to allow notifications from Script Editor.
+
+It can't tell you the laptop is off or asleep: for that, Canary's Pipelines page shows "Not looked at" after
+six hours, and only something outside this machine could raise an alarm.
 
 ## Seeing what happened
 
@@ -180,7 +235,7 @@ source's real change.
   Canary must run on the same machine.
 - **The run log**, `~/stlt-local/runs/runs.jsonl`: per run `started`, `finished`, `trigger`, `error`, and per
   source `action` (`pull`/`skip`), `reason`, `outcome` (`new_data`/`unchanged`/`failed`/`skipped`), `error`,
-  `seconds`, `report_time`.
+  `seconds`, `report_time`, `measures`, `rows`, `shrunk`; and per run `backup`.
 - **Output of scheduled runs:** `~/Library/Logs/StltLocal/scheduled.log`.
 - **Expected update days:** a pipeline whose source says which weekday it updates sets `update_weekday`
   (0 = Monday). Three do today: `ca/respiratory_dashboard` and `ca/sacramento_respiratory` (Fridays),
@@ -211,9 +266,23 @@ source: run this tool, then Canary's tests, and commit the fixture in Canary.
 uv run tools/stlt_scheduled.py --dry-run                      # checks and decisions only; records nothing
 uv run tools/stlt_scheduled.py                                # a normal run, logged as "manual"
 uv run tools/stlt_scheduled.py --force --source hosp_rates    # pull now, whatever the schedule says
+uv run tools/stlt_backup.py                                   # back up now
+git -C ~/stlt-local/epidata-etl pull --ff-only                # give the scheduled job the pushed code
 launchctl kickstart gui/$(id -u)/edu.cmu.delphi.stlt-local    # start the scheduled job now
 tools/stlt_schedule/install.sh --remove                       # stop scheduling
 ```
+
+## Waiting for evidence
+
+Things we chose not to settle yet, because a few weeks of the run log will settle them better. They are
+tracked on the roadmap in Epidata Canary (`docs/roadmap.md`); look again on or after the date.
+
+| # | What | What to look at | Look again |
+|---|---|---|---|
+| W1 | **Expected update days.** Only 3 of 18 pipelines set `update_weekday`, so "Overdue" works for those alone. | In `runs.jsonl`, the weekday and hour of each source's `new_data` outcomes. Set `update_weekday` where they agree for three weeks running; leave irregular sources unset. | 2026-12-31 |
+| W2 | **Los Angeles reports new data on every pull.** It had three versions within 30 minutes on 2026-12-08. If each daily pull makes a version, its "last new data" means nothing and the lake grows a version a day. | Whether `ca/los_angeles_respwatch` is `new_data` on days the dashboard did not change, and which rows differ between two such versions (a timestamp or a float that moves). | 2026-12-17 |
+| W3 | **Whether requests should say who we are.** They carry a browser's User-Agent and nothing identifying us. A scheduled poller is a better citizen if a department can find out who is asking; the repo's guide says to send nothing identifying. | A decision, not data. It matters more once a server polls from a fixed address. | When the server is chosen |
+| W4 | **The shrink threshold.** 20% of rows is a guess. | Whether `shrunk` fires on ordinary weeks (too tight) in the log. | 2026-12-31 |
 
 ## When this moves
 
