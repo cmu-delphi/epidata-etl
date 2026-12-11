@@ -74,7 +74,6 @@ SELECT
     long_table.signal,
     long_table.geo_type,
     long_table.geo_value,
-    long_table.fill_method,
     long_table.time_value,
     CASE WHEN long_table.value IS NULL THEN NULL ELSE LEAST(long_table.value, period_cap.cap) END AS value
 FROM {{ params.pipeline_id }}.{{ params.long_table_name }} long_table

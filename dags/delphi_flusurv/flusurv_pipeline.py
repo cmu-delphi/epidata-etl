@@ -2,7 +2,7 @@
 
 Normalizes the wide, one-row-per-(location, epiweek) CSV produced by
 `flusurv_asset` and unpivots its ~28 `rate_*` columns into the long
-signal/geo_type/geo_value/fill_method/time_value/value table shape used by
+signal/geo_type/geo_value/time_value/value table shape used by
 versioning. Unlike nrevss/nhsn, there's no local smoothing step: GRASP already
 publishes finished weekly rates (no raw counts to smooth ourselves).
 """

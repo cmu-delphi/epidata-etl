@@ -97,6 +97,9 @@ VALID_PREFIXES = [SOCRATA_PREFIX, GITHUB_PREFIX]
 DATE_COLUMN_NAME = "week_end"
 GEOS = os.getenv("NSSP_GEOS", "nation,state,hhs,census_region,census_division,hrr,msa,county,hsa_nci").split(",")
 EXTRACT_ONLY_GEOS = ["nation", "county", "hsa_nci"]
+# Geos the source reports directly. State is not extract-only (it still goes through the
+# geomapper as a passthrough) but its values are the source's own, so it is not derived.
+SOURCE_GEOS = [*EXTRACT_ONLY_GEOS, "state"]
 
 CROSSWALK_VERSION = 20251017
 
@@ -112,12 +115,11 @@ SLACK_API_CURL = (
     "  -H 'accept: text/csv'"
 )
 
-LONG_TABLE_PRIMARY_KEYS = ["signal", "geo_type", "geo_value", "fill_method", "time_value"]
+LONG_TABLE_PRIMARY_KEYS = ["signal", "geo_type", "geo_value", "time_value"]
 LONG_TABLE_COLUMN_TYPES = {
     "signal": "TEXT",
     "geo_type": "TEXT",
     "geo_value": "TEXT",
-    "fill_method": "TEXT",
     "time_value": "DATE",
     "value": "DOUBLE PRECISION",
     "delphi_derived": "BOOLEAN NOT NULL",
@@ -172,7 +174,7 @@ VERSIONING_SCHEMA = {
     "column_types": LONG_TABLE_COLUMN_TYPES,
     "primary_keys": LONG_TABLE_PRIMARY_KEYS,
     "value_columns": ["value"],
-    "metadata_keys": ["signal", "fill_method", "geo_type", "geo_value"],
+    "metadata_keys": ["signal", "geo_type", "geo_value"],
     "attribute_columns": ["delphi_derived"],
     "partition_values": None,
     # "partition_values": list(SIGNALS_MAP.values()),

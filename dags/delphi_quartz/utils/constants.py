@@ -208,7 +208,6 @@ LONG_TABLE_PRIMARY_KEYS = {
     "geo_type": "TEXT",
     "geo_value": "TEXT",
     "age_group": "TEXT",
-    "fill_method": "TEXT",
     "time_value": "DATE",
 }
 LONG_TABLE_COLUMNS = {
@@ -220,7 +219,7 @@ VERSIONING_SCHEMA = {
     "column_types": LONG_TABLE_COLUMNS,
     "primary_keys": list(LONG_TABLE_PRIMARY_KEYS.keys()),
     "value_columns": ["value"],
-    "metadata_keys": ["signal", "age_group", "fill_method", "geo_type", "geo_value"],
+    "metadata_keys": ["signal", "age_group", "geo_type", "geo_value"],
     "attribute_columns": ["delphi_derived"],
     "partition_values": None,
 }

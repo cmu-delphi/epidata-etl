@@ -64,6 +64,7 @@ def run_geomap(
     from_geo_col: str = "geo_value",
     to_geo_col: str = "geo_value",
     data_col_to: str | list[str] = "value",
+    explicit_null: str | dict[str, str] = "ave",
     *,
     return_sql: Literal[True],
 ) -> str: ...
@@ -86,6 +87,7 @@ def run_geomap(
     from_geo_col: str = "geo_value",
     to_geo_col: str = "geo_value",
     data_col_to: str | list[str] = "value",
+    explicit_null: str | dict[str, str] = "ave",
     return_sql: Literal[False] = False,
 ) -> None: ...
 def run_geomap(
@@ -106,6 +108,7 @@ def run_geomap(
     from_geo_col: str = "geo_value",
     to_geo_col: str = "geo_value",
     data_col_to: str | list[str] = "value",
+    explicit_null: str | dict[str, str] = "ave",
     return_sql: bool = False,
 ) -> str | None:
     """Execute geomapping SQL to aggregate data from one geo level to another.
@@ -133,8 +136,9 @@ def run_geomap(
     to_code
         Target geo code type (e.g. ``"state"``). Must be in ``LIT_GEO_TYPES``.
     data_col
-        Column(s) in ``from_table_name`` to aggregate. Must be a single string
-        when ``missing_fill_ave`` is True.
+        Column(s) in ``from_table_name`` to aggregate. With ``missing_fill_ave``
+        each column gets its own denominator, so a null in one column never
+        changes another column's result.
     group_by_cols
         Columns to group by (e.g. ``["time_value"]``).
     crosswalk_table_name
@@ -154,6 +158,14 @@ def run_geomap(
     data_col_to
         Output column name(s) corresponding to ``data_col``. When ``data_col``
         is a list, ``data_col_to`` must be a list of the same length.
+    explicit_null
+        Only for ``missing_fill_ave``. What a NULL or NaN value in a row that
+        exists means, per data column (a dict keyed by ``data_col``, or one string
+        for every column): ``"ave"`` (default) treats it as missing and fills it
+        from the present geos, like a source geo with no row; ``"zero"`` treats it
+        as a real zero, so the geo stays in the denominator. Choose per source: use
+        ``"zero"`` only where the source's nulls are known to mean zero (for example
+        censored low counts).
     return_sql
         When True, render and return the SQL string instead of executing it.
         Lets callers collect several geomap statements and run them together in
@@ -164,10 +176,7 @@ def run_geomap(
     assert isinstance(group_by_cols, list), "group_by_cols must be a list"
     assert not crosswalk_keys or (rate_like and missing_fill_ave), "crosswalk_keys needs rate_like ave-fill"
 
-    if missing_fill_ave:
-        assert isinstance(data_col, str), "data_col must be a string when missing_fill_ave is True"
-        data_cols_list = [data_col]
-    elif isinstance(data_col, str):
+    if isinstance(data_col, str):
         data_cols_list = [data_col]
     else:
         data_cols_list = data_col
@@ -190,6 +199,16 @@ def run_geomap(
     else:
         sql_file = "map_count_like.sql"
 
+    explicit_null_by_col = (
+        {col: explicit_null for col in data_cols_list} if isinstance(explicit_null, str) else dict(explicit_null)
+    )
+    assert set(explicit_null_by_col) <= set(data_cols_list), "explicit_null names a column that is not in data_col"
+    explicit_null_by_col = {col: explicit_null_by_col.get(col, "ave") for col in data_cols_list}
+    assert set(explicit_null_by_col.values()) <= {"ave", "zero"}, "explicit_null values must be 'ave' or 'zero'"
+    assert missing_fill_ave or all(v == "ave" for v in explicit_null_by_col.values()), (
+        "explicit_null='zero' needs missing_fill_ave (without it every null already counts as zero)"
+    )
+
     params = {
         "from_table_name": from_table_name,
         "to_table_name": to_table_name,
@@ -202,6 +221,7 @@ def run_geomap(
         "to_geo_col": to_geo_col,
         "filter_conditions": filter_conditions,
         "crosswalk_keys": crosswalk_keys or [],
+        "explicit_null": explicit_null_by_col,
         "source": source,
     }
 

@@ -52,8 +52,6 @@ TIME_VARYING_CROSSWALK_KEYS = ["time_value", "signal"]
 # Sewershed rows have the disease name as the signal. Aggregates add a suffix per method.
 POP_WEIGHTED_SUFFIX = "_msa_pop_weighted"
 MEDIAN_SUFFIX = "_median"
-# The median takes the sites as reported and does not fill missing ones.
-MEDIAN_FILL_METHOD = "source"
 
 # The pop-weighted aggregates use site values clipped at this quantile of all site values
 # before the last CDC baseline reset. The site signal and the median are not clipped.
@@ -69,7 +67,6 @@ LONG_TABLE_PK_TYPED = {
     "signal": "TEXT",
     "geo_type": "TEXT",
     "geo_value": "TEXT",
-    "fill_method": "TEXT",
     "time_value": "DATE",
 }
 LONG_TABLE_PK = list(LONG_TABLE_PK_TYPED.keys())
@@ -82,7 +79,7 @@ VERSIONING_SCHEMA = {
     "column_types": LONG_TABLE_COLUMNS,
     "primary_keys": LONG_TABLE_PK,
     "value_columns": list(VALUE_COLUMNS_TYPED.keys()),
-    "metadata_keys": ["signal", "fill_method", "geo_type", "geo_value"],
+    "metadata_keys": ["signal", "geo_type", "geo_value"],
     "attribute_columns": ["delphi_derived"],
     "partition_values": None,
 }

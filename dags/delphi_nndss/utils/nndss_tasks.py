@@ -9,7 +9,7 @@ import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nndss.utils.constants as CONST
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.pipeline.operators.geomap_operator import run_geomap
-from dags.common.pipeline.utils.derived import sql_bool
+from dags.common.pipeline.utils.derived import is_derived_geo, sql_bool
 from dags.common.pipeline.utils.helper_functions import get_table_columns, log_rows
 
 
@@ -55,17 +55,15 @@ def _merge_geo_into_long_table(
     long_table_name: str,
 ) -> None:
     """Merge a geomapped table into the long table."""
-    fill_method = "source" if geo_res in CONST.EXTRACT_ONLY_GEOS + CONST.SOURCE_GEOS else "ave"
-
     api_signal = f"{disease_signal[1]}_cases"
     # Puerto Rico has no Census region or division. The crosswalk maps it to the
     # sentinel '0', which is not a geo to publish.
     pg_hook.run_template(
         sql=f"""
             INSERT INTO {CONST.PIPELINE_ID}.{long_table_name} (
-                signal, geo_type, geo_value, fill_method, delphi_derived, time_value, value
+                signal, geo_type, geo_value, delphi_derived, time_value, value
             )
-            SELECT '{api_signal}' as signal, '{geo_res}' as geo_type, geo_value, '{fill_method}' as fill_method, {sql_bool(fill_method != 'source')} as delphi_derived, time_value, value
+            SELECT '{api_signal}' as signal, '{geo_res}' as geo_type, geo_value, {sql_bool(is_derived_geo(geo_res, CONST.SOURCE_GEOS))} as delphi_derived, time_value, value
             FROM {CONST.PIPELINE_ID}.{from_table_name}
             WHERE geo_value <> '0';
             TRUNCATE TABLE {CONST.PIPELINE_ID}.{from_table_name};

@@ -104,7 +104,6 @@ LONG_TABLE_PK_TYPED = {
     "nwss_source": "TEXT",
     "geo_type": "TEXT",
     "geo_value": "TEXT",
-    "fill_method": "TEXT",
     "time_value": "DATE",
     "sample_index": "TEXT",
 }
@@ -134,7 +133,7 @@ SIGNAL_VERSIONING_SCHEMA = {
     "column_types": SIGNAL_LONG_TABLE_COLUMNS,
     "primary_keys": LONG_TABLE_PK,
     "value_columns": SIGNAL_VALUE_COLUMNS,
-    "metadata_keys": ["signal", "fill_method", "geo_type", "geo_value"],
+    "metadata_keys": ["signal", "geo_type", "geo_value"],
     "attribute_columns": ["delphi_derived"],
     "partition_values": None,
 }

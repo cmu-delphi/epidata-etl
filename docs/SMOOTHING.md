@@ -99,7 +99,7 @@ would be wrong there.
   that wide table directly.
 - **nickel** geomaps first (county, then every other geo), then melts
   `value`/`denom`/`noise_var` and SUMs them in one 7-day pass per
-  `(signal, geo_type, geo_value, age_group, fill_method, measure)` series with
+  `(signal, geo_type, geo_value, age_group, measure)` series with
   `min_required=5`, then pivots back wide to pair each signal with its
   denominator.
 - **nrevss** is natively long and weekly: a trailing 3-week AVG of detections

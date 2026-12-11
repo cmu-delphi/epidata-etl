@@ -1,5 +1,5 @@
 -- Normalize one raw sheet: typed value columns, geo_type/geo_value, time_value,
--- fill_method = 'source'. See dags/delphi_fluview/README.md ("normalize",
+-- delphi_derived = FALSE. See dags/delphi_fluview/README.md ("normalize",
 -- "Geo mapping").
 --
 -- Params:
@@ -24,8 +24,7 @@ SELECT
     {% for c in params.value_columns -%}
     CAST(NULLIF(NULLIF({{ c }}, 'X'), '') AS DOUBLE PRECISION) AS {{ c }},
     {% endfor -%}
-    'source' AS fill_method,
-    FALSE AS delphi_derived,  -- 'source' <> 'source'
+    FALSE AS delphi_derived,  -- as reported by CDC
     CASE
         WHEN region_type ILIKE 'National%' THEN 'nation'
         WHEN region_type ILIKE 'HHS%'      THEN 'hhs'

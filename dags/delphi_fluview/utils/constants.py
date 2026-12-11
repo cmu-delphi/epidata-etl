@@ -187,7 +187,6 @@ LONG_TABLE_PRIMARY_KEYS = {
     "geo_type": "TEXT",
     "geo_value": "TEXT",
     "age_group": "TEXT",
-    "fill_method": "TEXT",
     "time_value": "DATE",
 }
 LONG_TABLE_COLUMNS = {
@@ -201,7 +200,7 @@ VERSIONING_SCHEMA = {
     "primary_keys": list(LONG_TABLE_PRIMARY_KEYS.keys()),
     "value_columns": ["value"],
     # Flu subtype is folded into the signal name; age is its own key.
-    "metadata_keys": ["signal", "age_group", "fill_method", "geo_type", "geo_value"],
+    "metadata_keys": ["signal", "age_group", "geo_type", "geo_value"],
     "attribute_columns": ["delphi_derived"],
     "partition_values": None,
 }
@@ -236,9 +235,6 @@ def _ny_sum_columns(columns: list[str], rate_columns: dict, null_columns: list[s
     """Value columns that are neither rate nor null columns; summed for ny."""
     return [c for c in columns if c not in rate_columns and c not in null_columns]
 
-
-# fill_method on reconstructed ny rows; nyc and ny_minus_nyc keep 'source'.
-NY_FILL_METHOD = "nyc_plus_ny_minus_nyc"
 
 # --------------------------------------------------------------------------- #
 # Sheet registry. The pipeline tasks loop over it; each sheet is versioned into

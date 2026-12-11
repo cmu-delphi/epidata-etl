@@ -1,5 +1,5 @@
 INSERT INTO {{ params.pipeline_id }}.{{ params.to_table_name }}
-    (pcr_target, signal, nwss_source, geo_type, geo_value, fill_method, delphi_derived, time_value, value, sample_index)
+    (pcr_target, signal, nwss_source, geo_type, geo_value, delphi_derived, time_value, value, sample_index)
 (
     SELECT pcr_target AS pcr_target
           , CASE pcr_target
@@ -12,8 +12,7 @@ INSERT INTO {{ params.pipeline_id }}.{{ params.to_table_name }}
           , source AS nwss_source
           , '{{ params.geo_type }}' AS geo_type
           , {{ params.geo_col }} AS geo_value
-          , 'source' AS fill_method
-          , ('source' <> 'source') AS delphi_derived
+          , FALSE AS delphi_derived
           , CAST({{ params.time_col }} AS DATE) AS time_value
           , CAST({{ params.signal }} AS DOUBLE PRECISION) AS value
           , sample_index

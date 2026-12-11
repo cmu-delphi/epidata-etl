@@ -74,7 +74,6 @@ LONG_TABLE_COLUMN_TYPES = {
     "geo_type": "text",
     "geo_value": "text",
     "age_group": "text",
-    "fill_method": "text",
     "time_value": "DATE",
     "value": "DOUBLE PRECISION",
     # The denominator rides with the numerator, so the percent step needs no self-join.
@@ -89,7 +88,6 @@ PERC_POS_TABLE_COLUMN_TYPES = {
     "geo_type": "TEXT",
     "geo_value": "TEXT",
     "age_group": "TEXT",
-    "fill_method": "TEXT",
     "time_value": "DATE",
     "value": "DOUBLE PRECISION",
     # 90% Wilson score interval; see postprocess_to_percent.sql.
@@ -100,9 +98,9 @@ PERC_POS_TABLE_COLUMN_TYPES = {
 
 VERSIONING_SCHEMA = {
     "column_types": PERC_POS_TABLE_COLUMN_TYPES,
-    "primary_keys": ["signal", "geo_type", "geo_value", "age_group", "fill_method", "time_value"],
+    "primary_keys": ["signal", "geo_type", "geo_value", "age_group", "time_value"],
     "value_columns": ["value", "ci_lower", "ci_upper"],
-    "metadata_keys": ["signal", "fill_method", "age_group", "geo_type", "geo_value"],
+    "metadata_keys": ["signal", "age_group", "geo_type", "geo_value"],
     "attribute_columns": ["delphi_derived"],
     "partition_values": None,
 }

@@ -96,9 +96,7 @@ def nickel_geomapping_county(
 
     crosswalk_table_name = resolve_crosswalk_table(pg_hook, CROSSWALK_SCHEMA, crosswalk_version_id)
 
-    # fill_zero, not fill_ave: see docs/README.md § Assumptions and contracts.
-    fill_type = "zero"
-
+    # Missing zips count as zero, not the local average; see docs/NICKEL_AVE_FILL.md.
     staging_wide = f"nickel_geo_staging_wide_{table_suffix}"
 
     measure_cols = list(CONST.SIGNAL_ENCOUNTERTYPE_COLUMNS)
@@ -133,10 +131,10 @@ def nickel_geomapping_county(
     pg_hook.run_template(
         sql=f"""
             INSERT INTO {CONST.PIPELINE_ID}.{county_table_name} (
-                signal, geo_type, geo_value, age_group, fill_method, time_value, value, denom
+                signal, geo_type, geo_value, age_group, time_value, value, denom
             )
             SELECT
-                p.signal, 'county', geo_value, age_group, '{fill_type}', time_value,
+                p.signal, 'county', geo_value, age_group, time_value,
                 -- map_count_like.sql returns NULL for an all-NULL group; zero-fill it.
                 COALESCE(p.value, 0), COALESCE(p.denom, 0)
             FROM {CONST.PIPELINE_ID}.{staging_wide}
@@ -233,9 +231,9 @@ def nickel_geomapping_other_geos(
         pg_hook.run_template(
             sql=f"""
                 INSERT INTO {CONST.PIPELINE_ID}.{all_geos_table_name} (
-                    signal, geo_type, geo_value, age_group, fill_method, time_value, value, denom, noise_var
+                    signal, geo_type, geo_value, age_group, time_value, value, denom, noise_var
                 )
-                SELECT signal, '{geo_res}', geo_value, age_group, 'zero', time_value, value, denom, noise_var
+                SELECT signal, '{geo_res}', geo_value, age_group, time_value, value, denom, noise_var
                 FROM {CONST.PIPELINE_ID}.{to_table_name}
                 {where};
             """,

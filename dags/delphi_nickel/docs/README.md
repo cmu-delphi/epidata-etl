@@ -120,8 +120,8 @@ The rule and the benchmarks behind it are in
 
 - **zip → county geomap: wide.** One `run_geomap` call passes all
   `SIGNAL_ENCOUNTERTYPE_COLUMNS` as `data_col`, aggregating every signal and
-  denominator in a single scan of the normalized table. Safe because the
-  mapping is fill-zero: each column's `SUM` skips its own NULLs, and
+  denominator in a single scan of the normalized table. Safe because each
+  column's `SUM` skips its own NULLs (and ave-fill has one denominator per column), and
   `filter_conditions` stays `TRUE` (a per-signal `WHERE` would drop whole rows
   and re-couple the columns). This replaced a per-signal loop that re-geomapped
   each denominator once per paired signal, and a melt/pivot pair that scanned
@@ -181,16 +181,13 @@ does:
   An insert-triggered autovacuum of ~57M rows otherwise runs during those
   reads (it doubled the county step locally). Steps that need planner stats
   `ANALYZE` by hand.
-- **fill-zero, not fill-average.** Coverage of this source is poor enough that
-  fill-average would mislead, and fill-zero keeps numerators and denominators
-  on the same count-like `SUM` path. `map_count_like.sql`'s `SUM` returns NULL
-  (not 0) when every contributing zip is NULL for a measure, common at county
-  granularity, and other pipelines rely on that NULL, so the shared template
-  can't COALESCE it; `nickel_geomapping_county` enforces the zero-fill at
-  insert instead. That `COALESCE(..., 0)` is a daily zero-fill on raw
-  pre-smoothing counts ("no zip in this county reported that day"), not a
-  stand-in for the insufficient-window gate, which runs later on the
-  aggregated series.
+- **Fill-zero is legacy; the policy is fill-average.** The code still
+  zero-fills (`nickel_geomapping_county` `COALESCE`s each zip→county `SUM` to 0,
+  because `map_count_like.sql` returns NULL when every zip is NULL). Every
+  other source now uses average-fill, which imputes from local information
+  rather than assuming zero, and nickel will follow. The open problems
+  (`noise_var` scaling, numerator/denominator consistency, the 7-day window
+  gate) are in [`docs/NICKEL_AVE_FILL.md`](../../../docs/NICKEL_AVE_FILL.md).
 - **Incomplete windows are dropped, not published.** `calculate_7d_sums`
   deletes the rows `min_required` NULLed. `noise_var` rides every noised
   numerator's row and is SUMmed alongside `value`, so it gates identically;

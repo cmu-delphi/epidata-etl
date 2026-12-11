@@ -32,7 +32,7 @@ so rather than repeating the argument.
 - **Normalized table**: `fluview.<sheet>_norm_<ts>`, the raw table with typed
   values, `geo_type`/`geo_value` and `time_value`, plus reconstructed `ny` rows.
 - **Long table**: `fluview.<sheet>_long_<ts>`, one row per
-  `(signal, geo_type, geo_value, fill_method, time_value, value)`.
+  `(signal, geo_type, geo_value, time_value, value)`.
 - **Versioned table**: `fluview_versioned.<sheet>`, the SCD2 history the cast-api
   source reads.
 - **Pseudo-raw file**: a zip built from the legacy table for an issue CDC files
@@ -79,7 +79,7 @@ registry in `utils/constants.py`:
   runs to completion with zero rows.
 - **normalize** (`normalize_table.sql`) casts value columns to doubles (`X` and
   empty become NULL), maps `REGION TYPE`/`REGION` to `geo_type`/`geo_value` (table
-  below), sets `fill_method = 'source'` and computes `time_value` as the epiweek's
+  below), sets `delphi_derived = FALSE` and computes `time_value` as the epiweek's
   week-ending Saturday. Rows with a non-empty `SEASON_DESCRIPTION` (the public
   health lab state geo tier) use week 40 of the season's starting year; all other
   rows use `YEAR` and `WEEK`. Every raw table has all three time columns so both
@@ -90,7 +90,7 @@ registry in `utils/constants.py`:
   are recomputed as pooled ratios from the summed numerators and denominator. A
   week needs both parts present, a column is filled only when both parts have a
   value, and a rate needs a positive summed denominator. `ny` rows carry
-  `fill_method = 'nyc_plus_ny_minus_nyc'`. Each sheet reconstructs from its own
+  `delphi_derived = TRUE`. Each sheet reconstructs from its own
   table; every rate's numerator and denominator live in the same sheet.
 - **melt_to_long** (`melt_to_long.sql`) unpivots the value columns into the long
   shape with one VALUES-lateral scan, renaming columns to published signal names

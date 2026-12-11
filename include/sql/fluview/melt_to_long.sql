@@ -15,7 +15,7 @@
 
 DROP TABLE IF EXISTS {{ params.source }}.{{ params.to_table_name }};
 CREATE TABLE {{ params.source }}.{{ params.to_table_name }} AS
-SELECT m.signal, geo_type, geo_value, m.age_group, fill_method, delphi_derived, time_value, m.value
+SELECT m.signal, geo_type, geo_value, m.age_group, delphi_derived, time_value, m.value
 FROM {{ params.source }}.{{ params.from_table_name }}
 CROSS JOIN LATERAL (
     VALUES

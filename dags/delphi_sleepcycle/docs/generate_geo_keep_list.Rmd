@@ -75,7 +75,7 @@ df_pipeline_raw <- lapply(signals, function(signal) {
     rename(time_value = reference_time)
   
   dd |>
-    group_by(signal, geo_type, geo_value, fill_method, time_value) |> 
+    group_by(signal, geo_type, geo_value, time_value) |> 
     filter(report_time == max(report_time))
 })
 ```

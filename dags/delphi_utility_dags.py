@@ -381,12 +381,12 @@ sweep_unfinished_pipeline_runs()
             description=f"Name of the versioned table (typically 'main'). Common values: {VERSION_TABLE_NAMES}.",
         ),
         "primary_keys": Param(
-            ["signal", "geo_type", "geo_value", "fill_method", "time_value"],
+            ["signal", "geo_type", "geo_value", "time_value"],
             type="array",
             description="Primary key columns for the versioned table. Used to determine if signal-scoped indexes are needed.",
         ),
         "metadata_keys": Param(
-            ["signal", "fill_method", "geo_type", "geo_value"],
+            ["signal", "geo_type", "geo_value"],
             type="array",
             description="Columns projected into the other_keys metadata materialized view.",
         ),
@@ -431,12 +431,12 @@ def _rebuild_metadata_tables(pg_hook, context):
             description=f"Name of the versioned table (typically 'main'). Common values: {VERSION_TABLE_NAMES}.",
         ),
         "primary_keys": Param(
-            ["signal", "geo_type", "geo_value", "fill_method", "time_value"],
+            ["signal", "geo_type", "geo_value", "time_value"],
             type="array",
             description="Primary key columns for the versioned table.",
         ),
         "metadata_keys": Param(
-            ["signal", "fill_method", "geo_type", "geo_value"],
+            ["signal", "geo_type", "geo_value"],
             type="array",
             description="Columns projected into the other_keys metadata table, for the rebuild after the clip.",
         ),
@@ -654,7 +654,7 @@ clear_run_queue()
             description=f"Name of the versioned table (typically 'main'). Common values: {VERSION_TABLE_NAMES}.",
         ),
         "primary_keys": Param(
-            ["signal", "geo_type", "geo_value", "fill_method", "time_value"],
+            ["signal", "geo_type", "geo_value", "time_value"],
             type="array",
             description="Primary key columns for the versioned table.",
         ),
@@ -704,7 +704,7 @@ _build_versioning_indices()
             description=f"Name of the versioned table (typically 'main'). Common values: {VERSION_TABLE_NAMES}.",
         ),
         "primary_keys": Param(
-            ["signal", "geo_type", "geo_value", "fill_method", "time_value"],
+            ["signal", "geo_type", "geo_value", "time_value"],
             type="array",
             description="Primary key columns for the versioned table.",
         ),

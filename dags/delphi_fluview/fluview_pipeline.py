@@ -129,7 +129,6 @@ def fluview():
             "reconstruct_ny.sql",
             lambda s, spec: {
                 "table_name": config[f"norm_{s}"],
-                "fill_method": CONST.NY_FILL_METHOD,
                 "sum_columns": spec["ny_sum_columns"],
                 "rate_columns": spec["ny_rate_columns"],
                 "null_columns": spec["ny_null_columns"],

@@ -181,7 +181,7 @@ def nickel():
                 "source": CONST.PIPELINE_ID,
                 "from_table_name": all_geos_table_name,
                 "to_table_name": sum_7d_table_name,
-                "partition_cols": ["signal", "geo_type", "geo_value", "age_group", "fill_method"],
+                "partition_cols": ["signal", "geo_type", "geo_value", "age_group"],
                 "value_cols": ["value", "denom", "noise_var"],
                 "agg": "sum",
                 "window_periods": CONST.SMOOTHING_WINDOW_DAYS,

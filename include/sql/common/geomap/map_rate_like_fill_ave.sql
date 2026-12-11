@@ -5,6 +5,15 @@
 -- the target code population, we do not include the missing geo-code in the
 -- denominator).
 
+-- Two kinds of nulls:
+-- - Implicit: a source geo with no row at all. Never emitted, so it falls out of
+--   the denominator and the present geos stand in for it (ave-fill).
+-- - Explicit: a row that exists with a NULL or NaN value. params.explicit_null
+--   maps each data column to 'ave' (default: treat like an implicit null) or
+--   'zero' (the null is a real zero, so the geo stays in the denominator).
+-- Every column has its own denominator, so one column's nulls never change
+-- another column's result.
+
 -- Tips:
 -- - Understanding this query is easier if you look at the rendered version in
 --   Airflow logs.
@@ -14,6 +23,9 @@
 -- This setting lasts for the user session.
 SET work_mem = '16MB';
 
+{% macro present(col) -%}
+{{ col }} IS NOT NULL AND CAST({{ col }} AS float4) != 'NaN'
+{%- endmacro %}
 DROP TABLE IF EXISTS {{ params.source }}.{{ params.to_table_name }};
 
 CREATE TABLE {{ params.source }}.{{ params.to_table_name }} AS
@@ -40,8 +52,8 @@ WITH crosswalk AS (
 -- 3. We take the population-weighted average over the present source geos:
 --    SUM(val * crosswalk.pop) / SUM(crosswalk.pop).
 --
--- The ave-fill denominator is SUM(crosswalk.pop) in the same GROUP BY, scoped by
--- the val-present WHERE filter. Keep it inline: a CTE joined on the group keys
+-- The ave-fill denominator is SUM(crosswalk.pop) FILTERed to the present values of
+-- each column, in the same GROUP BY. Keep it inline: a CTE joined on the group keys
 -- gets misestimated as rows=1 and planned as a nested loop (see
 -- tests/common/geomap/test_fill_ave_denominator.py).
 SELECT
@@ -51,8 +63,13 @@ SELECT
     crosswalk.{{ params.to_code }} AS {{ params.to_geo_col }},
     -- Population-weighted average of the source rates over present source geos.
     {% for data_col, data_col_to in params.data_cols -%}
+    {% if params.explicit_null[data_col] == 'zero' -%}
+        SUM(COALESCE(NULLIF(CAST({{ data_col }} AS float8), 'NaN'), 0) * crosswalk.pop)
+          / SUM(crosswalk.pop) AS {{ data_col_to }}{{ "," if not loop.last }}
+    {% else -%}
         SUM(NULLIF(CAST({{ data_col }} AS float8), 'NaN') * crosswalk.pop)
-          / SUM(crosswalk.pop) AS {{ data_col_to }}{{ "" if loop.last else ", " }}
+          / NULLIF(SUM(crosswalk.pop) FILTER (WHERE {{ present(data_col) }}), 0) AS {{ data_col_to }}{{ "," if not loop.last }}
+    {% endif -%}
     {% endfor -%}
 FROM
     {{ params.source }}.{{ params.from_table_name }} data_table
@@ -70,11 +87,6 @@ WHERE
     {% for group_col in params.group_by_cols -%}
       data_table.{{ group_col }} IS NOT NULL AND
     {% endfor -%}
-    -- Restrict the denominator (and numerator) to present, non-NaN values.
-    {% for data_col, data_col_to in params.data_cols -%}
-        {{ data_col }} IS NOT NULL AND
-        CAST({{ data_col }} AS float4) != 'NaN' AND
-    {% endfor -%}
     -- Any data filtering goes here (query planner will do this early). Note that
     -- for long source tables this selects the correct source-geo subset over
     -- which the average-fill denominator is computed.
@@ -87,6 +99,12 @@ GROUP BY
 HAVING
     -- No-op safety net: _pairs.to_val is NOT NULL (see build_crosswalk_aggregates).
     crosswalk.{{ params.to_code }} IS NOT NULL
+    -- Keep a group only if at least one column has something to report.
+    AND (FALSE
+    {% for data_col, data_col_to in params.data_cols -%}
+        OR {% if params.explicit_null[data_col] == 'zero' %}TRUE{% else %}COUNT(*) FILTER (WHERE {{ present(data_col) }}) > 0{% endif %}
+    {% endfor -%}
+    )
 -- Best-effort physical locality for versioning; smoothing and versioning UPDATEs
 -- mostly undo it (see docs/PERFORMANCE.md).
 ORDER BY

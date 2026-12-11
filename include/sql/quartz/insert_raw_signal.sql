@@ -7,18 +7,18 @@
 -- Jeffreys-corrected proportion (ported from the legacy indicator's data_tools.raw_positive_prop):
 --   p = 100 * (positive + 0.5) / (tests + 1)
 -- suppressed entirely (no row emitted) when tests < MIN_OBS.
-INSERT INTO {{ params.pipeline_id }}.{{ params.long_table_name }} (signal, geo_type, geo_value, age_group, fill_method, delphi_derived, time_value, value)
-SELECT '{{ params.tests_signal }}', '{{ params.geo_res }}', geo_value, age_group, 'source', FALSE, time_value, num_tests
+INSERT INTO {{ params.pipeline_id }}.{{ params.long_table_name }} (signal, geo_type, geo_value, age_group, delphi_derived, time_value, value)
+SELECT '{{ params.tests_signal }}', '{{ params.geo_res }}', geo_value, age_group, FALSE, time_value, num_tests
 FROM {{ params.pipeline_id }}.{{ params.from_table_name }}
 WHERE num_tests IS NOT NULL;
 
-INSERT INTO {{ params.pipeline_id }}.{{ params.long_table_name }} (signal, geo_type, geo_value, age_group, fill_method, delphi_derived, time_value, value)
-SELECT '{{ params.positive_signal }}', '{{ params.geo_res }}', geo_value, age_group, 'source', FALSE, time_value, num_positive
+INSERT INTO {{ params.pipeline_id }}.{{ params.long_table_name }} (signal, geo_type, geo_value, age_group, delphi_derived, time_value, value)
+SELECT '{{ params.positive_signal }}', '{{ params.geo_res }}', geo_value, age_group, FALSE, time_value, num_positive
 FROM {{ params.pipeline_id }}.{{ params.from_table_name }}
 WHERE num_positive IS NOT NULL;
 
-INSERT INTO {{ params.pipeline_id }}.{{ params.long_table_name }} (signal, geo_type, geo_value, age_group, fill_method, delphi_derived, time_value, value)
-SELECT '{{ params.pct_signal }}', '{{ params.geo_res }}', geo_value, age_group, 'source', FALSE, time_value,
+INSERT INTO {{ params.pipeline_id }}.{{ params.long_table_name }} (signal, geo_type, geo_value, age_group, delphi_derived, time_value, value)
+SELECT '{{ params.pct_signal }}', '{{ params.geo_res }}', geo_value, age_group, FALSE, time_value,
        100.0 * (num_positive + 0.5) / (num_tests + 1)
 FROM {{ params.pipeline_id }}.{{ params.from_table_name }}
 WHERE num_tests IS NOT NULL AND num_tests >= {{ params.min_obs }};

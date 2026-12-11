@@ -42,6 +42,10 @@ DATA_COLUMNS = ["denominator", "flu1", "covid_like", "flu_like", "mixed"]
 # the geos natively present in the raw data: (geo_type, raw column) pairs
 GEO_LEVEL_COLUMNS = [("county", "patcountyfips"), ("hrr", "pathrrid")]
 
+# Geos the source reports directly (county and hrr are summed from raw columns, no crosswalk).
+# Everything else is geomapped and so derived.
+SOURCE_GEOS = [geo for geo, _ in GEO_LEVEL_COLUMNS]
+
 # geos, minus the already included county/fips and hrr
 OTHER_GEOS = ["msa", "hhs", "state", "census_region", "census_division", "nation"]
 
@@ -160,17 +164,16 @@ LONG_TABLE_COLUMN_TYPES = {
     "signal": "TEXT",
     "geo_type": "TEXT",
     "geo_value": "TEXT",
-    "fill_method": "TEXT",
     "time_value": "DATE",
     "value": "DOUBLE PRECISION",
     "delphi_derived": "BOOLEAN NOT NULL",
 }
-LONG_TABLE_PRIMARY_KEYS = ["signal", "geo_type", "geo_value", "fill_method", "time_value"]
+LONG_TABLE_PRIMARY_KEYS = ["signal", "geo_type", "geo_value", "time_value"]
 VERSIONING_SCHEMA = {
     "column_types": LONG_TABLE_COLUMN_TYPES,
     "primary_keys": LONG_TABLE_PRIMARY_KEYS,
     "value_columns": ["value"],
-    "metadata_keys": ["signal", "fill_method", "geo_type", "geo_value"],
+    "metadata_keys": ["signal", "geo_type", "geo_value"],
     "attribute_columns": ["delphi_derived"],
     "partition_values": None,
 }

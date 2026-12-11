@@ -241,7 +241,7 @@ def vha_geomapping(
     """Aggregate counts from ``from_code`` up to each published geo, splitting the two signals.
 
     Counts sum, and the VHA-enrollee crosswalk makes each facility's split enrollee-weighted. A geo
-    that is already the source grain (state for vaccines) passes through as fill_method='source'.
+    that is already the source grain (state for vaccines) passes through unchanged (not derived).
     The rest are geomapped in two passes, because counts and rates need different handling of a
     child (facility or state) with no value:
 

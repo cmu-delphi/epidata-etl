@@ -14,13 +14,13 @@ The source key is `(site, week_end, pathogen_target)`.
 
 ## Output
 
-`main`: one row per `(signal, geo_type, geo_value, fill_method, week_end)`.
+`main`: one row per `(signal, geo_type, geo_value, week_end)`.
 
 | signal | geos | method |
 |---|---|---|
 | `<disease>` | sewershed | the WVAL of the site |
-| `<disease>_msa_pop_weighted` | msa, hsa_nci, state, nation, hhs, census_region, census_division | weighted mean of clipped site values, `fill_method = 'ave'` |
-| `<disease>_median` | state, nation | median, `fill_method = 'source'` |
+| `<disease>_msa_pop_weighted` | msa, hsa_nci, state, nation, hhs, census_region, census_division | weighted mean of clipped site values, `delphi_derived = TRUE` |
+| `<disease>_median` | state, nation | median, `delphi_derived = FALSE` |
 
 Disease names come from `delphi_nwss`.
 Sewershed `geo_value` is the site id without the `ID:` prefix, so it joins to the `delphi_nwss` sewershed geo_value.

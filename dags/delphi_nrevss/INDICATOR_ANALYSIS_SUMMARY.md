@@ -193,7 +193,7 @@ Censored (`'*'`) weeks of `tests_3wma` are filled before solving. Each censored 
 Sentinel values `'.'` or `'*'` are coerced to NULL.
 To protect privacy, CDC suppresses numerators between 1-4 and denominators by association.
 
-In the Sep 28 meeting, Roni noted that when counts are censored, approximating them with a threshold midpoint for aggregation, but true missing data should not be assumed to be 0. Later, we decided to follow the `fill_method` as either `ave` or `zero`.
+In the Sep 28 meeting, Roni noted that when counts are censored, approximating them with a threshold midpoint for aggregation, but true missing data should not be assumed to be 0. Later, we decided to follow a fill method of either `ave` or `zero` (since removed in favour of `ave` only; see docs/DERIVED.md).
 
 ### Uncertainty
 

@@ -112,6 +112,8 @@ def shrink_melted_table(melted_table_name, report_date, time_window_days, **cont
 def geomap_other_geos(melted_table_name, source_timestamp_key, crosswalk_table_name, **context):
     """Crosswalk-sum the unsmoothed county rows into every derived geo.
 
+    Missing counties are imputed with the local average (see docs/DERIVED.md).
+
     The melted table is long, so one count-like run_geomap grouped by measure
     covers all five columns per target geo. The results append back into the
     melted table under their geo_type, ready for the single smoothing pass.
@@ -127,7 +129,7 @@ def geomap_other_geos(melted_table_name, source_timestamp_key, crosswalk_table_n
             context=context,
             source=CONST.PIPELINE_ID,
             rate_like=False,
-            missing_fill_ave=False,
+            missing_fill_ave=True,
             from_table_name=melted_table_name,
             to_table_name=staging_table,
             from_code="county",

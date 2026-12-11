@@ -173,7 +173,7 @@ def wval_data(pg_hook_delphi):
         pg_hook_delphi.insert_rows(
             f"test_schema.{TABLES['long']}",
             [
-                (signal, "sewershed", site, "source", week, False, value)
+                (signal, "sewershed", site, week, False, value)
                 for (week, signal), (_, value) in rows.items()
             ],
             target_fields=list(CONST.LONG_TABLE_COLUMNS),
@@ -241,12 +241,12 @@ def test_median_counts_cross_state_sites_only_in_home_state(pg_hook_delphi):
 
 
 @pytest.mark.usefixtures("geomapped")
-def test_fill_methods(pg_hook_delphi):
+def test_pop_weighted_is_derived_and_median_is_not(pg_hook_delphi):
     out = _aggregates(pg_hook_delphi)
-    fill_by_method = dict(
-        out.select(pl.col("signal").str.replace("^[a-z]+", ""), "fill_method").unique().iter_rows()
+    derived_by_method = dict(
+        out.select(pl.col("signal").str.replace("^[a-z]+", ""), "delphi_derived").unique().iter_rows()
     )
-    assert fill_by_method == {PW: "ave", MEDIAN: CONST.MEDIAN_FILL_METHOD}
+    assert derived_by_method == {PW: True, MEDIAN: False}
 
 
 @pytest.mark.usefixtures("geomapped")
@@ -293,7 +293,7 @@ def test_pop_weighted_uses_clipped_values_and_median_does_not(pg_hook_delphi, mi
     )
     pg_hook_delphi.insert_rows(
         f"test_schema.{TABLES['long']}",
-        [("covid", "sewershed", "g1", "source", early_week, False, 1.0)],
+        [("covid", "sewershed", "g1", early_week, False, 1.0)],
         target_fields=list(CONST.LONG_TABLE_COLUMNS),
     )
 

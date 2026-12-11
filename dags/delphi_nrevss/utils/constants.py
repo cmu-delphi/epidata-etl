@@ -62,6 +62,9 @@ SIGNAL_COLUMNS = {
     "tests_est": "tests_est",
     "pct_positive_est": "pct_positive_est",
 }
+# Signals Delphi computes from time windows (our 3-week average and the weekly estimates
+# built from it). The other signals come from the source as published.
+DERIVED_SIGNALS = ["positive_tests_3wav", "tests_est", "pct_positive_est"]
 # Restricted per spec (available on request), but server-side blocking isn't ready.
 RESTRICTED_SIGNALS = ["tests_est"]
 
@@ -69,7 +72,6 @@ LONG_TABLE_PRIMARY_KEYS = {
     "signal": "TEXT",
     "geo_type": "TEXT",
     "geo_value": "TEXT",
-    "fill_method": "TEXT",
     "time_value": "DATE",
 }
 LONG_TABLE_COLUMNS = {
@@ -82,12 +84,14 @@ VERSIONING_SCHEMA = {
     "column_types": LONG_TABLE_COLUMNS,
     "primary_keys": list(LONG_TABLE_PRIMARY_KEYS.keys()),
     "value_columns": ["value"],
-    "metadata_keys": ["signal", "fill_method", "geo_type", "geo_value"],
+    "metadata_keys": ["signal", "geo_type", "geo_value"],
     "attribute_columns": ["delphi_derived"],
     "partition_values": None,
 }
 # Geomap crosswalk version to pin (registered by the geomap manager DAG); matches NSSP.
 CROSSWALK_VERSION = 20251017
+# Geos the source reports directly; every other geo is geomapped (see docs/DERIVED.md).
+SOURCE_GEOS = ["nation", "hhs", "state"]
 # Geos aggregated up from the state level via the geomapper.
 CENSUS_GEOS = ["census_region", "census_division"]
 
