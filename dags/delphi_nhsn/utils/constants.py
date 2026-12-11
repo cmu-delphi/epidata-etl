@@ -48,12 +48,14 @@ LONG_TABLE_COLUMN_TYPES = {
     "fill_method": "TEXT",
     "time_value": "DATE",
     "value": "DOUBLE PRECISION",
+    "delphi_derived": "BOOLEAN NOT NULL",
 }
 VERSIONING_SCHEMA = {
     "column_types": LONG_TABLE_COLUMN_TYPES,
     "primary_keys": LONG_TABLE_PRIMARY_KEYS,
     "value_columns": ["value"],
     "metadata_keys": ["signal", "fill_method", "geo_type", "geo_value"],
+    "attribute_columns": ["delphi_derived"],
     "partition_values": None,
 }
 

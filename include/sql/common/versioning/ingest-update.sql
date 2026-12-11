@@ -21,6 +21,12 @@ SET
         ELSE e.previous_{{ value_col }}
     END,
     {% endfor -%}
+    {% for attr_col in params.attribute_columns | default([]) -%}
+    {{ attr_col }} = CASE
+        WHEN e.case_type IN ('update_exact_match', 'split_right') THEN e.{{ attr_col }}
+        ELSE e.previous_{{ attr_col }}
+    END,
+    {% endfor -%}
     pipeline_run_id = e.pipeline_run_id,
     report_ts_actual = e.current_report_ts_actual,
     comments =

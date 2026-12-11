@@ -7,6 +7,7 @@ SELECT '{{ params.signal }}' AS signal
      , geo_value AS geo_value
      , 'source' AS fill_method
      , time_value AS time_value
+     , ('source' <> 'source') AS delphi_derived
      , CAST({{ params.signal }} AS DOUBLE PRECISION) AS value
 FROM {{ params.pipeline_id }}.{{ params.from_table_name }}
 WHERE {{ params.signal }} IS NOT NULL

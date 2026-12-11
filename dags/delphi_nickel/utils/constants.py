@@ -95,6 +95,7 @@ PERC_POS_TABLE_COLUMN_TYPES = {
     # 90% Wilson score interval; see postprocess_to_percent.sql.
     "ci_lower": "DOUBLE PRECISION",
     "ci_upper": "DOUBLE PRECISION",
+    "delphi_derived": "BOOLEAN NOT NULL",
 }
 
 VERSIONING_SCHEMA = {
@@ -102,6 +103,7 @@ VERSIONING_SCHEMA = {
     "primary_keys": ["signal", "geo_type", "geo_value", "age_group", "fill_method", "time_value"],
     "value_columns": ["value", "ci_lower", "ci_upper"],
     "metadata_keys": ["signal", "fill_method", "age_group", "geo_type", "geo_value"],
+    "attribute_columns": ["delphi_derived"],
     "partition_values": None,
 }
 

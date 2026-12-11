@@ -109,7 +109,7 @@ LONG_TABLE_PK_TYPED = {
     "sample_index": "TEXT",
 }
 LONG_TABLE_PK = list(LONG_TABLE_PK_TYPED.keys())
-SIGNAL_LONG_TABLE_COLUMNS = LONG_TABLE_PK_TYPED | {"value": "DOUBLE PRECISION"}
+SIGNAL_LONG_TABLE_COLUMNS = LONG_TABLE_PK_TYPED | {"delphi_derived": "BOOLEAN NOT NULL", "value": "DOUBLE PRECISION"}
 SIGNAL_VALUE_COLUMNS = ["value"]
 
 # Sample details table: one row per sample, all measurement metadata.
@@ -135,6 +135,7 @@ SIGNAL_VERSIONING_SCHEMA = {
     "primary_keys": LONG_TABLE_PK,
     "value_columns": SIGNAL_VALUE_COLUMNS,
     "metadata_keys": ["signal", "fill_method", "geo_type", "geo_value"],
+    "attribute_columns": ["delphi_derived"],
     "partition_values": None,
 }
 AUX_DATA_VERSIONING_SCHEMA = {

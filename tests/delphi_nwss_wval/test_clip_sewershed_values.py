@@ -50,12 +50,12 @@ WEEKS = [FIRST_WEEK + timedelta(weeks=ii) for ii in range((LAST_WEEK - FIRST_WEE
 def _tables(pg_hook_delphi):
     pg_hook_delphi.log_sql = False
     create_postgres_table(pg_hook_delphi, CONST.LONG_TABLE_COLUMNS, f"test_schema.{LONG}")
-    rows = [("flu", CONST.GEO_TYPE, "a", "source", week, _flu_value(week)) for week in WEEKS]
+    rows = [("flu", CONST.GEO_TYPE, "a", "source", week, False, _flu_value(week)) for week in WEEKS]
     # Less than a year of covid: no cap, so even 1e21 is not clipped.
     rows += [
-        ("covid", CONST.GEO_TYPE, "a", "source", date(2025, 11, 1), 1.0e21),
-        ("covid", CONST.GEO_TYPE, "a", "source", date(2025, 11, 8), 3.0),
-        ("flu", "state", "sa", "ave", date(2025, 11, 8), 1.0e9),
+        ("covid", CONST.GEO_TYPE, "a", "source", date(2025, 11, 1), False, 1.0e21),
+        ("covid", CONST.GEO_TYPE, "a", "source", date(2025, 11, 8), False, 3.0),
+        ("flu", "state", "sa", "ave", date(2025, 11, 8), True, 1.0e9),
     ]
     pg_hook_delphi.insert_rows(f"test_schema.{LONG}", rows, target_fields=list(CONST.LONG_TABLE_COLUMNS))
     run_sql_file(pg_hook_delphi, SQL, PARAMS)

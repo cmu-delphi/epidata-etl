@@ -10,7 +10,8 @@
 -- prefixed with EXPLAIN.
 --
 -- Jinja parameters:
---   dag_schema, version_table_name, all_columns, primary_keys, value_columns
+--   dag_schema, version_table_name, all_columns, primary_keys, value_columns,
+--   attribute_columns (optional)
 --   add_versioning_debug_comments
 
 CREATE TEMPORARY TABLE _inserted ON COMMIT DROP AS
@@ -23,6 +24,9 @@ INSERT INTO {{ params.dag_schema }}_versioned.{{ params.version_table_name }} (
     {% endfor -%}
     {% for value_col in params.value_columns -%}
         {{ value_col }},
+    {% endfor -%}
+    {% for attr_col in params.attribute_columns | default([]) -%}
+        {{ attr_col }},
     {% endfor -%}
     pipeline_run_id,
     is_deleted,
@@ -38,6 +42,9 @@ SELECT
     {% endfor -%}
     {% for value_col in params.value_columns -%}
         e.{{ value_col }},
+    {% endfor -%}
+    {% for attr_col in params.attribute_columns | default([]) -%}
+        e.{{ attr_col }},
     {% endfor -%}
     e.pipeline_run_id,
     FALSE,
@@ -62,6 +69,9 @@ SELECT
     {% endfor -%}
     {% for value_col in params.value_columns -%}
         e.previous_{{ value_col }},
+    {% endfor -%}
+    {% for attr_col in params.attribute_columns | default([]) -%}
+        e.previous_{{ attr_col }},
     {% endfor -%}
     e.pipeline_run_id,
     FALSE,

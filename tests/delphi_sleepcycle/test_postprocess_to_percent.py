@@ -81,7 +81,7 @@ def counts_table(pg_hook_delphi):
         pg_hook_delphi.run(
             f"DROP TABLE IF EXISTS test_schema.{LONG};"
             f"CREATE TABLE test_schema.{LONG} (signal TEXT, geo_type TEXT, geo_value TEXT,"
-            f" fill_method TEXT, time_value DATE, value DOUBLE PRECISION,"
+            f" fill_method TEXT, delphi_derived BOOLEAN NOT NULL, time_value DATE, value DOUBLE PRECISION,"
             f" ci_lower DOUBLE PRECISION, ci_upper DOUBLE PRECISION);"
         )
 

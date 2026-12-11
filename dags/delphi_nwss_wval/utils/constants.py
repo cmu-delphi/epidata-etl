@@ -76,13 +76,14 @@ LONG_TABLE_PK = list(LONG_TABLE_PK_TYPED.keys())
 VALUE_COLUMNS_TYPED = {
     "value": "DOUBLE PRECISION",
 }
-LONG_TABLE_COLUMNS = LONG_TABLE_PK_TYPED | VALUE_COLUMNS_TYPED
+LONG_TABLE_COLUMNS = LONG_TABLE_PK_TYPED | {"delphi_derived": "BOOLEAN NOT NULL"} | VALUE_COLUMNS_TYPED
 
 VERSIONING_SCHEMA = {
     "column_types": LONG_TABLE_COLUMNS,
     "primary_keys": LONG_TABLE_PK,
     "value_columns": list(VALUE_COLUMNS_TYPED.keys()),
     "metadata_keys": ["signal", "fill_method", "geo_type", "geo_value"],
+    "attribute_columns": ["delphi_derived"],
     "partition_values": None,
 }
 

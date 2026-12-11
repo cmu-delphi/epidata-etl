@@ -9,6 +9,7 @@ import dags.common.core.constants as GLOBAL_CONST
 import dags.delphi_nssp.utils.constants as CONST
 from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
 from dags.common.pipeline.operators.geomap_operator import run_geomap
+from dags.common.pipeline.utils.derived import sql_bool
 from dags.common.pipeline.utils.helper_functions import get_table_columns, log_rows
 
 logger = structlog.get_logger("nssp_tasks")
@@ -40,7 +41,7 @@ def _build_present_geos_sql(
     for geo_res, filter_cond, geo_value_col in _EXTRACT_GEO_CONFIGS:
         union_parts.append(
             f"SELECT signal, '{geo_res}' as geo_type, "
-            f"{geo_value_col} as geo_value, 'source' as fill_method, "
+            f"{geo_value_col} as geo_value, 'source' as fill_method, FALSE as delphi_derived, "
             f"time_value, MIN(value) as {value_col} "
             f"FROM {normalized_long} data_table "
             f"WHERE {filter_cond} "
@@ -48,7 +49,7 @@ def _build_present_geos_sql(
         )
 
     return (
-        f"INSERT INTO {long_table} (signal, geo_type, geo_value, fill_method, time_value, {value_col})\n"
+        f"INSERT INTO {long_table} (signal, geo_type, geo_value, fill_method, delphi_derived, time_value, {value_col})\n"
         f"{'\n UNION ALL '.join(union_parts)};"
     )
 
@@ -71,8 +72,9 @@ def _build_merge_sql(
     # Truncate after merging so leftover rows can never be double-inserted by
     # a later iteration reusing the staging table.
     return (
-        f"INSERT INTO {long_table} (signal, geo_type, geo_value, fill_method, time_value, {value_col})\n"
-        f"SELECT signal, '{geo_res}' as geo_type, geo_value, '{fill_method}' as fill_method, time_value, {value_col}\n"
+        f"INSERT INTO {long_table} (signal, geo_type, geo_value, fill_method, delphi_derived, time_value, {value_col})\n"
+        f"SELECT signal, '{geo_res}' as geo_type, geo_value, '{fill_method}' as fill_method, "
+        f"{sql_bool(fill_method != 'source')} as delphi_derived, time_value, {value_col}\n"
         f"FROM {CONST.PIPELINE_ID}.{geomapped_table};\n"
         f"TRUNCATE TABLE {CONST.PIPELINE_ID}.{geomapped_table};"
     )

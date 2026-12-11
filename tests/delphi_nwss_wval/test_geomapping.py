@@ -173,7 +173,7 @@ def wval_data(pg_hook_delphi):
         pg_hook_delphi.insert_rows(
             f"test_schema.{TABLES['long']}",
             [
-                (signal, "sewershed", site, "source", week, value)
+                (signal, "sewershed", site, "source", week, False, value)
                 for (week, signal), (_, value) in rows.items()
             ],
             target_fields=list(CONST.LONG_TABLE_COLUMNS),
@@ -293,7 +293,7 @@ def test_pop_weighted_uses_clipped_values_and_median_does_not(pg_hook_delphi, mi
     )
     pg_hook_delphi.insert_rows(
         f"test_schema.{TABLES['long']}",
-        [("covid", "sewershed", "g1", "source", early_week, 1.0)],
+        [("covid", "sewershed", "g1", "source", early_week, False, 1.0)],
         target_fields=list(CONST.LONG_TABLE_COLUMNS),
     )
 
