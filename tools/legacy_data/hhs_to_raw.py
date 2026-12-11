@@ -54,7 +54,7 @@ def main(
     # Legacy dates are YYYYMMDD integers. A missing value is NULL, not NaN or a sentinel.
     long = con.sql(f"""
         SELECT signal, geo_type, geo_value,
-               'none' AS fill_method,
+               'source' AS fill_method,
                strptime(CAST(time_value AS VARCHAR), '%Y%m%d')::DATE AS time_value,
                CASE WHEN missing_value = 0 AND NOT isnan(value) THEN value END AS value,
                issue
