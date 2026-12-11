@@ -47,7 +47,7 @@ def hhs_backfill_dag():
             CONST.IGNORED_FILES,
             latest_per_date=context["params"]["latest_file_per_date"],
         )
-        apply_backfill_order_flags(result, context)
+        apply_backfill_order_flags(result, context, finalize_indices=context["params"]["finalize_indices"])
         return result
 
     @task(
