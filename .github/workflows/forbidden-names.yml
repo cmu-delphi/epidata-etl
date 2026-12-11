@@ -1,10 +1,13 @@
-# Fails a pull request when the tree contains a name that must not be
-# published. The pattern lives in the FORBIDDEN_NAME_PATTERN repository
-# variable, not here, so this file is scanned like everything else.
+# Fails when the tree contains a name that must not be published.
+# The pattern lives in the FORBIDDEN_NAME_PATTERN repository secret, not here,
+# so this file is scanned like everything else and the logs mask the pattern.
+# The check prints no matching line: a matching line shows a name in a public log.
 name: Forbidden names
 
 on:
   pull_request:
+  push:
+    branches: [dev, main]
 
 jobs:
   grep:
@@ -13,19 +16,25 @@ jobs:
       - uses: actions/checkout@v4
       - name: Grep the tree for forbidden names
         env:
-          PATTERN: ${{ vars.FORBIDDEN_NAME_PATTERN }}
+          PATTERN: ${{ secrets.FORBIDDEN_NAME_PATTERN }}
+          FROM_FORK: ${{ github.event.pull_request.head.repo.fork }}
         run: |
           if [ -z "$PATTERN" ]; then
-            echo "::error::the FORBIDDEN_NAME_PATTERN repository variable is not set"
+            # Pull requests from forks get no secrets. The push trigger checks their changes after the merge.
+            if [ "$FROM_FORK" = "true" ]; then
+              echo "::warning::skipped: a pull request from a fork gets no secrets; the check runs on the push after the merge"
+              exit 0
+            fi
+            echo "::error::the FORBIDDEN_NAME_PATTERN repository secret is not set"
             exit 1
           fi
           # git grep: 0 = match, 1 = no match, anything else = the scan itself failed.
           set +e
-          git grep -i -n -E "$PATTERN"
+          git grep -q -i -E "$PATTERN"
           status=$?
           set -e
           case "$status" in
-            0) echo "::error::the tree contains a name that must not be published"; exit 1 ;;
+            0) echo "::error::the tree contains a name that must not be published; find it locally with git grep -i -n -E and the pattern"; exit 1 ;;
             1) echo "clean" ;;
             *) echo "::error::git grep exited $status; the pattern is probably not a valid regex"; exit "$status" ;;
           esac
