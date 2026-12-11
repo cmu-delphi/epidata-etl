@@ -45,6 +45,9 @@ CENSUS_CSV = (
     "az,4,West,8,Mountain\n"
 )
 
+# Maricopa gets a region; La Paz is left out, so its state_region must come out NULL.
+STATE_REGIONS_CSV = "county,state_region\n04013,Test Region\n"
+
 STATE_CODES_DF = pl.DataFrame({"state_code": ["04"], "state_name": ["Arizona"]})
 HHS_CODES_DF = pl.DataFrame({"state_code": ["04"], "hhs": ["9"]})
 NCI_HSA_DF = pl.DataFrame({"county": ["04013"], "hsa_nci": ["555"], "hsa_nci_name": ["Maricopa HSA"]})
@@ -259,3 +262,16 @@ def test_load_fips_vha_facility():
     # fips zero-padded to 5; the facility string fills both the code and name column.
     out = load_fips_vha_facility("fips,facility\n4013,phoenix va\n".encode())
     assert out.row(0, named=True) == {"county": "04013", "vha_catchment": "phoenix va", "vha_catchment_name": "phoenix va"}
+
+
+def test_state_region_joins_by_county_and_is_null_otherwise():
+    df = build_geocorr_crosswalk(
+        geocorr_csv=GEOCORR_CSV.encode(),
+        census_csv=CENSUS_CSV.encode(),
+        state_regions_csv=STATE_REGIONS_CSV.encode(),
+        state_codes_df=STATE_CODES_DF,
+        hhs_codes_df=HHS_CODES_DF,
+        nci_hsa_df=NCI_HSA_DF,
+    )
+    by_county = dict(zip(df["county"], df["state_region"], strict=True))
+    assert by_county == {"04013": "Test Region", "04012": None}

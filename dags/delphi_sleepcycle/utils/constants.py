@@ -118,7 +118,9 @@ TIME_WINDOW_DAYS = PUBLISH_WINDOW_DAYS + WARMUP_DAYS
 # geos from publication -- see CENSORED_GEOS and its use in
 # postprocess_to_percent.sql.
 CENSORED_GEOS = ["county", "msa", "hrr", "state"]
-UNCENSORED_GEOS = ["hhs", "census_region", "census_division", "nation"]
+# state_region (California RPHO regions only) is published in full for now; its
+# threshold is still to be decided with the keep-list authors.
+UNCENSORED_GEOS = ["hhs", "census_region", "census_division", "nation", "state_region"]
 GEOS = CENSORED_GEOS + UNCENSORED_GEOS
 EXTRACT_ONLY_GEOS = ["county"]
 

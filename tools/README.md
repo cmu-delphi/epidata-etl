@@ -248,7 +248,7 @@ lives in
   see the build module docstring for the GeoCorr variable selection. No manual
   `iconv` cleanup of non-UTF8 county names is needed — the build reads lossily.
 
-The build also reads `geomap/census_regions_divisions.csv` from the bucket and
+The build also reads `geomap/census_regions_divisions.csv` and `geomap/state_regions.csv` (county FIPS to California RPHO region, the only `state_region` source so far) from the bucket and
 fetches a few public GitHub/SEER tables over the network, caching a verbatim
 copy of each under `geomap/sources/` on first fetch (set the DAG's
 `refresh_source_cache` param to re-fetch when upstream changes).

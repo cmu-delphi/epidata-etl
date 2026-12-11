@@ -9,3 +9,4 @@ NSSP emergency department visit percentages, from two sources: Socrata (`rdmq-nq
   `NOWCAST_CONFIGS` in `utils/constants.py`: daily AutoDelphiRF for each signal (the default), and daily DelphiRF for influenza.
   Hhs and census geos have both `zero` and `ave` rows, so every nowcast read filters to `NOWCAST_FILL_METHODS` (`source`, `ave`) from `utils/constants.py`.
 - `utils/constants.py`: schema, signal map, geos, and schedules.
+- `docs/GEOGRAPHY.md`: NSSP county values are repeated HSA values, and some states (e.g. California) have none. Read it before adding a county-based geography.

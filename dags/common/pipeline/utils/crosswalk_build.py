@@ -92,6 +92,7 @@ _GEOCORR_RENAMES: dict[str, str] = {
     "census_division": "census_division",
     "census_region_name": "census_region_name",
     "census_division_name": "census_division_name",
+    "state_region": "state_region",
     "pop20": "population",
 }
 
@@ -147,6 +148,19 @@ def _add_census_columns(df: pl.DataFrame, census_csv: CrosswalkSource) -> pl.Dat
     )
 
 
+def _add_state_regions(df: pl.DataFrame, state_regions_csv: CrosswalkSource | None) -> pl.DataFrame:
+    """Left-join the county -> state_region table; counties it doesn't list get NULL.
+
+    The table covers only California so far. Passing None leaves every county NULL.
+    """
+    if state_regions_csv is None:
+        return df.with_columns(state_region=pl.lit(None, dtype=pl.String))
+    regions = pl.read_csv(state_regions_csv, schema_overrides={"county": pl.String()}).select(
+        "county", "state_region"
+    )
+    return df.join(regions, on="county", how="left")
+
+
 def fetch_state_codes(source: CrosswalkSource = STATE_CODES_URL) -> pl.DataFrame:
     """State code → state name lookup from the legacy delphi_utils data.
 
@@ -187,6 +201,7 @@ def build_geocorr_crosswalk(
     geocorr_csv: CrosswalkSource,
     census_csv: CrosswalkSource,
     *,
+    state_regions_csv: CrosswalkSource | None = None,
     state_codes_df: pl.DataFrame | None = None,
     hhs_codes_df: pl.DataFrame | None = None,
     nci_hsa_df: pl.DataFrame | None = None,
@@ -233,7 +248,7 @@ def build_geocorr_crosswalk(
         # version supplies them. "" is normalized to NULL by normalize_crosswalk.
         .with_columns(vha_catchment=pl.lit(""), vha_catchment_name=pl.lit(""))
     )
-    df = _add_census_columns(df, census_csv)
+    df = _add_state_regions(_add_census_columns(df, census_csv), state_regions_csv)
 
     # Conform to the canonical schema: text dtypes, sentinel-NULL normalization,
     # column order. Raises if any expected column is missing.
@@ -279,6 +294,7 @@ def build_legacy_crosswalk(
     year: int,
     census_csv: CrosswalkSource,
     *,
+    state_regions_csv: CrosswalkSource | None = None,
     tables: dict[str, pl.DataFrame] | None = None,
     nci_hsa_df: pl.DataFrame | None = None,
 ) -> pl.DataFrame:
@@ -321,7 +337,7 @@ def build_legacy_crosswalk(
         .filter(pl.col("population").is_not_null())
         .join(nci_hsa, on="county", how="left")
     )
-    df = _add_census_columns(df, census_csv)
+    df = _add_state_regions(_add_census_columns(df, census_csv), state_regions_csv)
 
     return normalize_crosswalk(df)
 

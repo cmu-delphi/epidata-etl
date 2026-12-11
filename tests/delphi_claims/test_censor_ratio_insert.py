@@ -10,7 +10,7 @@ SQL = CONSTS.SQL_ROOT / "claims" / "censor_ratio_insert.sql"
 SRC = f"claims_smoothed_src__{CONSTS.DEFAULT_DS_NODASH}"
 LONG = f"claims_long_out__{CONSTS.DEFAULT_DS_NODASH}"
 
-GEO_TYPES = ["county", "hrr", "msa", "hhs", "state", "census_region", "census_division", "nation"]
+GEO_TYPES = ["county", "hrr", "msa", "hhs", "state", "state_region", "census_region", "census_division", "nation"]
 
 
 def test_native_geos_are_source_and_geomapped_geos_are_zero(pg_hook_delphi):
@@ -71,3 +71,4 @@ def test_native_geos_are_source_and_geomapped_geos_are_zero(pg_hook_delphi):
         }
     finally:
         pg_hook_delphi.run(f"DROP TABLE IF EXISTS test_schema.{SRC}; DROP TABLE IF EXISTS test_schema.{LONG};")
+

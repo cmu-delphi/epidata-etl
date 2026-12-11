@@ -14,13 +14,13 @@ Notes on running the DAG:
   `dags.common.pipeline.utils.crosswalk_build`) and written back as
   "geomapper_crosswalk_YYYYMMDD.parquet", so dropping a geocorr_* file is all
   that's needed to mint a new crosswalk version. The build also reads
-  "geomap/census_regions_divisions.csv" from S3 and the public GitHub/SEER
+  "geomap/census_regions_divisions.csv" and "geomap/state_regions.csv" from S3 and the public GitHub/SEER
   tables it needs, which are cached under "geomap/sources/" on first fetch (see
   `crosswalk_sources` and the refresh_source_cache param). Every geocorr file is
   rebuilt on every run, overwriting its output parquet, so a rerun always
   reflects the current build logic; only the remote source fetches are cached.
 - So the minimal starting state is a geomap/ prefix holding one
-  geocorr_YYYYMMDD.csv[.gz] plus census_regions_divisions.csv: the DAG builds the
+  geocorr_YYYYMMDD.csv[.gz] plus census_regions_divisions.csv and state_regions.csv: the DAG builds the
   2019/2020 legacy crosswalks (from cached remote data) and the GeoCorr
   crosswalk, then loads all three.
 - The GeoCorr export occasionally contains non-UTF8 bytes (a few PR/NM/CO county
@@ -82,6 +82,8 @@ S3_KEY = DAG_ID
 # Aux input for the GeoCorr build step; lives next to the geocorr_* files under
 # the geomap/ prefix in S3.
 CENSUS_REGIONS_S3_KEY = f"{S3_KEY}/census_regions_divisions.csv"
+# County -> state_region table (California RPHO regions only, for now).
+STATE_REGIONS_S3_KEY = f"{S3_KEY}/state_regions.csv"
 # Where the builds cache the public remote source files (delphi_utils per-year
 # tables, SEER NCI HSA xls, state/HHS code tables). Lives under the geomap/
 # prefix but in its own subdir so it never collides with the geocorr inputs or
@@ -313,6 +315,7 @@ def build_crosswalk_from_geocorr_task(
     s3_hook = S3Hook(aws_conn_id=aws_conn_id)
     geocorr_bytes = s3_hook.get_key(geocorr_s3_path, s3_bucket).get()["Body"].read()
     census_bytes = s3_hook.get_key(CENSUS_REGIONS_S3_KEY, s3_bucket).get()["Body"].read()
+    state_regions_bytes = s3_hook.get_key(STATE_REGIONS_S3_KEY, s3_bucket).get()["Body"].read()
 
     # Serve the supplemental remote tables from the S3 cache (fetch + store on
     # miss) so reruns don't re-hit GitHub/SEER.
@@ -322,6 +325,7 @@ def build_crosswalk_from_geocorr_task(
     crosswalk = build_geocorr_crosswalk(
         geocorr_csv=geocorr_bytes,
         census_csv=census_bytes,
+        state_regions_csv=state_regions_bytes,
         state_codes_df=fetch_state_codes(cached(STATE_CODES_URL)),
         hhs_codes_df=fetch_hhs_codes(cached(HHS_CODES_URL)),
         nci_hsa_df=fetch_nci_hsa(cached(NCI_HSA_URL)),
@@ -361,6 +365,7 @@ def ensure_legacy_crosswalks_task(
     s3_hook = S3Hook(aws_conn_id=aws_conn_id)
     logger = structlog.get_logger("ensure_legacy_crosswalks_task")
     census_bytes = s3_hook.get_key(CENSUS_REGIONS_S3_KEY, s3_bucket).get()["Body"].read()
+    state_regions_bytes = s3_hook.get_key(STATE_REGIONS_S3_KEY, s3_bucket).get()["Body"].read()
     refresh = bool(context["params"].get("refresh_source_cache", False))
 
     # NCI HSA is shared across years; cache it once (basename key).
@@ -384,7 +389,13 @@ def ensure_legacy_crosswalks_task(
             for name, url in legacy_source_urls(year).items()
         }
         tables = fetch_legacy_geomapper_tables(year, sources=sources)
-        crosswalk = build_legacy_crosswalk(year, census_csv=census_bytes, tables=tables, nci_hsa_df=nci_hsa)
+        crosswalk = build_legacy_crosswalk(
+            year,
+            census_csv=census_bytes,
+            state_regions_csv=state_regions_bytes,
+            tables=tables,
+            nci_hsa_df=nci_hsa,
+        )
         write_parquet_to_s3(crosswalk, s3_hook=s3_hook, s3_bucket=s3_bucket, s3_key=output_key)
         logger.info("Built legacy crosswalk", output=output_key)
         built.append(output_key)
