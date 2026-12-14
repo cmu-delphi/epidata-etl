@@ -8,6 +8,7 @@ Tables, measures and quirks: README.md next to this file.
 
 from __future__ import annotations
 
+import json
 import logging
 from dataclasses import dataclass
 from datetime import date
@@ -16,7 +17,7 @@ from typing import ClassVar
 import polars as pl
 
 from fiftystate.common.pipeline import Pipeline
-from fiftystate.common.powerbi_http import decode_table, fetch_tables
+from fiftystate.common.powerbi_http import SCHEMA_PART, decode_table, fetch_tables
 from fiftystate.common.raw import RawArtifact
 from fiftystate.common.schema import (
     drop_in_progress_weeks,
@@ -73,6 +74,34 @@ _NREVSS_TABLES: dict[str, tuple[str, str, dict[str, str]]] = {
 }
 _TABLES = {**_COUNTY_TABLES, **_NREVSS_TABLES}
 
+#: Tables of the model left unloaded on purpose (README, "Not loaded yet"), plus Power BI's own date tables.
+_UNLOADED_TABLES = frozenset(
+    {"Legend for Levels", "flu_map", "report refresh date time", "flu_student_absent_week_ending_counts (2)"}
+)
+_DATE_TABLE_PREFIXES = ("LocalDateTable_", "DateTableTemplate_")
+
+
+def check_model_tables(schema: bytes) -> None:
+    """Fail on an NREVSS table of the model that the pipeline does not read; warn on any other new table.
+
+    The county adds a table per season (`flu_nrevss_week_ending_counts_25`, `rsv_nrevss_week_ending_25`) and
+    the pipeline asks for tables by name, so a new season's table would otherwise be ignored without a word.
+    NREVSS tables are those with "nrevss" in their name. Other unknown tables only warn, so an unrelated
+    addition to the report doesn't stop the pull.
+    """
+    names = {entity["Name"] for entity in json.loads(schema)["schemas"][0]["schema"]["Entities"]}
+    read = {table for table, _, _ in _TABLES.values()}
+    unread = sorted(names - read)
+    nrevss = [name for name in unread if "nrevss" in name.lower()]
+    if nrevss:
+        raise RuntimeError(
+            f"Harris County's Power BI model has NREVSS tables the pipeline does not read: {nrevss}. "
+            "Add them to _NREVSS_TABLES (likely a new season's table)."
+        )
+    other = [n for n in unread if n not in _UNLOADED_TABLES and not n.startswith(_DATE_TABLE_PREFIXES)]
+    if other:
+        logger.warning("Harris County's Power BI model has tables the pipeline does not know: %s", other)
+
 
 @dataclass
 class TxHarrisCountyRespiratoryPipeline(Pipeline):
@@ -91,6 +120,7 @@ class TxHarrisCountyRespiratoryPipeline(Pipeline):
         return RawArtifact(parts=fetch_tables(_REPORT_URL, [table for table, _, _ in _TABLES.values()]))
 
     def parse(self, raw: RawArtifact, as_of: date | None = None) -> dict[str, pl.DataFrame]:
+        check_model_tables(raw.parts[SCHEMA_PART])
         return {name: decode_table(raw.parts[table]) for name, (table, _, _) in _TABLES.items()}
 
     def transform(self, raw: dict[str, pl.DataFrame], as_of: date | None = None) -> dict[str, pl.DataFrame]:

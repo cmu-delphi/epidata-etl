@@ -43,7 +43,18 @@ What the county says (the report's "Data Details" page and chart notes):
   Open question: confirm, and decide whether it needs a different geography.
 - **`Houston area` is our own label** for the NREVSS laboratories' region. The charts are titled
   "Harris County: NREVSS Data", the notes say Houston area laboratories; we follow the notes.
-- **NREVSS stops at the week ending 2026-02-14.** Nothing newer is published.
+- **NREVSS stops at the week ending 2026-02-14.** Nothing newer is published. Checked on the pull of
+  2026-12-13, when the ESSENCE, NEDSS and summary tables ran to 2026-12-05: every NREVSS table in the
+  model (`flu_nrevss_week_ending_counts (2)`, `rsv_nrevss_week_ending_counts`, the `_24`/`_25` season
+  tables) ends at 2026-02-14, and the model has no 2026–27 table (no `_26`). The county stopped
+  filling them; no other table in the model holds test positivity, tests or subtypes. If a `_26`
+  table appears, it must be added to `_NREVSS_TABLES` by hand, since tables are asked for by name.
+  So the run **fails** when the model's schema (already fetched with every pull) lists a table with
+  "nrevss" in its name that the pipeline does not read, naming it (`check_model_tables`). Any other
+  table we neither read nor list as left out only logs a warning. (`rsv_test_positivity_pct` ends a week earlier, 2026-02-07, because
+  the 0 for 2026-02-14 is not loaded; see below.)
+- **COVID-19 visits stop at 2024-05-11**: the county retired the measure (see above), and the model
+  has no other COVID-19 table.
 - **`flu_test_positivity_pct` is not consistently defined upstream.** Compared with the subtype
   table, through early 2025 it equals influenza A plus B; in the 2025–26 season it equals influenza
   A only (week ending 2026-02-14: 7.2 published, with B a further 7.0). It is loaded as published;
