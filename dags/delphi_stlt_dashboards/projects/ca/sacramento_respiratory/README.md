@@ -6,6 +6,8 @@ Sacramento County Public Health,
 pipeline reads whole tables of the report's data model over plain HTTP
 (`fiftystate.common.powerbi_http`, no browser), plus one measure, and archives the responses
 unmodified. The dashboard says it updates on Fridays; the model was last refreshed 2026-12-04.
+The 2022/23 and 2023/24 seasons of the all-ages COVID, flu and RSV ED percentages come from a
+retired report, kept in this folder (below).
 
 | Model table | Canonical measures | Geography | County's stated source |
 |---|---|---|---|
@@ -16,6 +18,7 @@ unmodified. The dashboard says it updates on Fridays; the model was last refresh
 | `WW Weekly` | `covid_`, `flu_a_`, `flu_b_`, `rsv_wastewater_ratio` | `wastewater_site` "Sacramento Regional Wastewater Treatment Plant" | WastewaterSCAN, via CDPH |
 | `NHSN` | `covid_`, `flu_`, `rsv_hosp_admission_count` | county `06067` | NHSN |
 | measure `SyS All[End Date]` | (not loaded; the last ED week the dashboard shows) | | |
+| `SyS` of the retired previous-season report, kept as `sys-2022-23_to_2024-25.json` | `covid_`, `flu_`, `rsv_ed_visits_pct`, 2022/23 and 2023/24, October to April only | county `06067` | NSSP (ESSENCE) |
 
 All rows are weekly. Every date in the model is a week **start** (Sunday; the charts' axes say
 "Week Start Date"), so `reference_time` is that date plus six days.
@@ -23,6 +26,7 @@ All rows are weekly. Every date in the model is a week **start** (Sunday; the ch
 | Series | Weeks loaded at the first pull (week ending) |
 |---|---|
 | ED visits, all ages, and wastewater | 2024-10-05 to 2026-11-28 |
+| COVID, flu and RSV ED visits, all ages, older seasons | 2022-10-08 to 2023-04-29 and 2023-10-07 to 2024-04-27 (retired report) |
 | ED visits by age | 2026-10-10 to 2026-11-28 (this season only) |
 | NHSN admissions | 2024-11-09 to 2026-11-28 |
 
@@ -40,6 +44,41 @@ Definitions, from the dashboard's notes:
   highest and lowest values) are provided by week."
 - **Hospitalizations:** NHSN, "the total number of new hospital admits who tested positive for the
   disease … by week", for hospitals in the county.
+
+## The 2022/23 and 2023/24 seasons
+
+The county's previous-season report,
+[Power BI](https://app.powerbigov.us/view?r=eyJrIjoiOTc5MjU0ZTQtZDYwZi00ODE2LWFjMzMtMDkxZmQ5MTNhM2IyIiwidCI6IjJiMDc3NDMxLWEzYjAtNGIxYy1iYjc3LWY2NmExMTMyZGFhMiJ9),
+is retired: its model was last refreshed 2025-04-18, but it still answers. Its table `SyS` holds the
+season-comparison chart: one column per pathogen and season (`COVID 22/23`, `COVID 23/24`,
+`COVID 24/25`, the same for `Flu` and `RSV`), one row per MMWR week, weeks 40 to 17 only (October to
+April; there are no summer weeks), plus `Month`, `Order`, `Respiratory Diseases` (24/25 only) and
+`Start Date` (the 2024/25 week starts). The older seasons carry **no dates, only week numbers**.
+
+- **It is kept in this folder** as `sys-2022-23_to_2024-25.json`: the `querydata` response for every
+  column of `SyS`, byte for byte as fetched on 2026-12-14 (6,938 bytes, sha256
+  `afa435b00d1b91baacdadecc30e7830299bca3f880e6a8f9dcf676d7f3ff8942`). It is read on every run, not
+  downloaded, because every canonical file is a full snapshot and the old weeks have to be in each
+  one. If the county ever changes that report, replace the file by hand.
+- **Dates are derived from the week numbers**: week 40 to 52 of season `22/23` is MMWR week 40 to 52
+  of 2022, week 1 to 17 is of 2023, and `reference_time` is the Saturday ending the week
+  (`epiweek_ending`). So 2022/23 is 2022-10-08 to 2023-04-29 and 2023/24 is 2023-10-07 to
+  2024-04-27, 30 weeks each, 60 rows per measure. Neither season has a week 53. The run fails if the
+  table's columns or weeks change, if a 22/23 or 23/24 cell is empty or outside 0 to 100, or if the
+  24/25 `Start Date` disagrees with the MMWR calendar.
+- **The 24/25 column is the check, not data.** Dated the same way, it must land on the current
+  model's rows for 2024-10-05 onward, within 0.1 points, on every run; otherwise the run fails rather
+  than load seasons that may no longer join. On 2026-12-14 (against the 2026-12-13 pull) all 84
+  weeks (28 per pathogen) matched by date, the largest difference 0.044 (flu, week ending
+  2025-02-08: 8.83 against 8.786), mean 0.007; shifted a week either way the mean difference is
+  0.27. Values are percentages on both sides (COVID, week ending 2024-10-12: 0.61 against 0.619);
+  the frozen 24/25 column is rounded to two decimals; the older seasons mix two and six. The current model
+  wins for 2024/25 and anywhere else it holds a week; the frozen 24/25 column is not loaded.
+- **Only the all-ages COVID, flu and RSV percentages** exist for these seasons: no pan-respiratory
+  series, no age groups, no counts. The 22/23 and 23/24 ESSENCE queries cannot be seen (the table
+  has no `details` links), so that they used the same ED-only definition is inferred from the 24/25
+  match, not verified.
+- **Gaps:** May to September 2023 and May to September 2024 are in neither report.
 
 ## Decisions and open questions
 

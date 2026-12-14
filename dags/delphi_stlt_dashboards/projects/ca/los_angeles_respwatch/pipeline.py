@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from datetime import date
+from pathlib import Path
 from typing import ClassVar
 
 import polars as pl
@@ -96,6 +97,22 @@ _LAB_VIRUSES: dict[str, tuple[str, str, str]] = {
     "seasonal_coronavirus": ("Endemic Corona POSITIVE TESTS", "Endemic Corona TOTAL TESTS", "Endemic Corona % POSITIVTY"),
 }
 _LAB_FLU_TYPES: dict[str, str] = {"TOTAL FLU A TESTS": "flu_a_positive_test_count", "TOTAL FLU B TESTS": "flu_b_positive_test_count"}
+#: Count columns of the laboratory table: every virus's positive and total tests, and flu A and B positives.
+_LAB_COUNT_COLUMNS: list[str] = [c for positive, total, _ in _LAB_VIRUSES.values() for c in (positive, total)] + list(_LAB_FLU_TYPES)
+
+#: The 2023-24 season's laboratory counts. `Summary (2)` holds only the current season, but the viruses
+#: model still holds an older table, `Summary`, with the same columns for 2023-09-09 to 2024-09-28. It is
+#: a leftover the county may delete at any time, so it is kept in this folder byte for byte as fetched on
+#: 2026-12-14 (README) and read on every run, not downloaded.
+LAB_2023_24_FILE = Path(__file__).with_name("viruses-summary-2023-09-09_2024-09-28.json")
+_LAB_2023_24_WEEKS = (date(2023, 9, 9), date(2024, 9, 28), 56)
+#: Its first four weeks (MMWR 36 to 39 of 2023, the tail of the 2022-23 season) disagree with the
+#: positivity published from `Past seasons` and from the season-comparison table, so only the weeks from
+#: the 2023-24 season's first week are loaded. Those match the published positivity exactly.
+LAB_2023_24_FROM = date(2023, 10, 7)
+#: Largest difference, in percentage points, allowed between positivity computed from the 2023-24
+#: counts and the positivity series published for the same weeks.
+_LAB_2023_24_TOLERANCE = 0.01
 
 #: Positivity history table: column -> virus.
 _LAB_HISTORY: dict[str, str] = {
@@ -123,6 +140,22 @@ _PATHOGENS: dict[str, str] = {
 }
 
 _SEASON_RE = r"(\d{4})-\d{2,4}$"
+
+
+def lab_tests_2023_24(content: bytes) -> pl.DataFrame:
+    """The frozen `Summary` table's weeks from `LAB_2023_24_FROM`, after checking it is the table expected."""
+    frame = decode_table(content)
+    missing = [c for c in ["End Date", *_LAB_COUNT_COLUMNS] if c not in frame.columns]
+    if missing:
+        raise RuntimeError(f"{LAB_2023_24_FILE.name} lacks columns {missing}; it has {frame.columns}")
+    frame = _numbers(frame, _LAB_COUNT_COLUMNS).with_columns(epoch_ms_to_date_expr("End Date").alias("end"))
+    first, last, weeks = _LAB_2023_24_WEEKS
+    shape = (frame["end"].min(), frame["end"].max(), frame.height, frame["end"].n_unique())
+    if shape != (first, last, weeks, weeks) or frame["end"].dt.weekday().unique().to_list() != [6]:
+        raise RuntimeError(f"{LAB_2023_24_FILE.name}: expected {weeks} Saturdays {first} to {last}, got (first, last, rows, distinct) {shape}")
+    if frame.select(pl.col(_LAB_COUNT_COLUMNS).is_null().any()).row(0) != (False,) * len(_LAB_COUNT_COLUMNS):
+        raise RuntimeError(f"{LAB_2023_24_FILE.name} has blank or non-numeric counts")
+    return frame.filter(pl.col("end") >= LAB_2023_24_FROM).drop("end")
 
 
 def _numbers(df: pl.DataFrame, columns: list[str]) -> pl.DataFrame:
@@ -153,6 +186,20 @@ def _by_season(wide: pl.DataFrame, week: str) -> pl.DataFrame:
     )
 
 
+def _check_lab_2023_24(lab: pl.DataFrame, positivity: pl.DataFrame) -> None:
+    """Fail if flu, RSV or SARS-CoV-2 positivity computed from the 2023-24 counts differs from the published series."""
+    for virus in ("flu", "rsv", "covid"):
+        positive, total, _ = _LAB_VIRUSES[virus]
+        computed = lab.select(
+            epoch_ms_to_date_expr("End Date").alias("reference_time"), (pl.col(positive) / pl.col(total) * 100).alias("computed")
+        )
+        published = positivity.filter(pl.col("measure") == f"{virus}_test_positivity_pct").select("reference_time", "value")
+        joined = computed.join(published, on="reference_time", how="left")
+        bad = joined.filter(pl.col("value").is_null() | ((pl.col("computed") - pl.col("value")).abs() > _LAB_2023_24_TOLERANCE))
+        if bad.height:
+            raise RuntimeError(f"2023-24 {virus} counts disagree with the published positivity:\n{bad}")
+
+
 @dataclass
 class CaLosAngelesRespwatchPipeline(Pipeline):
     state: str = "ca"
@@ -174,7 +221,9 @@ class CaLosAngelesRespwatchPipeline(Pipeline):
         return RawArtifact(parts=parts)
 
     def parse(self, raw: RawArtifact, as_of: date | None = None) -> dict[str, pl.DataFrame]:
-        return {name: decode_table(raw.parts[f"{report}.{table}"]) for name, (report, table) in _TABLES.items()}
+        """The pulled tables, plus the frozen 2023-24 laboratory counts (read from this folder, not downloaded)."""
+        frames = {name: decode_table(raw.parts[f"{report}.{table}"]) for name, (report, table) in _TABLES.items()}
+        return frames | {"lab_tests_2023_24": lab_tests_2023_24(LAB_2023_24_FILE.read_bytes())}
 
     def transform(self, raw: dict[str, pl.DataFrame], as_of: date | None = None) -> dict[str, pl.DataFrame]:
         return raw
@@ -202,12 +251,21 @@ class CaLosAngelesRespwatchPipeline(Pipeline):
         for virus, (positive, total, pct) in _LAB_VIRUSES.items():
             lab_measures |= {positive: f"{virus}_positive_test_count", total: f"{virus}_test_count", pct: f"{virus}_test_positivity_pct"}
         parts.append(melt_to_canonical(lab, measures=lab_measures, reference_time=week_ending("End Date"), **common))
+        first_current = lab.select(epoch_ms_to_date_expr("End Date").min()).item()
+
+        # The 2023-24 season's counts, from the frozen copy of `Summary`. Counts only: that season's
+        # positivity comes from the tables below, and this table must agree with it (checked at the end).
+        # `Summary (2)` wins any overlap; `first_current` is still taken from it alone.
+        lab_2023_24 = frames["lab_tests_2023_24"]
+        if first_current is not None:
+            lab_2023_24 = lab_2023_24.filter(epoch_ms_to_date_expr("End Date") < first_current)
+        count_measures = {column: measure for column, measure in lab_measures.items() if column in _LAB_COUNT_COLUMNS}
+        parts.append(melt_to_canonical(lab_2023_24, measures=count_measures, reference_time=week_ending("End Date"), **common))
 
         # Earlier seasons: positivity only. Weeks the current table covers are left to it.
         history = _numbers(frames["lab_positivity_history"], list(_LAB_HISTORY)).with_columns(
             pl.col(list(_LAB_HISTORY)) * 100, epoch_ms_to_date_expr("End").alias("end")
         )
-        first_current = lab.select(epoch_ms_to_date_expr("End Date").min()).item()
         history = history.filter(pl.col("end") < first_current)
         parts.append(
             melt_to_canonical(
@@ -234,6 +292,8 @@ class CaLosAngelesRespwatchPipeline(Pipeline):
                 **common,
             )
         )
+
+        _check_lab_2023_24(lab_2023_24, pl.concat(parts[-2:]))
 
         # --- Wastewater: this season by week-ending date, earlier seasons by week and season.
         viruses = ["COVID-19", "RSV", "Influenza A", "Influenza B"]

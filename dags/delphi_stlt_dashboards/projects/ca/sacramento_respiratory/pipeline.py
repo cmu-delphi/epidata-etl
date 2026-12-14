@@ -3,7 +3,9 @@
 Page: https://dhs.saccounty.gov/us/en/public-health/performance-and-insights/results-and-data/respiratory-virus-diseases-dashboard.html
 Whole tables of the report's data model are queried over plain HTTP
 (`fiftystate.common.powerbi_http`, no browser), plus one measure, the last
-ED week the dashboard shows.
+ED week the dashboard shows. The 2022/23 and 2023/24 seasons of the all-ages
+COVID, flu and RSV ED percentages come from the county's retired previous-season
+report, kept beside this file and read from disk (`prior_seasons`).
 Tables, measures and quirks: README.md next to this file.
 """
 
@@ -11,7 +13,8 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
+from pathlib import Path
 from typing import ClassVar
 
 import polars as pl
@@ -24,6 +27,7 @@ from fiftystate.common.raw import RawArtifact
 from fiftystate.common.schema import (
     drop_in_progress_weeks,
     drop_key_conflicts,
+    epiweek_ending,
     epoch_ms_to_date_expr,
     finalize_canonical,
     long_to_canonical,
@@ -93,6 +97,107 @@ _ED_END = ("SyS All", "End Date")
 _ED_END_PART = "_ed_end_date"
 
 
+#: The 2022/23 and 2023/24 seasons, from the county's previous-season report (retired, last refreshed
+#: 2025-04-18, still answering). Its table `SyS` holds one column per pathogen and season, keyed by MMWR week,
+#: weeks 40 to 17 only. The `querydata` response for every column of that table is kept in this folder byte
+#: for byte as fetched on 2026-12-14 and read on every run, so a scheduled pull makes no extra request
+#: (README, "The 2022/23 and 2023/24 seasons").
+PRIOR_REPORT_URL = (
+    "https://app.powerbigov.us/view?r=eyJrIjoiOTc5MjU0ZTQtZDYwZi00ODE2LWFjMzMtMDkxZmQ5MTNhM2IyIiwidCI6"
+    "IjJiMDc3NDMxLWEzYjAtNGIxYy1iYjc3LWY2NmExMTMyZGFhMiJ9"
+)
+PRIOR_FILE = Path(__file__).with_name("sys-2022-23_to_2024-25.json")
+_PRIOR_PART = "_prior_seasons"
+#: Column prefix -> measure; the same measures as the current `SyS COVID`/`Flu`/`RSV` tables give.
+_PRIOR_MEASURES: dict[str, str] = {
+    "COVID": "covid_ed_visits_pct",
+    "Flu": "flu_ed_visits_pct",
+    "RSV": "rsv_ed_visits_pct",
+}
+#: Season label -> the year its week 40 falls in. 22/23 and 23/24 are loaded; 24/25 is only compared with
+#: the current model, which wins for it.
+_PRIOR_LOADED = {"22/23": 2022, "23/24": 2023}
+_PRIOR_CHECKED = ("24/25", 2024)
+_PRIOR_WEEKS = [*range(40, 53), *range(1, 18)]
+_PRIOR_COLUMNS = {
+    "Month", "Week", "Start Date", "Respiratory Diseases", "Order",
+    *(f"{p} {s}" for p in _PRIOR_MEASURES for s in [*_PRIOR_LOADED, _PRIOR_CHECKED[0]]),
+}  # fmt: skip
+#: How far the frozen 24/25 column may sit from the current model's rows for the same week (percentage
+#: points). Both come from the same ESSENCE query; the frozen copy is rounded to two decimals and two
+#: years older. On 2026-12-14 all 84 weeks agreed, the largest difference 0.044 (flu, week ending 2025-02-08:
+#: 8.83 against 8.786).
+_PRIOR_TOLERANCE = 0.1
+
+
+def prior_seasons(table: pl.DataFrame) -> pl.DataFrame:
+    """The frozen `SyS` table as long rows (`season`, `reference_time`, `measure`, `value`), every season.
+
+    Week `w` of season `yy/yy+1` is MMWR week `w` of the first year for weeks 40 to 52 and of the second for
+    weeks 1 to 17; `reference_time` is the Saturday ending it. Fails if the table's shape is not the one this
+    was written for, or if its 24/25 `Start Date` (the only dates it carries) disagrees with that calendar.
+    """
+    name = f"ca/sacramento_respiratory: {PRIOR_FILE.name}"
+    if set(table.columns) != _PRIOR_COLUMNS:
+        raise RuntimeError(
+            f"{name}: columns changed: unexpected {sorted(set(table.columns) - _PRIOR_COLUMNS)}, "
+            f"missing {sorted(_PRIOR_COLUMNS - set(table.columns))}"
+        )
+    weeks = table["Week"].cast(pl.Int32, strict=False).to_list()
+    if None in weeks or sorted(weeks) != sorted(_PRIOR_WEEKS):
+        raise RuntimeError(f"{name}: expected one row for each of MMWR weeks {_PRIOR_WEEKS}, got {weeks}")
+    rows = []
+    for row in table.iter_rows(named=True):
+        week = int(row["Week"])
+        checked, checked_year = _PRIOR_CHECKED
+        end = epiweek_ending(checked_year + (week < 40), week)
+        start = date(1970, 1, 1) + timedelta(milliseconds=int(row["Start Date"]))
+        if start + timedelta(days=6) != end:
+            raise RuntimeError(f"{name}: week {week} of {checked} starts {start}, but MMWR says it ends {end}")
+        for season, first_year in [*_PRIOR_LOADED.items(), _PRIOR_CHECKED]:
+            end = epiweek_ending(first_year + (week < 40), week)
+            for prefix, measure in _PRIOR_MEASURES.items():
+                text = row[f"{prefix} {season}"]
+                value = None if text is None else float(text)
+                if value is not None and not 0 <= value <= 100:
+                    raise RuntimeError(f"{name}: {prefix} {season} week {week} is {value}, not a percentage")
+                if value is None and season in _PRIOR_LOADED:
+                    raise RuntimeError(f"{name}: {prefix} {season} week {week} is empty")
+                rows.append((season, end, measure, value))
+    schema = {"season": pl.String, "reference_time": pl.Date, "measure": pl.String, "value": pl.Float64}
+    out = pl.DataFrame(rows, schema=schema, orient="row")
+    # 52-week years only: each season must be 30 consecutive Saturdays (a week 53 would leave a gap).
+    for season in [*_PRIOR_LOADED, _PRIOR_CHECKED[0]]:
+        days = out.filter(pl.col("season") == season)["reference_time"].unique().sort().diff().drop_nulls()
+        if set(days.dt.total_days()) != {7}:
+            raise RuntimeError(f"{name}: the weeks of {season} are not consecutive")
+    return out
+
+
+def check_prior_seasons(prior: pl.DataFrame, current: pl.DataFrame) -> None:
+    """Fail unless the frozen 24/25 column lands on the current model's rows: same weeks, same values.
+
+    `current` holds the current all-ages rows (`reference_time`, `measure`, `value`). This is what shows the
+    week-number dating and the units of the older seasons match the current rows.
+    """
+    season = _PRIOR_CHECKED[0]
+    frozen = prior.filter((pl.col("season") == season) & pl.col("value").is_not_null())
+    both = frozen.join(current, on=["reference_time", "measure"], how="left", suffix="_current")
+    missing = both.filter(pl.col("value_current").is_null())
+    if missing.height:
+        raise RuntimeError(
+            f"ca/sacramento_respiratory: the current model has no rows for {missing.height} of the frozen {season} "
+            f"weeks (first {missing['reference_time'].min()}); it may have dropped that season or changed its "
+            f"dates. Check the dating before loading the older seasons again (README)."
+        )
+    worst = both.select((pl.col("value") - pl.col("value_current")).abs().max()).item()
+    if worst > _PRIOR_TOLERANCE:
+        raise RuntimeError(
+            f"ca/sacramento_respiratory: the frozen {season} column differs from the current model by up to "
+            f"{worst:.3f} points (allowed {_PRIOR_TOLERANCE}); the older seasons may no longer be comparable"
+        )
+
+
 def _fetch_measure(url: str, table: str, measure: str, *, timeout: int = 120) -> bytes:
     """Raw `querydata` response for one model measure, unfiltered."""
     api, key, model_id = _report(url, timeout)
@@ -154,9 +259,12 @@ class CaSacramentoRespiratoryPipeline(Pipeline):
         return RawArtifact(parts=parts)
 
     def parse(self, raw: RawArtifact, as_of: date | None = None) -> dict[str, pl.DataFrame]:
-        return {
+        """The fetched tables, plus the frozen previous-season table (read from this folder, not downloaded)."""
+        frames = {
             name: decode_table(raw.parts[name]) for name in [*_SYS, *_SYS_AGE, _WW_TABLE, _NHSN_TABLE, _ED_END_PART]
         }
+        frames[_PRIOR_PART] = decode_table(PRIOR_FILE.read_bytes())
+        return frames
 
     def transform(self, raw: dict[str, pl.DataFrame], as_of: date | None = None) -> dict[str, pl.DataFrame]:
         return raw
@@ -200,6 +308,19 @@ class CaSacramentoRespiratoryPipeline(Pipeline):
                     df, measures={"timeSeriesData.count": f"{stem}_pct"}, reference_time=end, **county, **common
                 )
             )
+
+        # --- 2022/23 and 2023/24, all ages, from the retired report, once its 24/25 column matches the rows above.
+        current = pl.concat(parts).select("reference_time", "measure", "value")
+        prior = prior_seasons(frames[_PRIOR_PART])
+        check_prior_seasons(prior, current)
+        older = prior.filter(pl.col("season").is_in(list(_PRIOR_LOADED)))
+        # The current model wins wherever it holds a week (today it starts 2024-10-05, after these seasons).
+        older = older.join(current, on=["reference_time", "measure"], how="anti")
+        parts.append(
+            long_to_canonical(
+                older, measure="measure", value="value", reference_time="reference_time", **county, **common
+            )
+        )
 
         # --- By age: percent, visits for the pathogen, and (ED-only queries) all ED visits in the age group.
         for table, (pathogen, ed_only) in _SYS_AGE.items():
