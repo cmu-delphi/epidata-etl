@@ -10,8 +10,11 @@ vaccinations cover COVID-19 and Influenza only). The bulk CSV export of each is 
 | `test_results` | [xtu7-vn3r](https://data.sf.gov/d/xtu7-vn3r) | `<p>_test_count`, `<p>_positive_test_count`, `<p>_test_positivity_pct`, `<p>_test_positivity_level` |
 | `vaccinations` | [3p28-dfga](https://data.sf.gov/d/3p28-dfga) | `<p>_vaccine_recipient_count`, `<p>_vaccine_recipient_season_count`, `<p>_vaccine_coverage_pct` |
 | (not pulled; `nfpa-mg4g.csv` beside the pipeline) | [nfpa-mg4g](https://data.sf.gov/d/nfpa-mg4g), retired | `covid_test_count`, `covid_positive_test_count`, `covid_test_positivity_pct` for weeks before 2025-07-05 |
+| (the same file) | [nfpa-mg4g](https://data.sf.gov/d/nfpa-mg4g), retired | `covid_daily_test_count`, `covid_daily_positive_test_count`, `covid_daily_test_positivity_pct`, every day 2020-03-01 to 2026-09-26 |
 
-All rows are `county` `06075`, `week`, with `reference_time` the Saturday in `week_end_date`.
+All rows are `county` `06075`. The weekly measures are `week`, with `reference_time` the Saturday in
+`week_end_date`; the three `covid_daily_*` measures are `day`, with `reference_time` the
+`specimen_collection_date`.
 
 ## COVID-19 test history before July 2025
 
@@ -42,10 +45,19 @@ days. It was retired on 2026-10-01 and no longer changes (`data_as_of` 2026-10-0
   reads it in `to_canonical`. Scheduled pulls still make 3 requests. It is not in the raw archive of each
   pull, since it was not part of the pull. A `.gitignore` here un-ignores it (the repo ignores `*.csv`). The
   alternative was a fourth download of 0.25 MB on every pull, more than the other three together.
-- **Daily counts are not loaded.** The archive is daily, but no pipeline here publishes one quantity at both
-  a daily and a weekly step, and the API does not return `time_type`, so daily rows under the same measure
-  names would be indistinguishable from the weekly ones. Loading them would need a naming rule first (for
-  example, a separate measure name for the daily series); left until there is one.
+- **Daily, as well, under names of their own.** The whole archive is also published at its daily step, one
+  row per `specimen_collection_date`: `covid_daily_test_count` (`tests`), `covid_daily_positive_test_count`
+  (`pos`) and `covid_daily_test_positivity_pct` (`pos` / `tests` × 100, all tests in the denominator as
+  for the weekly series; no row on a day with no tests, of which the archive has none). 2,401 rows each,
+  2020-03-01 to 2026-09-26, including the days the weekly `test_results` also covers. They are separate
+  measures, not more rows under the weekly names, because the API does not return `time_type`: daily and
+  weekly rows under one name could not be told apart. The word `daily` in the name is what Canary reads
+  as the detail "daily" (its tagger gives these the same pathogen, measure and type as the weekly ones,
+  and does not treat them as variants).
+- **The last six weeks or so of the daily series are slightly low.** The archive froze on 2026-10-01
+  before late results for its last days arrived: in the six weeks from 2026-08-16 to 2026-09-26 its
+  sums fall a little short of `test_results` (above). These days are kept as published; they will never be
+  revised, since the dataset is retired.
 
 ## Decisions and open questions
 

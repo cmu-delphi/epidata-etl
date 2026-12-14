@@ -2,7 +2,8 @@
 
 Three datasets, each one row per week and virus (COVID-19, Influenza, RSV):
 hospital admissions, test results and vaccinations. COVID-19 tests before July 2025 come from a
-retired daily dataset kept beside this file. Details: README.md next to this file.
+retired daily dataset kept beside this file, which is also published whole at its daily step under
+`covid_daily_*` names. Details: README.md next to this file.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ from fiftystate.common.schema import (
     drop_in_progress_weeks,
     finalize_canonical,
     long_to_canonical,
+    melt_to_canonical,
     parse_date_expr,
     week_ending_expr,
 )
@@ -72,6 +74,34 @@ _COLUMNS: dict[str, dict[str, tuple[str, float]]] = {
 }
 
 
+#: The archive at full daily resolution: archive column -> measure. Named apart from the weekly measures (the API
+#: does not return `time_type`, so the same name at two time steps could not be told apart).
+_DAILY_MEASURES: dict[str, str] = {
+    "tests": "covid_daily_test_count",
+    "pos": "covid_daily_positive_test_count",
+    "positivity_pct": "covid_daily_test_positivity_pct",
+}
+
+
+def archive_days(daily: pl.DataFrame) -> pl.DataFrame:
+    """The archive's days: `day` (a date) and its counts as integers, checked for unreadable or repeated dates."""
+    days = daily.select(
+        parse_date_expr("specimen_collection_date", formats=["%Y/%m/%d"]).alias("day"),
+        *(pl.col(c).cast(pl.Int64) for c in _ARCHIVE_COUNTS),
+    )
+    if days["day"].null_count() or days["day"].is_duplicated().any():
+        raise RuntimeError(f"ca/san_francisco_respiratory: {_ARCHIVE_ID} has an unreadable or repeated date")
+    return days.sort("day")
+
+
+def archive_daily(daily: pl.DataFrame) -> pl.DataFrame:
+    """Every day of the archive with its tests, positives and positivity in per cent of all tests (indeterminate
+    included, as for the weekly series); positivity is null on a day with no tests."""
+    return archive_days(daily).with_columns(
+        pl.when(pl.col("tests") > 0).then(pl.col("pos") / pl.col("tests") * 100).alias("positivity_pct")
+    )
+
+
 def archive_weeks(daily: pl.DataFrame, before: date) -> pl.DataFrame:
     """The archive's daily counts as `test_results` COVID-19 rows: one per Sunday-to-Saturday week, keyed by
     its Saturday, for complete weeks ending before `before` (where the current dataset starts).
@@ -79,14 +109,9 @@ def archive_weeks(daily: pl.DataFrame, before: date) -> pl.DataFrame:
     `positivity_rate` is a fraction of all tests, indeterminate included, as `test_results` defines it
     (its `pct` column divides by positive plus negative instead).
     """
-    days = daily.select(
-        parse_date_expr("specimen_collection_date", formats=["%Y/%m/%d"]).alias("day"),
-        *(pl.col(c).cast(pl.Int64) for c in _ARCHIVE_COUNTS),
-    )
-    if days["day"].null_count() or days["day"].is_duplicated().any():
-        raise RuntimeError(f"ca/san_francisco_respiratory: {_ARCHIVE_ID} has an unreadable or repeated date")
     weeks = (
-        days.group_by(week_ending_expr("day", reported="end").alias("week_end"))
+        archive_days(daily)
+        .group_by(week_ending_expr("day", reported="end").alias("week_end"))
         .agg(pl.len().alias("days"), pl.col("tests", "pos").sum())
         .filter((pl.col("days") == 7) & (pl.col("week_end") < before))
         .sort("week_end")
@@ -140,7 +165,8 @@ class CaSanFranciscoRespiratoryPipeline(Pipeline):
         # staleness on every run.
         tests = frames["test_results"]
         first_week = tests.select(parse_date_expr("week_end_date").min()).item()
-        history = archive_weeks(pl.read_csv(_ARCHIVE, infer_schema_length=0), before=first_week)
+        archive = pl.read_csv(_ARCHIVE, infer_schema_length=0)
+        history = archive_weeks(archive, before=first_week)
         frames = {**frames, "test_results": pl.concat([tests, history], how="diagonal")}
 
         parts = []
@@ -167,6 +193,20 @@ class CaSanFranciscoRespiratoryPipeline(Pipeline):
                         **values,
                     )
                 )
+        # The whole archive again at its own daily step, under names of its own; each row keeps its own date.
+        parts.append(
+            melt_to_canonical(
+                archive_daily(archive),
+                measures=_DAILY_MEASURES,
+                reference_time="day",
+                report_time=as_of or date.today(),
+                state=self.state,
+                source=self.source,
+                geo=pl.lit(_COUNTY_FIPS),
+                geo_level="county",
+                time_type="day",
+            ).filter(pl.col("value").is_not_null())
+        )
         out = pl.concat(parts)
         return finalize_canonical(drop_in_progress_weeks(out, name=self.pipeline_id))
 

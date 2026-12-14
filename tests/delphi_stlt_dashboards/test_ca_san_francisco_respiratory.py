@@ -11,7 +11,7 @@ from datetime import date, timedelta
 
 import polars as pl
 
-from projects.ca.san_francisco_respiratory.pipeline import _ARCHIVE, archive_weeks, pipeline
+from projects.ca.san_francisco_respiratory.pipeline import _ARCHIVE, archive_daily, archive_weeks, pipeline
 
 FIRST_CURRENT = date(2025, 7, 5)
 REPORT = date(2026, 12, 14)
@@ -52,19 +52,23 @@ def test_archive_weeks_sums_complete_weeks_before_the_current_dataset():
     ]
 
 
-def test_history_from_the_saved_archive_stops_where_the_current_dataset_starts():
+def _first_current_week() -> dict[str, pl.DataFrame]:
+    """The three current datasets with only their first week, the COVID-19 row of each."""
+    week = {"week_end_date": "2025/07/05", "respiratory_virus": "COVID-19"}
     current = {
-        "week_end_date": "2025/07/05",
-        "respiratory_virus": "COVID-19",
+        **week,
         "total_tests": "1278",
         "positive_tests": "95",
         "positivity_rate": "0.07433489827856",
         "activity_level": "Moderate",
     }
-    hosp = {"week_end_date": "2025/07/05", "respiratory_virus": "COVID-19", "new_admissions": "1", "admission_rate_per_100k": "0.1", "activity_level": "Low"}
-    vacc = {"week_end_date": "2025/07/05", "respiratory_virus": "COVID-19", "new_recipients": "1", "cumulative_recipients": "1", "sf_coverage_estimate": "1"}
-    frames = {"hosp_admissions": _text([hosp]), "test_results": _text([current]), "vaccinations": _text([vacc])}
-    canonical = pipeline.to_canonical(frames, as_of=REPORT)
+    hosp = {**week, "new_admissions": "1", "admission_rate_per_100k": "0.1", "activity_level": "Low"}
+    vacc = {**week, "new_recipients": "1", "cumulative_recipients": "1", "sf_coverage_estimate": "1"}
+    return {"hosp_admissions": _text([hosp]), "test_results": _text([current]), "vaccinations": _text([vacc])}
+
+
+def test_history_from_the_saved_archive_stops_where_the_current_dataset_starts():
+    canonical = pipeline.to_canonical(_first_current_week(), as_of=REPORT)
     tests = canonical.filter(pl.col("measure") == "covid_test_count").sort("reference_time")
     assert tests["reference_time"].to_list() == [date(2020, 3, 7) + timedelta(weeks=i) for i in range(279)]
     assert set(tests["time_type"]) == {"week"}
@@ -90,3 +94,45 @@ def test_saved_archive_matches_the_current_dataset_on_its_first_week():
     assert weeks["week_end_date"][0] == "2020/03/07"
     row = weeks.filter(pl.col("week_end_date") == "2025/07/05").row(0, named=True)
     assert (row["total_tests"], row["positive_tests"]) == ("1278", "95")
+
+
+def test_archive_daily_positivity_is_of_all_tests_and_absent_without_tests():
+    daily = pl.concat(
+        [_daily(date(2025, 6, 19), 1, tests=8, pos=2, indeterminate=2), _daily(date(2025, 6, 20), 1, tests=0, pos=0)]
+    )
+    days = archive_daily(daily)
+    assert days.select("day", "tests", "pos", "positivity_pct").to_dicts() == [
+        {"day": date(2025, 6, 19), "tests": 8, "pos": 2, "positivity_pct": 25.0},  # 2 / 8, not 2 / (2 + 4)
+        {"day": date(2025, 6, 20), "tests": 0, "pos": 0, "positivity_pct": None},
+    ]
+
+
+def test_daily_series_keep_their_own_dates_and_names():
+    # Every day of the saved archive, under names apart from the weekly measures, on the day itself (nothing is
+    # moved to a week's Saturday), including the weeks the current dataset also covers.
+    canonical = pipeline.to_canonical(_first_current_week(), as_of=REPORT)
+    daily = canonical.filter(pl.col("time_type") == "day")
+    weekly = canonical.filter(pl.col("time_type") == "week")
+    assert set(daily["measure"]) == {
+        "covid_daily_test_count",
+        "covid_daily_positive_test_count",
+        "covid_daily_test_positivity_pct",
+    }
+    assert not set(weekly["measure"]) & set(daily["measure"])
+    every_day = [date(2020, 3, 1) + timedelta(days=i) for i in range(2401)]
+    for measure in sorted(set(daily["measure"])):  # the archive has no day without tests
+        assert (
+            daily.filter(pl.col("measure") == measure).sort("reference_time")["reference_time"].to_list() == every_day
+        )
+
+    def value(measure: str, first: date, last: date) -> float:
+        return daily.filter((pl.col("measure") == measure) & pl.col("reference_time").is_between(first, last))[
+            "value"
+        ].sum()
+
+    # The week ending 2025-07-05, day by day, adds up to the current dataset's 1,278 tests and 95 positives.
+    assert value("covid_daily_test_count", date(2025, 6, 29), FIRST_CURRENT) == 1278
+    assert value("covid_daily_positive_test_count", date(2025, 6, 29), FIRST_CURRENT) == 95
+    day = date(2025, 8, 21)  # a Thursday
+    pct = value("covid_daily_test_positivity_pct", day, day)
+    assert pct == value("covid_daily_positive_test_count", day, day) / value("covid_daily_test_count", day, day) * 100

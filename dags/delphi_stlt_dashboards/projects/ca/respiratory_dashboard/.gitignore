@@ -1,0 +1,2 @@
+# The repo-wide .gitignore excludes *.csv. This one is a frozen upstream file the pipeline reads (README).
+!/respiratory-virus-dashboard-2025-10-31.csv

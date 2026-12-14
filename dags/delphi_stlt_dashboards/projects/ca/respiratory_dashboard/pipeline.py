@@ -29,8 +29,10 @@ RSV metrics (RSV_*): same structure, no vaccine columns
 
 Shared: TOTAL_DEATHS, POP
 
-Rolling three seasons (the oldest drops off each July). Measure definitions
-and upstream quirks: README.md next to this file.
+Rolling three seasons (the oldest drops off each July). The 2023/24 season,
+before the live file's first week, comes from an older copy of the file kept
+beside this one (see `with_history`). Measure definitions and upstream
+quirks: README.md next to this file.
 """
 
 from __future__ import annotations
@@ -39,6 +41,7 @@ import io
 import logging
 from dataclasses import dataclass
 from datetime import date
+from pathlib import Path
 
 import polars as pl
 
@@ -142,6 +145,72 @@ _PORTAL = "https://data.chhs.ca.gov"
 _RESOURCE_ID = "00a147ba-0410-4699-9e34-fd18bbb7017d"
 _URL = f"{_PORTAL}/dataset/6724b36f-b89e-4fa7-9cbb-290526894511/resource/{_RESOURCE_ID}/download/rv-dashboard.csv"
 
+#: An older version of the same file, respiratory-virus-dashboard.csv from the zip resource
+#: afdfc110-d9a7-4a33-8c2d-1501f0b6e89a of the same package (last modified 2025-10-31; weeks 2023-07-08 to
+#: 2025-10-25, no vaccine columns, no small-count suppression). It is frozen, so it is kept in this folder byte
+#: for byte as extracted and read on every run: a scheduled pull still makes one request. Only its weeks
+#: before `HISTORY_BEFORE`, the live file's first week, are used (README, "The 2023/24 season").
+HISTORY_URL = f"{_PORTAL}/dataset/6724b36f-b89e-4fa7-9cbb-290526894511/resource/afdfc110-d9a7-4a33-8c2d-1501f0b6e89a/download/respiratory-virus-dashboard-lzw3jee2.zip"
+HISTORY_FILE = Path(__file__).with_name("respiratory-virus-dashboard-2025-10-31.csv")
+HISTORY_BEFORE = date(2024, 7, 6)
+
+#: The older copy's region death counts for Greater Sierra-Sacramento are about a ninth of the live file's
+#: for the same weeks (all ages, 2024-07-06: 58 against 501), and its six regions fall about 450 deaths a
+#: week short of its own statewide total; in the live file they add up. They are not loaded for 2023/24.
+#: The `*_DEATHS_PER` shares agree with the live file and are kept.
+_HISTORY_BAD_DEATHS_REGION = "Greater Sierra-Sacramento"
+_HISTORY_BAD_DEATH_COUNTS = ("TOTAL_DEATHS", "COV_DEATHS", "FLU_DEATHS", "RSV_DEATHS")
+
+#: The older copy's statewide ED visit shares (NSSP) run on a higher basis than the live file's: over the
+#: 2024/25 weeks both files hold, live is 0.78 of the older copy for COVID, 0.77 for flu and 0.69 for RSV
+#: (flu peak 2025-02-01: 9.6 against 6.5). Joined, they would mislead, and they duplicate NSSP anyway, so
+#: they are not loaded for 2023/24.
+_HISTORY_DROPPED_COLUMNS = ("COV_ED_VISITS", "FLU_ED_VISITS", "RSV_ED_VISITS")
+
+#: The older copy carries the season pediatric death totals on `0-17 yrs`, the live file on `<18 yrs`
+#: (2024/25 in both: COVID 9, flu 44). The 2023/24 totals move to `<18 yrs` so the series join.
+_HISTORY_PED_AGE = ("0-17 yrs", "<18 yrs")
+
+
+def with_history(current: pl.DataFrame, history: pl.DataFrame) -> pl.DataFrame:
+    """Append the older copy's weeks before `HISTORY_BEFORE` (the 2023/24 season) to the live file's rows.
+
+    The live file wins from its first week on, even where it is blank. Fails if the live file reaches back
+    into the kept weeks or the older copy's columns stop matching the live file's (vaccine columns aside).
+    """
+    expected = set(current.columns) - set(_VAX_MEASURES) - set(_VAX_COVERAGE)
+    if set(history.columns) != expected:
+        raise RuntimeError(
+            f"ca/respiratory_dashboard: {HISTORY_FILE.name} columns no longer match the live file's: "
+            f"only in the older copy {sorted(set(history.columns) - expected)}, "
+            f"only in the live file {sorted(expected - set(history.columns))}"
+        )
+    week = parse_date_expr("WEEKENDING")
+    first_current = current.select(week.min()).item()
+    if first_current is not None and first_current < HISTORY_BEFORE:
+        raise RuntimeError(f"ca/respiratory_dashboard: the live file now starts {first_current}, inside the kept weeks")
+    if first_current is not None and first_current > HISTORY_BEFORE:
+        logger.warning(
+            "ca/respiratory_dashboard: the live file now starts %s; weeks from %s to then are in neither file",
+            first_current,
+            HISTORY_BEFORE,
+        )
+    old = history.filter(week < HISTORY_BEFORE)
+    if old.is_empty():
+        raise RuntimeError(f"ca/respiratory_dashboard: {HISTORY_FILE.name} has no weeks before {HISTORY_BEFORE}")
+    bad_region = pl.col("RPHO_REGION") == _HISTORY_BAD_DEATHS_REGION
+    old = old.with_columns(
+        pl.when(bad_region).then(None).otherwise(pl.col(c)).alias(c) for c in _HISTORY_BAD_DEATH_COUNTS
+    ).with_columns(pl.lit(None, dtype=pl.String).alias(c) for c in _HISTORY_DROPPED_COLUMNS)
+    source_age, live_age = _HISTORY_PED_AGE
+    has_total = pl.any_horizontal(pl.col(c).is_not_null() for c in _SEASON_MEASURES)
+    ped = old.filter((pl.col("AGE_GRP") == source_age) & has_total).select(
+        "SEASON", pl.lit(live_age).alias("AGE_GRP"), "RPHO_REGION", "WEEKENDING", "MMWR_WEEK", "MMWR_YEAR",
+        *_SEASON_MEASURES,
+    )
+    old = old.with_columns(pl.lit(None, dtype=pl.String).alias(c) for c in _SEASON_MEASURES)
+    return pl.concat([current, old, ped], how="diagonal")
+
 
 @dataclass
 class CaRespiratoryDashboardPipeline(Pipeline):
@@ -154,6 +223,7 @@ class CaRespiratoryDashboardPipeline(Pipeline):
     dashboard_urls = {
         "Respiratory Virus Report": "https://www.cdph.ca.gov/Programs/CID/DCDC/Pages/RespiratoryVirusReport.aspx",
         "Data download (CHHS)": "https://data.chhs.ca.gov/dataset/6724b36f-b89e-4fa7-9cbb-290526894511",
+        "Older copy to 2025-10-25, for 2023/24 (CHHS)": HISTORY_URL,
     }
 
     def _parse(self, content: bytes) -> pl.DataFrame:
@@ -170,7 +240,8 @@ class CaRespiratoryDashboardPipeline(Pipeline):
         return RawArtifact(parts={"data.csv": content})
 
     def parse(self, raw: RawArtifact, as_of: date | None = None) -> pl.DataFrame:
-        return self._parse(raw.parts["data.csv"])
+        """The live file, with the 2023/24 weeks of the older copy (read from this folder, not downloaded) appended."""
+        return with_history(self._parse(raw.parts["data.csv"]), self._parse(HISTORY_FILE.read_bytes()))
 
     def transform(self, raw: pl.DataFrame, as_of: date | None = None) -> pl.DataFrame:
         return raw
