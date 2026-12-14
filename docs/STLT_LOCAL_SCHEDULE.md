@@ -119,7 +119,7 @@ report).
 
 | Pipeline | Schedule | Served by | Requests per pull | Download per pull | Change check |
 |---|---|---|---|---|---|
-| `ca/cdph_wastewater` | change_check | CHHS portal (CKAN datastore API) | 8: 7 pages of 50,000 rows, 1 target list | 48 MB as archived (gzip on the wire, about 6.5 MB) | 1 request, 1 KB |
+| `ca/cdph_wastewater` | change_check | CHHS portal (CKAN datastore API) | 9: 7 pages of 50,000 rows, 1 target list, 1 site table (`sites.json`, a few KB, added after the measured pull) | 48 MB as archived (gzip on the wire, about 6.5 MB) | 1 request, 1 KB |
 | `ca/los_angeles_respwatch` | daily | Power BI (6 reports) | 30: 18 setup, 12 tables | 0.5 MB plus setup | none |
 | `ca/orange_county_respiratory` | daily | Power BI | 7: 3 setup, 4 tables | 0.1 MB plus setup | none |
 | `ca/respiratory_dashboard` | change_check | CHHS portal (CKAN) | 1 | 1.5 MB | 1 request, 1 KB |

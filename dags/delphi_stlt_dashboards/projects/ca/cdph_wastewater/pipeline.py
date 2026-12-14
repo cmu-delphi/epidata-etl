@@ -8,7 +8,8 @@ and PCR target, in the CDC NWSS data dictionary's columns, from every program in
 The CSV download is 458 MB (440,000 rows, about 100 columns), so the pipeline never fetches it. It reads
 the portal's datastore API instead: the respiratory targets only, eleven columns, in pages of 50,000 rows
 (the portal's maximum), plus one small request listing every target, gene target and program so an
-unknown one fails the run. Seven to eight requests, about 8 MB over the wire (gzip).
+unknown one fails the run, and one listing every site's name, counties and programs (archived for Canary's
+site-to-county table; not loaded). Eight to nine requests, about 8 MB over the wire (gzip).
 
 Loaded: PCR target concentration divided by the PMMoV concentration of the same sample (both in the
 sample's own units), as `<pathogen>_wastewater_ratio`, per site, program and day. The ratio is computed
@@ -44,6 +45,7 @@ _SEARCH = f"{_PORTAL}/api/3/action/datastore_search"
 PAGE_ROWS = 50_000
 _PAGE_PART = "page_{:03d}.json"
 _TARGETS_PART = "targets.json"
+_SITES_PART = "sites.json"
 
 #: The columns read. `hum_frac_mic_*` is PMMoV (`hum_frac_target_mic` is "pepper mild mottle virus" on every
 #: respiratory row with a value).
@@ -59,6 +61,20 @@ FIELDS: tuple[str, ...] = (
     "hum_frac_mic_conc",
     "hum_frac_mic_unit",
     "quality_flag",
+)
+
+#: The site table: one row per distinct combination, read from the loaded targets' rows only, so it lists the
+#: sites that have a `geo` here. `county_names` is the space-separated 5-digit FIPS of every county the site
+#: serves (blank for a few old sites). `population_served` is per program and can change over time, so a site
+#: can have several rows. Archived as a raw part for Canary (epidata_canary's `WastewaterSites`); the canonical
+#: schema has no place for site metadata, so nothing here is loaded.
+SITE_FIELDS: tuple[str, ...] = (
+    "site_id",
+    "label_name",
+    "county_names",
+    "county_treatmentplant",
+    "data_source",
+    "population_served",
 )
 
 #: Loaded PCR target -> measure. `fluav h1`/`h3`/`h5` are the H1, H3 and H5 haemagglutinin assays; the file
@@ -138,6 +154,19 @@ def _targets_url() -> str:
     return f"{_SEARCH}?{urlencode(params)}"
 
 
+def _sites_url() -> str:
+    params = {
+        "resource_id": _RESOURCE_ID,
+        "records_format": "csv",
+        "distinct": "true",
+        "fields": ",".join(SITE_FIELDS),
+        "filters": json.dumps({"pcr_target": sorted(MEASURES)}),
+        "sort": ",".join(SITE_FIELDS),
+        "limit": 5000,
+    }
+    return f"{_SEARCH}?{urlencode(params)}"
+
+
 def _result(content: bytes, what: str) -> dict:
     # During portal outages CKAN URLs can answer 200 with an HTML status page.
     if content.lstrip()[:15].lower().startswith((b"<!doctype html", b"<html")):
@@ -176,6 +205,22 @@ def decode_pages(parts: dict[str, bytes]) -> pl.DataFrame:
     if tuple(out.columns) != FIELDS:
         raise RuntimeError(f"ca/cdph_wastewater: columns are {out.columns}, expected {list(FIELDS)}")
     return out
+
+
+def decode_sites(content: bytes) -> pl.DataFrame:
+    """The archived site table, checked: every `SITE_FIELDS` column, a site_id on every row, and every
+    `county_names` entry a 5-digit FIPS code."""
+    sites = decode_records(content, _SITES_PART)
+    missing = set(SITE_FIELDS) - set(sites.columns)
+    if missing:
+        raise RuntimeError(f"ca/cdph_wastewater: the site table lacks columns {sorted(missing)}")
+    if sites["site_id"].is_null().any():
+        raise RuntimeError("ca/cdph_wastewater: the site table has a row without site_id")
+    codes = sites["county_names"].drop_nulls().str.split(" ").explode().drop_nulls()
+    bad = sorted({code for code in codes.to_list() if code and not (len(code) == 5 and code.isdigit())})
+    if bad:
+        raise RuntimeError(f"ca/cdph_wastewater: county_names holds codes that are not FIPS: {bad[:10]}")
+    return sites
 
 
 def check_known(targets: pl.DataFrame, data: pl.DataFrame) -> None:
@@ -275,7 +320,7 @@ class CaCdphWastewaterPipeline(Pipeline):
         return ckan_resource_token(_PORTAL, _RESOURCE_ID)
 
     def pull_raw(self, as_of: date | None = None) -> RawArtifact:
-        parts = {_TARGETS_PART: fetch_bytes(_targets_url())}
+        parts = {_TARGETS_PART: fetch_bytes(_targets_url()), _SITES_PART: fetch_bytes(_sites_url())}
         offset, total = 0, None
         while total is None or offset < total:
             content = fetch_bytes(_page_url(offset))
@@ -287,6 +332,8 @@ class CaCdphWastewaterPipeline(Pipeline):
     def parse(self, raw: RawArtifact, as_of: date | None = None) -> pl.DataFrame:
         data = decode_pages(raw.parts)
         check_known(decode_records(raw.parts[_TARGETS_PART], _TARGETS_PART), data)
+        if _SITES_PART in raw.parts:  # archives before 2026-12-14's site table have none
+            decode_sites(raw.parts[_SITES_PART])
         return data
 
     def transform(self, raw: pl.DataFrame, as_of: date | None = None) -> pl.DataFrame:

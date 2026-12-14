@@ -13,7 +13,7 @@ from datetime import date
 import polars as pl
 import pytest
 
-from projects.ca.cdph_wastewater.pipeline import FIELDS, decode_pages, sample_ratios
+from projects.ca.cdph_wastewater.pipeline import FIELDS, SITE_FIELDS, _sites_url, decode_pages, decode_sites, sample_ratios
 
 AS_OF = date(2026, 12, 14)
 SITE = "06085-001-01-00-00"
@@ -101,3 +101,28 @@ def test_pages_must_add_up_to_the_reported_total():
         decode_pages({"page_000.json": _page([row, row], 3), "page_001.json": _page([row], 4)})
     with pytest.raises(RuntimeError, match="reports 3"):
         decode_pages({"page_000.json": _page([row, row], 3)})
+
+
+def _sites(rows: list[list[str]], fields: tuple[str, ...] = SITE_FIELDS) -> bytes:
+    records = "\n".join(",".join(row) for row in rows) + "\n"
+    return json.dumps(
+        {"success": True, "result": {"total": len(rows), "fields": [{"id": f} for f in fields], "records": records}}
+    ).encode()
+
+
+def test_site_table_is_one_distinct_request_over_the_loaded_targets():
+    url = _sites_url()
+    assert "distinct=true" in url and "label_name" in url and "county_names" in url and "pcr_target" in url
+
+
+def test_site_table_keeps_county_lists_and_blank_counties_and_rejects_bad_codes():
+    rows = [
+        ["06057-001-01-00-00", '"Nevada (Tahoe-Truckee)"', "06017 06057 06061", "06057", '"CDPH Drinking Water and Radiation Lab"', "50000"],
+        ["06085-005-01-00-00", '"Santa Clara (Stanford Campus)"', "", "06085", "WastewaterSCAN", "10000"],
+    ]
+    sites = decode_sites(_sites(rows))
+    assert sites["county_names"].to_list() == ["06017 06057 06061", None]
+    with pytest.raises(RuntimeError, match="not FIPS"):
+        decode_sites(_sites([[*rows[0][:2], "Nevada", *rows[0][3:]]]))
+    with pytest.raises(RuntimeError, match="lacks columns"):
+        decode_sites(_sites([rows[0][:5]], SITE_FIELDS[:5]))

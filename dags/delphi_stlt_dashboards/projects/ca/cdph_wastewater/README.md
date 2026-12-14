@@ -9,8 +9,8 @@ resource of the same package). The same results are submitted to CDC's NWSS. Res
 The CSV download is 458 MB (440,753 rows, about 100 columns, measured 2026-12-14), so the pipeline never fetches it.
 It reads the resource through the portal's **datastore API** (`datastore_search`, `records_format=csv`): the seven
 respiratory targets only, eleven columns, sorted by `_id`, in pages of 50,000 rows (the portal's cap), plus one
-`distinct` request listing every target, gene target and program in the file. Raw parts are the unmodified JSON
-responses (`page_000.json` …, `targets.json`).
+`distinct` request listing every target, gene target and program in the file, plus one `distinct` request for the
+site table (below). Raw parts are the unmodified JSON responses (`page_000.json` …, `targets.json`, `sites.json`).
 
 | Frame | Rows read | Canonical measures | Geography, time step |
 |---|---|---|---|
@@ -52,10 +52,20 @@ same people, and ratios from different labs and matrices can't be averaged. `pop
 estimate and differs between programs at the same plant (San Leandro: 60,000 for Verily, 50,000 for WastewaterSCAN);
 a sum of it counts people twice.
 
+**The site table (`sites.json`, archived, not loaded).** One `distinct` request over the loaded targets' rows for
+`site_id`, `label_name`, `county_names`, `county_treatmentplant`, `data_source` and `population_served`
+(`SITE_FIELDS`, `_sites_url`): a few hundred rows, since population can differ by program and over time. The
+canonical schema has no place for site metadata, so it is kept as a raw part only, and `parse` checks its columns
+and that every `county_names` entry is a 5-digit FIPS code (`decode_sites`). Epidata Canary reads it to name sites
+and hang them off their counties: its `tools/wastewater_sites.py` turns a pull's `sites.json` into its checked-in
+`wastewater-sites.tsv`. Raw archives from before this request was added (2026-12-14) have no `sites.json`. Counties
+can be one, two or three per site (`06057-001-01-00-00`, Tahoe-Truckee, serves 06017, 06057 and 06061), or blank
+for five old sites.
+
 ## Cost
 
-One pull is 8 requests to the CHHS portal (a hosting platform, not CDPH's own server): 7 data pages and the target
-list. On 2026-12-14 that was 48 MB as archived (the JSON bodies, uncompressed) and about 6.5 MB on the wire
+One pull is 9 requests to the CHHS portal (a hosting platform, not CDPH's own server): 7 data pages, the target
+list and the site table (a few KB; not yet measured, since it was added after the scratch pull). On 2026-12-14 that was 48 MB as archived (the JSON bodies, uncompressed) and about 6.5 MB on the wire
 (gzip; one page measured at 1.1 MB for 8.8 MB, the rest estimated at that ratio), in 7 seconds. The change check
 is `resource_show` → `last_modified`, 1 KB (`fiftystate.common.change.ckan_resource_token`). The resource's
 `last_modified` was 2026-12-12T22:04 on 2026-12-14, so it does not move without an update; the portal says the
