@@ -1,7 +1,8 @@
 """San Francisco (CA) — weekly respiratory virus datasets on DataSF (Socrata).
 
 Three datasets, each one row per week and virus (COVID-19, Influenza, RSV):
-hospital admissions, test results and vaccinations. Details: README.md next to this file.
+hospital admissions, test results and vaccinations. COVID-19 tests before July 2025 come from a
+retired daily dataset kept beside this file. Details: README.md next to this file.
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ import io
 import logging
 from dataclasses import dataclass
 from datetime import date
+from pathlib import Path
 from typing import ClassVar
 
 import polars as pl
@@ -38,6 +40,12 @@ _DATASETS: dict[str, str] = {
     "vaccinations": "3p28-dfga",
 }
 
+#: The retired daily COVID-19 test dataset nfpa-mg4g (2020-03-01 to 2026-09-26, retired 2026-10-01), saved
+#: unmodified on 2026-12-14. It is frozen, so scheduled pulls read this copy instead of downloading it again.
+_ARCHIVE_ID = "nfpa-mg4g"
+_ARCHIVE = Path(__file__).with_name(f"{_ARCHIVE_ID}.csv")
+_ARCHIVE_COUNTS = ("tests", "pos", "neg", "indeterminate")
+
 _COUNTY_FIPS = "06075"  # San Francisco is a consolidated city and county
 
 _PATHOGENS: dict[str, str] = {"COVID-19": "covid", "Influenza": "flu", "RSV": "rsv"}
@@ -64,6 +72,34 @@ _COLUMNS: dict[str, dict[str, tuple[str, float]]] = {
 }
 
 
+def archive_weeks(daily: pl.DataFrame, before: date) -> pl.DataFrame:
+    """The archive's daily counts as `test_results` COVID-19 rows: one per Sunday-to-Saturday week, keyed by
+    its Saturday, for complete weeks ending before `before` (where the current dataset starts).
+
+    `positivity_rate` is a fraction of all tests, indeterminate included, as `test_results` defines it
+    (its `pct` column divides by positive plus negative instead).
+    """
+    days = daily.select(
+        parse_date_expr("specimen_collection_date", formats=["%Y/%m/%d"]).alias("day"),
+        *(pl.col(c).cast(pl.Int64) for c in _ARCHIVE_COUNTS),
+    )
+    if days["day"].null_count() or days["day"].is_duplicated().any():
+        raise RuntimeError(f"ca/san_francisco_respiratory: {_ARCHIVE_ID} has an unreadable or repeated date")
+    weeks = (
+        days.group_by(week_ending_expr("day", reported="end").alias("week_end"))
+        .agg(pl.len().alias("days"), pl.col("tests", "pos").sum())
+        .filter((pl.col("days") == 7) & (pl.col("week_end") < before))
+        .sort("week_end")
+    )
+    return weeks.select(
+        pl.col("week_end").dt.strftime("%Y/%m/%d").alias("week_end_date"),
+        pl.lit("COVID-19").alias("respiratory_virus"),
+        pl.col("tests").cast(pl.String).alias("total_tests"),
+        pl.col("pos").cast(pl.String).alias("positive_tests"),
+        (pl.col("pos") / pl.col("tests")).cast(pl.String).alias("positivity_rate"),
+    )
+
+
 @dataclass
 class CaSanFranciscoRespiratoryPipeline(Pipeline):
     state: str = "ca"
@@ -76,6 +112,7 @@ class CaSanFranciscoRespiratoryPipeline(Pipeline):
         "Hospital admissions (DataSF)": "https://data.sf.gov/d/ppwr-akuv",
         "Test results (DataSF)": "https://data.sf.gov/d/xtu7-vn3r",
         "Vaccinations (DataSF)": "https://data.sf.gov/d/3p28-dfga",
+        "COVID-19 tests to 2026-09-26, retired (DataSF)": "https://data.sf.gov/d/nfpa-mg4g",
     }
 
     def change_token(self) -> str | None:
@@ -98,6 +135,14 @@ class CaSanFranciscoRespiratoryPipeline(Pipeline):
 
     def to_canonical(self, frames: dict[str, pl.DataFrame], as_of: date | None = None) -> pl.DataFrame:
         pathogen = pl.col("respiratory_virus").replace_strict(_PATHOGENS, default=None)
+        # COVID-19 test history before the first week of `test_results`, from the retired daily dataset. Read
+        # here, not in `parse`: it is not part of the pull, and as a frame of its own it would be checked for
+        # staleness on every run.
+        tests = frames["test_results"]
+        first_week = tests.select(parse_date_expr("week_end_date").min()).item()
+        history = archive_weeks(pl.read_csv(_ARCHIVE, infer_schema_length=0), before=first_week)
+        frames = {**frames, "test_results": pl.concat([tests, history], how="diagonal")}
+
         parts = []
         for name, columns in _COLUMNS.items():
             df = frames[name]

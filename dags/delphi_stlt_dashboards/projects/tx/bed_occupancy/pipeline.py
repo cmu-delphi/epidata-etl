@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from datetime import date
+from pathlib import Path
 
 import polars as pl
 
@@ -17,6 +18,14 @@ from projects.tx.download import fetch_excel, parse_data_tab, parse_notes_tab
 logger = logging.getLogger("fiftystate.tx.bed_occupancy")
 
 _URL = "https://txdshsea.maps.arcgis.com/sharing/rest/content/items/a03802fa906e4ebca163ae9bd217d686/data"
+
+#: The weeks before the current file (2022-11-26 to 2024-05-11, no RSV) are in a separate DSHS item,
+#: frozen since 2025-02-11: https://txdshsea.maps.arcgis.com/sharing/rest/content/items/744cd86500b547d28c8a5cf0c7c38ba8/data
+#: It is kept in this folder byte for byte as downloaded on 2026-12-14, so a scheduled pull still makes
+#: one request. Its last week, 2024-05-11, is incomplete (4 of 18 rows missing, 22 of 42 values zero)
+#: and is dropped, with anything later.
+HISTORY_FILE = Path(__file__).with_name("history_2022-11-26_2024-05-11.xlsx")
+HISTORY_BEFORE = date(2024, 5, 11)
 
 #: `geo` is "Statewide" or a Texas Public Health Region ("PHR 1", "PHR 4/5N",
 #: ...); the statewide rollup maps to geo_level="state", the regions to
@@ -45,6 +54,21 @@ _MEASURES_BY_BED_TYPE: dict[str, dict[str, str]] = {
 }
 
 
+def with_history(current: pl.DataFrame, history_content: bytes) -> pl.DataFrame:
+    """Append the historical file's weeks before `HISTORY_BEFORE` to the current file's rows.
+
+    The historical file has no `rsv_occ` column, so its rows carry a null there, which
+    `finalize_canonical` drops: RSV simply has no rows before 2024-11-02.
+    """
+    history = parse_data_tab(history_content).filter(pl.col("week_ending").cast(pl.Date) < HISTORY_BEFORE)
+    if set(history.columns) != set(current.columns) - {"rsv_occ", "data_notes"}:
+        raise RuntimeError(f"historical columns {history.columns} do not match the current file's {current.columns}")
+    first_current = current.select(pl.col("week_ending").cast(pl.Date).min()).item()
+    if first_current is not None and first_current <= HISTORY_BEFORE:
+        raise RuntimeError(f"the current file now starts {first_current}, inside the historical weeks")
+    return pl.concat([current, history], how="diagonal_relaxed")
+
+
 @dataclass
 class TxBedOccupancyPipeline(Pipeline):
     state: str = "tx"
@@ -59,12 +83,13 @@ class TxBedOccupancyPipeline(Pipeline):
         return RawArtifact(parts={"data.xlsx": fetch_excel(_URL)})
 
     def parse(self, raw: RawArtifact, as_of: date | None = None) -> pl.DataFrame:
+        """The current file, with the frozen historical weeks (read from this folder, not downloaded) appended."""
         content = raw.parts["data.xlsx"]
         df = parse_data_tab(content)
         notes = parse_notes_tab(content)
         if notes:
             df = df.with_columns(pl.lit(notes).alias("data_notes"))
-        return df
+        return with_history(df, HISTORY_FILE.read_bytes())
 
     def transform(self, raw: pl.DataFrame, as_of: date | None = None) -> pl.DataFrame:
         return raw

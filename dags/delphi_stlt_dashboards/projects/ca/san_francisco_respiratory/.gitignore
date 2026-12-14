@@ -1,0 +1,2 @@
+# The repo-wide .gitignore excludes *.csv. This one is a frozen upstream file the pipeline reads (README).
+!/nfpa-mg4g.csv

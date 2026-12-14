@@ -9,8 +9,43 @@ vaccinations cover COVID-19 and Influenza only). The bulk CSV export of each is 
 | `hosp_admissions` | [ppwr-akuv](https://data.sf.gov/d/ppwr-akuv) | `<p>_hosp_admission_count`, `<p>_hosp_admission_rate` (per 100k), `<p>_hosp_admission_level` |
 | `test_results` | [xtu7-vn3r](https://data.sf.gov/d/xtu7-vn3r) | `<p>_test_count`, `<p>_positive_test_count`, `<p>_test_positivity_pct`, `<p>_test_positivity_level` |
 | `vaccinations` | [3p28-dfga](https://data.sf.gov/d/3p28-dfga) | `<p>_vaccine_recipient_count`, `<p>_vaccine_recipient_season_count`, `<p>_vaccine_coverage_pct` |
+| (not pulled; `nfpa-mg4g.csv` beside the pipeline) | [nfpa-mg4g](https://data.sf.gov/d/nfpa-mg4g), retired | `covid_test_count`, `covid_positive_test_count`, `covid_test_positivity_pct` for weeks before 2025-07-05 |
 
 All rows are `county` `06075`, `week`, with `reference_time` the Saturday in `week_end_date`.
+
+## COVID-19 test history before July 2025
+
+`test_results` starts with the week ending 2025-07-05. DataSF's earlier dataset,
+[nfpa-mg4g](https://data.sf.gov/d/nfpa-mg4g), has daily COVID-19 tests by `specimen_collection_date`
+(`tests`, `pos`, `neg`, `indeterminate`, `pct`) from 2020-03-01 to 2026-09-26, with no missing or repeated
+days. It was retired on 2026-10-01 and no longer changes (`data_as_of` 2026-10-01 on every row).
+
+- **Weekly, to continue `test_results`.** Days are summed into Sunday-to-Saturday weeks keyed by the
+  Saturday, complete weeks only (all of them are: the file starts on a Sunday and ends on a Saturday). Only
+  weeks ending before the first week of `test_results` are used, so `test_results` wins from 2025-07-05 on.
+  That adds 278 weeks, 2020-03-07 to 2025-06-28, to each of the three COVID-19 test measures.
+  `covid_test_positivity_level` is not extended: the archive has no activity level.
+- **Positivity is positive tests over all tests**, indeterminate included, because that is how
+  `test_results` computes `positivity_rate`. The archive's own daily `pct` is positive over positive plus
+  negative (it matches that, rounded to 3 places, on all 2,401 days), so it is not used.
+- **Checked against `test_results` where both exist** (pull of 2026-12-13, 65 overlapping weeks,
+  2025-07-05 to 2026-09-26). Tests, positives, negatives and indeterminates are equal in the 59 weeks to
+  2026-08-15, and positivity computed as positive over all tests equals `positivity_rate` in all 59. Three of
+  those weeks have indeterminate results and tell the two definitions apart: week ending 2025-08-23, 215 of
+  1,632 tests positive, 2 indeterminate, `positivity_rate` 13.1740% = 215/1632, not 13.1902% = 215/1630;
+  likewise 2025-08-30 (12.0399%) and 2025-10-25 (2.1800%). Other spot checks: 2025-07-05 1,278 / 95,
+  2025-07-12 1,375 / 133, 2025-12-27 1,825 / 21. In the six weeks from 2026-08-22 `test_results` is a little
+  higher (e.g. 849 against 821 tests for the week ending 2026-09-26): results that arrived after the archive
+  froze. The backfill ends more than a year before that.
+- **The file is kept in the repo, not downloaded.** It is frozen, so `nfpa-mg4g.csv` is the bulk CSV export
+  downloaded once on 2026-12-14 (250,134 bytes, sha256 `91b652412a0ca6c87ab1af44902296c5e08d400dbe5c19b7c36d09aea06938bd`), unmodified, and the pipeline
+  reads it in `to_canonical`. Scheduled pulls still make 3 requests. It is not in the raw archive of each
+  pull, since it was not part of the pull. A `.gitignore` here un-ignores it (the repo ignores `*.csv`). The
+  alternative was a fourth download of 0.25 MB on every pull, more than the other three together.
+- **Daily counts are not loaded.** The archive is daily, but no pipeline here publishes one quantity at both
+  a daily and a weekly step, and the API does not return `time_type`, so daily rows under the same measure
+  names would be indistinguishable from the weekly ones. Loading them would need a naming rule first (for
+  example, a separate measure name for the daily series); left until there is one.
 
 ## Decisions and open questions
 
