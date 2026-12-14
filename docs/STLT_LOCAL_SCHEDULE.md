@@ -113,12 +113,13 @@ What we know about the platforms (measured 2026-12-10):
 
 ## Every source
 
-One pull of each source, counted from the code and the raw archive of 2026-12-10. The San Luis Obispo, Ventura and San Antonio rows were measured on scratch pulls when those pipelines were added the same day. "Setup" is Power BI's
+One pull of each source, counted from the code and the raw archive of 2026-12-10. The San Luis Obispo, Ventura and San Antonio rows were measured on scratch pulls when those pipelines were added the same day. The `ca/cdph_wastewater` row was measured on a scratch pull on 2026-12-14 (7 s); its 48 MB archived per changed pull is above the 25 MB line in [Choosing a schedule](#choosing-a-schedule) and was left for a decision before it is scheduled (its README, "Cost"). "Setup" is Power BI's
 three requests per report before any table is read; their size is not in the archive (4 MB measured for one
 report).
 
 | Pipeline | Schedule | Served by | Requests per pull | Download per pull | Change check |
 |---|---|---|---|---|---|
+| `ca/cdph_wastewater` | change_check | CHHS portal (CKAN datastore API) | 8: 7 pages of 50,000 rows, 1 target list | 48 MB as archived (gzip on the wire, about 6.5 MB) | 1 request, 1 KB |
 | `ca/los_angeles_respwatch` | daily | Power BI (6 reports) | 30: 18 setup, 12 tables | 0.5 MB plus setup | none |
 | `ca/orange_county_respiratory` | daily | Power BI | 7: 3 setup, 4 tables | 0.1 MB plus setup | none |
 | `ca/respiratory_dashboard` | change_check | CHHS portal (CKAN) | 1 | 1.5 MB | 1 request, 1 KB |
