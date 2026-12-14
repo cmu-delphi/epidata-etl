@@ -20,6 +20,7 @@ each one starts from the state the previous one left.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from typing import Any
 
 import polars as pl
@@ -49,13 +50,15 @@ def fetch_session(
     workbook: str,
     view: str,
     *,
-    commands: dict[str, tuple[str, dict[str, str]]] | None = None,
+    commands: dict[str, tuple[str, dict[str, str]]] | Callable[[bytes], dict[str, tuple[str, dict[str, str]]]] | None = None,
     timeout: int = 120,
 ) -> dict[str, bytes]:
     """Open a session on `{host}/views/{workbook}/{view}`, run `commands` in order, return every response body.
 
     The first part, `LAYOUT_PART`, is the dashboard as it first loads; the
-    rest are keyed by the names in `commands`.
+    rest are keyed by the names in `commands`. `commands` may instead be a
+    function of the first part's body, for commands that name something only
+    the dashboard itself gives (a filter field whose name holds a datasource id).
     """
     root = f"{host}/vizql/w/{workbook}/v/{view}"
     http = requests.Session()
@@ -90,6 +93,8 @@ def fetch_session(
     layout.raise_for_status()
     parts = {LAYOUT_PART: layout.content}
 
+    if callable(commands):
+        commands = commands(layout.content)
     for name, (command, fields) in (commands or {}).items():
         if name == LAYOUT_PART:
             raise ValueError(f"a command cannot be named {LAYOUT_PART!r}")
@@ -114,6 +119,8 @@ def decode_session(parts: dict[str, bytes]) -> dict[str, dict[str, pl.DataFrame]
     for name in [LAYOUT_PART, *(n for n in parts if n != LAYOUT_PART)]:
         segments, worksheets = _layout_models(parts[name]) if name == LAYOUT_PART else _command_models(parts[name])
         for key, segment in segments.items():
+            if segment is None:  # a command response can list a segment it leaves as it was
+                continue
             columns: dict[str, list[Any]] = {}
             for column in segment.get("dataColumns", []):
                 columns.setdefault(column["dataType"], []).extend(column["dataValues"])

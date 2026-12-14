@@ -125,7 +125,7 @@ report).
 | `ca/riverside_respiratory` | daily | Power BI | 7: 5 setup, 1 table, 1 measure | 0.1 MB plus setup | none |
 | `ca/sacramento_respiratory` | daily | Power BI | 15: 5 setup, 9 tables, 1 measure | 0.9 MB plus setup | none |
 | `ca/san_bernardino_ili` | change_check | ArcGIS Online (3 layers) | 14 pages | 5.8 MB | 3 requests, 24 KB |
-| `ca/san_diego_respiratory` | daily | Tableau Public (3 workbooks) | 12: 5 sessions, 2 filter changes | 4.0 MB | none |
+| `ca/san_diego_respiratory` | daily | Tableau Public (4 workbooks) | 32: 9 sessions, 14 filter changes (wastewater added 2026-12-14, scratch pull: +20 requests, +3.3 MB) | 7.3 MB | none |
 | `ca/san_francisco_respiratory` | change_check | DataSF (Socrata, 3 datasets) | 3 | 0.1 MB | 3 requests, 66 KB |
 | `ca/san_luis_obispo_respiratory` | daily | Power BI (3 reports) | 12: 9 setup, 3 tables | 0.5 MB plus setup | none |
 | `ca/santa_clara_respiratory` | daily | Power BI | 12: 3 setup, 9 tables | 6.6 MB plus setup | none |
