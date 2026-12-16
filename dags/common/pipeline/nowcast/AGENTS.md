@@ -16,6 +16,13 @@ DAG factories and helpers for running the nowcast R image (`nowcast/run_nowcast.
 - `model_version.py` — `NOWCAST_MODEL_VERSION`, which every config has as `model_version` in its params, so it is in the artifact ID and the config key.
   Increase it when a change in DelphiRF or delphiNowcasters changes the predictions; the configs then write to new artifacts and the old ones stay for comparison.
   `run_nowcast.R` removes it before it calls the model; `test_nowcast_configs_have_the_current_model_version` checks every pipeline's configs.
+- `recommendations.py` — the artifacts that the API serves by default, in `nowcast_registry.recommended_artifacts`.
+  A config is recommended when it has a `recommended` key: `{"default": bool, "geo_types": [...]}` (both optional).
+  `default` marks the artifact that the API serves when the request names no artifact; the other rows are the recommended config of each nowcaster.
+  Without `geo_types`, the row has a NULL `geo_type`, which applies to the geo types that no other row of the signal names.
+  `make_nowcast_dag` calls `validate_recommendations` when the DAG file is parsed.
+  The `sync_recommendations` task runs after `run_nowcast` (also when runs fail) and replaces the rows of the DAG's source.
+  It gets each artifact ID from the registry, so a recommended config must have run once; if one has no registry row, the task fails and the table does not change.
 - `training_exclusions.py` — exclusion rules that more than one pipeline uses (the 2025 government shutdown).
   Each pipeline's nowcast and backfill DAGs must get the same `training_exclusions`, otherwise they write to different artifacts.
 - `resources.py` — pod resources from the `nowcast_pod_resources` Airflow Variable (rules that match on pipeline, source, model, signal, and geo type).

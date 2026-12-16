@@ -115,9 +115,16 @@ def make_nowcast_dag(
     *fill_methods* limits the imported rows to these ``fill_method`` values; set it
     when a geo has more than one fill method (see ``run_nowcast_container``).
 
+    After the runs, ``sync_recommendations`` writes the configs with a ``recommended``
+    key to ``nowcast_registry.recommended_artifacts`` (see ``recommendations.py``).
+    It also runs when runs fail; ``nowcasts_succeeded`` then fails the DAG run.
+
     Assign the return value to a module-level variable so Airflow's file
     scanner can discover it.
     """
+    from dags.common.pipeline.nowcast.recommendations import validate_recommendations
+
+    validate_recommendations(nowcast_configs)
     tags = [GLOBAL_CONST.TAG_ASSET_CONSUMER, pipeline_id] + (extra_tags or [])
     versioned_schema = f"{pipeline_id}_versioned"
     split_configs = split_geo_groups(nowcast_configs)
@@ -203,6 +210,22 @@ def make_nowcast_dag(
                 fill_methods=fill_methods,
             )
 
+        # all_done: run_nowcast.R registers the artifact before the fit, so a failed fit still has its registry row.
+        @task(trigger_rule="all_done")
+        def sync_recommendations():
+            from dags.common.pipeline.hooks.postgres_hook_delphi import PostgresHookDelphi
+            from dags.common.pipeline.nowcast import recommendations
+
+            hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
+            recommendations.sync_recommendations(
+                hook, source or pipeline_id, nowcast_configs, preferred_dow, training_exclusions
+            )
+
+        # Leaf with all_success: sync_recommendations succeeds after failed runs, so the run state needs this task.
+        @task
+        def nowcasts_succeeded():
+            pass
+
         # Teardown: it also frees the backfill slot when the run fails, and the run state ignores it.
         @teardown
         def dequeue_backfill_events(**context):
@@ -216,5 +239,7 @@ def make_nowcast_dag(
         registry_ready = init_nowcast_registry()
         expanded = run_nowcast.expand_kwargs(config)
         config >> registry_ready >> expanded >> dequeue_backfill_events().as_teardown(setups=config)
+        expanded >> sync_recommendations()
+        expanded >> nowcasts_succeeded()
 
     return dag_obj

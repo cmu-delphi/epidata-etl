@@ -9,6 +9,7 @@ import pytest
 
 from dags.common.pipeline.nowcast.dag import config_key, split_geo_groups
 from dags.common.pipeline.nowcast.model_version import NOWCAST_MODEL_VERSION
+from dags.common.pipeline.nowcast.recommendations import recommended_rows
 from dags.common.pipeline.nowcast.registry import (
     DEFAULT_PROBS,
     drop_nowcasts,
@@ -100,6 +101,23 @@ def test_nowcast_configs_have_the_current_model_version():
         if config["params"].get("model_version") != NOWCAST_MODEL_VERSION
     ]
     assert outdated == []
+
+
+def test_nowcast_signals_have_a_default_for_all_geo_types():
+    """cast-api serves no rows by default for a signal or geo type without a default recommendation."""
+    configs = {
+        name: value for name, value in _pipeline_nowcast_constants().items() if name.endswith("NOWCAST_CONFIGS")
+    }
+    assert configs
+    without_default = [
+        f"{name}: {signal}"
+        for name, value in configs.items()
+        for signal in sorted({config["signal"] for config in value})
+        if not any(
+            row["signal"] == signal and row["is_default"] and row["geo_type"] is None for row in recommended_rows(value)
+        )
+    ]
+    assert without_default == []
 
 
 def test_registry_params_equals_the_run_nowcast_r_registry_row(pg_hook_delphi):

@@ -108,25 +108,37 @@ AUTODELPHIRF_DAILY_PARAMS = {
     "min_pool_rows": 200,
     "genuine_training": "fallback",
 }
-# Variant for later evaluation: RevRoute pools the never-reported lags, instead
-# of one pool per lag ("single", the default of run_autodelphirf).
+# RevRoute pools the never-reported lags, instead of one pool per lag ("single",
+# the default of run_autodelphirf). It is the recommended AutoDelphiRF config.
 AUTODELPHIRF_DAILY_REVROUTE_PARAMS = {**AUTODELPHIRF_DAILY_PARAMS, "unreported_pooling": "revroute"}
 
 # ref_lag 28 is the target lag that AutoDelphiRF diagnoses for NHSN. DelphiRF runs with both target lags.
-NOWCAST_CONFIGS = [
-    {**_NOWCAST_BASE, "params": {**_NOWCAST_BASE["params"], "ref_lag": ref_lag}, "signal": signal}
-    for ref_lag in [182, 28]
-    for signal in NOWCAST_SIGNALS
-] + [
-    {
-        "model": "autodelphirf",
-        "geo_groups": _NOWCAST_BASE["geo_groups"],
-        "params": params,
-        "signal": signal,
-    }
-    for params in [AUTODELPHIRF_DAILY_PARAMS, AUTODELPHIRF_DAILY_REVROUTE_PARAMS]
-    for signal in NOWCAST_SIGNALS
-]
+NOWCAST_CONFIGS = (
+    [
+        {**_NOWCAST_BASE, "params": {**_NOWCAST_BASE["params"], "ref_lag": ref_lag}, "signal": signal}
+        for ref_lag in [182, 28]
+        for signal in NOWCAST_SIGNALS
+    ]
+    + [
+        {
+            "model": "autodelphirf",
+            "geo_groups": _NOWCAST_BASE["geo_groups"],
+            "params": AUTODELPHIRF_DAILY_PARAMS,
+            "signal": signal,
+        }
+        for signal in NOWCAST_SIGNALS
+    ]
+    + [
+        {
+            "model": "autodelphirf",
+            "geo_groups": _NOWCAST_BASE["geo_groups"],
+            "params": AUTODELPHIRF_DAILY_REVROUTE_PARAMS,
+            "signal": signal,
+            "recommended": {"default": True},
+        }
+        for signal in NOWCAST_SIGNALS
+    ]
+)
 
 # Ignore these files during backfill. These can either be temporary or permanent
 # workarounds. Try to annotate a quick reason why files are ignored.
