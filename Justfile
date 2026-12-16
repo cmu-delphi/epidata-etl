@@ -9,9 +9,9 @@
 # of .dev.env is suggested in most cases.
 env_dir := ".env"
 env_file := ".dev.env"
-# Git-ignored file of private/secret Airflow Connections, in Airflow's native
-# connections-export format. Loaded by `load-airflow-connections`.
-conn_file := ".airflow_connections.local.yaml"
+# Private/secret Airflow Connections, in Airflow's native connections-export
+# format, read and written through tools/secrets (see docs/secrets.md).
+secrets := "tools/secrets"
 
 #
 # Astronomer controls
@@ -220,8 +220,8 @@ touch-env:
 reload-settings-yaml:
     astro dev object import
 
-# Load private/secret Airflow Connections into a running stack from a git-ignored
-# YAML file, no restart required. Uses Airflow's native bulk import inside the
+# Load private/secret Airflow Connections into a running stack from the
+# `airflow_connections` secret (tools/secrets), no restart required. Uses Airflow's native bulk import inside the
 # dag-processor container — NOT `astro dev object import`, which silently ignores
 # a non-default --settings-file. The file is Airflow's connections-export format
 # (a map keyed by conn_id), so multi-line secrets like PEM keys go in YAML block
@@ -231,9 +231,9 @@ reload-settings-yaml:
 load-airflow-connections:
     #!/usr/bin/env bash
     set -euo pipefail
-    if [ ! -f {{conn_file}} ]; then
-        echo "{{conn_file}} not found — nothing to load."
-        echo "Create it (git-ignored) with 'just dump-airflow-connections'."
+    if ! {{secrets}} exists airflow_connections; then
+        echo "No airflow_connections secret found — nothing to load."
+        echo "Create it with 'just dump-airflow-connections'."
         exit 0
     fi
 
@@ -244,26 +244,25 @@ load-airflow-connections:
     # sticky /tmp). mktemp gives a unique, exec-user-owned path; the .yaml suffix
     # matters because `connections import` infers the format from the extension.
     tmp=$(docker exec "$cid" mktemp --suffix=.yaml)
-    docker exec -i "$cid" sh -c "cat > $tmp" < {{conn_file}}
+    trap 'docker exec "$cid" rm -f "$tmp"' EXIT
+    {{secrets}} read airflow_connections | docker exec -i "$cid" sh -c "cat > $tmp"
     out=$(docker exec "$cid" airflow connections import --overwrite "$tmp" 2>&1)
-    docker exec "$cid" rm -f "$tmp"
     # Surface just the per-connection result lines; drop the alembic/plugin noise.
     echo "$out" | grep -E '^Imported connection' || echo "$out"
 
 # Dump all currently-defined Airflow Connections from the running stack into the
-# git-ignored secrets file — seed it after wiring connections up in the UI, or
+# `airflow_connections` secret — seed it after wiring connections up in the UI, or
 # refresh it whenever they change. Exports to a file inside the container because
 # `connections export -` interleaves CLI logs into stdout; we cat the clean file
-# back out. Writes via a temp file so a failed dump can't clobber a good one.
+# back out. Nothing is stored unless the dump succeeds, so a failure can't clobber a good one.
 dump-airflow-connections:
     #!/usr/bin/env bash
     set -euo pipefail
     cid=$(just _cid dag-processor)
 
-    tmp=$(mktemp)
-    docker exec "$cid" sh -c 'f=$(mktemp --suffix=.yaml); airflow connections export "$f" >/dev/null 2>&1; cat "$f"; rm -f "$f"' > "$tmp"
-    mv "$tmp" {{conn_file}}
-    echo "Wrote $(grep -cE '^[^[:space:]]' {{conn_file}}) connections to {{conn_file}}"
+    data=$(docker exec "$cid" sh -c 'f=$(mktemp --suffix=.yaml); airflow connections export "$f" >/dev/null 2>&1; cat "$f"; rm -f "$f"')
+    printf '%s\n' "$data" | {{secrets}} write airflow_connections
+    echo "Wrote $(printf '%s\n' "$data" | grep -cE '^[^[:space:]]') connections."
 
 format:
     uv run ruff check --fix dags tests

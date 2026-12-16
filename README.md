@@ -200,6 +200,8 @@ Recommended workflow:
 # git-ignored file (one-time; repeat whenever you add or change a connection):
 just dump-airflow-connections
 
+# (Optionally keep the file encrypted at rest instead: see docs/secrets.md.)
+
 # They now reload automatically on `just start-astro-all` / `just respawn-astro-all`,
 # or any time without a restart with:
 just load-airflow-connections
