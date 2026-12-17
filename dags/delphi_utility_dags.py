@@ -291,13 +291,16 @@ def cleanup_pipeline_runs():
             print("No versioned tables with pipeline_run_id found; skipping to avoid deleting all pipeline_runs.")
             return
         _ensure_pipeline_runs_index(pg_hook, tables)
-        # A run is orphaned when no versioned table references its pipeline_run_id.
+        # A run is orphaned when it finished and no versioned table references its pipeline_run_id.
+        # Unfinished runs can still have rows in the latest table, which the helper does not count.
+        # reconcile-dead-runs.sql finds them through these rows, so leave them to the next ingest
+        # or to sweep_unfinished_pipeline_runs.
         clauses = " AND ".join(
             f"NOT EXISTS (SELECT 1 FROM {schema}.{table} ref WHERE ref.pipeline_run_id = pr.pipeline_run_id)"
             for schema, table in tables
         )
         print(f"Deleting orphaned pipeline_runs (no referencing row across {len(tables)} versioned tables)")
-        pg_hook.run(f"DELETE FROM versioning.pipeline_runs pr WHERE {clauses}")
+        pg_hook.run(f"DELETE FROM versioning.pipeline_runs pr WHERE pr.finished_at IS NOT NULL AND {clauses}")
         print("Done.")
 
     cleanup()
