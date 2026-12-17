@@ -32,6 +32,8 @@ from dags.common.pipeline.task_groups.versioning import (
     grant_schema_permissions,
 )
 
+VERSIONING_SQL_DIR = Path(GLOBAL_CONST.BASE_SQL_PATH) / "common" / "versioning"
+
 
 def _discover_versioned_pipeline_ids() -> list[str]:
     """Return PIPELINE_IDs for every delphi_* package that uses make_versioning_tasks."""
@@ -372,7 +374,7 @@ def sweep_unfinished_pipeline_runs():
             runs_by_table.setdefault((dag_name, version_table_name), []).append(run_id)
         for (dag_name, version_table_name), run_ids in runs_by_table.items():
             sql = PostgresHookDelphi.render_sql(
-                Path(GLOBAL_CONST.BASE_SQL_PATH) / "common" / "versioning" / "reconcile-dead-runs.sql",
+                VERSIONING_SQL_DIR / "reconcile-dead-runs.sql",
                 {"dag_schema": dag_name, "version_table_name": version_table_name, "run_ids": run_ids},
                 context,
             )
@@ -429,11 +431,10 @@ refresh_metadata_tables()
 
 def _rebuild_metadata_tables(pg_hook, context):
     params = context["params"]
-    sql_dir = Path(GLOBAL_CONST.BASE_SQL_PATH) / "common" / "versioning"
     sql = PostgresHookDelphi.render_sql(
-        sql_dir / "metadata.sql", params | {"metadata_rebuild": True}, context
+        VERSIONING_SQL_DIR / "metadata.sql", params | {"metadata_rebuild": True}, context
     ) + PostgresHookDelphi.render_sql(
-        sql_dir / "update-time.sql", params | {"update_time_column": "metadata_update_time"}, context
+        VERSIONING_SQL_DIR / "update-time.sql", params | {"update_time_column": "metadata_update_time"}, context
     )
     print(f"Rebuilding metadata tables for {params['dag_schema']}_versioned.{params['version_table_name']}")
     pg_hook.run(sql)
@@ -525,9 +526,8 @@ def clip_versioned_table():
                 "Pause the pipeline and its backfill and let them drain (or clear_run_queue) first."
             )
 
-        sql_path = Path(GLOBAL_CONST.BASE_SQL_PATH) / "common" / "versioning" / "clip.sql"
         print(f"Clipping {pipeline_id}_versioned.{table} from {params['cutoff']} (dry_run={params['dry_run']})")
-        pg_hook.run(PostgresHookDelphi.render_sql(sql_path, params, context))
+        pg_hook.run(PostgresHookDelphi.render_sql(VERSIONING_SQL_DIR / "clip.sql", params, context))
 
     @task
     def finish(**context):

@@ -354,9 +354,15 @@ CLIP_CASES = [(s, c) for s in SCENARIOS for c in _clip_cutoffs(s.files)]
 def _snapshot(pg_hook, params: dict) -> dict[str, pl.DataFrame]:
     p = params["params"]
     table = f"{p['dag_schema']}_versioned.{p['version_table_name']}"
+    tables = {
+        "versioned": table,
+        "audit": f"{table}_audit",
+        "latest": f"{p['dag_schema']}_versioned.latest_{p['version_table_name']}",
+        "pipeline_runs": f"{p['pipeline_run_schema']}.pipeline_runs",
+    }
     return {
-        t: cast("pl.DataFrame", get_table_data(pg_hook, t, "polars")).sort(pl.all())
-        for t in (table, f"{table}_audit", f"{p['pipeline_run_schema']}.pipeline_runs")
+        role: cast("pl.DataFrame", get_table_data(pg_hook, name, "polars")).sort(pl.all())
+        for role, name in tables.items()
     }
 
 
@@ -387,10 +393,10 @@ def test_clip_restores_state_before_cutoff(pg_hook_delphi, scenario: Scenario, c
     # After a pre-cutoff patch or same-date re-pull, a reopened row can be credited to a neighbouring run.
     pre = [f.report_ts_nominal for f in scenario.files if f.report_ts_nominal < cutoff]
     if not all(a < b for a, b in zip(pre, pre[1:])):
-        main = next(iter(expected))
-        expected[main], actual[main] = (
-            df.drop("pipeline_run_id", "report_ts_actual").sort(pl.all()) for df in (expected[main], actual[main])
-        )
+        for t in ("versioned", "latest"):
+            expected[t], actual[t] = (
+                df.drop("pipeline_run_id", "report_ts_actual").sort(pl.all()) for df in (expected[t], actual[t])
+            )
     for t in expected:
         assert actual[t].equals(expected[t]), f"{t} differs after clipping at {cutoff}"
 
