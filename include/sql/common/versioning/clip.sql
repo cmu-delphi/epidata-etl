@@ -134,6 +134,8 @@ BEGIN
     RAISE NOTICE '{{ table }}: deleted % pipeline_runs', n;
 
     -- 5. Rebuild the latest table. Tables that predate it have none, so skip them.
+    -- latest.sql (rebuild mode) and reconcile-dead-runs.sql also copy open rows into
+    -- the latest table. If you change the open-row filter, change it there too.
     IF to_regclass('{{ params.dag_schema }}_versioned.{{ latest_name }}') IS NOT NULL THEN
         SELECT string_agg(quote_ident(column_name), ', ' ORDER BY ordinal_position) INTO latest_columns
         FROM information_schema.columns

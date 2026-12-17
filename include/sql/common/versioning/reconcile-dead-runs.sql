@@ -68,6 +68,8 @@ BEGIN
         RAISE NOTICE '{{ versioned_schema }}.{{ latest_name }}: removed % row(s) of unfinished runs', n;
 
         IF n > 0 THEN
+            -- latest.sql (rebuild mode) and clip.sql (step 5) also copy open rows into
+            -- the latest table. If you change the open-row filter, change it there too.
             EXECUTE format(
                 'INSERT INTO %1$s (%2$s) SELECT %3$s FROM {{ versioned_schema }}.{{ params.version_table_name }} v '
                 'WHERE v.report_ts_nominal_end IS NULL AND NOT v.is_deleted '
