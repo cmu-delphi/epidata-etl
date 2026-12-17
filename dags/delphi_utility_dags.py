@@ -184,6 +184,8 @@ def drop_versioning_tables():
             )
             delete_sql = "DELETE FROM versioning.pipeline_runs WHERE dag_name = %s AND version_table_name = %s"
             update_times_sql = "DELETE FROM versioning.update_times WHERE dag_name = %s AND version_table_name = %s"
+            # run_queue calls the versioned table name `source`.
+            run_queue_sql = "DELETE FROM versioning.run_queue WHERE dag_id = %s AND source = %s"
             delete_params = (pipeline_id, version_table_name)
             count_sql = "SELECT COUNT(*) FROM versioning.pipeline_runs WHERE dag_name = %s AND version_table_name = %s"
         else:
@@ -201,6 +203,7 @@ def drop_versioning_tables():
             )
             delete_sql = "DELETE FROM versioning.pipeline_runs WHERE dag_name = %s"
             update_times_sql = "DELETE FROM versioning.update_times WHERE dag_name = %s"
+            run_queue_sql = "DELETE FROM versioning.run_queue WHERE dag_id = %s"
             delete_params = (pipeline_id,)
             count_sql = "SELECT COUNT(*) FROM versioning.pipeline_runs WHERE dag_name = %s"
 
@@ -210,8 +213,11 @@ def drop_versioning_tables():
         count = pg_hook.get_first(count_sql, parameters=delete_params)
         rows_to_delete = count[0] if count else 0
         pg_hook.run(delete_sql, parameters=delete_params)
-        if pg_hook.get_first("SELECT to_regclass('versioning.update_times')")[0] is not None:
-            pg_hook.run(update_times_sql, parameters=delete_params)
+        # Stale queue entries would hold up the next ingest until they time out.
+        # Both tables are created lazily, so they may not exist.
+        for table_name, cleanup_sql in (("update_times", update_times_sql), ("run_queue", run_queue_sql)):
+            if pg_hook.get_first("SELECT to_regclass(%s)", parameters=(f"versioning.{table_name}",))[0] is not None:
+                pg_hook.run(cleanup_sql, parameters=delete_params)
         target = f"dag_name = '{pipeline_id}'"
         if version_table_name:
             target += f", version_table_name = '{version_table_name}'"
