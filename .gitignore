@@ -20,6 +20,7 @@ _wip*
 airflow.cfg
 # Private/secret connection definitions imported via `just load-airflow-connections`.
 .airflow_connections.local.yaml
+.airflow_connections.local.enc.yaml
 airflow_login.py
 dbinit.py
 initdb.py
