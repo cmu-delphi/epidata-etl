@@ -393,3 +393,13 @@ def test_clip_restores_state_before_cutoff(pg_hook_delphi, scenario: Scenario, c
         )
     for t in expected:
         assert actual[t].equals(expected[t]), f"{t} differs after clipping at {cutoff}"
+
+    versioned_table = f"{params['params']['dag_schema']}_versioned.{params['params']['version_table_name']}"
+    latest_columns = "report_ts_nominal_start, key, value, pipeline_run_id, report_ts_actual"
+    open_rows = pg_hook_delphi.get_records(
+        f"SELECT {latest_columns} FROM {versioned_table} WHERE report_ts_nominal_end IS NULL AND NOT is_deleted"
+    )
+    latest_rows = pg_hook_delphi.get_records(
+        f"SELECT {latest_columns} FROM {params['params']['dag_schema']}_versioned.latest_{params['params']['version_table_name']}"
+    )
+    assert sorted(latest_rows) == sorted(open_rows), f"latest table does not match the open rows after clip at {cutoff}"

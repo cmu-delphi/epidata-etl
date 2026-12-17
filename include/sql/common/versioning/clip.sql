@@ -10,6 +10,8 @@
 -- 2. Rows the clipped runs created (start >= cutoff) are deleted.
 -- 3. Audit rows the clipped runs wrote are deleted.
 -- 4. The clipped pipeline_runs rows are deleted.
+-- 5. The latest table, if there is one, is rebuilt from the open rows, which are now
+--    the state before the cutoff. Its upsert cannot undo the clipped runs.
 -- The guards raise, rolling everything back, if an assumption fails.
 -- With dry_run, it checks the guards and reports counts, but changes nothing.
 --
@@ -20,6 +22,7 @@
 {% set table = params.dag_schema ~ '_versioned.' ~ params.version_table_name -%}
 {% set audit = table ~ '_audit' -%}
 {% set runs = (params.pipeline_run_schema | default('versioning')) ~ '.pipeline_runs' -%}
+{% set latest_name = 'latest_' ~ params.version_table_name -%}
 {% set this_table = "dag_name = '" ~ params.dag_schema ~ "' AND version_table_name = '" ~ params.version_table_name ~ "'" -%}
 
 DO $$
@@ -29,6 +32,7 @@ DECLARE
     first_clipped INT;
     part REGCLASS;
     n BIGINT;
+    latest_columns TEXT;
 BEGIN
     CREATE TEMP TABLE clip_runs ON COMMIT DROP AS
         SELECT pipeline_run_id FROM {{ runs }}
@@ -116,6 +120,7 @@ BEGIN
     RAISE NOTICE '{{ table }}: % % audit rows', CASE WHEN dry_run THEN 'would delete' ELSE 'deleted' END, n;
 
     IF dry_run THEN
+        RAISE NOTICE '{{ table }}: would rebuild the latest table';
         RETURN;
     END IF;
 
@@ -127,4 +132,25 @@ BEGIN
     DELETE FROM {{ runs }} WHERE pipeline_run_id IN (SELECT pipeline_run_id FROM clip_runs);
     GET DIAGNOSTICS n = ROW_COUNT;
     RAISE NOTICE '{{ table }}: deleted % pipeline_runs', n;
+
+    -- 5. Rebuild the latest table. Tables that predate it have none, so skip them.
+    IF to_regclass('{{ params.dag_schema }}_versioned.{{ latest_name }}') IS NOT NULL THEN
+        SELECT string_agg(quote_ident(column_name), ', ' ORDER BY ordinal_position) INTO latest_columns
+        FROM information_schema.columns
+        WHERE table_schema = '{{ params.dag_schema }}_versioned' AND table_name = '{{ latest_name }}';
+
+        -- DELETE, not TRUNCATE: TRUNCATE takes an ACCESS EXCLUSIVE lock and blocks readers.
+        DELETE FROM {{ params.dag_schema }}_versioned.{{ latest_name }};
+        EXECUTE format(
+            'INSERT INTO {{ params.dag_schema }}_versioned.{{ latest_name }} (%1$s) SELECT %1$s FROM {{ table }} '
+            'WHERE report_ts_nominal_end IS NULL AND NOT is_deleted',
+            latest_columns);
+        GET DIAGNOSTICS n = ROW_COUNT;
+        RAISE NOTICE '{{ table }}: rebuilt the latest table with % rows', n;
+
+        INSERT INTO {{ runs | replace('.pipeline_runs', '.update_times') }}
+            (dag_name, version_table_name, latest_update_time)
+        VALUES ('{{ params.dag_schema }}', '{{ params.version_table_name }}', clock_timestamp())
+        ON CONFLICT (dag_name, version_table_name) DO UPDATE SET latest_update_time = EXCLUDED.latest_update_time;
+    END IF;
 END $$;
