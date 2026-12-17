@@ -10,7 +10,7 @@
 -- 2. Rows the clipped runs created (start >= cutoff) are deleted.
 -- 3. Audit rows the clipped runs wrote are deleted.
 -- 4. The clipped pipeline_runs rows are deleted.
--- 5. The latest table, if there is one, is rebuilt from the open rows, which are now
+-- 5. The update_times row is stamped, and the latest table, if there is one, is rebuilt from the open rows, which are now
 --    the state before the cutoff. Its upsert cannot undo the clipped runs.
 -- The guards raise, rolling everything back, if an assumption fails.
 -- With dry_run, it checks the guards and reports counts, but changes nothing.
@@ -147,10 +147,19 @@ BEGIN
             latest_columns);
         GET DIAGNOSTICS n = ROW_COUNT;
         RAISE NOTICE '{{ table }}: rebuilt the latest table with % rows', n;
+    END IF;
 
+    -- The versioned table changed, and so did the latest table if there is one. Tables that
+    -- predate update_times have no row to stamp.
+    IF to_regclass('{{ runs | replace('.pipeline_runs', '.update_times') }}') IS NOT NULL THEN
         INSERT INTO {{ runs | replace('.pipeline_runs', '.update_times') }}
-            (dag_name, version_table_name, latest_update_time)
-        VALUES ('{{ params.dag_schema }}', '{{ params.version_table_name }}', clock_timestamp())
-        ON CONFLICT (dag_name, version_table_name) DO UPDATE SET latest_update_time = EXCLUDED.latest_update_time;
+            (dag_name, version_table_name, archive_update_time, latest_update_time)
+        VALUES (
+            '{{ params.dag_schema }}', '{{ params.version_table_name }}', clock_timestamp(),
+            CASE WHEN to_regclass('{{ params.dag_schema }}_versioned.{{ latest_name }}') IS NOT NULL
+                 THEN clock_timestamp() END)
+        ON CONFLICT (dag_name, version_table_name) DO UPDATE SET
+            archive_update_time = EXCLUDED.archive_update_time,
+            latest_update_time = COALESCE(EXCLUDED.latest_update_time, {{ runs | replace('.pipeline_runs', '.update_times') }}.latest_update_time);
     END IF;
 END $$;

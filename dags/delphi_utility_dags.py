@@ -520,7 +520,11 @@ def clip_versioned_table():
             return
         pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
         table = f"{params['dag_schema']}_versioned.{params['version_table_name']}"
-        for t in (table, f"{table}_audit"):
+        latest = f"{params['dag_schema']}_versioned.latest_{params['version_table_name']}"
+        tables = [table, f"{table}_audit"]
+        if pg_hook.get_first("SELECT to_regclass(%s)", parameters=(latest,))[0] is not None:
+            tables.append(latest)
+        for t in tables:
             print(f"VACUUM (ANALYZE) {t}")
             pg_hook.run(f"VACUUM (ANALYZE) {t}", autocommit=True)
         _rebuild_metadata_tables(pg_hook, context)

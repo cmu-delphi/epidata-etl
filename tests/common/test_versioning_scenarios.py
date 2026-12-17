@@ -403,3 +403,10 @@ def test_clip_restores_state_before_cutoff(pg_hook_delphi, scenario: Scenario, c
         f"SELECT {latest_columns} FROM {params['params']['dag_schema']}_versioned.latest_{params['params']['version_table_name']}"
     )
     assert sorted(latest_rows) == sorted(open_rows), f"latest table does not match the open rows after clip at {cutoff}"
+    stamps = pg_hook_delphi.get_first(
+        f"SELECT archive_update_time, latest_update_time FROM {params['params']['pipeline_run_schema']}.update_times"
+        f" WHERE dag_name = '{params['params']['dag_schema']}'"
+        f" AND version_table_name = '{params['params']['version_table_name']}'"
+    )
+    assert stamps is not None
+    assert all(t is not None for t in stamps), "clip must stamp archive_update_time and latest_update_time"
