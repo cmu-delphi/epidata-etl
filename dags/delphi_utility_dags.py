@@ -247,6 +247,7 @@ def _versioned_tables_referencing_pipeline_runs(pg_hook):
         JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = 'pipeline_run_id' AND NOT a.attisdropped
         WHERE n.nspname ~ '_versioned$'
           AND c.relkind IN ('r', 'p')
+          AND c.relname !~ '^latest_'
           AND NOT EXISTS (SELECT 1 FROM pg_inherits i WHERE i.inhrelid = c.oid)
         """,
     )
@@ -324,9 +325,12 @@ def sweep_unfinished_pipeline_runs():
 
     run_versioning_ingest registers the run in one transaction and stamps
     finished_at in the transaction that commits the data, so a run that is
-    old and still has finished_at NULL died in between. Rows that do have
-    referencing versioned rows are reported but never deleted, since backfill
-    tables run without the FK that would otherwise block the delete.
+    old and still has finished_at NULL died in between. Deleting such a run also
+    restores the latest-table rows that it wrote (reconcile-dead-runs.sql). The
+    next ingest of a table does the same, so this DAG is for tables that are not
+    ingested again. Rows that do have referencing versioned rows are reported but
+    never deleted, since backfill tables run without the FK that would otherwise
+    block the delete.
     """
 
     @task
@@ -362,10 +366,17 @@ def sweep_unfinished_pipeline_runs():
         if params["dry_run"] or not victims:
             print(f"{len(victims)} unfinished run(s) older than {age}h; dry_run={params['dry_run']}.")
             return
-        pg_hook.run(
-            f"DELETE FROM versioning.pipeline_runs pr WHERE {stale} AND {unreferenced}",
-            parameters=(age,),
-        )
+        # reconcile-dead-runs.sql also restores the latest rows that these runs wrote.
+        runs_by_table = {}
+        for run_id, dag_name, version_table_name, *_ in victims:
+            runs_by_table.setdefault((dag_name, version_table_name), []).append(run_id)
+        for (dag_name, version_table_name), run_ids in runs_by_table.items():
+            sql = PostgresHookDelphi.render_sql(
+                Path(GLOBAL_CONST.BASE_SQL_PATH) / "common" / "versioning" / "reconcile-dead-runs.sql",
+                {"dag_schema": dag_name, "version_table_name": version_table_name, "run_ids": run_ids},
+                context,
+            )
+            pg_hook.run(sql)
         print(f"Deleted {len(victims)} unfinished run(s) older than {age}h.")
 
     sweep()
