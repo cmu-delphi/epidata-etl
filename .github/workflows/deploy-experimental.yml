@@ -129,15 +129,3 @@ jobs:
               echo "$response"
               exit 1
           fi
-      # Rebuild the geo crosswalk tables on every deploy so schema/data changes in
-      # the deploy take effect. The rebuild is destructive (drop + recreate), so
-      # block on the run via `etl airflow trigger`; a failed reload fails the deploy.
-      - name: Set up uv Python manager
-        uses: astral-sh/setup-uv@v7
-        with:
-          version: "0.13.6"
-      - name: Install dependencies
-        run: |
-          uv sync --locked --extra dev
-      - name: Reload geo crosswalk tables
-        run: uv run tools/etl.py airflow trigger geomap --quiet-window --wait
