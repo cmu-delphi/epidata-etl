@@ -148,12 +148,13 @@ def _run_transaction(pg_hook, steps: list[tuple[str, str]], report_ts_nominal: s
 
 
 def run_versioning_ingest(pg_hook, params, context):
-    """Run the versioning ingest in three transactions, each committed on its own.
+    """Run the versioning ingest in four transactions, each committed on its own.
 
+    0. Clean up after earlier runs of this table that never finished, with
+       reconcile-dead-runs.sql (see below).
     1. Register the run with ingest-setup.sql. Committing it releases the shared
        advisory lock in ingest-setup.sql before the bulk work begins. A failure
-       later leaves the row behind with finished_at NULL; the
-       sweep_unfinished_pipeline_runs DAG removes those.
+       later leaves the row behind with finished_at NULL.
     2. In-order runs only: upsert the latest table with latest.sql. This is fast
        (the latest table holds only current values), so latest data is readable
        long before step 3 finishes.
@@ -168,8 +169,11 @@ def run_versioning_ingest(pg_hook, params, context):
     max_active_tis_per_dag=1 is what stops two runs of the same DAG from
     interleaving registration and ingest.
 
-    If step 3 fails, the latest table is ahead of the versioned table until a
-    retry. A retry finds no change in step 2 and catches the versioned table up.
+    If step 3 fails, the latest table is ahead of the versioned table and the run
+    stays unfinished. The next ingest of this table starts with step 0, which
+    restores those latest rows from the versioned table and deletes the run's
+    pipeline_runs row. Step 2 then redoes the change under the new run id.
+    sweep_unfinished_pipeline_runs does the same for tables that are not ingested again.
 
     DDL (initialize.sql + triggers.sql) is handled by the upstream
     versioning_setup_task, which runs in its own transaction before this.
@@ -181,6 +185,9 @@ def run_versioning_ingest(pg_hook, params, context):
 
     logger.info("Running versioning ingest with params", **params)
 
+    # A run that died after registering would trip the ledger check and skew
+    # ingest-setup.sql, so clean it up first.
+    _run_transaction(pg_hook, [("reconcile_dead_runs", _render("reconcile-dead-runs.sql"))], report_ts_nominal)
     _check_versioning_ledger(pg_hook, params)
 
     is_latest, current_pipeline_id, next_pipeline_ts = _run_transaction(
