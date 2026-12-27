@@ -1,6 +1,8 @@
 # epidata-etl
 in general, for running python in this project use `uv run` rather than the system python
 
+Never commit the names of the claims, nickel, or quartz vendors in the repository.
+
 ## Layout
 
 - DAGs live in `dags/`. Shared operators, task groups, and utilities live in `dags/common/`; check there before writing new abstractions.

@@ -623,9 +623,11 @@ def clear_run_queue():
             print(f"{len(rows)} matching row(s); dry_run={params['dry_run']}.")
             return
         # Delete by the listed primary keys so only the printed rows go.
+        # psycopg3 binds parameters on the server, so a Python tuple cannot expand into an IN list.
         pg_hook.run(
-            "DELETE FROM versioning.run_queue WHERE (dag_id, source, queue_key) IN %s",
-            parameters=(tuple(row[:3] for row in rows),),
+            "DELETE FROM versioning.run_queue WHERE (dag_id, source, queue_key) IN "
+            "(SELECT * FROM unnest(%s::text[], %s::text[], %s::text[]))",
+            parameters=[list(column) for column in zip(*(row[:3] for row in rows))],
         )
         print(f"Deleted {len(rows)} row(s) from versioning.run_queue.")
 
