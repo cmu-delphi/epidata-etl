@@ -1,8 +1,8 @@
--- The manager rebuilds every crosswalk from scratch on each run. The schema
--- itself is created centrally (see create_schemas.sql), so here we drop only the
--- crosswalk objects we own — the registry plus every per-version/staging table
--- (named crosswalk_*) — rather than dropping the whole schema out from under
--- anything else that might share it.
+-- Loaded crosswalk versions are left in place: running DAGs read them, and the
+-- load step swaps a changed version in atomically. The schema itself is created
+-- centrally (see create_schemas.sql). Here we only drop staging tables
+-- (crosswalk_raw_*, plus their aggregates) left behind by a failed run, and
+-- create the registry if it is missing.
 DO $$
 DECLARE
     tbl text;
@@ -11,7 +11,7 @@ BEGIN
         SELECT tablename
         FROM pg_tables
         WHERE schemaname = '{{ params.schema_name }}'
-          AND tablename LIKE 'crosswalk\_%'
+          AND tablename LIKE 'crosswalk\_raw\_%'
     LOOP
         EXECUTE format('DROP TABLE IF EXISTS %I.%I CASCADE', '{{ params.schema_name }}', tbl);
     END LOOP;

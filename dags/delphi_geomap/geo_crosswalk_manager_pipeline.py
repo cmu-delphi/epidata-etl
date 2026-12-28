@@ -13,12 +13,14 @@ Notes on running the DAG:
   under the geomap/ prefix is converted (see
   `dags.common.pipeline.utils.crosswalk_build`) and written back as
   "geomapper_crosswalk_YYYYMMDD.parquet", so dropping a geocorr_* file is all
-  that's needed to mint a new crosswalk version. The build also reads
+  that's needed to mint a new crosswalk version. A parquet that already exists
+  is not rebuilt (see the rebuild_parquets param). The build also reads
   "geomap/census_regions_divisions.csv" from S3 and the public GitHub/SEER
   tables it needs, which are cached under "geomap/sources/" on first fetch (see
-  `crosswalk_sources` and the refresh_source_cache param). Every geocorr file is
-  rebuilt on every run, overwriting its output parquet, so a rerun always
-  reflects the current build logic; only the remote source fetches are cached.
+  `crosswalk_sources` and the refresh_source_cache param). After changing build
+  logic or an aux input (e.g. census_regions_divisions.csv), run once with rebuild_parquets
+  to overwrite the parquets; the reload step then swaps in only the versions
+  whose parquet changed.
 - So the minimal starting state is a geomap/ prefix holding one
   geocorr_YYYYMMDD.csv[.gz] plus census_regions_divisions.csv: the DAG builds the
   2019/2020 legacy crosswalks (from cached remote data) and the GeoCorr
@@ -28,7 +30,11 @@ Notes on running the DAG:
 - On initial run, the DAG will load all crosswalk files from an S3 bucket into
   the database and backdate them to the date in the file name. This initial run
   requires the BACKDATE_CROSSWALK_VERSIONS = True in the DAG (see below).
-- On subsequent runs the DAG will only load new crosswalk files.
+- On subsequent runs the DAG only loads parquets that are new or whose S3 ETag
+  differs from the one recorded in `crosswalk_versions.source_file_etag`. A
+  changed version is loaded and aggregated into staging tables, then swapped in
+  one transaction, so DAGs that are running keep a valid table throughout. Tables
+  are never dropped up front.
 - The crosswalk files are expected to be in the format
   "geomapper_crosswalk_YYYYMMDD.parquet" where YYYYMMDD is the version id.
   A pre-built parquet placed directly in S3 is loaded the same way; the GeoCorr
@@ -119,6 +125,11 @@ VHA_FACILITY_S3_KEY = f"{VHA_SOURCE_S3_PREFIX}/fips_vha_facility.csv"
     # load tables and overwrite each other.
     max_active_runs=1,
     params={
+        "rebuild_parquets": Param(
+            default=False,
+            type="boolean",
+            description="Rebuild crosswalk parquets that already exist in S3 (geocorr, legacy and VHA). Needed after changing build code or an aux input such as state_regions.csv; a changed parquet is then reloaded and swapped in. Otherwise only missing parquets are built.",
+        ),
         "refresh_source_cache": Param(
             default=False,
             type="boolean",
@@ -128,7 +139,7 @@ VHA_FACILITY_S3_KEY = f"{VHA_SOURCE_S3_PREFIX}/fips_vha_facility.csv"
 )
 def geo_crosswalk_dag():
     # Schema creation happens in one central, idempotent place (create_schemas.sql)
-    # like every other DAG; init below only resets the crosswalk objects within it.
+    # like every other DAG; init below only clears leftover staging tables.
     create_schemas = make_create_schema_task(DAG_ID, versioning_schema=None)
 
     @task
@@ -228,6 +239,13 @@ def process_file_task_group(
     )
 
     # Register the version and promote the staging table to its final name.
+    # Aggregates are built on the staging table, so the swap below replaces the
+    # crosswalk and its aggregates together.
+    build_aggregates = build_crosswalk_aggregates_task(
+        load_table_name=load_table_name,
+        table_schema=load_schema,
+        db_conn_id=db_conn_id,
+    )
     register_crosswalk_version = register_crosswalk_version_task(
         version_id=version_id,
         source_file=s3_path,
@@ -237,17 +255,10 @@ def process_file_task_group(
         load_table_name=load_table_name,
         table_schema=load_schema,
     )
-    build_aggregates = build_crosswalk_aggregates_task(
-        version_id=version_id,
-        db_schema_name=db_schema_name,
-        table_schema=load_schema,
-        db_conn_id=db_conn_id,
-    )
     # Redundant with the data dependencies; kept for readability.
-    (version_id >> load_table_name >> load_crosswalk_file >> register_crosswalk_version)
+    (version_id >> load_table_name >> load_crosswalk_file >> build_aggregates >> register_crosswalk_version)
     valid_crosswalk >> register_crosswalk_version
     source_file_etag >> register_crosswalk_version
-    register_crosswalk_version >> build_aggregates
 
 
 # Raw GeoCorr inputs are named geocorr_YYYYMMDD[...].csv[.gz] under the geomap/
@@ -262,17 +273,22 @@ def get_geocorr_files_task(
     s3_bucket: str,
     s3_prefix: str,
     aws_conn_id: str,
+    **context,
 ) -> list[str]:
-    """List every raw geocorr_* file in S3 to (re)build a crosswalk from.
+    """List the raw geocorr_* files in S3 that still need a crosswalk parquet.
 
-    Returns all matching geocorr files unconditionally — the manager rebuilds
-    every crosswalk from scratch on each run, overwriting existing output
-    parquets, so a trigger always reflects the current build logic.
+    A file whose geomapper_crosswalk_YYYYMMDD.parquet already exists is skipped
+    unless the rebuild_parquets param is set.
     """
     s3_hook = S3Hook(aws_conn_id=aws_conn_id)
     logger = structlog.get_logger("get_geocorr_files_task")
+    rebuild = bool(context["params"].get("rebuild_parquets", False))
     keys = s3_hook.list_keys(bucket_name=s3_bucket, prefix=s3_prefix) or []
-    to_build = [key for key in keys if GEOCORR_PATTERN.match(key)]
+    to_build = []
+    for key in keys:
+        match = GEOCORR_PATTERN.match(key)
+        if match and (rebuild or f"{s3_prefix}/geomapper_crosswalk_{match.group(1)}.parquet" not in keys):
+            to_build.append(key)
     logger.info("Geocorr files to build", to_build=to_build)
     return to_build
 
@@ -342,8 +358,8 @@ def ensure_legacy_crosswalks_task(
     """Build the legacy 2019/2020 crosswalk parquets to S3.
 
     These have no raw input file — they're assembled from online-only data — so
-    rather than expecting a human to seed S3 we build them on demand. Every year
-    is rebuilt from scratch on each run, overwriting any existing output. The
+    rather than expecting a human to seed S3 we build them on demand. A year whose
+    parquet already exists is skipped unless rebuild_parquets is set. The
     remote per-year tables and the SEER NCI HSA xls are served from the S3 source
     cache (fetched once, then frozen). Output keys are returned for logging.
     """
@@ -366,10 +382,14 @@ def ensure_legacy_crosswalks_task(
     # NCI HSA is shared across years; cache it once (basename key).
     nci_hsa = fetch_nci_hsa(get_or_cache_source(s3_hook, s3_bucket, SOURCE_CACHE_S3_KEY, NCI_HSA_URL, refresh=refresh))
 
+    rebuild = bool(context["params"].get("rebuild_parquets", False))
     built = []
     for year in LEGACY_CROSSWALK_YEARS:
         version_id = f"{year}0101"
         output_key = f"{s3_prefix}/geomapper_crosswalk_{version_id}.parquet"
+        if not rebuild and s3_hook.check_for_key(output_key, s3_bucket):
+            logger.info("Legacy crosswalk exists; skipping", output=output_key)
+            continue
         # Per-year tables share basenames across years, so cache them under a
         # year subkey (geomap/sources/2019/fips_zip_table.csv, ...).
         sources = {
@@ -391,7 +411,8 @@ def ensure_legacy_crosswalks_task(
     return built
 
 
-@task
+# An empty geocorr list skips the mapped build; that must not skip this task.
+@task(trigger_rule="none_failed")
 def ensure_vha_crosswalk_task(
     s3_bucket: str,
     s3_prefix: str,
@@ -406,7 +427,7 @@ def ensure_vha_crosswalk_task(
     produced, no public URL). Rebases `population` onto VHA enrollment with
     vha_catchment populated, and writes geomapper_crosswalk_{VHA_CROSSWALK_VERSION}.parquet.
     The loader branch then validates, registers, and builds aggregates like any other
-    version. Rebuilt (overwriting) every run so logic/source changes take effect on deploy.
+    version. Skipped when the parquet exists, unless rebuild_parquets is set.
     """
     from dags.common.pipeline.utils.crosswalk_build import (
         VHA_ENROLLEES_URL,
@@ -420,6 +441,11 @@ def ensure_vha_crosswalk_task(
     s3_hook = S3Hook(aws_conn_id=aws_conn_id)
     logger = structlog.get_logger("ensure_vha_crosswalk_task")
     refresh = bool(context["params"].get("refresh_source_cache", False))
+
+    output_key = f"{s3_prefix}/geomapper_crosswalk_{VHA_CROSSWALK_VERSION}.parquet"
+    if not context["params"].get("rebuild_parquets", False) and s3_hook.check_for_key(output_key, s3_bucket):
+        logger.info("VHA crosswalk exists; skipping", output_key=output_key)
+        return output_key
 
     base_key = f"{s3_prefix}/geomapper_crosswalk_{VHA_BASE_CROSSWALK_VERSION}.parquet"
     base = scan_parquet_from_s3(s3_hook, s3_bucket, base_key).collect()
@@ -437,13 +463,13 @@ def ensure_vha_crosswalk_task(
 
     crosswalk = build_vha_crosswalk(base, facility, enrollees)
 
-    output_key = f"{s3_prefix}/geomapper_crosswalk_{VHA_CROSSWALK_VERSION}.parquet"
     write_parquet_to_s3(crosswalk, s3_hook=s3_hook, s3_bucket=s3_bucket, s3_key=output_key)
     logger.info("Built VHA crosswalk", output_key=output_key, rows=crosswalk.height)
     return output_key
 
 
-@task
+# An empty geocorr list skips the mapped build; that must not skip this task.
+@task(trigger_rule="none_failed")
 def get_new_crosswalk_files_task(
     s3_bucket: str,
     s3_prefix: str,
@@ -451,32 +477,36 @@ def get_new_crosswalk_files_task(
     db_conn_id: str,
     aws_conn_id: str,
 ) -> list[str]:
-    """Get list of new crosswalk files in S3.
+    """Get the crosswalk parquets in S3 that are new or changed since they were loaded.
 
-    Currently just compares names, but can do ETags or LastModified timestamps
-    if needed.
+    A file is up to date when `crosswalk_versions` has a row with the same
+    source_file and the same S3 ETag. ETags are content hashes, so a parquet
+    that is rebuilt to identical bytes is not reloaded.
     """
     pg_hook = PostgresHook(postgres_conn_id=db_conn_id)
     s3_hook = S3Hook(aws_conn_id=aws_conn_id)
     logger = structlog.get_logger("get_new_crosswalk_files_task")
-    s3_paths_to_process = s3_hook.list_keys(bucket_name=s3_bucket, prefix=s3_prefix)
-    logger.info("S3 paths: ", s3_paths_to_process=s3_paths_to_process)
+    keys = s3_hook.list_keys(bucket_name=s3_bucket, prefix=s3_prefix) or []
     # Filter to */geomapper_crosswalk_<version>.parquet: an 8-digit date (census)
     # or the literal VHA-enrollment crosswalk. Keep this in sync with the
     # allowed version_ids
     crosswalk_pattern = re.compile(r".*/geomapper_crosswalk_(?:\d{8}|vha)\.parquet$")
-    s3_paths_to_process = [x for x in s3_paths_to_process if crosswalk_pattern.match(x)]
-    logger.info("S3 paths that match regex: ", s3_paths_to_process=s3_paths_to_process)
-    registry_crosswalks = list(pg_hook.get_records(f"SELECT source_file FROM {db_schema_name}.crosswalk_versions;"))
-    logger.info("Registry crosswalks: ", registry_crosswalks=registry_crosswalks)
-    registry_crosswalks = [x[0] for x in registry_crosswalks]
-    s3_paths_to_process = [x for x in s3_paths_to_process if x not in registry_crosswalks]
-    logger.info("S3 paths that are not in registry: ", s3_paths_to_process=s3_paths_to_process)
-    if not registry_crosswalks and not s3_paths_to_process:
+    crosswalk_keys = [x for x in keys if crosswalk_pattern.match(x)]
+    registry = set(
+        pg_hook.get_records(f"SELECT source_file, source_file_etag FROM {db_schema_name}.crosswalk_versions;")
+    )
+    logger.info("Registry crosswalks: ", registry=sorted(registry))
+    to_load = [
+        key
+        for key in crosswalk_keys
+        if (key, s3_hook.get_key(key, s3_bucket).e_tag.strip('"')) not in registry
+    ]
+    logger.info("Crosswalk files to load: ", to_load=to_load)
+    if not registry and not to_load:
         raise ValueError(
             "No crosswalk files found in S3 or registry. Please add crosswalk files to S3 before running the DAG."
         )
-    return s3_paths_to_process
+    return to_load
 
 
 @task
@@ -534,18 +564,16 @@ def get_source_file_etag_task(s3_path: str, s3_bucket: str, aws_conn_id: str) ->
 
 @task
 def build_crosswalk_aggregates_task(
-    version_id: str,
-    db_schema_name: str,
+    load_table_name: str,
     table_schema: dict[str, str],
     db_conn_id: str,
 ):
-    """Build precomputed aggregate tables for a newly registered crosswalk version."""
+    """Build the precomputed aggregate tables next to the staging crosswalk table."""
     from dags.delphi_geomap.crosswalk_loading import build_crosswalk_aggregates
 
     pg_hook = PostgresHook(postgres_conn_id=db_conn_id)
-    crosswalk_table_name = f"{db_schema_name}.crosswalk_{version_id}"
     geo_cols = [col for col in table_schema if col != "population"]
-    build_crosswalk_aggregates(pg_hook, crosswalk_table_name, geo_cols)
+    build_crosswalk_aggregates(pg_hook, load_table_name, geo_cols)
 
 
 @task
@@ -559,7 +587,7 @@ def register_crosswalk_version_task(
     table_schema: dict[str, str],
     **context,
 ):
-    """Register the version and promote the staging table to its final name."""
+    """Swap the staged crosswalk and its aggregates in as the version, replacing any previous load."""
     from dags.delphi_geomap.crosswalk_loading import insert_crosswalk_version
 
     pg_hook = PostgresHook(postgres_conn_id=db_conn_id)

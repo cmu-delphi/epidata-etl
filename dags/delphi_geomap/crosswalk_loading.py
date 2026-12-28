@@ -165,13 +165,12 @@ def build_crosswalk_aggregates(
 
 
 def init_crosswalk_schema(pg_hook: PostgresHook, schema_name: str) -> None:
-    """Reset the crosswalk objects for a from-scratch rebuild.
+    """Prepare the crosswalk objects for a load run without touching loaded versions.
 
     The schema itself is created centrally (see create_schemas.sql); this only
-    drops the crosswalk objects the manager owns — the registry plus every
-    per-version/staging ``crosswalk_*`` table — and recreates the registry, so
-    each run starts from a clean slate without touching anything else that might
-    share the schema. Assumes the schema already exists.
+    creates the registry if it is missing and drops leftover staging tables
+    (``crosswalk_raw_*``) from an earlier failed run. Registered versions and
+    their aggregates stay in place, so DAGs that are running keep their tables.
     """
     sql_path = Path("include/sql/geo_crosswalk_manager/geo_crosswalk_manager_init.sql")
     sql = Template(sql_path.read_text()).render(params={"schema_name": schema_name})
@@ -188,20 +187,27 @@ def insert_crosswalk_version(
     created_timestamp: datetime,
     table_schema: dict[str, str],
 ) -> None:
-    """Promote a staging load table to a registered crosswalk version.
+    """Swap a staged load table in as the registered crosswalk version.
 
-    1. Insert a row into crosswalk_versions pointing at the final table name.
-    2. Rename the staging load table to the final per-version table name.
-
-    Both steps run in a single transaction so the registry entry and the
-    underlying table appear atomically.
+    In one transaction: remove any previous registry row and tables for the
+    version, rename the staging table (and its ``_geo_pop`` and ``_pairs``
+    aggregates, if built) to the final per-version names, and insert the
+    registry row. Concurrent readers see either the old version or the new one.
     """
     final_table = f"crosswalk_{version_id}"
+    schema_final = f"{schema_name}.{final_table}"
     # psycopg3 refuses multiple commands in one parameterized execute, so run the
-    # two statements separately and commit or roll back both together.
+    # statements separately and commit or roll back all of them together.
     conn = pg_hook.get_conn()
     try:
         cur = conn.cursor()
+        cur.execute(f"DELETE FROM {schema_name}.crosswalk_versions WHERE version_id = %s", (version_id,))
+        for suffix in ("_pairs", "_geo_pop", ""):
+            cur.execute(f"DROP TABLE IF EXISTS {schema_final}{suffix}")
+        # ALTER TABLE expects a bare relation name on the right-hand side.
+        cur.execute(f"ALTER TABLE {load_table_name} RENAME TO {final_table}")
+        for suffix in ("_geo_pop", "_pairs"):
+            cur.execute(f"ALTER TABLE IF EXISTS {load_table_name}{suffix} RENAME TO {final_table}{suffix}")
         cur.execute(
             f"""
             INSERT INTO {schema_name}.crosswalk_versions
@@ -217,8 +223,6 @@ def insert_crosswalk_version(
                 created_timestamp,
             ),
         )
-        # ALTER TABLE expects a bare relation name on the right-hand side.
-        cur.execute(f"ALTER TABLE {load_table_name} RENAME TO {final_table}")
         conn.commit()
     except Exception:
         conn.rollback()
