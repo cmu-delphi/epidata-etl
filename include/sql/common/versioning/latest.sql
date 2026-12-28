@@ -19,6 +19,8 @@
 --   transaction.
 -- * rebuild: delete all rows and repopulate from the open rows of the
 --   versioned table.
+--   clip.sql (step 5) and reconcile-dead-runs.sql also copy open rows into
+--   the latest table. If you change the open-row filter, change it there too.
 --
 -- Jinja parameters:
 --   dag_schema, version_table_name, source_table_name, column_types, primary_keys

@@ -32,6 +32,8 @@ from dags.common.pipeline.task_groups.versioning import (
     grant_schema_permissions,
 )
 
+VERSIONING_SQL_DIR = Path(GLOBAL_CONST.BASE_SQL_PATH) / "common" / "versioning"
+
 
 def _discover_versioned_pipeline_ids() -> list[str]:
     """Return PIPELINE_IDs for every delphi_* package that uses make_versioning_tasks."""
@@ -184,6 +186,8 @@ def drop_versioning_tables():
             )
             delete_sql = "DELETE FROM versioning.pipeline_runs WHERE dag_name = %s AND version_table_name = %s"
             update_times_sql = "DELETE FROM versioning.update_times WHERE dag_name = %s AND version_table_name = %s"
+            # run_queue calls the versioned table name `source`.
+            run_queue_sql = "DELETE FROM versioning.run_queue WHERE dag_id = %s AND source = %s"
             delete_params = (pipeline_id, version_table_name)
             count_sql = "SELECT COUNT(*) FROM versioning.pipeline_runs WHERE dag_name = %s AND version_table_name = %s"
         else:
@@ -201,6 +205,7 @@ def drop_versioning_tables():
             )
             delete_sql = "DELETE FROM versioning.pipeline_runs WHERE dag_name = %s"
             update_times_sql = "DELETE FROM versioning.update_times WHERE dag_name = %s"
+            run_queue_sql = "DELETE FROM versioning.run_queue WHERE dag_id = %s"
             delete_params = (pipeline_id,)
             count_sql = "SELECT COUNT(*) FROM versioning.pipeline_runs WHERE dag_name = %s"
 
@@ -210,8 +215,11 @@ def drop_versioning_tables():
         count = pg_hook.get_first(count_sql, parameters=delete_params)
         rows_to_delete = count[0] if count else 0
         pg_hook.run(delete_sql, parameters=delete_params)
-        if pg_hook.get_first("SELECT to_regclass('versioning.update_times')")[0] is not None:
-            pg_hook.run(update_times_sql, parameters=delete_params)
+        # Stale queue entries would hold up the next ingest until they time out.
+        # Both tables are created lazily, so they may not exist.
+        for table_name, cleanup_sql in (("update_times", update_times_sql), ("run_queue", run_queue_sql)):
+            if pg_hook.get_first("SELECT to_regclass(%s)", parameters=(f"versioning.{table_name}",))[0] is not None:
+                pg_hook.run(cleanup_sql, parameters=delete_params)
         target = f"dag_name = '{pipeline_id}'"
         if version_table_name:
             target += f", version_table_name = '{version_table_name}'"
@@ -241,6 +249,7 @@ def _versioned_tables_referencing_pipeline_runs(pg_hook):
         JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = 'pipeline_run_id' AND NOT a.attisdropped
         WHERE n.nspname ~ '_versioned$'
           AND c.relkind IN ('r', 'p')
+          AND c.relname !~ '^latest_'
           AND NOT EXISTS (SELECT 1 FROM pg_inherits i WHERE i.inhrelid = c.oid)
         """,
     )
@@ -282,13 +291,16 @@ def cleanup_pipeline_runs():
             print("No versioned tables with pipeline_run_id found; skipping to avoid deleting all pipeline_runs.")
             return
         _ensure_pipeline_runs_index(pg_hook, tables)
-        # A run is orphaned when no versioned table references its pipeline_run_id.
+        # A run is orphaned when it finished and no versioned table references its pipeline_run_id.
+        # Unfinished runs can still have rows in the latest table, which the helper does not count.
+        # reconcile-dead-runs.sql finds them through these rows, so leave them to the next ingest
+        # or to sweep_unfinished_pipeline_runs.
         clauses = " AND ".join(
             f"NOT EXISTS (SELECT 1 FROM {schema}.{table} ref WHERE ref.pipeline_run_id = pr.pipeline_run_id)"
             for schema, table in tables
         )
         print(f"Deleting orphaned pipeline_runs (no referencing row across {len(tables)} versioned tables)")
-        pg_hook.run(f"DELETE FROM versioning.pipeline_runs pr WHERE {clauses}")
+        pg_hook.run(f"DELETE FROM versioning.pipeline_runs pr WHERE pr.finished_at IS NOT NULL AND {clauses}")
         print("Done.")
 
     cleanup()
@@ -318,9 +330,12 @@ def sweep_unfinished_pipeline_runs():
 
     run_versioning_ingest registers the run in one transaction and stamps
     finished_at in the transaction that commits the data, so a run that is
-    old and still has finished_at NULL died in between. Rows that do have
-    referencing versioned rows are reported but never deleted, since backfill
-    tables run without the FK that would otherwise block the delete.
+    old and still has finished_at NULL died in between. Deleting such a run also
+    restores the latest-table rows that it wrote (reconcile-dead-runs.sql). The
+    next ingest of a table does the same, so this DAG is for tables that are not
+    ingested again. Rows that do have referencing versioned rows are reported but
+    never deleted, since backfill tables run without the FK that would otherwise
+    block the delete.
     """
 
     @task
@@ -356,10 +371,17 @@ def sweep_unfinished_pipeline_runs():
         if params["dry_run"] or not victims:
             print(f"{len(victims)} unfinished run(s) older than {age}h; dry_run={params['dry_run']}.")
             return
-        pg_hook.run(
-            f"DELETE FROM versioning.pipeline_runs pr WHERE {stale} AND {unreferenced}",
-            parameters=(age,),
-        )
+        # reconcile-dead-runs.sql also restores the latest rows that these runs wrote.
+        runs_by_table = {}
+        for run_id, dag_name, version_table_name, *_ in victims:
+            runs_by_table.setdefault((dag_name, version_table_name), []).append(run_id)
+        for (dag_name, version_table_name), run_ids in runs_by_table.items():
+            sql = PostgresHookDelphi.render_sql(
+                VERSIONING_SQL_DIR / "reconcile-dead-runs.sql",
+                {"dag_schema": dag_name, "version_table_name": version_table_name, "run_ids": run_ids},
+                context,
+            )
+            pg_hook.run(sql)
         print(f"Deleted {len(victims)} unfinished run(s) older than {age}h.")
 
     sweep()
@@ -412,11 +434,10 @@ refresh_metadata_tables()
 
 def _rebuild_metadata_tables(pg_hook, context):
     params = context["params"]
-    sql_dir = Path(GLOBAL_CONST.BASE_SQL_PATH) / "common" / "versioning"
     sql = PostgresHookDelphi.render_sql(
-        sql_dir / "metadata.sql", params | {"metadata_rebuild": True}, context
+        VERSIONING_SQL_DIR / "metadata.sql", params | {"metadata_rebuild": True}, context
     ) + PostgresHookDelphi.render_sql(
-        sql_dir / "update-time.sql", params | {"update_time_column": "metadata_update_time"}, context
+        VERSIONING_SQL_DIR / "update-time.sql", params | {"update_time_column": "metadata_update_time"}, context
     )
     print(f"Rebuilding metadata tables for {params['dag_schema']}_versioned.{params['version_table_name']}")
     pg_hook.run(sql)
@@ -508,9 +529,8 @@ def clip_versioned_table():
                 "Pause the pipeline and its backfill and let them drain (or clear_run_queue) first."
             )
 
-        sql_path = Path(GLOBAL_CONST.BASE_SQL_PATH) / "common" / "versioning" / "clip.sql"
         print(f"Clipping {pipeline_id}_versioned.{table} from {params['cutoff']} (dry_run={params['dry_run']})")
-        pg_hook.run(PostgresHookDelphi.render_sql(sql_path, params, context))
+        pg_hook.run(PostgresHookDelphi.render_sql(VERSIONING_SQL_DIR / "clip.sql", params, context))
 
     @task
     def finish(**context):
@@ -520,7 +540,11 @@ def clip_versioned_table():
             return
         pg_hook = PostgresHookDelphi(postgres_conn_id=GLOBAL_CONST.PG_CONN_ID)
         table = f"{params['dag_schema']}_versioned.{params['version_table_name']}"
-        for t in (table, f"{table}_audit"):
+        latest = f"{params['dag_schema']}_versioned.latest_{params['version_table_name']}"
+        tables = [table, f"{table}_audit"]
+        if pg_hook.get_first("SELECT to_regclass(%s)", parameters=(latest,))[0] is not None:
+            tables.append(latest)
+        for t in tables:
             print(f"VACUUM (ANALYZE) {t}")
             pg_hook.run(f"VACUUM (ANALYZE) {t}", autocommit=True)
         _rebuild_metadata_tables(pg_hook, context)

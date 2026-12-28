@@ -26,7 +26,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import polars as pl
 import pytest
@@ -354,9 +354,15 @@ CLIP_CASES = [(s, c) for s in SCENARIOS for c in _clip_cutoffs(s.files)]
 def _snapshot(pg_hook, params: dict) -> dict[str, pl.DataFrame]:
     p = params["params"]
     table = f"{p['dag_schema']}_versioned.{p['version_table_name']}"
+    tables = {
+        "versioned": table,
+        "audit": f"{table}_audit",
+        "latest": f"{p['dag_schema']}_versioned.latest_{p['version_table_name']}",
+        "pipeline_runs": f"{p['pipeline_run_schema']}.pipeline_runs",
+    }
     return {
-        t: cast("pl.DataFrame", get_table_data(pg_hook, t, "polars")).sort(pl.all())
-        for t in (table, f"{table}_audit", f"{p['pipeline_run_schema']}.pipeline_runs")
+        role: cast("pl.DataFrame", get_table_data(pg_hook, name, "polars")).sort(pl.all())
+        for role, name in tables.items()
     }
 
 
@@ -387,9 +393,79 @@ def test_clip_restores_state_before_cutoff(pg_hook_delphi, scenario: Scenario, c
     # After a pre-cutoff patch or same-date re-pull, a reopened row can be credited to a neighbouring run.
     pre = [f.report_ts_nominal for f in scenario.files if f.report_ts_nominal < cutoff]
     if not all(a < b for a, b in zip(pre, pre[1:])):
-        main = next(iter(expected))
-        expected[main], actual[main] = (
-            df.drop("pipeline_run_id", "report_ts_actual").sort(pl.all()) for df in (expected[main], actual[main])
-        )
+        for t in ("versioned", "latest"):
+            expected[t], actual[t] = (
+                df.drop("pipeline_run_id", "report_ts_actual").sort(pl.all()) for df in (expected[t], actual[t])
+            )
     for t in expected:
         assert actual[t].equals(expected[t]), f"{t} differs after clipping at {cutoff}"
+
+    stamps = pg_hook_delphi.get_first(
+        f"SELECT archive_update_time, latest_update_time FROM {params['params']['pipeline_run_schema']}.update_times"
+        f" WHERE dag_name = '{params['params']['dag_schema']}'"
+        f" AND version_table_name = '{params['params']['version_table_name']}'"
+    )
+    assert stamps is not None
+    assert all(t is not None for t in stamps), "clip must stamp archive_update_time and latest_update_time"
+
+
+def _ingest_that_fails_in_the_versioned_load(pg_hook, f: FileInfo, params: dict):
+    """Ingest a file, but fail after the latest table is updated and before the versioned load commits."""
+    from dags.common.pipeline.task_groups import versioning_ingest
+
+    real = versioning_ingest._run_transaction
+
+    def fail_versioned_load(hook, steps, *args, **kwargs):
+        if any(name == "define_previous_version" for name, _ in steps):
+            raise RuntimeError("simulated failure")
+        return real(hook, steps, *args, **kwargs)
+
+    with (
+        patch.object(versioning_ingest, "_run_transaction", fail_versioned_load),
+        pytest.raises(RuntimeError, match="simulated failure"),
+    ):
+        run_insert_procedure(pg_hook, f.path, params, f.report_ts_nominal, f.report_ts_actual)
+    pg_hook.run(f"DROP TABLE IF EXISTS {params['params']['dag_schema']}.pytest_raw")
+
+
+def _in_order_prefix(files: list[FileInfo]) -> list[FileInfo]:
+    """The leading files whose nominal dates strictly increase, i.e. the ingests that take the upsert path."""
+    prefix = []
+    for f in files:
+        if prefix and f.report_ts_nominal <= prefix[-1].report_ts_nominal:
+            break
+        prefix.append(f)
+    return prefix
+
+
+IN_ORDER_SCENARIOS = [s for s in SCENARIOS if len(_in_order_prefix(s.files)) >= 2]
+
+
+@pytest.mark.parametrize("retry", [True, False], ids=["retry", "next_file"])
+@pytest.mark.parametrize("scenario", IN_ORDER_SCENARIOS, ids=[s.name for s in IN_ORDER_SCENARIOS])
+def test_failed_ingest_is_reconciled_by_the_next_ingest(pg_hook_delphi, scenario: Scenario, retry: bool):
+    """An ingest that dies after updating latest leaves no trace once the next ingest starts."""
+    params = SHARED_PARAMS
+    first, failing, *rest = _in_order_prefix(scenario.files)
+    run_insert_procedure(pg_hook_delphi, first.path, params, first.report_ts_nominal, first.report_ts_actual)
+    _ingest_that_fails_in_the_versioned_load(pg_hook_delphi, failing, params)
+    if not retry and not rest:
+        pytest.skip("no later file to ingest")
+
+    for f in [failing, *rest] if retry else rest:
+        run_insert_procedure(pg_hook_delphi, f.path, params, f.report_ts_nominal, f.report_ts_actual)
+
+    p = params["params"]
+    versioned_table = f"{p['dag_schema']}_versioned.{p['version_table_name']}"
+    latest_columns = "report_ts_nominal_start, key, value, pipeline_run_id, report_ts_actual"
+    open_rows = pg_hook_delphi.get_records(
+        f"SELECT {latest_columns} FROM {versioned_table} WHERE report_ts_nominal_end IS NULL AND NOT is_deleted"
+    )
+    latest_rows = pg_hook_delphi.get_records(
+        f"SELECT {latest_columns} FROM {p['dag_schema']}_versioned.latest_{p['version_table_name']}"
+    )
+    assert sorted(latest_rows) == sorted(open_rows)
+    unfinished = pg_hook_delphi.get_first(
+        f"SELECT count(*) FROM {p['pipeline_run_schema']}.pipeline_runs WHERE finished_at IS NULL"
+    )[0]
+    assert unfinished == 0

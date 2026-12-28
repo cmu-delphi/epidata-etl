@@ -19,8 +19,9 @@ The SQL is `include/sql/common/versioning/clip.sql`.
    `utils/constants.py`) and `cutoff`, leaving `dry_run` on. The log shows how
    many rows it would reopen and delete, and the run fails if a guard trips.
 3. Trigger it again with `dry_run` off and the confirmation box checked. It
-   clips in one transaction, then runs `VACUUM (ANALYZE)` on the table and its
-   audit table and rebuilds the metadata tables.
+   clips and rebuilds the latest table in one transaction, then runs
+   `VACUUM (ANALYZE)` on the table, its audit table and its latest table, and
+   rebuilds the metadata tables.
 4. Repeat for each versioned table of the pipeline (claims has two).
 5. Unpause the pipeline, then rerun the backfill with `start_date` set to the
    cutoff.
@@ -43,11 +44,19 @@ For a cutoff `c`, the clipped runs are this table's `pipeline_runs` with
 2. **Delete rows the clipped runs created** (`start >= c`).
 3. **Delete the audit rows the clipped runs wrote.**
 4. **Delete the clipped `pipeline_runs`.**
+5. **Rebuild the latest table** (`latest_<version_table_name>`) from the open
+   rows.
+   The clipped runs wrote their values to it, and the replay only overwrites keys whose values it changes.
+   A key that only a clipped run made would otherwise stay in it with no open row behind it.
+   `clip.sql` reads the latest table's columns from the catalog, so it does not need the pipeline's `column_types`.
+   If the latest table does not exist, this step is skipped; the next ingest makes and fills it.
+6. **Stamp `update_times`**: `archive_update_time`, and `latest_update_time` if step 5 ran.
 
 The user triggers on the table and its partitions are disabled during the
 clip, so the restore isn't itself audited. Disabling them also locks out
 concurrent writers. The result matches what ingesting only the pre-cutoff files
-would have produced, up to the lineage caveat in step 1.
+would have produced, up to the lineage caveat in step 1. The same holds for
+the latest table, which takes its lineage from the open rows.
 `test_clip_restores_state_before_cutoff` in
 `tests/common/test_versioning_scenarios.py` checks this for every versioning
 scenario.

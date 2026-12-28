@@ -79,6 +79,7 @@ def quartz_schema(pg_hook_delphi):
     for schema in (SCHEMA, f"{SCHEMA}_versioned", LEDGER_SCHEMA):
         pg_hook_delphi.run(f"CREATE SCHEMA {schema}")
     run_sql_file(pg_hook_delphi, VERSIONING_SQL / "initialize.sql", {"params": VERSIONING_PARAMS})
+    run_sql_file(pg_hook_delphi, VERSIONING_SQL / "initialize-latest.sql", {"params": VERSIONING_PARAMS})
     run_sql_file(pg_hook_delphi, VERSIONING_SQL / "triggers.sql", {"params": VERSIONING_PARAMS})
     create_postgres_table(pg_hook_delphi, CONST.RAW_RECORDS_COLUMNS, f"{SCHEMA}.{CONST.RAW_RECORDS_TABLE}")
     yield pg_hook_delphi
