@@ -64,6 +64,7 @@ def schema(pg_hook_delphi):
         pg_hook_delphi.run(f"CREATE SCHEMA {s};")
     pg_hook_delphi.run(template_sql_file(SQL_DIR / "initialize.sql", PARAMS))
     pg_hook_delphi.run(template_sql_file(SQL_DIR / "triggers.sql", PARAMS))
+    pg_hook_delphi.run(template_sql_file(SQL_DIR / "initialize-latest.sql", PARAMS))
     yield
     _drop_all(pg_hook_delphi, p)
 
